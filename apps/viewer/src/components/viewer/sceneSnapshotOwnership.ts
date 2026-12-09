@@ -187,7 +187,8 @@ export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: numb
   refs.lastGeometryRef.current = geometry;
   refs.cameraFittedRef.current = true;
   refs.finalBoundsRefittedRef.current = true;
-  const bounds = camera.getOrbitAnchorBounds() ?? camera.getSceneBounds();
+  // Home frames what the load that wrote the snapshot framed: its fit box (type-hidden elements out), not the full scene box.
+  const bounds = settling?.fit?.fitBounds ?? camera.getOrbitAnchorBounds() ?? camera.getSceneBounds();
   if (bounds) refs.geometryBoundsRef.current = bounds;
   const position = camera.getPosition();
   const target = camera.getTarget();

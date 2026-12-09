@@ -297,7 +297,8 @@ function writeCopy(ctx: CopyContext, source: SourceAttributes, placed: Placed, s
     return `#${ctx.editor.addEntity('IfcDirection', [moved]).expressId}`;
   };
   const attributes = [...source.attributes];
-  const shape = cloneShape(ctx, source.representationId, shapeMode);
+  // IFC2X3 gives a shape one product (`ShapeOfProduct SET [1:1]`): the copy needs its own (#12378).
+  const shape = cloneShape(ctx, source.representationId, ctx.store.schemaVersion === 'IFC2X3' && shapeMode !== 'own' ? 'records' : shapeMode);
   if (shape !== null) attributes[6] = `#${shape}`;
   const built = duplicateInStore(ctx.editor, {
     ...source,

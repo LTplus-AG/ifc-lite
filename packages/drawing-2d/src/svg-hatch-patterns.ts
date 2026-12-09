@@ -36,12 +36,21 @@ const PATTERN_BODIES: Record<PatternHatchType, PatternBody> = {
   earth: (s) => ({ size: s, rotate: 45, body: `<line x1="0" y1="0" x2="0" y2="${s / 2}" ${pen(0.15, '#555')}/>` }),
 };
 
-/** `<pattern>` definitions for every pattern hatch type, spaced for `scaleFactor`. */
-export function createHatchPatternDefs(scaleFactor: number): string {
-  const spacing = 3 * (scaleFactor / 100);
+/**
+ * Paper spacing (mm) of the pattern tiles: the same 3 mm `HatchPattern.spacing`
+ * documents for the diagonal wall hatch that `HatchGenerator` draws as lines.
+ */
+const PATTERN_SPACING_MM = 3;
+
+/**
+ * `<pattern>` definitions for every pattern hatch type. Tiles are in sheet
+ * space (user units = paper mm), so the spacing is a paper dimension and does
+ * not depend on the drawing scale.
+ */
+export function createHatchPatternDefs(): string {
   let defs = '';
   for (const [type, make] of Object.entries(PATTERN_BODIES)) {
-    const { size, rotate, body } = make(spacing);
+    const { size, rotate, body } = make(PATTERN_SPACING_MM);
     const transform = rotate === undefined ? '' : ` patternTransform="rotate(${rotate})"`;
     defs += `    <pattern id="hatch-${type}" patternUnits="userSpaceOnUse" width="${size}" height="${size}"${transform}>${body}</pattern>\n`;
   }

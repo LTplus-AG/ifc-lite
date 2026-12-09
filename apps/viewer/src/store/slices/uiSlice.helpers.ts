@@ -5,6 +5,7 @@
 /** Small UI-slice helpers kept separate from the already budgeted state module. */
 
 import type { ThemeMode, UICrossSliceState } from './uiSlice.js';
+import { applyThemeToRoot } from '@/lib/theme-preference.js';
 import type { PointerInput } from '../types.js';
 
 const PERFORMANCE_STATS_KEY = 'ifc-lite:show-performance-stats';
@@ -44,11 +45,9 @@ export function persistShowPerformanceStats(enabled: boolean): void {
   }
 }
 
-/** Apply the correct CSS classes on <html> for the given theme. */
+/** Put the resolved theme on <html>: the `dark` class and `data-theme`. */
 export function applyThemeClasses(theme: ThemeMode): void {
-  const el = document.documentElement;
-  el.classList.toggle('dark', theme === 'dark');
-  el.classList.toggle('colorful', theme === 'colorful');
+  applyThemeToRoot(document.documentElement, theme);
 }
 
 /** Whether a federated or legacy model has geometry. */

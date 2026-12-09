@@ -10,15 +10,17 @@ import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { MobileSearchInline } from './MobileSearchInline';
 import { RibbonToolbar } from './ribbon/RibbonToolbar';
-import { HierarchyPanel } from './HierarchyPanel';
+import { HierarchyPanelHost } from './HierarchyPanelHost';
 import { StatusBar } from './StatusBar';
 import { FlavorDialogHost } from '@/components/extensions/FlavorDialogHost';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportContainer } from './ViewportContainer';
 import { ModelToolRail } from './model/ModelToolRail';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
-import { KeyboardShortcutsDialog, useKeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
-import { SettingsDialogHost } from './settings/SettingsDialog';
+import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+import { SettingsDialogHost } from './settings/SettingsDialogHost';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { ShellStoreEffects } from './ShellStoreEffects';
@@ -27,13 +29,14 @@ import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
 import { isSafeMode } from '@/lib/safe-mode';
 import { MobileShell } from './MobileShell';
 import { ShieldAlert } from 'lucide-react';
-import { ExtensionDockHost } from '@/components/extensions/ExtensionDockHost';
-import { ExtensionKeyboardBindings } from '@/components/extensions/ExtensionKeyboardBindings';
+import {
+  DeferredExtensionDockHost,
+  DeferredExtensionKeyboardBindings,
+} from '@/components/extensions/DeferredExtensionSlots';
 import { useModelUrlAutoload } from '@/hooks/useModelUrlAutoload';
 import { useProcessedModelAutoload } from '@/hooks/useProcessedModelAutoload';
 import { useArtifactDeepLink } from '@/hooks/useArtifactDeepLink';
 import { useViewerStore } from '@/store';
-import { joinRoomFromPageUrl } from '@/lib/collab/deep-link-join';
 import { toast } from '@/components/ui/toast';
 import { EntityContextMenu } from './EntityContextMenu';
 import { AnonymizedExportDialog } from './anonymized-export/AnonymizedExportDialog';
@@ -44,6 +47,7 @@ import { loadBottomStripOrientation, persistBottomStripOrientation } from '@/lib
 import { useModelHierarchyWidth } from './model/useModelHierarchyWidth';
 import { LEFT_PANEL_DEFAULT_SIZE } from '@/store/layoutReset';
 
+const KeyboardShortcutsDialog = lazyChunk(() => import('./KeyboardShortcutsDialog').then(m => ({ default: m.KeyboardShortcutsDialog })));
 const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentBridgeHost').then(m => ({ default: m.AgentBridgeHost })));
 
 /** Hierarchy's minimum width, % of the main row. */
@@ -97,11 +101,15 @@ export function ViewerLayout() {
   useEffect(() => {
     if (collabJoinDoneRef.current) return;
     collabJoinDoneRef.current = true;
-    try {
-      joinRoomFromPageUrl(window.location.search, useViewerStore.getState);
-    } catch (err) {
-      console.error('[collab] deep-link join failed:', err);
-    }
+    const search = window.location.search;
+    if (!new URLSearchParams(search).has('room')) return;
+    void import('@/lib/collab/deep-link-join')
+      .then(({ joinRoomFromPageUrl }) => {
+        joinRoomFromPageUrl(search, useViewerStore.getState);
+      })
+      .catch((err) => {
+        console.error('[collab] deep-link join failed:', err);
+      });
   }, []);
 
   // Surface a room whose geometry never arrived. The joiner sets this on the
@@ -222,7 +230,7 @@ export function ViewerLayout() {
   return (
     <TooltipProvider delayDuration={300}><PersistentToolHosts>
       <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
-        <ExtensionKeyboardBindings />
+        <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
         {safeMode && (
           <div className="flex items-center gap-2 border-b border-warn-border bg-warn-surface px-3 py-1 text-2xs text-warn">
@@ -234,7 +242,16 @@ export function ViewerLayout() {
             </span>
           </div>
         )}
-        <KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} />
+        {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (
+          <Dialog open={shortcutsDialog.open} onOpenChange={open => { if (!open) shortcutsDialog.close(); }}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>{t('keyboardShortcuts.header.title')}</DialogTitle>
+              {fallback}
+            </DialogContent>
+          </Dialog>
+        )}>
+          <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} /></Suspense>
+        </ChunkErrorBoundary>}
         <SettingsDialogHost />
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
@@ -282,11 +299,11 @@ export function ViewerLayout() {
                   >
                     <div className="shell-dock-left h-full w-full overflow-hidden panel-container flex flex-col">
                       <div className="flex-1 min-h-0 overflow-hidden">
-                        <HierarchyPanel />
+                        <HierarchyPanelHost />
                       </div>
                       {/* Extension dock.left — collapses when no extension
                           contributes. Sits beneath the hierarchy panel. */}
-                      <ExtensionDockHost slot="dock.left" className="max-h-[40%] border-t" />
+                      <DeferredExtensionDockHost slot="dock.left" className="max-h-[40%] border-t" />
                     </div>
                   </Panel>
 
@@ -361,7 +378,7 @@ export function ViewerLayout() {
             extension contributes here. */}
         {!isMobile && (
           <div className="max-h-[40vh]">
-            <ExtensionDockHost slot="dock.bottom" />
+            <DeferredExtensionDockHost slot="dock.bottom" />
           </div>
         )}
 

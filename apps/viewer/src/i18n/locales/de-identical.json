@@ -1,4 +1,8 @@
 {
+  "renderPanel.scene.background.transparent": {
+    "value": "Transparent",
+    "reason": "renderPanel.scene.background.transparent: „Transparent“ is the German adjective for a see-through background, spelled the same as in English."
+  },
   "activityTray.announce": {
     "value": "{title}: {status}",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
@@ -1674,6 +1678,10 @@
   "settings.display.spaceMouseTitle": {
     "value": "SpaceMouse",
     "reason": "Preserved technical syntax/identifier or proper name: SpaceMouse. Required for exact control, schema, format, shortcut or product recognition."
+  },
+  "settings.general.themeSystem": {
+    "value": "System",
+    "reason": "Same-spelling German label or established UI term (System)."
   },
   "shareDialog.linkLabel": {
     "value": "Link",

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceMembers};
+use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
 use super::effective::{psets_for, qsets_for};
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -22,9 +22,11 @@ use super::refs::{authored_refs, record_refs, Slot};
 /// What the generation phase consumes.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// Each host's regenerated sets, and the source atoms they may reuse.
-    pub(crate) new_psets: Vec<(u32, Vec<PSet>, SourceMembers)>,
-    pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
+    /// Each host's regenerated sets, with the source atoms they may reuse and
+    /// the source sets they replace (#12616).
+    pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
+    /// Each host's regenerated quantity sets, with the source sets they replace (#12656).
+    pub(crate) new_qsets: Vec<(u32, Vec<QSet>, SourceSets<()>)>,
 }
 
 /// `isTypeClass`.
@@ -119,7 +121,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             rel_defined.insert(name.clone());
             if names.contains(&name) {
                 detachments.detach(rel, set, entity);
-                reuse.offer(pass, &regenerated, entity, &name, set);
+                reuse.offer(pass, &regenerated, entity, &name, set, Some(rel));
                 pass.ledger.record_withheld(entity, Kind::PropertySet);
             }
         }
@@ -132,7 +134,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
                 if !names.contains(&name) {
                     continue;
                 }
-                reuse.offer(pass, &regenerated, entity, &name, set);
+                reuse.offer(pass, &regenerated, entity, &name, set, None);
                 if !affected.contains(&name) {
                     affected.push(name);
                 }
@@ -150,7 +152,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             }
         }
         if !relevant.is_empty() {
-            out.new_psets.push((entity, relevant, reuse.members));
+            out.new_psets.push((entity, relevant, reuse));
         }
     }
 
@@ -164,21 +166,29 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         let relevant: Vec<QSet> =
             qsets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        if !relevant.is_empty() {
-            out.new_qsets.push((entity, relevant));
-        }
+        let mut replaces = SourceSets::<()>::default();
+        // TypeScript refuses an active edit that reaches a type object's
+        // related quantity set, so no GlobalId is kept for one here either.
+        let keeps_global_ids = !pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
             let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
-            if !name.is_empty() && (regenerated.contains(&name) || deleted) {
+            let replaced = regenerated.contains(&name);
+            if !name.is_empty() && (replaced || deleted) {
                 detachments.detach(rel, set, entity);
+                if replaced && keeps_global_ids {
+                    let _ = replaces.note(&name, set, Some(rel));
+                }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);
             }
+        }
+        if !relevant.is_empty() {
+            out.new_qsets.push((entity, relevant, replaces));
         }
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, m)| m));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

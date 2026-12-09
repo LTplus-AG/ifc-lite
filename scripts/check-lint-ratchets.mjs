@@ -16,6 +16,9 @@
  * - `exhaustive-deps` (#12212): oxlint's `react-hooks(exhaustive-deps)`
  *   warnings per file. 378 hits when the react plugin was enabled, many of
  *   them judgement calls, so the rule stays at WARN and only a rise fails.
+ * - `set-state-in-effect` (#12220): oxlint's `react(set-state-in-effect)`
+ *   warnings per file. 219 when triaged, many of them state reset or copied
+ *   from props inside an effect: an extra render showing stale state first.
  * - `viewer-use-effect` (#12212): the total number of `useEffect` calls in
  *   viewer production code, one row. Most effects there sync state that could
  *   be derived during render or read from the store. A total, not per file, so
@@ -97,6 +100,23 @@ const RATCHETS = [
       'the hook is usually deriving state (compute it during render or in a store selector)\n' +
       'or reacting to an event (do it in the handler). A deliberate omission takes\n' +
       '`// eslint-disable-next-line react-hooks/exhaustive-deps` on the line directly above\n' +
+      'the one oxlint reports, with the reason.',
+  },
+  {
+    id: 'set-state-in-effect',
+    perFile: true,
+    baseline: 'scripts/set-state-in-effect-baseline.json',
+    what: 'react(set-state-in-effect) warnings',
+    count: ({ diagnostics }) => countPerFile(diagnostics, (code) => code === 'react(set-state-in-effect)'),
+    fix:
+      SEE_THEM +
+      'A setState called straight from an effect renders twice, the first time with stale state.\n' +
+      '- reset state when a prop changes with a `key` on the component, or by comparing the\n' +
+      '  previous prop during render (https://react.dev/learn/you-might-not-need-an-effect);\n' +
+      '- compute a value from props or the store during render instead of copying it into state;\n' +
+      '- set state in the event handler, or in the async callback once its result arrives.\n' +
+      'A real sync with an outside system (layout measured in useLayoutEffect) takes\n' +
+      '`// eslint-disable-next-line react/set-state-in-effect` on the line directly above\n' +
       'the one oxlint reports, with the reason.',
   },
   {

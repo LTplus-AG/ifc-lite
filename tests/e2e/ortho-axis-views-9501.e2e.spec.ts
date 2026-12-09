@@ -79,7 +79,7 @@ test.beforeAll(async () => { server = await startViewerDevServer('ortho-axis'); 
 test.afterAll(async () => { await server?.close(); });
 
 async function loadJoint(page: Page, gpu: GpuDeviceLossWatch): Promise<void> {
-  await page.addInitScript(() => localStorage.setItem('ifc-lite-theme', 'light'));
+  await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
   await page.goto(server.url);
   await page.locator('#file-input-open').setInputFiles({
     name: 'ortho-axis-views-9501.ifc', mimeType: 'application/octet-stream', buffer: Buffer.from(jointIfc()),

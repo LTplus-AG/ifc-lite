@@ -11,7 +11,7 @@ import { isStructuralStiffnessConversion, isStructuralAssignmentConversion } fro
 import { NO_ROUND_TRIP, structuralRoundTrip } from './schema-converter-structural-diagnostics.js';
 import { varyingTarget } from './schema-converter-structural-varying.js';
 import { varyingLossEntries } from './schema-conversion-loss-varying.js';
-import { DocumentLinks } from './schema-converter-document-links.js';
+import { DocumentLinks, omitCarriedGeoref } from './schema-converter-document-links.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
@@ -33,6 +33,7 @@ import { previewUpgradeDependents } from './schema-converter-unrooted-upgrade.js
 import { holdsValue } from './step-comment-skip.js';
 import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
+import { previewIndexedCurves } from './schema-converter-indexed-curves.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
 export type EntityConversionKind =
@@ -199,7 +200,9 @@ export interface ConversionLossReport {
   /** True when the store contains a type `exportToStep(store, {schema:
    *  toSchema})` cannot write at all — the export will throw. */
   hasBlocking: boolean;
-  /** Human-readable lines, one per entry, naming the type, how many
+  /** Records rewritten as another type with nothing lost, which `hasLoss` ignores: IfcIndexedPolyCurves written as IfcPolyline (#12611). */
+  converted: readonly ConversionLossEntry[];
+  /** Human-readable lines, one per entry and converted entry, naming the type, how many
    *  instances, their express ids and which attributes do not survive. */
   describe(): string[];
 }
@@ -256,6 +259,10 @@ function entryAfterRestoration(
   };
 }
 
+/** `sourcePrePasses: false` when the export that follows runs none of an unedited full `StepExporter` export's source
+ *  pre-passes (a `MergedExporter` merge), so the records only they convert preview as refused (#12611). */
+export interface ConversionLossOptions { sourcePrePasses?: boolean }
+
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
  * Source bytes distinguish populated slots, narrowed sets and values preserved by structural
@@ -265,9 +272,11 @@ export function analyzeConversionLoss(
   store: Pick<IfcDataStore, 'entityIndex'> & Partial<Pick<IfcDataStore, 'source' | 'deferredEntityIndex'>>,
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
+  options: ConversionLossOptions = {},
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
+  let converted: readonly ConversionLossEntry[] = [];
   const { entityIndex, deferredEntityIndex, source } = store;
   const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
@@ -275,6 +284,7 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
+    const curves = inventory && options.sourcePrePasses !== false && previewIndexedCurves(inventory, fromSchema, toSchema); // #12611: as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).
@@ -300,6 +310,7 @@ export function analyzeConversionLoss(
           expressIds = expressIds.filter(id => !dependent.has(id));
         }
       }
+      if (curves) expressIds = expressIds.filter((id) => !curves.handled.has(id));
       if (expressIds.length === 0) continue;
       if (isLoss) typed.push([sourceType.toUpperCase(), expressIds, info]);
       else if (varyingAction) varying.push([sourceType.toUpperCase(), expressIds]);
@@ -313,7 +324,7 @@ export function analyzeConversionLoss(
       ? structuralRoundTrip({ entityIndex, deferredEntityIndex, source }, fromSchema, toSchema,
         [...typed.flatMap(([type, ids, info]) => (carrying(type, info) ? ids : [])), ...varying.flatMap(([, ids]) => ids)])
       : NO_ROUND_TRIP;
-    const links = new DocumentLinks();
+    const links = new DocumentLinks(); if (records && options.sourcePrePasses !== false) omitCarriedGeoref(typed, records, fromSchema, toSchema); // #12564: the CRS and map conversion records written as property sets
     try {
       if (records) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {
@@ -365,6 +376,7 @@ export function analyzeConversionLoss(
     }
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
+    if (curves) { entries.push(...curves.entries); converted = curves.converted; }
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {
@@ -381,7 +393,8 @@ export function analyzeConversionLoss(
     entries,
     hasLoss: entries.length > 0,
     hasBlocking: entries.some((e) => e.kind === 'blocked'),
-    describe: () => entries.flatMap((entry) => entry.recordGroups
-      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]),
+    converted,
+    describe: () => [...entries.flatMap((entry) => entry.recordGroups
+      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]), ...converted.map((entry) => describeEntry(entry))],
   };
 }

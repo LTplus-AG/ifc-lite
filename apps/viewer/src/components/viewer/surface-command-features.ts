@@ -22,9 +22,12 @@ import { surfaceCommand, type SurfaceCommandId } from './surface-command-registr
 export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureId | readonly FeatureId[]>>> = {
   // `tool:<name>` rows, the authoring tools included, come from `lib/features/tools`.
   ...toolFeatureRows('tool:'),
+  // Walk from a point ends in the Walk tool: off with it (#12224).
+  'tool:walkFromPoint': 'tools.walk',
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
   'view:lighting': PANEL_FEATURE.environment,
+  'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,
   'vis:toggle-presentation': PANEL_FEATURE.presentation,
 

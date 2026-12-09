@@ -116,5 +116,6 @@ export const flowPanelFr = {
   'flowPanel.publish.reason.noWrites': 'La dernière exécution n’a rien écrit à publier',
   'flowPanel.publish.reason.nothingPending': 'Les modifications de cette exécution ne sont plus en attente : elles ont déjà été publiées ou annulées. Exécutez à nouveau le graphe pour publier.',
   'flowPanel.publish.keptPending': 'La couche a été publiée, mais une autre modification a été effectuée pendant son chargement ; rien n’a donc été effacé. Annulez vous-même les modifications de cette exécution, sinon elles seront appliquées deux fois.',
+  'flowPanel.publish.notLoaded': 'La couche a été publiée sur « {ref} » mais ne s’est pas chargée. Les modifications de cette exécution encore en attente y figurent déjà ; les publier à nouveau ajoute une deuxième couche.',
   'flowPanel.publish.reason.otherEdits': 'D’autres modifications sont en attente en dehors de cette exécution. Publiez-les ou annulez-les d’abord depuis le panneau Couches — Publier ici ne capture que ce que le graphe a écrit et supprimerait sinon ces modifications.',
 } satisfies Catalogue;

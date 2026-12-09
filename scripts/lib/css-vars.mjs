@@ -29,7 +29,7 @@ function stripCssComments(css) {
 
 /**
  * Returns the set of custom-property names declared anywhere in a CSS
- * source string — `:root`, `.dark`, `.colorful`, `@theme`, any selector.
+ * source string — `:root`, `.dark`, `@theme`, any selector.
  * The gate does not care WHICH selector defines a var, only that some rule
  * in the viewer's CSS does — matching the issue's charter ("not defined
  * anywhere in the viewer's CSS ... including @theme blocks").

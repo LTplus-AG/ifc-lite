@@ -38,7 +38,6 @@ import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ACTIVE_TAB_CLASS } from '@/components/ui/active-state';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { IDSPanel } from '@/components/viewer/IDSPanel';
 import { IDSPanelResults } from '@/components/viewer/IDSPanelResults';
@@ -262,7 +261,7 @@ function SourceToggle() {
         <TabsTrigger
           key={source}
           value={source}
-          className={`rounded px-2 py-1 text-xs transition-colors ${ACTIVE_TAB_CLASS}`}
+          className="px-2 py-1"
         >
           {t(labelKey)}
         </TabsTrigger>
@@ -285,7 +284,7 @@ function AuthoringState({ info, models }: AuthoringStateProps) {
       <div className="flex-1 min-h-0 overflow-auto p-3" {...tourAnchor(TOUR_ANCHORS.ruleEditor)}>
         <RuleSetEditor file={info.file} onChange={info.setFile} models={models} />
       </div>
-      {info.error && <p className="px-3 pb-1 text-xs text-danger">{info.error}</p>}
+      {info.error && <p role="alert" className="px-3 pb-1 text-xs text-danger">{info.error}</p>}
       {info.idsSummary && <IdsSummary summary={info.idsSummary} onDismiss={info.dismissIdsSummary} />}
       <div className="flex items-center gap-2 p-3 border-t">
         <Button type="button" size="sm" variant="outline" className="h-8" onClick={info.save}>

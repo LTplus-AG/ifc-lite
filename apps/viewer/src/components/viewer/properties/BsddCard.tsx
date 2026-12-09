@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { BookOpen, Plus, Check, ExternalLink, ChevronDown, ChevronRight, ArrowRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { IconButton } from '@/components/ui/icon-button';
@@ -151,9 +152,7 @@ export function BsddCard({
   // leaves `entityType` (and the fetch above) unchanged. Without this the "N
   // added · Edit in Properties" bar and the per-row check marks leak onto the
   // next element (issue #1107 review).
-  useEffect(() => {
-    setAddedKeys(new Set());
-  }, [entityId, modelId]);
+  if (useChanged([entityId, modelId])) setAddedKeys(new Set());
 
   // Group properties by property set name
   const groupedProps = useMemo(() => {
@@ -362,7 +361,7 @@ export function BsddCard({
         <button
           type="button"
           onClick={goToProperties}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border-2 border-ok-border bg-ok-surface px-3 py-2 text-xs font-semibold text-ok hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md border-2 border-ok-border bg-ok-surface px-3 py-2 text-xs font-semibold text-ok hover:bg-accent transition-colors"
         >
           <Check className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{t('properties.bsdd.editedCount', localeCount(locale, editableAddedCount))}</span>
@@ -393,35 +392,35 @@ export function BsddCard({
         return (
           <div
             key={psetName}
-            className="border-2 border-sky-200/60 dark:border-sky-800/40 bg-sky-50/20 dark:bg-sky-950/10 w-full overflow-hidden"
+            className="border-2 border-line-strong bg-muted w-full overflow-hidden"
           >
             {/* Pset header */}
             <button
-              className="flex items-center gap-1.5 w-full p-2 hover:bg-sky-50 dark:hover:bg-sky-900/20 text-left transition-colors overflow-hidden"
+              className="flex items-center gap-1.5 w-full p-2 hover:bg-accent text-left transition-colors overflow-hidden"
               onClick={() => togglePset(psetName)}
             >
               {isExpanded ? (
-                <ChevronDown className="h-3 w-3 text-sky-500 shrink-0" />
+                <ChevronDown className="h-3 w-3 text-foreground shrink-0" />
               ) : (
-                <ChevronRight className="h-3 w-3 text-sky-500 shrink-0" />
+                <ChevronRight className="h-3 w-3 text-foreground shrink-0" />
               )}
-              <span className="font-bold text-xs text-sky-800 dark:text-sky-300 truncate flex-1 min-w-0">
+              <span className="font-bold text-xs text-foreground truncate flex-1 min-w-0">
                 {psetName}
               </span>
-              <span className="text-2xs font-mono bg-sky-100 dark:bg-sky-900/50 px-1 py-0.5 border border-sky-200 dark:border-sky-800 text-sky-600 dark:text-sky-400 shrink-0">
+              <span className="text-2xs font-mono bg-muted px-1 py-0.5 border border-line-strong text-foreground shrink-0">
                 {formatLocaleNumber(locale, props.length)}
               </span>
               {/* A quantity needs its own value, so a Qto_* set has no bulk add (#8407). */}
               {canEdit && addableCount > 0 && !isQto && (
                 <IconButton
                   label={t('properties.bsdd.addAllTooltip', localeCount(locale, addableCount))}
-                  className="h-5 w-5 p-0 shrink-0 hover:bg-sky-200 dark:hover:bg-sky-800"
+                  className="h-5 w-5 p-0 shrink-0 hover:bg-accent"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleAddAllInPset(psetName, props);
                   }}
                 >
-                  <Plus className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                  <Plus className="h-3 w-3 text-foreground " />
                 </IconButton>
               )}
               {allAlreadyExist && (
@@ -431,7 +430,7 @@ export function BsddCard({
 
             {/* Properties */}
             {isExpanded && (
-              <div className="border-t-2 border-sky-200/60 dark:border-sky-800/40 divide-y divide-sky-100 dark:divide-sky-900/30">
+              <div className="border-t-2 border-line-strong divide-y divide-line-strong">
                 {props.map((prop) => {
                   const existKey = makeKey(prop);
                   const addedKey = `${psetName}:${prop.name}`;
@@ -443,7 +442,7 @@ export function BsddCard({
                       className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs overflow-hidden ${
                         alreadyExists
                           ? 'bg-ok-surface'
-                          : 'hover:bg-sky-50/50 dark:hover:bg-sky-900/20'
+                          : 'hover:bg-accent'
                       }`}
                     >
                       <Tooltip>
@@ -471,10 +470,10 @@ export function BsddCard({
                       ) : (
                         <IconButton
                           label={t('properties.bsdd.addToElementTooltip')}
-                          className="h-5 w-5 p-0 shrink-0 hover:bg-sky-200 dark:hover:bg-sky-800"
+                          className="h-5 w-5 p-0 shrink-0 hover:bg-accent"
                           onClick={() => handleAddProperty(psetName, prop)}
                         >
-                          <Plus className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                          <Plus className="h-3 w-3 text-foreground " />
                         </IconButton>
                       )}
                     </div>
@@ -492,7 +491,7 @@ export function BsddCard({
           href={`https://search.bsdd.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/${entityType}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-1 text-2xs text-sky-500/70 hover:text-sky-600 transition-colors"
+          className="flex items-center gap-1 text-2xs text-foreground hover:text-foreground transition-colors"
         >
           <ExternalLink className="h-2.5 w-2.5" />
           {t('properties.bsdd.viewOnBsdd')}

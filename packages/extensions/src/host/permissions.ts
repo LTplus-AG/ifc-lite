@@ -23,7 +23,7 @@
  *   viewer.<any>    → viewer: true
  *   export.<any>    → export: true, files: true
  *   storage.local   → (handled by ctx.storage; no sandbox flag)
- *   network.fetch:* → (handled by ctx.fetch; no sandbox flag)
+ *   network.fetch:* → network: true  // request bridge checks each host
  *   command.invoke  → (handled by host dispatcher; no sandbox flag)
  *   ui.<any>        → (slot system; no sandbox flag)
  *
@@ -49,15 +49,16 @@ export interface SandboxPermissionsLike {
   lens?: boolean;
   export?: boolean;
   files?: boolean;
+  network?: boolean;
+  semantic?: boolean;
 }
 
 /**
  * Derive sandbox permissions from a granted capability set.
  *
  * Every flag defaults to false unless at least one capability in the
- * set unlocks it. Anything not gated by a SandboxPermissions flag
- * (storage, network, command, ui) is the caller's responsibility — the
- * runtime handles those via the `ctx` object, not the sandbox.
+ * set unlocks it. The network flag enables the namespace; the request bridge
+ * checks the installed grants before sending each request.
  */
 export function capabilitiesToPermissions(
   grants: readonly Capability[],
@@ -71,6 +72,8 @@ export function capabilitiesToPermissions(
     lens: true, // metadata only — always available
     export: false,
     files: false,
+    network: false,
+    semantic: false,
   };
 
   for (const cap of grants) {
@@ -102,7 +105,13 @@ export function capabilitiesToPermissions(
         perms.export = true;
         perms.files = true;
         break;
-      // storage, network, command, ui — outside the sandbox flag surface.
+      case 'network':
+        if (cap.action === 'fetch') perms.network = true;
+        break;
+      case 'semantic':
+        if (cap.action === 'evaluate') perms.semantic = true;
+        break;
+      // storage, command, ui — outside the sandbox flag surface.
     }
   }
 

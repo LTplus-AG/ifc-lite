@@ -15,7 +15,7 @@ import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, measureTextContrastOnSurfa
 import { extractClassNameAfter } from './extract-classname';
 import { WCAG_AA_NORMAL_TEXT } from './wcag';
 
-const THEMES: Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: Theme[] = ['light', 'dark'];
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SEARCHABLE_SELECT = join(HERE, '../../components/viewer/SearchableSelect.tsx');
 const EXECUTABLE_CODE_BLOCK = join(HERE, '../../components/viewer/chat/ExecutableCodeBlock.tsx');
@@ -94,7 +94,7 @@ describe('semantic text surfaces meet WCAG AA (#4792)', () => {
       const searchEmptyClass = extractClassNameAfter(SEARCHABLE_SELECT, '{filtered.length === 0 && (\n              <div ');
       const ratio = await measureTextContrastOnSurface(
         theme,
-        'popover-surface bg-white dark:bg-zinc-800',
+        'bg-popover',
         searchEmptyClass,
       );
       assert.ok(ratio >= WCAG_AA_NORMAL_TEXT, `search empty-state contrast was ${ratio.toFixed(2)}:1 in ${theme}`);
@@ -129,8 +129,9 @@ describe('semantic text surfaces meet WCAG AA (#4792)', () => {
       MODEL_TAG_EDITOR,
       'onClick={() => deleteModelTag(tag.id)}\n                  ',
     );
-    const colors = await measureTextHoverColors('light', deleteButtonClass, 'text-red-500');
+    // IFClite: a destructive action is never red; its hover goes to full ink.
+    const colors = await measureTextHoverColors('light', deleteButtonClass, 'text-foreground');
     assert.notEqual(colors.before, colors.after, 'hover must visibly change the delete action');
-    assert.equal(colors.after, colors.expected, 'hover:text-red-500 must win the accessible base ink override');
+    assert.equal(colors.after, colors.expected, 'hover:text-foreground must win the accessible base ink override');
   });
 });

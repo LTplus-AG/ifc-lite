@@ -108,6 +108,17 @@ export function printJson(data: unknown): void {
 }
 
 /**
+ * Parse an `--id` value as a STEP express ID: digits, optionally `#`-prefixed
+ * (`42`, `#42`). Anything else is `undefined`. `parseInt` read the leading
+ * digits of anything ("3WWqaXu9..." -> 3, "42abc" -> 42), so a GlobalId or a
+ * typo silently named a different, real entity.
+ */
+export function parseExpressId(raw: string): number | undefined {
+  const m = /^#?(\d+)$/.exec(raw.trim());
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
  * Print an error to stderr and exit.
  */
 export function fatal(message: string): never {

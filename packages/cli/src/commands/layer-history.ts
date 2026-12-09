@@ -18,6 +18,7 @@ import {
   computeStackHash,
   createProvenanceManifest,
   getProvenance,
+  readProvenance,
   setProvenance,
 } from '@ifc-lite/ifcx';
 import {
@@ -64,11 +65,15 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
   const entries: LogEntry[] = [];
   for (let i = ids.length - 1; i >= 0; i--) {
     const id = ids[i];
-    const manifest = getProvenance(loadLayer(store, id));
+    // A layer from another tool carries an unvalidated manifest: it may be null, lack an author,
+    // or store a principal that is blank or not a string, and none of those names anyone (#12203).
+    // readProvenance reads the first three; a blank principal names nobody, like a missing one.
+    const manifest = readProvenance(loadLayer(store, id));
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
-      entry.authorKind = manifest.author.kind;
-      entry.principal = manifest.author.principal;
+      const { kind, principal } = manifest.author;
+      entry.authorKind = kind;
+      entry.principal = principal?.trim() ? principal : undefined;
       entry.created = manifest.created;
       entry.intent = manifest.intent;
     }
@@ -96,9 +101,8 @@ export async function layerLogCommand(args: string[]): Promise<void> {
       process.stdout.write(`${entry.shortId}  (no manifest)\n`);
       continue;
     }
-    process.stdout.write(
-      `${entry.shortId}  ${entry.authorKind}:${entry.principal}  ${entry.created}  ${entry.intent}\n`
-    );
+    const author = [entry.authorKind, entry.principal ?? 'unknown'].filter(Boolean).join(':');
+    process.stdout.write(`${entry.shortId}  ${author}  ${entry.created ?? '-'}  ${entry.intent ?? '-'}\n`);
   }
 }
 
@@ -281,7 +285,8 @@ export function rebaseLayerOnto(
 ): RebaseOutcome {
   const candidateId = resolveLayerId(store, layerId);
   const candidate = loadLayer(store, candidateId);
-  const manifest = getProvenance(candidate);
+  const manifest = readProvenance(candidate);
+  const { kind, principal } = manifest?.author ?? {};
   const entry = requireRef(store, ontoRef);
 
   const oldBase = resolveAncestor(store, entry.layers, manifest?.base ?? null);
@@ -297,11 +302,16 @@ export function rebaseLayerOnto(
   }
 
   const manifestOut = createProvenanceManifest({
-    // A stored blank principal names nobody (older layers could carry one):
-    // the rebased layer is new, so it is authored by whoever rebases it.
-    author: manifest?.author?.principal?.trim()
-      ? manifest.author
-      : { kind: 'human', principal: options.principal ?? defaultPrincipal() },
+    // A missing or blank stored principal (older layers, other tools) names
+    // nobody: the rebased layer is new, so whoever rebases it is its author.
+    // The kind never relaxes the approval gate: a known one is kept, an
+    // unreadable one becomes `agent`, the kind that always needs approval.
+    author: {
+      ...(principal?.trim()
+        ? { ...getProvenance(candidate)?.author, principal }
+        : { principal: options.principal ?? defaultPrincipal() }),
+      kind: kind ?? 'agent',
+    },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },
     created: options.created,

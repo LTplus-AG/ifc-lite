@@ -18,7 +18,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { getCompleteEntityIndex, getMaxExpressId, type ExportEntityRef } from './entity-iteration.js';
+import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type ExportEntityRef } from './entity-iteration.js';
 
 const ref = (type: string, byteOffset: number): ExportEntityRef => ({ type, byteOffset, byteLength: 10 });
 
@@ -125,5 +125,29 @@ describe('getMaxExpressId', () => {
       },
     } as unknown as IfcDataStore);
     expect(getMaxExpressId(index)).toBe(50);
+  });
+});
+
+describe('inSourceOrder (#12719)', () => {
+  const order = (entries: Array<[number, number]>) =>
+    [...inSourceOrder(getCompleteEntityIndex({ entityIndex: { byId: new Map(entries.map(([id, at]) => [id, ref('T', at)])) } } as unknown as IfcDataStore))]
+      .map(([id, r]) => [id, r.byteOffset]);
+
+  it('returns an index already in source order as is', () => {
+    const index = getCompleteEntityIndex(storeWithoutDeferred());
+    expect(inSourceOrder(index)).toBe(index);
+  });
+
+  it('merges the primary index and deferred atoms by byte offset', () => {
+    const store = storeWithDeferred();
+    (store.entityIndex.byId as unknown as Map<number, ExportEntityRef>).set(3, ref('IFCWALL', 50));
+    const ids = [...inSourceOrder(getCompleteEntityIndex(store))].map(([id]) => id);
+    expect(ids).toEqual([1, 2, 7, 3, 8, 9]);
+  });
+
+  it('sorts records out of id order by byte offset, keeping their refs', () => {
+    expect(order([[1, 30], [2, 0], [3, 50], [4, 10], [5, 40]])).toEqual([[2, 0], [4, 10], [1, 30], [5, 40], [3, 50]]);
+    const [[, first]] = [...inSourceOrder(getCompleteEntityIndex({ entityIndex: { byId: new Map([[1, ref('A', 9)], [2, ref('B', 0)], [3, ref('C', 5)]]) } } as unknown as IfcDataStore))];
+    expect(first).toEqual(ref('B', 0));
   });
 });

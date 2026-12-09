@@ -18,6 +18,7 @@ export const settingsFr = {
   "settings.featureFlags.saveFailed": "Impossible d’enregistrer ce réglage dans ce navigateur.",
   "settings.general.appearanceTitle": "Apparence",
   "settings.general.theme": "Thème",
+  "settings.general.themeSystem": "Système",
   "settings.general.themeLight": "Clair",
   "settings.general.themeDark": "Sombre",
   "settings.general.helpersTitle": "Aides",

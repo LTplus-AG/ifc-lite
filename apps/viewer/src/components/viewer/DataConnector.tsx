@@ -13,6 +13,7 @@ import { useToolDialog, type ToolDialogProps } from './useToolDialog';
  */
 
 import { useState, useCallback, useMemo, useRef, useEffect, type DragEvent } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Upload, FileSpreadsheet, Link2, Check, AlertCircle, Eye, Play, ChevronRight, ListChecks } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -54,7 +55,8 @@ import { Separator } from '@/components/ui/separator';
 import { ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
 import { useViewerStore } from '@/store';
 import { useTranslation, localeCount } from '@/i18n';
-import { canMutateData, dataMutationPermission, mutationDenialKey } from '@/store/mutation-permission';
+import { canMutateData, mutationDenialKey } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { defaultAuthoringModelId } from '@/lib/model-placement/history';
 import { PropertyValueType } from '@ifc-lite/data';
 import {
@@ -95,7 +97,6 @@ export function DataConnector(props: ToolDialogProps) {
   const models = useViewerStore(s => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const mutationViews = useViewerStore(s => s.mutationViews);
-  const collabEditRole = useViewerStore((s) => s.collabRole);
   // Also get legacy single-model state for backward compatibility
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
@@ -106,13 +107,12 @@ export function DataConnector(props: ToolDialogProps) {
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const { trigger } = props;
   const [open, setOpen] = useToolDialog(props);
+  const activeModelId = useViewerStore(s => s.activeModelId);
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   // Importing data edits properties in place, like the Properties panel (#9296).
-  // The properties run decides the wording while a server model's properties load or after they fail.
-  const serverPropertiesRuns = useViewerStore((s) => s.serverPropertiesRuns);
-  const editPermission = useMemo(() => dataMutationPermission(useViewerStore.getState(), selectedModelId),
-    [collabEditRole, selectedModelId, models, serverPropertiesRuns]);
-  const canEditInSession = editPermission.allowed;
+  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
+  const editDenial = useMutationDenialReason(selectedModelId, 'data');
+  const canEditInSession = editDenial === null;
 
   // Raw CSV content
   const [csvContent, setCsvContent] = useState<string>('');
@@ -178,18 +178,17 @@ export function DataConnector(props: ToolDialogProps) {
   }, [models, selectedModelId, legacyIfcDataStore, legacyGeometryResult]);
 
   // Default to the active model: Undo replays the active model's history (#5958).
-  useEffect(() => {
-    if (open && !modelList.some(model => model.id === selectedModelId)) {
-      setSelectedModelId(defaultAuthoringModelId(modelList, useViewerStore.getState().activeModelId));
-    }
-  }, [open, modelList, selectedModelId]);
+  if (open && !modelList.some(model => model.id === selectedModelId)) {
+    const fallbackId = defaultAuthoringModelId(modelList, activeModelId);
+    if (fallbackId !== selectedModelId) setSelectedModelId(fallbackId);
+  }
   const selectedView = mutationViewIdentity(mutationViews.get(selectedModelId));
   const isCurrent = useAuthoringOperation(open, selectedModelId, selectedModel?.ifcDataStore, selectedView);
   const isDraftCurrent = useCallback(() => isCurrent() && draftGeneration === fileReadGeneration.current, [isCurrent, draftGeneration]);
-  useEffect(() => { setIsProcessing(false); setImportProgress(null); }, [isDraftCurrent]);
-  useEffect(() => {
+  if (useChanged([isDraftCurrent])) { setIsProcessing(false); setImportProgress(null); }
+  if (useChanged([selectedModelId, selectedModel?.ifcDataStore, selectedView])) {
     setImportDirty(true); setImportStats(null); setMatchResults(null); setAiMapping(null); setReview(null); setError(null);
-  }, [selectedModelId, selectedModel?.ifcDataStore, selectedView]);
+  }
 
   // Ensure mutation view exists for selected model
   useEffect(() => {
@@ -490,10 +489,7 @@ export function DataConnector(props: ToolDialogProps) {
   }, [importProgress, scrollToBottom]);
 
   // Mark config dirty when match/mapping settings change after a completed import
-  useEffect(() => {
-    if (importStats) setImportDirty(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only fire on config changes, not importStats itself
-  }, [matchType, matchColumn, matchPset, matchProp, mappings]);
+  if (useChanged([matchType, matchColumn, matchPset, matchProp, mappings]) && importStats) setImportDirty(true);
 
   // Stats from match results
   const matchStats = useMemo(() => {
@@ -901,7 +897,7 @@ export function DataConnector(props: ToolDialogProps) {
               isProcessing ||
               !importDirty
             }
-            title={editPermission.allowed ? undefined : t(mutationDenialKey(editPermission.reason))}
+            title={editDenial === null ? undefined : t(mutationDenialKey(editDenial))}
           >
             {isProcessing && importProgress ? (
               <>

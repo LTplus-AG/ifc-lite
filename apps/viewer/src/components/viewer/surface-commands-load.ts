@@ -16,7 +16,7 @@ export const LOAD_SURFACE_COMMANDS = [
   {
     id: 'file:cancel-load', labelKey: 'commandPalette.file.cancelLoad.label',
     keywords: 'cancel stop abort loading model', keywordsKey: 'commandPalette.file.cancelLoad.keywords',
-    category: 'File', icon: CircleX, surfaces: ['palette'], enabled: () => true,
+    category: 'File', icon: CircleX, surfaces: ['palette', 'mobile'], enabled: () => true,
     run: c => { c.loadRecovery?.cancel(); },
   },
   {

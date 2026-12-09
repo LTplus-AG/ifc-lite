@@ -94,20 +94,36 @@
     // fails a per-file RISE (scripts/exhaustive-deps-baseline.json). Directives
     // spelled `eslint-disable-next-line react-hooks/exhaustive-deps` suppress it.
     "react/exhaustive-deps": "warn",
-    // The React Compiler rules oxlint ships in its react correctness set:
-    // ~870 hits, untriaged. At warn they would quadruple lint's warning output
-    // and bury everything else, so they stay off until #12220 triages them.
-    "react/globals": "off",
+    // The React Compiler rules in oxlint's react correctness set, triaged in
+    // #12220. This repo does not build with the React Compiler, so a rule that
+    // only guards what the compiler can memoize is off.
+    //
+    // 169 hits, all tests capturing a hook's return in a module variable;
+    // off for tests in the overrides below. Production code has none.
+    "react/globals": "error",
+    // 41: deferred closures read as TDZ, DOM writes in effects, test probes.
     "react/immutability": "off",
+    // 8, all useVirtualizer: only stops the compiler memoizing the caller.
     "react/incompatible-library": "off",
+    // 17: compiler-only; missing deps are exhaustive-deps' job.
     "react/preserve-manual-memoization": "off",
+    // 14, all Date.now()/new Date() for a stamp, default or expiry check.
     "react/purity": "off",
+    // 390: latest-value refs, incremental geometry caches in useMemo,
+    // useRef(init).current. Deliberate here, the store pattern of the viewer.
     "react/refs": "off",
-    "react/set-state-in-effect": "off",
-    "react/set-state-in-render": "off",
+    // 219, many real (state reset or copied from props in an effect): WARN, and
+    // scripts/check-lint-ratchets.mjs fails a per-file RISE
+    // (scripts/set-state-in-effect-baseline.json). Burn-down: #12305.
+    "react/set-state-in-effect": "warn",
+    // 1 each, one site (setState inside a useMemo in TaskEditCard), fixed.
+    "react/set-state-in-render": "error",
+    "react/void-use-memo": "error",
+    // 4, all icon components picked from a module-level registry.
     "react/static-components": "off",
+    // 4: spread dependency lists (exhaustive-deps directives cover them) and
+    // one useCallback(fn, [fn]) in a test. Compiler-only.
     "react/use-memo": "off",
-    "react/void-use-memo": "off",
     // #5204: `@ifc-lite/data`'s raw ENTITIES_IFC4 lists 24 entities IFC4 does
     // not declare and a `TagList` IFC4 never had. Production code reads the
     // checked table instead; the overrides below are the files allowed the
@@ -133,6 +149,12 @@
         "**/test/**"
       ],
       "rules": { "no-restricted-imports": "off" }
+    },
+    {
+      // #12220: hook tests capture the hook's return value in a module
+      // variable from a probe component. That is the harness, not a defect.
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/test/**"],
+      "rules": { "react/globals": "off" }
     },
     {
       // #5403: the raw capture methods throw InvalidStateError / NotFoundError

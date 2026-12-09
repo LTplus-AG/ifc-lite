@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check } from 'lucide-react';
 import type { Clash } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
@@ -59,7 +60,7 @@ export function ClashGroupApply({ draft, clashes, enabled, origin, onApplied }: 
     return () => { current = false; };
     // Re-plan whenever the target workspace's stored content may have moved.
   }, [groups, clashes, target, name, library.activeId, library.entries, activeName, reload, t]);
-  useEffect(() => setConfirmed(false), [plan]);
+  if (useChanged([plan])) setConfirmed(false);
   const ready = plan?.ok ? plan.plan : null;
   const apply = async () => {
     if (!ready) return;

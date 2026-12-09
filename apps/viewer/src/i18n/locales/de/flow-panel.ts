@@ -116,5 +116,6 @@ export const flowPanelDe = {
   'flowPanel.publish.reason.noWrites': 'Die letzte Ausführung hat nichts geschrieben, das veröffentlicht werden könnte',
   'flowPanel.publish.reason.nothingPending': 'Die Bearbeitungen dieser Ausführung sind nicht mehr ausstehend: Sie wurden bereits veröffentlicht oder rückgängig gemacht. Führen Sie den Graphen erneut aus, um zu veröffentlichen.',
   'flowPanel.publish.keptPending': 'Die Ebene wurde veröffentlicht, aber während des Ladens wurde eine weitere Bearbeitung vorgenommen, daher wurde nichts geleert. Machen Sie die Bearbeitungen dieser Ausführung selbst rückgängig, sonst werden sie doppelt angewendet.',
+  'flowPanel.publish.notLoaded': 'Die Ebene wurde auf „{ref}“ veröffentlicht, aber nicht geladen. Noch ausstehende Bearbeitungen dieser Ausführung sind bereits darin enthalten; erneutes Veröffentlichen fügt eine zweite Ebene hinzu.',
   'flowPanel.publish.reason.otherEdits': 'Außerhalb dieser Ausführung stehen weitere Bearbeitungen aus. Veröffentlichen Sie sie zuerst im Bereich Ebenen oder machen Sie sie dort rückgängig – Veröffentlichen erfasst hier nur, was der Graph geschrieben hat, und würde sie sonst verwerfen.',
 } satisfies Catalogue;

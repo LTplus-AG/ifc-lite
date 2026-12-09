@@ -371,7 +371,10 @@ describe('room spatial context (#6499)', () => {
     const valid = createRoomSpatialContext(a.ifcDataStore!, frame);
     for (const bad of [null, [], { ...valid, version: 2 }, { ...valid, lengthUnitScale: -1 },
       { ...valid, coordinateInfo: { ...frame, originShift: { x: Infinity, y: 0, z: 0 } } },
-      { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:32760', mapUnitScale: NaN } } }]) {
+      { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:32760', mapUnitScale: NaN } } },
+      // #12262: an ePSet_RigidOperation reports the ePSet source; it is refused like an IfcRigidOperation.
+      { ...valid, georeferencing: { hasGeoreference: true, source: 'ePSetMapConversion',
+        mapConversion: { id: 1, operation: 'rigidOperation', sourceCRS: 0, targetCRS: 0, eastings: 8.5, northings: 47.25, orthogonalHeight: 0 } } }]) {
       assert.throws(() => decodeRoomSpatialContext(bad), /invalid or unsupported spatial metadata/);
     }
   });

@@ -7,6 +7,11 @@ import type { NewEntity } from './types.js';
 import { observeEntityAttributes, withoutEntityExposure } from './entity-read-barrier.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 
+// Every `declare`d field of NewEntityMap. A field missing here is enumerable,
+// and Safari then fails to clone the map (see the constructor).
+const INDEX_FIELDS = ['positions', 'tailId', 'nextPosition', 'byReference', 'referencesById', 'byType',
+  'exposed', 'exposureCallback', 'weakSelf', 'slots', 'exposureListeners'] as const;
+
 /**
  * The overlay's created entities, still an ordinary `Map` by express id, plus
  * a per-class index kept in step with every write (#5413).
@@ -21,7 +26,7 @@ import { restoreEntityOrder } from './restore-entity-order.js';
 export class NewEntityMap extends Map<number, NewEntity> {
   // Lazy, and `declare`d so no runtime field is emitted: `Map`'s constructor
   // calls `set` before subclass fields initialise, and an emitted field would
-  // then reset whatever `super(entries)` had indexed.
+  // then reset whatever `super(entries)` had indexed. List each in INDEX_FIELDS.
   declare private positions?: Map<number, { position: number; previous: number | null; next: number | null }>;
   declare private tailId?: number;
   declare private nextPosition?: number;
@@ -33,6 +38,17 @@ export class NewEntityMap extends Map<number, NewEntity> {
   declare private weakSelf?: WeakRef<NewEntityMap>;
   declare private slots?: ReferenceSlotIndex;
   declare private exposureListeners?: Set<(id: number) => void>;
+
+  constructor(entries?: Iterable<readonly [number, NewEntity]> | null) {
+    super(entries);
+    // WebKit structured-clones a Map's own enumerable properties, so the
+    // exposure callback and WeakRef made every snapshot of this map throw
+    // DataCloneError there (#12459, #12460, #12461). Non-enumerable fields
+    // are skipped; later assignments keep the property non-enumerable.
+    for (const field of INDEX_FIELDS) {
+      Object.defineProperty(this, field, { value: Reflect.get(this, field), writable: true, enumerable: false, configurable: true });
+    }
+  }
 
   override set(expressId: number, entity: NewEntity): this {
     this.positions ??= new Map();

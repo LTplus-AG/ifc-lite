@@ -17,7 +17,7 @@
  */
 
 const ARCH = '/samples/building-architecture.ifc';
-const DESKTOP = { width: 1600, height: 1000 };
+export const DESKTOP = { width: 1600, height: 1000 };
 
 /** First express id of an IFC type in the first loaded model. */
 async function firstOfType(page, ...types) {
@@ -88,11 +88,16 @@ async function openInfoDialog(page, tab) {
 async function openSettingsDialog(page, { toEnd = false } = {}) {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('ifc-lite:open-settings', { detail: { section: 'general' } })));
   await page.waitForSelector('[data-settings-dialog]');
-  // General mounts two groups lazily, about 1.5 s after the dialog opens and
-  // after the network is already idle. Wait until the dialog's content has
-  // stopped growing for a full second (bounded at 8 s), so neither scene shows
-  // partial content and the end scene scrolls the full body.
-  await page.waitForLoadState('networkidle');
+  // Old reference builds settle at network idle. Newer ones can keep
+  // fetching in the background after both lazy settings groups have mounted.
+  // In either case the layout stabilisation below still runs.
+  await Promise.any([
+    page.waitForLoadState('networkidle'),
+    Promise.all([
+      page.locator('#settings-ifc-shared-vertical').waitFor({ state: 'attached' }),
+      page.locator('[id^="settings-landxml-"]').first().waitFor({ state: 'attached' }),
+    ]),
+  ]);
   await page.evaluate(async () => {
     const dialog = document.querySelector('[data-settings-dialog]');
     const size = () => {
@@ -269,6 +274,12 @@ export const SCENES = [
         }, cancel);
       },
     }))),
+  {
+    id: 'desktop-settings',
+    title: 'Desktop, Settings open: every section in the side list',
+    model: ARCH,
+    async run({ page }) { await openSettingsDialog(page); },
+  },
   {
     id: 'mobile-settings',
     title: 'Phone, Settings open',

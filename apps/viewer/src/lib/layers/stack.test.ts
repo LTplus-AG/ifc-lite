@@ -85,6 +85,19 @@ describe('layerStackEntry', () => {
     assert.equal(entry.checksPassed, 0, 'a null check is never a pass');
   });
 
+  it('reads a blank principal, intent or created as missing, like the provenance panel (#12404)', () => {
+    const f = file([{ path: 'a', attributes: {} }], { author: { kind: 'human', principal: 'alice' }, intent: 'x', base: null });
+    (f.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
+      ...(f.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] as object,
+      author: { kind: 'human', principal: '   ' },
+      intent: '',
+      created: ' ',
+    };
+    const entry = layerStackEntry(layer({ file: f }));
+    assert.equal(entry.authorKind, 'human');
+    assert.deepEqual([entry.authorPrincipal, entry.intent, entry.created], [undefined, undefined, undefined]);
+  });
+
   it('rejects an author kind outside the known set', () => {
     const f = file([{ path: 'a', attributes: {} }], {
       author: { kind: 'human', principal: 'alice' },

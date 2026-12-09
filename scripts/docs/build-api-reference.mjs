@@ -35,7 +35,7 @@ try {
   const app = await Application.bootstrap({ entryPoints: [...entries.values()], tsconfig: config,
     entryPointStrategy: 'resolve', alwaysCreateEntryPointModule: true,
     name: 'IFClite TypeScript API', readme: 'none', disableSources: true,
-    favicon: join(root, 'apps/landing/favicon.svg'),
+    favicon: join(root, 'packages/brand/mark/mark-favicon.svg'),
     excludePrivate: true, excludeInternal: true, excludeExternals: true,
     includeVersion: false, githubPages: false,
     navigationLinks: { Guides: 'https://ifclite.dev/docs/guide/quickstart/', Packages: 'https://ifclite.dev/docs/api/typescript/' } });

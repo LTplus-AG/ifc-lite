@@ -2,20 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import { useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
+import { useViewerRuntimeReady } from '@/sdk/lazy-viewer-runtime';
 import { panelTitleKey } from './registry';
 import type { DeferredPanelLoader, PanelModule } from './deferred-panel-modules';
 export type { DeferredPanelLoader } from './deferred-panel-modules';
 
-type DeferredPanelId = 'bcf' | 'validation' | 'lens' | 'gantt' | 'lists' | 'extensions';
-const labels = { bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel', lists: 'Lists panel', extensions: 'Extensions panel' } as const;
+type DeferredPanelId = 'bcf' | 'validation' | 'lens' | 'gantt' | 'lists' | 'extensions' | 'render';
+const labels = { bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel', lists: 'Lists panel', extensions: 'Extensions panel', render: 'Render panel' } as const;
 
-/** True only inside a host that always renders its own title and Close. */
-export const PanelHostHeaderContext = createContext(false);
+// Lives beside PanelHeader, which reads it; re-exported for existing callers.
+export { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
 type PanelOutcome = { state: 'pending' } | { state: 'ready'; module: PanelModule } | { state: 'failed'; error: unknown };
 type PanelResource = { outcome: PanelOutcome; settled: Promise<void> };
 const resources = new WeakMap<DeferredPanelLoader, PanelResource>();
@@ -36,7 +37,10 @@ function resourceFor(load: DeferredPanelLoader): PanelResource {
   return resource;
 }
 
-function LoadedBody({ load, onClose, fallback }: { load: DeferredPanelLoader; onClose: () => void; fallback: ReactNode }) {
+function LoadedBody({ load, onClose, fallback, requiresRuntime }: {
+  load: DeferredPanelLoader; onClose: () => void; fallback: ReactNode; requiresRuntime: boolean;
+}) {
+  const runtimeReady = useViewerRuntimeReady(requiresRuntime);
   const resource = useMemo(() => resourceFor(load), [load]);
   const [, refresh] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
@@ -45,7 +49,7 @@ function LoadedBody({ load, onClose, fallback }: { load: DeferredPanelLoader; on
     return () => { mounted = false; };
   }, [resource]);
   if (resource.outcome.state === 'failed') throw resource.outcome.error;
-  if (resource.outcome.state === 'pending') return fallback;
+  if (!runtimeReady || resource.outcome.state === 'pending') return fallback;
   const Panel = resource.outcome.module.default;
   return <Panel onClose={onClose} />;
 }
@@ -55,9 +59,9 @@ export function DeferredPanel({ id, onClose, load }: {
   id: DeferredPanelId; onClose: () => void; load: DeferredPanelLoader;
 }) {
   const { t } = useTranslation();
-  const hostHasHeader = useContext(PanelHostHeaderContext);
   const shell = (content: ReactNode) => <div className="flex h-full flex-col">
-    {!hostHasHeader && <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />}
+    {/* Renders nothing inside a host that names the panel itself (PanelHostHeaderContext). */}
+    <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />
     <div className="min-h-0 flex-1 p-4">{content}</div>
   </div>;
   const loading = shell(<output aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -66,6 +70,6 @@ export function DeferredPanel({ id, onClose, load }: {
   return <ChunkErrorBoundary key={id} label={labels[id]} renderFallback={shell}>
     {/* #9742: ordinary state updates avoid React's 300 ms Suspense retry
         throttle, which otherwise misses the gap before welcome WebGL work. */}
-    <LoadedBody load={load} onClose={onClose} fallback={loading} />
+    <LoadedBody load={load} onClose={onClose} fallback={loading} requiresRuntime={id === 'extensions'} />
   </ChunkErrorBoundary>;
 }

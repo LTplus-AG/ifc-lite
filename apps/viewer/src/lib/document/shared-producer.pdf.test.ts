@@ -21,9 +21,11 @@ import { manualReportBlockFromChecklist } from './manual-report';
 import { CHECKLIST_VERSION } from '../validation/manual/checklist';
 import { DOCUMENT_VERSION, type DocumentSpec } from './types';
 import type { TableState } from './resolve-table';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 const capturedAt = new Date('2026-10-02T12:00:00Z');
-const icon = readFileSync(new URL('../../../public/favicon-16x16-cropped.png', import.meta.url));
+const icon = readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png'));
 const logoUrl = `data:image/png;base64,${icon.toString('base64')}`;
 const locale = 'en-x-producer-proof';
 const { registerLocale, setLocale } = translations;

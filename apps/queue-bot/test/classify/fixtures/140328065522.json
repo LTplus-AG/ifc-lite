@@ -1,0 +1,17 @@
+{
+  "id": "140328065522",
+  "runId": 45943728449,
+  "date": "2026-11-27",
+  "queuePr": 11333,
+  "job": "Viewer tests (shard 14)",
+  "failedStep": "Run pnpm --filter @ifc-lite/viewer run test",
+  "conclusion": "cancelled",
+  "logExcerpt": "  ...\n# Subtest: src/components/viewer/CommandPalette.review-panel-access.test.tsx\nnot ok 16 - src/components/viewer/CommandPalette.review-panel-access.test.tsx\n  ---\n  duration_ms: 120010.127283\n  type: 'test'\n  location: '<repo>/apps/viewer/src/components/viewer/CommandPalette.review-panel-access.test.tsx:1:1'\n  failureType: 'testTimeoutFailure'\n  error: 'test timed out after 120000ms'\n  code: 'ERR_TEST_FAILURE'\n  ...\n# Subtest: \\#10976 restores a v2 BCF working copy through the library import control\nok 77 - \\#10976 restores a v2 BCF working copy through the library import control\n  ---\n  duration_ms: 1838.718315\n  type: 'test'\n  ...\n# [User content] Import remains in memory ContentImportFailure [Error]: Storage refused transaction\n#     at importContentBackup (<repo>/apps/viewer/src/lib/storage/content-backup.ts:266:11)\n…\n  ...\n# Subtest: C-9 a double-clicked Delete report runs one removal pass and disables Keep while it is in flight\nok 195 - C-9 a double-clicked Delete report runs one removal pass and disables Keep while it is in flight\n  ---\n  duration_ms: 2747.673067\n  type: 'test'\n  ...\n# Subtest: C-9 a rejected removal is reported and releases busy so Keep works again\nok 196 - C-9 a rejected removal is reported and releases busy so Keep works again\n  ---\n  duration_ms: 861.964639\n  type: 'test'\n  ...\n# Subtest: draws a scaled table block with its font and row pitch scaled by the factor (\\#6548)\nok 197 - draws a scaled table block with its font and row pitch scaled by the factor (\\#6548)\n  ---\n  duration_ms: 12308.964055\n  type: 'test'\n  ...\n##[error]The operation was canceled.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "unknown",
+  "reason": "Job cancelled at the 25-minute limit while a test file was running; a hang and a slow runner look the same.",
+  "evidence": "job timeout"
+}

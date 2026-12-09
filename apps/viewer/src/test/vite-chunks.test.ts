@@ -22,7 +22,7 @@ function tslibGroup(): Group {
 test('tslib is claimed by its own chunk before the recursive vendor groups', () => {
   const group = tslibGroup();
   assert.equal(group.name, 'tslib');
-  // legacyManualChunk runs at priority 0 and pulls dependencies recursively.
+  // The vendor group runs at priority 0.
   assert.ok(group.priority > 0, 'must outrank the legacy group');
   assert.equal(group.includeDependenciesRecursively, false);
   for (const id of [
@@ -40,7 +40,9 @@ test('the tslib group claims nothing else', () => {
     '/repo/node_modules/.pnpm/@swc+helpers@0.5.21/node_modules/@swc/helpers/esm/index.js',
     '/repo/node_modules/tslib-extra/index.js',
   ]) assert.equal(group.test.test(id), false, id);
-  assert.equal(chunks.legacyManualChunk('/repo/node_modules/tslib/tslib.es6.mjs'), undefined);
+  const vendor = (chunks as Record<string, unknown>).vendorChunk;
+  assert.equal(typeof vendor, 'function', 'vite-chunks must export vendorChunk');
+  assert.equal((vendor as (id: string) => string | undefined)('/repo/node_modules/tslib/tslib.es6.mjs'), undefined);
 });
 
 // #9200: the recursive `sandbox` chunk is eager (eager code imports
@@ -136,7 +138,11 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'schema-structural-varying-effective.ts',
     'generated/ifc2x3-required-slots.ts',
     'step-header.ts',
+    'step-pass-source-conversion.ts',
     'step-property-set-readers.ts',
+    // Imports step-property-set-readers; eager, it pulled step-exporter.ts into startup (#12512).
+    'step-property-set-source-text.ts',
+    'step-source-property.ts', 'step-source-save.ts',
   ]) assert.ok(group.test.test(`/repo/packages/export/src/${file}`), file);
   for (const file of [
     'appearance-dependencies.ts',

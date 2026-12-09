@@ -3,11 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
 
@@ -27,18 +29,14 @@ export function CommandPaletteHost(props: CommandPaletteHostProps) {
   useLayoutEffect(() => {
     if (props.open) launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [props.open]);
-  useEffect(() => {
-    if (props.open || agentActive) setOpened(true);
-  }, [props.open, agentActive]);
+  if ((props.open || agentActive) && !opened) setOpened(true);
   // Closing clears transient input even while the bridge retains the owner.
-  useEffect(() => {
-    if (!props.open) { setPendingQuery(''); setComposing(false); }
-  }, [props.open]);
+  if (useChanged([props.open]) && !props.open) { setPendingQuery(''); setComposing(false); }
   useEffect(() => {
     if (!opened) return;
     let current = true;
-    void import('./CommandPalette').then(
-      module => { if (current) setLoad({ module }); },
+    void Promise.all([import('./CommandPalette'), ensureViewerRuntime()]).then(
+      ([module]) => { if (current) setLoad({ module }); },
       error => { if (current) setLoad({ error }); },
     );
     return () => { current = false; };

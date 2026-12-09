@@ -1,0 +1,22 @@
+{
+  "id": "141637865960",
+  "runId": 46355293855,
+  "date": "2026-11-30",
+  "queuePr": 11996,
+  "job": "Detect changes",
+  "failedStep": "Refuse a release commit that still carries changesets",
+  "conclusion": "failure",
+  "logExcerpt": "[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path\n/github/runner_temp/git-credentials-b0f4ce07-374e-4fc2-b60f-666dbc3b346d.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \\/github\\/runner_temp\\/git\\-credentials\\-b0f4ce07\\-374e\\-4fc2\\-b60f\\-666dbc3b346d\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path\n/github/runner_temp/git-credentials-b0f4ce07-374e-4fc2-b60f-666dbc3b346d.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \\/github\\/runner_temp\\/git\\-credentials\\-b0f4ce07\\-374e\\-4fc2\\-b60f\\-666dbc3b346d\\.config\n[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url\nRemoving credentials config '<runner>'\n##[group]Run case \"${EVENT}\" in\ncase \"${EVENT}\" in\n  merge_group)\n    git fetch --no-tags --depth=1 origin refs/heads/main\n    BASE=$(git rev-parse FETCH_HEAD); CONTEXT=merge ;;\n  push)\n    git fetch --no-tags --depth=1 origin \"${BEFORE}\"\n    BASE=\"${BEFORE}\"; CONTEXT=push ;;\n  *)\n    BASE=HEAD~1; CONTEXT=merge ;;\nesac\nif [ \"${EVENT}\" = push ]; then\n  node scripts/check-release-late-changesets.mjs --context \"${CONTEXT}\" --base \"${BASE}\" \\\n    || echo \"Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run.\"\nelse\n  node scripts/check-release-late-changesets.mjs --context \"${CONTEXT}\" --base \"${BASE}\"\nfi\nshell: /usr/bin/bash -e {0}\n##[error]Landing this queue entry would put a Version Packages commit and pending changesets into one push to main, which publishes nothing (changesets/action only publishes a tree with no pending cha\nSince HEAD~1, 9 workspace version(s) moved:\n  packages/cli/package.json: 0.48.0 -> 0.49.0\n  packages/ids/package.json: 4.0.2 -> 4.0.3\n  packages/ids-agent/package.json: 0.3.5 -> 0.3.6\n  packages/ids-authoring/package.json: 0.3.10 -> 0.3.11\n  packages/lists/package.json: 3.3.5 -> 3.3.6\n  packages/mcp/package.json: 0.33.0 -> 0.34.0\n  packages/rules/package.json: 0.8.6 -> 0.8.7\n  apps/viewer/package.json: 7.2.1 -> 7.2.2\n  apps/viewer-embed/package.json: 1.15.32 -> 1.15.33\nand the tree still carries 1 pending changeset(s):\n  .changeset/influx-match-key.md\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pipeline-false-positive",
+  "reason": "Late-changeset gate based on HEAD~1 = main while the queue PR stacks entries ahead (Version Packages merge + the PR); the named changeset belongs to the PR under test. Proven false positive in PR 12251 (51/51).",
+  "evidence": "pr 12251 replay of 27 queue heads",
+  "expectNow": {
+    "class": "pr",
+    "since": "#12251",
+    "why": "Since #12251 the late-changeset gate reads the queue ref's own base, so this signature left the infra list: the same failure on a queue ref today means the entry really lands a Version Packages commit with pending changesets, which is the PR's to fix. The hand label records what happened at the time."
+  }
+}

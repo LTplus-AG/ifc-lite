@@ -20,7 +20,7 @@ pub(crate) mod parallel_scan;
 mod shard_classes;
 #[allow(deprecated)] // Compatibility exports until C10.
 pub use parallel_scan::{
-    scan_shard_result, ShardScan, scan_shard_with_diagnostics,
+    scan_shard_result, scan_shard_with_types, ShardScan, scan_shard_with_diagnostics,
     build_entity_index_parallel, scan_shard, scan_shard_with_refusals, ShardRecords, ShardRefusals,
 };
 #[allow(deprecated)] // Compatibility exports until C10.
@@ -44,6 +44,9 @@ pub use shard_classes::{
 #[cfg(test)]
 #[path = "determinism_tests.rs"]
 mod determinism_tests;
+pub mod door_topology;
+pub mod topology_route;
+pub mod spatial_topology;
 pub mod element;
 pub mod execution;
 pub mod retained_geometry;

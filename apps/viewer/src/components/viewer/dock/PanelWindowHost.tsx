@@ -37,10 +37,10 @@ export function PanelWindowHost() {
   );
   const theme = useViewerStore((s) => s.theme);
 
-  // Mirror the theme class (dark / colorful) onto every open window so toggling
-  // the theme in the main tab updates the popped-out panels too.
+  // Mirror the theme onto every open window so toggling the theme in the
+  // main tab updates the popped-out panels too.
   useEffect(() => {
-    syncPanelWindowsTheme(document.documentElement.className);
+    syncPanelWindowsTheme();
   }, [theme, windows]);
 
   // Never orphan a child window: close them all when the parent tab unloads.

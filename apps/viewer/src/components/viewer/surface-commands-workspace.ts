@@ -5,7 +5,7 @@
 /** Static workspace, schedule, preference, and help commands (#5870). */
 import {
   CalendarPlus, ChevronsRight, Crosshair, Eraser, GraduationCap, Info, LayoutTemplate, Palette,
-  PanelRight, RotateCcw, Settings, SlidersHorizontal, Sparkles, Sun,
+  Film, PanelRight, Puzzle, RotateCcw, Settings, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { openSettings } from '@/lib/settings/open-settings';
@@ -53,7 +53,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'extensions:author', labelKey: 'commandPalette.tool.extensionsAuthor.label',
     keywords: 'create new build plan chat ai extension generate',
-    category: 'Tools', icon: Sparkles, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Tools', icon: Puzzle, surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateRightPanel) throw new Error('Cannot author an extension without a panel host');
       const state = useViewerStore.getState();
@@ -123,7 +123,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'schedule:toggle-animation', labelKey: 'commandPalette.schedule.toggleAnimation.label',
     keywords: 'play pause schedule task gantt simulation',
-    category: 'Visibility', icon: Sparkles, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Visibility', icon: Film, surfaces: paletteOnly, enabled: alwaysEnabled,
     run: () => {
       const state = useViewerStore.getState();
       state.setAnimationEnabled(!state.animationEnabled);
@@ -146,13 +146,6 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     category: 'Preferences', icon: Sun, shortcut: 'ui.toggleTheme',
     surfaces: paletteOnly, enabled: alwaysEnabled,
     run: () => { useViewerStore.getState().toggleTheme(); },
-  },
-  {
-    id: 'pref:colorful', labelKey: 'commandPalette.pref.colorful.label',
-    keywordsKey: 'commandPalette.pref.colorful.aliases',
-    keywords: 'colorful colour color theme rainbow appearance toggle',
-    category: 'Preferences', icon: Palette, surfaces: paletteOnly, enabled: alwaysEnabled,
-    run: () => { useViewerStore.getState().toggleColorful(); },
   },
   {
     id: 'pref:tooltips', labelKey: 'commandPalette.pref.tooltips.label', ribbonLabelKey: 'ribbon.elements.hoverTips', ribbonTooltipKey: 'ribbon.elements.hoverTipsTooltip',

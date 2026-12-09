@@ -13,8 +13,8 @@
  * events without a canvas.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { ChartItem, EChartsOptionObject, ChartTheme } from '@ifc-lite/charts';
-import { DEFAULT_THEME } from '@ifc-lite/charts';
+import type { ChartItem } from '@ifc-lite/charts';
+import { DEFAULT_THEME, type ChartTheme, type EChartsOptionObject } from '@ifc-lite/charts/render';
 import { useViewerStore } from '@/store';
 
 /** What a chart click hands back: the items (series + category) now selected. */
@@ -186,12 +186,12 @@ export function readChartTheme(): ChartTheme {
   if (typeof document === 'undefined') return DEFAULT_THEME;
   const style = getComputedStyle(document.documentElement);
   const token = (name: string, fallback: string): string => style.getPropertyValue(name).trim() || fallback;
-  const dark = document.documentElement.classList.contains('dark');
+  // The brand tokens already follow the theme, so one read serves both.
   return {
-    text: dark ? token('--tokyo-fg', DEFAULT_THEME.text) : DEFAULT_THEME.text,
-    mutedText: dark ? token('--tokyo-fg-dark', DEFAULT_THEME.mutedText) : DEFAULT_THEME.mutedText,
-    axis: dark ? token('--tokyo-dark3', DEFAULT_THEME.axis) : DEFAULT_THEME.axis,
-    grid: dark ? token('--tokyo-fg-gutter', DEFAULT_THEME.grid) : DEFAULT_THEME.grid,
+    text: token('--ifl-ink', DEFAULT_THEME.text),
+    mutedText: token('--ifl-ink-2', DEFAULT_THEME.mutedText),
+    axis: token('--ifl-line-strong', DEFAULT_THEME.axis),
+    grid: token('--ifl-line', DEFAULT_THEME.grid),
     background: 'transparent',
     fontFamily: style.fontFamily || DEFAULT_THEME.fontFamily,
   };

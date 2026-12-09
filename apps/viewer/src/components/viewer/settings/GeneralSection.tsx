@@ -10,7 +10,7 @@
 
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
-import type { ThemeMode } from '@/store/slices/uiSlice';
+import type { ThemePreference } from '@/lib/theme-preference';
 import { Switch } from '@/components/ui/switch';
 import { useEditedQuantityRefresh } from '@/hooks/useEditedQuantityRefresh';
 import { SettingsChoice, SettingsGroup, SettingsRow } from './SettingsGroup';
@@ -20,7 +20,7 @@ import { LandXmlGeorefSettingsSlot } from '../LandXmlGeorefAssumptionsLazy';
 
 export function GeneralSection() {
   const { t } = useTranslation();
-  const theme = useViewerStore((s) => s.theme);
+  const themePreference = useViewerStore((s) => s.themePreference);
   const setTheme = useViewerStore((s) => s.setTheme);
   const hoverTooltipsEnabled = useViewerStore((s) => s.hoverTooltipsEnabled);
   const toggleHoverTooltips = useViewerStore((s) => s.toggleHoverTooltips);
@@ -29,12 +29,13 @@ export function GeneralSection() {
   return (
     <div className="space-y-4">
       <SettingsGroup title={t('settings.general.appearanceTitle')}>
-        <SettingsRow label={t('settings.general.theme')}>
-          <SettingsChoice<ThemeMode>
+        <SettingsRow compactChoice label={t('settings.general.theme')}>
+          <SettingsChoice<ThemePreference>
             id="settings-theme"
             label={t('settings.general.theme')}
-            value={theme}
+            value={themePreference}
             options={[
+              { value: 'system', label: t('settings.general.themeSystem') },
               { value: 'light', label: t('settings.general.themeLight') },
               { value: 'dark', label: t('settings.general.themeDark') },
             ]}

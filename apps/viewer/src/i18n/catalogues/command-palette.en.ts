@@ -17,7 +17,7 @@ import type { TranslationValue } from '../types';
  *    `SCRIPT_TEMPLATES`, user-authored automation content, not UI copy.
  *  - Tour entries (`tour:*`) — the label wraps `tour.title` from
  *    `TOUR_REGISTRY`; only the "Tour: " wrapper and the "{minutes} min"
- *    detail are catalogued here, the title itself is registry content.
+ *    detail are catalogued here, the registry resolves the title through the shared tours catalogue.
  *  - Extension-contributed entries (`ext:*`) — `payload.title`, sourced
  *    from the extension registry at runtime, not a literal in this repo.
  *  - Built-in panel rows resolve their names from the workspace panel registry
@@ -172,6 +172,7 @@ export const commandPaletteEn = {
   // ── Tools ──
   'commandPalette.tool.select.label': 'Select',
   'commandPalette.tool.walk.label': 'Walk',
+  'commandPalette.tool.walkFromPoint.label': 'Walk from a point',
   'commandPalette.tool.reposition.label': 'Reposition models',
   'commandPalette.tool.measure.label': 'Measure',
   'commandPalette.tool.section.label': 'Section',
@@ -232,8 +233,6 @@ export const commandPaletteEn = {
   'commandPalette.pref.theme.label': 'Theme',
   "commandPalette.search.inline.label": "Quick search",
   "commandPalette.search.inline.aliases": "inline recent queries history clear filters next previous cycle",
-  "commandPalette.pref.colorful.label": "Colorful theme",
-  "commandPalette.pref.colorful.aliases": "colorful colour rainbow theme appearance on off",
   'commandPalette.pref.tooltips.label': 'Hover Tooltips',
   'commandPalette.pref.hoverOutline.label': 'Hover Outline',
   'commandPalette.pref.settings.label': 'Settings…',

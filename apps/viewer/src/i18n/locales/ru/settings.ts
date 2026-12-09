@@ -18,6 +18,7 @@ export const settingsRu = {
   "settings.sections.collaboration": "Совместная работа",
   "settings.general.appearanceTitle": "Внешний вид",
   "settings.general.theme": "Тема",
+  "settings.general.themeSystem": "Как в системе",
   "settings.general.themeLight": "Светлая",
   "settings.general.themeDark": "Тёмная",
   "settings.general.language": "Язык",

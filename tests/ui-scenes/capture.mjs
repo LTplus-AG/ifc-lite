@@ -7,7 +7,7 @@
  * Capture the UI overhaul scene set (#8802) on a real GPU.
  *
  *   node tests/ui-scenes/capture.mjs --dist <built viewer dist> --out <dir>
- *     [--label <name>] [--scenes a,b] [--themes light,dark] [--cdp <url>]
+ *     [--label <name>] [--scenes a,b] [--themes light,dark] [--cdp <url>] [--desktop <W>x<H>]
  *
  * Serves `--dist` with `vite preview` (so the production COOP/COEP headers
  * apply), drives a browser over CDP, and writes `<scene>.<theme>.png` plus a
@@ -35,7 +35,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { SCENES } from './scenes.mjs';
+import { DESKTOP, SCENES } from './scenes.mjs';
 import { startOwnedPreview } from './capture-preview.mjs';
 
 const ROOT = process.env.IFC_CAPTURE_CHECKOUT ?? resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -57,6 +57,12 @@ function parseArgs(argv) {
     else if (key === '--scenes') args.scenes = [...new Set(value().split(','))];
     else if (key === '--themes') args.themes = [...new Set(value().split(','))];
     else if (key === '--cdp') args.cdp = value();
+    // Replaces the default desktop viewport (scenes that set their own keep it).
+    else if (key === '--desktop') {
+      const m = /^(\d+)x(\d+)$/.exec(value());
+      if (!m) throw new Error('--desktop takes <width>x<height>, e.g. 1280x800');
+      args.desktop = { width: Number(m[1]), height: Number(m[2]) };
+    }
     else throw new Error(`unknown argument ${key}`);
   }
   if (!args.dist || !args.out) throw new Error('usage: capture.mjs --dist <dir> --out <dir> [--scenes a,b] [--themes light,dark] [--cdp url]');
@@ -200,6 +206,8 @@ async function captureScene(context, baseUrl, scene, theme, outDir) {
     // second or so. It must keep flowing: setFixedTime freezes the Date.now-driven camera tweens.
     await page.clock.setSystemTime(new Date('2026-01-15T10:00:00Z'));
     await page.addInitScript(({ theme, css, firstRun }) => {
+      // Both keys: builds from before the brand theme setting read the legacy one.
+      localStorage.setItem('ifclite-theme', theme);
       localStorage.setItem('ifc-lite-theme', theme);
       localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'ui-scenes');
       // The tour invite is part of the first-run scene only; elsewhere it would cover the panels.
@@ -255,7 +263,8 @@ async function captureScene(context, baseUrl, scene, theme, outDir) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const scenes = args.scenes ? SCENES.filter((s) => args.scenes.includes(s.id)) : SCENES;
+  const scenes = (args.scenes ? SCENES.filter((s) => args.scenes.includes(s.id)) : SCENES)
+    .map((s) => (args.desktop && s.viewport === DESKTOP ? { ...s, viewport: args.desktop } : s));
   await mkdir(args.out, { recursive: true });
 
   const controller = new AbortController();

@@ -11,7 +11,7 @@
 export { IfcLiteBridge, type SymbolicRepresentationCollection, type SymbolicPolyline, type SymbolicCircle, type ProfileCollection, type ProfileEntryJs } from './ifc-lite-bridge.js';
 export type { ExtrusionDefinitions, SweptDiskDescriptions } from './analytic-descriptions.js';
 export { exportRhinoScene, RHINO_SCENE_DEFAULTS, RHINO_UNITS, RHINO_COORDINATES, RHINO_LAYER_SCHEMES, RHINO_PROPERTIES, type RhinoSceneBuffers, type RhinoSceneExportOptions } from './rhino-export.js';
-import { safeUtf8Decode } from '@ifc-lite/data';
+import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 
 // Platform bridge abstraction (auto-selects WASM or native based on environment)
 export {
@@ -50,7 +50,7 @@ export { geometryAabbAt, geometryVolumeAt } from './geometry-fingerprints.js';
 export { BufferBuilder } from './buffer-builder.js';
 export { CoordinateHandler, NORMAL_COORD_THRESHOLD_M } from './coordinate-handler.js';
 export type { RtcFrame } from './rtc-frame.js';
-export { computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
+export { canRunWorkerPool, computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
 export { getGeometryStreamWatchdogMs, type WatchdogInputs } from './watchdog.js';
 export { DEFAULT_HUNG_JOB_TIMEOUT_MS, type SkippedHungElements } from './hung-job-recovery.js';
 // #4902: which pre-worker pipeline phase a consumer's own stream watchdog
@@ -207,12 +207,12 @@ export type StreamingGeometryEvent =
       diagnostics?: import('./diagnostics.js').GeometryDiagnostics;
       /** Elements skipped because their geometry never finished (#4884); omitted when none. */
       skippedHungElements?: import('./hung-job-recovery.js').SkippedHungElements;
-      /** Distinct type records whose type geometry the prepass left out because they could not
-       *  be decoded (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
+      /** Distinct type records whose type geometry the prepass left out as undecodable (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
       omittedTypeRecords?: number;
+      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans); absent otherwise. */ globalPlanSkipped?: import('./global-instance-plan.js').GlobalPlanSkip;
     };
 
-// QueuedNativeStreamingEvent, native stream constants, and yieldToEventLoop
+// QueuedNativeStreamingEvent and the native stream constants
 // have been extracted to ./geometry-native.ts
 
 export class GeometryProcessor {
@@ -546,7 +546,7 @@ export class GeometryProcessor {
 
         const batch = convertMeshCollectionToBatch(collection);
         if (batch.length === 0) {
-          await new Promise(resolve => setTimeout(resolve, 0));
+          await yieldForPaint();
           continue;
         }
 
@@ -564,7 +564,7 @@ export class GeometryProcessor {
           coordinateInfo: coordinateInfo || undefined,
         };
 
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
 
       const coordinateInfo = withBuildingRotation(
@@ -651,7 +651,7 @@ export class GeometryProcessor {
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       // Yield to main thread before heavy processing begins
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await yieldForPaint();
 
       // WASM PATH — single-threaded fallback (no SAB / Worker). Route ALL
       // sizes through the Family-A pre-pass + job-batch streamer; the old
@@ -777,9 +777,7 @@ export class GeometryProcessor {
   }
 
   /**
-   * Adaptive processing: Choose sync or streaming based on file size
-   * Small files (< threshold): Load all at once for instant display
-   * Large files (>= threshold): Stream for fast first frame
+   * Adaptive processing: load small files in one batch and stream larger files for a fast first frame.
    * @param buffer IFC file buffer
    * @param options Configuration options
    * @param options.sizeThreshold File size threshold in bytes (default: 2MB)
@@ -828,7 +826,7 @@ export class GeometryProcessor {
       hungJobTimeoutMs?: number;
       /** See `ProcessParallelOptions.stallPhaseHandle` (#4902); parallel path only. */
       stallPhaseHandle?: StallPhaseHandle;
-      trace?: ProcessParallelOptions['trace']; // load trace, parallel path only (#6956)
+      trace?: ProcessParallelOptions['trace']; // parallel spans (#6956) and adaptive route markers
     } = {}
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
@@ -848,6 +846,7 @@ export class GeometryProcessor {
 
     // Small files: Load all at once (sync)
     if (buffer.length < sizeThreshold) {
+      options.trace?.milestone('geometry.noWorkerPool');
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       yield { type: 'model-open', modelID: 0 };
@@ -886,6 +885,7 @@ export class GeometryProcessor {
     } else {
       // Large files: parallel or streaming
       const useParallel = canRunWorkerPool();
+      if (!useParallel) options.trace?.milestone('geometry.noWorkerPool');
 
       if (useParallel) {
         yield* this.processParallel(
@@ -1133,15 +1133,15 @@ export class GeometryProcessor {
     return this.bridge.exportGlb(buffer, includeMetadata, hidden, isolated, hiddenTypesCsv, lit, emissive, nameByGlobalId);
   }
 
-  /**
-   * Run geometry extraction on `buffer` and return its typed CSG / opening
-   * diagnostics (the `GeometryDiagnostics` contract), or `undefined` when nothing
-   * diagnostic-worthy happened or the bridge is not initialized. The meshes are
-   * discarded - this is the diagnostics-only surface for the CLI / SDK.
-   */
   diagnoseGeometry(buffer: Uint8Array): import('./diagnostics.js').GeometryDiagnostics | undefined {
-    if (!this.bridge?.isInitialized()) return undefined;
-    return this.bridge.diagnoseGeometry(buffer);
+    return this.bridge?.isInitialized() ? this.bridge.diagnoseGeometry(buffer) : undefined;
+  }
+
+  /** Read the hosted door graph or a route in its known connections as JSON. Requires the WASM bridge. */
+  doorTopology(buffer: Uint8Array, from?: number, to?: number, spatial = false): string {
+    if (this.isNative) throw new Error('Door topology requires the WASM bridge.');
+    if (!this.bridge?.isInitialized()) throw new Error('IFC-Lite not initialized. Call init() first.');
+    return this.bridge.doorTopology(buffer, from, to, spatial);
   }
 
   exportCsv(

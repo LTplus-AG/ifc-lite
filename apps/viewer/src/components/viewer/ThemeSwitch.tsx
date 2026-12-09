@@ -2,41 +2,67 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MouseEvent } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
-import { useTranslation } from '@/i18n';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { THEME_PREFERENCES, type ThemePreference } from '@/lib/theme-preference';
+
+const ICON = { system: Monitor, light: Sun, dark: Moon } as const;
+const LABEL: Record<ThemePreference, TranslationKey> = {
+  system: 'settings.general.themeSystem',
+  light: 'settings.general.themeLight',
+  dark: 'settings.general.themeDark',
+};
+const TOOLTIP: Record<ThemePreference, TranslationKey> = {
+  system: 'ribbon.themeMenuSystemTooltip',
+  light: 'ribbon.themeMenuLightTooltip',
+  dark: 'ribbon.themeMenuDarkTooltip',
+};
+
+function isThemePreference(value: string): value is ThemePreference {
+  return (THEME_PREFERENCES as readonly string[]).includes(value);
+}
 
 /**
- * The header's theme toggle: a monochrome sun / moon icon button in the same
- * ghost style as Help and Settings beside it (#8802 R1; the illustrated sky
- * pill it replaces was the most saturated thing in the chrome).
- *
- * The icon and the accessible name both name the theme a click switches TO,
- * so a screen reader hears what the click does. Shift+click keeps toggling
- * the hidden "colorful" theme; a plain click from colorful drops to dark,
- * exactly as `toggleTheme` defines.
+ * The header's one theme control: a monochrome icon button that opens
+ * System / Light / Dark, the brand's three values (`ifclite-theme`). The icon
+ * shows the stored preference, so "System" stays visible even when it
+ * currently resolves to the same theme as a pinned choice would; the
+ * accessible name (and tooltip) says it in words: "Theme: follows the system".
  */
 export function ThemeSwitch() {
   const { t } = useTranslation();
-  const theme = useViewerStore((s) => s.theme);
-  // `toggleTheme`: dark goes to light; light and colorful both go to dark.
-  const toLight = theme === 'dark';
-  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    const store = useViewerStore.getState();
-    if (event.shiftKey) store.toggleColorful();
-    else store.toggleTheme();
-  };
+  const preference = useViewerStore((s) => s.themePreference);
+  const setTheme = useViewerStore((s) => s.setTheme);
+  const Icon = ICON[preference];
   return (
-    <IconButton
-      size="icon-xs"
-      label={t(toLight ? 'ribbon.themeSwitchToLight' : 'ribbon.themeSwitchToDark')}
-      tooltip={t(toLight ? 'ribbon.themeSwitchToLightTooltip' : 'ribbon.themeSwitchToDarkTooltip')}
-      data-theme-switch={theme}
-      onClick={handleClick}
-    >
-      {toLight ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
-    </IconButton>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton size="icon-xs" label={t(TOOLTIP[preference])} data-theme-switch={preference}>
+          <Icon aria-hidden="true" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={preference} onValueChange={(value) => { if (isThemePreference(value)) setTheme(value); }}>
+          {THEME_PREFERENCES.map((value) => {
+            const ItemIcon = ICON[value];
+            return (
+              <DropdownMenuRadioItem key={value} value={value} className="gap-2">
+                <ItemIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                {t(LABEL[value])}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

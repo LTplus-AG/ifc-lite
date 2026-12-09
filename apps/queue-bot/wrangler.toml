@@ -1,0 +1,88 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Queue-bot Worker (build plan D-9).
+#
+# Account: wrangler reads CLOUDFLARE_ACCOUNT_ID from the environment (the
+# deploy workflow takes it from the `queue-bot-*` GitHub environment), so no
+# account id is committed here.
+#
+# Each environment has a real D1 database_id (`wrangler d1 create <name>`,
+# then `wrangler d1 migrations apply <name> --env <env> --remote`).
+# Until GITHUB_APP_ID / GITHUB_INSTALLATION_ID are numbers the Worker idles
+# and /status reports "Worker not configured".
+#
+# Secrets, by name only, set per environment with
+# `wrangler secret put <NAME> --env <sandbox|prod>`:
+#   GITHUB_APP_PRIVATE_KEY   queue-bot App private key (PEM, PKCS#1 or PKCS#8)
+#   GITHUB_WEBHOOK_SECRET    the App's webhook secret
+#   GROK_RELAY_TOKEN         Bearer token for the Grok relay (D-7; unused until then)
+#   CONTROL_TOKENS           name:token pairs for /control, comma-separated, tokens >= 32 chars
+#
+# No Cloudflare Queue: /webhook filters deliveries and pokes the Durable
+# Object directly (README "Webhooks"). Removing the old WEBHOOK_QUEUE binding
+# needs only `wrangler deploy`; the queues `queue-bot-<env>-webhooks` can then
+# be deleted with `wrangler queues delete`.
+
+name = "queue-bot"
+main = "src/runtime/worker.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QueueDurableObject"]
+
+# --------------------------------------------------------------------------
+# sandbox: LTplus-AG/grok-queue-sandbox (build plan §5 end-to-end suite)
+# --------------------------------------------------------------------------
+[env.sandbox]
+name = "queue-bot-sandbox"
+workers_dev = true
+
+[env.sandbox.vars]
+GITHUB_REPOSITORY = "LTplus-AG/grok-queue-sandbox"
+# GitHub App `ltplus-queue-bot` (bot login `ltplus-queue-bot[bot]`), installed on the sandbox only.
+GITHUB_APP_ID = "6010683"
+GITHUB_INSTALLATION_ID = "187912239"
+GROK_MANAGER_ENABLED = "false"
+REQUEST_BUDGET = "150"
+
+[[env.sandbox.durable_objects.bindings]]
+name = "QUEUE_DO"
+class_name = "QueueDurableObject"
+
+[[env.sandbox.d1_databases]]
+binding = "TELEMETRY_DB"
+database_name = "queue-bot-sandbox"
+database_id = "37fd2599-85d2-4e5a-88d2-038636264dbb"
+migrations_dir = "migrations"
+
+# --------------------------------------------------------------------------
+# prod: LTplus-AG/ifc-lite
+# --------------------------------------------------------------------------
+[env.prod]
+name = "queue-bot-prod"
+# The webhook needs a public URL. *.workers.dev until a custom route is chosen.
+workers_dev = true
+
+[env.prod.vars]
+GITHUB_REPOSITORY = "LTplus-AG/ifc-lite"
+# GitHub App `ltplus-queue-bot-prod` (bot login `ltplus-queue-bot-prod[bot]`), installed on ifc-lite only.
+GITHUB_APP_ID = "6011664"
+GITHUB_INSTALLATION_ID = "187934062"
+GROK_MANAGER_ENABLED = "false"
+REQUEST_BUDGET = "150"
+# Webhook filter: the queue labels of .github/queue-bot.yml `labels` (a test keeps them equal).
+WEBHOOK_LABELS = "queue,mergify-trial,queue:hold,queue:hotfix,grok-bot:halt"
+
+[[env.prod.durable_objects.bindings]]
+name = "QUEUE_DO"
+class_name = "QueueDurableObject"
+
+[[env.prod.d1_databases]]
+binding = "TELEMETRY_DB"
+database_name = "queue-bot-prod"
+database_id = "e415568a-435c-4a18-b5ae-fe227ddb086e"
+migrations_dir = "migrations"

@@ -7,18 +7,25 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import {
+  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup, drawing2dLevelMarkersChunkGroup,
+  drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
+  processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
+  stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
+} from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
+import { pureViewerIcons } from './vite-plugins/pure-icons';
 import react from '@vitejs/plugin-react';
 import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
 import { optimize } from 'svgo';
 import wasm from 'vite-plugin-wasm';
-import topLevelAwait from 'vite-plugin-top-level-await';
+import { workerTopLevelAwait } from './vite-plugins/worker-top-level-await';
 import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
+import { brandMark } from './vite-plugins/brand-mark';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -34,12 +41,10 @@ interface ReleaseHighlight {
   type: 'feature' | 'fix' | 'perf';
   text: string;
 }
-
 interface PackageRelease {
   version: string;
   highlights: ReleaseHighlight[];
 }
-
 interface PackageChangelog {
   name: string;
   releases: PackageRelease[];
@@ -231,14 +236,16 @@ export default defineConfig(({ mode }) => {
         }),
       },
     }),
+    pureViewerIcons(),
     wasm(),
     // No vite-plugin-top-level-await here: the target is `esnext`, so top-level
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
     // import() in one async function, which the browser parses on the main
     // thread when it runs, inside the app-start task. The worker build below
-    // keeps it; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
+    // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
     cesiumStaticAssets(),
+    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
     oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
@@ -327,38 +334,30 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
-        // Rolldown's legacy `manualChunks` pulls every dependency of a chunk's
-        // modules into that chunk. packages/export -> packages/parser ->
-        // @ifc-lite/ifcx therefore dragged the IFCX parser entry points and the
-        // generated imported-geometry kernel (~600 KB) into the eager
-        // 'exporters' chunk. The higher-priority group below claims them first,
-        // without recursion, so they stay a lazy chunk reached only through the
-        // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
-        // ifcx modules: types, composition, provenance, appearance-wire,
-        // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200). All other chunks keep the previous recursive
-        // behaviour.
+        // Package-wide groups pull optional payloads into the boot graph.
         codeSplitting: {
           groups: [
             {
               name: 'ifcx-parser',
               priority: 100,
               includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
+              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
-            tslibChunkGroup,
-            quickjsRuntimeChunkGroup,
+            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
+            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
-            stepExportChunkGroup,
+            stepExportChunkGroup, drawing2dLevelMarkersChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,
+            ...bootPackageLeavesChunkGroups,
             drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,
             {
-              name: legacyManualChunk,
+              name: vendorChunk,
               priority: 0,
+              includeDependenciesRecursively: false,
             },
           ],
         },
@@ -368,7 +367,7 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: {
     exclude: [
       '@duckdb/duckdb-wasm',
-      '@ifc-lite/wasm',
+      '@ifc-lite/wasm', '@meimu/mutracer', // MuTracer: TinyBVH wasm, BVH worker, OIDN weights (#12386)
       'parquet-wasm',
       'quickjs-emscripten',
       '@jitl/quickjs-wasmfile-release-asyncify',
@@ -394,7 +393,7 @@ export default defineConfig(({ mode }) => {
   },
   worker: {
     format: 'es',
-    plugins: () => [retainedEngine(retained), wasm(), topLevelAwait()],
+    plugins: () => [retainedEngine(retained), wasm(), workerTopLevelAwait()],
   },
   };
 });

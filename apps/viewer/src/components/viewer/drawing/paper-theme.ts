@@ -44,13 +44,12 @@ export interface DrawingPaperTheme {
   desk: string;
 }
 
-/** Sheet mode's desk colour per theme. Light/colourful keep the original
+/** Sheet mode's desk colour per theme. Light keeps the original
  *  `#e5e5e5` (unchanged look); dark gets a muted, dark desk distinct from
  *  both the pure-white sheet on it and the app's near-black chrome. */
 const SHEET_DESK: Readonly<Record<ThemeMode, string>> = {
   light: '#e5e5e5',
   dark: '#2a2b3d',
-  colorful: '#e5e5e5',
 };
 
 const WHITE_PAPER: DrawingPaperTheme = { paper: '#ffffff', ink: '#000000', isDark: false, desk: SHEET_DESK.light };

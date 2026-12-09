@@ -3,6 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 @import "tailwindcss";
+/* The IFClite visual system: self-hosted Archivo + Fragment Mono and the
+   `--ifl-*` tokens (paper/ink neutrals, one red, focus, control, scrim).
+   The tokens switch on `data-theme`, which the viewer always sets to the
+   resolved theme (`lib/theme-preference.ts`). */
+@import "@ifc-lite/brand/fonts.css";
+@import "@ifc-lite/brand/tokens.css";
 
 /* Override Tailwind v4's default media-query dark variant so all dark: utilities
    respond to the .dark class on <html> instead of prefers-color-scheme.
@@ -10,142 +16,76 @@
    dark: Tailwind utilities active, creating a mixed dark/light UI. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   TOKYO NIGHT THEME - Dark Stormy Cyberpunk Vibes
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 /* Native UI (scrollbars, form controls) follows the viewer's own theme, not
-   the system's: the `dark` class, not `prefers-color-scheme` (#9718). The root
-   style overrides the meta's "light dark", and Chromium force-darkens a root
-   that is plain `light` (Samsung Internet dark mode, Chrome auto dark theme),
-   so the light theme says `only light`, the documented opt-out. */
-:root { color-scheme: only light; }
-:root.dark { color-scheme: dark; }
+   the system's (#9718). The root style overrides the meta's "light dark",
+   and Chromium force-darkens a root that is plain `light` (Samsung Internet
+   dark mode, Chrome auto dark theme), so the light theme says `only light`,
+   the documented opt-out. Listed with the brand's `[data-theme]` selectors so
+   these win over `tokens.css`. */
+:root,
+:root[data-theme="light"] { color-scheme: only light; }
+:root.dark,
+:root[data-theme="dark"] { color-scheme: dark; }
 
-/* Tokyo Night Color Palette */
 :root {
-  /* Storm - Deep backgrounds */
-  --tokyo-storm: #1a1b26;
-  --tokyo-night: #16161e;
-  --tokyo-bg-dark: #13131a;
-  --tokyo-bg-highlight: #1f2335;
-  
-  /* Atmosphere */
-  --tokyo-terminal-black: #414868;
-  --tokyo-comment: #565f89;
-  --tokyo-dark3: #3b4261;
-  
-  /* Foreground */
-  --tokyo-fg: #a9b1d6;
-  --tokyo-fg-dark: #7982a9;
-  --tokyo-fg-gutter: #363b54;
-  
-  /* Neon accents */
-  --tokyo-blue: #7aa2f7;
-  --tokyo-cyan: #7dcfff;
-  --tokyo-magenta: #bb9af7;
-  --tokyo-purple: #9d7cd8;
-  --tokyo-orange: #ff9e64;
-  --tokyo-yellow: #e0af68;
-  --tokyo-green: #9ece6a;
-  --tokyo-teal: #73daca;
-  --tokyo-red: #f7768e;
+  /* House icons paint their second tone through this; it follows the text
+     colour, so every icon is one ink like the Lucide set. */
+  --viewer-icon-accent: currentColor;
 
-  /* Custom SVG icon accent: preserve the source blue in light mode. */
-  --viewer-icon-accent: #0063b1;
-  
-  /* Special */
-  --tokyo-git-add: #449dab;
-  --tokyo-git-change: #6183bb;
-  --tokyo-git-delete: #914c54;
-  
-  /* Hierarchy panel - Light mode */
-  --hierarchy-selected-bg: #e4e4e7;
-  --hierarchy-selected-text: #18181b;
-  --hierarchy-text: #52525b;
-  --hierarchy-hover-bg: #f4f4f5;
-}
-
-/* Tabs - Light mode */
-:root {
-  --tabs-bg: #f4f4f5;
-  --tabs-border: #e4e4e7;
-  --tab-text: #71717a;
-  --tab-active-bg: #ffffff;
-  --tab-active-text: #18181b;
-  /* Slightly-raised inactive tab (properties strip). Light mode lifts toward
-     white; dark mode overrides this to skip the lift (see below). */
-  --tab-inactive-bg: color-mix(in srgb, var(--tabs-bg) 82%, white 18%);
-}
-
-.dark {
-  /* Hierarchy panel - Dark mode */
-  --hierarchy-selected-bg: #1f2335;
-  --hierarchy-selected-text: #a9b1d6;
-  --hierarchy-text: var(--ink-muted);
-  --hierarchy-hover-bg: var(--surface-raised);
-  
-  /* Tabs - Dark mode: on the neutral shell scale (#8802 R1). */
-  --tabs-bg: var(--surface-raised);
-  --tabs-border: var(--surface-divider);
-  /* #565f89 (tokyo comment) was only 2.51:1 on --tabs-bg — below WCAG AA.
-     #828bb8 keeps the Tokyo Night hue at 4.69:1 (issue #1107, item 1). */
-  --tab-text: var(--ink-muted);
-  --tab-active-bg: var(--surface-panel);
-  --tab-active-text: var(--ink);
-  /* No white-lift on the inactive trigger in dark mode: even an 18% lift takes
-     the bg to ~#474b59 where --tab-text (#828bb8) drops to 2.6:1. Keep it flat
-     on --tabs-bg so the muted label stays at 4.69:1 AA; the active tab is still
-     distinct via its darker bg + accent border (issue #1107, item 1 review). */
-  --tab-inactive-bg: var(--tabs-bg);
+  /* Hierarchy panel and tab strips, on the brand neutrals. */
+  --hierarchy-selected-bg: var(--color-active-surface);
+  --hierarchy-selected-text: var(--ifl-ink);
+  --hierarchy-text: var(--ifl-ink-2);
+  --hierarchy-hover-bg: var(--ifl-paper-2);
+  --tabs-bg: var(--ifl-paper-2);
+  --tabs-border: var(--ifl-line);
+  --tab-text: var(--ifl-ink-2);
+  --tab-inactive-bg: var(--ifl-paper-2);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   SHELL SURFACES (#8802 R1) — neutral elevation scale for the viewer chrome
+   SHELL SURFACES (#8802 R1) on the IFClite tokens
    ───────────────────────────────────────────────────────────────────────────
-   One structure in every theme:
-     canvas   the 3D / 2D viewport behind the model
+     canvas   the 3D / 2D viewport behind the model (unchanged: model view)
      panel    docked chrome: ribbon, rails, side panels, docks, status bar
-     raised   popovers, menus, hover and pressed tiles, inactive tab strips
+     raised   popovers' neighbours, hover and pressed tiles, tab strips
      input    field wells and scrollbar thumbs, one step above raised
      divider  every 1px line between surfaces (borders, splitters)
      ink / ink-muted  primary and secondary text
-   The canvas always sits one step from the panel toward mid-grey (darker
-   than white panels in light, lighter than the near-black panels in dark),
-   so the model area reads as the workspace and white walls stay legible.
-   Hues are neutral on purpose: Tokyo Night remains the accent and semantic
-   palette (selection, status, IFC class, clash A/B), never a surface.
-   The canvas values are mirrored by `getThemeClearColor` in
-   `utils/viewportUtils.ts` (`VIEWPORT_CANVAS_HEX`); change both together.
+   Everything but the canvas reads `--ifl-*`, which already flips with
+   `data-theme`, so one declaration serves both themes. The canvas has its
+   own tone, on the same paper/ink axis (the mix with the luminance the
+   cool grey before it had, so every overlay contrast holds): it is the
+   model's backdrop, mirrored by
+   `getThemeClearColor` in `utils/viewportUtils.ts` (`VIEWPORT_CANVAS_HEX`);
+   change both together.
    ═══════════════════════════════════════════════════════════════════════════ */
 :root {
-  --surface-canvas: #e6e7ea;
-  --surface-panel: #ffffff;
-  --surface-raised: #f4f4f5;
-  --surface-input: #e4e4e7;
-  --surface-divider: hsl(240 5.9% 90%);
-  --ink: hsl(240 10% 3.9%);
-  --ink-muted: hsl(240 3.8% 44%);
+  --surface-canvas: #e7e7e5;
+  --surface-panel: var(--ifl-paper);
+  --surface-raised: var(--ifl-paper-2);
+  --surface-input: var(--ifl-line);
+  --surface-divider: var(--ifl-line);
+  --ink: var(--ifl-ink);
+  --ink-muted: var(--ifl-ink-2);
 }
 
 :root.dark,
 .dark {
-  --surface-canvas: #222326;
-  --surface-panel: #18191b;
-  --surface-raised: #232427;
-  --surface-input: #303135;
-  --surface-divider: #2c2d31;
-  --ink: #d6d7db;
-  --ink-muted: #94959c;
+  --surface-canvas: #232322;
   /* `dark:bg-zinc-950(/n)` reads as a sunken strip below the panel (the
      black toolbar band under Hierarchy); in the shell scale the deepest
      structural surface IS the panel. `.dark .bg-zinc-950` already maps so. */
   --color-zinc-950: var(--surface-panel);
 }
 
-/* Colorful mode maps the same scale inside its own `.colorful` token block. */
-
 @theme inline {
+  /* The strong rule (>=3:1 on every surface): chip outlines, the edge of a
+     floating surface (menu, popover, dialog, toast) that has no shadow to
+     lift it, and structural borders. `border` stays the decorative hairline. */
+  --color-line-strong: var(--ifl-line-strong);
+  /* Annotation ink: keys, hints, idle affordances (4.5:1 on paper surfaces). */
+  --color-ink-3: var(--ifl-ink-3);
   --color-canvas: var(--surface-canvas);
   --color-panel: var(--surface-panel);
   --color-raised: var(--surface-raised);
@@ -185,6 +125,13 @@
   }
   [data-scroll-fade="both"] {
     mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+  }
+  /* The ribbon band's edge buttons (`RibbonBand.tsx`): each shows while its
+     edge hides commands. Important: they rest `hidden`, a utility, which
+     would otherwise win over this component layer. */
+  .ribbon-band-frame:has(> [data-scroll-fade="start"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="start"],
+  .ribbon-band-frame:has(> [data-scroll-fade="end"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="end"] {
+    display: flex !important;
   }
 
   /* Splitters: a 1px divider at rest that keeps a 9px pointer target and
@@ -265,6 +212,12 @@
   background-image: linear-gradient(var(--color-active-surface), var(--color-active-surface));
 }
 
+/* The brand's wide lettering (`--ifl-wide`): the wordmark and the one page
+   title. Never paired with a CSS uppercase on the name. */
+@utility font-wide {
+  font-variation-settings: var(--ifl-wide);
+}
+
 /* Safe-area padding (#9718): `p{t,r,b,l}-safe-N` pads an edge the element
    shares with the screen by the larger of spacing step N and that edge's
    system inset (Dynamic Island, punch hole, home indicator, rounded corners).
@@ -283,79 +236,120 @@
   padding-left: max(calc(var(--spacing) * --value(number)), env(safe-area-inset-left));
 }
 
-/* Custom theme configuration */
+/* Custom theme configuration: the shadcn/Tailwind roles on the brand tokens.
+   Each `--ifl-*` value already follows the theme, so no dark block repeats
+   them. */
 @theme {
-  /* #8802 status roles */
-  --color-warn: #806239;
-  --color-warn-surface: color-mix(in srgb, var(--color-warn) 10%, transparent);
-  --color-warn-border: color-mix(in srgb, var(--color-warn) 40%, transparent);
-  --color-ok: #536e36;
-  --color-ok-surface: color-mix(in srgb, var(--color-ok) 10%, transparent);
-  --color-ok-border: color-mix(in srgb, var(--color-ok) 40%, transparent);
-  --color-danger: #c4194d;
-  --color-danger-surface: color-mix(in srgb, var(--color-danger) 10%, transparent);
-  --color-danger-border: color-mix(in srgb, var(--color-danger) 40%, transparent);
-  --color-info: #006f94;
-  --color-info-surface: color-mix(in srgb, var(--color-info) 10%, transparent);
-  --color-info-border: color-mix(in srgb, var(--color-info) 40%, transparent);
+  /* Type: Archivo for prose, Fragment Mono for data, labels, tabs and chips. */
+  --font-sans: var(--ifl-sans);
+  --font-mono: var(--ifl-mono);
+
+  /* #8802 status roles. Status is never hue in the IFClite system: it reads
+     from fill, outline and the word. The roles keep their names so every
+     caller follows, and all resolve to ink. */
+  --color-warn: var(--ifl-ink);
+  --color-warn-surface: color-mix(in srgb, var(--ifl-ink) 6%, transparent);
+  --color-warn-border: var(--ifl-line-strong);
+  --color-ok: var(--ifl-ink);
+  --color-ok-surface: color-mix(in srgb, var(--ifl-ink) 4%, transparent);
+  --color-ok-border: var(--ifl-line-strong);
+  --color-danger: var(--ifl-ink);
+  --color-danger-surface: color-mix(in srgb, var(--ifl-ink) 8%, transparent);
+  --color-danger-border: var(--ifl-ink);
+  --color-info: var(--ifl-ink);
+  --color-info-surface: color-mix(in srgb, var(--ifl-ink) 4%, transparent);
+  --color-info-border: var(--ifl-line-strong);
   /* #8802 R5 solid status fills: a dot, bar or count badge that IS the
-     status. Each clears 3:1 as an indicator against the panel, the raised
-     surface and the input well, and `solid-foreground` (the ink of a label
-     on any of them) clears 4.5:1 on every fill, in all three themes. Light
-     and colorful share these values; dark uses the Tokyo Night hues. */
-  --color-danger-solid: #c4194d;
-  --color-warn-solid: #b45309;
-  --color-ok-solid: #2f7d32;
-  --color-info-solid: #0369a1;
-  --color-solid-foreground: #ffffff;
+     status. Failed and warning are solid ink; passed and info a lighter
+     solid (`ink-2`); the label on any of them is paper, which the brand
+     contrast test holds at 4.5:1 on both. */
+  --color-danger-solid: var(--ifl-ink);
+  --color-warn-solid: var(--ifl-ink);
+  --color-ok-solid: var(--ifl-ink-2);
+  --color-info-solid: var(--ifl-ink-2);
+  --color-solid-foreground: var(--ifl-paper);
   /* The dimming layer behind a modal, a tour spotlight or a caption over an
      image (#8802 R5). Use it with an opacity step (`bg-scrim/80`); a label on
-     it uses `scrim-foreground`. Fixed dark in every theme, tinted in colorful. */
-  --color-scrim: #000000;
+     it uses `scrim-foreground`. Ink in light, black in dark (the brand scrim's
+     base colours), so it darkens in both. */
+  --color-scrim: #111110;
   --color-scrim-foreground: #ffffff;
   /* Smallest viewer text step; replace sub-11px arbitrary utilities (#5821). */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 0.875rem;
-  --color-background: hsl(0 0% 100%);
-  --color-foreground: hsl(240 10% 3.9%);
-  --color-card: hsl(0 0% 100%);
-  --color-card-foreground: hsl(240 10% 3.9%);
-  --color-popover: hsl(0 0% 100%);
-  --color-popover-foreground: hsl(240 10% 3.9%);
-  /* Light theme primary (#8802 R4): a deep Tokyo blue with white ink. The
-     old light primary was Tokyo blue itself, a light accent at 2.52:1 on
-     the white panel, so filled primary buttons read as disabled. Dark keeps
-     Tokyo blue with dark ink, where it is the strong end of the scale. */
-  --color-primary: #2e5fcf;
-  --color-primary-foreground: #ffffff;
+  --color-background: var(--ifl-paper);
+  --color-foreground: var(--ifl-ink);
+  /* One paper for every surface: dialogs, cards and menus sit on the shell's
+     own paper and separate from it by their frame, not by a second tint. */
+  --color-card: var(--ifl-paper);
+  --color-card-foreground: var(--ifl-ink);
+  --color-popover: var(--ifl-paper);
+  --color-popover-foreground: var(--ifl-ink);
+  /* Primary is solid ink with paper text: the brand's primary button. */
+  --color-primary: var(--ifl-ink);
+  --color-primary-foreground: var(--ifl-paper);
   /* #8802 R4 state language, one treatment for every "this is on" state:
      a pressed toggle, the selected segment, the focused command row, an
-     active filter or isolation. Primary-tinted surface, `active` ink for
-     text and icons, and the same ink for indicator bars and edges. The
-     solid primary fill stays reserved for the panel's one next action.
-     Ink on the surface clears 4.5:1 over panel, raised and input wells. */
-  --color-active: #2350b0;
-  --color-active-surface: color-mix(in srgb, var(--color-primary) 14%, transparent);
-  --color-active-surface-hover: color-mix(in srgb, var(--color-primary) 20%, transparent);
-  --color-active-border: color-mix(in srgb, var(--color-active) 60%, transparent);
-  --color-secondary: hsl(240 4.8% 95.9%);
-  --color-secondary-foreground: hsl(240 5.9% 10%);
-  --color-muted: hsl(240 4.8% 95.9%);
-  /* Slightly darker than Tailwind zinc-500 so muted text also clears AA on
-     the light theme's raised `bg-muted` surface (#4792). */
-  --color-muted-foreground: hsl(240 3.8% 44%);
-  --color-accent: hsl(240 4.8% 95.9%);
-  --color-accent-foreground: hsl(240 5.9% 10%);
-  --color-destructive: var(--tokyo-red);
-  --color-destructive-foreground: hsl(0 0% 98%);
-  --color-border: hsl(240 5.9% 90%);
-  --color-input: hsl(240 5.9% 90%);
-  --color-ring: var(--color-primary);
+     active filter or isolation. An ink-tinted surface, ink for text, icons,
+     indicator bars and edges. The solid fill stays reserved for the panel's
+     one next action. */
+  --color-active: var(--ifl-ink);
+  --color-active-surface: color-mix(in srgb, var(--ifl-ink) 9%, transparent);
+  --color-active-surface-hover: color-mix(in srgb, var(--ifl-ink) 14%, transparent);
+  --color-active-border: var(--ifl-ink);
+  --color-secondary: var(--ifl-paper-2);
+  --color-secondary-foreground: var(--ifl-ink);
+  --color-muted: var(--ifl-paper-2);
+  --color-muted-foreground: var(--ifl-ink-2);
+  --color-accent: var(--ifl-paper-2);
+  --color-accent-foreground: var(--ifl-ink);
+  /* A destructive action is a primary button whose label says what it does:
+     never red (the brand keeps red for emphasis). */
+  --color-destructive: var(--ifl-ink);
+  --color-destructive-foreground: var(--ifl-paper);
+  --color-border: var(--ifl-line);
+  /* Control borders (inputs, outline buttons) clear 3:1 on every surface. */
+  --color-input: var(--ifl-control);
+  --color-ring: var(--ifl-focus);
+  /* The one red, for emphasis only: at most once per view, never a status,
+     an error or a destructive action. */
+  --color-brand-red: var(--ifl-red);
 
-  --radius-sm: 0.125rem;
-  --radius-md: 0.25rem;
-  --radius-lg: 0.375rem;
-  --radius-xl: 0.5rem;
+  /* Square corners everywhere; `rounded-full` (dots, switch thumbs) is kept. */
+  --radius: 0;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+
+  /* No shadows: surfaces separate by hairlines. */
+  --shadow: 0 0 #0000;
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
+  --shadow-xl: 0 0 #0000;
+  --shadow-2xl: 0 0 #0000;
+
+  /* Tailwind's zinc on the brand's warm neutral axis: each step is the
+     paper/ink mix with the same relative luminance as the zinc step it
+     replaces, so every zinc contrast pair keeps its ratio. */
+  --color-zinc-50: #fafaf8;
+  --color-zinc-100: #f4f4f2;
+  --color-zinc-200: #e4e4e3;
+  --color-zinc-300: #d4d4d3;
+  --color-zinc-400: #a0a09e;
+  --color-zinc-500: #727271;
+  --color-zinc-600: #535352;
+  --color-zinc-700: #40403f;
+  --color-zinc-800: #272727;
+  --color-zinc-900: #181817;
+  --color-zinc-950: #090909;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -386,6 +380,11 @@
   --color-clash-overlap: var(--overlay-clash-overlap);
   --color-paper: var(--overlay-paper);
   --color-paper-ink: var(--overlay-paper-ink);
+  /* The 3D highlight groups (selection, hover, hovered wash), documented at
+     `OVERLAY_PALETTES` in lib/viewport-ui/overlay-theme.ts. */
+  --color-highlight-primary: var(--overlay-highlight-primary);
+  --color-highlight-secondary: var(--overlay-highlight-secondary);
+  --color-highlight-muted: var(--overlay-highlight-muted);
 
   /* Z scale for everything over the viewport. Use `z-(--z-hud)`; never a
      literal. scene < hud < hud popover < floating panel < chrome < modal < toast < command palette. */
@@ -400,49 +399,9 @@
   --z-command-palette: 80;
 }
 
-/* Dark mode - Tokyo Night Storm */
 :root.dark,
 .dark {
-  /* #8802 status roles */
-  --color-warn: #e0af68;
-  --color-ok: #9ece6a;
-  --color-danger: #f7768e;
-  --color-info: #7dcfff;
-  --color-danger-solid: var(--tokyo-red);
-  --color-warn-solid: var(--tokyo-yellow);
-  --color-ok-solid: var(--tokyo-green);
-  --color-info-solid: var(--tokyo-cyan);
-  --color-solid-foreground: var(--tokyo-night);
-
-  --viewer-icon-accent: var(--tokyo-blue);
-  /* Structural surfaces come from the neutral shell scale (#8802 R1, see
-     SHELL SURFACES below); Tokyo Night stays the accent and semantic source. */
-  --color-background: var(--surface-panel) !important;
-  --color-foreground: var(--ink) !important;
-  --color-card: var(--surface-panel) !important;
-  --color-card-foreground: var(--ink) !important;
-  --color-popover: var(--surface-raised) !important;
-  --color-popover-foreground: var(--ink) !important;
-  --color-primary: var(--tokyo-blue);
-  --color-primary-foreground: var(--tokyo-night);
-  /* State language (#8802 R4): a lighter Tokyo blue ink keeps 4.5:1 on the
-     tinted surface over the raised tracks as well as the panel. */
-  --color-active: #8fb2fa;
-  --color-active-surface: color-mix(in srgb, var(--tokyo-blue) 16%, transparent);
-  --color-active-surface-hover: color-mix(in srgb, var(--tokyo-blue) 22%, transparent);
-  --color-secondary: var(--surface-raised);
-  --color-secondary-foreground: var(--ink);
-  --color-muted: var(--surface-raised);
-  /* Neutral muted ink, >= 4.7:1 on panel and raised (#1107 AA floor kept;
-     the old #828bb8 carried a lavender cast into every secondary label). */
-  --color-muted-foreground: var(--ink-muted);
-  --color-accent: var(--surface-raised);
-  --color-accent-foreground: var(--ink);
-  --color-destructive: var(--tokyo-red);
-  --color-destructive-foreground: var(--ink);
-  --color-border: var(--surface-divider);
-  --color-input: var(--surface-input);
-  --color-ring: var(--tokyo-blue);
+  --color-scrim: #000000;
 }
 
 /* Base styles */
@@ -457,6 +416,29 @@
   * {
     border-color: var(--color-border);
   }
+
+  /* The focus ring's colour, width and offset, held at all times by every
+     element that can take keyboard focus (the rules below repeat them under
+     :focus-visible to win over components). Focusing then only flips
+     `outline-style`, which is discrete, so a control's `transition-colors`
+     (or `transition-all`) has nothing to fade: the ring appears at once.
+     Scoped to focusable elements so an outline drawn for something else (a
+     drop target's dashed frame, an editor wrapper's own outline) keeps the
+     browser's offset, as before. Zero specificity and the base layer, so any
+     `outline-*` utility still wins. */
+  :where(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable="false"])) {
+    outline-color: var(--ifl-focus);
+    outline-width: var(--ifl-focus-width);
+    outline-offset: calc(-1 * var(--ifl-focus-width));
+  }
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):where(.bg-primary, .bg-destructive, .bg-foreground,
+    [class*="-solid"], [aria-pressed="true"], [role="switch"], [data-state="checked"], [data-state="on"], [type="checkbox"], [type="radio"]) {
+    outline-offset: 2px;
+  }
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground, [aria-pressed="true"])) {
+    outline-color: var(--ifl-paper);
+    outline-offset: calc(-2 * var(--ifl-focus-width));
+  }
 }
 
 body {
@@ -465,18 +447,64 @@ body {
   font-feature-settings: "rlig" 1, "calt" 1;
 }
 
+/* Focus (IFClite): a 2 px ink ring on every keyboard-focused element. It
+   beats a component's own `focus-visible:outline-none`, so no control can
+   drop it, and it replaces the old 1 px ring shadow rather than stacking on
+   it. On an unfilled element it sits inset, so a parent's overflow clipping
+   (a list row in a scroll area) can never hide it. On an ink-filled control
+   (primary, destructive, a solid status, a pressed toggle, a checked switch,
+   checkbox, radio or `data-state` toggle) an inset ink ring would vanish into
+   the fill, so there it stands 2 px clear of the edge, as `@ifc-lite/brand`'s
+   base.css draws it; switches, checkboxes and radios take it in every state,
+   being too small for an inset ring either way. In the ribbon band, whose
+   overflow clips anything outside a button, a pressed (ink-filled) tool
+   draws the ring inset in paper instead, so the whole frame shows. The model canvas is
+   exempt: keyboard navigation focuses it programmatically, and a frame round
+   the whole viewport would read as a selection. */
+:focus-visible:not(canvas) {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus) !important;
+  outline-offset: calc(-1 * var(--ifl-focus-width)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+:focus-visible:is(.bg-primary, .bg-destructive, .bg-foreground, [class*="-solid"], [aria-pressed="true"],
+  [role="switch"], [data-state="checked"], [data-state="on"], input[type="checkbox"], input[type="radio"]) {
+  outline-offset: 2px !important;
+}
+.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground, [aria-pressed="true"]) {
+  outline-color: var(--ifl-paper) !important;
+  outline-offset: calc(-2 * var(--ifl-focus-width)) !important;
+}
+
+/* An ink-filled surface (the error toast) draws its children's inset ring in
+   paper; an ink ring on its ink fill would vanish. */
+[data-ink-surface] :focus-visible {
+  outline-color: var(--ifl-paper) !important;
+}
+
+/* In-progress status reads as a hatch (IFClite chips): passed is an outline,
+   failed a solid ink fill, so status never depends on hue. */
+@utility status-hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--ifl-line) 0 1px, transparent 1px 5px);
+}
+/* The same hatch where it is the whole signal (a 10 px status dot, no word
+   inside): strong rule (>=3:1) on a tighter pitch, so it reads at 1x. */
+@utility status-hatch-strong {
+  background-image: repeating-linear-gradient(-45deg, var(--ifl-line-strong) 0 1px, transparent 1px 3px);
+}
+
 /* Zinc 400 is only 2.4-2.7:1 on the light viewer's white/zinc panel
    surfaces. It is used widely for enabled counts, labels, and descriptions,
    so route that utility through the accessible semantic muted ink in light
-   mode. Dark and colorful provide their own explicit zinc overrides below. */
+   mode. Dark provides its own explicit zinc overrides below. */
 @layer utilities {
-  :where(html:not(.dark):not(.colorful)) .text-zinc-400:where(:not(.cursor-not-allowed)) {
+  :where(html:not(.dark)) .text-zinc-400:where(:not(.cursor-not-allowed)) {
     color: var(--color-muted-foreground);
   }
 }
 
 /* A print preview is fixed white paper with fixed dark ink. Giving it a
-   purpose-built class keeps the dark/colorful `.bg-white` panel overrides
+   purpose-built class keeps the dark `.bg-white` panel overrides
    from turning the paper dark underneath neutral report text (#4792). */
 .document-preview-paper {
   background-color: #fff;
@@ -488,7 +516,9 @@ body {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   TOKYO NIGHT DARK MODE OVERRIDES
+   DARK MODE: raw Tailwind palette utilities onto the shell scale. The
+   semantic roles (`bg-card`, `bg-primary`, …) need no override: their tokens
+   already follow the theme.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .dark body,
@@ -496,10 +526,8 @@ body {
   background-color: var(--surface-panel) !important;
 }
 
-/* Panels and cards */
-.dark .bg-white,
-.dark .bg-card,
-.dark .bg-background {
+/* Panels */
+.dark .bg-white {
   background-color: var(--surface-panel) !important;
 }
 
@@ -537,7 +565,7 @@ body {
 .dark .text-zinc-600 {
   /* Muted utility text rides the shell ink scale like its 200/300 and
      700/800 neighbours (#8802 R1): --ink-muted clears AA on panel and
-     raised, where raw --tokyo-comment (#565f89, ~2.5:1) failed (#1107). */
+     raised (#1107). */
   color: var(--ink-muted) !important;
 }
 
@@ -551,32 +579,12 @@ body {
   color: var(--ink) !important;
 }
 
-/* Primary accent */
-.dark .bg-primary {
-  background-color: var(--tokyo-blue) !important;
+/* Text selection: an ink tint in both themes, the text keeps its colour. */
+::selection {
+  background-color: color-mix(in srgb, var(--ifl-ink) 22%, transparent);
 }
 
-.dark .text-primary {
-  color: var(--tokyo-blue) !important;
-}
-
-.dark .border-primary {
-  border-color: var(--tokyo-blue) !important;
-}
-
-/* Clean shadows */
-.dark .shadow-lg,
-.dark .shadow-xl {
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) !important;
-}
-
-/* Selection highlight */
-.dark ::selection {
-  background-color: var(--tokyo-bg-highlight);
-  color: var(--tokyo-cyan);
-}
-
-/* Scrollbar Tokyo Night style */
+/* Scrollbars on the shell scale */
 .dark .scrollbar-thin {
   scrollbar-color: var(--surface-input) var(--surface-panel);
 }
@@ -589,29 +597,12 @@ body {
   background-color: var(--ink-muted);
 }
 
-/* Interactive elements */
-.dark .hover\:bg-primary:hover {
-  background-color: var(--tokyo-blue) !important;
-}
-
-/* Force dark backgrounds on data-state active tabs */
-.dark [data-state="active"] {
-  background-color: var(--surface-panel) !important;
-  color: var(--ink) !important;
-}
-
 /* Force dark hover backgrounds */
 .dark .hover\:bg-zinc-50:hover,
 .dark .hover\:bg-zinc-100:hover,
 .dark .hover\:bg-zinc-200:hover,
 .dark .hover\:bg-white:hover {
   background-color: var(--surface-raised) !important;
-}
-
-/* Force dark selected/active backgrounds */
-.dark .data-\[state\=active\]\:bg-white[data-state="active"],
-.dark .data-\[state\=active\]\:bg-zinc-100[data-state="active"] {
-  background-color: var(--surface-panel) !important;
 }
 
 /* Hierarchy panel hover */
@@ -671,18 +662,6 @@ body {
   }
 }
 
-/* Tab triggers */
-.tab-trigger {
-  background-color: transparent !important;
-  color: var(--tab-text) !important;
-}
-
-.tab-trigger[data-state="active"] {
-  background-color: var(--tab-active-bg) !important;
-  color: var(--tab-active-text) !important;
-  font-weight: 700;
-}
-
 /* Properties panel tabs: keep tab semantics, but use a clearer segmented active state */
 .properties-tabs-list {
   display: flex;
@@ -717,19 +696,6 @@ body {
   border-left: 1px solid var(--tabs-border);
 }
 
-.properties-tab-trigger:hover {
-  background-color: color-mix(in srgb, var(--tab-active-bg) 90%, white 10%) !important;
-  color: var(--tab-active-text) !important;
-}
-
-.properties-tab-trigger[data-state="active"] {
-  background-color: var(--tab-active-bg) !important;
-  color: var(--tab-active-text) !important;
-  border-top-color: var(--color-primary) !important;
-  transform: translateY(2px);
-  box-shadow: none !important;
-}
-
 .properties-tab-trigger[data-state="active"] .panel-compact-icon,
 .properties-tab-trigger[data-state="active"] .panel-compact-text {
   color: inherit !important;
@@ -739,12 +705,10 @@ body {
   color: var(--color-primary) !important;
 }
 
-/* Raw STEP tab — terminal-flavoured dev affordance.
-   Compact (icon-only </>), separates visually from the three "human"
-   tabs with a left divider and a green active state that nods to a
-   shell cursor. Stays width-stable at narrow panel widths because
-   it explicitly opts out of `flex: 1` (uses an `auto`-ish width
-   driven by the </> glyph plus padding). */
+/* Raw STEP tab: a compact developer affordance (icon-only </>), set off
+   from the three "human" tabs by a left divider. Stays width-stable at
+   narrow panel widths because it opts out of `flex: 1` (its width is the
+   </> glyph plus padding). Its states are the other tabs' states: no hue. */
 .properties-tab-trigger.raw-step-tab-trigger {
   flex: 0 0 auto;
   min-width: 2.25rem;
@@ -752,590 +716,6 @@ body {
   padding-right: 0.5rem;
   border-left: 1px solid var(--tabs-border);
   letter-spacing: 0;
-  color: color-mix(in srgb, var(--tab-text) 70%, transparent) !important;
-}
-
-.properties-tab-trigger.raw-step-tab-trigger:hover {
-  background-color: color-mix(in srgb, #10b981 16%, var(--tabs-bg)) !important;
-  color: #047857 !important;
-}
-
-.dark .properties-tab-trigger.raw-step-tab-trigger:hover {
-  background-color: color-mix(in srgb, #10b981 22%, var(--tabs-bg)) !important;
-  color: #34d399 !important;
-}
-
-.properties-tab-trigger.raw-step-tab-trigger[data-state="active"] {
-  background-color: color-mix(in srgb, #10b981 14%, var(--tab-active-bg)) !important;
-  color: #047857 !important;
-  border-top-color: #10b981 !important;
-}
-
-.dark .properties-tab-trigger.raw-step-tab-trigger[data-state="active"] {
-  color: #34d399 !important;
-  border-top-color: #34d399 !important;
-}
-
-/* Quantity cards - cyan accent */
-.dark .border-blue-200,
-.dark .border-blue-800,
-.dark .border-blue-900 {
-  border-color: var(--tokyo-cyan) !important;
-  border-opacity: 0.3;
-}
-
-.dark .text-blue-700,
-.dark .text-blue-400 {
-  color: var(--tokyo-cyan) !important;
-}
-
-.dark .bg-blue-50\/20,
-.dark .bg-blue-950\/20 {
-  background-color: rgba(125, 207, 255, 0.05) !important;
-}
-
-/* Success/Location - teal accent */
-.dark .border-emerald-500\/30 {
-  border-color: rgba(115, 218, 202, 0.3) !important;
-}
-
-.dark .text-emerald-800,
-.dark .text-emerald-400 {
-  color: var(--tokyo-teal) !important;
-}
-
-.dark .bg-emerald-50\/50,
-.dark .bg-emerald-900\/10 {
-  background-color: rgba(115, 218, 202, 0.05) !important;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   COLORFUL MODE — Brutalist Aurora
-   Shift+click the toggle. The same sharp, functional, dense UI — but the
-   sky opened up. An aurora gradient behind the 3D scene, frosted-glass
-   panels, and the full Tokyo Night accent palette in its natural places.
-   No decorative borders. No gradient buttons. Just atmosphere.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-@custom-variant colorful (&:where(.colorful, .colorful *));
-
-.colorful {
-  /* #8802 status roles */
-  --color-warn: #5c4729;
-  --color-ok: #3e5228;
-  --color-danger: #93193d;
-  --color-info: #00516d;
-  /* The theme's ink, deep enough that white text on `bg-scrim/60` over a
-     white image clears 4.5:1 (5.05:1), as the black scrim does elsewhere. */
-  --color-scrim: #0d0e1a;
-
-  /* Tokyo Night accent palette — used only where colour already exists */
-  --cf-blue: #7aa2f7;
-  --cf-cyan: #7dcfff;
-  --cf-teal: #73daca;
-  --cf-magenta: #bb9af7;
-  --cf-purple: #9d7cd8;
-  --cf-orange: #ff9e64;
-  --cf-pink: #f7768e;
-  --cf-green: #9ece6a;
-  --cf-yellow: #e0af68;
-
-  /* Glass */
-  --cf-glass: rgba(255, 255, 255, 0.48);
-  --cf-glass-strong: rgba(255, 255, 255, 0.68);
-  /* Popup surfaces are OPAQUE (issue #1924). Glass reads beautifully on panels,
-     which sit against the aurora backdrop — but a dropdown floats over arbitrary
-     content (the 3D viewport, another panel, its own trigger), so at 0.48-0.68
-     alpha whatever is behind it shows through the option text and the list stops
-     being readable. Tinted to keep the theme's cast rather than reverting to
-     flat white. */
-  --cf-popover-solid: #eceefa;
-
-  /* ── Semantic tokens ── */
-  --color-background: #e0e6f0 !important;
-  --color-foreground: #1a1b2e !important;
-  --color-card: var(--cf-glass) !important;
-  --color-card-foreground: #1a1b2e !important;
-  --color-popover: var(--cf-popover-solid) !important;
-  --color-popover-foreground: #1a1b2e !important;
-  --color-primary: var(--cf-purple) !important;
-  /* Purple is light enough that white is only 3.33:1. Keep the colorful
-     accent and use the theme's dark ink for AA text contrast (#4792). */
-  --color-primary-foreground: #1a1b2e !important;
-  /* State language (#8802 R4) in the theme's purple. */
-  --color-active: #5b3fa0 !important;
-  --color-active-surface: color-mix(in srgb, var(--cf-purple) 14%, transparent) !important;
-  --color-active-surface-hover: color-mix(in srgb, var(--cf-purple) 20%, transparent) !important;
-  --color-secondary: rgba(157, 124, 216, 0.10) !important;
-  --color-secondary-foreground: #2e3050 !important;
-  --color-muted: rgba(0, 0, 0, 0.04) !important;
-  --color-muted-foreground: #555b78 !important;
-  --color-accent: rgba(157, 124, 216, 0.10) !important;
-  --color-accent-foreground: #2e3050 !important;
-  --color-destructive: var(--cf-pink) !important;
-  --color-destructive-foreground: #fff !important;
-  /* Borders: neutral, semi-transparent — NOT coloured */
-  --color-border: rgba(0, 0, 0, 0.10) !important;
-  --color-input: rgba(0, 0, 0, 0.06) !important;
-  --color-ring: var(--cf-purple) !important;
-
-  /* Shell surfaces (#8802 R1): glass panels over the aurora canvas. */
-  --surface-canvas: transparent;
-  --surface-panel: var(--cf-glass);
-  --surface-raised: var(--cf-popover-solid);
-  --surface-input: rgba(0, 0, 0, 0.06);
-  --surface-divider: rgba(0, 0, 0, 0.10);
-  --ink: #1a1b2e;
-  --ink-muted: #555b78;
-
-  /* Hierarchy — lavender tints */
-  --hierarchy-selected-bg: rgba(157, 124, 216, 0.12);
-  --hierarchy-selected-text: #1a1b2e;
-  --hierarchy-text: #40445e;
-  --hierarchy-hover-bg: rgba(200, 195, 230, 0.15);
-
-  /* Tabs — warm peach undertone */
-  --tabs-bg: rgba(235, 215, 195, 0.25);
-  --tabs-border: rgba(0, 0, 0, 0.08);
-  --tab-text: #555b78;
-  --tab-active-bg: rgba(245, 230, 210, 0.55);
-  --tab-active-text: #1a1b2e;
-}
-
-/* ── Page background ── */
-.colorful body,
-.colorful #root {
-  background: #dde3f0 !important;
-}
-
-/* ── Toolbar: cool violet-tinted glass ── */
-.colorful .border-b.bg-white,
-.colorful .border-b.dark\:bg-black {
-  background: rgba(230, 225, 245, 0.60) !important;
-  backdrop-filter: blur(20px) saturate(1.5) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(1.5) !important;
-}
-
-/* ── Panels & cards: frosted glass (neutral base) ── */
-.colorful .bg-white,
-.colorful .bg-card,
-.colorful .bg-background {
-  background: var(--cf-glass) !important;
-  backdrop-filter: blur(16px) saturate(1.3) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(1.3) !important;
-}
-
-.colorful .bg-zinc-50,
-.colorful .bg-zinc-100 {
-  background-color: rgba(255, 255, 255, 0.25) !important;
-}
-
-/* ── Popup surfaces stay opaque (issue #1924) ──
-   Must come AFTER the .bg-white / .bg-zinc-900 glass rules above: those match
-   any element carrying the utility, including the hand-rolled dropdown popups
-   (`SearchableSelect`, `ComboInput`) which are `bg-white dark:bg-zinc-800`.
-   Glassing them is what made "some pull-downs transparent" — and only *some*,
-   because a native <select>'s option list is drawn by the browser outside page
-   CSS and never picks the override up.
-
-   Radix-based dropdowns (`ui/select.tsx`, `ui/dropdown-menu.tsx`) use
-   `bg-popover` and are already handled by `--color-popover` being solid; the
-   `[data-radix-popper-content-wrapper]` arm keeps any future popper content
-   opaque even if it reaches for a raw utility instead. */
-.colorful .popover-surface,
-.colorful [data-radix-popper-content-wrapper] > * {
-  background: var(--cf-popover-solid) !important;
-  /* No backdrop-filter: besides being pointless on an opaque surface, it
-     creates a stacking context and a containing block, which is the likely
-     cause of the reported paint-order inversion (footer buttons rendering
-     over the option rows). */
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-.colorful .bg-zinc-900,
-.colorful .bg-zinc-950,
-.colorful .bg-black {
-  background: var(--cf-glass) !important;
-  backdrop-filter: blur(16px) saturate(1.3) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(1.3) !important;
-}
-
-/* ── Tinted glass per panel — colour echoes the aurora ── */
-
-/* Left panel: cool lavender tint (echoes aurora top) */
-.colorful .panel-container:first-of-type,
-.colorful [id="left-panel"] > .panel-container,
-.colorful [id="left-panel"] > div {
-  background: rgba(200, 195, 230, 0.38) !important;
-  backdrop-filter: blur(16px) saturate(1.4) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(1.4) !important;
-}
-
-/* Right panel: warm peach/amber tint (echoes aurora bottom) */
-.colorful [id="right-panel"] > .panel-container,
-.colorful [id="right-panel"] > div {
-  background: rgba(235, 215, 195, 0.40) !important;
-  backdrop-filter: blur(16px) saturate(1.4) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(1.4) !important;
-}
-
-/* Resize handles: thin, tinted */
-.colorful [data-panel-group-direction="horizontal"] > [data-resize-handle] {
-  background-color: rgba(157, 124, 216, 0.18) !important;
-  transition: background-color 0.15s;
-}
-
-.colorful [data-panel-group-direction="horizontal"] > [data-resize-handle]:hover {
-  background-color: rgba(157, 124, 216, 0.35) !important;
-}
-
-.colorful [data-panel-group-direction="horizontal"] > [data-resize-handle][data-resize-handle-active] {
-  background-color: rgba(157, 124, 216, 0.50) !important;
-}
-
-/* ── Borders: single neutral tone everywhere ── */
-.colorful .border-zinc-100,
-.colorful .border-zinc-200,
-.colorful .border-zinc-300,
-.colorful .border-zinc-400,
-.colorful .border-zinc-500,
-.colorful .border-zinc-600,
-.colorful .border-zinc-700,
-.colorful .border-zinc-800,
-.colorful .border-zinc-900,
-.colorful .border-zinc-950 {
-  border-color: rgba(0, 0, 0, 0.10) !important;
-}
-
-.colorful .border,
-.colorful .border-b,
-.colorful .border-t,
-.colorful .border-l,
-.colorful .border-r,
-.colorful .border-border {
-  border-color: rgba(0, 0, 0, 0.10) !important;
-}
-
-/* ── Text ── */
-.colorful .text-zinc-900,
-.colorful .text-zinc-800,
-.colorful .text-zinc-700,
-.colorful .text-zinc-100 {
-  color: #1a1b2e !important;
-}
-
-.colorful .text-zinc-500,
-.colorful .text-zinc-400,
-.colorful .text-zinc-600 {
-  color: #555b78 !important;
-}
-
-.colorful .text-zinc-200,
-.colorful .text-zinc-300 {
-  color: #40445e !important;
-}
-
-/* ── Primary: purple (from Tokyo Night magenta/purple family) ── */
-.colorful .bg-primary {
-  background-color: var(--cf-purple) !important;
-}
-
-.colorful .text-primary {
-  color: var(--cf-purple) !important;
-}
-
-.colorful .border-primary {
-  border-color: var(--cf-purple) !important;
-}
-
-/* ── Shadows ── */
-.colorful .shadow-lg,
-.colorful .shadow-xl {
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08) !important;
-}
-
-/* ── Selection ── */
-.colorful ::selection {
-  background-color: rgba(157, 124, 216, 0.25);
-  color: #1a1b2e;
-}
-
-/* ── Scrollbars ── */
-.colorful .scrollbar-thin {
-  scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
-}
-
-.colorful .scrollbar-thin::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.15);
-}
-
-.colorful .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(0, 0, 0, 0.25);
-}
-
-/* ── Hovers: tinted to match panel context ── */
-.colorful .hover\:bg-primary:hover {
-  background-color: var(--cf-purple) !important;
-}
-
-.colorful .hover\:bg-zinc-50:hover,
-.colorful .hover\:bg-zinc-100:hover,
-.colorful .hover\:bg-zinc-200:hover,
-.colorful .hover\:bg-white:hover {
-  background-color: rgba(200, 195, 230, 0.18) !important;
-}
-
-/* ── Active tabs ── */
-.colorful [data-state="active"] {
-  background-color: var(--cf-glass-strong) !important;
-  color: #1a1b2e !important;
-}
-
-.colorful .data-\[state\=active\]\:bg-white[data-state="active"],
-.colorful .data-\[state\=active\]\:bg-zinc-100[data-state="active"] {
-  background-color: var(--cf-glass-strong) !important;
-}
-
-/* Properties tabs: warm orange accent on active (echoes aurora horizon) */
-.colorful .properties-tab-trigger[data-state="active"] {
-  border-top-color: var(--cf-orange) !important;
-  background: rgba(245, 230, 210, 0.50) !important;
-}
-
-/* ── Tabs container: warmer tint to match right panel ── */
-.colorful .properties-tabs-list {
-  background-color: rgba(235, 215, 195, 0.30) !important;
-  border-bottom-color: rgba(0, 0, 0, 0.08) !important;
-}
-
-/* ── Tree selection: purple tint with left accent ── */
-.colorful .tree-node.selected {
-  background-color: rgba(157, 124, 216, 0.12) !important;
-  border-left-color: var(--cf-purple) !important;
-}
-
-.colorful .hierarchy-item.selected {
-  background-color: rgba(157, 124, 216, 0.12) !important;
-}
-
-/* ── Hierarchy hover: subtle lavender ── */
-.colorful .hierarchy-item:not(.selected):hover {
-  background-color: rgba(200, 195, 230, 0.20) !important;
-}
-
-/* ── Quantity cards ── */
-.colorful .border-blue-200,
-.colorful .border-blue-800,
-.colorful .border-blue-900 {
-  border-color: rgba(122, 162, 247, 0.25) !important;
-}
-
-.colorful .text-blue-700,
-.colorful .text-blue-400 {
-  color: #6a8fd6 !important;
-}
-
-.colorful .bg-blue-50\/20,
-.colorful .bg-blue-950\/20 {
-  background-color: rgba(122, 162, 247, 0.06) !important;
-}
-
-/* ── Success / Location ── */
-.colorful .border-emerald-500\/30 {
-  border-color: rgba(115, 218, 202, 0.25) !important;
-}
-
-.colorful .text-emerald-800,
-.colorful .text-emerald-400 {
-  color: #3d9e88 !important;
-}
-
-.colorful .bg-emerald-50\/50,
-.colorful .bg-emerald-900\/10 {
-  background-color: rgba(115, 218, 202, 0.06) !important;
-}
-
-/* ── Toolbar buttons ── */
-.colorful .toolbar-button:hover {
-  background-color: rgba(200, 195, 230, 0.25) !important;
-}
-
-.colorful .toolbar-button.active {
-  background-color: var(--cf-purple) !important;
-  color: #fff !important;
-}
-
-/* ── Status bar (bottom): warm tint ── */
-.colorful .border-t.bg-white,
-.colorful .border-t.dark\:bg-black {
-  background: rgba(240, 225, 210, 0.50) !important;
-  backdrop-filter: blur(16px) saturate(1.3) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(1.3) !important;
-}
-
-/* ── Drop overlay ── */
-.colorful .bg-\[\#9ece6a\]\/10 {
-  background-color: rgba(115, 218, 202, 0.10) !important;
-}
-
-.colorful .border-\[\#9ece6a\] {
-  border-color: var(--cf-teal) !important;
-}
-
-.colorful .text-\[\#9ece6a\] {
-  color: var(--cf-teal) !important;
-}
-
-/* ── Popover / dropdown menus: glass ── */
-.colorful [data-radix-popper-content-wrapper] [role="menu"],
-.colorful [data-radix-popper-content-wrapper] [role="listbox"],
-.colorful [data-radix-popper-content-wrapper] [data-radix-collection-item] {
-  background: var(--cf-glass-strong) !important;
-  backdrop-filter: blur(20px) saturate(1.4) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(1.4) !important;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   COLORFUL — Component-specific colour variations
-   Each section gets a subtle tint from the Tokyo palette, mapped to its
-   semantic role. Tasteful, not overwhelming.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-/* ── Section headers in hierarchy: cool lavender bg ── */
-.colorful .bg-zinc-100.border-b,
-.colorful .bg-zinc-900.border-b {
-  background-color: rgba(200, 195, 230, 0.30) !important;
-}
-
-/* ── Section headers in properties: warm peach bg ── */
-.colorful .bg-zinc-50.border-b {
-  background-color: rgba(240, 220, 195, 0.35) !important;
-}
-
-/* Properties section header text: warmer dark tone */
-.colorful .bg-zinc-50 .text-zinc-700,
-.colorful .bg-zinc-50 .text-zinc-600 {
-  color: #5a4a3a !important;
-}
-
-/* ── FILE INFORMATION / STATISTICS / PROJECT INFO section containers ── */
-/* Alternate warm tints for each section in the properties panel */
-.colorful .bg-zinc-50.dark\:bg-zinc-900\/50 {
-  background-color: rgba(240, 220, 195, 0.30) !important;
-}
-
-/* ── LOCATION section: teal/green tint (geography = nature) ── */
-.colorful [class*="border-emerald"] {
-  border-color: rgba(115, 218, 202, 0.25) !important;
-}
-
-/* ── Landing page / empty state — orange-tinted grid world ── */
-
-/* Viewport container bg — only the wrapper div, NOT the canvas.
-   The canvas has data-viewport="main"; we exclude it so the
-   inline aurora gradient isn't overridden by !important.       */
-.colorful div[data-viewport=""]:not(:has(canvas)),
-.colorful div[data-viewport]:not([data-viewport="main"]) {
-  background-color: rgba(245, 235, 220, 0.60) !important;
-}
-
-/* Orange grid only on the empty-state overlay (no model loaded).
-   This div only exists when the landing page renders.           */
-.colorful [data-viewport] > .absolute.z-10 {
-  background-image:
-    linear-gradient(rgba(255, 158, 100, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 158, 100, 0.08) 1px, transparent 1px);
-  background-size: 32px 32px;
-}
-
-/* Main landing card: warm glass with orange border */
-.colorful .border-zinc-300.dark\:border-\[\#3b4261\] {
-  border-color: rgba(255, 158, 100, 0.28) !important;
-  background: rgba(255, 248, 240, 0.65) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-}
-
-/* Logo background layer: warm tint */
-.colorful .-rotate-3.border {
-  background-color: rgba(255, 225, 195, 0.30) !important;
-  border-color: rgba(255, 158, 100, 0.18) !important;
-}
-
-/* Feature grid cards (SELECT / FILTER / ANALYZE): warm glass */
-.colorful .bg-zinc-100.dark\:bg-\[\#1f2335\] {
-  background-color: rgba(255, 230, 200, 0.35) !important;
-  border-color: rgba(255, 158, 100, 0.20) !important;
-}
-
-/* Feature card icon boxes */
-.colorful .bg-zinc-100 .bg-white.border,
-.colorful .bg-zinc-100 .dark\:bg-\[\#16161e\].border {
-  background-color: rgba(255, 245, 230, 0.55) !important;
-  border-color: rgba(255, 158, 100, 0.15) !important;
-}
-
-/* Recent files list */
-.colorful .bg-zinc-50.dark\:bg-\[\#1f2335\] {
-  background-color: rgba(255, 235, 210, 0.30) !important;
-  border-color: rgba(255, 158, 100, 0.15) !important;
-}
-
-/* Shortcuts badge */
-.colorful .bg-zinc-100.dark\:bg-\[\#1f2335\].border.border-zinc-300 {
-  background-color: rgba(255, 230, 200, 0.35) !important;
-  border-color: rgba(255, 158, 100, 0.20) !important;
-}
-
-/* "Open .ifc file" hover */
-.colorful .hover\:border-primary:hover {
-  border-color: var(--cf-orange) !important;
-}
-
-.colorful .hover\:text-primary:hover {
-  color: var(--cf-orange) !important;
-}
-
-/* Empty state dashed borders: orange */
-.colorful .border-dashed {
-  border-color: rgba(255, 158, 100, 0.35) !important;
-}
-
-/* Empty state icon boxes (NO MODEL / NO SELECTION) */
-.colorful .border-dashed.border-2 {
-  border-color: rgba(255, 158, 100, 0.30) !important;
-  background-color: rgba(255, 235, 210, 0.25) !important;
-}
-
-/* ── Hierarchy SPATIAL/CLASS/TYPE toggle ── */
-/* Outline buttons: lavender tint */
-.colorful [data-variant="outline"] {
-  border-color: rgba(157, 124, 216, 0.22) !important;
-}
-
-.colorful [data-variant="outline"]:hover {
-  background-color: rgba(200, 195, 230, 0.22) !important;
-}
-
-/* ── Properties panel collapsible sections hover (right panel only) ── */
-.colorful [id="right-panel"] .hover\:bg-zinc-50:hover,
-.colorful [id="right-panel"] .hover\:bg-zinc-900:hover {
-  background-color: rgba(240, 220, 195, 0.25) !important;
-}
-
-/* ── Properties subsection backgrounds ── */
-.colorful .bg-zinc-50\/50,
-.colorful .dark\:bg-zinc-900\/50 {
-  background-color: rgba(240, 225, 205, 0.25) !important;
-}
-
-/* ── Tooltip: dark, sharp ── */
-.colorful [role="tooltip"] {
-  background: rgba(26, 27, 46, 0.90) !important;
-  color: #e0e6f0 !important;
-  backdrop-filter: blur(8px) !important;
-  -webkit-backdrop-filter: blur(8px) !important;
 }
 
 /* Fix Radix ScrollArea viewport inner div: by default it uses display:table
@@ -1509,6 +889,13 @@ body {
   align-items: center;
 }
 
+/* Values are data: one face for the whole value column, mono with tabular
+   figures, whatever the row renders (IFClite: mono for data). */
+.inspector-kv > :nth-child(2) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Two-column variant without the copy slot (nested material layers,
    structure readouts). */
 .inspector-kv-sub {
@@ -1548,7 +935,8 @@ body {
   border-right: 0;
   background-color: transparent !important;
   color: var(--color-muted-foreground) !important;
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-weight: 400;
 }
 
 .properties-tab-trigger:hover {
@@ -1565,9 +953,4 @@ body {
 
 .properties-tab-trigger.raw-step-tab-trigger {
   border-left: 1px solid var(--color-border);
-}
-
-.colorful .properties-tab-trigger[data-state="active"] {
-  background: transparent !important;
-  box-shadow: inset 0 -2px 0 var(--cf-orange) !important;
 }

@@ -1,8 +1,12 @@
 {
   "name": "@ifc-lite/cache",
-  "version": "3.8.2",
+  "version": "3.9.0",
   "description": "Binary cache format for IFC-Lite - fast model loading",
   "type": "module",
+  "sideEffects": [
+    "./src/workers/geometry-compression.worker.ts",
+    "./dist/workers/geometry-compression.worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

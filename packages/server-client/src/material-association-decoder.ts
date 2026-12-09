@@ -4,13 +4,10 @@
 
 import type { MaterialAssociation } from './data-model-decoder.js';
 import { nullableFloat64Column } from './parquet-nullable.js';
-
-type MaterialTable = {
-  getChild(name: string): { toArray(): unknown; get(index: number): unknown } | null;
-};
+import type { DecodedTable } from './parquet-row-groups.js';
 
 /** Decode the material table, including legacy payloads without v8 fields. */
-export function decodeMaterialAssociations(t: MaterialTable): MaterialAssociation[] {
+export function decodeMaterialAssociations(t: Pick<DecodedTable, 'getChild'>): MaterialAssociation[] {
   const materials: MaterialAssociation[] = [];
   const elementIds = t.getChild('element_id')?.toArray() as Uint32Array;
   const setNames = t.getChild('set_name')?.toArray() as (string | null)[];

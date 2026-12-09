@@ -6,7 +6,7 @@
  * The #8802 R5 colour decisions, measured on mounted components.
  *
  * Each case mounts real viewer components (happy-dom), then paints that DOM in
- * real Chrome with the compiled app stylesheet, in light, dark and colorful:
+ * real Chrome with the compiled app stylesheet, in light and dark:
  *
  * 1. a selected option wears the shared active state, not a solid primary
  *    fill (the solid fill is reserved for a panel's one next action), and its
@@ -26,7 +26,6 @@ import '@/test/setup-dom.js';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ACTIVE_TAB_CLASS } from '@/components/ui/active-state';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { CombinatorToggle } from '@/components/viewer/FilterRuleControls';
 import { SettingsChoice } from '@/components/viewer/settings/SettingsGroup';
@@ -37,7 +36,7 @@ import { cleanup, render } from '@/test/render.js';
 import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, warmContrastBrowser, withThemedPage, type Theme } from './render-harness.js';
 import { contrastRatio, parseRgba } from './wcag.js';
 
-const THEMES: readonly Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: readonly Theme[] = ['light', 'dark'];
 const AA_TEXT = 4.5;
 const AA_NON_TEXT = 3;
 const ROLES = ['danger', 'warn', 'ok', 'info'] as const;
@@ -50,6 +49,7 @@ after(closeContrastBrowser);
 const REFERENCES = `
   <div id="ref-plain">ref</div>
   <div id="ref-active" class="bg-active-surface text-active">ref</div>
+  <div id="ref-muted" class="text-muted-foreground"><div id="ref-active-in-muted" class="text-active">ref</div></div>
   <div id="ref-primary" class="bg-primary text-primary-foreground">ref</div>
   ${ROLES.map((role) => `<div id="ref-${role}-solid" class="bg-${role}-solid text-solid-foreground">ref</div>`).join('')}
 `;
@@ -58,6 +58,8 @@ interface Painted {
   color: string;
   background: string;
   underline: string;
+  /** Computed box-shadow (a tab's underline). */
+  shadow: string;
   /** Opaque composited colours, [r, g, b]. */
   surface: number[];
   ink: number[];
@@ -101,7 +103,7 @@ async function paint(theme: Theme, bodyHtml: string, selectors: Record<string, s
         ctx.fillStyle = style.color;
         ctx.fillRect(0, 0, 1, 1);
         ctx.globalAlpha = 1;
-        out[name] = { color: style.color, background: style.backgroundColor, underline: style.textDecorationLine, surface, ink: read() };
+        out[name] = { color: style.color, background: style.backgroundColor, underline: style.textDecorationLine, shadow: style.boxShadow, surface, ink: read() };
       }
       return out as Record<string, Painted>;
     }, selectors);
@@ -117,15 +119,25 @@ function assertClears(label: string, measured: number, threshold: number, theme:
 
 /** The element paints the active state and not the solid primary fill. */
 function assertActiveNotPrimary(name: string, p: Record<string, Painted>, theme: Theme) {
-  assert.notEqual(p.refActive.color, p.refPlain.color, `text-active in ${theme} paints its own ink`);
+  // IFClite: the active ink IS the foreground ink; the state reads from its
+  // surface and edge. Non-vacuous: inside muted text it still paints its own.
+  assert.notEqual(p.refActiveInMuted.color, p.refMuted.color, `text-active in ${theme} paints its own ink`);
   assert.equal(p[name].color, p.refActive.color, `${name} in ${theme} paints the active ink`);
   assert.equal(p[name].background, p.refActive.background, `${name} in ${theme} paints the active surface`);
   assert.notEqual(p[name].background, p.refPrimary.background, `${name} in ${theme} is not a solid primary fill`);
   assertClears(`${name} label`, ratio(p[name].ink, p[name].surface), AA_TEXT, theme);
 }
 
+/** A pressed toggle (IFClite): the ink fill a primary action wears, label clearing AA. */
+function assertPressed(name: string, p: Record<string, Painted>, theme: Theme) {
+  assert.equal(p[name].background, p.refPrimary.background, `${name} in ${theme} paints the ink fill`);
+  assert.equal(p[name].color, p.refPrimary.color, `${name} in ${theme} paints the paper label`);
+  assertClears(`${name} label`, ratio(p[name].ink, p[name].surface), AA_TEXT, theme);
+}
+
 const REFS = {
   refPlain: '#ref-plain', refActive: '#ref-active', refPrimary: '#ref-primary',
+  refMuted: '#ref-muted', refActiveInMuted: '#ref-active-in-muted',
   ...Object.fromEntries(ROLES.map((role) => [`ref-${role}`, `#ref-${role}-solid`])),
 };
 
@@ -141,25 +153,32 @@ describe('R5 colour decisions (Refs 8802)', () => {
       const p = await paint(theme, ui.innerHTML, {
         ...REFS, and: 'button[aria-pressed="true"]', or: 'button[aria-pressed="false"]', checked: 'label:has(input:checked)',
       });
-      assertActiveNotPrimary('and', p, theme);
+      // The combinator is a pressed toggle (ink fill); the radio choice a selected option (tint).
+      assertPressed('and', p, theme);
       assertActiveNotPrimary('checked', p, theme);
       assert.notEqual(p.and.background, p.or.background, `selected and resting options in ${theme} paint different faces`);
       assertClears('resting option label', ratio(p.or.ink, p.or.surface), AA_TEXT, theme);
     });
 
-    it(`a selected tab keeps the active state over the theme's tab reset in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
+    it(`the shared tab trigger marks the selected tab with a 2 px ink underline, no fill, in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ui = render(
         <div className="bg-card p-2">
           <Tabs value="ids">
             <TabsList className="bg-transparent">
-              <TabsTrigger value="ids" className={ACTIVE_TAB_CLASS}>IDS</TabsTrigger>
-              <TabsTrigger value="rules" className={ACTIVE_TAB_CLASS}>Rules</TabsTrigger>
+              <TabsTrigger value="ids">IDS</TabsTrigger>
+              <TabsTrigger value="rules">Rules</TabsTrigger>
             </TabsList>
           </Tabs>
         </div>,
       );
-      const p = await paint(theme, ui.innerHTML, { ...REFS, tab: '[role="tab"][data-state="active"]' });
-      assertActiveNotPrimary('tab', p, theme);
+      const p = await paint(theme, ui.innerHTML, { ...REFS, tab: '[role="tab"][data-state="active"]', rest: '[role="tab"][data-state="inactive"]' });
+      // IFClite tabs: no fill, the foreground ink, and a 2 px ink underline.
+      assert.equal(p.tab.background, 'rgba(0, 0, 0, 0)', `tab in ${theme} keeps no fill`);
+      assert.equal(p.tab.color, p.refPlain.color, `tab in ${theme} paints the foreground ink`);
+      // Chrome serialises it as `<colour> 0px -2px 0px 0px inset`, in the foreground ink.
+      assert.ok(p.tab.shadow.includes(`${p.refPlain.color} 0px -2px 0px 0px inset`), `tab in ${theme} wears the 2 px ink underline: ${p.tab.shadow}`);
+      assert.equal(p.rest.shadow.includes('inset'), false, `the resting tab in ${theme} has none`);
+      assertClears('tab label', ratio(p.tab.ink, p.tab.surface), AA_TEXT, theme);
     });
 
     for (const [passRate, role] of [[100, 'ok'], [60, 'warn'], [10, 'danger']] as const) {
@@ -171,7 +190,9 @@ describe('R5 colour decisions (Refs 8802)', () => {
     }
 
     it(`every solid status fill clears 3:1 on panel, raised and input surfaces and carries AA ink in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
-      const wells = ['bg-card', 'bg-muted', 'bg-input'] as const;
+      // The input well is `--surface-input`, the same value as the divider
+      // (`bg-input` is the control colour, a switch track, not a well).
+      const wells = ['bg-card', 'bg-muted', 'bg-divider'] as const;
       const html = wells.map((well) => `<div class="${well} p-2">${ROLES.map((role) =>
         `<span data-well="${well}" data-role="${role}" class="bg-${role}-solid text-solid-foreground px-1">9</span>`).join('')}</div>`).join('');
       const selectors: Record<string, string> = {};

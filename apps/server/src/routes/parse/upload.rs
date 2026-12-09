@@ -283,7 +283,8 @@ fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
     }
     tracing::warn!(size = model.len(), "Refusing an upload that is not IFC-SPF");
     Err(ApiError::BadRequest(
-        "The uploaded file is not an IFC-SPF (STEP) file: it does not start with an `ISO-10303-21;` header. \
+        "The uploaded file is not an IFC-SPF (STEP) file: its first statement is not \
+         `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;` (any letter case). \
          ifcXML and other formats are not supported; export the model as .ifc."
             .into(),
     ))

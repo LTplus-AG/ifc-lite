@@ -41,9 +41,11 @@
  * cutter and `MeshData.positions` use (WASM applies `unit_scale` upstream).
  */
 
-import type { SectionPlaneConfig, Vec3, DrawingLine, MeshOutline2D } from './types.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import type { SectionConfig, SectionPlaneConfig, Vec3, DrawingLine, MeshOutline2D } from './types.js';
 import { projectTo2D, projectTo2DBasis } from './math.js';
 import type { Point2D } from './types.js';
+import { OutlineDepthIndex } from './outline-depth.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -56,12 +58,45 @@ export type ProjectionBand =
   | 'spanning'  // straddles the cut (drawn solid; the cut line itself is separate)
   | 'cull';     // outside both bands → drop
 
+/** The side of the cut a mesh clipped there lies on. */
+export type CutSide = Extract<ProjectionBand, 'visible' | 'overhead'>;
+
 /** Depth window beyond the cut, per side, in world units. Both > 0. */
 export interface ProjectionBandDepths {
   /** How far below the cut (toward the floor) to project as VISIBLE/solid. */
   below: number;
   /** How far above the cut (overhead) to project as OVERHEAD/dashed. */
   above: number;
+}
+
+/**
+ * How far past a band's edge geometry still counts as on it, metres. The viewer derives a cardinal cut's position as
+ * `min + (percent / 100) * (max - min)` over the render frame's bounds, so it is off by a few ulps of its own
+ * magnitude (0.4 * 3 is 1.2000000000000002). 1e-9 m covers that for coordinates up to ~1e4 m, and the
+ * `Number.EPSILON * |position|` term keeps the allowance above it at larger ones (a 5e6 m coordinate has an
+ * ulp of 9.3e-10 m). Never below the exact comparison it replaces (0), and under 1e-8 m up to 5e6 m.
+ */
+export function bandEdgeTolerance(position: number): number {
+  return 1e-9 + 8 * Number.EPSILON * Math.abs(position);
+}
+
+/**
+ * The band depths of `config`, each widened by `bandEdgeTolerance` on a cardinal plane (an `x`, `y` or `z` plane with
+ * no picked plane): the band edge is `position - depth`, and the viewer derives a plan's, a section's and an
+ * elevation's position alike from a percentage of the model's extent, so the position carries the rounding of that
+ * round trip and a slab top or a wall face exactly on the edge would otherwise fall one rounding error outside it. A
+ * picked plane keeps its exact depths: its position is the picked face's own offset. A side with no depth stays at
+ * none.
+ */
+export function bandsWithEdgeTolerance(
+  config: Pick<SectionConfig, 'plane' | 'projectionDepth' | 'projectionBelowDepth' | 'projectionAboveDepth'>,
+): ProjectionBandDepths {
+  const slack = config.plane.customPlane ? 0 : bandEdgeTolerance(config.plane.position);
+  const widen = (depth: number) => (depth > 0 ? depth + slack : depth);
+  return {
+    below: widen(config.projectionBelowDepth ?? config.projectionDepth),
+    above: widen(config.projectionAboveDepth ?? config.projectionDepth),
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -222,7 +257,8 @@ export function bandVisibility(band: ProjectionBand): 'visible' | 'hidden' | nul
  * Convert a winding-robust mesh footprint outline (from the Rust
  * `meshOutline2d` binding) into band-classified construction-projection lines
  * (issue #979). The whole element is classified by its axis extent
- * (`axisMin`/`axisMax`) — below the cut → solid, above → dashed. Contours are
+ * (`axisMin`/`axisMax`), clamped to `side` when given — below the cut → solid,
+ * above → dashed. Contours are
  * already in drawing 2D space, so they're emitted as closed loops verbatim.
  *
  * This is the winding-robust alternative to the normal-based silhouette path:
@@ -234,6 +270,17 @@ export function outlineToProjectionLines(
   meta: { entityId: number; ifcType: string; modelIndex: number },
   plane: SectionPlaneConfig,
   depths: ProjectionBandDepths,
+  /**
+   * The side of the cut a clipped mesh lies on. Its extent reaches the cut only up to float32
+   * rounding, so it is clamped to that side before classifying (#12652).
+   */
+  side?: 'visible' | 'overhead',
+  /**
+   * Source mesh used to sample per-segment nearest surface depth along each
+   * contour edge (#12702). When omitted, every edge falls back to the
+   * element's scalar nearest in-band depth.
+   */
+  mesh?: MeshData,
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
   // coordinates along the cardinal cut axis, and the contours are in cardinal
@@ -244,17 +291,26 @@ export function outlineToProjectionLines(
   // custom-plane `distance` is only the best-available offset if a direct
   // caller ever passes one despite that.
   const pos = plane.customPlane ? plane.customPlane.distance : plane.position;
-  const dMin = signedAxisDepth(outline.axisMin, pos, plane.flipped);
-  const dMax = signedAxisDepth(outline.axisMax, pos, plane.flipped);
+  const clamp = (d: number) => (side === 'visible' ? Math.min(d, 0) : side === 'overhead' ? Math.max(d, 0) : d);
+  const dMin = clamp(signedAxisDepth(outline.axisMin, pos, plane.flipped));
+  const dMax = clamp(signedAxisDepth(outline.axisMax, pos, plane.flipped));
   const visibility = bandVisibility(classifyDepthRange(dMin, dMax, depths));
   if (visibility === null) return [];
 
-  // Contours are 2D-only, so a scalar depth is all the geometry supports:
-  // use the element's nearest in-band extent as VIEW depth (issue #2639).
-  // Nearest is the conservative choice, biased toward visible - it prevents
-  // an element's own raster from hiding its own footprint outline. Accepted
-  // trade-off: base edges of tall elements are slightly under-hidden.
-  const depth = Math.max(0, -Math.max(dMin, dMax));
+  // Fallback view depth (issue #2639): the element's nearest in-band extent,
+  // used when no source mesh is supplied or for an uncovered interval. When
+  // `mesh` is provided for a visible-band outline, each contour edge samples
+  // the element's own nearest kept-half surface along the edge (#12702) so a
+  // sloped member (e.g. a roof rafter) carries its true depth instead of its
+  // single nearest end.
+  const fallbackDepth = Math.max(0, -Math.max(dMin, dMax));
+  const quantizeF32 = outline.contours.some((ring) => ring instanceof Float32Array);
+  const depthIndex = visibility === 'visible' && mesh
+    ? OutlineDepthIndex.build(mesh, {
+      project: (x, y, z) => projectPointForPlane({ x, y, z }, plane),
+      viewDepth: (x, y, z) => -signedDepth({ x, y, z }, plane),
+    }, quantizeF32)
+    : null;
 
   const lines: DrawingLine[] = [];
   for (const ring of outline.contours) {
@@ -267,15 +323,43 @@ export function outlineToProjectionLines(
       const ex = ring[j * 2];
       const ey = ring[j * 2 + 1];
       if (Math.abs(sx - ex) < 1e-7 && Math.abs(sy - ey) < 1e-7) continue;
-      lines.push({
-        line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
-        category: 'projection',
-        visibility,
-        entityId: meta.entityId,
-        ifcType: meta.ifcType,
-        modelIndex: meta.modelIndex,
-        depth,
-      });
+
+      if (!depthIndex) {
+        lines.push({
+          line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: fallbackDepth,
+          nearestExtent: true,
+        });
+        continue;
+      }
+
+      const spans = depthIndex.sampleSegment(sx, sy, ex, ey, fallbackDepth);
+      for (const span of spans) {
+        const p0x = span.t0 === 0 ? sx : sx + (ex - sx) * span.t0;
+        const p0y = span.t0 === 0 ? sy : sy + (ey - sy) * span.t0;
+        const p1x = span.t1 === 1 ? ex : sx + (ex - sx) * span.t1;
+        const p1y = span.t1 === 1 ? ey : sy + (ey - sy) * span.t1;
+        if (Math.abs(p0x - p1x) < 1e-7 && Math.abs(p0y - p1y) < 1e-7) continue;
+        const line: DrawingLine = {
+          line: { start: { x: p0x, y: p0y }, end: { x: p1x, y: p1y } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: span.d0,
+          nearestExtent: true,
+        };
+        if (Math.abs(span.d1 - span.d0) > 1e-7) {
+          line.depthEnd = span.d1;
+        }
+        lines.push(line);
+      }
     }
   }
   return lines;

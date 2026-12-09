@@ -15,19 +15,18 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
-import { isExpressibleMapUnit } from '@ifc-lite/export';
+import { readEPSetMapConversion, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { collectGeorefModelFacts, storageForSchema, type GeorefModelFacts } from './model-facts.js';
-import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
-import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
+import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
+import { conventionSetsOf, sourceOrderConflicts } from './epset-locator.js';
+import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
 import { planUpdate } from './plan-update.js';
-import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
+import { compact, emptyGeoreferencingState, fromGeoreferenceInfo, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
 import { planSiteWrite, withSiteEdits } from './site-write.js';
-import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
+import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -66,12 +65,11 @@ export class GeoreferencingSession {
     const state = withSiteEdits(structuredClone(this.read()), this.deps.store, this.deps.view());
     const view = this.deps.view();
     if (!view) {
-      const native = (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') || state.RigidOperation;
-      const why = native ? [] : sourceOrderConflicts(this.deps.store);
+      const why = governedByEntity(state) ? [] : sourceOrderConflicts(this.deps.store);
       return why.length > 0 ? { ...state, untrusted: why } : state;
     }
     const { reasons, foreign } = this.trust(state, view);
-    const untrusted = Object.entries(reasons).filter(([part]) => part !== 'site' || state.site).flatMap(([, why]) => why);
+    const untrusted = [...(state.untrusted ?? []), ...Object.entries(reasons).filter(([part]) => part !== 'site' || state.site).flatMap(([, why]) => why)];
     if (untrusted.length === 0) return state;
     // A unit read from an untrusted CRS (or unit record) is not carried into a write: the existing unresolved-unit refusal applies.
     const unitUnsettled = !!(reasons.ProjectedCRS || reasons.MapUnit || reasons.ePSet || foreign.length) && state.ProjectedCRS?.MapUnit !== undefined;
@@ -86,8 +84,7 @@ export class GeoreferencingSession {
     // Which copy the reader takes is known only while the session left the copies alone.
     const sets = conventionSetsOf(this.deps.store, view);
     const why = [...sets.ambiguous, ...(storageForSchema(String(this.deps.store.schemaVersion ?? '')) === 'entities' && sets.touched ? ['convention sets were changed outside bim.georef, which is not read back in this schema'] : [])];
-    // An IfcMapConversion or IfcRigidOperation governs: the reader never reaches the sets.
-    if (why.length > 0 && !(state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') && !state.RigidOperation) trust.reasons.ePSet = why;
+    if (why.length > 0 && !governedByEntity(state)) trust.reasons.ePSet = why;
     return trust;
   }
 
@@ -117,7 +114,7 @@ export class GeoreferencingSession {
     if (top) {
       // IFC2X3 keeps its georeferencing in ordinary property sets, which any later edit can create or change: read them
       // back whenever there are any, also after a remove() that left the cached state empty.
-      if (top.state.storage === 'propertySets' && view && (top.state.hasGeoreference || conventionSetsOf(this.deps.store, view).copies.length > 0)) return this.liveEPSetState();
+      if (top.state.storage === 'propertySets' && view && (top.state.hasGeoreference || conventionSetsOf(this.deps.store, view).copies.length > 0)) return this.liveEPSetState(true);
       // A record the cached state names was deleted outside bim.georef (generic store API): the
       // cache describes a file the export will not write, so report the source minus deletions.
       // The pending edit still stands (the exporter refuses to create from it), hence `pending`.
@@ -130,7 +127,7 @@ export class GeoreferencingSession {
     // No georeferencing write, but an ordinary property edit of an IFC2X3 convention set
     // changes what the export says: read the sets back from the overlay, as after a write.
     return view && source.storage === 'propertySets' && conventionSetsOf(this.deps.store, view).touched
-      ? this.liveEPSetState()
+      ? this.liveEPSetState(false, source)
       : view ? withAttributeEdits(source, view) : source;
   }
 
@@ -174,30 +171,40 @@ export class GeoreferencingSession {
   /**
    * An IFC2X3 write lives in ordinary property sets, which any later property
    * edit or deletion can change; read them back from the overlay so `get()`
-   * stays what the export will say. The reader takes `ePSet_ProjectedCRS`
-   * only alongside an `ePSet_MapConversion`, so without one nothing is
-   * georeferenced (the IfcSite fallback aside).
+   * stays what the export will say. A named `ePSet_ProjectedCRS` with no
+   * operation set reads as that CRS with no placement (#12665). The IFC4X3 operation sets
+   * (`ePSet_RigidOperation` & co) are not read back: while one is present the
+   * result is the file's own reading (`source`, when the caller already has
+   * it), untrusted.
    */
-  private liveEPSetState(): GeoreferencingState {
+  private liveEPSetState(pending: boolean, source?: GeoreferencingState): GeoreferencingState {
     const view = this.deps.view();
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
     const facts = collectGeorefModelFacts(this.deps.store, view);
-    const text = (value: unknown) => typeof value === 'number' ? String(value)
-      : typeof value === 'string' && value.length > 0 ? value : undefined;
-    const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
-      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? decodeNumber(loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
-    const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
-    const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    if (!mc) return none();
-    const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);
-    // The unit's resolution is the source reading's while the label is the file's own; a label the session
-    // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
-    const unit = state.ProjectedCRS?.MapUnit;
-    if (state.ProjectedCRS && unit !== undefined) {
-      const fromFile = readSourceGeoreferencing(this.deps.store, this.deps.modelId).ProjectedCRS;
-      state.ProjectedCRS.mapUnitResolved = unit === fromFile?.MapUnit ? fromFile.mapUnitResolved !== false : isExpressibleMapUnit(String(unit));
+    // While an IFC4X3 operation set is present, bim.georef cannot say what the reader takes from the edited sets:
+    // report the file's own reading, untrusted, with no map unit a write may carry.
+    const operationSets = [...new Set(operationSetsOf(facts).map((set) => set.name))];
+    if (operationSets.length > 0) {
+      const file = source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id));
+      return {
+        ...file,
+        // The file's reading, but a bim.georef write still stands for the export.
+        pending,
+        ...(file.ProjectedCRS ? { ProjectedCRS: { ...file.ProjectedCRS, mapUnitResolved: false } } : {}),
+        untrusted: [`${operationSets.join(', ')} also place the model and were edited around; bim.georef does not read them back`],
+      };
     }
+    const mc = facts.ePSetMapConversion;
+    const crs = facts.ePSetProjectedCRS;
+    if (!mc && !crs) return none();
+    const input = (set: NonNullable<typeof mc>) => ({ ...set, id: set.orphan ?? set.hostId });
+    const info = readEPSetMapConversion(mc ? input(mc) : undefined, crs ? input(crs) : undefined);
+    if (!info) return { ...none(), pending };
+    const state = fromGeoreferenceInfo(
+      emptyGeoreferencingState(this.deps.modelId, facts.schema), info, this.deps.store, true,
+    );
+    state.pending = pending;
     return state;
   }
 

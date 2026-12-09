@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { LandXmlSourceModel, LandXmlSourceRecord, LandXmlSourceRef, LandXmlSuperelevation } from '@/hooks/ingest/landXmlSemantics';
 import type { LandXmlAlignmentInspectionResult, LandXmlAlignmentProbeResult } from '@/hooks/ingest/landXmlAlignmentWasm';
 import { probeLandXmlAlignmentInWorker } from '@/hooks/ingest/landXmlProbe';
@@ -83,16 +84,18 @@ export function LandXmlAlignmentSourceInspector({ modelId, sourceFile, record, o
   const [error, setError] = useState<string | null>(null);
   const alignment = record.alignment;
 
-  useEffect(() => { setNavigationPage(0); setSuperelevationPage(0); }, [modelId, alignment.sourceId]);
+  if (useChanged([modelId, alignment.sourceId])) { setNavigationPage(0); setSuperelevationPage(0); }
+  const inputs = useMemo(() => parseAlignmentProbeInputs(mode, distanceInput, stationInput, offsetInput),
+    [mode, distanceInput, stationInput, offsetInput]);
+  if (useChanged([alignment.sourceId, sourceFile, inputs, t])) {
+    setProbe(null);
+    setInspection(null);
+    setError(sourceFile && !inputs ? t('properties.landXmlAlignment.invalidProbe') : null);
+  }
   useEffect(() => {
-    if (!sourceFile) { setProbe(null); setInspection(null); return; }
+    if (!sourceFile || !inputs) return;
     let active = true;
     const controller = new AbortController();
-    const inputs = parseAlignmentProbeInputs(mode, distanceInput, stationInput, offsetInput);
-    if (!inputs) {
-      setProbe(null); setInspection(null); setError(t('properties.landXmlAlignment.invalidProbe'));
-      return () => { active = false; };
-    }
     void sourceFile.arrayBuffer().then((buffer) => probeLandXmlAlignmentInWorker(buffer, {
       alignmentSourceId: alignment.sourceId, mode, ...inputs,
     }, controller.signal)).then(({ probes, inspection: result }) => {
@@ -105,7 +108,7 @@ export function LandXmlAlignmentSourceInspector({ modelId, sourceFile, record, o
       setProbe(null); setInspection(null); setError(cause instanceof Error ? cause.message : t('properties.landXmlAlignment.probeFailed'));
     });
     return () => { active = false; controller.abort(); };
-  }, [alignment.sourceId, distanceInput, mode, offsetInput, sourceFile, stationInput, t]);
+  }, [alignment.sourceId, inputs, mode, sourceFile, t]);
 
   const count = navigationCount(record), pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const page = Math.min(navigationPage, pages - 1), first = page * PAGE_SIZE;

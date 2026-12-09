@@ -29,15 +29,13 @@ type Rgba = [number, number, number, number];
 const MIN_TEXT_CONTRAST = 3;
 
 // Light-theme values are exactly the renderer's own defaults, so the light
-// and colorful themes look the same as before this module existed.
+// theme looks the same as before this module existed.
 const DARK_INK_ON_LIGHT_TEXT: Rgba = [0.05, 0.05, 0.05, 1];
 /** Soft off-white, the viewer's dark-theme foreground family. */
 const LIGHT_INK_ON_DARK: Rgba = [0.86, 0.88, 0.93, 1];
 
-/** The colour actually behind the overlay. The colorful theme clears to
- *  transparent and shows the page's CSS backdrop (#dde3f0, index.css). */
+/** The colour actually behind the overlay: the canvas clear colour. */
 function annotationBackdrop(theme: ThemeMode): [number, number, number] {
-  if (theme === 'colorful') return [0xdd / 255, 0xe3 / 255, 0xf0 / 255];
   const [r, g, b] = getThemeClearColor(theme);
   return [r, g, b];
 }

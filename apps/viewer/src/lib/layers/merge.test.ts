@@ -9,6 +9,7 @@ import {
   computeStackHash,
   createProvenanceManifest,
   getProvenance,
+  PROVENANCE_KEY,
   setProvenance,
 } from '@ifc-lite/ifcx';
 import type { IfcxFile, IfcxNode, ProvenanceCheck } from '@ifc-lite/ifcx';
@@ -33,6 +34,7 @@ function publishable(
   intent: string,
   baseIds: string[] | null,
   checks: ProvenanceCheck[] = [],
+  principal = 'alice',
 ): IfcxFile {
   const bare: IfcxFile = {
     header: { id: '', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '2026-07-11T00:00:00Z' },
@@ -41,7 +43,7 @@ function publishable(
     data,
   };
   const manifest = createProvenanceManifest({
-    author: { kind: 'human', principal: 'alice' },
+    author: { kind: 'human', principal },
     intent,
     base: baseIds === null ? null : { kind: 'stack', id: computeStackHash(baseIds) },
     created: '2026-07-11T00:00:00Z',
@@ -87,6 +89,32 @@ describe('viewer merge orchestration over the local store (#1717 V3)', () => {
 
     const state = extractStackState(refStackFiles(store, 'main'));
     assert.strictEqual(state.get('wall-1')?.components.get('pset:Pset_FireSafety')?.[FIRE], 'REI120');
+  });
+
+  it('keeps a blank-principal human layer off a protected local ref (#12404)', async () => {
+    const store = await BrowserLayerStore.open();
+    store.setRef('protected', { layers: [], policy: { requireHumanApproval: true } });
+    const attributed = publishable([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }], 'Update rating', [], [], ' alice ');
+    const candidate = {
+      ...attributed,
+      header: {
+        ...attributed.header,
+        [PROVENANCE_KEY]: { ...getProvenance(attributed), author: { kind: 'human', principal: '  ' } },
+      },
+    };
+    // Older or foreign files can store blank principals that the writer now normalizes.
+    candidate.header.id = computeLayerId(candidate);
+    store.storeLayer(candidate);
+    const target = { kind: 'local', refName: 'protected' } as const;
+
+    assert.strictEqual((await previewMergeInto(target, store, candidate.header.id)).status, 'preview');
+    const result = await executeMergeInto(target, store, candidate.header.id, [], 'bob');
+    assert.strictEqual(result.status, 'policy-failure');
+    assert.deepStrictEqual(store.getRef('protected')?.layers, []);
+
+    store.storeLayer(attributed);
+    assert.strictEqual((await executeMergeInto(target, store, attributed.header.id, [], 'bob')).status, 'fast-forward');
+    assert.deepStrictEqual(store.getRef('protected')?.layers, [attributed.header.id]);
   });
 
   it('an unaddressed conflict refuses to merge', async () => {

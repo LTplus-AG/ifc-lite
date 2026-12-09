@@ -13,13 +13,13 @@
  * `useRibbonContextualTab`), which the user can turn off in View.
  */
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import { ChevronDown, ChevronUp, HelpCircle, Search } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { selectActiveLoadProgress } from '@/store/slices/loadingSlice';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore, type RibbonTabId } from '@/store';
 import { cn } from '@/lib/utils';
@@ -28,21 +28,26 @@ import { availableRibbonTabs } from './ribbon-tabs';
 import { isFeatureEnabled } from '@/lib/features';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { ThemeSwitch } from '../ThemeSwitch';
+import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
 import { ExportChangesButton } from '../ExportChangesButton';
-import { ExtensionToolbarSlot } from '@/components/extensions/ExtensionToolbarSlot';
+import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { FileTab } from './tabs/FileTab';
 import { HomeTab } from './tabs/HomeTab';
-import { ViewTab } from './tabs/ViewTab';
 import { ElementsTab } from './tabs/ElementsTab';
 import { AnalyzeTab } from './tabs/AnalyzeTab';
+import { RibbonBand } from './RibbonBand';
 import { AuthorTab } from './tabs/AuthorTab';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
 import { Settings } from '@/icons';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+
+const ViewTab = lazyChunk(() => import('./tabs/ViewTab').then(({ ViewTab }) => ({ default: ViewTab })));
 
 interface RibbonToolbarProps {
   onShowShortcuts?: () => void;
@@ -86,6 +91,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
       {/* ── Tab strip ── */}
       <div className="flex h-8 items-center gap-0.5 px-2">
+        <BrandWordmark className="mr-2 shrink-0 border-r border-divider pr-3" />
         <TabsList
           aria-label={t('ribbon.tabsAriaLabel')}
           className="flex h-full items-end justify-start gap-0.5 rounded-none bg-transparent p-0"
@@ -102,20 +108,13 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
                   if (isActive) setRibbonCollapsed(!ribbonCollapsed);
                 }}
                 className={cn(
-                  'relative flex h-8 select-none items-center rounded-t-md px-2.5 text-xs font-medium transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                  'bg-transparent shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none',
+                  'flex h-8 select-none items-center px-2.5',
                   isActive
                     ? 'text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {t(tab.labelKey)}
-                {/* Drafting-pen underline for the active tab — reads in
-                    every theme without a filled pill. */}
-                {isActive && (
-                  <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
-                )}
               </TabsTrigger>
             );
           })}
@@ -162,7 +161,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
         </div>
 
         {/* Extension toolbar contributions, right-aligned beside search. */}
-        <ExtensionToolbarSlot slot="toolbar.right" />
+        <DeferredExtensionToolbarSlot slot="toolbar.right" />
 
         {/* Export modified IFC… — pending-mutation affordance must stay visible
             regardless of the active tab or collapse state. */}
@@ -172,7 +171,6 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           <RibbonCommandSmallButton commandId="tool:edit-mode"
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
             tooltip={canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
-            activeClassName="bg-overlay-accent-soft text-foreground ring-1 ring-inset ring-overlay-accent/50"
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
           <Button
             variant="ghost"
@@ -182,7 +180,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
             {t('ribbon.commands')}
-            <kbd className="rounded border border-divider px-1 font-sans text-2xs text-muted-foreground">{t('ribbon.commandsShortcut')}</kbd>
+            <kbd className="border border-line-strong px-1 font-mono text-2xs text-muted-foreground">{t('ribbon.commandsShortcut')}</kbd>
           </Button>
           <RibbonCommandSmallButton commandId="pref:settings" icon={Settings} className="h-7 w-auto shrink-0 whitespace-nowrap px-2 text-xs" />
           <ThemeSwitch />
@@ -221,22 +219,21 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
       {/* ── Band ── */}
       {!ribbonCollapsed && (
-        <TabsContent
-          value={activeTab}
-          aria-label={t('ribbon.bandAriaLabel', { tab: t(`ribbon.tab.${activeTab}`) })}
-          // The band's own height is its content's; a horizontal scrollbar
-          // (narrow windows) adds below the 48px row instead of squeezing it.
-          className="shell-ribbon-band mt-0 overflow-x-auto overflow-y-hidden"
-        >
-          <div className="flex h-12 w-max min-w-full items-stretch px-1">
-            {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
-            {activeTab === 'home' && <HomeTab />}
-            {activeTab === 'view' && <ViewTab />}
-            {activeTab === 'elements' && <ElementsTab />}
-            {activeTab === 'analyze' && <AnalyzeTab />}
-            {activeTab === 'author' && <AuthorTab />}
-          </div>
-        </TabsContent>
+        // Wider than the window, the band scrolls and shows a button on the edge that hides commands.
+        <RibbonBand value={activeTab} ariaLabel={t('ribbon.bandAriaLabel', { tab: t(`ribbon.tab.${activeTab}`) })}>
+          {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
+          {activeTab === 'home' && <HomeTab />}
+          {activeTab === 'view' && (
+            <ChunkErrorBoundary label="View tab" layout="inline">
+              <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                <ViewTab />
+              </Suspense>
+            </ChunkErrorBoundary>
+          )}
+          {activeTab === 'elements' && <ElementsTab />}
+          {activeTab === 'analyze' && <AnalyzeTab />}
+          {activeTab === 'author' && <AuthorTab />}
+        </RibbonBand>
       )}
 
       {/* One-time "the toolbar changed" line, with the way back. Sits under

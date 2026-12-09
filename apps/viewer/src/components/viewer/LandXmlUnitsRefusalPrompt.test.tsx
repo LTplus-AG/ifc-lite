@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
-import { render, cleanup, click } from '@/test/render';
+import { render, renderCommits, cleanup, click } from '@/test/render';
 import { ViewportHud } from '../viewport-ui/hud/ViewportHud.js';
 import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt.js';
 
@@ -80,5 +80,21 @@ describe('LandXmlUnitsRefusalPrompt (#5175)', () => {
       true,
       'the new file starts with nothing chosen — the previous selection must not arm its retry',
     );
+  });
+
+  it('#12305 a new refusal never commits with the previous file\'s unit armed', () => {
+    useViewerStore.setState({ landXmlUnitsRefusal: { fileName: 'a.xml', retry: () => {} } });
+    const ui = renderCommits(<><ViewportHud /><LandXmlUnitsRefusalPrompt /></>, () => retryButton()?.disabled);
+    const trigger = document.querySelector('[role="combobox"]');
+    assert.ok(trigger);
+    click(trigger);
+    const option = [...document.querySelectorAll('[role="option"]')].find((o) => /foot/i.test(o.textContent ?? ''));
+    assert.ok(option);
+    click(option);
+    assert.equal(retryButton()?.disabled, false);
+
+    const commits = ui.during(() => useViewerStore.setState({ landXmlUnitsRefusal: { fileName: 'b.xml', retry: () => {} } }));
+    assert.ok(commits.length > 0);
+    assert.deepEqual(commits.filter((disabled) => disabled === false), [], 'no commit offers Retry for b.xml');
   });
 });

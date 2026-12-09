@@ -5,21 +5,60 @@
 //! The edited element gets its own regenerated set and relation (the
 //! generation phase writes both), it leaves the shared relation's
 //! `RelatedObjects`, and every other element keeps the original set. A
-//! relation and its set are withheld only when no element this export writes
-//! is left on them; a type-owned set likewise stays while another type object
-//! or surviving relation names it. The regenerated copy references the source
+//! relation is withheld only when no element this export writes is left on
+//! it, and a set only when no surviving relation or type object names it
+//! (#12647). The regenerated copy references the source
 //! member atom of every property the session did not edit, so list,
 //! enumerated, bounded, table, reference and complex members keep their class.
 
 use std::collections::{HashMap, HashSet};
 
 use super::collect::is_type_class;
+use super::jsval::JsVal;
 use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
 
-/// Property name -> source member atom id, per regenerated set name.
-pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
+/// Source set and relationship candidates by regenerated name.
+#[derive(Default)]
+pub(crate) struct SourceSets<M> {
+    // Use the same name-index map as the base-set lookups. The records carry
+    // the per-name state so there is only one index for a set and its members.
+    by_name: HashMap<String, usize>,
+    records: Vec<Option<SourceSet<M>>>,
+}
+
+pub(crate) struct SourceSet<M> {
+    pub(crate) set: u32,
+    pub(crate) rels: Vec<u32>,
+    pub(crate) members: M,
+}
+
+impl<M: Default> SourceSets<M> {
+    /// Returns a new record only on the first encounter. A second distinct
+    /// set with the same name makes the source ambiguous.
+    pub(crate) fn note(&mut self, name: &str, set: u32, rel: Option<u32>) -> Option<&mut M> {
+        if let Some(&index) = self.by_name.get(name) {
+            let slot = &mut self.records[index];
+            if let Some(source) = slot {
+                if source.set == set {
+                    source.rels.extend(rel);
+                } else {
+                    *slot = None;
+                }
+            }
+            return None;
+        }
+
+        self.by_name.insert(name.to_string(), self.records.len());
+        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default() }));
+        self.records.last_mut()?.as_mut().map(|source| &mut source.members)
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&SourceSet<M>> {
+        self.records[*self.by_name.get(name)?].as_ref()
+    }
+}
 
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
@@ -58,36 +97,44 @@ impl SharedSetDetachments {
         related_by_rel: &HashMap<u32, Vec<u32>>,
         rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
     ) {
-        let mut kept_by_relation: HashSet<u32> = HashSet::new();
+        // Every touched set is a candidate; it is withheld only once no
+        // surviving relation or type object names it (#9296, #12647).
+        let mut candidates: HashSet<u32> = self.type_owned.iter().map(|(set, _)| *set).collect();
+        let mut still_named: HashSet<u32> = HashSet::new();
         let mut touched_rels: HashSet<u32> = HashSet::new();
         for (rel, set, detached) in self.by_rel {
             touched_rels.insert(rel);
+            candidates.insert(set);
             let related = related_by_rel.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
             if related.iter().any(|id| !detached.contains(id) && !pass.is_omitted(*id)) {
                 pass.detached.insert(rel, detached);
-                kept_by_relation.insert(set);
+                still_named.insert(set);
                 continue;
             }
             pass.skip.insert(rel);
-            withhold(pass, set);
         }
-        if self.type_owned.is_empty() {
+        // A set a narrowed relation keeps needs no scan: the usual case for a shared set.
+        candidates.retain(|set| !still_named.contains(set));
+        if candidates.is_empty() {
             return;
         }
         let owners_of = |set: u32| self.type_owned.iter().find(|(s, _)| *s == set).map(|(_, o)| o);
-        let mut still_named = kept_by_relation;
         for (&entity, rels) in rels_by_entity {
             if pass.is_omitted(entity) {
                 continue;
             }
             for &(rel, set) in rels {
-                if touched_rels.contains(&rel) || owners_of(set).is_none() {
+                if touched_rels.contains(&rel) || !candidates.contains(&set) {
                     continue;
                 }
                 if !pass.skip.contains(&rel) {
                     still_named.insert(set);
                 }
             }
+        }
+        candidates.retain(|set| !still_named.contains(set));
+        if candidates.is_empty() {
+            return;
         }
         let live: Vec<u32> = pass
             .src
@@ -101,14 +148,14 @@ impl SharedSetDetachments {
                 continue;
             }
             for set in super::collect::type_owned_ids(pass, ty) {
-                if owners_of(set).is_some_and(|o| !o.contains(&ty)) {
+                if candidates.contains(&set) && !owners_of(set).is_some_and(|o| o.contains(&ty)) {
                     still_named.insert(set);
                 }
             }
         }
-        for (set, _) in &self.type_owned {
-            if !still_named.contains(set) {
-                withhold(pass, *set);
+        for set in candidates {
+            if !still_named.contains(&set) {
+                withhold(pass, set);
             }
         }
     }
@@ -122,57 +169,60 @@ fn withhold(pass: &mut Pass<'_, '_>, set: u32) {
     }
 }
 
-/// `unmodifiedSourceMembers`: property name -> source member atom, for every
-/// member of `set` whose property the session left unedited on `entity`. The
-/// first member wins a duplicated name.
-pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32) -> HashMap<String, u32> {
-    let mut members = HashMap::new();
-    let Some(line) = pass.src.line(set) else { return members };
+/// Keep an unedited property's source atom, or an edited property's own Unit
+/// when the edit leaves it unspecified. The first member with a given name wins.
+fn read_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32, members: &mut PropertyMembers) {
+    let Some(line) = pass.src.line(set) else { return };
+    let mut seen = HashSet::new();
     for member in readers::property_ids_in_set(&line) {
-        let Some((_, attrs)) = pass.src.entity(member) else { continue };
-        let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
-        if members.contains_key(name) {
+        let Some((ty, attrs)) = pass.src.entity(member) else { continue };
+        let Some(name) = attrs.first().and_then(JsVal::as_str) else { continue };
+        if !seen.insert(name.to_string()) {
             continue;
         }
-        if pass.overlay.props.contains_key(&(entity, set_name.to_string(), name.to_string())) {
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
+            members.atoms.insert(name.to_string(), member);
+            continue;
+        };
+        if edit.unit.is_some() {
             continue;
         }
-        members.insert(name.to_string(), member);
+        let slot = match ty.as_str() {
+            "IFCPROPERTYBOUNDEDVALUE" => 4,
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
+            _ => continue,
+        };
+        if let Some(JsVal::Num(n)) = attrs.get(slot) {
+            members.units.insert(name.to_string(), *n as u32);
+        }
     }
-    members
 }
 
-/// `reuseSourceMembers` for one element: keyed by set NAME, so a name two
-/// distinct source sets share on the element reuses nothing.
 #[derive(Default)]
-pub(crate) struct ReuseByName {
-    pub(crate) members: SourceMembers,
-    seen: HashMap<String, u32>,
+pub(crate) struct PropertyMembers {
+    pub(crate) atoms: HashMap<String, u32>,
+    pub(crate) units: HashMap<String, u32>,
 }
+
+pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
 
 impl ReuseByName {
-    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32) {
+    #[inline(never)] // Both relationship and type-owned sets use this collection path.
+    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32, rel: Option<u32>) {
         if !regenerated.contains(name) {
             return;
         }
-        match self.seen.get(name) {
-            Some(&seen) if seen == set => {}
-            Some(_) => {
-                self.members.insert(name.to_string(), HashMap::new());
-            }
-            None => {
-                self.seen.insert(name.to_string(), set);
-                self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
-            }
+        if let Some(members) = self.note(name, set, rel) {
+            read_source_members(pass, entity, name, set, members);
         }
     }
 }
 
 /// `retainReusedSourceMembers`: keep every atom a regenerated copy references.
-pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m SourceMembers>) {
-    for members in all {
-        for by_name in members.values() {
-            for id in by_name.values() {
+pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
+    for sets in all {
+        for source in sets.records.iter().flatten() {
+            for id in source.members.atoms.values() {
                 pass.skip.remove(id);
             }
         }

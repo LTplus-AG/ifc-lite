@@ -285,8 +285,8 @@ export function LayerMergeSection() {
       const files = refStackFiles(store, target.refName).map(
         (file, i) => new File([JSON.stringify(file)], `${target.refName}-${i}.ifcx`, { type: 'application/json' }),
       );
-      await loadFederatedIfcx(files);
-      toast.success(t('layersPanel.merge.toastLoadedRef', { ref: target.refName, count: files.length }));
+      // A failed or cancelled composition resolves too; a failure's error card says why (#12335).
+      if (await loadFederatedIfcx(files) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref: target.refName, count: files.length }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {

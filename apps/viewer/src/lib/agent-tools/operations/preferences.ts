@@ -9,7 +9,7 @@ import { invalidInput } from './refusals';
 
 function inspect() {
   const s = useViewerStore.getState();
-  return { theme: s.theme, navigationPreset: s.navigationPreset, wheelZoomSensitivity: s.wheelZoomSensitivity,
+  return { theme: s.theme, themePreference: s.themePreference, navigationPreset: s.navigationPreset, wheelZoomSensitivity: s.wheelZoomSensitivity,
     hoverTooltips: s.hoverTooltipsEnabled, performanceStats: s.showPerformanceStats, visualEnhancements: s.visualEnhancementsEnabled,
     centreline: s.centrelineOverlayEnabled, ribbonCollapsed: s.ribbonCollapsed, ribbonContext: s.ribbonContextualTabs,
     geometryMode: s.geometryMode, mergeLayers: s.mergeLayers, geometryPendingReload: s.geometryModePendingReload,
@@ -18,11 +18,11 @@ function inspect() {
 }
 const string = { type: 'string' }, boolean = { type: 'boolean' };
 const outputSchema = { type: 'object', properties: {
-  theme: string, navigationPreset: string, wheelZoomSensitivity: string, hoverTooltips: boolean, performanceStats: boolean,
+  theme: string, themePreference: { type: 'string', enum: ['system', 'light', 'dark'] }, navigationPreset: string, wheelZoomSensitivity: string, hoverTooltips: boolean, performanceStats: boolean,
   visualEnhancements: boolean, centreline: boolean, ribbonCollapsed: boolean, ribbonContext: boolean, geometryMode: string,
   mergeLayers: boolean, geometryPendingReload: boolean, mergeLayersPendingReload: boolean,
   unitOverrides: { type: 'object', additionalProperties: string }, persistence: string,
-}, required: ['theme', 'navigationPreset', 'wheelZoomSensitivity', 'hoverTooltips', 'performanceStats', 'visualEnhancements', 'centreline', 'ribbonCollapsed', 'ribbonContext', 'geometryMode', 'mergeLayers', 'geometryPendingReload', 'mergeLayersPendingReload', 'unitOverrides', 'persistence'], additionalProperties: false };
+}, required: ['theme', 'themePreference', 'navigationPreset', 'wheelZoomSensitivity', 'hoverTooltips', 'performanceStats', 'visualEnhancements', 'centreline', 'ribbonCollapsed', 'ribbonContext', 'geometryMode', 'mergeLayers', 'geometryPendingReload', 'mergeLayersPendingReload', 'unitOverrides', 'persistence'], additionalProperties: false };
 const metadata = (id: string, description: string) => ({ id, owner: 'preferences', description,
   effects: ['configuration'] as const, capability: 'commands-and-edits' as const, implementation: 'native-store' as const, synchronous: true, outputSchema });
 function choice<T extends string>(id: string, description: string, values: readonly T[], set: (value: T) => void) {
@@ -36,7 +36,7 @@ function flag(id: string, description: string, set: (value: boolean) => void) {
 }
 export const preferenceOperations = [
   viewerOperation({ ...metadata('preferences.read', 'Read native viewer preferences and load-time reload requirements. Persistence is native browser best effort, not a durable project write.'), effects: ['read'], capability: 'read' }, emptySchema, inspect),
-  choice('preferences.theme', 'Set the native display theme.', ['light', 'dark', 'colorful'] as const, v => useViewerStore.getState().setTheme(v)),
+  choice('preferences.theme', 'Set the native display theme.', ['system', 'light', 'dark'] as const, v => useViewerStore.getState().setTheme(v)),
   choice('preferences.navigation', 'Set native mouse/trackpad navigation mapping.', ['default', 'navisworks', 'trackpad'] as const, v => useViewerStore.getState().setNavigationPreset(v)),
   choice('preferences.wheel', 'Set the native wheel zoom sensitivity.', ['slow', 'normal', 'fast'] as const, v => useViewerStore.getState().setWheelZoomSensitivity(v)),
   choice('preferences.geometry', 'Set load-time geometry fidelity. A loaded model is not remeshed by this preference; inspect pending reload flags.', ['fast', 'exact'] as const, v => useViewerStore.getState().setGeometryMode(v)),

@@ -7,6 +7,7 @@
  */
 
 import type { TypeVisibility } from './types.js';
+import { readThemePreference } from '@/lib/theme-preference.js';
 
 // Load-time geometry fidelity (mode, tier, sticky `?geomTier=` override) now
 // lives in its own module - it was the largest cohesive block here and this file
@@ -98,14 +99,6 @@ export const EDGE_LOCK_DEFAULTS = {
 // ============================================================================
 // UI Defaults
 // ============================================================================
-
-/** Resolve the initial theme: localStorage override > system preference > dark fallback */
-function getInitialTheme(): 'light' | 'dark' | 'colorful' {
-  if (typeof window === 'undefined') return 'dark';
-  const saved = localStorage.getItem('ifc-lite-theme');
-  if (saved === 'light' || saved === 'dark' || saved === 'colorful') return saved;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
 
 /**
  * localStorage key for the "Merge Multilayer Walls" load-time toggle
@@ -255,8 +248,8 @@ function getInitialRibbonCollapsed(): boolean {
 export const UI_DEFAULTS = {
   /** Default active tool */
   ACTIVE_TOOL: 'select',
-  /** Default theme – respects user's OS colour-scheme preference */
-  THEME: getInitialTheme(),
+  /** Stored theme preference (`ifclite-theme`, legacy key migrated once); `system` when unset */
+  THEME_PREFERENCE: readThemePreference(),
   HOVER_TOOLTIPS_ENABLED: false, // default hover tooltips state
   HOVER_HIGHLIGHT_ENABLED: true, // pre-highlight outline (#5390), on by default, independent of tooltips
   /** Global visual enhancement kill switch */

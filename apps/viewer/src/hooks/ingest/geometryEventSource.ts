@@ -91,39 +91,59 @@ export function beginGeometryKernel(
    * Required, so no caller hands the retained engine an empty file by default. `hasSourceBytes`
    * is false for a processed model: the server's exact geometry is all there is. Such a load is
    * exact whatever the setting, and never waits for, fetches or arms the retained engine.
+   * `exact` likewise: a model reopened after a failed replacement keeps the kernel it loaded with.
    */
-  source: { hasSourceBytes: boolean },
+  source: { hasSourceBytes: boolean; exact?: boolean },
 ): GeometryKernelLoad {
-  if (!file || !source.hasSourceBytes) return EXACT_GEOMETRY_KERNEL;
+  if (!file || !source.hasSourceBytes || source.exact) return EXACT_GEOMETRY_KERNEL;
   // `retainedKernel` is `null` in the default viewer (the alias maps to off.ts).
   return retainedKernel?.begin(file, target, retry) ?? EXACT_GEOMETRY_KERNEL;
 }
 
 export function openGeometryEvents(kernel: GeometryKernelLoad, request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {
   if (kernel.events) return kernel.events(request);
-  if (request.fastRun) return fastGeometryEvents(request.fastRun, () => adaptiveEvents(request), request.signal);
+  if (request.fastRun) return fastPathEvents(request, request.fastRun);
   return adaptiveEvents(request);
 }
 
+/**
+ * The fast-path run's events, with its first batch marked on the load trace so
+ * the benchmark can time the wait from the loader's claim mark. A spare that
+ * falls back to the normal pipeline never marks a fast-path first batch.
+ */
+async function* fastPathEvents(request: GeometryEventRequest, run: FastGeometryRun): AsyncGenerator<StreamingGeometryEvent> {
+  let fastBatchPending = true;
+  const events = fastGeometryEvents(run, () => adaptiveEvents(request), request.signal, () => { fastBatchPending = false; });
+  for await (const event of events) {
+    if (fastBatchPending && event.type === 'batch') {
+      fastBatchPending = false;
+      request.trace?.milestone('geometry.fastPathFirstBatch');
+    }
+    yield event;
+  }
+}
+
 function adaptiveEvents(request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {
-  return request.processor.processAdaptive(request.view, adaptiveGeometryOptions({
-    fileSizeMB: request.fileSizeMB,
-    signal: request.signal,
-    stallPhaseHandle: request.stallPhaseHandle,
-    existingSab: request.existingSab,
-    // Federated adds share the anchor's RTC origin so all models sit in
-    // one coordinate space (pixel-perfect alignment, no post-shift).
-    sharedRtcOffset: request.sharedRtcOffset,
-    // Let a geometry worker finish before materializing large parser
-    // reference arrays. Small loads still receive immediately.
-    // Refusal counts and malformed-stop diagnostics remain attached.
-    onEntityIndex: request.onEntityIndex,
-    sourceFingerprint: request.sourceFingerprint,
-    // `?geomWorkers=N` A/B knob — overrides the cores/memory worker-
-    // count heuristic so the host's thermal sweet spot can be measured.
-    // Still clamped to the memory budget by the engine. Geometry output
-    // is unaffected by the count (disjoint deterministic element slices).
-    workerCountOverride: getGeomWorkerOverride(),
-    trace: request.trace,
-  }));
+  return request.processor.processAdaptive(request.view, {
+    ...adaptiveGeometryOptions({
+      fileSizeMB: request.fileSizeMB,
+      signal: request.signal,
+      stallPhaseHandle: request.stallPhaseHandle,
+      existingSab: request.existingSab,
+      // Federated adds share the anchor's RTC origin so all models sit in
+      // one coordinate space (pixel-perfect alignment, no post-shift).
+      sharedRtcOffset: request.sharedRtcOffset,
+      // Let a geometry worker finish before materializing large parser
+      // reference arrays. Small loads still receive immediately.
+      // Refusal counts and malformed-stop diagnostics remain attached.
+      onEntityIndex: request.onEntityIndex,
+      sourceFingerprint: request.sourceFingerprint,
+      // `?geomWorkers=N` A/B knob — overrides the cores/memory worker-
+      // count heuristic so the host's thermal sweet spot can be measured.
+      // Still clamped to the memory budget by the engine. Geometry output
+      // is unaffected by the count (disjoint deterministic element slices).
+      workerCountOverride: getGeomWorkerOverride(),
+      trace: request.trace,
+    }),
+  });
 }

@@ -48,10 +48,12 @@ import { markLoadIntent } from '@/lib/load-intent';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const ACTION = `inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold whitespace-nowrap transition-colors ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const PRIMARY = `${ACTION} bg-primary text-primary-foreground hover:bg-primary/90`;
-const SECONDARY = `${ACTION} px-2.5 text-sm text-foreground hover:bg-muted hover:text-primary`;
+// One primary action (solid ink); the others are text links (IFClite
+// `ifl-btn--text`), so the row never wraps into a stack of boxes.
+const SECONDARY = `inline-flex h-10 items-center gap-2 px-2 text-sm font-medium whitespace-nowrap text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-foreground ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const MUTED = 'text-muted-foreground';
 const SAMPLE = `group flex min-w-0 items-baseline gap-2 rounded-md py-1.5 text-left ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
-const SAMPLE_TITLE = 'flex items-center gap-1.5 text-sm font-semibold text-foreground group-enabled:group-hover:text-primary';
+const SAMPLE_TITLE = 'flex items-center gap-1.5 text-sm font-semibold text-foreground group-enabled:group-hover:underline';
 
 export interface ViewportWelcomeCardProps {
   webgpu: Pick<WebGPUStatus, 'supported' | 'checking'>;
@@ -131,7 +133,9 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
 
   return (
     <div {...tourAnchor(TOUR_ANCHORS.emptyStateCard)} className="flex w-full max-w-[500px] flex-col">
-      <h2 className="text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground md:text-5xl">
+      {/* The start screen's heading is the viewer's one page title: the
+          brand's wide lettering, in capitals. */}
+      <h2 className="text-3xl uppercase leading-[1.05] text-foreground [overflow-wrap:anywhere] hyphens-auto font-wide md:text-4xl">
         {hostOpens ? t('viewportLighting.container.emptyState.hostOpens.heading') : t('viewportLighting.container.emptyState.heading')}
       </h2>
       {(local || hostOpens) && <p className={`mt-4 text-base leading-relaxed ${MUTED}`}>
@@ -178,7 +182,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         </button>}
       </div>
 
-      {(local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
+      {!webgpu.checking && (local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
         {webgpu.supported ? t('viewportLighting.container.emptyState.dragDropHint') : <WebGpuDisabledCaption />}
       </p>}
       {webgpu.supported && local && <WelcomeFormats />}
@@ -216,9 +220,9 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         type="button"
         onClick={() => window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'about' } }))}
         title={t('viewportLighting.container.emptyState.privacyDetailsHint')}
-        className={`group mt-8 flex min-h-6 items-center gap-1.5 self-start text-xs transition-colors hover:text-emerald-700 dark:hover:text-emerald-400 ${MUTED} ${FOCUS}`}
+        className={`group mt-8 flex min-h-6 items-center gap-1.5 self-start text-xs transition-colors hover:text-foreground ${MUTED} ${FOCUS}`}
       >
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{t('keyboardShortcuts.privacy.banner')}</span>
       </button>}
     </div>

@@ -8,14 +8,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "parse: entity scan + lookup + preprocess + untimed glue phase, callgrind Ir of own code, single thread",
-      "ceiling": 82481575,
+      "ceiling": 82241498,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "7cd9ea6f47e61f743f9182c1ab9562155937e1ba",
-        "measuredAt": "2026-11-30T13:43:41Z"
+        "commit": "99cbab139d5bcc14c9f38fdce63bc53b25e6295f",
+        "measuredAt": "2026-12-08T14:02:41.719Z"
       }
     },
     {
@@ -24,14 +24,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "entity scan phase, callgrind Ir of own code, single thread",
-      "ceiling": 53278110,
+      "ceiling": 53181964,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "90ce43a9dc75dbac6d20f7ae0023d71e25e5f59c",
-        "measuredAt": "2026-11-13T13:19:22.212Z"
+        "commit": "022bc27cdf9d1085c6378fe57118ea8146212a3b",
+        "measuredAt": "2026-12-01T20:09:42.017Z"
       }
     },
     {
@@ -56,14 +56,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "preprocess phase, callgrind Ir of own code, single thread",
-      "ceiling": 21768728,
+      "ceiling": 21523423,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "7cd9ea6f47e61f743f9182c1ab9562155937e1ba",
-        "measuredAt": "2026-11-30T13:43:41Z"
+        "commit": "99cbab139d5bcc14c9f38fdce63bc53b25e6295f",
+        "measuredAt": "2026-12-08T14:02:41.719Z"
       }
     },
     {
@@ -72,14 +72,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "geometry phase, callgrind Ir of own code, single thread",
-      "ceiling": 265350374,
+      "ceiling": 263309552,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "7cd9ea6f47e61f743f9182c1ab9562155937e1ba",
-        "measuredAt": "2026-11-30T13:43:41Z"
+        "commit": "99cbab139d5bcc14c9f38fdce63bc53b25e6295f",
+        "measuredAt": "2026-12-08T14:02:41.719Z"
       }
     },
     {
@@ -88,14 +88,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "whole pipeline (like total_time_ms) phase, callgrind Ir of own code, single thread",
-      "ceiling": 347833551,
+      "ceiling": 345552648,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "7cd9ea6f47e61f743f9182c1ab9562155937e1ba",
-        "measuredAt": "2026-11-30T13:43:41Z"
+        "commit": "99cbab139d5bcc14c9f38fdce63bc53b25e6295f",
+        "measuredAt": "2026-12-08T14:02:41.719Z"
       }
     }
   ]

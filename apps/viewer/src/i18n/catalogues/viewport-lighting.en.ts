@@ -147,7 +147,9 @@ export const viewportLightingEn = {
   'viewportLighting.walk.walking': 'Walking',
   'viewportLighting.walk.crouching': 'Crouching',
   'viewportLighting.walk.floating': 'Floating · collision off',
-  'viewportLighting.walk.hint': 'Space jump · Z crouch · G collision',
+  'viewportLighting.walk.hint': 'Shift run · Space jump · Z/C crouch · G collision',
+  'viewportLighting.walk.floatHint': 'Space/Shift up · Z/C down · G collision',
+  'viewportLighting.walk.pickStart': 'Click where to start walking',
 
   // ── ShadowControls.tsx — Environment panel's shadow sub-panel ──────────
   'viewportLighting.shadowControls.title': 'Cast shadows',
@@ -176,6 +178,9 @@ export const viewportLightingEn = {
   'viewportLighting.sunSkyPanel.header.title': 'Environment',
   'viewportLighting.sunSkyPanel.header.closeTitle': 'Close Environment panel',
   // ── EnvironmentPanel.tsx — world-context (Cesium) environment ─────────
+  'viewportLighting.sunSkyPanel.cesium.groundXray': "Ground X-ray",
+  'viewportLighting.sunSkyPanel.cesium.groundOpacity': "Ground opacity",
+  'viewportLighting.sunSkyPanel.cesium.groundXrayUnavailable': "Ground X-ray is available with OpenStreetMap or a custom XYZ basemap.",
   'viewportLighting.sunSkyPanel.cesium.skyToggleLabel': 'Sky',
   'viewportLighting.sunSkyPanel.cesium.skyToggleTitle':
     'Sky, sun disc and haze in the world context — also drives lighting',

@@ -20,9 +20,8 @@
  * on the light canvas and too weak for a 1px line.
  *
  * Every value is measured against the theme's canvas backdrop in
- * `overlay-theme.contrast.test.ts`: the clear colour for light and dark, and
- * for the colourful theme the stops of its canvas gradient from 32% down (the
- * band the model occupies). Lines and handles must clear 3:1 (WCAG 1.4.11);
+ * `overlay-theme.contrast.test.ts`: the clear colour for light and dark.
+ * Lines and handles must clear 3:1 (WCAG 1.4.11);
  * ink used as label text must clear 4.5:1 (WCAG 1.4.3). Where a token cannot
  * reach 4.5:1 it is a graphics-only token and accent-coloured *text* is set as
  * ink on an accent-bordered label instead.
@@ -57,7 +56,7 @@ export type OverlayToken = (typeof OVERLAY_TOKENS)[number];
 export type OverlayPalette = Readonly<Record<OverlayToken, string>>;
 
 /**
- * Light: Tokyo Night Day on the `#e6e7ea` canvas (`--surface-canvas`).
+ * Light: Tokyo Night Day on the `#e7e7e5` canvas (`--surface-canvas`).
  * Accent 3.2:1 (lines), ink 12.6:1, ink-muted 5.0:1 (`#4f5e98`: the
  * palette's `#6172b0` and the earlier `#5a6aa4` fall under 4.5:1 there).
  */
@@ -82,7 +81,7 @@ const LIGHT: OverlayPalette = {
 };
 
 /**
- * Dark: Tokyo Night on the `#222326` canvas (`--surface-canvas`).
+ * Dark: Tokyo Night on the `#232322` canvas (`--surface-canvas`).
  * Accent 6.2:1, ink 9.7:1, ink-muted 4.7:1 (the palette's `#737aa2` falls
  * under 4.5:1; `#828bb8` clears it).
  */
@@ -91,7 +90,7 @@ const DARK: OverlayPalette = {
   'overlay-accent-soft': '#7aa2f72e',
   'overlay-ink': '#c0caf5',
   'overlay-ink-muted': '#828bb8',
-  'overlay-halo': '#222326',
+  'overlay-halo': '#232322',
   'axis-x': '#f7768e',
   'axis-y': '#9ece6a',
   'axis-z': '#7dcfff',
@@ -106,63 +105,10 @@ const DARK: OverlayPalette = {
   'paper-ink': '#c0caf5',
 };
 
-/**
- * Colourful: the canvas clears to transparent over {@link COLORFUL_CANVAS_GRADIENT},
- * a dusk gradient from slate blue to sand whose model band (32% down) sits at
- * relative luminance 0.37 to 0.77. No mid-lightness hue clears 3:1 across that
- * band, so this palette is the light palette pushed down to luminance ~0.07
- * per hue (each channel scaled until the 32% stop clears 3.4:1). The chrome's
- * purple is not used (charter decision 2): the accent keeps the app blue's hue
- * so the 3D vocabulary reads the same in every theme, deep enough to sit on
- * the gradient and vivid enough to separate from the near-black ink by chroma.
- */
-const COLORFUL: OverlayPalette = {
-  'overlay-accent': '#1e40af',
-  'overlay-accent-soft': '#1e40af29',
-  'overlay-ink': '#1a1b2e',
-  'overlay-ink-muted': '#464b62',
-  'overlay-halo': '#ffffff',
-  'axis-x': '#93193d',
-  'axis-y': '#3e5228',
-  'axis-z': '#00516d',
-  'status-danger': '#93193d',
-  'status-warn': '#5c4729',
-  'status-ok': '#3e5228',
-  'status-info': '#00516d',
-  'clash-a': '#5c4729',
-  'clash-b': '#00516d',
-  'clash-overlap': '#93193d',
-  paper: '#ffffff',
-  'paper-ink': '#1a1b2e',
-};
-
 export const OVERLAY_PALETTES: Readonly<Record<ThemeMode, OverlayPalette>> = {
   light: LIGHT,
   dark: DARK,
-  colorful: COLORFUL,
 };
-
-/**
- * The colourful theme's canvas backdrop. The WebGPU clear colour is transparent
- * there and this CSS gradient on the `<canvas>` shows through; `Viewport.tsx`
- * paints it and the contrast test measures against it.
- */
-export const COLORFUL_CANVAS_GRADIENT_STOPS: ReadonlyArray<readonly [color: string, offsetPercent: number]> = [
-  ['#4a5a8a', 0],
-  ['#6272a8', 10],
-  ['#7e8dba', 20],
-  ['#9aa3c8', 32],
-  ['#b5b8d1', 44],
-  ['#cdc3d4', 56],
-  ['#dcccc8', 68],
-  ['#e8d5be', 80],
-  ['#f0ddb8', 92],
-  ['#f5e2b6', 100],
-];
-
-export const COLORFUL_CANVAS_GRADIENT = `linear-gradient(180deg, ${COLORFUL_CANVAS_GRADIENT_STOPS
-  .map(([color, offset]) => `${color} ${offset}%`)
-  .join(', ')})`;
 
 /** The custom property a token is published under on `<html>`, e.g. `--overlay-axis-x`. */
 export function overlayCssVar(token: OverlayToken): `--${string}` {

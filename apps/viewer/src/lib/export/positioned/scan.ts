@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { DecodedPointChunk, StreamingPointSource } from '@ifc-lite/pointcloud';
 import { PositionedPly, type PlyColumns } from './ply';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /** Matrix maps source-native decode-local Z-up points into project Z-up. */
 export function positionedScanColumns(chunk: DecodedPointChunk, matrix: readonly number[]): PlyColumns {
@@ -58,7 +59,7 @@ export async function exportPositionedScan(source: StreamingPointSource, matrix:
           classifications: info.hasClassification ? chunk.classifications?.subarray(start, end) ?? new Uint8Array(end-start) : undefined };
         ply.add(positionedScanColumns(batch, matrix));
         progress(count += batch.pointCount);
-        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
     }
     signal.throwIfAborted();

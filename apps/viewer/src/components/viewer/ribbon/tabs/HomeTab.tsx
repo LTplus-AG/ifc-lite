@@ -8,7 +8,9 @@
  */
 
 import { Select, Walk, Annotate, Measure, Section, Home, Reposition } from '@/icons';
+import { useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
+import { walkStartStore } from '../../walk/walkStart';
 import { tourAnchor, toolAnchor } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
@@ -26,6 +28,7 @@ export function HomeTab() {
   const { t } = useTranslation();
   const activeTool = useViewerStore((state) => state.activeTool);
   const shapeOnly = useViewerStore((state) => hasRetainedShapeOnlyModel(state.models));
+  const pickingWalkStart = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
 
   return (
     <>
@@ -43,6 +46,7 @@ export function HomeTab() {
           active={activeTool === 'walk'}
           {...tourAnchor(toolAnchor('walk'))}
         />
+        <RibbonCommandLargeButton commandId="tool:walkFromPoint" active={pickingWalkStart} />
       </RibbonGroup>
 
       {anyRibbonCommandAvailable(MEASURE_GROUP) && (
@@ -68,7 +72,6 @@ export function HomeTab() {
               commandId="tool:annotate"
               icon={Annotate}
               active={activeTool === 'annotate'}
-              activeClassName="bg-amber-500/20 text-foreground ring-1 ring-inset ring-amber-500/50"
               {...tourAnchor(toolAnchor('annotate'))}
             />
           </RibbonGroup>

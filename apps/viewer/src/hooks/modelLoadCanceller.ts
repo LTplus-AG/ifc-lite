@@ -127,6 +127,17 @@ const pendingAdmissions = new Set<() => void>();
 /** Whether any model load is admitted and unfinished, including a primary still waiting to commit. */
 export function isModelLoadPending(): boolean { return pendingLoads.size > 0; }
 
+const noLoadPendingWaiters = new Set<() => void>();
+/** Resolves once no model load is pending (at once when none is), or when `signal` aborts, dropping the waiter. */
+export function whenNoLoadPending(signal?: AbortSignal): Promise<void> {
+  if (pendingLoads.size === 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { noLoadPendingWaiters.delete(done); signal?.removeEventListener('abort', done); resolve(); };
+    noLoadPendingWaiters.add(done);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 /** Work waiting to start a load, keyed to the newer load starts that supersede it. */
 const supersessionWatches = new Map<AbortController, 'primary' | 'any'>();
 
@@ -156,6 +167,8 @@ export function installModelLoadCanceller(
   activity?: LoadActivity,
   replacementCommitted: () => boolean = () => true,
   deferPrimarySupersession = false,
+  /** A supersession watch this load does not abort: the watch of the work that started it (ModelLoadOptions.supersessionExempt). */
+  exempt?: AbortSignal,
 ): (() => void) & { commit(): void } {
   const store = getViewerStoreApi();
   const supersededLoads = new Set(pendingLoads.keys());
@@ -179,6 +192,7 @@ export function installModelLoadCanceller(
     pendingLoads.delete(abandon);
     pendingAdmissions.delete(abandon);
     supersededLoads.clear(); supersededWatches.clear();
+    if (pendingLoads.size === 0) { for (const resolve of noLoadPendingWaiters) resolve(); noLoadPendingWaiters.clear(); }
     if (store.getState().activeLoadCanceller === cancel) {
       store.getState().setActiveLoadCanceller([...pendingLoads.values()].at(-1) ?? null);
     }
@@ -235,7 +249,7 @@ export function installModelLoadCanceller(
     committed = true;
     pendingAdmissions.delete(abandon);
     for (const [watch, scope] of [...supersessionWatches]) {
-      if ((scope === 'primary' && kind !== 'primary') || (deferPrimarySupersession && !supersededWatches.has(watch))) continue;
+      if ((scope === 'primary' && kind !== 'primary') || (deferPrimarySupersession && !supersededWatches.has(watch)) || watch.signal === exempt) continue;
       supersessionWatches.delete(watch); watch.abort();
     }
     if (kind === 'primary') for (const previous of [...supersededLoads]) previous();

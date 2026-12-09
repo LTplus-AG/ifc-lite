@@ -1,5 +1,17 @@
 # @ifc-lite/extensions
 
+## 0.13.0
+
+### Minor Changes
+
+- [#12448](https://github.com/LTplus-AG/ifc-lite/pull/12448) [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c) Thanks [@louistrue](https://github.com/louistrue)! - Enable the viewer extension sandbox's existing network bridge for installed `network.fetch` grants. The bridge checks every requested host and refuses redirects.
+
+### Patch Changes
+
+- [#12425](https://github.com/LTplus-AG/ifc-lite/pull/12425) [`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102) Thanks [@louistrue](https://github.com/louistrue)! - Let viewer extension commands with `model.read` validate IDS XML against the active IFC model. The sandbox returns the validation report with overall counts and failing entity details.
+
+- [#12449](https://github.com/LTplus-AG/ifc-lite/pull/12449) [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e) Thanks [@louistrue](https://github.com/louistrue)! - Expose read-only element bounds to viewer extension commands under the existing `model.read` grant. `bim.model.bounds` accepts a model-scoped entity reference and reports the placed world box in IFC Z-up metres.
+
 ## 0.12.0
 
 ### Minor Changes

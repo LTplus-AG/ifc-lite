@@ -423,8 +423,8 @@ export function buildRenderOptionsWithSelection(
  * reads as the workspace and white walls keep an edge against it.
  */
 export const VIEWPORT_CANVAS_HEX = {
-  light: '#e6e7ea',
-  dark: '#222326',
+  light: '#e7e7e5',
+  dark: '#232322',
 } as const;
 
 function hexToClearColor(hex: string): [number, number, number, number] {
@@ -434,15 +434,10 @@ function hexToClearColor(hex: string): [number, number, number, number] {
 
 /**
  * Get clear color based on theme
- * @param theme - 'light', 'dark', or 'colorful'
+ * @param theme - 'light' or 'dark'
  * @returns RGBA clear color tuple
  */
-export function getThemeClearColor(theme: 'light' | 'dark' | 'colorful'): [number, number, number, number] {
-  if (theme === 'colorful') {
-    // Transparent — the CSS gradient on the canvas element shows through.
-    // alphaMode:'premultiplied' + fragment alpha=1 keeps models fully opaque.
-    return [0, 0, 0, 0];
-  }
+export function getThemeClearColor(theme: 'light' | 'dark'): [number, number, number, number] {
   return hexToClearColor(VIEWPORT_CANVAS_HEX[theme]);
 }
 

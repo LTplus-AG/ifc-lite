@@ -19,8 +19,10 @@
 
 import { useEffect } from 'react';
 import type { ActionIntent, ActionParams } from '@ifc-lite/extensions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
+import { modelSourceTag } from '@/lib/model-source-format';
+import type { FederatedModel } from '@/store/types';
 
 /**
  * Shape we read from the viewer store. Narrowed to just the fields
@@ -28,7 +30,7 @@ import { useViewerStore } from '@/store';
  * importing the full store type.
  */
 export interface ActionLoggerStateShape {
-  models: ReadonlyMap<string, { schemaVersion: string; sourceSchema?: string; ifcDataStore: { entityCount?: number } | null; fileSize: number }>;
+  models: ReadonlyMap<string, { schemaVersion: string; sourceSchema?: string; loadFormat?: string; loadState?: FederatedModel['loadState']; ifcDataStore: { entityCount?: number } | null; fileSize: number }>;
   activeLensId: string | null;
   selectedEntities: readonly unknown[];
   sectionPlane?: { enabled?: boolean };
@@ -44,27 +46,32 @@ export type EmittedAction = {
  * returns the list of action events to emit. Extracted so the
  * transition logic can be tested without a React renderer.
  */
+/** Loaded: complete, or a record without load state (a model registered whole). */
+const isLoaded = (model: { loadState?: FederatedModel['loadState'] } | undefined): boolean =>
+  model !== undefined && (model.loadState === undefined || model.loadState === 'complete');
+
 export function detectActions(
   prev: ActionLoggerStateShape,
   state: ActionLoggerStateShape,
 ): EmittedAction[] {
   const out: EmittedAction[] = [];
   // model.load / model.unload — compare by id so a swap (same size)
-  // still emits both events.
+  // still emits both events. A primary load registers a pending row first,
+  // whose format is not known yet: model.load fires when the row is loaded.
   for (const [id, model] of state.models) {
-    if (!prev.models.has(id)) {
+    if (isLoaded(model) && !isLoaded(prev.models.get(id))) {
       out.push({
         intent: 'model.load',
         params: {
-          schema: model.sourceSchema ?? model.schemaVersion,
+          schema: modelSourceTag(model) ?? undefined,
           entityCount: model.ifcDataStore?.entityCount,
           sizeBytes: model.fileSize,
         },
       });
     }
   }
-  for (const id of prev.models.keys()) {
-    if (!state.models.has(id)) {
+  for (const [id, model] of prev.models) {
+    if (!state.models.has(id) && isLoaded(model)) {
       out.push({ intent: 'model.unload', params: {} });
     }
   }

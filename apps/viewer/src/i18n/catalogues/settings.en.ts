@@ -27,6 +27,7 @@ export const settingsEn = {
 
   'settings.general.appearanceTitle': 'Appearance',
   'settings.general.theme': 'Theme',
+  'settings.general.themeSystem': 'System',
   'settings.general.themeLight': 'Light',
   'settings.general.themeDark': 'Dark',
   'settings.general.language': 'Language',

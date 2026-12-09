@@ -8,14 +8,14 @@ import { getModelForRef } from '@/sdk/adapters/model-compat';
 import { disabled, internal, invalidInput, unavailable } from './refusals';
 
 /** Denials that clear by themselves: the viewer is busy, not forbidding the write. */
-const TRANSIENT = new Set<MutationDenialReason>(['workflow-running', 'properties-loading']);
+const TRANSIENT = new Set<MutationDenialReason>(['workflow-running', 'layer-publishing', 'properties-loading']);
 /** Denials about one model, which details.model_id names. */
 const PER_MODEL = new Set<MutationDenialReason>(['model-unavailable', 'id-space-exhausted', 'properties-loading', 'properties-failed']);
 
 /**
  * The refusal for an edit-gate denial (#10871). `details.denial` carries the gate's own reason code, and
  * `details.model_id` the model it refused when the denial is about one model.
- * - workflow-running, properties-loading: UNSUPPORTED_OPERATION (wait for it).
+ * - workflow-running, layer-publishing, properties-loading: UNSUPPORTED_OPERATION (wait for it).
  * - id-space-exhausted: INVALID_INPUT wrong-target (this model takes no more edits this session; another one can).
  * - model-unavailable: UNSUPPORTED_OPERATION while the model is still loading, INTERNAL_ERROR when its load failed,
  *   INVALID_INPUT unknown-target when the named model is gone, and wrong-target when it has no editable IFC data or

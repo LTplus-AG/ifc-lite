@@ -9,7 +9,8 @@
  * editor) replaces the draft.
  */
 
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { cn } from '@/lib/utils';
 
 interface CommitInputProps {
@@ -30,7 +31,7 @@ const inputClass = 'w-full rounded border border-input bg-background px-2 py-1 t
 export function CommitInput({ label, value, onCommit, multiline, placeholder, hint, disabled, className, type = 'text' }: CommitInputProps) {
   const id = useId();
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  if (useChanged([value])) setDraft(value);
   const commit = () => { if (draft !== value) onCommit(draft); };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key === 'Escape') { setDraft(value); return; }

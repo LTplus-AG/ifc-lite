@@ -13,6 +13,7 @@
 
 import type { NormalizedGaussianAttributes } from './gaussian-attributes.js';
 import type { GaussianGpuRows, GaussianPackedLayout, GaussianRowWriter, GaussianSortColumns } from './gaussian-backend.js';
+import { yieldForPaint } from '@ifc-lite/data/yield';
 import { GaussianSplatError } from './gaussian-errors.js';
 import { shRotationFor, transformGaussianRows, type SimilarityPlacement } from './gaussian-placement.js';
 import type { GaussianRowSource, GaussianShDegree } from './gaussian-rows.js';
@@ -47,7 +48,6 @@ export type PackEntry =
   | { readonly slot: number; readonly kind: 'read'; readonly source: GaussianRowSource; readonly placement: SimilarityPlacement };
 
 export const shBasisCount = (degree: ShDegree): number => (degree + 1) ** 2 - 1;
-const yieldTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const even = (row: number) => row + (row & 1);
 
 /** Float16 coefficients whenever every rotated coefficient stays finite in half precision (lossless for real captures to well under 1/2 of an 8-bit step; see #9018). */
@@ -199,7 +199,7 @@ async function readInto(
       }
       filled += take;
       start += take;
-      if (filled === STAGING_ROWS) { flush(); await yieldTurn(); checkpoint(); }
+      if (filled === STAGING_ROWS) { flush(); await yieldForPaint(); checkpoint(); }
     }
   });
   if (expected !== slice.rows) throw new GaussianSplatError('invalid-attributes', 'A Gaussian row source ended early.');

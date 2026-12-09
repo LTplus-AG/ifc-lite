@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { applyFederationOffsetToMesh } from './federationOffset.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
@@ -326,7 +327,7 @@ export async function loadLandXmlModel(options: LandXmlLoadOptions): Promise<voi
           for (const mesh of result.geometryResult.meshes.slice(streamedComponents)) provisional.value.publish(mesh);
         }
         for (const mesh of result.geometryResult.meshes) {
-          mesh.expressId += provisional.value.idOffset;
+          applyFederationOffsetToMesh(mesh, provisional.value.idOffset);
           markLandXmlGpuUploaded(mesh);
         }
         for (const provenance of result.semanticDocument.rendering.meshProvenance) {

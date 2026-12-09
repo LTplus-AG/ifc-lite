@@ -9,8 +9,10 @@
 //! header reader (`header::Lex`, a memoised copy of the comment rule that read
 //! an unterminated comment as text, over a 64 KiB window) and the scanner's
 //! `data_section_start` (exact `DATA;`, no trivia, no identifier boundary, over
-//! a 256 KiB window). Both are this function now, over [`MAX_HEADER_BYTES`]
-//! (F4-2, CORE-8, CORE-9, CORE-35).
+//! a 256 KiB window). Both search with this function now, over
+//! [`MAX_HEADER_BYTES`] (F4-2, CORE-8, CORE-9, CORE-35). When the scanner finds
+//! no marker in that window, it walks a longer header's statements itself
+//! (`scanner_header.rs`).
 //!
 //! The rules are the shared ones: a literal ends by
 //! [`step_string_literal_end`] (`''` and the `\S\` operand are text) and a
@@ -44,7 +46,7 @@ pub struct KeywordHit {
     pub then: usize,
 }
 
-fn is_ident(b: u8) -> bool {
+pub(crate) fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 

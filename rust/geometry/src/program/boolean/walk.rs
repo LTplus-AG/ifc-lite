@@ -6,9 +6,7 @@
 //! Revit exports building-element-part chains 42 DIFFERENCE nodes deep.
 use super::state::{Batch, CutPlane};
 use super::{BooleanMachine, Frame, Walk};
-use crate::processors::boolean::{
-    boolean_operator, host_stays_on_kept_side, BoundedPrismPlan, GroupExecution, HalfSpacePlan,
-};
+use crate::processors::boolean::{boolean_operator, BoundedPrismPlan, GroupExecution, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailureReason, BoolOp, Error, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -90,17 +88,7 @@ impl BooleanMachine {
             return Ok(());
         }
         let prisms = Vec::with_capacity(cutters.len());
-        let prism_cutter_pos = Vec::with_capacity(cutters.len());
-        self.frames.push(Frame::BatchLower(Batch {
-            walk,
-            cutters,
-            next_cutter: 0,
-            mark,
-            base,
-            prisms,
-            prism_cutter_pos,
-            length_unit_scale: 1.0,
-        }));
+        self.frames.push(Frame::BatchLower(Batch { walk, cutters, mark, base, prisms, length_unit_scale: 1.0 }));
         Ok(())
     }
 
@@ -110,28 +98,16 @@ impl BooleanMachine {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn batch_lower(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
-        while let Some(cutter) = batch.cutters.get(batch.next_cutter) {
-            let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
-                return self.defer(batch, recorder);
-            };
-            if host_stays_on_kept_side(&batch.base, plane.0, plane.1, plane.2) {
-                batch.next_cutter += 1;
-                continue;
-            }
-            let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
-                return self.defer(batch, recorder);
-            };
-            // The group's unit scale is read with its last active cutter.
-            batch.length_unit_scale = decoder.length_unit_scale();
-            batch.next_cutter += 1;
-            self.frames.push(Frame::BatchBuild(batch, plane, prism));
-            return Ok(());
-        }
-        if batch.prisms.is_empty() {
-            self.frames.push(Frame::Steps(batch.walk.steps((batch.base, false), true)));
-        } else {
-            self.frames.push(Frame::BatchGroup(batch));
-        }
+        let Some(cutter) = batch.cutters.get(batch.prisms.len()) else { return Err(super::stale()) };
+        let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
+            return self.defer(batch, recorder);
+        };
+        let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
+            return self.defer(batch, recorder);
+        };
+        // The group's unit scale is read with its last cutter.
+        batch.length_unit_scale = decoder.length_unit_scale();
+        self.frames.push(Frame::BatchBuild(batch, plane, prism));
         Ok(())
     }
 
@@ -142,13 +118,10 @@ impl BooleanMachine {
     pub(super) fn batch_build(&mut self, mut batch: Batch, plane: CutPlane, prism: BoundedPrismPlan,
         recorder: &BooleanClippingProcessor) -> Result<()> {
         match prism.build_mesh(&batch.base, plane) {
-            Ok(prism) if !prism.is_empty() => {
-                batch.prisms.push(prism);
-                batch.prism_cutter_pos.push(batch.next_cutter - 1);
-            }
+            Ok(prism) if !prism.is_empty() => batch.prisms.push(prism),
             _ => return self.defer(batch, recorder),
         }
-        let frame = match batch.next_cutter == batch.cutters.len() {
+        let frame = match batch.prisms.len() == batch.cutters.len() {
             true => Frame::BatchGroup(batch),
             false => Frame::BatchLower(batch),
         };
@@ -169,9 +142,9 @@ impl BooleanMachine {
     pub(super) fn batch_group(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor) -> Result<()> {
         match recorder.execute_polygonal_group(&batch.base, &batch.prisms, batch.length_unit_scale) {
             GroupExecution::Defer { failed_cutter_idx } => {
-                if let Some(&orig) = failed_cutter_idx.and_then(|idx| batch.prism_cutter_pos.get(idx)) {
-                    // `defer` already steps past `walk.current` (`cutters.len() - 1`).
-                    batch.walk.skip_batch_steps = (batch.cutters.len() - 1).saturating_sub(orig);
+                if let Some(idx) = failed_cutter_idx {
+                    // Each shorter prefix with this cutter tries it on the same base.
+                    batch.walk.skip_batch_steps = batch.cutters.len() - 1 - idx;
                 }
                 self.defer(batch, recorder)
             }

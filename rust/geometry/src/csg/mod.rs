@@ -233,7 +233,7 @@ impl ClippingProcessor {
     }
 
     /// Check if two meshes' bounding boxes overlap
-    pub(crate) fn bounds_overlap(host_mesh: &Mesh, opening_mesh: &Mesh) -> bool {
+    fn bounds_overlap(host_mesh: &Mesh, opening_mesh: &Mesh) -> bool {
         let (host_min, host_max) = host_mesh.bounds();
         let (open_min, open_max) = opening_mesh.bounds();
 

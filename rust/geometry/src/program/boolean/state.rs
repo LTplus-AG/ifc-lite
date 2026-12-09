@@ -15,12 +15,9 @@ pub(super) struct Walk {
     /// Nodes above `current`, outermost first.
     pub spine: Vec<DecodedEntity>,
     pub seen: HashSet<u32>,
-    pub depth: u32,
-    /// When a batched polygonal group deferred because a specific cutter prism
-    /// failed its single-cutter trial, skip retrying batching for that many
-    /// spine steps below the already-deferred outer node so only clean prefixes
-    /// strictly below the failing cutter retry batching.
+    /// Shorter groups that still contain a cutter whose trial rejected this base.
     pub skip_batch_steps: usize,
+    pub depth: u32,
 }
 
 impl Walk {
@@ -78,14 +75,10 @@ pub(super) struct Cut {
 pub(super) struct Batch {
     pub walk: Walk,
     pub cutters: Vec<DecodedEntity>,
-    /// Index of the next cutter in `cutters` to lower.
-    pub next_cutter: usize,
     /// The failure-log mark every deferral rewinds to.
     pub mark: usize,
     pub base: Mesh,
     pub prisms: Vec<Mesh>,
-    /// Index in `cutters` for each built prism in `prisms`.
-    pub prism_cutter_pos: Vec<usize>,
     /// The unit scale read by the latest cutter admission.
     pub length_unit_scale: f64,
 }

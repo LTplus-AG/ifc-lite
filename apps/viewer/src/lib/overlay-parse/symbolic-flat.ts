@@ -25,7 +25,7 @@
  *      342 MB model that is 10,222 polylines down to ~2. The predicate is the
  *      same one, applied at the same point (before anything else is read off
  *      the handle), so the surviving set is identical. The 2D drawing needs
- *      EVERY representation type instead, so the filter is a {@link
+ *      every owner type instead, so the filter is a {@link
  *      SymbolicFilterMode} rather than a constant — `'overlay'` (the default,
  *      and what the annotation overlay asks for) keeps today's behaviour
  *      exactly.
@@ -37,17 +37,20 @@
  */
 
 import type { SymbolicRepresentationCollection } from '@ifc-lite/wasm';
-import { isOverlayOwnerType } from './overlay-channels.js';
+import { isGridChannelOwnerType, isOverlayOwnerType } from './overlay-channels.js';
 
 /**
- * Which owner types survive the flatten.
+ * Which items survive the flatten.
  *
  *   - `'overlay'` — `IfcAnnotation` / `IfcGridAxis` only, the two the
  *     annotation overlay renders (issue #862). The default, so every existing
  *     caller keeps its exact output.
- *   - `'all'` — no type filter. The 2D drawing draws the symbolic (Plan/Axis)
- *     representation of ANY product it can find one for, so it cannot use the
- *     overlay's filter.
+ *   - `'all'` — no type filter. The 2D drawing draws the plan symbol of ANY
+ *     product it can find one for, so it cannot use the overlay's filter. A
+ *     product's `Axis` centre line is not a plan symbol and is dropped: the
+ *     drawing swaps a product's section cut for its symbolic lines, so a
+ *     wall's axis would replace its outline and hatch (#12671). Grid axes
+ *     are `Axis`-identified too and stay.
  */
 export type SymbolicFilterMode = 'overlay' | 'all';
 
@@ -100,9 +103,12 @@ export function createEmptyFlatSymbolic(): FlatSymbolic {
 }
 
 /** Keep-predicate for a {@link SymbolicFilterMode}. The owner types the
- *  overlay renders are defined once, in `overlay-channels.ts`. */
-function keepPredicate(mode: SymbolicFilterMode): (ifcType: string) => boolean {
-  return mode === 'all' ? () => true : isOverlayOwnerType;
+ *  overlay renders are defined once, in `overlay-channels.ts`. `repIdentifier`
+ *  is a wasm getter, so it is read only in `'all'` mode. */
+function keepPredicate(mode: SymbolicFilterMode): (ifcType: string, item: { readonly repIdentifier?: string }) => boolean {
+  return mode === 'all'
+    ? (ifcType, item) => isGridChannelOwnerType(ifcType) || item.repIdentifier !== 'Axis'
+    : isOverlayOwnerType;
 }
 
 /** Intern an IFC type name into the shared table, returning its index. */
@@ -147,7 +153,7 @@ export function collectFlatSymbolic(
     if (!poly) continue;
     try {
       const ifcType = poly.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType, poly)) continue;
       // `pointCount` is `points.len() / 2`, so `pointCount * 2` never reads
       // past the end even if the source vector had an odd length.
       const pointCount = poly.pointCount;
@@ -178,7 +184,7 @@ export function collectFlatSymbolic(
     if (!circle) continue;
     try {
       const ifcType = circle.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType, circle)) continue;
       circleCenterX.push(circle.centerX);
       circleCenterY.push(circle.centerY);
       circleRadius.push(circle.radius);
@@ -211,7 +217,7 @@ export function collectFlatSymbolic(
     if (!text) continue;
     try {
       const ifcType = text.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType, text)) continue;
       // Content crosses verbatim. It is already decoded — the Rust extractor
       // decodes at the parse boundary (`AttributeValue::from_token`) — so the
       // main side only splits it into lines.
@@ -249,7 +255,7 @@ export function collectFlatSymbolic(
     if (!fill) continue;
     try {
       const ifcType = fill.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType, fill)) continue;
       // The degenerate-ring guard (`< 3` vertices) stays main-side, next to
       // the bucket it must not create; carry the ring across as authored.
       const points = fill.points;

@@ -8,7 +8,7 @@
  * written to Durable Object storage before and after the side effect.
  */
 
-import { pauseQueue, recordBuild, recordMerge, recordRerunRefused, type BuildResult } from '../core/memory.js';
+import { pauseQueue, recordBuild, recordMerge, recordMergeRefused, recordRerunRefused, type BuildResult } from '../core/memory.js';
 import type { Action, DoMemory, GrokEvent, Hook, Millis, SafetyCause, Verdict } from '../core/world.js';
 
 /** Hidden marker on every comment the queue bot writes; the reader skips such comments as commands. */
@@ -20,6 +20,8 @@ export type PreparedAction =
       key: string | null;
       action: Extract<Action, { kind: 'buildBatch' }>;
       entries: Array<{ pr: number; headSha: string; title: string; body: string | null }>;
+      /** Real `main` sha to anchor the staging ref on when stacking past a `baseEquivalent` merge. */
+      anchorBaseSha?: string;
     }
   | { key: string | null; action: Extract<Action, { kind: 'mergeEntry' }>; expectedBaseSha: string; ref: string }
   | { key: string | null; action: Extract<Action, { kind: 'eject' }>; batchId: string | null; headSha: string | null }
@@ -31,6 +33,8 @@ export type MemoryEffect =
   /** The build failed before producing a tip: forget the batch, the next tick rebuilds it under a new id. */
   | { kind: 'abandonBatch'; batchId: string }
   | { kind: 'merge'; batchId: string; pr: number; mergeSha: string }
+  /** GitHub cleanly refused the merge (nothing landed): the planner retries after a backoff, then drops the batch. */
+  | { kind: 'mergeRefused'; batchId: string; pr: number; detail: string }
   /** A safety pause (nothing merges or starts until a human lifts it). */
   | { kind: 'pause'; cause: SafetyCause; reason: string }
   /** GitHub did not accept `rerunFailed`: the planner asks again later. `wait`: not a refusal (the run is still going). */
@@ -72,7 +76,9 @@ export function applyEffect(memory: DoMemory, effect: MemoryEffect, now: Millis)
       return m;
     }
     case 'merge':
-      return recordMerge(memory, effect.batchId, effect.pr, effect.mergeSha);
+      return recordMerge(memory, effect.batchId, effect.pr, effect.mergeSha, now);
+    case 'mergeRefused':
+      return recordMergeRefused(memory, effect.batchId, effect.pr, effect.detail, now);
     case 'pause':
       return pauseQueue(memory, { kind: 'safety', cause: effect.cause, reason: effect.reason }, now);
     case 'rerunRefused':

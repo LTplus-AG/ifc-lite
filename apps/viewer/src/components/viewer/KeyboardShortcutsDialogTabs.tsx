@@ -14,6 +14,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Package, ShieldCheck, ExternalLink } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { formatLocaleDate } from '@/i18n/intlFormat';
 // Only the constant: the attribution module imports nothing from the SDK.
 import { THREEDCONNEXION_ATTRIBUTION } from '@/lib/spacemouse-driver/attribution';
 
@@ -32,16 +33,10 @@ function GithubIcon({ className }: { className?: string }) {
   );
 }
 
-function formatBuildDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  } catch {
-    return iso;
-  }
+function formatBuildDate(iso: string, locale: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return iso;
+  return formatLocaleDate(locale, date, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.test.tsx (#5119): the start screen renders the same key
@@ -50,10 +45,11 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
   return (
     <div className="pt-2 border-t">
       <button
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-2 w-full rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-left transition-colors hover:bg-emerald-500/15"
+        className="flex items-center gap-2 w-full rounded-md bg-muted px-2.5 py-1.5 text-left transition-colors hover:bg-accent"
       >
-        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+        <ShieldCheck className="h-3.5 w-3.5 text-foreground shrink-0" />
         <span className="text-xs font-medium">{t('keyboardShortcuts.privacy.banner')}</span>
         {expanded ? (
           <ChevronDown className="h-3 w-3 ml-auto shrink-0 text-muted-foreground" />
@@ -85,7 +81,7 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
 }
 
 export function AboutTab() {
-  const { t } = useTranslation(); const [showPackages, setShowPackages] = useState(false);
+  const { t, locale } = useTranslation(); const [showPackages, setShowPackages] = useState(false);
   const packageVersions = typeof __PACKAGE_VERSIONS__ !== 'undefined' ? __PACKAGE_VERSIONS__ : [];
 
   return (
@@ -93,7 +89,7 @@ export function AboutTab() {
       {/* Header */}
       <div className="text-center pb-2 border-b">
         <h3 className="text-xl font-bold">{t('keyboardShortcuts.about.appName')}</h3>
-        <p className="text-xs text-muted-foreground mt-0.5">{t('keyboardShortcuts.about.versionLabel', { version: __APP_VERSION__ })} &middot; {formatBuildDate(__BUILD_DATE__)}</p>
+        <p className="text-xs text-muted-foreground mt-0.5">{t('keyboardShortcuts.about.versionLabel', { version: __APP_VERSION__ })} &middot; {formatBuildDate(__BUILD_DATE__, locale)}</p>
       </div>
 
       {/* Links */}
@@ -172,6 +168,7 @@ export function AboutTab() {
       {packageVersions.length > 0 && (
         <div className="pt-2 border-t">
           <button
+            aria-expanded={showPackages}
             onClick={() => setShowPackages(!showPackages)}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
           >

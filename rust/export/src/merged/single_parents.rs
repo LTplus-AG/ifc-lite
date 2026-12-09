@@ -37,6 +37,10 @@ use super::line_edit::{append_to_list_attr, decide_line, LineDecision};
 use super::plan::parse_ref_list;
 use super::spatial::nth_attr;
 
+#[path = "retype.rs"]
+mod retype;
+use retype::Retype;
+
 /// One relationship attribute whose entities carry a single-valued inverse:
 /// the entity named at `claimed` may be named there by at most one written rel
 /// (of any type sharing `inverse`). The twin of `InverseRule` in
@@ -138,9 +142,9 @@ enum Side {
 }
 
 fn read_side(line: &str, index: usize) -> Option<Side> {
-    let arg = nth_attr(line, index)?.trim();
+    let arg = crate::step_slot::without_comments(nth_attr(line, index)?);
     if arg.starts_with('(') {
-        return Some(Side::List(parse_ref_list(arg)));
+        return Some(Side::List(parse_ref_list(&arg)));
     }
     arg.strip_prefix('#')?.parse().ok().map(Side::Single)
 }
@@ -156,6 +160,7 @@ fn rel_id(line: &str) -> Option<u32> {
 
 /// Which final ids already fill each single-valued inverse of the output
 /// schema. One instance per merge.
+#[derive(Default)]
 pub(super) struct ParentClaims {
     /// The output schema, canonical (`IFC2X3`, `IFC4`, `IFC4X3`, `IFC5`).
     schema: &'static str,
@@ -167,6 +172,12 @@ pub(super) struct ParentClaims {
     folds: HashMap<u32, (usize, Vec<u32>)>,
     /// Later rels withheld with partners no owner could take: final rel id → how many.
     unfolded: Vec<(u32, usize)>,
+    /// Final ids planned for separate emission, including forward references in this model.
+    pub(super) separate_ids: HashSet<u32>,
+    /// Occurrences a later typing rel to an edited type took from an earlier one (#12741).
+    retyped: Vec<Retype>,
+    /// Winning `IFCRELDEFINESBYTYPE` final id → its type final id: whether a later rel to an edited type retypes an occurrence or repeats its typing (#12741).
+    type_of_rel: HashMap<u32, u32>,
 }
 
 impl ParentClaims {
@@ -178,7 +189,10 @@ impl ParentClaims {
 
     /// The claims of a merge written as `schema` (any spelling `canon` reads).
     pub(super) fn for_schema(schema: &str) -> Self {
-        Self { schema: crate::schema_convert::canon(schema), claimed: HashMap::new(), owners: HashMap::new(), folds: HashMap::new(), unfolded: Vec::new() }
+        Self {
+            schema: crate::schema_convert::canon(schema),
+            ..Default::default()
+        }
     }
 
     /// Decide how to write one final line of type `rel_type`, recording what it
@@ -201,12 +215,31 @@ impl ParentClaims {
         };
         let mut strip: HashSet<u32> = HashSet::new();
         let mut new_owners: Vec<(&'static str, u32, usize, bool)> = Vec::new();
+        let track_type = rel_type == "IFCRELDEFINESBYTYPE" && !self.separate_ids.is_empty();
+        let first_retype = self.retyped.len();
         for rule in rules {
             match read_side(&line, rule.claimed) {
                 Some(Side::List(members)) => {
                     let claimed = self.claimed.entry(rule.inverse).or_default();
                     if dedupe {
-                        strip.extend(members.iter().copied().filter(|m| claimed.contains_key(m)));
+                        let redundant = members.into_iter().filter(|m| claimed.contains_key(m));
+                        if track_type {
+                            if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
+                                if self.separate_ids.contains(&ty) {
+                                    // An edited type's typing wins over an earlier one (#12741).
+                                    for member in redundant {
+                                        let win = claimed[&member];
+                                        if self.type_of_rel.get(&win) == Some(&ty) {
+                                            strip.insert(member);
+                                        } else {
+                                            self.retyped.push(Retype::new(member, ty, rel, win));
+                                        }
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        strip.extend(redundant);
                     }
                 }
                 Some(Side::Single(entity)) => {
@@ -229,13 +262,19 @@ impl ParentClaims {
                             fresh.push(id);
                         }
                     }
-                    if !fresh.is_empty() && foldable && owner.rel_type == rel_type {
+                    let (owner_rel, folded) = (owner.rel, !fresh.is_empty() && foldable && owner.rel_type == rel_type);
+                    if folded {
                         owner.partners.extend(fresh.iter().copied());
                         let fold = self.folds.entry(owner.rel).or_insert_with(|| (owner.partner, Vec::new()));
                         fold.1.extend(fresh);
                         // Folded, its surviving members are now written: record their list claims.
                         for list_rule in rules {
                             if let Some(Side::List(members)) = read_side(&line, list_rule.claimed) {
+                                if rel_type == "IFCRELDEFINESBYTYPE" {
+                                    if let Some(Side::Single(ty)) = read_side(&line, list_rule.partner) {
+                                        self.type_of_rel.entry(owner.rel).or_insert(ty);
+                                    }
+                                }
                                 let claimed = self.claimed.entry(list_rule.inverse).or_default();
                                 claimed.extend(members.into_iter().filter(|m| !strip.contains(m)).map(|m| (m, owner.rel)));
                             }
@@ -243,6 +282,7 @@ impl ParentClaims {
                     } else if !fresh.is_empty() {
                         self.unfolded.push((rel, fresh.len()));
                     }
+                    self.settle_retypes(first_retype, folded.then_some(owner_rel));
                     return None;
                 }
                 None => {}
@@ -259,6 +299,11 @@ impl ParentClaims {
         };
         for rule in rules {
             if let Some(Side::List(members)) = read_side(&line, rule.claimed) {
+                if rel_type == "IFCRELDEFINESBYTYPE" {
+                    if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
+                        self.type_of_rel.entry(rel).or_insert(ty);
+                    }
+                }
                 self.claimed.entry(rule.inverse).or_default().extend(members.into_iter().map(|m| (m, rel)));
             }
         }
@@ -277,19 +322,24 @@ impl ParentClaims {
         let revived: HashSet<_> = self.folds.iter()
             .filter(|(rel, (_, ids))| omitted.contains(*rel) && ids.iter().any(|id| !omitted.contains(id)))
             .map(|(&rel, _)| rel).collect();
+        let dropped = |rel: &u32| omitted.contains(rel) && !revived.contains(rel);
         for members in self.claimed.values_mut() {
-            members.retain(|_, rel| !omitted.contains(rel) || revived.contains(rel));
+            members.retain(|_, rel| !dropped(rel));
         }
         for owners in self.owners.values_mut() {
             // A later fold can still supply a missing required list member.
             owners.retain(|_, owner| owner.foldable || !omitted.contains(&owner.rel));
         }
+        self.separate_ids.retain(|id| !omitted.contains(id));
+        self.type_of_rel.retain(|rel, ty| !dropped(rel) && !omitted.contains(ty));
+        self.release_retypes(omitted, &dropped);
     }
 
-    /// Write the folds of [`Self::claim`] into the finished DATA section `out`
-    /// (an owner may be written before the rel folded into it), and return a
-    /// warning per later rel whose objects lost the relationship.
-    pub(super) fn apply_folds(&self, out: &mut String) -> Vec<String> {
+    /// Write the folds of [`Self::claim`] into the finished DATA section of
+    /// `out`, which starts at `data` (an owner may be written before the rel
+    /// folded into it), and return a warning per later rel whose objects lost
+    /// the relationship.
+    pub(super) fn apply_folds(&self, out: &mut String, data: usize) -> Vec<String> {
         let mut warnings: Vec<String> = self.unfolded.iter().map(|(rel, count)| format!(
             "A later model's relationship (merged id #{rel}) was not written: an earlier model already wrote one for the same merged entity, and it could not take the {count} other object(s) the later one named, so those objects lost that relationship."
         )).collect();
@@ -302,7 +352,7 @@ impl ParentClaims {
         // one record over several lines (EXPORT-MERGE-12, #7683).
         let mut rebuilt = String::with_capacity(out.len() + 64 * pending.len());
         let mut copied = 0;
-        let mut scanner = ifc_lite_core::EntityScanner::new(out.as_bytes());
+        let mut scanner = ifc_lite_core::EntityScanner::new_at(out.as_bytes(), data);
         while let Some((id, _, start, end)) = scanner.next_entity() {
             let Some((partner, ids)) = pending.get(&id).copied() else { continue };
             if let Some(text) = append_to_list_attr(&out[start..end], *partner, ids) {

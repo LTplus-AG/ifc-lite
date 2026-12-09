@@ -120,13 +120,22 @@ describe('ramps', () => {
     }
   });
 
-  it('resolves the huge-geometry ramps (and compactGeom, outOfCore) from PostHog when nothing else overrides them', () => {
-    for (const [id, key] of [['gpuInstancing', 'perf-gpu-instancing'], ['globalInstancing', 'perf-global-instancing'], ['compactGeom', 'perf-compact-geom'], ['outOfCore', 'perf-ooc']] as const) {
+  it('keeps the huge-geometry PostHog bindings inert on kill-switches', () => {
+    for (const [id, key] of [['gpuInstancing', 'perf-gpu-instancing'], ['globalInstancing', 'perf-global-instancing']] as const) {
       const flag = getPerfFlagDefinition(id);
+      assert.equal(flag.kind, 'kill-switch');
       assert.equal(flag.bindings.posthogKey, key);
-      assert.equal(resolvePerfFlag(flag, (k) => (k === key ? true : undefined)), true);
-      assert.equal(resolvePerfFlag(flag, (k) => (k === key ? false : undefined)), false);
+      assert.equal(flag.default, false);
+      assert.equal(resolvePerfFlag(flag, () => { throw new Error('kill switch consulted PostHog'); }), undefined);
     }
+  });
+
+  it('continues to resolve the out-of-core ramp from PostHog', () => {
+    const flag = getPerfFlagDefinition('outOfCore');
+    assert.equal(flag.kind, 'ramp');
+    assert.equal(flag.bindings.posthogKey, 'perf-ooc');
+    assert.equal(resolvePerfFlag(flag, () => true), true);
+    assert.equal(resolvePerfFlag(flag, () => false), false);
   });
 
   it('never consults PostHog for a kill switch', () => {

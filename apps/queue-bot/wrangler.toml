@@ -2,15 +2,14 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Queue-bot Worker (build plan D-9). Nothing is deployed from this file yet.
+# Queue-bot Worker (build plan D-9).
 #
 # Account: wrangler reads CLOUDFLARE_ACCOUNT_ID from the environment (the
 # deploy workflow takes it from the `queue-bot-*` GitHub environment), so no
 # account id is committed here.
 #
-# Placeholders to replace before the first deploy of an environment:
-#   GITHUB_INSTALLATION_ID (prod)   once the App is installed on ifc-lite
-#   database_id                     from `wrangler d1 create <name>`
+# Each environment has a real D1 database_id (`wrangler d1 create <name>`,
+# then `wrangler d1 migrations apply <name> --env <env> --remote`).
 # Until GITHUB_APP_ID / GITHUB_INSTALLATION_ID are numbers the Worker idles
 # and /status reports "Worker not configured".
 #
@@ -57,7 +56,7 @@ class_name = "QueueDurableObject"
 [[env.sandbox.d1_databases]]
 binding = "TELEMETRY_DB"
 database_name = "queue-bot-sandbox"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "37fd2599-85d2-4e5a-88d2-038636264dbb"
 migrations_dir = "migrations"
 
 # --------------------------------------------------------------------------
@@ -70,9 +69,9 @@ workers_dev = true
 
 [env.prod.vars]
 GITHUB_REPOSITORY = "LTplus-AG/ifc-lite"
-GITHUB_APP_ID = "6010683"
-# The App is not installed on ifc-lite yet; the Worker idles until this is a number.
-GITHUB_INSTALLATION_ID = "REPLACE_WITH_PROD_INSTALLATION_ID"
+# GitHub App `ltplus-queue-bot-prod` (bot login `ltplus-queue-bot-prod[bot]`), installed on ifc-lite only.
+GITHUB_APP_ID = "6011664"
+GITHUB_INSTALLATION_ID = "187934062"
 GROK_MANAGER_ENABLED = "false"
 REQUEST_BUDGET = "150"
 # Webhook filter: the queue labels of .github/queue-bot.yml `labels` (a test keeps them equal).
@@ -85,5 +84,5 @@ class_name = "QueueDurableObject"
 [[env.prod.d1_databases]]
 binding = "TELEMETRY_DB"
 database_name = "queue-bot-prod"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "e415568a-435c-4a18-b5ae-fe227ddb086e"
 migrations_dir = "migrations"

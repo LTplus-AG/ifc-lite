@@ -7,13 +7,25 @@
  * the per-panel tour launcher, the host's prerequisite card, the first-run
  * invite, and the step card's controls.
  *
- * Deliberately NOT covered: `tour.title` / `tour.description` / `step.title`
+ * Deliberately NOT covered: `tour.description` / `step.title`
  * / `step.body` / `step.action.label` come from `TOUR_REGISTRY`
  * (`@/lib/tours/registry`, outside this slice's directories) — authored
  * tour content, not UI copy in these components, same reasoning as the
  * command-palette catalogue's tour entries.
  */
 export const toursEn = {
+  "tours.title.welcome": "Get started",
+  "tours.title.ribbon": "The new ribbon",
+  "tours.title.measure-section": "Measure and section the model",
+  "tours.title.ids": "Validate your model with IDS",
+  "tours.title.clash": "Find clashes",
+  "tours.title.compare": "Compare two revisions",
+  "tours.title.layers": "Layers: version a model like code",
+  "tours.title.lens": "Color the model with lens rules",
+  "tours.title.scripting": "Automate with scripts",
+  "tours.title.bcf": "Raise topics with BCF",
+  "tours.learnTab.startNamed": "Start {title}",
+  "tours.learnTab.replayNamed": "Replay {title}",
   'tours.learnTab.description':
     'Interactive walkthroughs run on your model or the bundled demo project. Every step can be skipped.',
   'tours.learnTab.completedAriaLabel': 'Completed',

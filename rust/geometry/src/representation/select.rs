@@ -68,12 +68,16 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// than a bare surface. A surface item (bounded, elementary, swept or
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
-/// So does a topology rep of edges, loops, paths or mapped items alone (a
-/// structural member's): the probe reads an edge's vertex, through a map too,
+/// So does a structural member's topology rep of edges, loops, paths or
+/// mapped items alone: the probe reads an edge's vertex, through a map too,
 /// when it can, so one reaching this fallback carries coordinates it could
-/// not read (#12087 review). A body shape rep of bare edges still votes, as
-/// before that review.
+/// not read (#12087 review). A curve member's shape rep typed `Edge` abstains
+/// whatever it holds: only its edges are meshed, and the probe read none. A
+/// body shape rep of bare edges still votes, as before that review.
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    if rep.ifc_type == IfcType::IfcShapeRepresentation && is_edge_typed(rep) {
+        return false;
+    }
     let mut items = super::rep_item_ids(rep).peekable();
     // A rep with no items votes as before; only all-surface reps and
     // topology reps of edges, loops, paths or mapped items alone abstain.
@@ -92,6 +96,18 @@ pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder
                         || [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t))))
         })
     })
+}
+
+/// Whether `rep`'s [`effective_rep_type`] is `Edge`, the type
+/// `Select::admits_non_body` admits a curve member's shape rep under. A type
+/// that starts with a non-blank character is its own effective type, so the
+/// common case skips the trim and the identifier fallback (fzk-haus
+/// preprocess Ir).
+fn is_edge_typed(rep: &DecodedEntity) -> bool {
+    match rep.string_at(slot::IfcRepresentation::REPRESENTATION_TYPE) {
+        Some(ty) if ty.starts_with(|c: char| !c.is_whitespace()) => ty == "Edge",
+        _ => effective_rep_type(rep) == Some("Edge"),
+    }
 }
 
 /// The string that should drive body-representation filtering for an
@@ -150,7 +166,7 @@ pub enum Select {
     Body,
     /// What may cast an RTC vote: `IfcShapeRepresentation`s of an
     /// RTC-votable body type, plus a structural member's `Face` or `Edge`
-    /// topology representation.
+    /// topology representation and a curve member's shape rep typed `Edge`.
     /// Every body tier, the predicted one first: all tiers describe the same
     /// object, so a later tier's vertex is evidence when the drawn tier has
     /// none the probe can read.
@@ -281,7 +297,9 @@ impl Select {
                 IfcType::IfcTopologyRepresentation => structural::accepts(element, rep_type),
                 _ => false,
             },
-            // A member's topology votes; a mapped face votes through its map,
+            // A member's topology votes, and so does a curve member's edge
+            // written as a shape rep (both abstain when the edge does not
+            // read, `casts_origin_vote`); a mapped face votes through its map,
             // as a direct one does. A mapped curve member's shape rep does not:
             // the origin-vote abstain reads its IfcMappedItem, not the edge.
             Self::RtcVotable => {
@@ -292,6 +310,7 @@ impl Select {
                     IfcType::IfcShapeRepresentation if rep_type == "MappedRepresentation" => {
                         IfcType::IfcStructuralSurfaceMember
                     }
+                    IfcType::IfcShapeRepresentation if rep_type == "Edge" => IfcType::IfcStructuralCurveMember,
                     _ => return false,
                 };
                 element.ifc_type.is_subtype_of(member) && structural::accepts(element, rep_type)
@@ -323,6 +342,15 @@ pub(crate) fn is_drawing_camera_annotation(element: &DecodedEntity) -> bool {
         && element
             .string_at(slot::IfcAnnotation::OBJECT_TYPE)
             .is_some_and(|t| t.trim().eq_ignore_ascii_case("DRAWING"))
+}
+
+/// Whether `rep` is admitted by `Select::Meshed` only on a non-body path
+/// (annotation fills/panels or structural reference topology), delegating
+/// directly to [`effective_element_rep_type`] and [`Select::admits_non_body`].
+pub fn is_non_body_meshed_representation(element: &DecodedEntity, rep: &DecodedEntity) -> bool {
+    rep.ifc_type != IfcType::IfcShapeRepresentation
+        || effective_element_rep_type(element, rep)
+            .is_some_and(|rep_type| Select::Meshed.admits_non_body(element, rep, rep_type))
 }
 
 /// Select product representations by their attributes when only the decoded

@@ -221,9 +221,12 @@ pub(crate) struct ConversionChecks {
     pub(crate) forms: crate::schema_value_forms::ValueForms,
     /// The IfcMaterial a downgraded IfcMaterialProperties names (#10763).
     pub(crate) materials: crate::schema_material_referent::MaterialReferents,
+    /// Indexed poly curves written as polylines for IFC2X3 (#12611).
+    pub(crate) indexed_curves: crate::schema_indexed_curves::IndexedCurves,
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
+    pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
@@ -250,47 +253,17 @@ impl ConversionChecks {
             boundaries: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
+            georef: Default::default(),
             plans: Default::default(),
+            indexed_curves: Default::default(),
             merged: false,
             attribute_values_dropped: 0,
         }
     }
 
-    /// Source-derived orientations, link types and varying actions are safe only
-    /// for an unedited full export. `allocate` is the writer's express-id allocator.
-    #[inline(never)]
-    pub(crate) fn for_source(content: &[u8], from: &str, to: &str, opts: &crate::step_api::StepOptions, unchanged: bool, kept: &dyn Fn(u32, usize) -> bool, allocate: &mut dyn FnMut() -> Option<u32>) -> Self {
-        let (from, to) = (crate::schema_convert::canon(from), crate::schema_convert::canon(to));
-        // Read from the source's types alone, so it runs for every export (#10763).
-        let mut checks = Self::new(crate::schema_material_referent::MaterialReferents::scan(content, from, to, !unchanged, kept));
-        if !(unchanged && opts.included.is_none() && opts.attribute_mutations.is_empty() && opts.copy_on_write.is_empty()) {
-            checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
-            return checks;
-        }
-        checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
-        match (from, to) {
-            ("IFC2X3", "IFC4") => {
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, kept);
-                checks.structural.allocate(&mut *allocate);
-                checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, false, allocate);
-                checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, false, allocate);
-            }
-            ("IFC4", "IFC2X3") => {
-                checks.structural.links = crate::schema_structural_links::StructuralLinks::scan(content, kept);
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc4(content, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc4(content, kept);
-                checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, true, allocate);
-                checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, true, allocate);
-            }
-            _ => {}
-        }
-        checks
-    }
-
     /// Whether the writer leaves out this source record: a conversion consumed it.
     pub(crate) fn drops(&self, id: u32) -> bool {
-        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.values.drops(id)
+        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
     }
 
     /// Append the records a conversion created, then finish `body`; the change in record count.
@@ -314,7 +287,9 @@ impl ConversionChecks {
         use std::io::Write as _;
         let mut added = self.structural.added();
         added.extend(self.structural.values.added());
+        added.extend(self.indexed_curves.added());
         added.extend(self.structural.axes.added());
+        added.extend(self.georef.added());
         let count = added.len() as isize;
         for record in added {
             let record = match slots.as_deref_mut() {
@@ -324,10 +299,13 @@ impl ConversionChecks {
             writeln!(body, "{record}")?;
         }
         // Varying actions mint ids above the final DATA ids, including typed properties.
-        let typed_added = body.rewrite_held(|text| self.finish_typed_properties(text, || ids));
+        let typed_added = if self.typed_properties.defers() { body.rewrite_held(|text| self.finish_typed_properties(text, || ids)) } else { 0 };
+        // Nothing deferred leaves the held section in chunks (#9209 memory fix).
+        // Names every pass the `deferred` closure below runs.
+        let defers = self.structural.defers_varying() || self.forms.defers_temporal_values();
         let varying_ids = std::cell::RefCell::new(Vec::new());
         let surviving_deferred = std::cell::Cell::new(typed_added);
-        let body_delta = body.finish_with_header(&mut |text| {
+        let deferred: &mut crate::schema_ifc2x3_body::DeferredBody<'_> = &mut |text| {
             let varying = self.structural.finish_effective_varying(text, &mut self.attribute_values_dropped)?
                 .map(|(text, ids)| { varying_ids.replace(ids); text });
             let added = varying_ids.borrow().len() as isize;
@@ -336,7 +314,8 @@ impl ConversionChecks {
                 Some((body, delta)) => Some((body, added + delta)),
                 None => varying.map(|body| (body, added)),
             })
-        }, &mut |out, omitted| {
+        };
+        let body_delta = body.finish_with_header(defers.then_some(deferred), &mut |out, omitted| {
             let varying = varying_ids.borrow().iter().filter(|id| !omitted.contains(id)).count();
             // Typed properties reserve a contiguous range starting at the supplied allocator.
             let typed_removed = ids.peek().map_or(0, |first| omitted.iter()
@@ -351,9 +330,10 @@ impl ConversionChecks {
         self.typed_properties.finish(text, ids, &mut self.ifc4_slots, &mut self.attribute_values_dropped, &mut self.structural)
     }
 
-    pub(crate) fn finish_temporal_values(&mut self, text: &mut String) -> isize {
-        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(text, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
-            *text = rewritten;
+    /// Rewrite the DATA section of `text`, a whole file whose records start at `data`.
+    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize) -> isize {
+        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            crate::step_text::put_data_section(text, data, rewritten);
             delta
         } else {
             0
@@ -369,22 +349,15 @@ impl ConversionChecks {
         out.extend(self.materials.warnings());
         out.extend(self.boundaries.warnings());
         out.extend(self.structural.warnings());
+        out.extend(self.indexed_curves.warnings());
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());
         out.extend(self.typed_properties.warning());
+        out.extend(self.georef.warnings());
         out
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::enum_member;
-
-    #[test]
-    fn enum_member_reads_only_enum_tokens() {
-        assert_eq!(enum_member(" .turnstile. ").as_deref(), Some("TURNSTILE"));
-        assert_eq!(enum_member("$"), None);
-        assert_eq!(enum_member("'.X.'"), None);
-        assert_eq!(enum_member(".."), None);
-    }
-}
+#[path = "schema_enum_tests.rs"]
+mod tests;

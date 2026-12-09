@@ -25,22 +25,28 @@
  *    not used is counted, and reported once as a merge warning. Equal by
  *    content is not different: shapes are compared by a hash of the record
  *    graph (numbers canonical, ids by content), placements by world frame.
+ *    Between models compared by content, a repeat whose set placement or
+ *    shape differs is not unified at all (`merged-content-shape.ts`, #13040),
+ *    so this counts a shape the kept product lacked and could not adopt, and
+ *    repeats from models not compared by content.
  *
- * Unused shapes are still written; removing them is a separate change.
+ * Unused shapes are withheld from the output (`withholdOrphanedShapes`, #12290).
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { getProductTypes } from './entity-type-sets.js';
 import { WCS_TOLERANCE_M, unitScalesEqual } from './merged-context.js';
+import { withholdOrphanedShapes } from './merged-orphan-shape.js';
 import { decodeEntity } from './merged-subcontext.js';
-import { readStepSlots, replaceStepArgument, splitTopLevelListItems, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { BARE_REF_RE } from './reference-collector.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
-const PLACEMENT_SLOT = 5;
-const REPRESENTATION_SLOT = 6;
+export const PLACEMENT_SLOT = 5;
+export const REPRESENTATION_SLOT = 6;
 /** Deepest reference chain followed (placements, nested records). */
 const MAX_DEPTH = 64;
 /** How many GlobalIds the warning names. */
@@ -64,7 +70,8 @@ export interface ShapeReconcileInput {
   mode: { lengthFactor: number; effectiveScale: number };
   /** Ids the export writes, or null when everything is. */
   included: ReadonlySet<number> | null;
-  guidToFinalId: ReadonlyMap<string, EmittedRecord>;
+  /** The record a repeat of `guid` was unified onto as `finalId`: the original or a re-stamped copy (#12648). */
+  guidToFinalId: { unifiedOnto(guid: string, finalId: number | undefined): EmittedRecord | undefined };
   /** The lines written so far; the kept product's record is one of them. */
   lines: string[];
   /** Id offset of this model's records in the output. */
@@ -88,15 +95,18 @@ function recordOf(ds: IfcDataStore, id: number): Rec | null {
 }
 
 const refOf = (raw: string | undefined): number | null => {
-  const match = raw === undefined ? null : /^#(\d+)$/.exec(raw);
+  const match = raw === undefined ? null : BARE_REF_RE.exec(raw);
   return match === null ? null : Number(match[1]);
 };
 
 function numbersOf(raw: string | undefined): number[] | null {
-  const inner = raw?.startsWith('(') && raw.endsWith(')') ? raw.slice(1, -1) : undefined;
-  const parts = inner === undefined ? null : splitTopLevelStepArguments(inner);
-  const values = parts?.map(part => Number(part.trim()));
-  return values && values.length >= 2 && values.every(Number.isFinite) ? values : null;
+  const list = raw === undefined ? null : unwrapStepListSlot(raw);
+  if (list === null) return null;
+  const values = splitStepListBody(list.body).map(part => {
+    const token = withoutComments(part);
+    return token === '' ? Number.NaN : Number(token);
+  });
+  return values.length >= 2 && values.every(Number.isFinite) ? values : null;
 }
 
 const normalized = (v: Vec): Vec | null => {
@@ -217,6 +227,7 @@ export class SharedProductShapes {
   private readonly stores = new Map<string, IfcDataStore>();
   private readonly kept = new Map<number, Kept>();
   private readonly differing = new Set<string>();
+  private readonly dropped = new Set<number>();
 
   constructor(models: ReadonlyArray<{ id: string; dataStore: IfcDataStore }>) {
     for (const model of models) this.stores.set(model.id, model.dataStore);
@@ -231,13 +242,22 @@ export class SharedProductShapes {
     return [`${this.differing.size} ${noun} shared by GlobalId differ in shape or placement between models; the first model's was kept and the other is not used (GlobalIds: ${named}${more}).`];
   }
 
+  /**
+   * After every model is written: withhold the shapes and placements of the products dropped as repeats that no written record
+   * still names (`withholdOrphanedShapes`), then the warnings.
+   */
+  finish(lines: string[]): string[] {
+    withholdOrphanedShapes(lines, this.dropped);
+    return this.warnings();
+  }
+
   reconcile(input: ShapeReconcileInput): void {
     const { model, plan, mode, guidToFinalId } = input;
     const metres = mode.lengthFactor * mode.effectiveScale;
     const adopted: Array<{ finalId: number; rep: number; placement: number | null }> = [];
     for (const [id, guid] of plan.localGuids) {
-      const prior = guidToFinalId.get(guid);
-      if (prior === undefined || prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined || plan.sharedRemap.get(id) !== prior.finalId) continue;
+      const prior = guidToFinalId.unifiedOnto(guid, plan.sharedRemap.get(id));
+      if (prior === undefined || prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined) continue;
       if (input.included !== null && !input.included.has(id)) continue; // not written, so nothing of it is unused
       const later = recordOf(model.dataStore, id);
       if (later === null || !getProductTypes().has(later.type) || later.slots.length <= REPRESENTATION_SLOT) continue;
@@ -245,6 +265,9 @@ export class SharedProductShapes {
       if (kept === null) continue;
       const lateRep = later.slots[REPRESENTATION_SLOT], latePlacement = later.slots[PLACEMENT_SLOT];
       const repOwned = this.owned(model.dataStore, lateRep, metres), placementOwned = this.owned(model.dataStore, latePlacement, metres);
+      // Whether adopted or not: an adopted record is named by the kept product, which keeps it.
+      if (repOwned !== null) this.dropped.add(repOwned.id + input.offset);
+      if (placementOwned !== null) this.dropped.add(placementOwned.id + input.offset);
       if (repOwned !== null && !kept.repSet) {
         const adoption = this.canAdopt(input, kept, repOwned, placementOwned, latePlacement);
         if (adoption !== null) {
@@ -295,8 +318,9 @@ export class SharedProductShapes {
     const { model, plan } = input;
     // Only the unified contexts: a shape in a context the merge kept apart would sit in another frame.
     // Every item must be a reference and there must be one: an unread or empty list checks no context, so it is refused.
-    const list = recordOf(model.dataStore, rep.id)?.slots[2];
-    const items = list?.startsWith('(') && list.endsWith(')') ? splitTopLevelListItems(list.slice(1, -1)) : [];
+    const rawList = recordOf(model.dataStore, rep.id)?.slots[2];
+    const list = rawList === undefined ? null : unwrapStepListSlot(rawList);
+    const items = list === null ? [] : splitStepListBody(list.body);
     if (items.length === 0) return null;
     for (const item of items) {
       const n = refOf(item);

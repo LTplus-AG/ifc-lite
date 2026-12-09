@@ -1,5 +1,34 @@
 # @ifc-lite/export
 
+## 7.2.0
+
+### Minor Changes
+
+- [#12646](https://github.com/LTplus-AG/ifc-lite/pull/12646) [`14b59ed`](https://github.com/LTplus-AG/ifc-lite/commit/14b59ed48d274cf0bffa54f4e56fe3ef909d10ad) Thanks [@louistrue](https://github.com/louistrue)! - Unedited full exports from IFC4 or IFC4X3 to IFC2X3 convert straight indexed poly curves to polylines. Exports with `visibleOnly: true`, applied edits, a subset of entities, or geometry excluded skip the indexed-curve source pre-pass, as do delta-only and merge exports. An IfcIndexedPolyCurve whose Segments are absent or only IfcLineIndex is written as an IfcPolyline of IfcCartesianPoint, 2D or 3D as its point list is, with one shared point per index used and the point list omitted once nothing else names it. A curve with an IfcArcIndex segment has no exact IFC2X3 polyline and is refused with that reason. The export warnings, and the conversion loss preview that `ifc-lite convert` and the MCP tools check first, say how many curves became polylines and name any `SelfIntersect` flag or point-list `TagList` dropped. The loss report lists curves written with nothing lost in a new `converted` field, which `hasLoss` ignores; MCP `model_convert` returns them in a `converted` field beside `lossReport`. `analyzeConversionLoss` takes `{ sourcePrePasses: false }` for an export that runs no source pre-pass; MCP `model_merge` passes it, so a merge still refuses these curves up front rather than partway through.
+
+### Patch Changes
+
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`ae898f2`](https://github.com/LTplus-AG/ifc-lite/commit/ae898f2fb996365d5ab48f54f5823382a1b04419), [`dbad45b`](https://github.com/LTplus-AG/ifc-lite/commit/dbad45bbd8fdbb873722ddfc760528a5655ebc32), [`94d4861`](https://github.com/LTplus-AG/ifc-lite/commit/94d48617f9f29998f77c783cba8f48d812dbb603), [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a), [`2ae7138`](https://github.com/LTplus-AG/ifc-lite/commit/2ae71385c834ecd399d72a5e1fad4ffc5b1618c6)]:
+  - @ifc-lite/geometry@10.1.0
+  - @ifc-lite/parser@11.4.3
+  - @ifc-lite/ifcx@4.8.1
+  - @ifc-lite/mutations@4.2.3
+
+## 7.1.2
+
+### Patch Changes
+
+- [#12367](https://github.com/LTplus-AG/ifc-lite/pull/12367) [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02) Thanks [@petruconduraru](https://github.com/petruconduraru)! - An IFC2X3 `IfcDiscreteAccessoryType`, `IfcFastenerType` or `IfcMechanicalFastenerType` converted to IFC4 or IFC4X3 now gets `.NOTDEFINED.` in `PredefinedType`, which those schemas require, instead of `$`. The slot did not exist in IFC2X3, so the source offers no value, and `ElementType` and every other carried value are unchanged. The TypeScript and Rust converters read one generated table of required slots whose enum has `NOTDEFINED`, so no other type changes.
+
+- [#12584](https://github.com/LTplus-AG/ifc-lite/pull/12584) [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Keep a property's own Unit when its property set is edited and exported: an edited property whose edit names no unit now keeps its source Unit reference instead of losing every non-length unit to `$`.
+
+- [#12523](https://github.com/LTplus-AG/ifc-lite/pull/12523) [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Merging files that hold the same product no longer writes the shape and placement of the copy that was dropped. They had no owner, so the merged file was invalid. Records another written record still uses are kept, and styled items, layer assignments and shape aspects that pointed at a removed record are removed or shortened.
+- Updated dependencies [[`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515)]:
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/ifcx@4.8.0
+  - @ifc-lite/mutations@4.2.2
+
 ## 7.1.1
 
 ### Patch Changes

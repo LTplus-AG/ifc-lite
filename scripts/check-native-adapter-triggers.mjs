@@ -52,7 +52,7 @@ import { fileURLToPath } from 'node:url';
 import { matchesAny } from './lib/ci-path-coverage.mjs';
 import { permissionBlocks, workflowAsks } from './lib/workflow-permissions.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { queueRefExpression } from './lib/queue-ref.mjs';
+import { BATCH_REF_EXPRESSION } from './lib/queue-ref.mjs';
 import { BATCH_EXCLUDE, BATCH_KEEP, batchGlobs, decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { jobBlock, NIGHTLY_IF, nightlyProblems, WORKFLOW } from './lib/native-adapter-nightly.mjs';
 import { laneJobBlocks, splitProblems } from './lib/native-adapter-split.mjs';
@@ -252,12 +252,12 @@ export function audit(root, exclude = BATCH_EXCLUDE, keep = BATCH_KEEP) {
 
   // The opt-in label gate must not silently vanish (it would put the lane back on every PR).
   const mainJob = jobBlock(text, 'native-adapter') ?? '';
-  if (!/^ {4}if: >-\s*\n\s+\(!inputs\.bisect_sha \|\| inputs\.bisect_adapter\) && \(\s*\n\s+inputs\.batch == true \|\|\s*\n\s+github\.event_name != 'pull_request' \|\|\s*\n\s+\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:native-adapter'\) &&\s*\n\s+\(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci:native-adapter'\)\)\)\s*$/m.test(mainJob)) {
-    failures.push(`${WORKFLOW}: the native-adapter job must keep its opt-in gate: a merge-queue batch call and non-PR events run, a PR only with the ci:native-adapter label (and only that label's event restarts it), a bisect probe only with bisect_adapter`);
+  if (!/^ {4}if: >-\s*\n\s+!cancelled\(\) && \(!inputs\.bisect_sha \|\| inputs\.bisect_adapter\) && \(\s*\n\s+inputs\.batch == true \|\|\s*\n\s+github\.event_name != 'pull_request' \|\|\s*\n\s+\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:native-adapter'\) &&\s*\n\s+github\.event\.pull_request\.draft != true &&\s*\n\s+\(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci:native-adapter'\)\)\)\s*$/m.test(mainJob)) {
+    failures.push(`${WORKFLOW}: the native-adapter job must keep its opt-in gate and still run when a lane fails (!cancelled()): a merge-queue batch call and non-PR events run, a PR only with the ci:native-adapter label and not as a draft (and only that label's event restarts it), a bisect probe only with bisect_adapter`);
   }
-  if (!/^ {4}types: \[[^\]]*\blabeled\b[^\]]*\]\s*$/m.test(text.slice(text.indexOf('  pull_request:'), text.indexOf('  schedule:')))) {
-    failures.push(`${WORKFLOW}: on.pull_request.types must include labeled so applying the label starts the job`);
-  }
+  const prOn = text.slice(text.indexOf('  pull_request:'), text.indexOf('  schedule:'));
+  for (const [type, why] of [['labeled', 'applying the label starts the job'], ['ready_for_review', 'a labelled PR leaving draft starts the job (drafts skip it)']])
+    if (!new RegExp(`^ {4}types: \\[[^\\]]*\\b${type}\\b[^\\]]*\\]\\s*$`, 'm').test(prOn)) failures.push(`${WORKFLOW}: on.pull_request.types must include ${type} so ${why}`);
   // Job level (#8460): a workflow-level group lets a skipped run cancel the running qualification.
   if (/^concurrency:/m.test(text)) failures.push(`${WORKFLOW}: concurrency must be set on the native-adapter job, not the workflow (a skipped run would cancel a running one)`);
   if (!/^ {4}concurrency:\s*\n {6}group: geometry-platform-\$\{\{ !inputs\.batch && github\.event\.pull_request\.number \|\| github\.run_id \}\}\s*\n {6}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' && !inputs\.batch \}\}\s*$/m.test(mainJob)) {
@@ -347,8 +347,8 @@ function batchWiringProblems(text, root) {
   if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` skips, or a proven reuse)`);
   out.push(...reuseWiringProblems(testText));
   // `batch` must not hang on the classifier alone: it is continue-on-error.
-  if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (${queueRefExpression('github.head_ref')} && 'true' || 'false') }}`)) {
-    out.push(`${TEST_WORKFLOW}: the changes job's batch output must fall back on the queue head ref (both mergify/merge-queue/ and queue/), or a crashed lane step skips the native adapter on a queue run`);
+  if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (${BATCH_REF_EXPRESSION} && 'true' || 'false') }}`)) {
+    out.push(`${TEST_WORKFLOW}: the changes job's batch output must fall back on the queue head ref (both mergify/merge-queue/ and queue/) and on a queue/** push, or a crashed lane step skips the native adapter on a queue run`);
   }
   if (!/^ {6}native_adapter: \$\{\{ steps\.nativeadapter\.outputs\.native_adapter \}\}\s*$/m.test(jobBlock(testText, 'changes') ?? '')) {
     out.push(`${TEST_WORKFLOW}: the changes job must publish native_adapter from its nativeadapter step`);

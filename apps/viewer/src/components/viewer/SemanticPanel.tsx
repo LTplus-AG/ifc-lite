@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useSemanticRecordFocus } from '@/lib/panels/evidence-focus';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -71,7 +72,7 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
       relayProvider: sourceInput.relayProvider, bearer: sourceInput.bearer });
   }
   useEffect(() => () => revokeEndpointGrant(), []);
-  useEffect(() => { setPlan(undefined); setRecordPage(0); }, [pilot.document, pilot.profile, pilot.revisions, pilot.strategy, pilot.uriConfig, scope]);
+  if (useChanged([pilot.document, pilot.profile, pilot.revisions, pilot.strategy, pilot.uriConfig, scope])) { setPlan(undefined); setRecordPage(0); }
   const models = useViewerStore(s => s.models);
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const selectedIds = useViewerStore(s => s.selectedEntityIds);
@@ -79,12 +80,17 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
   const editDenial = useViewerStore(s => { const permission = mutationPermission(s); return permission.allowed ? null : permission.reason; });
   const entities = useMemo(() => liveEntities(), [models, mutationVersion]);
   const resources = pilot.document?.resources ?? [];
-  useEffect(() => {
-    const index = pilot.document?.resources.findIndex(resource => resource.id === requested?.resourceId) ?? -1;
+  const focusInputs = { requested, document: pilot.document };
+  const [seenFocus, setSeenFocus] = useState<typeof focusInputs>();
+  if (seenFocus?.requested !== requested || seenFocus?.document !== pilot.document) {
+    setSeenFocus(focusInputs);
+    const index = requested ? resources.findIndex(resource => resource.id === requested.resourceId) : -1;
     if (index >= 0 && requested) {
-      setOnlySelected(false); setActive(requested.resourceId); setRecordPage(Math.floor(index / 50));
+      setOnlySelected(false);
+      setActive(requested.resourceId);
+      setRecordPage(Math.floor(index / 50));
     }
-  }, [requested, pilot.document]);
+  }
   const resolution = (resource: SemanticResource) => resolveResource(resource, entities, pilot.revisions, scope || undefined);
   const selection = createSelectionAdapter(useViewerStore).get();
   // Subscribe to both numeric selection channels used by viewport and hierarchy.

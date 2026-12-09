@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
@@ -45,7 +46,7 @@ function QualityGateEditor() {
   const config = useQualityGatePreferences(s => s.config);
   const save = useQualityGatePreferences(s => s.save);
   const [draft, setDraft] = useState<QualityGateConfig>(() => structuredClone(config));
-  useEffect(() => setDraft(structuredClone(config)), [config]);
+  if (useChanged([config])) setDraft(structuredClone(config));
   const valid = isQualityGateConfig(draft);
   return <details className="text-xs">
     <summary className="cursor-pointer">{t('clashQuality.configure')}</summary>

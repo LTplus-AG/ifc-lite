@@ -124,3 +124,27 @@ export function encodeDxfCp1252(text: string): Cp1252EncodeResult {
   }
   return { bytes: bytes.subarray(0, length), hadUnmappable, hadEscaped };
 }
+
+/** R12 caps a string value at 255 single-byte characters (DXF Reference, group codes 0-9; 2049 from R2000). */
+const DXF_R12_MAX_STRING_BYTES = 255;
+
+/**
+ * Cut a TEXT value so its {@link encodeDxfCp1252} bytes fit the R12 string limit, between whole
+ * code points and never inside a `%%x` code or a `\U+` that the encoder would escape. A value that
+ * needs cutting loses its surrounding whitespace first, so padding cannot push its content out.
+ * `cut` is true when content was dropped, not just padding.
+ */
+export function truncateDxfText(text: string): { text: string; cut: boolean } {
+  // A UTF-16 unit encodes to 0.5-7 bytes, so short labels always fit and long ones never do.
+  const max = DXF_R12_MAX_STRING_BYTES;
+  if (text.length * 7 <= max || (text.length <= 2 * max && encodeDxfCp1252(text).bytes.length <= max)) return { text, cut: false };
+  let out = '';
+  let bytes = 0;
+  // Same bound: the whole tokens of this slice (one may be cut at its end) are always over the limit.
+  for (const token of text.trim().slice(0, 4 * max).match(/%%[^\\]|\\U\+|[\s\S]/gu) ?? []) {
+    bytes += encodeDxfCp1252(token).bytes.length;
+    if (bytes > max) return { text: out, cut: true };
+    out += token;
+  }
+  return { text: out, cut: false };
+}

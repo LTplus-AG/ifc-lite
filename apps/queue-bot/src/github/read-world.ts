@@ -13,15 +13,20 @@
  *      draft, labels, mergeability, check contexts, review threads, files,
  *      recent commits (for `Grok-Bot-Run:` trailers) and recent comments.
  *      Page one also fetches batch PRs by number and the control issue.
+ *      Context pages past the first 100 are one `QueueContextsBatch` per 10
+ *      heads (one head keeps `QueueContexts`). Draft and held PRs outside an
+ *      active batch are not paged: readiness stops before it reads checks.
  *   3. REST: queue refs, Actions runs and jobs for each batch under test.
  *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH` and any open
  *      `grok-bot:halt` item.
  * Rare extras: write-permission checks for new `/queue` authors, run
  * approval for fork PRs, the REST file list when GraphQL truncated it.
  *
- * Switches fail safe: an unreadable `QUEUE_ENABLED` is report-only, an
- * unreadable kill switch or halt listing is `unknown` (the core treats that
- * as on). A missing or invalid policy throws: no tick runs without policy.
+ * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
+ * transient read error throws so the tick fails cleanly instead of flapping
+ * into shadow mode; an unreadable kill switch or halt listing stays `unknown`
+ * (the core treats that as on). A missing or invalid policy throws: no tick
+ * runs without policy.
  */
 
 import { stagingPrefix } from '../core/plan.js';
@@ -29,9 +34,10 @@ import { parsePolicy } from '../core/policy.js';
 import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
-import { GitHubApiError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import {
   CONTEXTS_PAGE_QUERY,
+  buildContextsBatchQuery,
   buildWorldQuery,
   grokMarker,
   headAtComment,
@@ -39,11 +45,14 @@ import {
   isQueueCommand,
   toPrState,
   type RawComment,
+  type RawContexts,
+  type RawContextsBatchPage,
   type RawContextsPage,
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
 import { readRuns } from './read-runs.js';
+import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -58,7 +67,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
 }
 
 export interface PrMeta {
@@ -86,7 +95,7 @@ export interface ReadWorldResult {
   /** Requests this read sent (304s included). */
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: CommandCursor['heads'];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -114,14 +123,22 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const heads: ReadWorldResult['heads'] = {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
-    heads[String(raw.number)] = prior?.sha === raw.headRefOid ? prior : { sha: raw.headRefOid, at: now };
+    heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
   }
   const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
   const meta = new Map<number, PrMeta>();
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
+  // Readiness returns on non-base, draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
+  const eligiblePrs = raws.prs.filter(
+    (raw) =>
+      batchPrs.has(raw.number) ||
+      ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
+        !raw.isDraft &&
+        !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
+  );
+  await completeAllContexts(client, repo, eligiblePrs);
   for (const raw of raws.prs) {
-    await completeContexts(client, repo, raw);
     const state = toPrState(raw, seenAt(raw));
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
@@ -136,8 +153,15 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
     ...(staging ? await listQueueRefs(client, api, staging) : []),
   ];
-  const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks);
+  const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+
+  const compare = workflowComparisonBudget(client, api);
+  for (const pr of prs) {
+    const key = String(pr.number);
+    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
+  }
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
@@ -174,8 +198,10 @@ interface QueriedPrs {
 }
 
 async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy, batchPrs: number[], opts: ReadWorldOptions): Promise<QueriedPrs> {
-  const pageSize = opts.pageSize ?? 25;
-  const maxPages = opts.maxPages ?? 8;
+  // Each PR includes check contexts, review threads, files and comments.
+  // Keep each request small enough for GitHub to resolve on an active repo.
+  const pageSize = opts.pageSize ?? 5;
+  const maxPages = opts.maxPages ?? Math.ceil(200 / pageSize);
   const byNumber = new Map<number, RawPr>();
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;
@@ -206,25 +232,67 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
 export const MAX_CONTEXT_PAGES = 4;
 
+/** Matches `CONTEXTS_BATCH_SIZE` in read-world-query.ts. One head still uses `QueueContexts`. */
+const CONTEXTS_BATCH_SIZE = 10;
+
+interface PendingContexts {
+  oid: string;
+  after: string;
+  contexts: RawContexts;
+}
+
 /**
- * Appends the check contexts beyond the first 100 to the head commit of `raw`,
+ * Appends check contexts past the first 100, several heads per GraphQL call,
  * so `Review posted`, `PR review signal` or a failing duplicate past the first
- * page is not missed. Stops after `MAX_CONTEXT_PAGES`; a check never read
- * stays missing, which readiness treats as not reported (fail closed).
+ * page is not missed. Stops after `MAX_CONTEXT_PAGES`. A page that is missing
+ * for one head leaves that head's `hasNextPage` set, which readiness treats
+ * as not reported (fail closed); the other heads in the round still advance.
  */
-async function completeContexts(client: GitHubClient, repo: RepoRef, raw: RawPr): Promise<void> {
-  const commit = raw.head.nodes[0]?.commit;
-  const contexts = commit?.statusCheckRollup?.contexts;
-  if (!commit || !contexts || commit.oid !== raw.headRefOid) return;
-  let info = contexts.pageInfo;
-  for (let page = 0; page < MAX_CONTEXT_PAGES && info?.hasNextPage && info.endCursor; page++) {
-    const data: RawContextsPage = await client.graphql<RawContextsPage>(CONTEXTS_PAGE_QUERY, { owner: repo.owner, name: repo.repo, oid: commit.oid, after: info.endCursor });
-    const more = data.repository?.object?.statusCheckRollup?.contexts;
-    if (!more) break;
-    contexts.nodes.push(...more.nodes);
-    info = more.pageInfo;
+async function completeAllContexts(client: GitHubClient, repo: RepoRef, prs: readonly RawPr[]): Promise<void> {
+  let active = pendingContexts(prs);
+  for (let page = 0; page < MAX_CONTEXT_PAGES && active.length > 0; page++) {
+    const nextActive: PendingContexts[] = [];
+    for (let start = 0; start < active.length; start += CONTEXTS_BATCH_SIZE) {
+      const chunk = active.slice(start, start + CONTEXTS_BATCH_SIZE);
+      if (chunk.length === 1) {
+        const item = chunk[0];
+        const data = await client.graphql<RawContextsPage>(CONTEXTS_PAGE_QUERY, { owner: repo.owner, name: repo.repo, oid: item.oid, after: item.after });
+        absorbContexts(item, data.repository?.object?.statusCheckRollup?.contexts, nextActive);
+      } else {
+        const variables: Record<string, unknown> = { owner: repo.owner, name: repo.repo };
+        chunk.forEach((item, i) => {
+          variables[`oid${i}`] = item.oid;
+          variables[`after${i}`] = item.after;
+        });
+        const data = await client.graphql<RawContextsBatchPage>(buildContextsBatchQuery(chunk.length), variables);
+        chunk.forEach((item, i) => absorbContexts(item, data.repository?.[`c${i}`]?.statusCheckRollup?.contexts, nextActive));
+      }
+    }
+    active = nextActive;
   }
-  contexts.pageInfo = info ?? { hasNextPage: false, endCursor: null };
+}
+
+function pendingContexts(prs: readonly RawPr[]): PendingContexts[] {
+  const out: PendingContexts[] = [];
+  for (const raw of prs) {
+    const commit = raw.head.nodes[0]?.commit;
+    const contexts = commit?.statusCheckRollup?.contexts;
+    const after = contexts?.pageInfo?.endCursor;
+    if (!commit || !contexts || commit.oid !== raw.headRefOid || !contexts.pageInfo?.hasNextPage || !after) continue;
+    out.push({ oid: commit.oid, after, contexts });
+  }
+  return out;
+}
+
+/** Merges one follow-up page. A missing page leaves `pageInfo` unchanged so the head stays fail-closed and drops out of the next round. */
+function absorbContexts(item: PendingContexts, more: RawContexts | undefined, next: PendingContexts[]): void {
+  if (!more) return;
+  item.contexts.nodes.push(...more.nodes);
+  item.contexts.pageInfo = more.pageInfo ?? { hasNextPage: false, endCursor: null };
+  if (item.contexts.pageInfo.hasNextPage && item.contexts.pageInfo.endCursor) {
+    item.after = item.contexts.pageInfo.endCursor;
+    next.push(item);
+  }
 }
 
 async function listFiles(client: GitHubClient, api: string, pr: number): Promise<string[]> {
@@ -232,15 +300,27 @@ async function listFiles(client: GitHubClient, api: string, pr: number): Promise
   return files.map((f) => f.filename);
 }
 
-/** Fork PRs: approved when Actions ran at the head and no run awaits approval. Unreadable is not approved. */
+/** Label toggles and edits add runs at one head. A head with more runs than this holds: an unread run may await approval. */
+const FORK_RUN_PAGES = 3;
+
+/**
+ * Fork PRs: approved when Actions ran at the head and each workflow has a run past approval. Per workflow, because
+ * a queue label spawns `labeled` runs that await approval again on an already approved head (#12995). Unreadable is not approved.
+ */
 async function forkRunsApproved(client: GitHubClient, api: string, headSha: string): Promise<boolean> {
   try {
-    const res = await client.get<{ workflow_runs: Array<{ conclusion: string | null }> }>(`${api}/actions/runs`, {
-      query: { head_sha: headSha, event: 'pull_request', per_page: 30 },
-    });
-    const runs = res.data.workflow_runs;
-    return runs.length > 0 && runs.every((r) => r.conclusion !== 'action_required');
-  } catch {
+    const pages = await client.paginatePages<{ total_count?: number; workflow_runs: Array<{ workflow_id: number; conclusion: string | null }> }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: headSha, event: 'pull_request', exclude_pull_requests: true } },
+      FORK_RUN_PAGES,
+    );
+    const runs = pages.flatMap((p) => p.workflow_runs);
+    if (runs.length < (pages[0]?.total_count ?? 0)) return false;
+    const approved = new Set(runs.filter((r) => r.conclusion !== 'action_required').map((r) => r.workflow_id));
+    return runs.length > 0 && runs.every((r) => approved.has(r.workflow_id));
+  } catch (error) {
+    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+    /* swallow-ok: an unreadable run list holds the fork PR, which is the safe answer */
     return false;
   }
 }
@@ -289,14 +369,21 @@ async function readVariable(client: GitHubClient, api: string, name: string): Pr
   try {
     const res = await client.get<{ value: string }>(`${api}/actions/variables/${name}`);
     return typeof res.data.value === 'string' ? res.data.value.trim().toLowerCase() : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof GitHubApiError && error.status === 404) return null;
+    throw error;
   }
 }
 
 async function readSwitches(client: GitHubClient, api: string, policy: QueuePolicy): Promise<World['switches']> {
   const queue = await readVariable(client, api, 'QUEUE_ENABLED');
-  const kill = await readVariable(client, api, 'GROK_BOT_KILL_SWITCH');
+  let kill: string | null = null;
+  try {
+    kill = await readVariable(client, api, 'GROK_BOT_KILL_SWITCH');
+  } catch {
+    // Fail closed for Grok: an unreadable kill switch stays unknown (treated as on).
+    kill = null;
+  }
   let grokKill: World['switches']['grokKill'] = kill === 'off' ? 'off' : kill === 'on' ? 'on' : 'unknown';
   if (grokKill === 'off') {
     try {

@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
+import { mutationDenialKey } from '@/store/mutation-permission';
 import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 
 /**
@@ -24,7 +26,6 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 import { anyRibbonCommandAvailable } from '../../surface-command-features';
 import { AUTHOR_GROUPS } from '../ribbon-tabs';
 
-const EDIT_ACTIVE_CLASS = 'bg-overlay-accent-soft text-foreground ring-1 ring-inset ring-overlay-accent/50';
 
 export function AuthorTab() {
   const { t } = useTranslation();
@@ -42,6 +43,8 @@ export function AuthorTab() {
   // Undo/redo replay authoring mutations, so they honour the same collab
   // role gate as edit mode.
   const hasUndo = useViewerStore(state => hasWorkspaceHistory(state, 'undo'));
+  const denial = useTransientMutationDenialReason();
+  const historyTooltip = denial ? t(mutationDenialKey(denial)) : undefined;
   const canUndo = canEditInSession && hasUndo;
   const hasRedo = useViewerStore(state => hasWorkspaceHistory(state, 'redo'));
   const canRedo = canEditInSession && hasRedo;
@@ -70,11 +73,15 @@ export function AuthorTab() {
               commandId="author:undo"
               icon={Undo}
               disabled={!canUndo}
+              aria-disabled={denial ? true : undefined}
+              tooltip={historyTooltip}
             />
             <RibbonCommandSmallButton
               commandId="author:redo"
               icon={Redo}
               disabled={!canRedo}
+              aria-disabled={denial ? true : undefined}
+              tooltip={historyTooltip}
             />
             {/* Change sets (#6232 D4): which named set new edits land in. */}
             <RibbonCommandSmallButton
@@ -97,7 +104,6 @@ export function AuthorTab() {
               icon={Appearance}
               tooltip={t('ribbon.author.appearanceTooltip')}
               active={activeWorkspacePanels.has('appearance')}
-              activeClassName={EDIT_ACTIVE_CLASS}
               commandContext={{ activateRightPanel: () => handleToggleRightPanel('appearance') }}
             />
           </RibbonGroup>

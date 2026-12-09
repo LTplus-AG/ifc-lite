@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/sdk",
-  "version": "11.0.2",
+  "version": "11.2.0",
   "description": "Scripting SDK for ifc-lite — the bim.* API for BIM automation",
   "type": "module",
   "sideEffects": [
@@ -56,6 +56,7 @@
     "@ifc-lite/export": "workspace:^",
     "@ifc-lite/geo": "workspace:^",
     "@ifc-lite/georef-check": "workspace:^",
+    "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/ids": "workspace:^",
     "@ifc-lite/ids-authoring": "workspace:^",
     "@ifc-lite/lens": "workspace:^",

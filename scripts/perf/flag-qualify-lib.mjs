@@ -205,6 +205,9 @@ export function compareArms(off, on, { pixelMaxPct = 0.1, threshold = 8, readFil
   regress('first frame', off.load.firstFrameMs, on.load.firstFrameMs, ms, { ratio: 1.5, slack: 250 });
   regress('interactive', off.load.interactiveMs, on.load.interactiveMs, ms, { ratio: 1.5, slack: 500 });
   regress('GPU bytes', off.memory?.gpuBytes, on.memory?.gpuBytes, mib, { ratio: 1.1, slack: 8 * 2 ** 20 });
+  // Screen-sized attachments are not scene geometry, so they are reported beside it rather than gated with it.
+  const targets = [off.memory?.renderTargetBytes, on.memory?.renderTargetBytes];
+  if (targets.some(Number.isFinite)) add(small ? 'small-model' : 'load', `render targets ${diag}`, 'skip', `not gated: off ${mib(targets[0])} -> on ${mib(targets[1])}`);
   regress('JS heap', off.memory?.jsHeapMiB, on.memory?.jsHeapMiB, (v) => (Number.isFinite(v) ? `${v.toFixed(1)} MiB` : 'n/a'), { ratio: 1.15, slack: 32 });
   for (const [id, b] of Object.entries(on.steps ?? {})) {
     const a = off.steps?.[id];

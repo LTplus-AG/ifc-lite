@@ -20,6 +20,7 @@ export const assistantSourcesIt = {
   "assistantSources.boundaryPresentation": "Viste della fotocamera salvate per le presentazioni; non esiste un risultato di analisi.",
   "assistantSources.boundaryAssistant": "L'Assistente stesso. Le conversazioni salvate si riaprono, non si allegano come evidenze.",
   "assistantSources.boundaryEnvironment": "Impostazioni di visualizzazione di cielo, illuminazione e ora solare. Non viene registrata alcuna analisi solare e le impostazioni di visualizzazione non misurano le prestazioni di illuminazione naturale.",
+  "assistantSources.boundaryRender": "Le impostazioni di rendering regolano l’aspetto dell’immagine. Non forniscono risultati di analisi all’Assistente.",
   "assistantSources.boundaryIdsStudio": "Creazione IDS. Modificare un documento di requisiti non produce risultati di analisi; eseguilo in Validazione per discuterne i rilievi.",
   "assistantSources.boundaryInflux": "Telemetria sperimentale InfluxDB. Le letture vengono recuperate con un token valido solo per la sessione e non sono condivise con l'assistente."
 } satisfies Catalogue;

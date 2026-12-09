@@ -24,6 +24,7 @@ fn merged_typed_property_ids_follow_synthesized_records_10797() {
 
     let schema = "IFC4";
     let mut out = header::merged_header(&MergedOptions::default(), schema);
+    let data = out.len();
     let mut checks = ConversionChecks::new(Default::default());
     let mut slots = Ifc2x3SlotFill::new(None);
     checks.typed_properties.enabled = true;
@@ -40,7 +41,7 @@ fn merged_typed_property_ids_follow_synthesized_records_10797() {
     };
     warnings::finish_output(
         &mut out, &mut stats, schema, &slots, &mut checks,
-        single_parents::ParentClaims::for_schema(schema), &Default::default(), 2,
+        single_parents::ParentClaims::for_schema(schema), &Default::default(), &HashSet::new(), 2, data,
     ).unwrap();
 
     let ids = scan_ids(&out);
@@ -393,7 +394,7 @@ fn type_count(step: &str, needle: &str) -> usize {
 }
 
 /// Assert every `#ref` in the DATA section resolves to a written id.
-fn assert_no_dangling(step: &str) {
+pub(super) fn assert_no_dangling(step: &str) {
     let ids: std::collections::HashSet<u32> = scan_ids(step).into_iter().collect();
     for line in step.lines().filter(|l| l.starts_with('#')) {
         let after_eq = line.find('=').map(|e| &line[e..]).unwrap_or(line);

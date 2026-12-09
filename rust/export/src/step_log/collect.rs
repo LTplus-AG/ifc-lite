@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceMembers};
+use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments};
 use super::effective::{psets_for, qsets_for};
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -22,8 +22,9 @@ use super::refs::{authored_refs, record_refs, Slot};
 /// What the generation phase consumes.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// Each host's regenerated sets, and the source atoms they may reuse.
-    pub(crate) new_psets: Vec<(u32, Vec<PSet>, SourceMembers)>,
+    /// Each host's regenerated sets, with the source atoms they may reuse and
+    /// the source sets they replace (#12616).
+    pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
     pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
 }
 
@@ -119,7 +120,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             rel_defined.insert(name.clone());
             if names.contains(&name) {
                 detachments.detach(rel, set, entity);
-                reuse.offer(pass, &regenerated, entity, &name, set);
+                reuse.offer(pass, &regenerated, entity, &name, set, Some(rel));
                 pass.ledger.record_withheld(entity, Kind::PropertySet);
             }
         }
@@ -132,7 +133,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
                 if !names.contains(&name) {
                     continue;
                 }
-                reuse.offer(pass, &regenerated, entity, &name, set);
+                reuse.offer(pass, &regenerated, entity, &name, set, None);
                 if !affected.contains(&name) {
                     affected.push(name);
                 }
@@ -150,7 +151,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             }
         }
         if !relevant.is_empty() {
-            out.new_psets.push((entity, relevant, reuse.members));
+            out.new_psets.push((entity, relevant, reuse));
         }
     }
 
@@ -178,7 +179,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, m)| m));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

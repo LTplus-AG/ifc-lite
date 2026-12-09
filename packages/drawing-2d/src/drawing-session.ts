@@ -33,8 +33,11 @@ import { HiddenLineClassifier } from './hidden-line.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
+import { dropInsideCutFaces } from './cut-face-occlusion.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
+import { withLevelMarkers, type LevelMarkerOptions, type LevelStorey } from './level-markers.js';
+import { isFeatureElementType } from './feature-elements.js';
 
 export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   useGPU: boolean;
@@ -42,8 +45,16 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   includeProjection: boolean;
   mergeLines: boolean;
   extraLines?: DrawingLine[];
+  /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
+  maxPixelSize?: number;
+  /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
+  maxPixels?: number;
   onProgress?: (stage: string, progress: number) => void;
   signal?: AbortSignal;
+  /** Storeys to mark with level markers (#12707): `finish()` returns the drawing with them, as `generateFromSource` does. */
+  levelStoreys?: readonly LevelStorey[];
+  /** How the level markers are drawn and labelled (with `levelStoreys`). */
+  levelMarkerOptions?: LevelMarkerOptions;
 }
 
 /** What the occlusion phase must be fed, known once the geometry phase ends. */
@@ -55,6 +66,16 @@ export interface DrawingOcclusionNeeds {
 }
 
 type Phase = 'geometry' | 'occlusion' | 'done' | 'cancelled';
+
+/**
+ * The meshes a drawing may cut or occlude with. Feature elements (openings,
+ * voids) are boolean operands, not building structure: the viewer hides them
+ * through its visibility gate, which a headless caller never runs, and the
+ * projection stage already drops them, so the cut stage must too (#12561).
+ */
+function withoutFeatureElements(meshes: readonly MeshData[]): readonly MeshData[] {
+  return meshes.some((mesh) => isFeatureElementType(mesh.ifcType)) ? meshes.filter((mesh) => !isFeatureElementType(mesh.ifcType)) : meshes;
+}
 
 /** Bounds over lines and raw cut segments. */
 export function drawingBounds(lines: readonly DrawingLine[], segments: readonly CutSegment[] = []): Bounds2D {
@@ -70,7 +91,7 @@ export class DrawingSession {
   private readonly cpuCutter: SectionCutter | null;
   private readonly projection: ProjectionCollector | null;
   private readonly segmentBatches: CutSegment[][] = [];
-  private readonly hiddenLines = new HiddenLineClassifier({ resolution: 1024 });
+  private readonly hiddenLines: HiddenLineClassifier;
   private readonly polygonBuilder = new PolygonBuilder();
   private totalTriangles = 0;
   private cutSegments: CutSegment[] = [];
@@ -91,6 +112,11 @@ export class DrawingSession {
     opts.signal?.throwIfAborted();
     // CPU cutter per drawing, so a switch between planes always takes effect.
     this.cpuCutter = gpuCutter ? null : new SectionCutter(config.plane);
+    this.hiddenLines = new HiddenLineClassifier({
+      resolution: 1024,
+      ...(opts.maxPixelSize !== undefined ? { maxPixelSize: opts.maxPixelSize } : {}),
+      ...(opts.maxPixels !== undefined ? { maxPixels: opts.maxPixels } : {}),
+    });
     this.projection = opts.includeProjection
       ? new ProjectionCollector(config, opts, new EdgeExtractor(30), profiles) : null;
     this.occluderDepth = config.clipProjectionBands
@@ -110,8 +136,9 @@ export class DrawingSession {
   }
 
   /** Cut and project one batch; keeps no reference to it. */
-  async addGeometry(meshes: readonly MeshData[]): Promise<void> {
+  async addGeometry(allMeshes: readonly MeshData[]): Promise<void> {
     this.enter('geometry');
+    const meshes = withoutFeatureElements(allMeshes);
     if (this.gpuCutter) {
       const segments = await this.gpuCutter.cutMeshes([...meshes], this.config.plane);
       this.enter('geometry'); // cancelled, finished or aborted during the GPU cut: keep nothing of it
@@ -152,8 +179,9 @@ export class DrawingSession {
   }
 
   /** Feed one batch of the occlusion phase (see {@link DrawingOcclusionNeeds}). */
-  addOcclusion(meshes: readonly MeshData[]): void {
+  addOcclusion(allMeshes: readonly MeshData[]): void {
     this.enter('occlusion');
+    const meshes = withoutFeatureElements(allMeshes);
     const { config, occluderDepth } = this;
     this.occluded = true;
     for (const mesh of meshes) this.unfed.delete(makeEntityKey(mesh.modelIndex || 0, mesh.expressId));
@@ -238,9 +266,16 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     // Line merging
     // ─────────────────────────────────────────────────────────────────────────
+    // A cut face hides what lies behind it, though the depth raster has no face on the plane: the parts of a projected, hidden or
+    // overhead line strictly inside a cut face are left out instead of drawn over the cut fill, with or without hidden-line removal.
+    // Before merging, while each line carries its own depths: a merged line keeps only its outer endpoint depths, so a run that
+    // touches the plane at both ends would read as on the plane and be skipped.
+    allLines = dropInsideCutFaces(allLines, cutPolygons);
+
     if (opts.mergeLines) {
       this.report('merging', 0);
-      allLines = mergeDrawingLines(allLines);
+      // And again after merging, so a merged run cannot bridge a cut face narrower than the merge gap.
+      allLines = dropInsideCutFaces(mergeDrawingLines(allLines), cutPolygons);
       this.report('merging', 1);
     }
 
@@ -253,7 +288,7 @@ export class DrawingSession {
     this.report('complete', 1);
     this.opts.signal?.throwIfAborted(); // aborted while finishing (e.g. from a progress callback): no drawing
 
-    return {
+    const drawing: Drawing2D = {
       config,
       lines: allLines,
       cutPolygons,
@@ -270,5 +305,6 @@ export class DrawingSession {
         processingTimeMs,
       },
     };
+    return this.opts.levelStoreys ? withLevelMarkers(drawing, this.opts.levelStoreys, this.opts.levelMarkerOptions) : drawing;
   }
 }

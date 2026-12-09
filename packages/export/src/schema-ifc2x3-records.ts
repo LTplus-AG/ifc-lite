@@ -13,7 +13,7 @@
 
 import { withoutComments } from './step-comment-skip.js';
 import { formatStepReal } from '@ifc-lite/data';
-import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 export const LOCAL = 'IFCLOCALPLACEMENT';
@@ -35,20 +35,20 @@ export interface Rec { readonly id: number; readonly type: string; readonly text
 export interface GridFrame { readonly at: Vec3; readonly turn: Vec2 | null }
 
 export function refId(token: string | undefined): number | null {
-  const m = /^#\s*(\d+)$/.exec((token ?? '').trim());
+  const m = /^#\s*(\d+)$/.exec(withoutComments(token ?? ''));
   return m ? Number(m[1]) : null;
 }
 
 export function num(token: string): number | null {
-  const t = token.trim();
+  const t = withoutComments(token);
   if (t === '' || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
 
 export function list(token: string | undefined): string[] | null {
-  const t = (token ?? '').trim();
-  return t.startsWith('(') && t.endsWith(')') ? splitTopLevelStepArguments(t.slice(1, -1)) : null;
+  const unwrapped = token === undefined ? null : unwrapStepListSlot(token);
+  return unwrapped ? splitStepListBody(unwrapped.body) : null;
 }
 
 export function numbers(token: string | undefined, min: number, max: number): number[] | null {
@@ -110,7 +110,7 @@ export class Records {
     if (!a || !b) return null;
     let d: Vec2 = [b[0] - a[0], b[1] - a[1]];
     if (Math.sqrt(d[0] * d[0] + d[1] * d[1]) < EPS) return null;
-    if ((axis[2] ?? '').trim().toUpperCase() === '.F.') d = [-d[0], -d[1]];
+    if (withoutComments(axis[2] ?? '').toUpperCase() === '.F.') d = [-d[0], -d[1]];
     return { o: [a[0], a[1]], d };
   }
 

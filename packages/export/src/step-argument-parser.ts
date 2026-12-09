@@ -4,7 +4,7 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment } from './step-comment-skip.js';
-import { isStepBlank, isWellFormedStepSlot } from './step-slot-grammar.js';
+import { isStepBlank, isWellFormedStepSlot, skipStepTrivia } from './step-slot-grammar.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
 
 /**
@@ -83,6 +83,57 @@ export function splitTopLevelListItems(text: string): string[] {
   }
 
   return parts;
+}
+
+export interface StepListSlot {
+  /** Leading STEP trivia (whitespace and `/* ... *\/` comments) before `(`. */
+  readonly leading: string;
+  /** Raw text strictly inside the outer `(` and `)`. */
+  readonly body: string;
+  /** Trailing STEP trivia (whitespace and `/* ... *\/` comments) after `)`. */
+  readonly trailing: string;
+}
+
+/**
+ * Unwrap a single top-level STEP list slot `( ... )`, allowing surrounding
+ * STEP trivia (whitespace and `/* ... *\/` comments). Returns `null` when
+ * `rawAttr` is not a single complete list value (e.g. `(#1)(#2)` or a non-list).
+ */
+export function unwrapStepListSlot(rawAttr: string): StepListSlot | null {
+  const start = skipStepTrivia(rawAttr, 0);
+  if (start === -1 || rawAttr[start] !== '(') return null;
+  let depth = 0;
+  for (let i = start; i < rawAttr.length; i++) {
+    const ch = rawAttr[i];
+    if (ch === '/' && rawAttr[i + 1] === '*') {
+      const end = rawAttr.indexOf('*/', i + 2);
+      if (end === -1) return null;
+      i = end + 1;
+      continue;
+    }
+    if (ch === "'") {
+      const end = stepStringLiteralEnd(rawAttr, i);
+      if (end === -1) return null;
+      i = end - 1;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return skipStepTrivia(rawAttr, i + 1) === rawAttr.length
+          ? { leading: rawAttr.slice(0, start), body: rawAttr.slice(start + 1, i), trailing: rawAttr.slice(i + 1) }
+          : null;
+      }
+    }
+  }
+  return null;
+}
+
+/** Split an unwrapped STEP list body into items, treating trivia-only bodies (`()`, `(/* empty *\/)`) as empty. */
+export function splitStepListBody(body: string): string[] {
+  return skipStepTrivia(body, 0) === body.length ? [] : splitTopLevelListItems(body);
 }
 
 export interface StepRecordSlots {

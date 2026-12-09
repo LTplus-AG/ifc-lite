@@ -14,6 +14,7 @@
  * is nothing to tear down. Target: about 4 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { loadDemoLayerStack } from '@/lib/layers/demo-stack';
 import { getViewerStoreApi } from '@/store';
@@ -44,7 +45,7 @@ async function loadDemoStackAndSettle(timeoutMs = 120_000): Promise<void> {
 
 export const LAYERS_TOUR: TourDefinition = {
   id: 'layers',
-  title: 'Layers: version a model like code',
+  get title() { return resolve('tours.title.layers'); },
   description:
     "Read a composed layer stack, isolate one layer's changes in 3D, check its provenance, and see how edits publish and merge.",
   minutes: 4,

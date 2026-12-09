@@ -47,6 +47,10 @@ concurrency:
 jobs:
   verdict:
     runs-on: ubuntu-latest
+    # POSTHOG_PERSONAL_API_KEY live in the `field-telemetry` environment, which only `main` may
+    # deploy to, so a PR branch that edits this workflow cannot read them
+    # (docs/contributing/grok-bot-secrets-migration.md).
+    environment: field-telemetry
     timeout-minutes: 15
     permissions:
       contents: read

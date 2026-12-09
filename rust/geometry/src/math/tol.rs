@@ -49,9 +49,7 @@
 //!   boolean kernel's exact-arithmetic thresholds). Moving them would
 //!   separate a value from the proof that justifies it.
 
-// ---------------------------------------------------------------------
 // Linear algebra
-// ---------------------------------------------------------------------
 
 /// A 3x3 affine determinant below this is singular. Unit: dimensionless
 /// (placement chains carry the unit scale in the translation only, so the
@@ -83,6 +81,13 @@ pub const AXIS_MIN_LEN: f64 = 1e-9;
 /// two polygon edges, or a 2D edge or radial vector in profile units. Unit:
 /// model units (length^2 for the edge cross product).
 pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
+
+// Spatial probes use metre distances, barycentric slack, and the sine of a ray/face angle.
+pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
+pub const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
+pub(crate) const SPATIAL_PROBE_JAMB_MARGIN_M: f64 = 0.02;
+pub(crate) const SPACE_VOLUME_BARYCENTRIC_EPS: f64 = 1e-9;
+pub(crate) const SPACE_VOLUME_RAY_PARALLEL_SIN: f64 = 1e-12;
 
 /// Smallest accumulated direction accepted as a unit vector: an axis left
 /// after projecting it onto a plane, or a vertex normal summed from adjacent
@@ -131,9 +136,7 @@ pub const ORTHO_EPS: f64 = 1.0e-4;
 /// about 0.06 degrees). Scale-free, unlike an absolute cross-product floor.
 pub const MIN_SIN_THETA: f64 = 1.0e-3;
 
-// ---------------------------------------------------------------------
 // f32 rounding
-// ---------------------------------------------------------------------
 
 /// Half a unit in the last place of an f32, relative: `2^-24`. Unit:
 /// relative (ulps). The worst-case error of rounding one coordinate to f32.
@@ -156,9 +159,7 @@ pub const F32_ULP_SCALE: f64 = 1.0 / 4_194_304.0;
 /// ULPs.
 pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
 
-// ---------------------------------------------------------------------
 // Curves and profiles (all in model units unless stated)
-// ---------------------------------------------------------------------
 
 /// Two consecutive profile or curve points closer than this (per axis, or in
 /// norm) are the same point and the second is dropped. Unit: model units.
@@ -326,7 +327,6 @@ pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 pub const EXTRUSION_AXIS_COMPONENT_EPS: f64 = 0.001;
 
 // Retained numerical edge (already scaled to metres; not raw IFC units)
-// ---------------------------------------------------------------------
 
 /// Smallest admitted retained line length, circle radius or sweep thickness
 /// normal to the profile. Unit: metres. Floor of the retained request domain.

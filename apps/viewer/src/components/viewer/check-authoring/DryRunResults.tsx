@@ -18,9 +18,9 @@ function Check({ check, models }: { check: DryRunCheck; models: number }) {
     <p className="font-medium break-words">{check.name}{check.severity === 'warning' && <span className="ml-1 text-2xs text-muted-foreground">{t('checkAuthoring.warningSeverity')}</span>}</p>
     <p className="text-muted-foreground">{t('checkAuthoring.counts', { applicable: check.applicable, passed: check.passed, failed: check.failed })}
       {check.failedSets > 0 && ` · ${t('checkAuthoring.failedSets', { count: check.failedSets })}`}</p>
-    {check.applicable === 0 && check.failedSets === 0 && <p className="flex items-start gap-1 text-amber-700 dark:text-amber-400">
+    {check.applicable === 0 && check.failedSets === 0 && <p className="flex items-start gap-1 text-foreground">
       <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" aria-hidden="true" />{t('checkAuthoring.zeroPopulation', { count: models })}</p>}
-    {cardinality.map(entry => <p key={entry.modelId} className="text-amber-700 dark:text-amber-400 break-words">{t('checkAuthoring.cardinalityModel', { model: modelName(entry.modelId), message: entry.message })}</p>)}
+    {cardinality.map(entry => <p key={entry.modelId} className="text-foreground break-words">{t('checkAuthoring.cardinalityModel', { model: modelName(entry.modelId), message: entry.message })}</p>)}
     {check.errors.map((error, index) => <p key={index} role="alert" className="text-destructive break-words">{t('checkAuthoring.unevaluable', { error })}</p>)}
     {check.failures.length > 0 && <ul aria-label={t('checkAuthoring.sampleFailures', { name: check.name })} className="pl-2 border-l border-border space-y-0.5">
       {check.failures.map(failure => <li key={`${failure.modelId}:${failure.expressId}`} className="flex items-start gap-1">
@@ -41,8 +41,8 @@ export function DryRunResults({ run, current }: { run: DryRun; current: boolean 
   const { t } = useTranslation();
   return <section aria-label={t('checkAuthoring.dryRunResults')} className="rounded border border-border p-2 space-y-1">
     <p className="font-medium">{t('checkAuthoring.dryRunOn', { count: run.checkedModels.length })}</p>
-    {run.skippedModels.length > 0 && <p className="text-amber-700 dark:text-amber-400">{t('checkAuthoring.skippedModels', { count: run.skippedModels.length })}</p>}
-    {!current && <p role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 p-1.5">{t('checkAuthoring.dryRunStale')}</p>}
+    {run.skippedModels.length > 0 && <p className="text-foreground">{t('checkAuthoring.skippedModels', { count: run.skippedModels.length })}</p>}
+    {!current && <p role="alert" className="rounded border border-line-strong bg-muted p-1.5">{t('checkAuthoring.dryRunStale')}</p>}
     <ul>{run.checks.map(check => <Check key={check.id + check.name} check={check} models={run.checkedModels.length} />)}</ul>
   </section>;
 }

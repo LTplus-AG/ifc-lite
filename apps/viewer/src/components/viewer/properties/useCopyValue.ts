@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { resolveGlobalId } from '@/store/resolveEntityRef';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 
@@ -39,4 +40,15 @@ export function useCopyValue(): { copiedKey: string | null; copy: (text: string,
   }, [t]);
 
   return { copiedKey, copy };
+}
+
+/** Resolve on activation so hydration and model replacements use the current entity. */
+export function useCopyGlobalId() {
+  const { copy } = useCopyValue();
+  const { t } = useTranslation();
+  return useCallback((entityId: number) => {
+    const value = resolveGlobalId(entityId);
+    if (value) copy(value);
+    else toast.error(t('properties.copy.globalIdUnavailable'));
+  }, [copy, t]);
 }

@@ -26,7 +26,7 @@
  */
 
 import type { IfcxLayer } from './layer-stack.js';
-import { getProvenance } from './provenance.js';
+import { readPrincipal } from './provenance-read.js';
 import { IFCLITE_ATTR } from './types.js';
 
 /** One layer's own value for one attribute of one path. */
@@ -60,10 +60,10 @@ export function recordLayerOpinions(
   layerValues: ReadonlyMap<string, unknown>
 ): void {
   if (layerValues.size === 0) return;
-  // The header is unvalidated input: keep any string as written (an empty
-  // principal is still a stated one, distinct from no manifest), drop the rest.
-  const stated: unknown = getProvenance(layer.file)?.author?.principal;
-  const principal = typeof stated === 'string' ? stated : undefined;
+  // Any stated string is kept as written: an empty principal is still a
+  // stated one, distinct from no manifest. Read per call, never cached, so a
+  // manifest edited in place is seen.
+  const principal = readPrincipal(layer.file);
   for (const [attribute, value] of layerValues) {
     if (attribute === IFCLITE_ATTR.DELETED) continue;
     const opinion: AttributeOpinion = { layerId: layer.id, layerName: layer.name, value };

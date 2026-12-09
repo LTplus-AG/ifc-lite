@@ -7,7 +7,7 @@ import { transformPoint, type Transform2D } from './svg-transform.js';
 import { entityIdAttr, escapeXml, svgNum } from './xml-escape.js';
 import { getLineStyle } from './styles.js';
 
-/** The door and window symbol layer of a plan, empty when it has none (#10932). */
+/** The plan symbol layer (doors, windows, stair arrows), empty when a plan has none (#10932, #12694). */
 export function createPlanSymbolLayer(symbols: readonly PlanSymbol[], transform: Transform2D): string {
   if (symbols.length === 0) return '';
   const weight = getLineStyle('projection').weight;

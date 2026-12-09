@@ -5,6 +5,7 @@
 //! Swept-solid directrix sampling that honours a solid's `StartParam` /
 //! `EndParam` (`IfcSweptDiskSolid`, `IfcSurfaceCurveSweptAreaSolid`). One home,
 //! so the two solids cannot read the same parameters differently (#5566).
+//! Exporter exceptions to the range itself live in `crate::sweep_range`.
 
 use super::outline::trim_polyline;
 use super::ProfileProcessor;

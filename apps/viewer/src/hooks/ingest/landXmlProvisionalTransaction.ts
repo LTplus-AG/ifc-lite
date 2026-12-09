@@ -4,6 +4,7 @@
 
 /** Transactional, source-ordered publication for preflighted LandXML meshes. */
 
+import { applyFederationOffsetToMesh } from './federationOffset.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { LandXmlRenderFramePlan } from './landXmlRenderFrame.js';
 
@@ -53,8 +54,9 @@ export class LandXmlProvisionalTransaction {
     if (mesh.expressId !== localId) {
       throw new Error('LandXML second pass violated preflight component ordering');
     }
-    const globalId = localId + this.idOffset;
-    const globalMesh = { ...mesh, expressId: globalId };
+    const globalMesh = { ...mesh };
+    applyFederationOffsetToMesh(globalMesh, this.idOffset);
+    const globalId = globalMesh.expressId;
     try {
       this.registry.publishRange(this.modelId, localId, localId);
       // Renderer publication can install CPU-side mesh ownership before a

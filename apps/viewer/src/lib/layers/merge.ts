@@ -13,7 +13,7 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import { mergeIntoRef } from '@ifc-lite/merge';
 import type { MergeConflict, MergeOutcome, ResolutionInput, Waiver } from '@ifc-lite/merge';
 import type { BrowserLayerStore } from './browser-store';
@@ -195,9 +195,9 @@ export async function requiredCheckStatus(
   if (required.length === 0) return [];
   let checks: Array<{ spec?: string; result: 'pass' | 'fail' }> = [];
   try {
-    checks = getProvenance(store.loadLayer(candidateId))?.checks ?? [];
+    checks = readProvenance(store.loadLayer(candidateId))?.checks ?? [];
   } catch {
-    // manifest-less candidate: every required check is failing
+    // swallow-ok: an unreadable candidate layer has every required check failing
   }
   return required.map((spec) => ({
     spec,
@@ -208,7 +208,7 @@ export async function requiredCheckStatus(
 /** Short human label for a candidate layer (intent, else id prefix). */
 export function candidateLabel(store: BrowserLayerStore, layerId: string): string {
   try {
-    const manifest = getProvenance(store.loadLayer(layerId));
+    const manifest = readProvenance(store.loadLayer(layerId));
     if (manifest?.intent) return manifest.intent;
   } catch {
     // fall through to the id prefix

@@ -42,6 +42,8 @@ impl CacheReply {
 /// is lent by its owner on every step, so an owning walk can drive it.
 pub(super) struct CacheControl {
     offset: (f64, f64, f64),
+    /// Passed on to the item: see `ItemControl::in_mapped_source`.
+    mapped_source: bool,
     /// Passed on to the item: see `ItemControl::member`.
     member: Option<StructuralMemberItem>,
     state: State,
@@ -49,7 +51,13 @@ pub(super) struct CacheControl {
 
 impl CacheControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
-        Self { offset, member: None, state: State::Begin }
+        Self { offset, mapped_source: false, member: None, state: State::Begin }
+    }
+
+    /// See `ItemControl::in_mapped_source`.
+    pub(super) fn in_mapped_source(mut self) -> Self {
+        self.mapped_source = true;
+        self
     }
 
     /// See `ItemControl::member` (#9668).
@@ -97,7 +105,8 @@ impl CacheControl {
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Hit(mesh)))) => State::Complete(Ok(mesh)),
             (State::Begin, CacheReply::Begin(Err(error))) => State::Complete(Err(error)),
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Miss(context)))) => {
-                State::Child(context, ItemControl::new(self.offset).member(self.member))
+                let control = ItemControl::new(self.offset).member(self.member);
+                State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
             (State::Child(context, mut item), CacheReply::Item(step)) => {
                 item.accept(step, router);

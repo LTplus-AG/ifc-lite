@@ -1077,6 +1077,32 @@ fn unreadable_curve_member_edge_does_not_vote_the_origin() {
     }
 }
 
+/// A curve member whose edge sits in a direct `IfcShapeRepresentation` typed
+/// 'Edge' is meshed as a tube, so it votes the RTC as its topology rep does,
+/// and abstains the same way when the edge does not read (#12201 follow-up).
+#[test]
+fn curve_member_edge_in_a_shape_rep_votes_like_its_topology() {
+    let shape_rep = |source: String| source.replace("IFCTOPOLOGYREPRESENTATION($,'Reference','Edge'", "IFCSHAPEREPRESENTATION($,'Reference','Edge'");
+    let georeferenced = shape_rep(member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge"));
+    let near = shape_rep(member("(0.,0.,0.)", "(10.,0.,0.)", "Edge"));
+    let unreadable = near.replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);");
+    // Typed through the identifier (RepresentationType unset), as admission reads it.
+    let by_identifier = unreadable.replace("IFCSHAPEREPRESENTATION($,'Reference','Edge'", "IFCSHAPEREPRESENTATION($,'Edge',$");
+    // A curve item, not an edge: never meshed, so no (0,0,0) vote either.
+    let polyline = near.replace("(#5));", "(#9));#9=IFCPOLYLINE((#1,#3));");
+    for (source, expected) in [
+        (georeferenced, Some((5_000_000.0, 5_000_000.0, 0.0))),
+        (unreadable, None),
+        (by_identifier, None),
+        (polyline, None),
+    ] {
+        assert!(source.contains("IFCSHAPEREPRESENTATION"), "{source}");
+        let mut decoder = EntityDecoder::new(&source);
+        let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
+        assert_eq!(anchor, expected, "{source}");
+    }
+}
+
 /// The tube rebase goes through the element frame and the unit scale: a
 /// member placed with a 90° turn about Z, and one in millimetres, keep their
 /// 10 cm width at 5e6 m (#12087 review).

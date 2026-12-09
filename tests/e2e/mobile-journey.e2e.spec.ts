@@ -91,6 +91,57 @@ function panelName(id: string): string {
   return name;
 }
 
+test('mobile Cancel stops a federated IFC load and preserves the open model (#12458)', async ({ page }) => {
+  await loadAuthoredModel(page);
+  const modelIds = () => page.evaluate(() => [...globalThis.__ifc_lite_viewer_store__.getState().models.keys()]);
+  const original = await modelIds();
+  // Hold only the incoming file's header read. The picker, loader, cancellation
+  // binding and toolbar are real. Release the read after tapping Cancel so a
+  // stale continuation has the opportunity to commit the cancelled model.
+  await page.evaluate(() => {
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (...args) {
+      const blob = slice.apply(this, args);
+      if (this.name !== 'building-architecture-rev-b.ifc') return blob;
+      File.prototype.slice = slice;
+      const read = blob.arrayBuffer.bind(blob);
+      blob.arrayBuffer = async () => {
+        document.documentElement.dataset.testRead = 'pending';
+        await new Promise<void>(resolve => window.addEventListener('test-release-ifc', () => resolve(), { once: true }));
+        return read();
+      };
+      return blob;
+    };
+  });
+  const cancel = page.locator('[data-command-surface="mobile"] [data-command-id="file:cancel-load"]');
+  const incoming = 'apps/viewer/public/samples/building-architecture-rev-b.ifc';
+  // The picker awaits each addModel call before starting the next file.
+  // Seeing the second file loaded proves the cancelled call has returned.
+  await page.locator('#file-input-add').setInputFiles([incoming, 'apps/viewer/public/samples/hello-wall.ifc']);
+  await expect(page.locator('html')).toHaveAttribute('data-test-read', 'pending');
+  try {
+    await cancel.tap();
+    await expect(cancel).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('test-release-ifc')));
+  }
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return !state.loading && [...state.models.values()].some(model =>
+      model.name === 'hello-wall.ifc' && model.ifcDataStore && model.geometryResult?.meshes.length);
+  });
+  const settled = await page.evaluate(() => [...globalThis.__ifc_lite_viewer_store__.getState().models.values()]
+    .filter(model => model.name !== 'hello-wall.ifc').map(model => model.id));
+  expect(settled).toEqual(original);
+  await page.locator('#file-input-add').setInputFiles(incoming);
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return !state.loading && state.models.size === 3 &&
+      [...state.models.values()].every(model => model.ifcDataStore && model.geometryResult?.meshes.length);
+  });
+  expect(await modelIds()).toContain(original[0]);
+});
+
 test('mobile empty and authored-model screens stay within their axe baselines (#5865)', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open file' })).toBeVisible();
@@ -107,6 +158,22 @@ test('mobile empty and authored-model screens stay within their axe baselines (#
 });
 
 test('the Panels sheet opens every available registry panel on a phone (#5865)', async ({ page }) => {
+  // Showing Render starts the path tracer, whose worker compiles MuTracer at
+  // once. On CI's SwiftShader that cannot be cancelled and holds the shared
+  // GPU process for 20 s or more, so the next test's adapter request timed out
+  // (#13081). No other CI spec shows Render; any spec that later does needs
+  // the same stub. An empty worker never reports ready, so the start waits
+  // until the panel closes, well inside the client's 30 s ready timeout. The
+  // stub keeps the served COEP header, without which a cross-origin-isolated
+  // page refuses the worker.
+  await page.context().route('**/photoreal-render.worker*', async (route) => {
+    const coep = (await route.fetch()).headers()['cross-origin-embedder-policy'];
+    await route.fulfill({
+      contentType: 'text/javascript',
+      headers: coep ? { 'cross-origin-embedder-policy': coep } : {},
+      body: '',
+    });
+  });
   await loadAuthoredModel(page);
   const available = await page.evaluate(() => {
     const { sidebarOrder, sidebarHiddenIds } = globalThis.__ifc_lite_viewer_store__.getState();

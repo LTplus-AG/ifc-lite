@@ -27,6 +27,7 @@
  */
 
 import { MAX_RTE_EYE_RELATIVE_METRES, MAX_RTE_SOURCE_ABS_METRES, splitFloat64ForRte, type WorldPoint } from './relative-to-eye.js';
+import { canUseGpuCompute, gpuCodec, type GpuRteStreamCache } from './gpu-codec-loader.js';
 
 /** Bytes per occurrence in a delta stream: high vec4 + low vec4. */
 export const INSTANCED_RTE_DELTA_STRIDE_BYTES = 32;
@@ -40,14 +41,18 @@ export interface InstanceRun {
 
 /** One template's GPU delta stream plus the camera it currently holds. */
 export interface InstancedRteDeltaStream {
-  /** VERTEX | COPY_DST, `instanceCount * 32` bytes, bound at vertex slot 2. */
+  /** VERTEX | COPY_DST (| STORAGE on GPU-compute devices), `instanceCount * 32` bytes, bound at vertex slot 2. */
   readonly buffer: GPUBuffer;
-  /** CPU staging, 8 floats per occurrence at `instance * 8`. */
-  readonly scratch: Float32Array;
+  /** CPU staging, 8 floats per occurrence at `instance * 8` (allocated lazily on GPU-compute devices). */
+  scratch: Float32Array;
   /** Camera whose deltas `buffer` holds, or null when it must be rewritten. */
   camera: WorldPoint | null;
   /** Drawable runs for `camera` (out-of-envelope occurrences excluded). */
   runs: readonly InstanceRun[];
+  /** Cached static GPU resources for compute-based delta generation. */
+  gpu?: GpuRteStreamCache;
+  /** Optional static `instanceBuffer` whose col3 matches `canonicalAnchors` bit-for-bit. */
+  srcBuf?: GPUBuffer;
 }
 
 export interface InstancedRteTemplate {
@@ -62,14 +67,17 @@ export function createInstancedRteDeltaStream(device: GPUDevice, instanceCount: 
   const buffer = device.createBuffer({
     label: 'instanced-rte-deltas',
     size: Math.max(1, instanceCount) * INSTANCED_RTE_DELTA_STRIDE_BYTES,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | (canUseGpuCompute(device) ? GPUBufferUsage.STORAGE : 0),
   });
   return { buffer, scratch: new Float32Array(instanceCount * DELTA_FLOATS), camera: null, runs: [] };
 }
 
-/** Force the next upload to repack every occurrence (its canonical anchors changed). */
-export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream): void {
+/** Force the next upload to repack every occurrence (its canonical anchors changed); optionally destroy the GPU buffer. */
+export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream, destroy?: boolean): void {
+  gpuCodec?.drop(stream.gpu);
+  stream.gpu = stream.srcBuf = undefined;
   stream.camera = null;
+  if (destroy) stream.buffer.destroy();
 }
 
 const sameCamera = (a: WorldPoint | null, b: WorldPoint): boolean =>
@@ -82,9 +90,9 @@ const sameCamera = (a: WorldPoint | null, b: WorldPoint): boolean =>
  * This is the sole writer of the delta streams. It applies the shared f64
  * boundary/envelope check before any f32 rounding, so a colour, picker,
  * shadow or mask pass cannot independently subtract two large rounded
- * origins on the GPU. An occurrence outside the camera-relative envelope
- * cannot be rasterised this frame and its lanes stay stale, so it is left out
- * of the runs; draw them with `drawInstanceRuns` (#6128).
+ * origins on the GPU. An occurrence outside the source or camera-relative
+ * envelope is left out of the runs and its lanes stay stale. Draw the returned
+ * runs with `drawInstanceRuns` (#6128, #12490).
  *
  * A stream already holding `camera` (exact component equality) returns its
  * cached runs with no queue write; otherwise the packed span from the first
@@ -96,7 +104,7 @@ export function uploadInstancedRteDeltas(
   templates: readonly InstancedRteTemplate[],
   camera: WorldPoint,
 ): (readonly InstanceRun[])[] {
-  return templates.map((template) => {
+  const uploadCpu = (template: InstancedRteTemplate): readonly InstanceRun[] => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
     }
@@ -104,19 +112,15 @@ export function uploadInstancedRteDeltas(
     if (sameCamera(stream.camera, camera)) return stream.runs;
     const runs = packInstanceDeltas(template.canonicalAnchors, template.instanceCount, camera, stream.scratch);
     if (runs.length > 0) {
-      const first = runs[0]!.first;
-      const last = runs[runs.length - 1]!;
-      const end = last.first + last.count;
-      device.queue.writeBuffer(
-        stream.buffer,
-        first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
-        stream.scratch.subarray(first * DELTA_FLOATS, end * DELTA_FLOATS),
-      );
+      const first = runs[0]!.first, last = runs[runs.length - 1]!;
+      device.queue.writeBuffer(stream.buffer, first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
+        stream.scratch.subarray(first * DELTA_FLOATS, (last.first + last.count) * DELTA_FLOATS));
     }
     stream.camera = [camera[0], camera[1], camera[2]];
     stream.runs = runs;
     return runs;
-  });
+  };
+  return gpuCodec?.rte(device, templates, camera, checkSourceAxis, uploadCpu) ?? templates.map(uploadCpu);
 }
 
 /**
@@ -133,6 +137,7 @@ export function extendInstancedRteDeltas(
   first: number,
   count: number,
 ): void {
+  if (gpuCodec?.ext(device, stream, anchors, first, count)) return;
   const camera = stream.camera;
   if (!camera || count <= 0) return;
   const tail = packInstanceDeltas(anchors.subarray(first * 3, (first + count) * 3), count, camera,
@@ -158,24 +163,23 @@ function checkSourceAxis(value: number): void {
 
 /**
  * Pack every occurrence's `(anchor - camera)` high/low lanes into `scratch`
- * and return the drawable runs: byte-for-byte what `tryPackRteDrawableDelta`
- * writes per instance, in the same check order (anchor, then camera on the
- * first instance, then the eye envelope), without its per-instance tuple
- * allocations and repeated camera validation. A camera move repacks every
+ * and return the drawable runs. For supported anchors this writes the same
+ * lanes as `tryPackRteDrawableDelta` without per-instance tuple allocations
+ * or repeated camera validation. A camera move repacks every
  * occurrence of every visible template, so this loop was the largest single
  * main-thread cost of orbiting a large instanced model.
  */
 function packInstanceDeltas(anchors: Float64Array, count: number, camera: WorldPoint, scratch: Float32Array): InstanceRun[] {
   const [cx, cy, cz] = camera;
-  let cameraChecked = false;
+  if (count === 0) return [];
+  checkSourceAxis(cx); checkSourceAxis(cy); checkSourceAxis(cz);
   return collectInstanceRuns(count, (instance) => {
     const source = instance * 3;
     const ax = anchors[source]!, ay = anchors[source + 1]!, az = anchors[source + 2]!;
-    checkSourceAxis(ax); checkSourceAxis(ay); checkSourceAxis(az);
-    if (!cameraChecked) {
-      checkSourceAxis(cx); checkSourceAxis(cy); checkSourceAxis(cz);
-      cameraChecked = true;
-    }
+    // Match the GPU instance pool: an unsupported occurrence has no draw
+    // lane. Other occurrences in the same template can still be drawn.
+    if (!(Math.abs(ax) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(ay) <= MAX_RTE_SOURCE_ABS_METRES
+      && Math.abs(az) <= MAX_RTE_SOURCE_ABS_METRES)) return false;
     const dx = ax - cx, dy = ay - cy, dz = az - cz;
     // Inside the eye envelope (|d| <= 1e6) every split precondition holds.
     if (!(Math.abs(dx) <= MAX_RTE_EYE_RELATIVE_METRES && Math.abs(dy) <= MAX_RTE_EYE_RELATIVE_METRES

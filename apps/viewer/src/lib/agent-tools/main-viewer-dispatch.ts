@@ -77,8 +77,7 @@ function modelIds(models: ModelHandle[]): string {
 }
 
 /**
- * The model a call is about: the one `model_id` names, or the only loaded one
- * (the layers of a composition count once, as their owner).
+ * The model a call is about: the one `model_id` names, or the only loaded one.
  * With several models loaded and no `model_id`, the call is refused with the
  * ids to choose from rather than guessing (the viewer's active model is UI
  * state, not something the agent can see).
@@ -103,14 +102,11 @@ export function resolveModel(host: ToolHost, args: Record<string, unknown>): Mod
       details: { modelIds: models.map((model) => model.id) },
     });
   }
-  // Layers of one composition are one model, so a composed file alone in the
-  // viewer still counts as "the only model".
-  const answering = models.filter((model) => model.status !== 'composed-layer');
-  if (answering.length === 1) return answering[0];
+  if (models.length === 1) return models[0];
   throw new ToolExecutionError({
     code: ToolErrorCode.MODEL_REQUIRED,
-    message: `${answering.length} models are loaded; pass model_id to pick one: ${modelIds(answering)}.`,
-    details: { modelIds: answering.map((model) => model.id) },
+    message: `${models.length} models are loaded; pass model_id to pick one: ${modelIds(models)}.`,
+    details: { modelIds: models.map((model) => model.id) },
     hint: 'Call model_list for the ids and names.',
   });
 }
@@ -124,10 +120,6 @@ const STATUS_MESSAGES: Record<Exclude<ModelHandle['status'], 'ready'>, (model: M
     'Reopen the file in the viewer without server processing to use this tool.',
   ],
   'no-step-source': (m, tool) => [`Model '${m.name}' was not loaded from an IFC STEP file (e.g. IFCX), so ${tool} cannot read it.`],
-  'composed-layer': (m) => [
-    `Model '${m.name}' is one layer of a composed model; the composition answers as model '${m.composedInto}'.`,
-    `Pass model_id '${m.composedInto}' instead.`,
-  ],
 };
 
 const STORE_IS_ENOUGH = new Set<ModelHandle['status']>(['ready', 'server-partial', 'no-step-source']);
@@ -145,7 +137,7 @@ export function usableModel(model: ModelHandle, needs: Exclude<ToolNeeds, 'none'
   throw new ToolExecutionError({
     code: ToolErrorCode.UNSUPPORTED_OPERATION,
     message,
-    details: { modelId: model.id, status, ...(model.composedInto ? { composedInto: model.composedInto } : {}) },
+    details: { modelId: model.id, status },
     ...(hint ? { hint } : {}),
   });
 }

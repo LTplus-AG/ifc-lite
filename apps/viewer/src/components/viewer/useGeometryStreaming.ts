@@ -24,47 +24,32 @@ import { useViewerStore } from '@/store';
 import type { MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { toast } from '../ui/toast.js';
-import { clearSceneSupersedingReplays, reshapeSceneKeepingPresentInstanced } from './geometry-rebuild';
+import { clearSceneSupersedingReplays, pruneRemovedInstancedModels, reshapeSceneKeepingPresentInstanced } from './geometry-rebuild';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
 import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.js';
 import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
+import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, recordProvisionalScoutFit, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
-import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
-import { computeBounds, withoutIds, type Bounds } from './streamingBounds.js';
+import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, restoreDirectSnapshotBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
+import { captureCameraFit, captureScoutCameraRestore, computeBounds, unionBounds, userMovedCamera, withoutIds, type CameraFitSnapshot } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
+import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 
 let linearFitHintShown = false;
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 
 import { refitCompletedStreamBounds } from './streamingCompletionBounds.js';
-import { fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
+import { fitDirectSnapshotFederation, fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
 import { usePlacementMutationDrain } from './usePlacementMutationDrain.js';
 import { useInstancedShardDrain } from './useInstancedShardDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
 import { registerFinalizePending } from '@/lib/scene-settled';
 import type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 export type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
-
-// Default bounds used when geometry is cleared
-const DEFAULT_BOUNDS = {
-  min: { x: -100, y: -100, z: -100 },
-  max: { x: 100, y: 100, z: 100 },
-};
-
-// Outlier-robust camera-fit bounds (issue #1394). A handful of far-flung
-// meshes (a stray covering 600 m off, a detached out-building) blow the raw
-// AABB out to hundreds of metres even though ~99 % of the geometry sits in a
-// compact cluster. The camera fits to the inflated AABB → its centre lands in
-// empty space between the building and the strays → the model renders tiny and
-// off to one side, and orbiting (the raycast-miss pivot also anchors to that
-// AABB centre, see useMouseControls) swings it straight out of frame. The
-// implementation (and its incremental accumulator, which avoids re-scanning
-// every already-processed mesh's vertices on every streaming commit — see
-// PERF note at the call sites below) lives in ./robustFitBoundsAccumulator.js.
 
 function traceGeometrySync(message: string): void {
   console.log(`[GeomSync] ${message}`);
@@ -114,7 +99,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   const robustFitAccRef = useRef(createRobustFitBoundsAccumulator());
   const fitExcludedIdsRef = useRef(fitExcludedIds); fitExcludedIdsRef.current = fitExcludedIds; // read at finalize
   const finalBoundsRefittedRef = useRef(false);
-  const cameraSnapshotRef = useRef<{ px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null>(null);
+  const cameraSnapshotRef = useRef<CameraFitSnapshot | null>(null);
   // Tracks which fit branch the post-load auto-fit took. Linear models get a
   // one-time status-line hint via the viewer store; the home button can also
   // mirror the same policy on re-press without re-deriving the bbox shape.
@@ -144,6 +129,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   }, [geometry, geometryReplacementVersion, isStreaming, rendererRef.current, isInitialized, gpuRecoveryEpoch]);
   useEffect(() => { const off = registerFinalizePending(() => pendingFinalizeRef.current !== null || (prevIsStreamingRef.current && Boolean(rendererRef.current?.getGPUDevice()))); return () => { off(); pendingFinalizeRef.current = null; }; }, []); // a seen stream is not settled until it is finalized
   const lastContentVersionRef = useRef(geometryContentVersion ?? 0);
+  const lastPrimaryLoadEpochRef = useRef(getPrimaryLoadEpoch());
   const prevModelCountRef = useRef(modelCount);
   const queuePumpTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
 
@@ -151,7 +137,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   // (rAF stops firing). In the foreground, the animation loop already drains the
   // queue every frame — a parallel setTimeout(0) pump doubles the GPU work and
   // hurts Chrome (Dawn) where each buffer op is an IPC round-trip.
-  const ensureQueuePump = () => {
+  const ensureQueuePump = (delayMs = 0) => {
     if (queuePumpTimerRef.current !== null) return;
     if (!globalThis.document?.hidden) return; // rAF is active — let the animation loop drain
     queuePumpTimerRef.current = globalThis.setTimeout(() => {
@@ -162,17 +148,18 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       const pipeline = renderer.getPipeline();
       const scene = renderer.getScene();
       if (!device || !pipeline || !scene.hasQueuedMeshes()) return;
-      // Hidden tab: nobody can be navigating. If the tab turned visible before this
-      // timer fired, keep the short slice as if the user were (#6436).
       const flushed = runGpuUpload('flushPending:pump', () => flushPlacementGeometry(scene, device, pipeline, !globalThis.document?.hidden)) ?? false;
       if (flushed) {
+        notifyGeometryUploadedToGpu();
         renderer.clearCaches();
         renderer.requestRender();
+      } else if (scene.hasQueuedMeshes() && isQuantizedEnabled()) {
+        void renderer.enableQuantizedBatches();
       }
       if (scene.hasQueuedMeshes()) {
-        ensureQueuePump();
+        ensureQueuePump(flushed ? 0 : 16);
       }
-    }, 0);
+    }, delayMs);
   };
 
   // Declared BEFORE the main effect: it swaps edited meshes in the scene and
@@ -200,12 +187,13 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         finalBoundsRefittedRef.current = false;
         cameraSnapshotRef.current = null;
         robustFitAccRef.current.reset();
-        if (renderer && isInitialized) {
+        if (renderer && isInitialized && !hasDirectUploadedScout() && !hasGpuScoutOwner() && !adoptedSceneOutlivesEmptyGeometry(renderer.getScene())
+          && !directSnapshotOutlivesEmptyGeometry(renderer.getScene())) {
           clearSceneSupersedingReplays(renderer.getScene());
           invalidateLandXmlGpuOwnershipAfterSceneClear();
           renderer.getCamera().reset();
-          geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
-          renderer.requestRender();
+          geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+          if (!useViewerStore.getState().loading) renderer.requestRender();
         }
       }
       return;
@@ -224,23 +212,24 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     }
     const currentLength = geometry.length;
 
-    // In-place mutation detection: when geometryContentVersion bumps, mesh
-    // positions/normals were rewritten in place (e.g. realignFederation).
-    // Length-based classification can't catch this, so force a full reset and
-    // re-process the geometry from scratch so the GPU re-uploads buffers.
+    const primaryEpoch = getPrimaryLoadEpoch(), primaryReset = primaryEpoch !== lastPrimaryLoadEpochRef.current;
+    if (primaryReset) { lastPrimaryLoadEpochRef.current = primaryEpoch; processedMeshIdsRef.current.clear(); lastGeometryLengthRef.current = 0; lastGeometryRef.current = null; }
+    const scoutDirect = takeScoutDirectUpload(geometry);
+    if (scoutDirect) {
+      lastGeometryLengthRef.current = currentLength; lastGeometryRef.current = geometry; lastReplacementVersionRef.current = geometryReplacementVersion;
+      prevModelCountRef.current = modelCount; lastContentVersionRef.current = geometryContentVersion ?? 0;
+      finalBoundsRefittedRef.current = false; robustFitAccRef.current.reset();
+      cameraFittedRef.current = true; geometryBoundsRef.current = scoutDirect.bounds;
+      cameraSnapshotRef.current = scoutDirect.cameraSnapshot;
+      return;
+    }
+
     const contentVersion = geometryContentVersion ?? 0;
     if (contentVersion !== lastContentVersionRef.current) {
       lastContentVersionRef.current = contentVersion;
       if (lastGeometryLengthRef.current > 0) {
         traceGeometrySync(`geometry content version bumped → ${contentVersion}; re-uploading buffers`);
-        // Resetting lastGeometryLengthRef to 0 makes the classification below
-        // read this as `isNewFile` — that branch owns the actual scene
-        // reshape (and, #2073, the instanced-retention reconcile), so this
-        // block only resets tracking state and must NOT touch the scene
-        // itself (a second reshape here would be immediately redundant).
-        processedMeshIdsRef.current.clear();
-        lastGeometryLengthRef.current = 0;
-        lastGeometryRef.current = null;
+        processedMeshIdsRef.current.clear(); lastGeometryLengthRef.current = 0; lastGeometryRef.current = null;
       }
     }
 
@@ -257,6 +246,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       finalBoundsRefittedRef.current = false;
       robustFitAccRef.current.reset();
     }
+    if (modelCount === 1 && prevModelCountRef.current > 1) restoreDirectSnapshotBounds(renderer, geometryBoundsRef);
     prevModelCountRef.current = modelCount;
 
     // Read AFTER the optional reset above so the classification below reflects
@@ -271,14 +261,29 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const isNewFile = currentLength > 0 && lastLength === 0;
     const isCleared = currentLength === 0;
 
-    // Adopted snapshot batches own the scene until their meshes arrive.
     if (isCleared && adoptedSceneOutlivesEmptyGeometry(scene)) return;
-    if (isNewFile && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming)) {
-      if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true)); // after pending released replays
+    if (isCleared && lastLength === 0 && directSnapshotOutlivesEmptyGeometry(scene, { geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef })) {
+      pruneRemovedInstancedModels(scene, presentInstancedModelIndices);
+      if (!isStreaming) {
+        fitDirectSnapshotFederation({ renderer, geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef, cameraSnapshotRef, lastFitPolicyKindRef });
+        completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+      }
+      renderer.requestRender();
+      return;
+    }
+    const authoritativeScoutReplace = currentLength > 0 ? takeAuthoritativeScoutReplacement() : null;
+    const isProvisionalScout = currentLength > 0 && isProvisionalScoutGeometry(geometry);
+    const restoreScoutCamera = isProvisionalScout && (isNewFile || !cameraFittedRef.current) ? captureScoutCameraRestore(renderer.getCamera()) : undefined;
+    const fit = authoritativeScoutReplace?.fit;
+    const keepScoutFit = fit && userMovedCamera(renderer, fit.cameraSnapshot) ? fit : null;
+    if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming, keepScoutFit !== null)) {
+      clearGpuScoutOwnership();
+      if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
       return;
     }
 
     if (isCleared) {
+      clearGpuScoutOwnership();
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       processedMeshIdsRef.current.clear();
@@ -293,31 +298,29 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     }
 
     if (isNewFile) {
+      clearGpuScoutOwnership();
       traceGeometrySync(`new file currentLength=${currentLength} lastLength=${lastLength} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
-      // Reconcile flat geometry while retaining present instanced templates.
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear();
-      if (!keepShardPartialFit({ renderer, geometryKernel, isStreaming, geometry, shiftedBounds: coordinateInfo?.shiftedBounds,
-        cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef })) { // an exact plan load keeps its shard partial fit
-        cameraFittedRef.current = false; finalBoundsRefittedRef.current = false; cameraSnapshotRef.current = null;
-        renderer.getCamera().reset(); geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+      if (keepScoutFit) {
+        cameraFittedRef.current = true; finalBoundsRefittedRef.current = false; cameraSnapshotRef.current = keepScoutFit.cameraSnapshot;
+        geometryBoundsRef.current = keepScoutFit.bounds;
+      } else if (!keepShardPartialFit({ renderer, geometryKernel, isStreaming, geometry, shiftedBounds: coordinateInfo?.shiftedBounds,
+        cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef })) {
+        resetFitForNewGeometry(renderer, { cameraFittedRef, finalBoundsRefittedRef, cameraSnapshotRef, geometryBoundsRef });
       }
-      robustFitAccRef.current.reset();
-      lastGeometryLengthRef.current = 0;
-      lastGeometryRef.current = geometry;
-    } else if (isReplacement || currentLength < lastLength) {
+      robustFitAccRef.current.reset(); lastGeometryLengthRef.current = 0; lastGeometryRef.current = geometry;
+    } else if (isReplacement || currentLength < lastLength || authoritativeScoutReplace) {
+      clearGpuScoutOwnership();
       traceGeometrySync(`geometry rebuilt after replacement/shrink currentLength=${currentLength} lastLength=${lastLength}`);
-      // An existing model changed, or visibility removed meshes. Keep the
-      // camera and present instanced owners while replacing flat buffers.
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
-      processedMeshIdsRef.current.clear();
-      robustFitAccRef.current.reset();
-      lastGeometryLengthRef.current = 0;
-      lastGeometryRef.current = geometry;
+      processedMeshIdsRef.current.clear(); robustFitAccRef.current.reset();
+      if (authoritativeScoutReplace && !keepScoutFit && !userMovedCamera(renderer, cameraSnapshotRef.current)) cameraFittedRef.current = false;
+      lastGeometryLengthRef.current = 0; lastGeometryRef.current = geometry;
     } else if (currentLength === lastLength) {
       // Completion can arrive with unchanged length after the last streaming
       // append. Publish source completion before a camera-only early return.
@@ -401,11 +404,13 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         } else {
           // Non-streaming: process immediately (visibility toggles, etc.)
           // Keep failed GPU allocation inside the upload error boundary.
+          const uploadTrace = isNewFile ? activeLoadTrace() : NOOP_LOAD_TRACE;
           const uploaded = runGpuUpload('appendToBatches:non-streaming', () => {
-            scene.appendToBatches(newMeshes, device, pipeline, false);
+            uploadTrace.span('scene.flushPending', () => scene.appendToBatches(newMeshes, device, pipeline, false));
             return true;
           }) ?? false;
           if (uploaded) {
+            notifyGeometryUploadedToGpu();
             renderer.clearCaches();
           } else {
             appendFailed = true;
@@ -451,81 +456,37 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       // ~1864 m distance where every 1 m signal projects to a sub-pixel
       // dot — the user sees a blank viewport even though geometry is in
       // the scene. See packages/renderer/src/camera-fit-policy.ts.
-      let fitted = false;
-      // Outlier-robust framing takes precedence over the raw wasm AABB when a
-      // sparse far tail would otherwise park the fit target / orbit pivot in
-      // empty space (issue #1394). `robust` is null for models without such a
-      // tail, leaving the shiftedBounds / computeBounds paths below untouched.
-      // `sceneBoundsFull` is the FULL AABB and is what feeds setSceneBounds —
-      // near/far clipping + section ranges must still cover the far meshes.
+      // Trim sparse outliers for framing while keeping the full AABB for clipping.
       const rbEarly = geometry.length > 0 ? robustFitAccRef.current.update(geometry, { streaming: isStreaming, excludedIds: fitExcludedIds }) : null;
       const robustEarly = rbEarly?.robust ?? null;
-      let sceneBoundsFull: Bounds | null = null;
-      if (robustEarly) {
-        const canvas = renderer.getCanvas();
-        const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
-        const policy = renderer.getCamera().fitBoundsAdaptive(
-          robustEarly,
-          { viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
-        );
-        geometryBoundsRef.current = robustEarly;
-        sceneBoundsFull = rbEarly!.full;
-        lastFitPolicyKindRef.current = policy.kind;
-        fitted = true;
-      }
+      const directFit = visibleDirectSnapshotFit(scene);
+      let fitBounds = robustEarly;
+      let sceneBoundsFull = robustEarly ? rbEarly!.full : null;
       const sb = coordinateInfo?.shiftedBounds;
-      if (!fitted && sb) {
+      if (!fitBounds && sb) {
         const maxSize = Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z);
         if (maxSize > 0 && Number.isFinite(maxSize)) {
-          const canvas = renderer.getCanvas();
-          const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
-          const policy = renderer.getCamera().fitBoundsAdaptive(
-            { min: sb.min, max: sb.max },
-            { viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
-          );
-          geometryBoundsRef.current = { min: { ...sb.min }, max: { ...sb.max } };
-          // shiftedBounds is the full wasm AABB.
-          sceneBoundsFull = { min: { ...sb.min }, max: { ...sb.max } };
-          lastFitPolicyKindRef.current = policy.kind;
-          fitted = true;
+          fitBounds = { min: { ...sb.min }, max: { ...sb.max } };
+          sceneBoundsFull = fitBounds;
         }
       }
-      if (!fitted && geometry.length > 0 && !isStreaming) {
-        const bounds = computeBounds(withoutIds(geometry, fitExcludedIds)) ?? computeBounds(geometry);
-        if (bounds) {
-          const canvas = renderer.getCanvas();
-          const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
-          const policy = renderer.getCamera().fitBoundsAdaptive(
-            bounds,
-            { viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
-          );
-          geometryBoundsRef.current = bounds;
-          sceneBoundsFull = fitExcludedIds?.size ? computeBounds(geometry) ?? bounds : bounds; // clipping covers type-hidden meshes too
-          lastFitPolicyKindRef.current = policy.kind;
-          fitted = true;
-        }
+      if (!fitBounds && geometry.length > 0 && !isStreaming) {
+        fitBounds = computeBounds(withoutIds(geometry, fitExcludedIds)) ?? computeBounds(geometry);
+        sceneBoundsFull = fitExcludedIds?.size ? computeBounds(geometry) ?? fitBounds : fitBounds;
       }
-      if (fitted) {
+      if (fitBounds) {
+        const camera = renderer.getCamera(), canvas = renderer.getCanvas();
+        const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
+        geometryBoundsRef.current = unionBounds(directFit?.fitBounds ?? null, fitBounds);
+        const policy = camera.fitBoundsAdaptive(geometryBoundsRef.current, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
+        lastFitPolicyKindRef.current = policy.kind;
+        camera.setSceneBounds(unionBounds(directFit?.sceneBounds ?? null, sceneBoundsFull ?? fitBounds));
+        camera.setOrbitAnchorBounds(robustEarly || directFit?.orbitAnchorBounds ? geometryBoundsRef.current : null);
         noteFinalFitBounds(geometryBoundsRef.current);
         cameraFittedRef.current = true;
         tracePhaseOnce(activeLoadTrace(), 'camera.fit').record('camera.fit', fitStart, performance.now(), { policy: lastFitPolicyKindRef.current ?? 'none', robust: robustEarly !== null });
-        // Populate the camera's cached scene bounds. The viewer streams meshes
-        // directly (not via Renderer.loadGeometry), so this is the only place
-        // the camera learns the bounds — consumers like the orbit-pivot
-        // fallback (issue #1107) and tight near/far clipping depend on it.
-        // Use the FULL AABB so clipping/section ranges still cover far meshes;
-        // the trimmed robust box only drives framing + the orbit anchor (#1394).
-        renderer.getCamera().setSceneBounds(sceneBoundsFull ?? geometryBoundsRef.current);
-        // Pin (or clear) the robust orbit-pivot anchor for this model (#1394).
-        renderer.getCamera().setOrbitAnchorBounds(robustEarly);
-        const pos = renderer.getCamera().getPosition();
-        const tgt = renderer.getCamera().getTarget();
-        cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
-        // One-time hint for linear-infrastructure models. The side-on auto-fit
-        // shows a slice of the alignment at a useful zoom — but the FULL
-        // alignment is much longer than what fits on screen, so users need
-        // to know to pan / use Frame Selection to inspect remote stations.
-        // Hint is module-scoped so model swaps within one session don't spam.
+        cameraSnapshotRef.current = captureCameraFit(camera);
+        if (isProvisionalScout) recordProvisionalScoutFit(geometry, { bounds: geometryBoundsRef.current, cameraSnapshot: cameraSnapshotRef.current }, restoreScoutCamera);
         if (lastFitPolicyKindRef.current === 'linear' && !linearFitHintShown) {
           linearFitHintShown = true;
           toast.info('Linear infrastructure — pan along the alignment, or select an element and press F to zoom in');

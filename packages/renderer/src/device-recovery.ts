@@ -43,6 +43,7 @@ export interface RendererRecoveryHost {
   scene: Scene;
   overlays: { recoveryOmissions(): DeviceRecoveryOmission[] };
   pointCloudRenderer: Pick<PointCloudRenderer, 'hasAssets' | 'getOptions' | 'setOptions'> | null;
+  setPointCloudOptions?(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void;
   recovery: {
     inFlight: Promise<DeviceRecoveryResult> | null;
     lostReferenceImages: boolean;
@@ -227,7 +228,6 @@ async function recoverRendererDeviceOnce(
     perfCount('gpu.deviceReplacements');
     phase = 'device';
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (host.recovery.pointCloudOptions) host.pointCloudRenderer?.setOptions(host.recovery.pointCloudOptions);
     if (generation !== host.initGeneration || host.destroyed) {
       // A newer public init/destroy owns the next lifecycle. Recovery already
       // discarded the old scene's GPU handles, and teardown(false) would also
@@ -242,6 +242,11 @@ async function recoverRendererDeviceOnce(
       throw replacementLostError(host, 'initialization');
     }
     if (!sourceValid()) return sourceRefused();
+    const restoredPointCloudOptions = host.recovery.pointCloudOptions;
+    if (restoredPointCloudOptions) {
+      if (host.pointCloudRenderer) host.pointCloudRenderer.setOptions(restoredPointCloudOptions);
+      else host.setPointCloudOptions?.(restoredPointCloudOptions);
+    }
     const initializedPreparation = host.scene.prepareDeviceRecovery();
     if (!initializedPreparation.ok) {
       host.deviceLost = true;

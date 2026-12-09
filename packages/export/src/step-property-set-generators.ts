@@ -299,6 +299,7 @@ export function generateQuantitySetEntities(
   freshGlobalId: () => string,
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
+  keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
   const lines: string[] = [];
   const generatedSetIds: number[] = [];
@@ -322,7 +323,8 @@ export function generateQuantitySetEntities(
 
     const quantRefs = quantityIds.map(id => `#${id}`).join(',');
     const stable = derivedSetGlobalIds(ctx.mutationView, entityId, qset);
-    const globalId = stable?.set ?? freshGlobalId();
+    // A set that wholly replaces one from the file keeps its GlobalId (#12656).
+    const globalId = stable?.set ?? keptGlobalId?.(qset.name, 'set') ?? freshGlobalId();
 
     // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name','Description','MethodOfMeasurement',(#quants));
     const text = sourceText?.get(qset.name);
@@ -336,7 +338,7 @@ export function generateQuantitySetEntities(
     const relId = ctx.allocateExpressId();
     count++;
 
-    const relGlobalId = stable?.rel ?? freshGlobalId();
+    const relGlobalId = stable?.rel ?? keptGlobalId?.(qset.name, 'rel') ?? freshGlobalId();
     const relLine = `#${relId}=IFCRELDEFINESBYPROPERTIES('${relGlobalId}',${ownerHistoryRef},$,$,(#${entityId}),#${qsetId});`;
     lines.push(relLine);
   }

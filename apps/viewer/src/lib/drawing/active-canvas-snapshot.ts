@@ -74,6 +74,13 @@ export function markActiveDrawingGenerationCompleted(drawing: Drawing2D): void {
   notifyListeners();
 }
 
+/** Advance the capturable drawing only when `previous` is already the active capturable target. */
+export function replaceCapturableDrawing(previous: Drawing2D, next: Drawing2D): void {
+  if (generationPending || capturableDrawing?.deref() !== previous) return;
+  capturableDrawing = new WeakRef(next);
+  notifyListeners();
+}
+
 /** Publish the exact drawing identity only after its canvas paint has completed. */
 export function markActiveDrawingCanvasRendered(
   canvas: HTMLCanvasElement,

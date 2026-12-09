@@ -24,7 +24,8 @@
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import type { Drawing2D, Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+import { createSectionConfig, type Drawing2D, type Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
@@ -54,6 +55,17 @@ export interface PlanCutPolygon {
   readonly ifcType: string;
   readonly outer: readonly Vec2[];
   readonly holes: readonly (readonly Vec2[])[];
+  /**
+   * Joined with a like cut (`DrawingPolygon.outline`, #13061): the runs to stroke instead of the rings, so two walls
+   * of one material show no mitre. Absent when the rings are the outline.
+   */
+  readonly outline?: readonly PlanCutRun[];
+}
+
+/** A run of a cut outline, open or closed. */
+export interface PlanCutRun {
+  readonly points: readonly Vec2[];
+  readonly closed: boolean;
 }
 
 export interface PlanCutLine {
@@ -129,6 +141,7 @@ export function mapPlanDrawing(drawing: Pick<Drawing2D, 'cutPolygons' | 'lines'>
   return {
     polygons: drawing.cutPolygons.map((p) => ({
       entityId: p.entityId, ifcType: p.ifcType, outer: ring(p.polygon.outer), holes: p.polygon.holes.map(ring),
+      ...(p.outline ? { outline: p.outline.map((run) => ({ points: ring(run.points), closed: run.closed })) } : {}),
     })),
     lines: drawing.lines.map((l) => ({
       a: map(l.line.start.x, l.line.start.y),
@@ -174,7 +187,7 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
       void (async () => {
         const started = performance.now();
         try {
-          const { Drawing2DGenerator, createSectionConfig } = await import('@ifc-lite/drawing-2d');
+          const { Drawing2DGenerator } = await loadDrawing2DHeavy();
           if (cancelled) return;
           const gen = genRef.current ?? new Drawing2DGenerator();
           genRef.current = gen;

@@ -1326,12 +1326,19 @@ export class IfcAPI {
      * (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
      * delegation — edit one without the other and that test catches the drift.
      *
-     * Byte offsets returned are GLOBAL (relative to file start), so shards
-     * concatenate without rewriting. Returns a plain object:
+     * Byte offsets returned are GLOBAL (relative to file start), so the
+     * `ids`/`starts`/`lengths`/`classes` columns concatenate without
+     * rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+     * stitch remaps them. Returns a plain object:
      *   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
      *      classes: Uint8Array, handoff: number,
-     *      oversizedIdStarts: Uint32Array }`
-     * where `classes` is the parallel per-record prepass class byte
+     *      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
+     *      typeIndices?: Uint16Array, typeStrings?: string[] }`
+     * where `typeIndices` / `typeStrings` carry scan-time interned STEP type
+     * names, present only when `with_types` is `true` (the out-of-core sparse
+     * pre-pass needs them; the whole-file sharded load does not pay for them)
+     * and omitted if a shard exceeds 65,536 distinct keywords, `classes`
+     * is the parallel per-record prepass class byte
      * (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
      * type-candidate flags) the host filters on to rebuild pre-pass span
      * lists, and `handoff` is the global start of the first entity at/after
@@ -1348,7 +1355,7 @@ export class IfcAPI {
      * what makes the number attributable to a record the stitch retained
      * (#3430).
      */
-    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number): any;
+    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number, with_types?: boolean | null): any;
     /**
      * Fast geometry-only entity scanning
      * Scans only entities that have geometry, skipping 99% of non-geometry entities
@@ -1634,6 +1641,15 @@ export class IfcAPI {
      * Ids the file does not hold, so the walk stops asking for them.
      */
     sparseMarkAbsent(ids: Uint32Array | number[]): void;
+    /**
+     * Unified sparse-arena pre-pass dispatcher (packed length-prefixed `u32`
+     * slices + `f64` scalars) to keep JS/WASM FFI glue minimal:
+     * - `stage = 0`: expand STEP attribute refs (`[ids, attrIndices]`) -> `Uint32Array`
+     * - `stage = 1`: meta & sparse facts (`[header(7), rtcCandidates, closureRoots, recordRoots, colourMaps, textureMaps]`)
+     * - `stage = 2`: styles & columns (`[flags(1), styled, colourMaps, matDefs, relMats, voids, fills, aggs, defByType, mappedItems]`, `[planeAngle]`)
+     * - `stage = 3`: orphan type jobs (`[typeCandidates, refRepmaps, instantiatedTypes]`, `[unitScale, planeAngle]`)
+     */
+    sparsePrepass(stage: number, packed_u32: Uint32Array | number[], scalars_f64: Float64Array | number[]): any;
     /**
      * Drop every installed record but the preamble (the host's byte budget).
      * Mesh caches survive: they are keyed by entity id, not by arena offset.
@@ -2382,8 +2398,9 @@ export class SymbolicCircle {
  * rings (holes). Both rings are stored flat in `points` so the JS side can
  * view the buffer as one Float32Array. The optional `hatch_*` fields encode
  * IfcFillAreaStyleHatching (line spacing, primary/secondary angles, line
- * width) when the IfcStyledItem chain resolves to a hatching style; absent
- * styles render as a solid fill.
+ * width) when the IfcStyledItem chain resolves to a hatching style.
+ * `has_solid` marks an authored flat colour; a fill with neither flag has no
+ * style (outline only for a drawing; the overlay paints the default colour).
  *
  * `holes_offsets` is an inclusive-prefix array describing where each hole
  * begins. The outer ring is implicitly at `points[0..holes_offsets[0]]`
@@ -2394,13 +2411,28 @@ export class SymbolicFillArea {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    readonly backgroundA: number;
+    readonly backgroundB: number;
+    readonly backgroundG: number;
+    readonly backgroundR: number;
     readonly expressId: number;
     readonly fillA: number;
     readonly fillB: number;
     readonly fillG: number;
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
+    /**
+     * True when a hatched fill also carries a background colour, painted
+     * under the lines (`backgroundR..backgroundA`).
+     */
+    readonly hasBackground: boolean;
     readonly hasHatching: boolean;
+    /**
+     * True when `fillR..fillA` is an authored solid colour; false for a
+     * hatched fill (the colour is then the line colour) and for an unstyled
+     * one (the colour is only a default).
+     */
+    readonly hasSolid: boolean;
     readonly hatchAngleSecondary: number;
     readonly hatchAngle: number;
     readonly hatchLineWidth: number;
@@ -2964,7 +2996,7 @@ export interface InitOutput {
     readonly ifcapi_resolveStyledItemsShardFromSource: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => any;
-    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_segmentScanPoints: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -2992,6 +3024,7 @@ export interface InitOutput {
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
+    readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_sparseReset: (a: number) => void;
     readonly ifcapi_sparseSetInverseEdges: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseStats: (a: number, b: number) => void;
@@ -3130,13 +3163,19 @@ export interface InitOutput {
     readonly symboliccircle_repIdentifier: (a: number, b: number) => void;
     readonly symboliccircle_startAngle: (a: number) => number;
     readonly symboliccircle_worldY: (a: number) => number;
+    readonly symbolicfillarea_backgroundA: (a: number) => number;
+    readonly symbolicfillarea_backgroundB: (a: number) => number;
+    readonly symbolicfillarea_backgroundG: (a: number) => number;
+    readonly symbolicfillarea_backgroundR: (a: number) => number;
     readonly symbolicfillarea_expressId: (a: number) => number;
     readonly symbolicfillarea_fillA: (a: number) => number;
     readonly symbolicfillarea_fillB: (a: number) => number;
     readonly symbolicfillarea_fillG: (a: number) => number;
     readonly symbolicfillarea_fillR: (a: number) => number;
     readonly symbolicfillarea_geometryItemId: (a: number) => number;
+    readonly symbolicfillarea_hasBackground: (a: number) => number;
     readonly symbolicfillarea_hasHatching: (a: number) => number;
+    readonly symbolicfillarea_hasSolid: (a: number) => number;
     readonly symbolicfillarea_hatchAngle: (a: number) => number;
     readonly symbolicfillarea_hatchAngleSecondary: (a: number) => number;
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;

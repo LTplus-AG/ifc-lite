@@ -27,9 +27,9 @@ const LANE_SAMPLE_ID_LIMIT = 0x40000000;
 /** Ids under one anchor span 2^24 (`entityIdAnchor`). */
 const LANE_PAGE_SPAN = 0x01000000;
 
-export type LaneRouteScene = Pick<Scene,
-  | 'getBatchedMeshes' | 'getTexturedMeshes' | 'getMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'
-  | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
+export type LaneDrawScene = Pick<Scene, 'getBatchedMeshes' | 'getTexturedMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'>;
+export type LaneRouteScene = LaneDrawScene & Pick<Scene,
+  | 'getMeshes' | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
   | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>
   & Partial<Pick<Scene, 'getVisibleInstancedMeshDataPieces' | 'getGpuEntityModelMatches' | 'isGpuTessellatedBatch'>>;
 
@@ -92,7 +92,7 @@ function batchDraw(batch: BatchedMesh): LanePickDraw | null {
  * Partial answers are never returned: a missing batch would silently lose its
  * elements from the pick.
  */
-export function collectLaneDraws(scene: LaneRouteScene, ray: Ray | null): LanePickDraw[] | null {
+export function collectLaneDraws(scene: LaneDrawScene, ray: Ray | null): LanePickDraw[] | null {
   if (scene.hasPendingBatches() || scene.isFinalizeInProgress()) return null;
   const draws: LanePickDraw[] = [];
   for (const batch of scene.getBatchedMeshes()) {

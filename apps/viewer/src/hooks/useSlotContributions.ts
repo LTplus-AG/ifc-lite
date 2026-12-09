@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import type { SlotContribution } from '@ifc-lite/extensions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider.js';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context.js';
 
 export function useSlotContributions<T = unknown>(slot: string): SlotContribution<T>[] {
   const host = useOptionalExtensionHost();

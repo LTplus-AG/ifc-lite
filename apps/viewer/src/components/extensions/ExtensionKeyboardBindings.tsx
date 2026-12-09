@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { evaluateWhen, parseWhen, type KeybindingContribution, type WhenContext } from '@ifc-lite/extensions';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { registerKeyboardBinding } from '@/lib/commands/dispatcher';
 import { extensionKeyCollision, parseExtensionKey } from '@/lib/commands/extension-keybindings';

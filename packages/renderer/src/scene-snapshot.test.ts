@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { BATCH_CONSTANTS } from './constants.js';
 import { LOD_MIN_TRIANGLES } from './lod-simplify.js';
-import { decodeSceneSnapshot, encodeSceneSnapshot, encodeSceneSnapshotInSlices, SCENE_SNAPSHOT_REVISION, sceneSnapshotPolicy, snapshotCrc32, type SceneSnapshot } from './scene-snapshot.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, encodeSceneSnapshotInSlices, SCENE_SNAPSHOT_HEADER_BYTES, SCENE_SNAPSHOT_MAGIC, SCENE_SNAPSHOT_REVISION, sceneSnapshotPolicy, snapshotCrc32, type SceneSnapshot } from './scene-snapshot.js';
 
 function snapshot(): SceneSnapshot {
   return {
@@ -51,6 +51,18 @@ describe('scene snapshot format', () => {
     const whole = await encoded();
     assert.strictEqual(decodeSceneSnapshot(whole.slice(0, whole.byteLength - 16)), null);
     assert.strictEqual(decodeSceneSnapshot(new ArrayBuffer(4)), null);
+  });
+
+  it('#12979 treats a verified JSON null snapshot table as a cache miss', () => {
+    const json = new TextEncoder().encode('null');
+    const frame = new ArrayBuffer(SCENE_SNAPSHOT_HEADER_BYTES * 2);
+    const header = new DataView(frame);
+    header.setUint32(0, SCENE_SNAPSHOT_MAGIC, true);
+    header.setUint32(4, SCENE_SNAPSHOT_REVISION, true);
+    header.setUint32(8, json.length, true);
+    header.setUint32(12, snapshotCrc32(json), true);
+    new Uint8Array(frame).set(json, SCENE_SNAPSHOT_HEADER_BYTES);
+    assert.equal(decodeSceneSnapshot(frame), null);
   });
 
   it('writes the same bytes a slice at a time, yielding between slices', async () => {

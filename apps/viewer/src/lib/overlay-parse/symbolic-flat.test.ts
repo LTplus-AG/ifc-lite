@@ -48,7 +48,7 @@ function poly(ifcType: string, expressId: number, worldY: number, points: number
   });
 }
 
-function fill(ifcType: string, expressId: number, worldY: number, angleSecondary: number) {
+function fill(ifcType: string, expressId: number, worldY: number, angleSecondary: number, over: Record<string, unknown> = {}) {
   return tracked({
     ifcType,
     expressId,
@@ -64,6 +64,8 @@ function fill(ifcType: string, expressId: number, worldY: number, angleSecondary
     hatchAngle: 0.7853981633974483,
     hatchAngleSecondary: angleSecondary,
     hatchLineWidth: 0.002,
+    hasSolid: false,
+    ...over,
   });
 }
 
@@ -247,6 +249,22 @@ describe('collectFlatSymbolic', () => {
     const gridHatch = direct.gridByStorey.get(7000)?.fills[0]?.hatching;
     assert.ok(gridHatch, 'grid fill bucketed via the storey-elevation fallback');
     assert.strictEqual(gridHatch.angleSecondary, 1.25);
+  });
+
+  // #12726: the wire says whether a fill is hatched, an authored solid colour
+  // or unstyled; black is not a stand-in for "unstyled".
+  it('carries the fill style kind through the flat flags', () => {
+    const flat = collectFlatSymbolic(
+      makeCollection({
+        fills: [
+          fill('IfcAnnotation', 41, 3.5, Number.NaN),
+          fill('IfcAnnotation', 42, 3.5, Number.NaN, { hasHatching: false, hasSolid: true, fillR: 0, fillG: 0, fillB: 0 }),
+          fill('IfcAnnotation', 43, 3.5, Number.NaN, { hasHatching: false, hasSolid: false, fillR: 0, fillG: 0, fillB: 0 }),
+        ],
+      }),
+    );
+    const kinds = buildParseResult(flat, {}).byStorey.get(3500)?.fills.map((f) => [f.ownerId, f.styleKind]);
+    assert.deepStrictEqual(kinds, [[41, 'hatch'], [42, 'solid'], [43, 'none']]);
   });
 
   // Issue #2256: worldY === 0 is a legitimate elevation (a ground floor is

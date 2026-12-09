@@ -730,6 +730,8 @@ canvas.addEventListener('click', async (e) => {
 });
 ```
 
+When restoring a GPU-only scene snapshot, await `renderer.prepareDirectSnapshotPicking(withInstanced)` before committing the adoption. If preparation or `scene.commitDirectSnapshot(adoption)` returns `false`, hydrate the adoption with its source meshes or abandon it and load the geometry normally.
+
 ### Which representation item was picked
 
 `PickResult.expressId` names the product that was clicked. `PickResult.geometryItemId`

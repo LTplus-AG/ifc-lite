@@ -91,6 +91,7 @@ interface RecordedStroke {
   width: number;
   dash: number[];
   color: string;
+  cap: string;
 }
 
 function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths: number[]; texts: RecordedText[]; restore: () => void } {
@@ -98,7 +99,7 @@ function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths
   const texts: RecordedText[] = [];
   const strokedLineWidths: number[] = [];
   let currentDash: number[] = [];
-  const store = new Map<string | symbol, unknown>([['lineWidth', 1], ['strokeStyle', '#000000']]);
+  const store = new Map<string | symbol, unknown>([['lineWidth', 1], ['strokeStyle', '#000000'], ['lineCap', 'butt']]);
 
   const ctx = new Proxy(
     {},
@@ -116,7 +117,7 @@ function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths
           return () => {
             const width = Number(store.get('lineWidth'));
             strokedLineWidths.push(width);
-            strokes.push({ width, dash: [...currentDash], color: String(store.get('strokeStyle')) });
+            strokes.push({ width, dash: [...currentDash], color: String(store.get('strokeStyle')), cap: String(store.get('lineCap')) });
           };
         }
         if (store.has(prop)) return store.get(prop);
@@ -304,6 +305,26 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
     assertCloseArray(directStrokes[3].dash.map((d) => d * directScale), [2, 1], 'direct occluded dash');
     assert.equal(directStrokes[2].color, '#666666');
     assert.equal(directStrokes[3].color, '#888888');
+  });
+
+  it('strokes cut polygon outlines with round caps, so a joined outline\'s open runs meet without a notch, then restores the cap', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [{
+      polygon: { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+      outline: [{ points: [{ x: 2, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0.3 }, { x: 2, y: 0.3 }], closed: false }],
+      ifcType: 'IfcWall',
+      entityId: 1,
+      modelIndex: 0,
+      isCut: true,
+    }];
+    drawing.lines = [{
+      line: { start: { x: 0, y: 1 }, end: { x: 4, y: 1 } }, category: 'projection', visibility: 'visible', entityId: 2, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
+    }];
+    for (const sheetEnabled of [false, true]) {
+      const baseline = renderCanvasStrokes({ drawing: emptyDrawing(), sheetEnabled });
+      const caps = renderCanvasStrokes({ drawing, sheetEnabled }).slice(baseline.length).map((s) => s.cap);
+      assert.deepEqual(caps, ['round', 'butt'], `sheetEnabled=${sheetEnabled}`);
+    }
   });
 
   it('strokes DXF underlays and IFC annotation lines at nominal print mm * scale', () => {

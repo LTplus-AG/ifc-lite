@@ -140,17 +140,31 @@ impl StraightCorners {
     /// with holes, which the caller does not filter): every corner of it is
     /// then a real corner for the set. So is every corner of a ring over
     /// [`MAX_RING_CORNERS`].
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn note_ring(&mut self, ring: &[Point3<f64>], keep_all: bool) {
         let n = ring.len();
         let takes_part = !keep_all && (4..=MAX_RING_CORNERS).contains(&n);
-        let straight: Vec<bool> = (0..n)
-            .map(|i| takes_part && is_straight(&ring[(i + n - 1) % n], &ring[i], &ring[(i + 1) % n]))
-            .collect();
-        // Only a ring that has a straight corner needs the ear-clip asked.
-        let loses_edge = if n > SMALL_RING_CORNERS && straight.contains(&true) {
-            super::corners_losing_an_edge(ring)
+        let mut straight_buf = [false; 32];
+        let mut straight_vec = Vec::new();
+        let straight: &mut [bool] = if n <= 32 {
+            &mut straight_buf[..n]
         } else {
-            vec![false; n]
+            straight_vec.resize(n, false);
+            &mut straight_vec
+        };
+        let mut any_straight = false;
+        if takes_part {
+            for i in 0..n {
+                let s = is_straight(&ring[(i + n - 1) % n], &ring[i], &ring[(i + 1) % n]);
+                straight[i] = s;
+                any_straight |= s;
+            }
+        }
+        // Only a ring that has a straight corner needs the ear-clip asked.
+        let loses_edge = if n > SMALL_RING_CORNERS && any_straight {
+            Some(super::corners_losing_an_edge(ring))
+        } else {
+            None
         };
         for i in 0..n {
             let k = key(&ring[i]);
@@ -160,14 +174,24 @@ impl StraightCorners {
                 largest_ring: 0,
             });
             let fresh = corner.largest_ring == 0;
-            corner.straight &= straight[i];
-            corner.loses_edge |= straight[i] && loses_edge[i];
+            let si = straight[i];
+            corner.straight &= si;
+            if si && loses_edge.as_ref().is_some_and(|v| v[i]) {
+                corner.loses_edge = true;
+            }
             corner.largest_ring = corner.largest_ring.max(n);
             if fresh && self.weld > 0.0 {
                 let c = self.cell(&ring[i]);
                 self.cells.entry(c).or_default().push(k);
             }
         }
+    }
+
+    /// True if at least one noted corner could dissolve; false means `settle`
+    /// and `kept_corners` are guaranteed no-ops for every ring.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn has_dissolvable(&self) -> bool {
+        self.corners.values().any(Corner::dissolves)
     }
 
     /// Does the corner at `p` leave every ring that carries it?

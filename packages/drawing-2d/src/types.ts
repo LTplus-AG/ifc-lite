@@ -5,9 +5,14 @@
  * Core types for 2D architectural drawing generation
  */
 
+import type { DrawingLine } from './drawing-line-types.js';
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
+import type { DrawingAnnotations } from './annotation-types.js';
+
+export type { AnnotationFill, AnnotationFillStyle, AnnotationText } from './annotation-types.js';
+import type { CutJoinOutline } from './cut-join-types.js';
 
 // VECTOR TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -23,7 +28,6 @@ export interface Vec3 {
   z: number;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 
 export type SectionAxis = 'x' | 'y' | 'z';
@@ -132,49 +136,10 @@ export type { LineCategory, VisibilityState };
 // DRAWING ELEMENTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** A classified line segment in the 2D drawing */
-export interface DrawingLine {
-  /** 2D line geometry */
-  line: Line2D;
-  /** Line classification */
-  category: LineCategory;
-  /** A `cut` line through an open surface (#8664): no polygon outlines it, so draw it. */
-  openSurfaceCut?: true;
-  /** Visibility after hidden line removal */
-  visibility: VisibilityState;
-  /** Source IFC entity expressId */
-  entityId: number;
-  /** IFC type name (e.g., "IfcWall") */
-  ifcType: string;
-  /** Model index for multi-model federation */
-  modelIndex: number;
-  /**
-   * VIEW DEPTH at the line's start point (issue #2639, see the convention
-   * comment in projection-bands.ts): the negated flip-adjusted signed depth,
-   * so 0 at the cut plane, increasing into the kept half, smaller means
-   * nearer the viewer. Hidden-line removal compares this against the
-   * occluder depth buffer, which stores the same quantity.
-   */
-  depth: number;
-  /**
-   * View depth at the line's END point, when it differs from `depth` (e.g.
-   * a sloped edge). The hidden-line classifier lerps `depth`..`depthEnd`
-   * along the 2D line per sample; omitted means constant depth.
-   */
-  depthEnd?: number;
-  /**
-   * `depth` is the NEAREST extent of the element's own source (a profile
-   * extrusion or a projected outline), not this edge's own depth. Another part
-   * of the same element in front of it (a window's sash or glazing, #12711) is
-   * then not an occluder, so hidden-line removal tests the edge against other
-   * elements only. Lines carrying true per-edge depth omit it and are hidden
-   * by their own element's surfaces as well.
-   */
-  nearestExtent?: true;
-}
+export type { DrawingLine } from './drawing-line-types.js';
 
 /** A polygon from section cut (used for hatching) */
-export interface DrawingPolygon {
+export interface DrawingPolygon extends CutJoinOutline {
   /** 2D polygon geometry */
   polygon: Polygon2D;
   /** Source IFC entity expressId */
@@ -229,20 +194,12 @@ export interface CutSegment {
    *  polygon builder splits one entity's cut into per-layer loops on both. Absent when the mesh has none. */
   color?: [number, number, number, number];
   materialId?: number;
-  /** The LOCAL coordinate magnitude whose `2⁻²²` bounds the float32 noise
-   *  of `p0_2d`/`p1_2d`: measured on the source triangle's `Float32Array`
-   *  values BEFORE the per-mesh RTC `origin` was added, since quantization
-   *  happens when the mesh is authored in its local frame, not when a
-   *  double-precision `origin` is added afterward (#2622). It reads only what
-   *  the 2D points read: the two in-plane directions, and the distance along
-   *  the normal through where the cut falls on each crossing edge
-   *  (`cutPointNoiseCoord`). It must be used instead of `p0_2d`/`p1_2d`'s
-   *  world-frame magnitude when sizing a scale-aware weld tolerance —
-   *  otherwise a small element sitting at a large RTC origin gets a tolerance
-   *  scaled to its distance from the model origin instead of its own extent.
-   *  Absent when the segment wasn't produced by `SectionCutter` (e.g.
-   *  hand-built test fixtures), in which case callers fall back to the
-   *  segment's own 2D coordinate magnitude. */
+  /** Local triangle coordinate magnitude whose `2⁻²²` bounds float32 noise in
+   *  `p0_2d`/`p1_2d` before the RTC origin is added. `cutPointNoiseCoord`
+   *  uses the in-plane directions and cut-normal distance at each crossing
+   *  edge. Weld tolerances use this magnitude so a small element at a large
+   *  RTC origin keeps a tolerance scaled to the element (#2622).
+   *  If absent (e.g. a hand-built segment), callers use the segment's own 2D magnitude. */
   localMaxCoord?: number;
 }
 
@@ -301,7 +258,7 @@ export interface LevelMarker {
 /**
  * Complete 2D drawing result
  */
-export interface Drawing2D {
+export interface Drawing2D extends DrawingAnnotations {
   /** Section configuration used */
   config: SectionConfig;
   /** All classified lines */
@@ -316,7 +273,7 @@ export interface Drawing2D {
   layerBaseCutPolygons?: DrawingPolygon[];
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
+  /** Door and window symbols replace their bodies via `withoutSymbolizedBodies`. Stair arrows keep their bodies. */
   planSymbols?: PlanSymbol[];
   /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
   gridSymbols?: import('./grid-symbols.js').GridSymbol[];

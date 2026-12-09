@@ -174,30 +174,148 @@ fn the_warning_names_the_three_lowest_globalids_and_counts_every_record() {
 }
 
 #[test]
-fn an_ifc2x3_file_unifies_with_its_ifc4_copy() {
+fn same_schema_edits_lost_in_an_ifc2x3_downgrade_stay_apart_12720() {
+    let wall = guid("wall");
+    let input = |tag, schema, predefined| {
+        let mut lines = building(tag, &Building::default())[..3].to_vec();
+        lines.push(format!("#6=IFCWALLSTANDARDCASE('{wall}',$,'Wall',$,$,$,$,'W-1'{predefined});"));
+        (tag.to_owned(), file(schema, &lines))
+    };
+    let a = input("a", "IFC4", ",$");
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for (schema, predefined, count) in [("IFC4", ",$", 1), ("IFC4", ",.STANDARD.", 2), ("IFC2X3", "", 1)] {
+        let (out, warnings) = merge(&[a.clone(), input("b", schema, predefined)], &opts);
+        assert_eq!(lines_of(&out, "IFCWALLSTANDARDCASE").len(), count, "{out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wall)), count == 2, "{warnings:?}");
+    }
+}
+
+#[test]
+fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
     let base = building("a", &Building::default());
     let mut ifc2x3 = base[..5].to_vec();
     ifc2x3.push(format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1');", guid("wall")));
     ifc2x3.push(door("2.1,0.9"));
     ifc2x3.push(base[7].clone());
-    let mut ifc4_copy = building("b", &Building::default());
-    ifc4_copy[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',.NOTDEFINED.);", guid("wall"));
-    let files = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_copy))];
-    let (out, warnings) = merge(&files, &ifc4());
-    assert_eq!(lines_of(&out, "IFCWALLSTANDARDCASE").len(), 1, "{out}");
-    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
-    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut ifc4_same = building("b", &Building { storey_name: "L1 (IFC4)", ..Default::default() });
+    ifc4_same[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',$);", guid("wall"));
+    ifc4_same[6] = door("2.1,0.9,$,$,$");
+    // By name only: the renamed storey unifies by GlobalId, not by the elevation fallback.
+    let by_name = MergedOptions { merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
+    let files_same = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_same))];
+    let (out_same, w_same) = merge(&files_same, &by_name);
+    assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCWALLSTANDARDCASE").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
+    assert!(w_same.is_empty(), "{w_same:?}");
+
+    let mut ifc4_edit = building("b", &Building { storey_name: "L1 (IFC4)", ..Default::default() });
+    ifc4_edit[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall (edited)',$,$,$,$,'W-1',$);", guid("wall"));
+    ifc4_edit[6] = door("2.4,0.9,$,$,$");
+    let files_edit = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_edit))];
+    let (out_edit, w_edit) = merge(&files_edit, &by_name);
+    assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCWALLSTANDARDCASE").len(), 2, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
+    assert_eq!(w_edit, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("door"), guid("wall"),
+    )]);
+
+    // Downgrade target (IFC4 + IFC2X3 -> IFC2X3): trailing IFC4 slots trim before keying.
+    let mut ifc4_src = building("a", &Building::default());
+    ifc4_src[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall"));
+    let down_files = vec![("a".into(), file("IFC4", &ifc4_src)), ("b".into(), file("IFC2X3", &ifc2x3))];
+    let (out_down, w_down) = merge(&down_files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert_eq!(lines_of(&out_down, "IFCWALLSTANDARDCASE").len(), 1, "{out_down}");
+    assert_eq!(lines_of(&out_down, "IFCDOOR").len(), 1, "{out_down}");
+    assert!(w_down.is_empty(), "{w_down:?}");
+
+    // Quantity set members convert across schemas too (IFC2X3 4-slot vs IFC4 5-slot IfcQuantityLength).
+    let qto_guid = guid("qschema");
+    let mut q2x3 = ifc2x3.clone();
+    q2x3.extend([
+        "#20=IFCQUANTITYLENGTH('Width',$,$,1.5);".into(),
+        format!("#30=IFCELEMENTQUANTITY('{qto_guid}',$,'Qto_Wall',$,$,(#20));"),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rq2x3")),
+    ]);
+    let q4 = |len: &str| {
+        let mut lines = ifc4_same.clone();
+        lines.extend([
+            format!("#20=IFCQUANTITYLENGTH('Width',$,$,{len},$);"),
+            format!("#30=IFCELEMENTQUANTITY('{qto_guid}',$,'Qto_Wall',$,$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rq4")),
+        ]);
+        lines
+    };
+    let (qs_out, qs_w) = merge(&[("a".into(), file("IFC2X3", &q2x3)), ("b".into(), file("IFC4", &q4("1.5")))], &ifc4());
+    assert_eq!(lines_of(&qs_out, "IFCELEMENTQUANTITY").len(), 1, "{qs_out}");
+    assert!(qs_w.is_empty(), "{qs_w:?}");
+    let (qe_out, qe_w) = merge(&[("a".into(), file("IFC2X3", &q2x3)), ("b".into(), file("IFC4", &q4("2.5")))], &ifc4());
+    assert_eq!(lines_of(&qe_out, "IFCELEMENTQUANTITY").len(), 2, "{qe_out}");
+    assert!(qe_w[0].contains(&qto_guid), "{qe_w:?}");
 }
 
 #[test]
-fn a_metre_door_unifies_with_its_millimetre_copy_under_assume_shared() {
-    // Normalize federates a differing-unit model in Rust, so only assume-shared unifies across units here.
+fn native_normalize_federates_metre_and_millimetre_repeats_12720() {
     let mm = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
-    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, ..ifc4() };
-    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &mm)), &opts);
-    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
-    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let files = pair(building("a", &Building::default()), building("b", &mm));
+    let models: Vec<_> = files.iter().map(|(id, text)| MergedModel {
+        content: text.as_bytes(), id: id.clone(), included: None,
+    }).collect();
+    let options = MergedOptions { unit_reconciliation: UnitReconciliation::Normalize, ..ifc4() };
+    let (out, stats) = export_merged_models(&models, &options);
+    assert!(stats.unit_rescale_required);
+    assert_eq!(lines_of(&out, "IFCPROJECT").len(), 2);
+    let doors = lines_of(&out, "IFCDOOR");
+    assert_eq!(doors.len(), 2);
+    assert!(doors[0].contains(",2.1,0.9,"));
+    assert!(doors[1].contains(",2100.,900.,"));
+
+    let auto = MergedOptions { unit_reconciliation: UnitReconciliation::Auto, ..ifc4() };
+    let (out, stats) = export_merged_models(&models, &auto);
+    assert_eq!(lines_of(&out, "IFCPROJECT").len(), 2);
+    assert!(!stats.unit_rescale_required);
+}
+
+#[test]
+fn compares_raw_content_across_m_and_mm_under_assume_shared_12720() {
+    // Under AssumeShared emission does not rescale values, so content keys stay
+    // unscaled: a caller supplying pre-normalized raw 2.1/0.9 values under a
+    // .MILLI. declaration stays unified, while edited raw 2.4/0.9 splits.
+    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
+    let mm_same_raw = Building { unit: ".MILLI.", storey_name: "L1 (mm)", door: door("2.1,0.9,.DOOR.,$,$"), ..Default::default() };
+    let (out_same, w_same) = merge(&pair(building("a", &Building::default()), building("b", &mm_same_raw)), &opts);
+    assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCWALL").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
+    assert!(w_same.is_empty(), "{w_same:?}");
+
+    let mm_edit_raw = Building {
+        unit: ".MILLI.",
+        storey_name: "L1 (mm)",
+        wall_name: "Wall (edited)",
+        door: door("2.4,0.9,.DOOR.,$,$"),
+    };
+    let (out_edit, w_edit) = merge(&pair(building("a", &Building::default()), building("b", &mm_edit_raw)), &opts);
+    assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCWALL").len(), 2, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
+    assert_eq!(w_edit, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("door"), guid("wall"),
+    )]);
+
+    // Raw 2100. vs 2.1 is NOT rescaled under AssumeShared, so both raw records stay apart.
+    let mm_unscaled = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+    let (out_unscaled, w_unscaled) = merge(&pair(building("a", &Building::default()), building("b", &mm_unscaled)), &opts);
+    assert_eq!(lines_of(&out_unscaled, "IFCWALL").len(), 1, "{out_unscaled}");
+    assert_eq!(lines_of(&out_unscaled, "IFCDOOR").len(), 2, "{out_unscaled}");
+    assert_eq!(w_unscaled, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("door"),
+    )]);
 }
 
 /// A wall with Pset_Own (A = `value`), its member at `member`, as a re-export would number it.
@@ -1062,7 +1180,7 @@ fn bounds_total_expanded_key_bytes_for_shared_property_list_values() {
 }
 
 #[test]
-fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback() {
+fn keeps_cross_schema_type_with_different_property_set_apart_and_keeps_its_set_12720() {
     let wt_guid = guid("walltypex");
     let mut a = building("a", &Building::default());
     a.extend([
@@ -1077,24 +1195,17 @@ fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback(
         format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid("xp2")),
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
     ]);
-    let a_file = file("IFC4", &a);
-    let b_file = file("IFC4X3", &b);
     let opts = MergedOptions { schema: Some("IFC4X3".into()), ..Default::default() };
-    let (out, _) = export_merged_models(
-        &[
-            MergedModel { content: a_file.as_bytes(), id: "a".into(), included: None },
-            MergedModel { content: b_file.as_bytes(), id: "b".into(), included: None },
-        ],
-        &opts,
-    );
-    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    let (out, warnings) = merge(&[("a".into(), file("IFC4", &a)), ("b".into(), file("IFC4X3", &b))], &opts);
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&wt_guid)), "{warnings:?}");
     let psets = lines_of(&out, "IFCPROPERTYSET");
     assert_eq!(psets.len(), 2, "{out}");
-    let xp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("xp2")))).expect("{out}");
+    let xp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("xp2")))).unwrap_or_else(|| panic!("{out}"));
     let list_open = xp2_line.rfind("(#").expect(xp2_line);
     let member_id: String = xp2_line[list_open + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
     let member_prefix = format!("#{member_id}=");
-    let member_line = out.lines().find(|l| l.starts_with(&member_prefix)).expect("{out}");
+    let member_line = out.lines().find(|l| l.starts_with(&member_prefix)).unwrap_or_else(|| panic!("{out}"));
     assert!(member_line.contains("IFCLABEL('60')"), "xp2 target {member_line} must carry '60'\n{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
@@ -1498,6 +1609,173 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
 }
 
 #[test]
+fn equal_length_models_keep_area_and_volume_unscaled_under_normalize_12720() {
+    let qset_guid = guid("qsetarea");
+    let metre_model = |tag: &str, area_prefix: &str, vol_prefix: &str, area_val: &str, vol_val: &str| {
+        let mut lines = vec![
+            "#100=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            format!("#101=IFCSIUNIT(*,.AREAUNIT.,{area_prefix},.SQUARE_METRE.);"),
+            format!("#102=IFCSIUNIT(*,.VOLUMEUNIT.,{vol_prefix},.CUBIC_METRE.);"),
+            "#103=IFCUNITASSIGNMENT((#100,#101,#102));".into(),
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#103);", guid("proj")),
+        ];
+        lines.extend(building(tag, &Building::default()).into_iter().skip(1));
+        lines.extend([
+            format!("#20=IFCQUANTITYAREA('NetArea',$,$,{area_val},$);"),
+            format!("#21=IFCQUANTITYVOLUME('NetVolume',$,$,{vol_val},$);"),
+            format!("#30=IFCELEMENTQUANTITY('{qset_guid}',$,'Qto_WallBaseQuantities',$,$,(#20,#21));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+
+    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::Normalize, ..ifc4() };
+    let a = metre_model("a", "$", "$", "1.", "1.");
+    let same_raw = metre_model("b", ".MILLI.", ".MILLI.", "1.", "1.");
+    let (out_same, w_same) = merge(&pair(a.clone(), same_raw), &opts);
+    assert_eq!(lines_of(&out_same, "IFCELEMENTQUANTITY").len(), 1, "identical raw 1. should unify on equal-length fast path: {out_same}");
+    assert!(out_same.contains(&format!("IFCELEMENTQUANTITY('{qset_guid}'")), "{out_same}");
+    assert!(w_same.is_empty(), "expected no false edit warning: {w_same:?}");
+
+    let edited_area = metre_model("c", ".MILLI.", ".MILLI.", "2.", "1.");
+    let (out_area, w_area) = merge(&pair(a.clone(), edited_area), &opts);
+    assert_eq!(lines_of(&out_area, "IFCELEMENTQUANTITY").len(), 2, "{out_area}");
+    assert!(w_area.iter().any(|w| w.contains(&qset_guid)), "{w_area:?}");
+
+    let edited_vol = metre_model("d", ".MILLI.", ".MILLI.", "1.", "2.");
+    let (out_vol, w_vol) = merge(&pair(a, edited_vol), &opts);
+    assert_eq!(lines_of(&out_vol, "IFCELEMENTQUANTITY").len(), 2, "{out_vol}");
+    assert!(w_vol.iter().any(|w| w.contains(&qset_guid)), "{w_vol:?}");
+}
+
+/// A project whose time unit is `minutes` or seconds, with one work-control record.
+fn work_control(tag: &str, minutes: bool, record: &str) -> Vec<String> {
+    let mut lines = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#2);", guid(&format!("p{tag}"))),
+        format!("#2=IFCUNITASSIGNMENT((#3,{}));", if minutes { "#6" } else { "#4" }),
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#4=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);".into(),
+    ];
+    if minutes {
+        lines.extend([
+            "#5=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(60.),#4);".into(),
+            "#7=IFCDIMENSIONALEXPONENTS(0,0,1,0,0,0,0);".into(),
+            "#6=IFCCONVERSIONBASEDUNIT(#7,.TIMEUNIT.,'MINUTE',#5);".into(),
+        ]);
+    }
+    lines.push(record.into());
+    lines
+}
+
+#[test]
+fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
+    let wp = guid("workplan");
+    let legacy = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);"));
+    let modern = |duration: &str| work_control("b", false, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"));
+    for (duration, plans) in [("PT600S", 1), ("PT10M", 1), ("PT10S", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(duration)))];
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{duration}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wp)), plans == 2, "{duration}: {warnings:?}");
+    }
+    // Downgrading, the IFC4 duration is written in the output's time unit, so an edit stays apart.
+    let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern("PT10S")))];
+    let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&wp)), "{warnings:?}");
+}
+
+#[test]
+fn retains_a_legacy_plan_whose_duration_overflows_during_upgrade_12720() {
+    let wp = guid("workplan");
+    let plan = |tag, duration| work_control(tag, true, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,{duration},$,$,$,.ACTUAL.,$);"
+    ));
+    let a = file("IFC2X3", &plan("a", "$"));
+    let b = file("IFC2X3", &plan("b", "1.E308"));
+    let (out, stats) = export_merged_models(&[
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: None },
+    ], &ifc4());
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(stats.warnings.iter().any(|w| w.contains("overflowed during project TIMEUNIT conversion")), "{:?}", stats.warnings);
+}
+
+#[test]
+fn unifies_fractional_ifc2x3_minutes_with_the_exact_ifc4_duration_12720() {
+    let wp = guid("workplan");
+    let a = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,3.E-2,$,$,$,.ACTUAL.,$);"));
+    for schema in ["IFC2X3", "IFC4"] {
+        let opts = MergedOptions { schema: Some(schema.into()), ..Default::default() };
+        for (duration, count) in [("PT1.8S", 1), ("PT1.9S", 2)] {
+            let b = work_control("b", false, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"));
+            let files = vec![("a".into(), file("IFC2X3", &a)), ("b".into(), file("IFC4", &b))];
+            let (out, _) = merge(&files, &opts);
+            let plans = lines_of(&out, "IFCWORKPLAN");
+            assert_eq!(plans.len(), count, "{schema}: {duration}\n{out}");
+            if schema == "IFC4" {
+                assert!(plans[0].contains("'PT1.8S'"), "{out}");
+            }
+        }
+    }
+}
+
+#[test]
+fn compares_exact_fractional_durations_and_keeps_lossy_downgrades_12720() {
+    let wp = guid("workplan");
+    let modern = |id, duration| work_control(id, false, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,{duration},$,$,$,.ACTUAL.);"
+    ));
+    for schema in ["IFC4", "IFC2X3"] {
+        let opts = MergedOptions { schema: Some(schema.into()), ..Default::default() };
+        let primary = modern("a", "'PT0.03M'");
+        for (duration, count) in [("'PT1.8S'", 1), ("'PT1.9S'", 2), ("'PT1.80000000000000001S'", 2)] {
+            let (out, _) = merge(&pair(primary.clone(), modern("b", duration)), &opts);
+            assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), count, "{schema}: {duration}\n{out}");
+        }
+    }
+
+    let files = pair(modern("a", "$"), modern("b", "'P1Y'"));
+    let models: Vec<_> = files.iter().map(|(id, text)| MergedModel {
+        content: text.as_bytes(), id: id.clone(), included: None,
+    }).collect();
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (out, stats) = export_merged_models(&models, &opts);
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(stats.warnings.iter().any(|w| w.contains("IFCWORKPLAN.Duration") && w.contains("were dropped")), "{:?}", stats.warnings);
+}
+
+#[test]
+fn work_plan_downgrade_compares_durations_in_seconds_12720() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        secondary: String,
+        plans: usize,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        primary: String,
+        cases: Vec<Case>,
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "fixtures/merged_work_control_parity_vectors.json"
+    )).unwrap();
+    let wp = guid("workplan");
+    let modern = |id, duration: &str| work_control(id, true, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"
+    ));
+    let a = modern("a", &fixture.primary);
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for Case { secondary, plans } in fixture.cases {
+        let (out, warnings) = merge(&pair(a.clone(), modern("b", &secondary)), &opts);
+        assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{secondary}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wp)), plans == 2, "{secondary}: {warnings:?}");
+    }
+}
+
+#[test]
 fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_members_12718() {
     // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
     let complex_pset = |tag: &str| {
@@ -1854,6 +2132,37 @@ fn re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order() {
         assert_eq!(edited, [k.as_str()], "{out}");
         assert!(!out.contains(&guid("siteb_rel")), "{out}");
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}
+
+#[test]
+fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
+    let ws = guid("workschedule");
+    let mut legacy = work_control("a", false, &format!("#10=IFCWORKSCHEDULE('{ws}',$,'S',$,$,'id',#20,$,$,$,$,$,$,.ACTUAL.,$);"));
+    legacy.extend([
+        "#20=IFCDATEANDTIME(#21,#22);".into(),
+        "#21=IFCCALENDARDATE(29,2,2024);".into(),
+        "#22=IFCLOCALTIME(10,30,15.,$,$);".into(),
+    ]);
+    let modern = |date: &str| work_control("b", false, &format!("#10=IFCWORKSCHEDULE('{ws}',$,'S',$,$,'id','{date}',$,$,$,$,$,$,.ACTUAL.);"));
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2024-03-01T10:30:15", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{date}: {warnings:?}");
+    }
+    let downgrade = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2025-01-01T00:00:00", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, warnings) = merge(&files, &downgrade);
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{warnings:?}");
+    }
+    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2025-01-01T00:00:00", 2)] {
+        let files = vec![("a".into(), file("IFC4", &modern("2024-02-29T10:30:15"))), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, _) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
     }
 }
 

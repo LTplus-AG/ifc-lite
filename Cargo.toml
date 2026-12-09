@@ -121,3 +121,52 @@ opt-level = 3
 
 [profile.dev.package.ifc-lite-geometry]
 opt-level = 3
+
+# Slim single-thread browser WASM core profile (`packages/wasm/pkg` and
+# `pkg-core`): inherits `opt-level = 3`, Fat LTO, `strip = true`, `panic = "abort"`
+# (`#1196/#2527` telemetry intact), `package."*"` `-O3`/`strip = true`, and
+# the cold crate size overrides from #12982 and #12990. The main engine and
+# the optional geometry-core build share these settings.
+[profile.wasm-core]
+inherits = "release"
+
+[profile.wasm-core.package.ifc-lite-export]
+opt-level = "z"
+
+[profile.wasm-core.package.ifc-lite-landxml]
+opt-level = "z"
+[profile.wasm-core.package.ifc-lite-clash]
+opt-level = "s"
+[profile.wasm-core.package.quick-xml]
+opt-level = "s"
+[profile.wasm-core.package.serde_json]
+opt-level = "s"
+[profile.wasm-core.package.serde-wasm-bindgen]
+opt-level = "s"
+
+[profile.wasm-core.package.png]
+opt-level = "s"
+[profile.wasm-core.package.jpeg-decoder]
+opt-level = "s"
+[profile.wasm-core.package.flate2]
+opt-level = "s"
+[profile.wasm-core.package.miniz_oxide]
+opt-level = "s"
+[profile.wasm-core.package.fdeflate]
+opt-level = "s"
+[profile.wasm-core.package.sha2]
+opt-level = "z"
+[profile.wasm-core.package.regex]
+opt-level = "z"
+[profile.wasm-core.package.regex-automata]
+opt-level = "z"
+[profile.wasm-core.package.regex-syntax]
+opt-level = "z"
+[profile.wasm-core.package.chrono]
+opt-level = "z"
+[profile.wasm-core.package.js-sys]
+opt-level = "z"
+[profile.wasm-core.package.wasm-bindgen]
+opt-level = "z"
+[profile.wasm-core.package.web-sys]
+opt-level = "z"

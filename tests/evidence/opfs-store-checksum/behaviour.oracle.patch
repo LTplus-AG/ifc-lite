@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/services/opfs-cache/opfs-format.ts
++++ b/apps/viewer/src/services/opfs-cache/opfs-format.ts
+@@ -212,7 +212,7 @@
+   }
+   const payloadStart = (HEADER_BYTES + tableLen + PAYLOAD_ALIGN - 1) & -PAYLOAD_ALIGN;
+   if (payloadStart + table.payloadBytes !== buffer.byteLength) return null;
+-  if (verifyPayload && false) {
++  if (verifyPayload) {
+     const expectedChecksum = header.getUint32(16, true);
+     if (checksumPayload(buffer, payloadStart, table.payloadBytes) !== expectedChecksum) return null;
+   }

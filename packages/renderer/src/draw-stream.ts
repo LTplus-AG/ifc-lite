@@ -2,26 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Stateless draw stream for flat colour batches.
- *
- * Legacy path, per visible batch and frame: frustum/contribution test,
- * 512 B uniform pack + upload, setPipeline?, setBindGroup, setVertexBuffer,
- * setIndexBuffer, drawIndexed — about 17k of each for a 700k-element campus.
- *
- * Stream path:
- *  - one pipeline per vertex layout and ONE bind group per frame: per-batch
- *    data lives in a static storage record indexed by `firstInstance`; the
- *    camera-relative origin deltas are refreshed in one write when the camera
- *    moves (f64 split on the CPU, bit-identical to the legacy packing);
- *  - batches are grouped into spatial nodes (one per chunk cell). Members are
- *    culled and LOD-picked per batch like the legacy loop; a node whose members
- *    agree replays its pre-recorded bundle (LOD0 or LOD1), kept until the batch
- *    set, pipeline mode or bound groups change, and a mixed node draws directly;
- *  - other batches (partly hidden, X-Ray, transparent, evicted, split, u16
- *    compact pages), and every batch until the set settles, stay on the
- *    per-batch loop. Arenas and HLOD are opt-in (`draw-stream-config.ts`).
- */
+  /** Stateless draw stream for flat colour batches (spatial nodes, per-node bundles, optional arenas/HLOD). */
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { OpaqueDrawMode } from './opaque-draw-variants.js';
@@ -32,7 +13,7 @@ import { STREAM_DELTA_FLOATS, STREAM_LOD1_BIT, STREAM_RECORD_FLOATS } from './sh
 import { packMeshMaterial } from './mesh-material.js';
 import { HlodTree, type HlodNode } from './draw-stream-hlod.js';
 import { GeometryArena } from './draw-stream-arena.js';
-import { StreamPipelines } from './draw-stream-pipelines.js';
+import { StreamPipelines, type StreamVertexLayouts } from './draw-stream-pipelines.js';
 import { buildStreamNodes, linkHlodLeaves, type HlodLinks } from './draw-stream-nodes.js';
 import { collectStreamItems, StreamDrawBudget } from './draw-stream-cull.js';
 import { mixedBundles, pickedLoad } from './draw-stream-picks.js';
@@ -57,7 +38,7 @@ export class DrawStream {
   private deltaBuffer: GPUBuffer | null = null;
   private deltaImage = new Float32Array(0);
   private bindGroup: GPUBindGroup | null = null;
-  readonly pipelines: StreamPipelines;
+  readonly pipelines: StreamPipelines; private readonly ownsPipelines: boolean; private layouts?: StreamVertexLayouts;
   private lastCamera: [number, number, number] = [NaN, NaN, NaN];
   private bundleKey = '';
   private readonly scratch = new Float32Array(MESH_UNIFORM_FLOATS);
@@ -82,10 +63,12 @@ export class DrawStream {
   private syncCount = 0;
   private invalidationCount = 0;
 
-  constructor(private readonly device: GPUDevice, private readonly pipeline: RenderPipeline, readonly config: DrawStreamConfig) {
+  constructor(private readonly device: GPUDevice, private readonly pipeline: RenderPipeline, readonly config: DrawStreamConfig, sharedPipelines?: StreamPipelines) {
     this.frameBuffer = device.createBuffer({ label: 'draw-stream-frame', size: MESH_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.pipelines = new StreamPipelines(device, pipeline, () => this.requestRender());
+    this.ownsPipelines = !sharedPipelines; this.pipelines = sharedPipelines ?? new StreamPipelines(device, pipeline, () => this.requestRender());
+    sharedPipelines?.setOnBuilt(() => this.requestRender());
   }
+  setLayouts(layouts: StreamVertexLayouts): void { this.layouts = layouts; }
 
   /**
    * Rebuild membership, records and nodes when `key` (batch set + visibility,
@@ -293,7 +276,7 @@ export class DrawStream {
     // Once this mode is warm, warm the other discard mode too (once its pipelines are built off the frame: `ready`). A section
     // plane (or a translucent override) flips the opaque pass to the discarding variant, and its first frame otherwise
     // recorded or directly encoded every visible node (section toggle 38 -> 134 ms).
-    const other = { ...mode, discardFree: !mode.discardFree }, otherReady = budget > 0 ? this.pipelines.ready(other) : false;
+    const other = { ...mode, discardFree: !mode.discardFree }, otherReady = budget > 0 && !this.pipelines.hasPendingBuild() ? this.pipelines.ready(other, this.layouts) : false;
     if (otherReady) budget = this.warmLeaves(newBundle, other, budget, 1, stats);
     // Nothing left to record (a failed build leaves its mode to the live draw): idle until a resync, an invalidation or a new ready proxy.
     if (budget === PREWARM_PER_FRAME && otherReady !== false) this.warmModes[mi] = true;
@@ -393,7 +376,7 @@ export class DrawStream {
 
   destroy(): void {
     this.frameBuffer.destroy(); this.recordBuffer?.destroy(); this.deltaBuffer?.destroy();
-    this.nodes = []; this.members = []; this.legacy = []; this.pipelines.clear();
+    this.nodes = []; this.members = []; this.legacy = []; if (this.ownsPipelines) this.pipelines.clear();
     this.hlod?.destroy(); this.hlod = null; this.arena?.destroy(); this.arena = null;
   }
 }

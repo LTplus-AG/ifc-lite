@@ -50,6 +50,8 @@ export interface HudValueFieldProps {
   onScrubStart?: () => void;
   /** Fires when a scrub that fired `onScrubStart` ends or is cancelled. */
   onScrubEnd?: () => void;
+  /** Optional validation for a typed value on Enter: when false, the editor stays open and `onSubmit` does not fire. */
+  accepts?: (value: number) => boolean;
   /** Enter in the text input: fires after `onChange` with the typed value. */
   onSubmit?: (value: number) => void;
   /** Tab in the text input: the typed value is applied, then this fires (the caller moves focus). */
@@ -101,6 +103,7 @@ export function HudValueField({
   snapTolerance = 0,
   onScrubStart,
   onScrubEnd,
+  accepts,
   onSubmit,
   onTab,
   className,
@@ -249,6 +252,10 @@ export function HudValueField({
     if (e.key === 'Enter') {
       e.preventDefault();
       const wasTyped = typed.current;
+      if (wasTyped && accepts) {
+        const parsed = parseTypedNumber(draft);
+        if (parsed !== null && !accepts(clamp(parsed))) return;
+      }
       const next = commitDraft();
       // Enter on an untouched field still submits, with the value as shown.
       if (next !== null || !wasTyped) onSubmit?.(next ?? value);

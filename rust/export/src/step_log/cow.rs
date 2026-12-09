@@ -19,8 +19,46 @@ use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
 
-/// Property name -> source member atom id, per regenerated set name.
-pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
+/// Source set and relationship candidates by regenerated name.
+#[derive(Default)]
+pub(crate) struct SourceSets<M> {
+    // Use the same name-index map as the base-set lookups. The records carry
+    // the per-name state so there is only one index for a set and its members.
+    by_name: HashMap<String, usize>,
+    records: Vec<Option<SourceSet<M>>>,
+}
+
+pub(crate) struct SourceSet<M> {
+    pub(crate) set: u32,
+    pub(crate) rels: Vec<u32>,
+    pub(crate) members: M,
+}
+
+impl<M: Default> SourceSets<M> {
+    /// Returns a new record only on the first encounter. A second distinct
+    /// set with the same name makes the source ambiguous.
+    pub(crate) fn note(&mut self, name: &str, set: u32, rel: Option<u32>) -> Option<&mut M> {
+        if let Some(&index) = self.by_name.get(name) {
+            let slot = &mut self.records[index];
+            if let Some(source) = slot {
+                if source.set == set {
+                    source.rels.extend(rel);
+                } else {
+                    *slot = None;
+                }
+            }
+            return None;
+        }
+
+        self.by_name.insert(name.to_string(), self.records.len());
+        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default() }));
+        self.records.last_mut()?.as_mut().map(|source| &mut source.members)
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&SourceSet<M>> {
+        self.records[*self.by_name.get(name)?].as_ref()
+    }
+}
 
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
@@ -131,91 +169,60 @@ fn withhold(pass: &mut Pass<'_, '_>, set: u32) {
     }
 }
 
-/// `unmodifiedSourceMembers`: property name -> source member atom, for every
-/// member of `set` whose property the session left unedited on `entity`. The
-/// first member wins a duplicated name.
-pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32) -> HashMap<String, u32> {
-    let mut members = HashMap::new();
-    let Some(line) = pass.src.line(set) else { return members };
-    for member in readers::property_ids_in_set(&line) {
-        let Some((_, attrs)) = pass.src.entity(member) else { continue };
-        let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
-        if members.contains_key(name) {
-            continue;
-        }
-        if pass.overlay.props.contains_key(&(entity, set_name.to_string(), name.to_string())) {
-            continue;
-        }
-        members.insert(name.to_string(), member);
-    }
-    members
-}
-
-/// `editedSourceMemberUnits`: property name -> the source member's `Unit`
-/// reference, for every member the session EDITED without naming a unit of its
-/// own. An edit changes the value, not the unit it is measured in, and a
-/// regenerated member can only name a length unit from the symbol it carries.
-pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32) -> HashMap<String, u32> {
-    let mut units = HashMap::new();
-    let Some(line) = pass.src.line(set) else { return units };
-    let mut seen: HashSet<String> = HashSet::new();
+/// Keep an unedited property's source atom, or an edited property's own Unit
+/// when the edit leaves it unspecified. The first member with a given name wins.
+fn read_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32, members: &mut PropertyMembers) {
+    let Some(line) = pass.src.line(set) else { return };
+    let mut seen = HashSet::new();
     for member in readers::property_ids_in_set(&line) {
         let Some((ty, attrs)) = pass.src.entity(member) else { continue };
-        let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
+        let Some(name) = attrs.first().and_then(JsVal::as_str) else { continue };
         if !seen.insert(name.to_string()) {
             continue;
         }
-        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else { continue };
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
+            members.atoms.insert(name.to_string(), member);
+            continue;
+        };
         if edit.unit.is_some() {
             continue;
         }
-        let slot = match ty.to_uppercase().as_str() {
+        let slot = match ty.as_str() {
             "IFCPROPERTYBOUNDEDVALUE" => 4,
             "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
             _ => continue,
         };
         if let Some(JsVal::Num(n)) = attrs.get(slot) {
-            units.insert(name.to_string(), *n as u32);
+            members.units.insert(name.to_string(), *n as u32);
         }
     }
-    units
 }
 
-/// `reuseSourceMembers` for one element: keyed by set NAME, so a name two
-/// distinct source sets share on the element reuses nothing.
 #[derive(Default)]
-pub(crate) struct ReuseByName {
-    pub(crate) members: SourceMembers,
-    /// Set name -> edited property -> its source `Unit` reference.
-    pub(crate) units: SourceMembers,
-    seen: HashMap<String, u32>,
+pub(crate) struct PropertyMembers {
+    pub(crate) atoms: HashMap<String, u32>,
+    pub(crate) units: HashMap<String, u32>,
 }
+
+pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
 
 impl ReuseByName {
-    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32) {
+    #[inline(never)] // Both relationship and type-owned sets use this collection path.
+    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32, rel: Option<u32>) {
         if !regenerated.contains(name) {
             return;
         }
-        match self.seen.get(name) {
-            Some(&seen) if seen == set => {}
-            Some(_) => {
-                self.members.insert(name.to_string(), HashMap::new());
-                self.units.insert(name.to_string(), HashMap::new());
-            }
-            None => {
-                self.seen.insert(name.to_string(), set);
-                self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
-                self.units.insert(name.to_string(), edited_source_member_units(pass, entity, name, set));
-            }
+        if let Some(members) = self.note(name, set, rel) {
+            read_source_members(pass, entity, name, set, members);
         }
     }
 }
 
 /// `retainReusedSourceMembers`: keep every atom a regenerated copy references.
-pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m SourceMembers>) {
-    for members in all {
-        for by_name in members.values() {
-            for id in by_name.values() {
+pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
+    for sets in all {
+        for source in sets.records.iter().flatten() {
+            for id in source.members.atoms.values() {
                 pass.skip.remove(id);
             }
         }

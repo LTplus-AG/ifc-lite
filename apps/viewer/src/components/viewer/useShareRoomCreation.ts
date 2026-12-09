@@ -1,27 +1,49 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { mintRoomId, mintRoomToken, releaseRoomClaim } from '@/lib/collab/share-link';
 import { buildShareSeed, prepareShareSeed, shareRefusesEveryModel, type ShareScope } from '@/lib/collab/share-scope';
 
-export function useShareRoomCreation({ open, hasModel, collabRoomId, scope, setNotice, resetLink, withdrawConsent }: {
-  open: boolean; hasModel: boolean; collabRoomId: string | null; scope: ShareScope;
+export function useShareRoomCreation({ open, hasModel, collabRoomId, awaitingConsent, scope, setNotice, resetLink, withdrawConsent }: {
+  open: boolean; hasModel: boolean; collabRoomId: string | null; awaitingConsent: boolean; scope: ShareScope;
   setNotice: (notice: string | null) => void; resetLink: () => void;
   /** Hands the consent back, so a later Create link starts a fresh attempt. */
   withdrawConsent: () => void;
 }) {
   const { t } = useTranslation();
   const startCollab = useViewerStore(s => s.startCollab);
+  const models = useViewerStore(s => s.models);
+  const activeModelId = useViewerStore(s => s.activeModelId);
   const [creating, setCreating] = useState(false);
+  const [attemptActive, setAttemptActive] = useState(false);
   // Keep an explicit room owner instead of useAsyncRun: closing must stop
   // only this pending join, while an established session stays alive.
   const roomAttemptRef = useRef<{ roomId: string; joining: boolean } | null>(null);
-  if (useChanged([open])) setCreating(false);
-  useLayoutEffect(() => {
+
+  const openChanged = useChanged([open]);
+  const shouldStart = open && hasModel && !collabRoomId && !awaitingConsent;
+  const startingAttempt = shouldStart && (openChanged || !attemptActive);
+  if (startingAttempt) {
+    if (shareRefusesEveryModel(models, activeModelId, scope)) {
+      setCreating(false);
+      setAttemptActive(false);
+      withdrawConsent();
+    } else {
+      setAttemptActive(true);
+      setCreating(true);
+      setNotice(null);
+      resetLink();
+    }
+  } else if (openChanged) {
+    setCreating(false);
+    setAttemptActive(false);
+  }
+
+  useEffect(() => {
     return () => {
       const owner = roomAttemptRef.current;
       roomAttemptRef.current = null;
@@ -31,45 +53,33 @@ export function useShareRoomCreation({ open, hasModel, collabRoomId, scope, setN
       if (owner?.joining && state.collabRoomId === owner.roomId && !state.collabSession) state.stopCollab();
     };
   }, [open]);
+
   // 1. Ensure a room: the creator mints an admin token (first-touch) and joins
   // with it, seeding the model, so it's authorized to mint role-scoped share
   // links thereafter. Deliberately NOT re-run by `collabRoomId` flipping to
   // the new room — the attempt ref carries this promise across re-renders.
-  const createRoom = () => {
-    if (!open || !hasModel || collabRoomId || roomAttemptRef.current) return false;
-    // Nothing to put in a room and nothing that was ever going to go in one:
-    // don't claim it. Asked here so a refused share claims nothing, and again
-    // after the last await before startCollab, since the models can change at
-    // any of them. Every refusal hands back the consent and the slot, so
-    // Create link starts a fresh attempt once the models are shareable again.
-    // WHICH models, and why, is the dialog's own derived line; both read the
-    // one predicate at the SELECTED scope so they cannot disagree.
-    const refuse = () => {
+  useEffect(() => {
+    if (!open) {
       roomAttemptRef.current = null;
-      setCreating(false);
-      withdrawConsent();
-    };
-    const current = useViewerStore.getState();
-    if (shareRefusesEveryModel(current.models, current.activeModelId, scope)) {
-      refuse();
-      return false;
+      return;
     }
+    if (!attemptActive || !hasModel || collabRoomId || roomAttemptRef.current) return;
     const roomId = mintRoomId();
-    setCreating(true);
-    setNotice(null);
-    resetLink();
     const owner = { roomId, joining: false };
     roomAttemptRef.current = owner;
     const isCurrent = () => roomAttemptRef.current === owner;
+    const refuse = () => {
+      if (!isCurrent()) return;
+      roomAttemptRef.current = null;
+      setAttemptActive(false);
+      setCreating(false);
+      withdrawConsent();
+    };
     void (async () => {
       let adminToken: string | undefined;
       try {
-        // A same-turn model swap (the click and the store update in one act)
-        // has to be visible before a room is claimed.
-        await Promise.resolve();
-        if (!isCurrent()) return;
-        const preflight = useViewerStore.getState();
-        if (shareRefusesEveryModel(preflight.models, preflight.activeModelId, scope)) {
+        const current = useViewerStore.getState();
+        if (shareRefusesEveryModel(current.models, current.activeModelId, scope)) {
           refuse();
           return;
         }
@@ -77,7 +87,7 @@ export function useShareRoomCreation({ open, hasModel, collabRoomId, scope, setN
         // `buildShareSeed` throws on it. The seed itself is deliberately NOT
         // kept — holding it across the three awaits below would pin a removed
         // model's store and its tessellated meshes until the mint returns.
-        buildShareSeed(preflight.models, preflight.activeModelId, scope, preflight.georefMutations);
+        buildShareSeed(current.models, current.activeModelId, scope, current.georefMutations);
         adminToken = await mintRoomToken({ roomId, role: 'admin' });
         // Models can change during minting. Read fresh and pass a seed even
         // when it is empty (a GLB workspace), so startCollab retains the owner
@@ -125,8 +135,7 @@ export function useShareRoomCreation({ open, hasModel, collabRoomId, scope, setN
         if (isCurrent()) setCreating(false);
       }
     })();
-    return true;
-  };
+  }, [open, attemptActive, hasModel, collabRoomId, startCollab, scope, setNotice, withdrawConsent, t]);
 
-  return { creating, createRoom };
+  return creating;
 }

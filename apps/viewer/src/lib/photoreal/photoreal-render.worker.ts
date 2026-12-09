@@ -4,7 +4,7 @@
 
 import { Engine, RenderLoop, type RenderLoopStatus } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
-import { photorealMeshes } from './photoreal-meshes.js';
+import { PhotorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
 import { PhotorealCamera } from './photoreal-projection.js';
 import { PhotorealEnvironment } from './photoreal-environment.js';
@@ -12,18 +12,23 @@ import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-s
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
-import { PHOTOREAL_LOOP_OPTIONS, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PHOTOREAL_LOOP_OPTIONS, PHOTOREAL_PREVIEW_SCALE, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PhotorealPreviewScale } from './photoreal-preview-scale.js';
+import { PhotorealNavigationSync } from './photoreal-navigation.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
 
 let engine: Engine | null = null;
 let loop: RenderLoop | null = null;
+let navigation: PhotorealNavigationSync | null = null;
+const previewScale = new PhotorealPreviewScale(PHOTOREAL_PREVIEW_SCALE);
 let scene: Pick<PhotorealSceneData, 'anchor' | 'bounds'> | null = null;
 let revision = 0;
 let finishedRevision = 0;
 let lastView: PhotorealWorkerView | null = null;
 let settingsKey = '';
 let failed = false;
+const meshes = new PhotorealMeshes();
 let hdri: PhotorealHdri | null = null;
 const camera = new PhotorealCamera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
 const environment = new PhotorealEnvironment();
@@ -66,6 +71,8 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   engine.bvhBuilder = 'tinybvh';
   engine.camera = camera;
   loop = new RenderLoop(engine, PHOTOREAL_LOOP_OPTIONS);
+  navigation = new PhotorealNavigationSync(engine);
+  loop.addSync(navigation);
   // MuTracer reports 'previewing' while it still holds back the first preview
   // frame, so the status alone does not say the canvas holds this scene's
   // image. Only a successful presentation does.
@@ -76,6 +83,12 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
     if (shown && !imageReady) {
       imageReady = true;
       if (loop) postStatus(loop.status);
+    }
+    if (shown && loop && render === loop.preview && navigation?.active) {
+      const scale = previewScale.presented(performance.now());
+      if (scale !== undefined) loop.preview.resolutionScale = scale;
+    } else if (render !== loop?.preview || !navigation?.active) {
+      previewScale.pause();
     }
     return shown;
   };
@@ -96,6 +109,7 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
 
 function run(view: PhotorealWorkerView): void {
   if (!engine || !loop || !scene || !engine.scene) return;
+  previewScale.setFramePeriod(view.framePeriodMs);
   if (view.revision === revision) {
     if (finishedRevision === revision) {
       // A pause can finish its last in-flight work without emitting a fresh
@@ -111,6 +125,7 @@ function run(view: PhotorealWorkerView): void {
     // cancel the preview's in-flight denoise on every frame of a drag, and
     // no preview would ever reach the canvas.
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    navigation?.moved(PHOTOREAL_LOOP_OPTIONS.idleMs);
     revision = view.revision;
     lastView = view;
     // The canvas still holds this scene's last image, so the overlay stays
@@ -120,6 +135,9 @@ function run(view: PhotorealWorkerView): void {
     postStatus(loop.status === 'finished' ? 'previewing' : loop.status);
   } else {
     loop.stop();
+    // A new scene, trace settings or size change what a preview costs: a
+    // scale that was too slow before may keep up now.
+    previewScale.reset();
     const resized = view.width !== lastView?.width || view.height !== lastView?.height;
     if (resized) {
       engine.display.setSize(view.width, view.height);
@@ -175,11 +193,10 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
           scene = { anchor, bounds };
           imageReady = false;
           sceneReplaced = true;
-          engine.scene = {
-            meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
-            lights: [environment.light],
-            background: [0, 0, 0, 0],
-          };
+          // One scene object, meshes replaced in place: MuTracer then builds
+          // only the added meshes' BLASes. A new object is a full scene switch.
+          engine.scene ??= { meshes: [], lights: [environment.light], background: [0, 0, 0, 0] };
+          engine.scene.meshes = [...meshes.update(data.scene), ...environment.meshesFor(data.scene)];
         }
         break;
       case 'hdri':

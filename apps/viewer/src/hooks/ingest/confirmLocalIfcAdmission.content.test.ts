@@ -11,7 +11,8 @@ import '@/test/setup-dom.js';
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
-import { createLocalIfcLoadAdmission } from './confirmLocalIfcAdmission.js';
+import { deferred } from '@/test/race.js';
+import { createLocalIfcLoadAdmission, preflightLocalIfcSource } from './confirmLocalIfcAdmission.js';
 
 const step = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;";
 
@@ -88,5 +89,24 @@ it('#9523 a load superseded while the content is scanned reports nothing', async
   assert.equal(await admission.preflight(), null);
   assert.equal(reads, 2, 'the content scan ran');
   assert.deepEqual(failures, [], 'a refusal for a superseded load is not reported');
+  assert.equal(finished, 1);
+});
+
+it('#12962 finishes a plain STEP preflight superseded while admission is pending', async () => {
+  const started = deferred();
+  const approval = deferred<boolean>();
+  let current = true;
+  let finished = 0;
+  const pending = preflightLocalIfcSource(new File([step], 'house.ifc'), {
+    isCurrent: () => current,
+    admit: () => { started.resolve(); return approval.promise; },
+    onFailure: () => assert.fail('supersession must not report a load error'),
+    finish: () => { finished++; },
+  });
+
+  await Promise.race([started.promise, pending.then(() => assert.fail('the preflight must reach admission'))]);
+  current = false;
+  approval.resolve(true);
+  assert.equal(await pending, null);
   assert.equal(finished, 1);
 });

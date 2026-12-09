@@ -8,16 +8,18 @@ use std::collections::BTreeMap;
 
 use ifc_lite_core::IfcType;
 use ifc_lite_geometry::{
-    space_portal::{connected_rooms, probe_point, PortalRefusal, PortalSide},
-    space_volume::{SpaceMembership, SpaceVolume},
+    space_index::SpaceIndex,
+    space_portal::{probe_past_face, probe_point_indexed, PortalRefusal, PortalSide},
     Mesh,
 };
 use serde::Serialize;
 
-use crate::door_topology::{analyze_topology, opening_portal, DoorTopology};
+use crate::door_topology::{analyze_topology, DoorTopology};
 
 #[path = "spatial_run.rs"]
 mod spatial_run;
+#[path = "spatial_wall.rs"]
+mod spatial_wall;
 
 #[derive(Debug, Serialize)]
 pub struct SpatialTopology {
@@ -96,7 +98,7 @@ pub(crate) struct ProductEvidence {
     pub work_limit_reached: bool,
 }
 
-type Rooms<'a> = [(u32, SpaceVolume<'a>)];
+type Rooms<'a> = SpaceIndex<'a>;
 
 /// World bounds of space bodies that cannot classify points.
 pub(crate) type Region = [[f64; 3]; 2];
@@ -155,6 +157,7 @@ pub(crate) fn analyze_products(
     products: BTreeMap<u32, ProductKind>,
     meshes: &BTreeMap<u32, Vec<Mesh>>,
     rooms: &Rooms<'_>,
+    landing_finishes: Option<&Rooms<'_>>,
     unavailable: Option<&[Region]>,
     budget: &mut usize,
 ) -> ProductEvidence {
@@ -177,9 +180,9 @@ pub(crate) fn analyze_products(
                 occupancy(id, parts, rooms, budget).map(|rows| result.occupancy.extend(rows))
             }
             ProductKind::Wall => {
-                shared_wall(id, parts, rooms, budget).map(|row| result.shared_walls.extend(row))
+                spatial_wall::shared_wall(id, parts, rooms, budget).map(|row| result.shared_walls.extend(row))
             }
-            ProductKind::Circulation(kind) => circulation(id, kind, parts, rooms, budget).map(|mut row| {
+            ProductKind::Circulation(kind) => circulation(id, kind, parts, rooms, landing_finishes, budget).map(|mut row| {
                 if near_unavailable(parts, unavailable) {
                     [row.lower_space, row.upper_space] = [None, None];
                 }
@@ -220,7 +223,7 @@ fn occupancy(
             }
         }
         samples_tested += 1;
-        if let PortalSide::Room(space) = probe_point(point, rooms, budget)? {
+        if let PortalSide::Room(space) = probe_point_indexed(point, rooms, budget)? {
             *counts.entry(space).or_insert(0) += 1;
         }
     }
@@ -235,45 +238,12 @@ fn occupancy(
         .collect())
 }
 
-fn shared_wall(
-    wall: u32,
-    parts: &[Mesh],
-    rooms: &Rooms<'_>,
-    budget: &mut usize,
-) -> Result<Option<SharedWall>, PortalRefusal> {
-    let [mesh] = parts else { return Ok(None) };
-    let Some(volume) = SpaceVolume::new(mesh) else {
-        return Ok(None);
-    };
-    let Some(portal) = opening_portal(parts) else {
-        return Ok(None);
-    };
-
-    // A plan fit can span an empty part of a curved or segmented wall.
-    // Require material at the center of all three cross sections.
-    for lane in [-0.25, 0.0, 0.25] {
-        let distance = portal.width * lane;
-        let mut point = portal.center;
-        for (coordinate, direction) in point.iter_mut().zip(portal.across) {
-            *coordinate += direction * distance;
-        }
-        let triangle_tests = mesh.indices.len();
-        *budget = budget
-            .checked_sub(triangle_tests)
-            .ok_or(PortalRefusal::WorkLimit)?;
-        if volume.classify(point) != SpaceMembership::Inside {
-            return Ok(None);
-        }
-    }
-
-    Ok(connected_rooms(portal.probe(rooms, budget)?).map(|spaces| SharedWall { wall, spaces }))
-}
-
 fn circulation(
     element: u32,
     kind: CirculationKind,
     parts: &[Mesh],
     rooms: &Rooms<'_>,
+    landing_finishes: Option<&Rooms<'_>>,
     budget: &mut usize,
 ) -> Result<Circulation, PortalRefusal> {
     let mut result = Circulation {
@@ -288,20 +258,27 @@ fn circulation(
 
     let mut ends = [None; 2];
     for (index, sign) in [-1.0, 1.0].into_iter().enumerate() {
-        let along = sign * (portal.width / 2.0 + 0.05);
         let mut sides = [PortalSide::NoRoom; 3];
         for (lane, side) in [-0.25, 0.0, 0.25].into_iter().zip(&mut sides) {
             let across = lane * portal.depth;
             let [x, y] = portal.across;
-            *side = probe_point(
+            // From the run end to the landing probe just past it.
+            let path = [portal.width / 2.0, portal.width / 2.0 + 0.05].map(|reach| {
+                let along = sign * reach;
                 [
                     portal.center[0] + along * x - across * y,
                     portal.center[1] + along * y + across * x,
                     heights[index] + 0.25,
-                ],
-                rooms,
-                budget,
-            )?;
+                ]
+            });
+            *side = probe_past_face(path, element, rooms, budget)?;
+            if matches!(side, PortalSide::Room(_)) {
+                if let Some(finishes) = landing_finishes {
+                    if !finishes.clear_path(path, element, budget)? {
+                        *side = PortalSide::NoRoom;
+                    }
+                }
+            }
         }
         if let [PortalSide::Room(a), PortalSide::Room(b), PortalSide::Room(c)] = sides {
             if a == b && b == c {

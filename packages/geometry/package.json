@@ -1,8 +1,14 @@
 {
   "name": "@ifc-lite/geometry",
-  "version": "10.0.0",
+  "version": "10.1.0",
   "description": "Geometry processing bridge for IFC-Lite - exact-arithmetic CSG, streamed across workers",
   "type": "module",
+  "sideEffects": [
+    "./src/geometry.worker.ts",
+    "./dist/geometry.worker.js",
+    "./src/remesh/remesh.worker.ts",
+    "./dist/remesh/remesh.worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -15,6 +21,11 @@
       "types": "./dist/compact.d.ts",
       "import": "./dist/compact.js",
       "default": "./dist/compact.js"
+    },
+    "./scout": {
+      "types": "./dist/scout.d.ts",
+      "import": "./dist/scout.js",
+      "default": "./dist/scout.js"
     },
     "./geometry-class": {
       "types": "./dist/geometry-class.d.ts",
@@ -62,7 +73,8 @@
     "@ifc-lite/data": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
-    "@ifc-lite/wasm-lifecycle": "workspace:^"
+    "@ifc-lite/wasm-lifecycle": "workspace:^",
+    "fflate": "^0.8.3"
   },
   "optionalDependencies": {
     "@tauri-apps/api": "^2.12.4"

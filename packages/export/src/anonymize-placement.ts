@@ -45,7 +45,7 @@ import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { AnonymizeOptions } from './anonymize-types.js';
 import { attrIndex, readEntityArgs, type EntityByteRangeIndex } from './subset-entity-reader.js';
-import { splitTopLevelListItems } from './step-argument-parser.js';
+import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { entityRef, stepReal } from './step-serialization.js';
 import { BARE_REF_RE } from './reference-collector.js';
 
@@ -383,9 +383,11 @@ function verbatimAttr(token: string | undefined): IfcAttributeValue {
  *  `null` when the token isn't a list, or any member doesn't parse as a
  *  finite number. */
 function parseCoordinateList(token: string | undefined): number[] | null {
-  if (!token) return null;
-  const trimmed = token.trim();
-  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
-  const numbers = splitTopLevelListItems(trimmed.slice(1, -1)).map((part) => Number(part.trim()));
+  const list = token === undefined ? null : unwrapStepListSlot(token);
+  if (!list) return null;
+  const numbers = splitStepListBody(list.body).map((part) => {
+    const bare = withoutComments(part);
+    return bare === '' ? Number.NaN : Number(bare);
+  });
   return numbers.every((n) => Number.isFinite(n)) ? numbers : null;
 }

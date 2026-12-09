@@ -21,6 +21,7 @@ export type ScanWorkflowMessage =
   | { kind: 'raw'; text: string };
 const translated = (key: TranslationKey, params?: TranslationParameters): ScanWorkflowMessage => ({ kind: 'translated', key, params });
 const raw = (text: string): ScanWorkflowMessage => ({ kind: 'raw', text });
+const CHOOSE_MODELS_STATUS: ScanWorkflowMessage = translated('appearance.scan.status.chooseModels');
 export interface ScanSourceOption {
   id: string;
   modelId: string;
@@ -46,7 +47,7 @@ export function useScanWorkbench() {
   const [pending, setPending] = useState<{ point: ScanLandmark; partition: 'fit' | 'check' } | null>(null);
   const [result, setResult] = useState<{ request: ScanRegistrationRequest; report: ScanRegistrationReport } | null>(null);
   const [taskBusy, setBusy] = useState(false), [stale, setStale] = useState(false), [previewReady, setPreviewReady] = useState(false);
-  const [status, setStatus] = useState<ScanWorkflowMessage>(() => translated('appearance.scan.status.chooseModels')), [error, setError] = useState(false), [aligned, setAligned] = useState(false);
+  const [status, setStatus] = useState<ScanWorkflowMessage>(() => CHOOSE_MODELS_STATUS), [error, setError] = useState(false), [aligned, setAligned] = useState(false);
   const appearanceRun = useAsyncRun();
   const { reset: resetAppearance } = appearanceRun;
   const busy = taskBusy || appearanceRun.busy;
@@ -63,7 +64,7 @@ export function useScanWorkbench() {
   if (selectionChanged) {
     setSession(null); setPending(null); setPairs([]); setResult(null); setAligned(false); setStale(false); setError(false);
     setBusy(readySelection);
-    setStatus(translated(readySelection ? 'appearance.scan.status.preparingFrames' : 'appearance.scan.status.chooseModels'));
+    setStatus(readySelection ? translated('appearance.scan.status.preparingFrames') : CHOOSE_MODELS_STATUS);
   }
 
   useEffect(() => {
@@ -72,12 +73,21 @@ export function useScanWorkbench() {
     recovery.current = null;
     const currentModels = useViewerStore.getState().models;
     const source = nativeAppearanceScanSources(currentModels).find(item => item.id === sourceId);
-    if (!source || !currentModels.has(targetId)) return;
     const controller = new AbortController();
     operation.current = controller;
-    void prepareScanSession(source.modelId, source.selector, targetId, controller.signal).then(prepared => {
-      if (controller.signal.aborted) return; setSession(prepared); setStatus(translated('appearance.scan.status.pickLandmark'));
-    }).catch(failure => { if (!controller.signal.aborted) { setError(true); setStatus(raw(message(failure))); } }).finally(() => { if (!controller.signal.aborted) setBusy(false); if (operation.current === controller) operation.current = null; });
+    const run = source && currentModels.has(targetId)
+      ? prepareScanSession(source.modelId, source.selector, targetId, controller.signal)
+      : Promise.resolve<ScanSession | null>(null);
+    void run.then(prepared => {
+      if (controller.signal.aborted) return;
+      if (!prepared) { setStatus(CHOOSE_MODELS_STATUS); return; }
+      setSession(prepared); setStatus(translated('appearance.scan.status.pickLandmark'));
+    }).catch(failure => {
+      if (!controller.signal.aborted) { setError(true); setStatus(raw(message(failure))); }
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy(false);
+      if (operation.current === controller) operation.current = null;
+    });
     return () => controller.abort();
     // Model/frame changes invalidate the pinned session below; they never replace its source silently.
   }, [sourceId, targetId, restart, resetAppearance]);

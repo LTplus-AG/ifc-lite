@@ -32,7 +32,7 @@ mod cylinder;
 mod cylinder_fit;
 mod cylinder_guards;
 mod cylinder_merge;
-mod extent;
+pub(crate) mod extent;
 mod grow;
 mod normals;
 mod options;

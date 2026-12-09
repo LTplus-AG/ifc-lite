@@ -35,6 +35,7 @@
  * defensively here would change what both observers see.
  */
 
+import { isUsableBounds } from './camera-guards.js';
 import { drawableOrigin } from './renderable-coordinates.js';
 
 /** World-space axis-aligned box, in the object shape `Renderer` exposes. */
@@ -47,6 +48,41 @@ export interface ModelBoundsBox {
 export interface TupleBounds {
     min: [number, number, number];
     max: [number, number, number];
+}
+
+/** Exact symmetric fallback box pre-seeded for zero-mesh renders. */
+function isPlaceholderBounds(b: ModelBoundsBox): boolean {
+    return b.min.x === -100 && b.min.y === -100 && b.min.z === -100
+        && b.max.x === 100 && b.max.y === 100 && b.max.z === 100;
+}
+
+/**
+ * Expand `current` to enclose `incoming`, or return `null` when `current`
+ * already contains `incoming` on all three axes (or `incoming` is non-finite /
+ * inverted). Replaces a missing or non-finite `current` box with `incoming`
+ * rather than letting `Math.min`/`Math.max` perpetuate `NaN` (#12878).
+ */
+function expandBoundsIfNeeded(current: ModelBoundsBox | null, incoming: ModelBoundsBox): ModelBoundsBox | null {
+    if (!isUsableBounds(incoming.min, incoming.max)) return null;
+    if (!current || !isUsableBounds(current.min, current.max)) return incoming;
+    if (
+        current.min.x <= incoming.min.x && current.min.y <= incoming.min.y && current.min.z <= incoming.min.z
+        && current.max.x >= incoming.max.x && current.max.y >= incoming.max.y && current.max.z >= incoming.max.z
+    ) {
+        return null;
+    }
+    return {
+        min: {
+            x: Math.min(current.min.x, incoming.min.x),
+            y: Math.min(current.min.y, incoming.min.y),
+            z: Math.min(current.min.z, incoming.min.z),
+        },
+        max: {
+            x: Math.max(current.max.x, incoming.max.x),
+            y: Math.max(current.max.y, incoming.max.y),
+            z: Math.max(current.max.z, incoming.max.z),
+        },
+    };
 }
 
 /**
@@ -63,6 +99,8 @@ export interface ModelBoundsSources {
 
 export class ModelBoundsTracker {
     private bounds: ModelBoundsBox | null = null;
+    /** Tracks whether an overlay expand mutated `this.bounds` since the last camera sync. */
+    private overlayExpandedSinceSync = false;
 
     constructor(private readonly sources: ModelBoundsSources) {}
 
@@ -71,23 +109,42 @@ export class ModelBoundsTracker {
         return this.bounds;
     }
 
+    /**
+     * Decide what bounds (if any) an overlay sync must push to `Camera.setSceneBounds`.
+     * Handles both aliased in-place mutation (`current === this.bounds`), placeholder
+     * cube replacement, and distinct snapshot-seeded camera bounds without shrinking
+     * them or firing redundant `Camera.setSceneBounds` invalidations (#12878).
+     */
+    resolveOverlayCameraBounds(current: ModelBoundsBox | null): ModelBoundsBox | null {
+        const expanded = this.overlayExpandedSinceSync;
+        this.overlayExpandedSinceSync = false;
+        if (!this.bounds || !isUsableBounds(this.bounds.min, this.bounds.max)) return null;
+        if (current === this.bounds) return expanded ? this.bounds : null;
+        if (!current || !isUsableBounds(current.min, current.max) || isPlaceholderBounds(current)) return this.bounds;
+        return expandBoundsIfNeeded(current, this.bounds);
+    }
+
     /** Fold one finite point. The box exists only once a point has: a load
      * whose meshes were all skipped leaves no bounds, never a +/-Infinity box
-     * that fit-to-view turns into a NaN camera (#12668). */
-    private fold(x: number, y: number, z: number): void {
+     * that fit-to-view turns into a NaN camera (#12668). Returns true when the
+     * box was created or grew on any axis. */
+    private fold(x: number, y: number, z: number): boolean {
         const b = this.bounds;
-        if (!b) { this.bounds = { min: { x, y, z }, max: { x, y, z } }; return; }
-        if (x < b.min.x) b.min.x = x;
-        if (y < b.min.y) b.min.y = y;
-        if (z < b.min.z) b.min.z = z;
-        if (x > b.max.x) b.max.x = x;
-        if (y > b.max.y) b.max.y = y;
-        if (z > b.max.z) b.max.z = z;
+        if (!b) { this.bounds = { min: { x, y, z }, max: { x, y, z } }; return true; }
+        let grew = false;
+        if (x < b.min.x) { b.min.x = x; grew = true; }
+        if (y < b.min.y) { b.min.y = y; grew = true; }
+        if (z < b.min.z) { b.min.z = z; grew = true; }
+        if (x > b.max.x) { b.max.x = x; grew = true; }
+        if (y > b.max.y) { b.max.y = y; grew = true; }
+        if (z > b.max.z) { b.max.z = z; grew = true; }
+        return grew;
     }
 
     /** Replace the tracked AABB outright. */
     set(bounds: ModelBoundsBox): void {
         this.bounds = bounds;
+        this.overlayExpandedSinceSync = false;
     }
 
     /**
@@ -102,6 +159,7 @@ export class ModelBoundsTracker {
     recompute(): void {
         const meshBounds = this.sources.meshBounds();
         const pcBounds = this.sources.pointCloudBounds();
+        this.overlayExpandedSinceSync = false;
 
         if (!meshBounds && !pcBounds) {
             this.bounds = null;
@@ -190,19 +248,16 @@ export class ModelBoundsTracker {
         coordinateAt: (index: number, axis: 0 | 1 | 2) => number,
     ): void {
         if (length === 0) return;
-        const isPlaceholderCube = (b: ModelBoundsBox): boolean =>
-            b.min.x === -100 && b.min.y === -100 && b.min.z === -100
-                && b.max.x === 100 && b.max.y === 100 && b.max.z === 100;
-        // The placeholder gives way at the first finite vertex, so a buffer of none keeps it.
-        let replace = this.bounds !== null && isPlaceholderCube(this.bounds);
+        // The placeholder (or any poisoned non-finite box) gives way at the first finite vertex.
+        let replace = this.bounds !== null && (isPlaceholderBounds(this.bounds) || !isUsableBounds(this.bounds.min, this.bounds.max));
         let expanded = false;
         for (let i = 0; i + 2 < length; i += stride) {
             const x = coordinateAt(i, 0);
             const y = coordinateAt(i, 1);
             const z = coordinateAt(i, 2);
             if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-            if (replace) { this.bounds = null; replace = false; }
-            this.fold(x, y, z);
+            if (replace) { this.bounds = null; replace = false; this.overlayExpandedSinceSync = true; }
+            if (this.fold(x, y, z)) this.overlayExpandedSinceSync = true;
             expanded = true;
         }
         if (!expanded || !this.bounds) return;
@@ -213,6 +268,7 @@ export class ModelBoundsTracker {
             if (this.bounds.max[axis] - this.bounds.min[axis] < 1e-3) {
                 this.bounds.max[axis] += 0.5;
                 this.bounds.min[axis] -= 0.5;
+                this.overlayExpandedSinceSync = true;
             }
         }
     }

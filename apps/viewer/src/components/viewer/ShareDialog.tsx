@@ -164,7 +164,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
 
   const resetLink = useCallback(() => { setLink(''); setCopied(false); }, []);
   const withdrawConsent = useCallback(() => setScopeConfirmed(false), []);
-  const { creating, createRoom } = useShareRoomCreation({ open, hasModel, collabRoomId, scope, setNotice, resetLink, withdrawConsent });
+  const creating = useShareRoomCreation({ open, hasModel, collabRoomId, awaitingConsent, scope, setNotice, resetLink, withdrawConsent });
 
   const mintRequest = useMemo(() => ({ open, hasModel, collabRoomId, isJoiner, seedInFlight, role }),
     [open, hasModel, collabRoomId, isJoiner, seedInFlight, role]);
@@ -273,7 +273,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
                 scope={scope}
                 onScopeChange={setScope}
                 editable={awaitingConsent}
-                onConfirm={() => { if (createRoom()) setScopeConfirmed(true); }}
+                onConfirm={() => setScopeConfirmed(true)}
                 loadedCount={models.size}
                 refusalId={noRoomToCreate ? refusalId : null}
                 seedableCount={seedableCount}

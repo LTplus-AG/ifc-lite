@@ -20,8 +20,8 @@
  * everything it imports load only when the panel shows.
  */
 
-import { useChanged } from '@/hooks/useChanged';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { AlertTriangle, CircleAlert, Info, Stethoscope } from 'lucide-react';
 import type { GeorefFindingCode, Severity } from '@ifc-lite/sdk/georef-doctor';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,8 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
+import { LazyByTypeMap } from '@ifc-lite/parser';
+import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
@@ -128,22 +130,39 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   }, [store, view, mutationVersion]);
   const [state, setState] = useState<CheckState>({ status: 'running' });
   const [open, setOpen] = useState(false);
-  if (useChanged([store, edits, mapUnitScale, modelId, siteKey]) && store) {
+
+  // Only an out-of-core store (lazy type index) waits for the scene to settle; every other load checks at once, as before.
+  // @raw-entity-enumeration-ok reads only the index's kind (lazy out-of-core or eager), never its members
+  const deferToSettle = store?.entityIndex?.byType instanceof LazyByTypeMap;
+  const relationshipsPending = deferToSettle && (store?.relationshipsPending ?? false);
+  if (useChanged([store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey]) && store) {
     setState({ status: 'running', previous: state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous : undefined });
   }
 
   useEffect(() => {
-    if (!store) return;
+    // Out of core, defer the whole-model STEP scan until streaming/finalization settles
+    // (#9623: `loading` clears before async scene finalize completes) so georef
+    // diagnostics never stall `scene.finalize` or run on a partial store.
+    if (!store || relationshipsPending) return;
     let live = true;
-    diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
-      (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
-      (error) => {
-        console.warn('[georef check] diagnosis failed', error);
-        if (live) setState({ status: 'failed' });
-      },
-    );
-    return () => { live = false; };
-  }, [store, edits, mapUnitScale, modelId, siteKey]);
+    const run = () => {
+      if (!live) return;
+      diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
+        (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
+        (error) => {
+          console.warn('[georef check] diagnosis failed', error);
+          if (live) setState({ status: 'failed' });
+        },
+      );
+    };
+    if (!deferToSettle || isSceneSettled()) {
+      run();
+      return () => { live = false; };
+    }
+    // Run on settle OR after the settle timeout so the section never wedges on "Checking…".
+    const cancel = afterSceneSettled(() => { if (live) run(); }, () => live);
+    return () => { live = false; cancel(); };
+  }, [store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey]);
 
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;

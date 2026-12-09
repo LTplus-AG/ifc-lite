@@ -11,7 +11,6 @@
 
 import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, Quantity } from '@ifc-lite/data';
-import type { RandomSource } from '@ifc-lite/encoding';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
@@ -21,7 +20,6 @@ import { serializeNominalValue } from './declared-property-type.js';
 import {
   type PropertySetContext,
   findUnitId,
-  generateGlobalId,
   resolveOwnerHistoryRef,
 } from './step-property-set-readers.js';
 
@@ -34,11 +32,12 @@ export function generatePropertySetEntities(
   psets: PropertySet[],
   willBeEmitted: (id: number) => boolean,
   effective: EffectiveEntityIndex,
-  typeOwnedPsetNames?: Set<string>,
-  random?: RandomSource,
-  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  typeOwnedPsetNames: Set<string> | undefined,
+  freshGlobalId: () => string,
+  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
@@ -61,6 +60,21 @@ export function generatePropertySetEntities(
     if (pset.properties.length === 0) continue;
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
+    const occurrences = new Map<string, number>();
+    const isDeletedMember = typeof ctx.mutationView?.isDeleted === 'function'
+      ? (id: number) => ctx.mutationView!.isDeleted(id)
+      : null;
+    const filteredSourceIds = isDeletedMember && members ? new Map<string, readonly number[]>() : null;
+    const liveSourceIds = (name: string): readonly number[] | undefined => {
+      const raw = members?.get(name);
+      if (!raw || !filteredSourceIds || !isDeletedMember) return raw;
+      let cached = filteredSourceIds.get(name);
+      if (!cached) {
+        cached = raw.some(isDeletedMember) ? raw.filter((id) => !isDeletedMember(id)) : raw;
+        filteredSourceIds.set(name, cached);
+      }
+      return cached;
+    };
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -68,7 +82,10 @@ export function generatePropertySetEntities(
       // it its IFC class: a list, enumerated, bounded, table, reference or
       // complex member re-serialized below would come back as flattened
       // single-value text (#5794).
-      const sourceMemberId = members?.get(prop.name);
+      const sourceIds = liveSourceIds(prop.name);
+      const occurrence = occurrences.get(prop.name) ?? 0;
+      if (sourceIds) occurrences.set(prop.name, occurrence + 1);
+      const sourceMemberId = sourceIds?.[occurrence];
       if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
         continue;
@@ -112,7 +129,8 @@ export function generatePropertySetEntities(
 
     const propRefs = propertyIds.map(id => `#${id}`).join(',');
     const stable = internalPropertySetIds(ctx, entityId, pset.name);
-    const globalId = stable?.set ?? generateGlobalId(random);
+    // A set that wholly replaces one from the file keeps its GlobalId (#12616).
+    const globalId = stable?.set ?? keptGlobalId?.(pset.name, 'set') ?? freshGlobalId();
 
     // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name','Description',(#props));
     const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',${sourceText?.get(pset.name)?.description ?? '$'},(${propRefs}));`;
@@ -125,7 +143,7 @@ export function generatePropertySetEntities(
       const relId = ctx.allocateExpressId();
       count++;
 
-      const relGlobalId = stable?.rel ?? generateGlobalId(random);
+      const relGlobalId = stable?.rel ?? keptGlobalId?.(pset.name, 'rel') ?? freshGlobalId();
       // #ID=IFCRELDEFINESBYPROPERTIES('GlobalId',#ownerHistory,$,$,(#entity),#pset);
       const relLine = `#${relId}=IFCRELDEFINESBYPROPERTIES('${relGlobalId}',${ownerHistoryRef},$,$,(#${entityId}),#${psetId});`;
       lines.push(relLine);
@@ -164,7 +182,7 @@ export function generateQuantitySetEntities(
   qsets: QuantitySet[],
   willBeEmitted: (id: number) => boolean,
   effective: EffectiveEntityIndex,
-  random?: RandomSource,
+  freshGlobalId: () => string,
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
@@ -190,7 +208,7 @@ export function generateQuantitySetEntities(
 
     const quantRefs = quantityIds.map(id => `#${id}`).join(',');
     const stable = derivedSetGlobalIds(ctx.mutationView, entityId, qset);
-    const globalId = stable?.set ?? generateGlobalId(random);
+    const globalId = stable?.set ?? freshGlobalId();
 
     // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name','Description','MethodOfMeasurement',(#quants));
     const text = sourceText?.get(qset.name);
@@ -204,7 +222,7 @@ export function generateQuantitySetEntities(
     const relId = ctx.allocateExpressId();
     count++;
 
-    const relGlobalId = stable?.rel ?? generateGlobalId(random);
+    const relGlobalId = stable?.rel ?? freshGlobalId();
     const relLine = `#${relId}=IFCRELDEFINESBYPROPERTIES('${relGlobalId}',${ownerHistoryRef},$,$,(#${entityId}),#${qsetId});`;
     lines.push(relLine);
   }

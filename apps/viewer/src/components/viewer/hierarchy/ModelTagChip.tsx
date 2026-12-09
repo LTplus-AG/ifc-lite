@@ -33,7 +33,7 @@ export function ModelTagChip({ tag, unresolved, onRemove, className }: ModelTagC
       className={cn(
         'inline-flex max-w-[9rem] items-center gap-1 rounded px-1.5 py-0.5 text-2xs leading-tight',
         broken
-          ? 'border border-dashed border-amber-500 text-amber-700 dark:text-amber-400'
+          ? 'border border-dashed border-foreground text-foreground'
           : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
         className,
       )}

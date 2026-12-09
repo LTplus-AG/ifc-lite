@@ -18,20 +18,34 @@ import { hook, skip, blankFile } from '@/test/blank-ifc-loader-harness.js';
 const bounds = { min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } };
 const coordinateInfo: CoordinateInfo = { originalBounds: bounds, shiftedBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false };
 const mesh: MeshData = { expressId: 31, positions: Float32Array.of(10,0,0,11,0,0,10,1,0), normals: new Float32Array(9), indices: Uint32Array.of(0,1,2), color: [0.6,0.6,0.6,1] };
+
+/** Records the next load's first-geometry milestones, shard enqueues and flat appends. */
+async function observeLoad() {
+  const milestones: string[] = [], calls: string[] = [], startLoad = loadTracer.startLoad.bind(loadTracer);
+  mock.method(loadTracer, 'startLoad', (...args: Parameters<typeof startLoad>) => {
+    const trace = startLoad(...args), milestone = trace.milestone.bind(trace);
+    mock.method(trace, 'milestone', (...mark: Parameters<typeof milestone>) => {
+      if (mark[0] === 'geometry.firstAppend' || mark[0] === 'geometry.firstVisible') milestones.push(mark[0]);
+      return milestone(...mark);
+    });
+    return trace;
+  });
+  const append = useViewerStore.getState().appendGeometryBatch;
+  const offShards = subscribeInstancedShards(event => { if (event.kind === 'enqueued') calls.push('shards'); });
+  // Publish forwarding observers through Zustand so the mounted hook gets
+  // the new callbacks; directly mutating an old state object would not.
+  await act(async () => useViewerStore.setState({
+    appendGeometryBatch: (...args: Parameters<typeof append>) => { calls.push(`append:${args[1].length}`);return append(...args); },
+  }));
+  await settle();
+  const restore = async () => { offShards(); await act(async () => useViewerStore.setState({ appendGeometryBatch: append })); };
+  return { milestones, calls, restore };
+}
 for (const flat of [false, true]) {
   it(`#7955 ${flat ? 'mixed flat/shard keeps one ordered flat append' : 'exact shard-only batch preserves main milestone and append sequence'}`, { skip }, async () => {
     assert.ok(hook);
     let release!: () => void, releaseFlat!: () => void, delivered = false, flatDelivered = false;
     const flatHeld = new Promise<void>(resolve => { releaseFlat = resolve; });
-    const milestones: string[] = [], startLoad = loadTracer.startLoad.bind(loadTracer);
-    mock.method(loadTracer, 'startLoad', (...args: Parameters<typeof startLoad>) => {
-      const trace = startLoad(...args), milestone = trace.milestone.bind(trace);
-      mock.method(trace, 'milestone', (...mark: Parameters<typeof milestone>) => {
-        if (mark[0] === 'geometry.firstAppend' || mark[0] === 'geometry.firstVisible') milestones.push(mark[0]);
-        return milestone(...mark);
-      });
-      return trace;
-    });
     const held = new Promise<void>(resolve => { release = resolve; });
     mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (): AsyncGenerator<StreamingGeometryEvent> {
       yield { type: 'start', totalEstimate: 1 };
@@ -43,15 +57,7 @@ for (const flat of [false, true]) {
       }
       yield { type: 'complete', coordinateInfo, totalMeshes: flat ? 1 : 2 };
     });
-    const state = useViewerStore.getState(), calls: string[] = [];
-    const append = state.appendGeometryBatch;
-    const offShards = subscribeInstancedShards(event => { if (event.kind === 'enqueued') calls.push('shards'); });
-    // Publish forwarding observers through Zustand so the mounted hook gets
-    // the new callbacks; directly mutating an old state object would not.
-    await act(async () => useViewerStore.setState({
-      appendGeometryBatch: (...args: Parameters<typeof append>) => { calls.push(`append:${args[1].length}`);return append(...args); },
-    }));
-    await settle();
+    const { milestones, calls, restore } = await observeLoad();
     const id = crypto.randomUUID(), pending = hook.loadFile(blankFile('METRE'), { kind: 'primary', modelId: id });
     try {
       await waitFor(() => delivered, 'loader consumed the batch and is waiting for completion');
@@ -72,9 +78,38 @@ for (const flat of [false, true]) {
       assert.equal(useViewerStore.getState().geometryStreamingActive, true);
     } finally {
       release();releaseFlat();await act(async () => pending);
-      offShards();
-      await act(async () => useViewerStore.setState({ appendGeometryBatch: append }));
+      await restore();
     }
     assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
   });
 }
+
+// #11390: an all-instanced exact load under the plan recorded no first frame until its stream ended.
+it('#11390 exact shard-only first batch under the global instance plan publishes a first frame, once', { skip }, async () => {
+  assert.ok(hook);
+  let release!: () => void, delivered = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (this: GeometryProcessor): AsyncGenerator<StreamingGeometryEvent> {
+    yield { type: 'start', totalEstimate: 1 };
+    this.onGlobalInstancingDecision?.(true); // the pool armed the plan (prepass columns)
+    yield { type: 'batch', meshes: [], instancedShards: [buildShardBytes(31)], coordinateInfo, totalSoFar: 1 };
+    yield { type: 'batch', meshes: [], instancedShards: [buildShardBytes(32)], coordinateInfo, totalSoFar: 2 };
+    delivered = true; await held;
+    yield { type: 'batch', meshes: [mesh], coordinateInfo, totalSoFar: 3 };
+    yield { type: 'complete', coordinateInfo, totalMeshes: 3 };
+  });
+  const { milestones, calls, restore } = await observeLoad();
+  const id = crypto.randomUUID(), pending = hook.loadFile(blankFile('METRE'), { kind: 'primary', modelId: id });
+  try {
+    await waitFor(() => delivered, 'loader consumed the shard-only batches');
+    await waitFor(() => milestones.includes('geometry.firstVisible'), 'first frame from the first shard-only batch');
+    assert.deepEqual(calls, ['shards', 'append:0', 'shards'], 'only the first shard-only batch publishes; later ones keep the flat throttle');
+    assert.deepEqual(milestones, ['geometry.firstAppend', 'geometry.firstVisible']);
+    assert.deepEqual(useViewerStore.getState().models.get(id)?.geometryResult?.coordinateInfo.shiftedBounds, bounds);
+  } finally {
+    release(); await act(async () => pending);
+    await restore();
+  }
+  assert.ok(calls.includes('append:1'), 'the flat mesh still appends');
+  assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
+});

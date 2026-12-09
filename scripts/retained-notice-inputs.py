@@ -46,7 +46,7 @@ def inputs(root):
         return names
 
     closures = {}
-    for name in ['ifc-lite-wasm', 'ifc-lite-diff-wasm', 'ifc-lite-rhino-wasm', 'ifc-lite-geoparquet-wasm']:
+    for name in ['ifc-lite-wasm', 'ifc-lite-diff-wasm', 'ifc-lite-rhino-wasm', 'ifc-lite-geoparquet-wasm', 'ifc-lite-semantic-wasm']:
         seen = set()
         external = []
         pending = [resolve(name)]

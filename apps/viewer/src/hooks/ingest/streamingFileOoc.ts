@@ -41,6 +41,13 @@ export interface StreamingFileOocCheck {
   retry?: boolean;
   readFeatureFlag?: (key: string) => unknown;
   workerCountOverride?: number;
+  /**
+   * Opt in to streaming. No load passes it yet: a streamed load's sparse pre-pass emits no affinity key, so repeated
+   * geometry is not co-located per batch and loses per-batch instancing. On an instancing-heavy model that is fatal
+   * (mixed-campus-1M: 31 M -> 98 M triangles, tab killed). Until the sparse stage carries affinity, an out-of-core load
+   * reads one whole-file buffer like any other load, and the sharded pre-pass routes its jobs with affinity.
+   */
+  allowStreaming?: boolean;
 }
 
 /**
@@ -49,6 +56,7 @@ export interface StreamingFileOocCheck {
  * allocating a contiguous whole-file `SharedArrayBuffer` on the main thread.
  */
 export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
+  if (input.allowStreaming !== true) return false;
   // A federated add never streams, explicit flag or not; a server-first load reads no ramp before the server answers.
   if (input.primary === false || input.serverFirst) return false;
   if (input.pointCloudFormat || headIsZip(input.headBuf)) return false;

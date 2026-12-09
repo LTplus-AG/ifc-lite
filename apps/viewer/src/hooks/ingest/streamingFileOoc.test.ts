@@ -79,6 +79,15 @@ describe('canStreamFileOutOfCore', () => {
     mergeLayers: false,
     kernel: makeKernel('exact', false),
     readFeatureFlag: oocOnRamp,
+    allowStreaming: true,
+  });
+
+  it('never streams without the explicit opt-in, so an armed out-of-core load reads one whole-file buffer', () => {
+    let rampReads = 0;
+    const ramp = (key: string) => { rampReads++; return oocOnRamp(key); };
+    assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: undefined, readFeatureFlag: ramp }), false);
+    assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: false, readFeatureFlag: ramp }), false);
+    assert.equal(rampReads, 0, 'the opt-in is checked before the ramp is read');
   });
 
   it('returns true for >= 200 MiB uncached plain IFC when out-of-core is armed, >= 2 workers are planned and global instancing is off', () => {

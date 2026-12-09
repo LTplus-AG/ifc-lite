@@ -9,9 +9,10 @@ import { drawnSectionPlane } from '@/lib/drawing/drawn-section-plane';
 import { resolveDxfExportGeoreference, buildDxfMapToWorldTransform } from '@/hooks/dxfExportGeoref';
 import { captureDxfReferenceFrame } from '@/hooks/dxfReferencePlane';
 import { ingestDxfText } from '@/hooks/ingest/dxfIngest';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { viewerOperation } from './contract';
 import { metadata, checkpoint, idSchema } from './analytics-common';
-import { disabled, invalidInput, stale, unavailable, parseJsonInput } from './refusals';
+import { disabled, internal, invalidInput, stale, unavailable, parseJsonInput } from './refusals';
 const applied = { type: 'object', properties: { applied: { type: 'boolean' } }, required: ['applied'], additionalProperties: false };
 const color = { type: 'string' as const, pattern: '^#[0-9a-fA-F]{6}$' };
 export const analyticsDrawingControlOperations = [
@@ -27,12 +28,14 @@ export const analyticsDrawingControlOperations = [
   }),
   viewerOperation<{ filename: string; content: string; units: 'm' | 'mm' | 'cm' | 'ft' | 'in'; register_to_drawing_plane: boolean }>(metadata('drawing.importDxf', 'drawing', 'Import DXF text through the exact native ingest service with explicit source units and optional frozen current drawing-plane registration. Await actual newly registered underlay; native parsing/empty/reference-unit failure returns an error.', ['configuration', 'view'], { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false }), {
     type: 'object', properties: { filename: { type: 'string', minLength: 5, maxLength: 200, pattern: '\\.dxf$' }, content: { type: 'string', minLength: 1, maxLength: 10000000 }, units: { type: 'string', enum: ['m', 'mm', 'cm', 'ft', 'in'] }, register_to_drawing_plane: { type: 'boolean' } }, required: ['filename', 'content', 'units', 'register_to_drawing_plane'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ filename: string; content: string; units: 'm' | 'mm' | 'cm' | 'ft' | 'in'; register_to_drawing_plane: boolean }>, (i, c) => {
+  } satisfies JSONSchemaType<{ filename: string; content: string; units: 'm' | 'mm' | 'cm' | 'ft' | 'in'; register_to_drawing_plane: boolean }>, async (i, c) => {
+    // Load the reader before reading the store, so the plane cannot change in between.
+    const reader = await loadDrawing2DHeavy().catch((err: unknown) => { throw internal('The DXF reader could not load. Reload the viewer and try again.', { cause: err instanceof Error ? err.message : String(err) }); });
     const s = useViewerStore.getState(); const plane = s.drawing2D?.config.plane; if (i.register_to_drawing_plane && !plane) throw unavailable('Generate a cardinal drawing plane before importing a registered reference.');
     const referenceFrame = i.register_to_drawing_plane && plane ? captureDxfReferenceFrame(s, plane) : undefined;
     checkpoint(c);
     return c.commit(() => {
-      const id = ingestDxfText(i.content, i.filename, { units: i.units, referenceFrame });
+      const id = ingestDxfText(reader, i.content, i.filename, { units: i.units, referenceFrame });
       if (!id) throw invalidInput('invalid-value', 'DXF content must describe a supported drawing with drawable entities.');
       return { id };
     });

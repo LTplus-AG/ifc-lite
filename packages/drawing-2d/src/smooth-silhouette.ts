@@ -32,7 +32,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingLine, Point2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { vec3Dot } from './math.js';
-import { projectPointForPlane, signedDepth } from './projection-bands.js';
+import { projectPointForPlane, signedDepth } from './projection-depth.js';
 import { getVertex, OPAQUE_ALPHA } from './raster-core.js';
 
 /**

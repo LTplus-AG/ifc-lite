@@ -34,7 +34,7 @@ import {
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
-import { applyDxfPlacement } from './dxf/convert.js';
+import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';

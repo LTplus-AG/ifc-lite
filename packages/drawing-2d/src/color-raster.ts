@@ -48,7 +48,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { EPSILON } from './math.js';
-import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-bands.js';
+import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-depth.js';
 import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA, pixelArea2 } from './raster-core.js';
 
 /** Ambient term: the darkest a fully edge-on face may go. */

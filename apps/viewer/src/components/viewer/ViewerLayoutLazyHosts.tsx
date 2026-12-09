@@ -11,7 +11,7 @@
 import { Suspense, useCallback, useLayoutEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
-import { registerKeyboardBinding, registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { KEYBOARD_PRIORITY, registerKeyboardBinding, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { useViewerStore } from '@/store';
 
@@ -94,12 +94,10 @@ export function SearchModalHost() {
   const [ready, setReady] = useState(false);
   const markReady = useCallback(() => setReady(true), []);
 
-  // Keep the global Ctrl/Cmd+Shift+F toggle active until SearchModal itself
-  // commits and registers its own global/modal bindings, avoiding a dead window
-  // while the SearchModal chunk is downloading.
+  // Own the toggle and dismissal until SearchModal and its Dialog commit.
   useLayoutEffect(() => {
     if (ready) return;
-    return registerKeyboardCommand('search.openAdvanced', () => {
+    const removeToggle = registerKeyboardCommand('search.openAdvanced', () => {
       const state = useViewerStore.getState();
       if (state.searchModalOpen) state.setSearchModalOpen(false);
       else {
@@ -107,6 +105,15 @@ export function SearchModalHost() {
         state.setSearchModalOpen(true);
       }
     }, { allowInTextEntry: true });
+    const removeEscape = registerKeyboardCommand('ui.closeOverlay', () => {
+      useViewerStore.getState().setSearchModalOpen(false);
+    }, {
+      active: () => useViewerStore.getState().searchModalOpen,
+      priority: KEYBOARD_PRIORITY.activeOverlay,
+      allowInTextEntry: true,
+      ignoreModifiers: true,
+    });
+    return () => { removeToggle(); removeEscape(); };
   }, [ready]);
 
   if (!mounted) return null;

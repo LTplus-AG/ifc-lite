@@ -56,6 +56,7 @@ if (args.includes('--expect-lazy')) {
     '/lib/geo/cesium-bridge.ts',
     '/packages/geo/dist/egm96-undulation-data.js',
     '/components/viewer/PropertiesPanel.tsx',
+    '/components/viewer/SearchModal.tsx',
     '/components/viewer/ExportDialog.tsx',
     '/lib/collab/collab-session-runtime.ts',
     '/packages/renderer/src/pointcloud/point-cloud-renderer.ts',

@@ -463,6 +463,44 @@ test('#13016 consumes Escape while the context menu downloads', async ({ page })
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId)).toBe(wallId);
 });
 
+test('#13016 consumes Escape while advanced search downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'SearchModal');
+  const dialog = page.getByRole('dialog', { name: 'Advanced Search' });
+  const shortcut = 'ControlOrMeta+Shift+F';
+  const searchState = () => page.evaluate(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return { open: state.searchModalOpen, selected: state.selectedEntityId };
+  });
+  let selectedId: number;
+  try {
+    await loadArchitectureSample(page);
+    selectedId = await page.evaluate(() => {
+      const state = globalThis.__ifc_lite_viewer_store__.getState();
+      const [modelId, model] = [...state.models][0];
+      const id = state.toGlobalId(modelId, model.geometryResult!.meshes[0].expressId);
+      state.setSelectedEntityId(id);
+      return id;
+    });
+    await page.locator('canvas[data-viewport="main"]').focus();
+    const requested = page.waitForRequest(chunk.pattern);
+    await page.keyboard.press(shortcut);
+    await requested;
+    expect(await searchState()).toEqual({ open: true, selected: selectedId });
+    await page.keyboard.press('Escape');
+    expect(await searchState()).toEqual({ open: false, selected: selectedId });
+  } finally {
+    chunk.release();
+  }
+
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press(shortcut);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: 'Advanced search query' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(await searchState()).toEqual({ open: false, selected: selectedId });
+});
+
 test('#13016 shows one HUD status while the globe downloads', async ({ page }) => {
   const chunk = await holdViewerChunk(page, 'CesiumOverlay');
   try {

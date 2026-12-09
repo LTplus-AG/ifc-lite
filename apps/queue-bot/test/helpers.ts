@@ -27,7 +27,10 @@ export const POLICY_TEXT = readFileSync(POLICY_PATH, 'utf8');
 /** Keep the shared fixture loadable when the revert oracle restores the old parser. */
 export function rawFixturePolicy(): Record<string, unknown> {
   const data = parseYaml(POLICY_TEXT) as Record<string, unknown>;
-  delete (data.batching as Record<string, unknown>).min_size;
+  const batching = data.batching as Record<string, unknown>;
+  delete batching.min_size;
+  // Pin the adaptive threshold so batch-size tests don't follow production tuning.
+  batching.adaptive_below_failure_rate = 0.3;
   return data;
 }
 

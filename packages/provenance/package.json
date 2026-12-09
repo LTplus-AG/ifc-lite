@@ -4,6 +4,7 @@
   "private": true,
   "description": "Canonical node-hash specification and certificate library for proof-carrying model changes.",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

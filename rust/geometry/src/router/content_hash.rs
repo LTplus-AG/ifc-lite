@@ -21,7 +21,8 @@
 
 use crate::geom_hash::mix64;
 use ifc_lite_core::{
-    express_id::parse_express_id, parser::StepRecord, step_encoding::step_string_literal_end, EntityDecoder,
+    express_id::parse_express_id, parser::StepRecord,
+    step_encoding::{find_ref_or_quote, step_string_literal_end}, EntityDecoder,
 };
 use rustc_hash::FxHashMap;
 
@@ -339,49 +340,29 @@ fn sig_walk_bytes(
     let len = bytes.len();
     // Skip a leading `#<id>=` (only when the `=` precedes the first `(`).
     let mut i = 0;
-    {
-        let mut k = 0;
-        while k < len && bytes[k] != b'(' && bytes[k] != b'=' {
-            k += 1;
-        }
-        if k < len && bytes[k] == b'=' {
-            i = k + 1;
-        }
-    }
+    let mut k = 0;
+    while k < len && bytes[k] != b'(' && bytes[k] != b'=' { k += 1; }
+    if k < len && bytes[k] == b'=' { i = k + 1; }
     let mut acc = fold(0, 0x5EED_5EED);
     let mut lit_start = i;
     while i < len {
-        let c = bytes[i];
-        if c == b'\'' {
-            // One rule for where a literal ends: `''` and a PAGE directive's
-            // apostrophe operand (`'Para \S\' 5'`) stay inside it (#7589). A
-            // string that never closes swallows the rest as literal bytes.
+        let Some(rel) = find_ref_or_quote(&bytes[i..]) else { break; };
+        i += rel;
+        if bytes[i] == b'\'' {
+            // One rule for literal end (`''` and `\S\'` stay inside, #7589).
             match step_string_literal_end(bytes, i) {
-                Some(end) => {
-                    i = end;
-                    continue;
-                }
+                Some(end) => { i = end; continue; }
                 None => break,
             }
         }
-        if c == b'#' && i + 1 < len && bytes[i + 1].is_ascii_digit() {
+        if i + 1 < len && bytes[i + 1].is_ascii_digit() {
             acc = fold_bytes(acc, &bytes[lit_start..i]);
             let mut j = i + 1;
-            while j < len && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
+            while j < len && bytes[j].is_ascii_digit() { j += 1; }
             let child = match parse_express_id(&bytes[i + 1..j]) {
                 Some(rid) => sig_entity(decoder, rid, memo, depth + 1, refused, false),
-                // A ref above `u32::MAX` refuses rather than wrapping onto a
-                // real low-numbered entity (issue #3421) — treated the same
-                // as an unresolvable reference: the fixed sentinel above,
-                // not the id, so structurally identical-but-renumbered files
-                // still collide. Counted (issue #3752): the hash stays
-                // correct, but a refusal here used to leave no trace at all.
-                None => {
-                    *refused += 1;
-                    fold(0, 0x00BA_D0BA_D0BA_D000)
-                }
+                // Ref > u32::MAX (#3421/#3752): fixed sentinel keeps renumbering invariance.
+                None => { *refused += 1; fold(0, 0x00BA_D0BA_D0BA_D000) }
             };
             acc = fold(fold(fold(acc, 1), child as u64), (child >> 64) as u64);
             i = j;
@@ -391,6 +372,19 @@ fn sig_walk_bytes(
         i += 1;
     }
     fold_bytes(acc, &bytes[lit_start..len])
+}
+
+impl super::GeometryRouter {
+    /// Zero-allocation variant of [`Self::geometry_routing_key`] that extracts
+    /// the product's `Representation` reference directly from its raw STEP bytes
+    /// via [`StepRecord::ref_at`], avoiding full `DecodedEntity` allocation for
+    /// tens of thousands of products during streaming affinity prepass.
+    pub fn geometry_routing_key_from_bytes(&self, raw: &[u8], decoder: &mut EntityDecoder) -> Option<u128> {
+        let rep = StepRecord::parse(raw)?.ref_at(ifc_lite_core::slot::IfcProduct::REPRESENTATION.index())?;
+        let mut memo = self.content_sig_memo.borrow_mut();
+        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
+        Some(item_signature(decoder, rep, &mut memo, &mut refused))
+    }
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 import { drawAnnotationTexts, drawDxfUnderlaysScreenSpace } from './drawing-underlays';
 import { drawReferenceImages } from './drawing-reference-images';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock, usePrintedSheetState } from '@/lib/drawing/sheet-title-block';
 import React, { useRef, useState, useEffect } from 'react';
 import {
   GraphicOverrideEngine,
@@ -24,10 +24,12 @@ import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnno
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
+import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
@@ -240,6 +242,7 @@ export function Drawing2DCanvas({
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   // Resolved once per (model set, polygon set) change, never per draw frame.
   const getElementProperties = useDrawingElementPropertiesLookup(drawing, overrideEngine, overridesEnabled);
+  const printedSheet = usePrintedSheetState(sheetEnabled && activeSheet !== null); // what the sheet's north arrow and title block read
   useEffect(() => canvasRef.current ? registerActiveDrawingCanvas(canvasRef.current, snapshotSourceDrawing) : undefined, [snapshotSourceDrawing]);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -290,13 +293,8 @@ export function Drawing2DCanvas({
       const frame = activeSheet.frame;
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
-      const northArrow = activeSheet.northArrow;
-      const drawingBounds = {
-        minX: drawing.bounds.min.x,
-        minY: drawing.bounds.min.y,
-        maxX: drawing.bounds.max.x,
-        maxY: drawing.bounds.max.y,
-      };
+      const northArrow = sheetNorthArrow(snapshotSourceDrawing, activeSheet.northArrow, { axis: sectionAxis }, printedSheet); // same resolver as the SVG export
+      const drawingBounds = sheetBoundsForDrawing(drawing);
 
       // Flips, cache read and the axis-corrected transform all come from the
       // ONE resolver the print/export path also calls (`resolveSheetTransform`)
@@ -316,6 +314,7 @@ export function Drawing2DCanvas({
         axis: sectionAxis,
         isPinned: Boolean(isPinned),
         cached: cachedSheetTransformRef?.current,
+        levelMarkers: drawing.levelMarkers,
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
@@ -326,9 +325,8 @@ export function Drawing2DCanvas({
         cachedSheetTransformRef.current = { ...drawingTransform, key: resolved.key };
       }
       // The title block states the placed scale, as the export prints it (#11581).
-      const titleBlock = titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor);
+      const titleBlock = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor, { axis: sectionAxis }, printedSheet); // the export's resolver (#12572)
 
-      // Helper: convert sheet mm to screen pixels
       const mmToScreen = (mm: number) => mm * transform.scale;
       const mmToScreenX = (x: number) => x * transform.scale + transform.x;
       const mmToScreenY = (y: number) => y * transform.scale + transform.y;
@@ -748,11 +746,12 @@ export function Drawing2DCanvas({
           (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
-
-        // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
+        // Point-cloud scan overlay (issue #1805) — on top of the
         // cut geometry. `scanPoints` are already in the same drawing space
         // as `cutPolygons`/`lines`, so the same `modelToScreen` applies.
         drawScanSectionScreenSpace(ctx, scanPoints, modelToScreen, scanOpacity, scanOutline);
+        // Level markers over the scan, as the sheet SVG layers them.
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm)), undefined, mmToScreen); // default black ink: sheets stay on white paper
       };
 
       drawModelContent();
@@ -1108,7 +1107,6 @@ export function Drawing2DCanvas({
         // 8 px floor so labels stay legible when zoomed way out.
         (worldHeight) => Math.max(8, worldHeight * transform.scale),
       );
-
       // Point-cloud scan overlay (issue #1805) — same drawing-space content
       // as `cutPolygons`/`lines`, so it uses the identical direct scale/
       // translate the main content used before `ctx.restore()`.
@@ -1119,6 +1117,8 @@ export function Drawing2DCanvas({
         scanOpacity,
         scanOutline,
       );
+      // Level markers over the scan, as the SVG export layers them.
+      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1463,7 +1463,7 @@ export function Drawing2DCanvas({
       }
     }
     markActiveDrawingCanvasRendered(canvas, snapshotSourceDrawing, textAnnotationEditing === null);
-  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, sectionAxis, isPinned, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
+  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, printedSheet, sectionAxis, isPinned, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
 
   return (
     <canvas

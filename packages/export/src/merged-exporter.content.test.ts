@@ -377,6 +377,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
   it('still unifies a property set whose members are the same', async () => {
     const { content, warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', withPset('b', 'a', 21))]);
     expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(1);
+    expect(dangling(content)).toEqual([]);
     expect(keptApart(warnings)).toEqual([]);
   });
 
@@ -702,7 +704,15 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ];
     const looped = await merge([await model('a', cyclic('a', 20, 21)), await model('b', cyclic('b', 50, 51))]);
     expect(linesOf(looped.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(linesOf(looped.content, 'IFCCOMPLEXPROPERTY')).toHaveLength(2); // the later cycle has no owner left (#12718)
+    expect(dangling(looped.content)).toEqual([]);
     expect(keptApart(looped.warnings)).toEqual([]);
+    // A cycle another written set still names is kept whole.
+    const named = [...cyclic('b', 50, 51), `#35=IFCPROPERTYSET('${guid('psetlive')}',$,'Pset_Live',$,(#50));`, `#36=IFCRELDEFINESBYPROPERTIES('${guid('rlive')}',$,$,$,(#7),#35);`];
+    const live = await merge([await model('a', cyclic('a', 20, 21)), await model('b', named)]);
+    expect(linesOf(live.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(live.content, 'IFCCOMPLEXPROPERTY')).toHaveLength(4);
+    expect(dangling(live.content)).toEqual([]);
 
     const qtoGuid = guid('qtocomplex');
     const withQto = (tag: string, length: string) => [
@@ -1626,6 +1636,74 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       const pair = await merge([await model('a', ifc4('2024-02-29T10:30:15')), await model('b', ifc4(date))], { schema: 'IFC2X3' });
       expect(linesOf(pair.content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
     }
+  });
+
+  it('withholds orphaned members of unified property, complex-property, and quantity sets while keeping shared and selected members (#12718)', async () => {
+    // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
+    const complexPset = (tag: string) => [
+      ...building(tag),
+      "#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);",
+      "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));",
+      `#30=IFCPROPERTYSET('${guid('psetcmplx')}',$,'Pset_Complex',$,(#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdc${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const complexMerged = await merge([await model('a', complexPset('a')), await model('b', complexPset('b'))]);
+    expect(linesOf(complexMerged.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(linesOf(complexMerged.content, 'IFCCOMPLEXPROPERTY')).toHaveLength(1);
+    expect(linesOf(complexMerged.content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(1);
+    expect(dangling(complexMerged.content)).toEqual([]);
+
+    // 2. Unified IfcElementQuantity with nested IfcPhysicalComplexQuantity drops orphaned quantities.
+    const qtoSet = (tag: string) => [
+      ...building(tag),
+      "#20=IFCQUANTITYLENGTH('Width',$,$,1.5,$);",
+      "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);",
+      `#30=IFCELEMENTQUANTITY('${guid('qtoown')}',$,'Qto_Own',$,$,(#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdq${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const qtoMerged = await merge([await model('a', qtoSet('a')), await model('b', qtoSet('b'))]);
+    expect(linesOf(qtoMerged.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(linesOf(qtoMerged.content, 'IFCPHYSICALCOMPLEXQUANTITY')).toHaveLength(1);
+    expect(linesOf(qtoMerged.content, 'IFCQUANTITYLENGTH')).toHaveLength(1);
+    expect(dangling(qtoMerged.content)).toEqual([]);
+
+    // 3. A member shared with a surviving property set stays written.
+    const sharedB = [
+      ...withPset('b', 'a', 20),
+      `#35=IFCPROPERTYSET('${guid('psetother')}',$,'Pset_Other',$,(#20));`,
+      `#36=IFCRELDEFINESBYPROPERTIES('${guid('rdpother')}',$,$,$,(#7),#35);`,
+    ];
+    const sharedMerged = await merge([await model('a', withPset('a', 'a', 20)), await model('b', sharedB)]);
+    expect(linesOf(sharedMerged.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(sharedMerged.content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(2);
+    expect(dangling(sharedMerged.content)).toEqual([]);
+    // Each set names its own model's member: a count would not see `Pset_Other` pointing at model a's.
+    const memberOf = (name: string) => /\(#(\d+)\)\);$/.exec(linesOf(sharedMerged.content, 'IFCPROPERTYSET').find(line => line.includes(`'${name}'`))!)![1];
+    const [own, other] = [memberOf('Pset_Own'), memberOf('Pset_Other')];
+    expect(own).not.toBe(other);
+    for (const id of [own, other]) expect(sharedMerged.content).toMatch(new RegExp(`^#${id}=IFCPROPERTYSINGLEVALUE\\(`, 'm'));
+
+    // 4. An explicitly isolated member survives even when its owning property set unifies.
+    const selectedMerged = await merge(
+      [await model('a', withPset('a', 'a', 20)), await model('b', withPset('b', 'a', 20))],
+      { visibleOnly: true, isolatedEntityIdsByModel: new Map([['b', new Set([6, 20, 30])]]) },
+    );
+    expect(linesOf(selectedMerged.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(linesOf(selectedMerged.content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(2);
+    expect(dangling(selectedMerged.content)).toEqual([]);
+
+    // 5. A set naming a non-unit record through IfcPropertyReferenceValue is unverified even when equal: kept apart, nothing withheld.
+    const refSet = (tag: string) => [
+      ...building(tag),
+      "#50=IFCMATERIAL('Paint',$,$);",
+      "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);",
+      "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));",
+      `#30=IFCPROPERTYSET('${guid('psetref')}',$,'Pset_Ref',$,(#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdr${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const refMerged = await merge([await model('a', refSet('a')), await model('b', refSet('b'))]);
+    for (const type of ['IFCPROPERTYSET', 'IFCCOMPLEXPROPERTY', 'IFCPROPERTYREFERENCEVALUE', 'IFCMATERIAL']) expect(linesOf(refMerged.content, type)).toHaveLength(2);
+    expect(dangling(refMerged.content)).toEqual([]);
   });
 
   it('re-stamps the second of two identical local copies under A\'s GlobalId without a kept-apart warning (#12719)', async () => {

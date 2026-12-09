@@ -37,16 +37,16 @@ pub(super) fn emit_planned_jobs_chunk(
     if jobs.is_empty() {
         return Ok(());
     }
-    let arr = js_sys::Uint32Array::new_with_length((jobs.len() * 3) as u32);
-    let aff = js_sys::Uint32Array::new_with_length(jobs.len() as u32);
-    let mut idx = 0u32;
+    let mut jobs_buf = Vec::with_capacity(jobs.len() * 3);
+    let mut aff_buf = Vec::with_capacity(jobs.len());
     for (j, &(id, start, end, _)) in jobs.iter().enumerate() {
-        arr.set_index(idx, id);
-        arr.set_index(idx + 1, start as u32);
-        arr.set_index(idx + 2, end as u32);
-        idx += 3;
-        aff.set_index(j as u32, affinity.get(j).copied().unwrap_or(id));
+        jobs_buf.push(id);
+        jobs_buf.push(start as u32);
+        jobs_buf.push(end as u32);
+        aff_buf.push(affinity.get(j).copied().unwrap_or(id));
     }
+    let arr = js_sys::Uint32Array::from(jobs_buf.as_slice());
+    let aff = js_sys::Uint32Array::from(aff_buf.as_slice());
     let event = js_sys::Object::new();
     crate::api::set_js_prop(&event, "type", &"jobs".into());
     crate::api::set_js_prop(&event, "jobs", &arr);

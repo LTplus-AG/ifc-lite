@@ -369,6 +369,8 @@ fn an_element_with_two_same_name_sets_is_named_when_the_later_relation_is_wrappe
 fn a_property_set_whose_members_are_the_same_still_unifies() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 1, "orphaned member from model b must be withheld:\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -767,7 +769,19 @@ fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely()
     };
     let (out, warnings) = merge(&pair(cyclic("a", 20, 21), cyclic("b", 50, 51)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCCOMPLEXPROPERTY").len(), 2, "the later cycle has no owner left (#12718):\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert_eq!(warnings, Vec::<String>::new());
+    // A cycle another written set still names is kept whole.
+    let mut named = cyclic("b", 50, 51);
+    named.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Live',$,(#50));", guid("psetlive")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rlive")),
+    ]);
+    let (live, _) = merge(&pair(cyclic("a", 20, 21), named), &ifc4());
+    assert_eq!(lines_of(&live, "IFCPROPERTYSET").len(), 2, "{live}");
+    assert_eq!(lines_of(&live, "IFCCOMPLEXPROPERTY").len(), 4, "{live}");
+    assert!(dangling(&live).is_empty(), "{:?}\n{live}", dangling(&live));
 
     let qto_guid = guid("qtocomplex");
     let with_qto = |tag: &str, length: &str| {
@@ -1675,6 +1689,96 @@ fn work_plan_downgrade_compares_durations_in_seconds_12720() {
 }
 
 #[test]
+fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_members_12718() {
+    // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
+    let complex_pset = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Complex',$,(#21));", guid("psetcmplx")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdc{tag}"))),
+        ]);
+        lines
+    };
+    let (complex_out, _) = merge(&pair(complex_pset("a"), complex_pset("b")), &ifc4());
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSET").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCCOMPLEXPROPERTY").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSINGLEVALUE").len(), 1, "{complex_out}");
+    assert!(dangling(&complex_out).is_empty(), "{:?}\n{complex_out}", dangling(&complex_out));
+
+    // 2. Unified IfcElementQuantity with nested IfcPhysicalComplexQuantity drops orphaned quantities.
+    let qto_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCQUANTITYLENGTH('Width',$,$,1.5,$);".into(),
+            "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);".into(),
+            format!("#30=IFCELEMENTQUANTITY('{}',$,'Qto_Own',$,$,(#21));", guid("qtoown")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+    let (qto_out, _) = merge(&pair(qto_set("a"), qto_set("b")), &ifc4());
+    assert_eq!(lines_of(&qto_out, "IFCELEMENTQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCPHYSICALCOMPLEXQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCQUANTITYLENGTH").len(), 1, "{qto_out}");
+    assert!(dangling(&qto_out).is_empty(), "{:?}\n{qto_out}", dangling(&qto_out));
+
+    // 3. A member shared with a surviving property set stays written.
+    let mut shared_b = with_pset("b", "a", 20);
+    shared_b.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Other',$,(#20));", guid("psetother")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rdpother")),
+    ]);
+    let (shared_out, _) = merge(&pair(with_pset("a", "a", 20), shared_b), &ifc4());
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSET").len(), 2, "{shared_out}");
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{shared_out}");
+    assert!(dangling(&shared_out).is_empty(), "{:?}\n{shared_out}", dangling(&shared_out));
+    // Each set names its own model's member: a count would not see `Pset_Other` pointing at model a's.
+    let member_of = |name: &str| {
+        let set = lines_of(&shared_out, "IFCPROPERTYSET").into_iter().find(|line| line.contains(&format!("'{name}'"))).expect(name);
+        set.rsplit_once("(#").and_then(|(_, tail)| tail.split_once(')')).map(|(id, _)| id.to_string()).expect(set)
+    };
+    let (own, other) = (member_of("Pset_Own"), member_of("Pset_Other"));
+    assert_ne!(own, other, "{shared_out}");
+    for id in [&own, &other] {
+        assert!(shared_out.lines().any(|line| line.starts_with(&format!("#{id}=IFCPROPERTYSINGLEVALUE("))), "#{id} in\n{shared_out}");
+    }
+
+    // 4. An explicitly selected member survives even when its owning property set unifies.
+    let a_str = file("IFC4", &with_pset("a", "a", 20));
+    let b_str = file("IFC4", &with_pset("b", "a", 20));
+    let (selected_out, _) = export_merged_models(
+        &[
+            MergedModel { content: a_str.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b_str.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 20, 30, 31]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSET").len(), 1, "{selected_out}");
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{selected_out}");
+    assert!(dangling(&selected_out).is_empty(), "{:?}\n{selected_out}", dangling(&selected_out));
+
+    // 5. A set naming a non-unit record through IfcPropertyReferenceValue is unverified even when equal: kept apart, nothing withheld.
+    let ref_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#50=IFCMATERIAL('Paint',$,$);".into(),
+            "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Ref',$,(#21));", guid("psetref")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdr{tag}"))),
+        ]);
+        lines
+    };
+    let (ref_out, _) = merge(&pair(ref_set("a"), ref_set("b")), &ifc4());
+    for ty in ["IFCPROPERTYSET", "IFCCOMPLEXPROPERTY", "IFCPROPERTYREFERENCEVALUE", "IFCMATERIAL"] {
+        assert_eq!(lines_of(&ref_out, ty).len(), 2, "{ty}:\n{ref_out}");
+    }
+    assert!(dangling(&ref_out).is_empty(), "{:?}\n{ref_out}", dangling(&ref_out));
+}
+
+#[test]
 fn re_stamps_the_second_of_two_identical_local_copies_without_warning() {
     let mut b = building("b", &Building::default());
     b.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
@@ -2047,4 +2151,57 @@ fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container(
     let (dropped_out, dropped_stats) = export_merged_models(&empty_models, &opts);
     assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
     assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
+}
+
+#[test]
+fn a_unified_property_set_respects_product_shape_retention_12718() {
+    // A shape aspect in a unified IfcDoorLiningProperties names the later wall's
+    // shape. Shape retention still depends on whether a surviving wall uses it.
+    let wall = |height: &str, extra: &[String]| {
+        let mut lines: Vec<String> = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,(#10),#20);", guid("proj")),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#30=IFCLOCALPLACEMENT($,#31);".into(),
+            "#31=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            format!("#40=IFCWALL('{}',$,'W',$,$,#30,#50,$,$);", guid("wall")),
+            "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));".into(),
+            "#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));".into(),
+            format!("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,{height});"),
+            "#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+            "#54=IFCDIRECTION((0.,0.,1.));".into(),
+        ];
+        lines.extend(extra.iter().cloned());
+        lines
+    };
+    let lining = |aspect: &str, rel: &str| vec![
+        format!("#70=IFCDOORLININGPROPERTIES('{}',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,{aspect},$,$);", guid("lining")),
+        format!("#80=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#40),#70);", guid(rel)),
+    ];
+    let first = wall("5.", &lining("$", "rl1"));
+    for shared in [false, true] {
+        let later_wall = |member: &str| {
+            let mut extra = lining(member, "rl2");
+            if member == "#71" {
+                extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+            }
+            if shared {
+                extra.push(format!("#41=IFCWALL('{}',$,'Shared',$,$,#30,#50,$,$);", guid("shared")));
+            }
+            wall("3.", &extra)
+        };
+        let (baseline, _) = merge(&pair(first.clone(), later_wall("$")), &ifc4());
+        assert_eq!(lines_of(&baseline, "IFCPRODUCTDEFINITIONSHAPE").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCLOCALPLACEMENT").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCDOORLININGPROPERTIES").len(), 1, "{baseline}");
+        assert!(dangling(&baseline).is_empty(), "{:?}\n{baseline}", dangling(&baseline));
+        // Exercise the shape aspect and loose references directly to the shape and placement roots.
+        for member in ["#71", "#50", "#30"] {
+            let (out, _) = merge(&pair(first.clone(), later_wall(member)), &ifc4());
+            assert_eq!(out, baseline, "shared={shared}, member={member}");
+        }
+    }
 }

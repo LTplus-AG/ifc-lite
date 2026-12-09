@@ -49,6 +49,7 @@ export interface RecordOrigin {
   origin: ModelOrigin;
   span: RecordSpan;
   key?: string | null;
+  sourceKey?: string | null;
   shape?: ShapeSlots | null;
 }
 
@@ -64,7 +65,7 @@ function lineOf(origin: ModelOrigin, id: number): string | undefined {
   return member === undefined ? undefined : textOf(origin.bytes, member);
 }
 
-function contentKeyOf({ origin, span }: RecordOrigin): string | null {
+function contentKeyOf(origin: ModelOrigin, span: RecordSpan): string | null {
   const normalized = normalizeRecordForContentKey(origin, span);
   if (normalized === null) return null;
   return stepContentKey(normalized, id => {
@@ -98,7 +99,15 @@ function cachedShape(r: RecordOrigin): ShapeSlots | null {
 
 /** `r`'s content key, read once: a self-merge, or N models repeating one record, reads the earlier once. */
 function cachedKey(r: RecordOrigin): string | null {
-  return r.key !== undefined ? r.key : (r.key = contentKeyOf(r));
+  return r.key !== undefined ? r.key : (r.key = contentKeyOf(r.origin, r.span));
+}
+
+/** A same-schema downgrade must also agree on the authored content it could discard. */
+function downgradeSourceKey(record: RecordOrigin): string | null {
+  if (record.sourceKey === undefined) {
+    record.sourceKey = contentKeyOf({ ...record.origin, targetSchema: undefined }, record.span);
+  }
+  return record.sourceKey;
 }
 
 /**
@@ -115,6 +124,11 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
   // `null` means the compound expansion budget was exceeded or normalisation failed, so unverified records stay separate.
   const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
   if (earlierKey === null || laterKey === null || earlierKey !== laterKey) return false;
+  const { schema, targetSchema } = earlier.origin;
+  if (targetSchema === 'IFC2X3' && schema !== targetSchema && schema === later.origin.schema && targetSchema === later.origin.targetSchema) {
+    const source = downgradeSourceKey(earlier);
+    if (source === null || source !== downgradeSourceKey(later)) return false;
+  }
   // A product's placement and representation, by what they reach (#13040).
   const earlierShape = cachedShape(earlier), laterShape = cachedShape(later);
   return earlierShape !== null && laterShape !== null && slotsAgree(earlierShape, laterShape);

@@ -127,7 +127,7 @@ impl<'a> Origin<'a> {
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
-        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), shape: OnceCell::new() }
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), source_key: OnceCell::new(), shape: OnceCell::new() }
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
@@ -143,16 +143,25 @@ pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
     line: &'a [u8],
     key: OnceCell<Option<String>>,
+    source_key: OnceCell<Option<String>>,
     shape: OnceCell<Option<Slots>>,
 }
 
 impl SourceRecord<'_> {
-    fn key(&self) -> Option<&str> {
+    fn key_for(&self, target_schema: &'static str) -> Option<String> {
         let o = self.origin;
-        self.key.get_or_init(|| keyed_record(self.line, &KeySource {
-            schema: o.schema, target_schema: o.target_schema, factors: o.factors, record: &|id| o.line(id),
+        keyed_record(self.line, &KeySource {
+            schema: o.schema, target_schema, factors: o.factors, record: &|id| o.line(id),
             time_scale: &|| *o.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(o.content)),
-        })).as_deref()
+        })
+    }
+
+    fn key(&self) -> Option<&str> {
+        self.key.get_or_init(|| self.key_for(self.origin.target_schema)).as_deref()
+    }
+
+    fn source_key(&self) -> Option<&str> {
+        self.source_key.get_or_init(|| self.key_for(self.origin.schema)).as_deref()
     }
 
     /// A product's placement and representation as digests (#13040).
@@ -173,7 +182,11 @@ impl SourceRecord<'_> {
     /// its placement and representation reach. `None` on either side is
     /// unverified, so no match.
     fn matches(&self, other: &SourceRecord) -> bool {
+        let (schema, target) = (self.origin.schema, self.origin.target_schema);
+        let same_schema_downgrade = target == "IFC2X3" && schema != target
+            && other.origin.schema == schema && other.origin.target_schema == target;
         self.key().zip(other.key()).is_some_and(|(a, b)| a == b)
+            && (!same_schema_downgrade || self.source_key().zip(other.source_key()).is_some_and(|(a, b)| a == b))
             && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(a, b))
     }
 }

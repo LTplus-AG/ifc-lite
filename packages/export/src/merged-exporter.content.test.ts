@@ -129,6 +129,22 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('keeps same-schema edits lost in an IFC2X3 downgrade apart (#12720)', async () => {
+    const wall = (tag: string, predefined: string) => model(tag, building(tag).slice(0, 3).concat(
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1'${predefined});`,
+    ), predefined ? 'IFC4' : 'IFC2X3');
+    const omitted = await wall('a', ',$');
+    for (const [other, count] of [
+      [await wall('b', ',$'), 1],
+      [await wall('b', ',.STANDARD.'), 2],
+      [await wall('b', ''), 1],
+    ] as const) {
+      const { content, warnings } = await merge([omitted, other], { schema: 'IFC2X3' });
+      expect(linesOf(content, 'IFCWALLSTANDARDCASE')).toHaveLength(count);
+      expect(keptApart(warnings).some(warning => warning.includes(WALL))).toBe(count === 2);
+    }
+  });
+
   it('compares converted content across IFC2X3 and IFC4: unedited unifies, edited splits, containers still unify (#12720)', async () => {
     const ifc2x3 = [
       ...building('a').slice(0, 5),
@@ -373,8 +389,20 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCPROJECT')).toHaveLength(1);
     expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
     expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE').at(-1)).toContain('IFCLENGTHMEASURE(0.)');
-    expect(linesOf(content, 'IFCCARTESIANPOINT').at(-1)).toContain('((0.,0.))');
-    expect(linesOf(content, 'IFCQUANTITYLENGTH').at(-1)).toContain(',0.,');
+    const points = linesOf(content, 'IFCCARTESIANPOINT');
+    const quantities = linesOf(content, 'IFCQUANTITYLENGTH');
+    expect(points).toHaveLength(2);
+    expect(quantities).toHaveLength(2);
+    expect(points[1]).toContain('((0.,0.))');
+    expect(quantities[1]).toContain(',0.,');
+  });
+
+  it('passes an overflowing coordinate token to the merge writer’s scaler (#12720)', async () => {
+    const a = await model('a', building('a'));
+    const b = await model('b', [...building('b', '.MILLI.'), '#40=IFCCARTESIANPOINT((1.E400,1000.));']);
+    const content = await mergeBothWriters([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(1);
+    expect(linesOf(content, 'IFCCARTESIANPOINT')).toEqual([expect.stringContaining('((0.,1.))')]);
   });
 
   /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */

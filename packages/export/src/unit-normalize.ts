@@ -223,8 +223,7 @@ function scaleFiniteReal(value: number, factor: number, token: string): string {
 export function scaleNumberLiterals(text: string, factor: number, scaleReal = scaleFiniteReal): string {
   return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (token) => {
     if (token.startsWith('#') || token.startsWith('/')) return token;
-    const value = parseFloat(token);
-    return Number.isFinite(value) ? scaleReal(value, factor, token) : token;
+    return scaleReal(parseFloat(token), factor, token);
   }));
 }
 

@@ -174,6 +174,23 @@ fn the_warning_names_the_three_lowest_globalids_and_counts_every_record() {
 }
 
 #[test]
+fn same_schema_edits_lost_in_an_ifc2x3_downgrade_stay_apart_12720() {
+    let wall = guid("wall");
+    let input = |tag, schema, predefined| {
+        let mut lines = building(tag, &Building::default())[..3].to_vec();
+        lines.push(format!("#6=IFCWALLSTANDARDCASE('{wall}',$,'Wall',$,$,$,$,'W-1'{predefined});"));
+        (tag.to_owned(), file(schema, &lines))
+    };
+    let a = input("a", "IFC4", ",$");
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for (schema, predefined, count) in [("IFC4", ",$", 1), ("IFC4", ",.STANDARD.", 2), ("IFC2X3", "", 1)] {
+        let (out, warnings) = merge(&[a.clone(), input("b", schema, predefined)], &opts);
+        assert_eq!(lines_of(&out, "IFCWALLSTANDARDCASE").len(), count, "{out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wall)), count == 2, "{warnings:?}");
+    }
+}
+
+#[test]
 fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
     let base = building("a", &Building::default());
     let mut ifc2x3 = base[..5].to_vec();

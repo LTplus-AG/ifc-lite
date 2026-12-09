@@ -5,9 +5,13 @@
 /** Compact binary packers for `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, and `IfcSurfaceCurveSweptAreaSolid`. */
 
 import {
-  MAX_U32, ensureRingWinding2d, f32Finite, f32Pos, isF32AffineInvertible,
-  ringSignedArea2F32, sanitizeRing2d, transformAabb, writeAffine,
+  MAX_U32, ensureRingWinding2d, f32Finite, f32Pos, hasNonDegenerateRingArea2d,
+  isF32AffineInvertible, isHoleStrictlyInsideOuter2d, ringBounds2d, sanitizeRing2d,
+  transformAabb, writeAffine,
 } from './pack-helpers.js';
+import {
+  buildSweepFrames3d, farWorldExceedsF32Tolerance, resolveStationCount3d,
+} from './pack-sweep-frames.js';
 import {
   MAX_SWEEP_HOLES,
   MAX_SWEEP_POLY_VERTS,
@@ -24,12 +28,11 @@ import {
 } from './types.js';
 
 type V3 = [number, number, number];
-const norm3 = (x: number, y: number, z: number, fx: number, fy: number, fz: number): V3 => {
-  const l = Math.hypot(x, y, z);
-  return l > 1e-12 ? [x / l, y / l, z / l] : [fx, fy, fz];
-};
-const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Per-thread work caps for single-thread revolved/surface-sweep shaders to prevent WebGPU TDR.
+const MAX_REVOLVED_SEGMENTS = 512;
+const MAX_SURFACE_SWEEP_STATIONS = 512;
+const MAX_SWEEP_THREAD_QUADS = 32768;
+
 const allF32Finite = (arr: readonly number[], count = arr.length): boolean => {
   for (let i = 0; i < count; i++) if (!f32Finite(arr[i]!)) return false;
   return true;
@@ -48,18 +51,26 @@ export function packSweptDisks(inputs: readonly SweptDiskInput[]): PackedSweptDi
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i]!;
     const m = inp.transform;
-    if (inp.points.length % 3 !== 0 || !m.every(f32Finite) || !isF32AffineInvertible(m)) { fallbackIndices.push(i); continue; }
-    const n = inp.points.length / 3;
-    if (n < 2 || !Number.isFinite(inp.segments) || inp.segments < 1 || !f32Pos(inp.radius)) { fallbackIndices.push(i); continue; }
+    const closed = Boolean(inp.closed);
+    if (!m.every(f32Finite) || !isF32AffineInvertible(m)) { fallbackIndices.push(i); continue; }
+    const n = resolveStationCount3d(inp.points, closed);
+    if (n === null || !Number.isFinite(inp.segments) || inp.segments < 1 || !f32Pos(inp.radius)) {
+      fallbackIndices.push(i); continue;
+    }
     const seg = Math.max(Math.round(inp.segments), 3);
     const innerR = inp.innerRadius ?? 0;
-    if (!f32Finite(innerR) || innerR < 0 || (innerR > 0 && !(Math.fround(inp.radius - innerR) > 1e-12))) { fallbackIndices.push(i); continue; }
-    if (!allF32Finite(inp.points)) { fallbackIndices.push(i); continue; }
+    if (!f32Finite(innerR) || innerR < 0 || (innerR > 0 && (!f32Pos(innerR) || !(Math.fround(inp.radius - innerR) > 1e-12)))) {
+      fallbackIndices.push(i); continue;
+    }
+    if (!allF32Finite(inp.points, n * 3)) { fallbackIndices.push(i); continue; }
+    const hasPartialAxes = Boolean(inp.uAxes) !== Boolean(inp.vAxes);
     const preframed = Boolean(inp.uAxes && inp.vAxes && inp.uAxes.length >= n * 3 && inp.vAxes.length >= n * 3);
-    if (preframed && (!allF32Finite(inp.uAxes!, n * 3) || !allF32Finite(inp.vAxes!, n * 3))) { fallbackIndices.push(i); continue; }
+    if (hasPartialAxes || ((inp.uAxes || inp.vAxes) && !preframed)) { fallbackIndices.push(i); continue; }
+    if (preframed && (!allF32Finite(inp.uAxes!, n * 3) || !allF32Finite(inp.vAxes!, n * 3))) {
+      fallbackIndices.push(i); continue;
+    }
 
-    const hollow = innerR > 0;
-    const closed = Boolean(inp.closed);
+    const hollow = f32Pos(innerR);
     const walls = hollow ? 2 : 1;
     const strips = closed ? n : n - 1;
     const work = walls * n * seg;
@@ -71,15 +82,23 @@ export function packSweptDisks(inputs: readonly SweptDiskInput[]): PackedSweptDi
     }
 
     let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
+    let maxAxisReach = 1.5;
     for (let j = 0; j < n; j++) {
       const px = inp.points[j * 3]!, py = inp.points[j * 3 + 1]!, pz = inp.points[j * 3 + 2]!;
       if (px < mnX) mnX = px; if (px > mxX) mxX = px;
       if (py < mnY) mnY = py; if (py > mxY) mxY = py;
       if (pz < mnZ) mnZ = pz; if (pz > mxZ) mxZ = pz;
+      if (preframed) {
+        const uLen = Math.hypot(inp.uAxes![j * 3]!, inp.uAxes![j * 3 + 1]!, inp.uAxes![j * 3 + 2]!);
+        const vLen = Math.hypot(inp.vAxes![j * 3]!, inp.vAxes![j * 3 + 1]!, inp.vAxes![j * 3 + 2]!);
+        if (uLen + vLen > maxAxisReach) maxAxisReach = uLen + vLen;
+      }
     }
-    const rPad = inp.radius * 1.5;
+    const rPad = inp.radius * maxAxisReach;
     const [bMin, bMax] = transformAabb(m, mnX - rPad, mnY - rPad, mnZ - rPad, mxX + rPad, mxY + rPad, mxZ + rPad);
-    if (!bMin.every(f32Finite) || !bMax.every(f32Finite)) { fallbackIndices.push(i); continue; }
+    if (!bMin.every(f32Finite) || !bMax.every(f32Finite) || farWorldExceedsF32Tolerance(bMin, bMax)) {
+      fallbackIndices.push(i); continue;
+    }
 
     totalStations += n; totalRingWork += work; sumV += verts; sumI += indices;
     accepted.push({ input: inp, idx: i, n, seg, hollow, closed, preframed, verts, indices, work, boundsMin: bMin, boundsMax: bMax });
@@ -107,7 +126,7 @@ export function packSweptDisks(inputs: readonly SweptDiskInput[]): PackedSweptDi
     u[o + 0] = input.entityId >>> 0; u[o + 1] = stOff; u[o + 2] = n; u[o + 3] = seg;
     u[o + 4] = totalVertices; u[o + 5] = totalIndices;
     f[o + 6] = input.radius; f[o + 7] = hollow ? (input.innerRadius ?? 0) : 0;
-    u[o + 8] = (closed ? 1 : 0) | (preframed ? 2 : 0);
+    u[o + 8] = (closed ? 1 : 0) | (preframed ? 2 : 0) | (hollow ? 4 : 0);
     u[o + 9] = workCur; u[o + 10] = work; u[o + 11] = 0;
     writeAffine(f, o + 12, input.transform);
     spans.push({ entityId: input.entityId, inputIndex: idx, vertexOffset: totalVertices, vertexCount: verts, indexOffset: totalIndices, indexCount: indices, boundsMin, boundsMax });
@@ -137,22 +156,29 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
     if (!(dirLen > 1e-12) || !f32Finite(inp.angle) || (!inp.fullCircle && !(Math.abs(Math.fround(inp.angle)) > 1e-9))) {
       fallbackIndices.push(i); continue;
     }
+    const axisDir: V3 = [inp.axisDirection[0] / dirLen, inp.axisDirection[1] / dirLen, inp.axisDirection[2] / dirLen];
+    // Matches `revolved_plan.rs`: axis must lie in the profile XY plane.
+    if (Math.abs(axisDir[2]) > 1e-6) { fallbackIndices.push(i); continue; }
     if (!Number.isFinite(inp.segments) || inp.segments < 1) { fallbackIndices.push(i); continue; }
     const segs = Math.max(Math.round(inp.segments), 3);
+    if (segs > MAX_REVOLVED_SEGMENTS) { fallbackIndices.push(i); continue; }
     const outer = ensureRingWinding2d(sanitizeRing2d(inp.outer), true);
     const outerCount = outer.length / 2;
-    if (outerCount < 3 || !(Math.abs(ringSignedArea2F32(outer)) > 0)) { fallbackIndices.push(i); continue; }
+    if (outerCount < 3 || !hasNonDegenerateRingArea2d(outer)) { fallbackIndices.push(i); continue; }
+    const outerBounds = ringBounds2d(outer);
     const holes: number[][] = [];
     let holeInvalid = false;
     for (const rawH of inp.holes ?? []) {
       if (rawH.length === 0) continue;
       const cleaned = sanitizeRing2d(rawH);
-      if (cleaned.length < 6 || !(Math.abs(ringSignedArea2F32(cleaned)) > 0)) { holeInvalid = true; break; }
+      if (cleaned.length < 6 || !hasNonDegenerateRingArea2d(cleaned) || !isHoleStrictlyInsideOuter2d(cleaned, outer, outerBounds)) {
+        holeInvalid = true; break;
+      }
       holes.push(ensureRingWinding2d(cleaned, false));
     }
     let totalPts = outerCount;
     for (const h of holes) totalPts += h.length / 2;
-    if (holeInvalid || totalPts > MAX_SWEEP_POLY_VERTS || (!inp.fullCircle && holes.length > 0) || holes.length > MAX_SWEEP_HOLES) {
+    if (holeInvalid || totalPts > MAX_SWEEP_POLY_VERTS || (!inp.fullCircle && holes.length > 0) || holes.length > MAX_SWEEP_HOLES || segs * totalPts > MAX_SWEEP_THREAD_QUADS) {
       fallbackIndices.push(i); continue;
     }
     const tris = segs * totalPts * 2 + (inp.fullCircle ? 0 : 2 * (outerCount - 2));
@@ -168,10 +194,11 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
       if (d > maxR) maxR = d;
     }
     const [bMin, bMax] = transformAabb(m, ax - maxR, ay - maxR, az - maxR, ax + maxR, ay + maxR, az + maxR);
-    if (!bMin.every(f32Finite) || !bMax.every(f32Finite)) { fallbackIndices.push(i); continue; }
+    if (!bMin.every(f32Finite) || !bMax.every(f32Finite) || farWorldExceedsF32Tolerance(bMin, bMax)) {
+      fallbackIndices.push(i); continue;
+    }
 
     sumV += verts; sumI += indices; totalPtsAll += totalPts; totalHolesAll += holes.length;
-    const axisDir: V3 = [inp.axisDirection[0] / dirLen, inp.axisDirection[1] / dirLen, inp.axisDirection[2] / dirLen];
     accepted.push({ input: inp, idx: i, outer, outerCount, holes, segs, verts, indices, axisDir, boundsMin: bMin, boundsMax: bMax });
   }
 
@@ -207,84 +234,10 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
   return { descriptors, points, holeMeta, count: accepted.length, totalVertices, totalIndices, spans, fallbackIndices };
 }
 
-function buildSweepFrames3d(inp: SurfaceCurveSweepInput, n: number): Float32Array {
-  const out = new Float32Array(n * 12);
-  const tangents: V3[] = [];
-  if (inp.tangents && inp.tangents.length >= n * 3) {
-    for (let i = 0; i < n; i++) tangents.push(norm3(inp.tangents[i * 3]!, inp.tangents[i * 3 + 1]!, inp.tangents[i * 3 + 2]!, 0, 0, 1));
-  } else {
-    for (let i = 0; i < n; i++) {
-      const i0 = Math.max(0, i - 1), i1 = Math.min(n - 1, i + 1);
-      tangents.push(norm3(
-        inp.points[i1 * 3]! - inp.points[i0 * 3]!,
-        inp.points[i1 * 3 + 1]! - inp.points[i0 * 3 + 1]!,
-        inp.points[i1 * 3 + 2]! - inp.points[i0 * 3 + 2]!, 0, 0, 1,
-      ));
-    }
-  }
-
-  let p1s: V3[] | null = null;
-  let p2s: V3[] | null = null;
-  const projectRef = (getRef: (i: number) => V3) => {
-    const a1: V3[] = [], a2: V3[] = [];
-    for (let i = 0; i < n; i++) {
-      const t = tangents[i]!, r = getRef(i), d = dot3(r, t);
-      const rx = r[0] - t[0] * d, ry = r[1] - t[1] * d, rz = r[2] - t[2] * d;
-      const rl = Math.hypot(rx, ry, rz);
-      if (rl <= 1e-9) return false;
-      const u: V3 = [rx / rl, ry / rl, rz / rl];
-      const c = cross3(t, u);
-      a1.push(u); a2.push(norm3(c[0], c[1], c[2], 0, 1, 0));
-    }
-    p1s = a1; p2s = a2;
-    return true;
-  };
-  if (inp.rollMode === 'projected' && inp.rollVector) {
-    const rv = inp.rollVector;
-    projectRef(() => [rv[0], rv[1], rv[2]]);
-  } else if (inp.rollMode === 'normals' && inp.rollNormals && inp.rollNormals.length >= n * 3) {
-    const rn = inp.rollNormals;
-    projectRef((i) => [rn[i * 3]!, rn[i * 3 + 1]!, rn[i * 3 + 2]!]);
-  }
-
-  if (!p1s || !p2s) {
-    const a1: V3[] = [], a2: V3[] = [];
-    let prevT = tangents[0]!;
-    const ref: V3 = Math.abs(prevT[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-    let curU = norm3(...cross3(prevT, ref), 1, 0, 0);
-    a1.push(curU); a2.push(cross3(prevT, curU));
-    for (let i = 1; i < n; i++) {
-      const t = tangents[i]!;
-      const ax = cross3(prevT, t);
-      const axL = Math.hypot(ax[0], ax[1], ax[2]);
-      if (axL > 1e-6) {
-        const k: V3 = [ax[0] / axL, ax[1] / axL, ax[2] / axL];
-        const cosA = Math.max(-1, Math.min(1, dot3(prevT, t)));
-        const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-        const ku = cross3(k, curU), kdu = dot3(k, curU) * (1 - cosA);
-        curU = [curU[0] * cosA + ku[0] * sinA + k[0] * kdu, curU[1] * cosA + ku[1] * sinA + k[1] * kdu, curU[2] * cosA + ku[2] * sinA + k[2] * kdu];
-      }
-      const d = dot3(curU, t);
-      curU = norm3(curU[0] - t[0] * d, curU[1] - t[1] * d, curU[2] - t[2] * d, curU[0], curU[1], curU[2]);
-      a1.push(curU); a2.push(cross3(t, curU));
-      prevT = t;
-    }
-    p1s = a1; p2s = a2;
-  }
-
-  for (let i = 0; i < n; i++) {
-    const o = i * 12;
-    out[o + 0] = inp.points[i * 3]!; out[o + 1] = inp.points[i * 3 + 1]!; out[o + 2] = inp.points[i * 3 + 2]!; out[o + 3] = 0;
-    out[o + 4] = p1s[i]![0]; out[o + 5] = p1s[i]![1]; out[o + 6] = p1s[i]![2]; out[o + 7] = 0;
-    out[o + 8] = p2s[i]![0]; out[o + 9] = p2s[i]![1]; out[o + 10] = p2s[i]![2]; out[o + 11] = 0;
-  }
-  return out;
-}
-
 export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]): PackedSurfaceSweepBatch {
   type Entry = {
     input: SurfaceCurveSweepInput; idx: number; outer: number[]; outerCount: number;
-    n: number; closed: boolean; verts: number; indices: number;
+    n: number; closed: boolean; verts: number; indices: number; frames: Float32Array;
     boundsMin: [number, number, number]; boundsMax: [number, number, number];
   };
   const accepted: Entry[] = [];
@@ -294,24 +247,28 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i]!;
     const m = inp.transform;
-    if (inp.points.length % 3 !== 0 || !m.every(f32Finite) || !isF32AffineInvertible(m) || !allF32Finite(inp.points)) {
+    const closed = Boolean(inp.closed);
+    if (!m.every(f32Finite) || !isF32AffineInvertible(m)) { fallbackIndices.push(i); continue; }
+    const n = resolveStationCount3d(inp.points, closed);
+    if (n === null || n > MAX_SURFACE_SWEEP_STATIONS || !allF32Finite(inp.points, n * 3)) {
       fallbackIndices.push(i); continue;
     }
-    const n = inp.points.length / 3;
-    if (n < 2) { fallbackIndices.push(i); continue; }
     if (inp.tangents && inp.tangents.length >= n * 3 && !allF32Finite(inp.tangents, n * 3)) { fallbackIndices.push(i); continue; }
     if (inp.rollVector && !inp.rollVector.every(f32Finite)) { fallbackIndices.push(i); continue; }
     if (inp.rollNormals && inp.rollNormals.length >= n * 3 && !allF32Finite(inp.rollNormals, n * 3)) { fallbackIndices.push(i); continue; }
-    const hasNonEmptyHole = (inp.holes ?? []).some((h) => h.length > 0);
-    if (hasNonEmptyHole) { fallbackIndices.push(i); continue; }
+    const hasPartialAxes = Boolean(inp.uAxes) !== Boolean(inp.vAxes);
+    const hasPreAxes = Boolean(inp.uAxes && inp.vAxes && inp.uAxes.length >= n * 3 && inp.vAxes.length >= n * 3);
+    if (hasPartialAxes || ((inp.uAxes || inp.vAxes) && !hasPreAxes)) { fallbackIndices.push(i); continue; }
+    if (hasPreAxes && (!allF32Finite(inp.uAxes!, n * 3) || !allF32Finite(inp.vAxes!, n * 3))) { fallbackIndices.push(i); continue; }
+    if ((inp.holes ?? []).some((h) => h.length > 0)) { fallbackIndices.push(i); continue; }
 
     const outer = ensureRingWinding2d(sanitizeRing2d(inp.outer), true);
     const outerCount = outer.length / 2;
-    if (outerCount < 3 || outerCount > MAX_SWEEP_POLY_VERTS || !(Math.abs(ringSignedArea2F32(outer)) > 0)) {
+    if (outerCount < 3 || outerCount > MAX_SWEEP_POLY_VERTS || !hasNonDegenerateRingArea2d(outer)) {
       fallbackIndices.push(i); continue;
     }
-    const closed = Boolean(inp.closed);
     const strips = closed ? n : n - 1;
+    if (strips * outerCount > MAX_SWEEP_THREAD_QUADS) { fallbackIndices.push(i); continue; }
     const tris = strips * outerCount * 2 + (closed ? 0 : 2 * (outerCount - 2));
     const verts = tris * 3, indices = tris * 3;
     if (sumV + verts > MAX_U32 || sumI + indices > MAX_U32 || totalPtsAll + outerCount > MAX_U32 || totalFrames + n > MAX_U32) {
@@ -323,6 +280,7 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
       const r = Math.hypot(outer[j * 2]!, outer[j * 2 + 1]!);
       if (r > maxProfR) maxProfR = r;
     }
+    const { frames3d, maxAxisReach } = buildSweepFrames3d(inp, n, closed, maxProfR);
     let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
     for (let j = 0; j < n; j++) {
       const px = inp.points[j * 3]!, py = inp.points[j * 3 + 1]!, pz = inp.points[j * 3 + 2]!;
@@ -330,11 +288,14 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
       if (py < mnY) mnY = py; if (py > mxY) mxY = py;
       if (pz < mnZ) mnZ = pz; if (pz > mxZ) mxZ = pz;
     }
-    const [bMin, bMax] = transformAabb(m, mnX - maxProfR, mnY - maxProfR, mnZ - maxProfR, mxX + maxProfR, mxY + maxProfR, mxZ + maxProfR);
-    if (!bMin.every(f32Finite) || !bMax.every(f32Finite)) { fallbackIndices.push(i); continue; }
+    const pad = maxProfR * maxAxisReach;
+    const [bMin, bMax] = transformAabb(m, mnX - pad, mnY - pad, mnZ - pad, mxX + pad, mxY + pad, mxZ + pad);
+    if (!bMin.every(f32Finite) || !bMax.every(f32Finite) || farWorldExceedsF32Tolerance(bMin, bMax)) {
+      fallbackIndices.push(i); continue;
+    }
 
     sumV += verts; sumI += indices; totalPtsAll += outerCount; totalFrames += n;
-    accepted.push({ input: inp, idx: i, outer, outerCount, n, closed, verts, indices, boundsMin: bMin, boundsMax: bMax });
+    accepted.push({ input: inp, idx: i, outer, outerCount, n, closed, verts, indices, frames: frames3d, boundsMin: bMin, boundsMax: bMax });
   }
 
   const descriptors = new ArrayBuffer(accepted.length * SURFACE_SWEEP_STRIDE_WORDS * 4);
@@ -346,10 +307,10 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
   let ptCur = 0, frameCur = 0, totalVertices = 0, totalIndices = 0;
 
   for (let k = 0; k < accepted.length; k++) {
-    const { input, idx, outer, outerCount, n, closed, verts, indices, boundsMin, boundsMax } = accepted[k]!;
+    const { input, idx, outer, outerCount, n, closed, verts, indices, frames, boundsMin, boundsMax } = accepted[k]!;
     const ptOff = ptCur;
     for (let j = 0; j < outerCount; j++) { points2d[ptCur * 2] = outer[j * 2]!; points2d[ptCur * 2 + 1] = outer[j * 2 + 1]!; ptCur++; }
-    frames3d.set(buildSweepFrames3d(input, n), frameCur * 12);
+    frames3d.set(frames, frameCur * 12);
     const o = k * SURFACE_SWEEP_STRIDE_WORDS;
     u[o + 0] = input.entityId >>> 0; u[o + 1] = ptOff; u[o + 2] = outerCount;
     u[o + 3] = 0; u[o + 4] = 0; u[o + 5] = frameCur; u[o + 6] = n;

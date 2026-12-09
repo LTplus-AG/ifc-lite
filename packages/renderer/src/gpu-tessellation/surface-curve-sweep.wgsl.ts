@@ -187,19 +187,24 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       for (var i: u32 = 0u; i < outerCount; i = i + 1u) { ring[i] = i; }
       var capTris: array<u32, ${MAX_SWEEP_POLY_VERTS * 3}>;
       let triCnt = earClipCcw(&pts, &ring, outerCount, &capTris);
-      if (triCnt + 2u != outerCount) { fallbackFlags[idx] = 1u; }
-      for (var t: u32 = 0u; t < triCnt; t = t + 1u) {
-        let a = pts[capTris[t * 3u + 0u]];
-        let c1 = pts[capTris[t * 3u + 1u]];
-        let c2 = pts[capTris[t * 3u + 2u]];
-        let s0 = evalStation(frameOffset, 0u, a);
-        let s1 = evalStation(frameOffset, 0u, c1);
-        let s2 = evalStation(frameOffset, 0u, c2);
-        let e0 = evalStation(frameOffset, frameCount - 1u, a);
-        let e1 = evalStation(frameOffset, frameCount - 1u, c1);
-        let e2 = evalStation(frameOffset, frameCount - 1u, c2);
-        emitFlatTri(s0, s2, s1, m, flip, entityId, &vCur, &iCur);
-        emitFlatTri(e0, e1, e2, m, flip, entityId, &vCur, &iCur);
+      if (triCnt + 2u != outerCount) {
+        fallbackFlags[idx] = 1u;
+        vCur = vStart;
+        iCur = iStart;
+      } else {
+        for (var t: u32 = 0u; t < triCnt; t = t + 1u) {
+          let a = pts[capTris[t * 3u + 0u]];
+          let c1 = pts[capTris[t * 3u + 1u]];
+          let c2 = pts[capTris[t * 3u + 2u]];
+          let s0 = evalStation(frameOffset, 0u, a);
+          let s1 = evalStation(frameOffset, 0u, c1);
+          let s2 = evalStation(frameOffset, 0u, c2);
+          let e0 = evalStation(frameOffset, frameCount - 1u, a);
+          let e1 = evalStation(frameOffset, frameCount - 1u, c1);
+          let e2 = evalStation(frameOffset, frameCount - 1u, c2);
+          emitFlatTri(s0, s2, s1, m, flip, entityId, &vCur, &iCur);
+          emitFlatTri(e0, e1, e2, m, flip, entityId, &vCur, &iCur);
+        }
       }
     }
   }

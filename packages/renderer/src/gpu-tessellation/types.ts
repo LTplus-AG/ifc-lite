@@ -139,6 +139,11 @@ export interface SurfaceCurveSweepInput {
   rollMode?: 'rmf' | 'projected' | 'normals';
   rollVector?: readonly [number, number, number];
   rollNormals?: readonly number[];
+  /** Optional precomputed flat `[ux,uy,uz,...]` and `[vx,vy,vz,...]` section frame axes per station. */
+  uAxes?: readonly number[];
+  vAxes?: readonly number[];
+  /** Enable polyline corner mitre stretching when `tangents`/`uAxes` are omitted (default `true`, matching Rust). */
+  mitreCorners?: boolean;
   closed?: boolean;
   transform: Affine3x4;
 }

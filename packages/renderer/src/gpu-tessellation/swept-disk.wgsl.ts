@@ -57,11 +57,17 @@ fn buildFrames(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
   let flags = descs[b + 8u];
   if ((flags & 2u) != 0u) { return; }
 
+  let closed = (flags & 1u) != 0u;
   let stOff = descs[b + 1u];
   let n = descs[b + 2u];
-  if (n < 2u) { return; }
+  if (n < 2u || (closed && n < 3u)) { return; }
 
-  var prevT = safeNorm(stations[stOff + 1u].pos.xyz - stations[stOff].pos.xyz, vec3<f32>(0.0, 0.0, 1.0));
+  let tOut0 = safeNorm(stations[stOff + 1u].pos.xyz - stations[stOff].pos.xyz, vec3<f32>(0.0, 0.0, 1.0));
+  var prevT = tOut0;
+  if (closed) {
+    let tIn0 = safeNorm(stations[stOff].pos.xyz - stations[stOff + n - 1u].pos.xyz, tOut0);
+    prevT = safeNorm(tIn0 + tOut0, tOut0);
+  }
   let refV = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(prevT.z) >= 0.9);
   var curU = safeNorm(cross(prevT, refV), vec3<f32>(1.0, 0.0, 0.0));
   var curV = cross(prevT, curU);
@@ -70,9 +76,10 @@ fn buildFrames(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
 
   for (var i: u32 = 1u; i < n; i = i + 1u) {
     var t: vec3<f32>;
-    if (i + 1u < n) {
+    if (i + 1u < n || closed) {
+      let iNext = select(i + 1u, 0u, i + 1u == n);
       let t0 = safeNorm(stations[stOff + i].pos.xyz - stations[stOff + i - 1u].pos.xyz, prevT);
-      let t1 = safeNorm(stations[stOff + i + 1u].pos.xyz - stations[stOff + i].pos.xyz, prevT);
+      let t1 = safeNorm(stations[stOff + iNext].pos.xyz - stations[stOff + i].pos.xyz, prevT);
       t = safeNorm(t0 + t1, t0);
     } else {
       t = safeNorm(stations[stOff + i].pos.xyz - stations[stOff + i - 1u].pos.xyz, prevT);
@@ -133,9 +140,9 @@ fn tessellateTube(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocatio
   let flags = descs[b + 8u];
   let workOff = descs[b + 9u];
   let closed = (flags & 1u) != 0u;
-  let hollow = innerRadius > 0.0;
+  let hollow = (flags & 4u) != 0u;
   let walls = select(1u, 2u, hollow);
-  if (n < 2u || seg < 3u || gid < workOff) { return; }
+  if (n < 2u || (closed && n < 3u) || seg < 3u || gid < workOff || (hollow && innerRadius <= 0.0)) { return; }
 
   let local = gid - workOff;
   let wallVerts = n * seg;

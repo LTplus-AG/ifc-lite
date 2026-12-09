@@ -867,17 +867,19 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const disks = gpuTess.packSweptDisks([
       // Solid open tube (3 stations, 12 segs -> 3*12 + 2 = 38 verts, (2*12*2 + 2*12)*3 = 216 indices)
       { entityId: 900, points: [0, 0, 0, 0, 0, 2, 1, 0, 4], radius: 0.1, segments: 12, transform: IDENTITY_3X4 },
-      // Hollow closed preframed torus-like run (4 stations, 8 segs, 2 walls -> 2*4*8 = 64 verts)
+      // Hollow closed preframed torus-like run with closing duplicate & mitre-stretched axes (5 raw -> 4 stations)
       {
-        entityId: 901, points: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], radius: 0.2, innerRadius: 0.1, segments: 8, closed: true,
-        uAxes: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], vAxes: [0, 1, 0, -1, 0, 0, 0, -1, 0, 1, 0, 0], transform: IDENTITY_3X4,
+        entityId: 901, points: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0], radius: 0.2, innerRadius: 0.1, segments: 8, closed: true,
+        uAxes: [0, 0, 3, 0, 0, 1, 0, 0, 1, 0, 0, 1], vAxes: [0, 1, 0, -1, 0, 0, 0, -1, 0, 1, 0, 0], transform: IDENTITY_3X4,
       },
-      // Fallbacks: < 2 stations, inner >= outer, odd coords, singular transform, non-finite radius
+      // Fallbacks: < 2 stations, inner >= outer, odd coords, singular transform, non-finite radius, closed 2-station, subnormal innerR
       { entityId: 910, points: [0, 0, 0], radius: 0.1, segments: 8, transform: IDENTITY_3X4 },
       { entityId: 911, points: [0, 0, 0, 0, 0, 1], radius: 0.1, innerRadius: 0.1, segments: 8, transform: IDENTITY_3X4 },
       { entityId: 912, points: [0, 0, 0, 1, 2], radius: 0.1, segments: 8, transform: IDENTITY_3X4 },
       { entityId: 913, points: [0, 0, 0, 0, 0, 1], radius: 0.1, segments: 8, transform: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
       { entityId: 914, points: [0, 0, 0, 0, 0, 1], radius: Number.NaN, segments: 8, transform: IDENTITY_3X4 },
+      { entityId: 915, points: [0, 0, 0, 1, 0, 0], radius: 0.1, segments: 8, closed: true, transform: IDENTITY_3X4 },
+      { entityId: 916, points: [0, 0, 0, 0, 0, 1], radius: 0.1, innerRadius: 1e-40, segments: 8, transform: IDENTITY_3X4 },
     ]);
     assert.equal(disks.count, 2);
     assert.equal(disks.totalStations, 7);
@@ -885,37 +887,49 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(disks.spans[0]!.vertexCount, 38);
     assert.equal(disks.spans[0]!.indexCount, 216);
     assert.equal(disks.spans[1]!.vertexCount, 64);
-    assert.deepEqual(disks.fallbackIndices, [2, 3, 4, 5, 6]);
+    // Stretched uAxis length 3 + vAxis length 1 pads radius 0.2 by at least 0.8 (exceeding old 1.5x = 0.3).
+    assert.ok(disks.spans[1]!.boundsMax[2] >= 0.79);
+    // Explicit hollow flag bit (4) + preframed (2) + closed (1) = 7 on second descriptor.
+    assert.equal(new Uint32Array(disks.descriptors)[28 + 8], 7);
+    assert.deepEqual(disks.fallbackIndices, [2, 3, 4, 5, 6, 7, 8]);
 
     const rev = gpuTess.packRevolvedSolids([
       // Partial revolution (90 deg, 8 segs, 4-vert square)
       { entityId: 920, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 2, 0], angle: Math.PI / 2, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       // Full revolution with 1 hole (unit-normalized axisDirection)
       { entityId: 921, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 },
-      // Fallbacks: zero axisDir, zero angle partial, partial with hole, > 64 verts
+      // Fallbacks: zero axisDir, zero angle partial, partial with hole, out-of-XY axis, TDR segments > 512, hole outside outer
       { entityId: 930, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 931, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 0, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 932, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 933, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 1], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 934, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 600, fullCircle: true, transform: IDENTITY_3X4 },
+      { entityId: 935, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[5, 5, 6, 5, 6, 6, 5, 6]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
     ]);
     assert.equal(rev.count, 2);
-    assert.deepEqual(rev.fallbackIndices, [2, 3, 4]);
+    assert.deepEqual(rev.fallbackIndices, [2, 3, 4, 5, 6, 7]);
     const rf = new Float32Array(rev.descriptors);
     assert.ok(Math.abs(rf[17]! - 1) < 1e-6); // axisDirection normalized from [0,2,0] to [0,1,0]
 
     const surf = gpuTess.packSurfaceCurveSweeps([
       // Open projected-roll sweep
       { entityId: 940, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 0, 5, 0], rollMode: 'projected', rollVector: [1, 0, 0], transform: IDENTITY_3X4 },
-      // Closed RMF sweep
-      { entityId: 941, outer: [0, 0, 1, 0, 1, 1, 0, 1], points: [0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0], closed: true, transform: IDENTITY_3X4 },
-      // Fallbacks: < 2 stations, non-empty hole, non-finite point
+      // Closed 90° square frame with closing duplicate (5 raw -> 4 stations, mitre corners stretched by sqrt(2))
+      { entityId: 941, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0], rollMode: 'projected', rollVector: [0, 0, 1], closed: true, transform: IDENTITY_3X4 },
+      // Fallbacks: < 2 stations, non-empty hole, non-finite point, closed 2-station
       { entityId: 950, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0], transform: IDENTITY_3X4 },
       { entityId: 951, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
       { entityId: 952, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, Number.POSITIVE_INFINITY, 0, 1], transform: IDENTITY_3X4 },
+      { entityId: 953, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, 1, 0, 0], closed: true, transform: IDENTITY_3X4 },
     ]);
     assert.equal(surf.count, 2);
-    assert.deepEqual(surf.fallbackIndices, [2, 3, 4]);
+    assert.deepEqual(surf.fallbackIndices, [2, 3, 4, 5]);
     // Projected roll along +Y with ref +X puts perp1 = +X, perp2 = +Y x +X = -Z.
     assert.ok(Math.abs(surf.frames3d[4]! - 1) < 1e-6 && Math.abs(surf.frames3d[10]! + 1) < 1e-6);
+    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2).
+    const st2Off = 2 * 12;
+    assert.equal(surf.frames3d.length, 6 * 12);
+    assert.ok(Math.abs(Math.hypot(surf.frames3d[st2Off + 8]!, surf.frames3d[st2Off + 9]!, surf.frames3d[st2Off + 10]!) - Math.SQRT2) < 1e-4);
   });
 
   it('dispatches swept disks, revolved solids, and surface-curve sweeps with error-scope cleanup', async () => {

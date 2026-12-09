@@ -274,33 +274,52 @@ fn earClipCcw(
   let span = max(maxP.x - minP.x, maxP.y - minP.y);
   let eps = max(1e-12, span * span * 1e-10);
   let ptEpsSq = max(1e-12, span * span * 1e-11);
+  let dEps = max(1e-12, span * 1e-6);
 
   var reflex: array<u32, ${maxPoly}>;
   var rCnt: u32 = 0u;
+  var xTurns: u32 = 0u;
+  var yTurns: u32 = 0u;
+  var firstDx: f32 = 0.0;
+  var firstDy: f32 = 0.0;
+  var prevDx: f32 = 0.0;
+  var prevDy: f32 = 0.0;
   for (var i: u32 = 0u; i < rem; i = i + 1u) {
     let ip = select(i - 1u, rem - 1u, i == 0u);
     let inx = select(i + 1u, 0u, i + 1u == rem);
     let vb = (*ring)[i];
-    if (cross2d((*pts)[(*ring)[ip]], (*pts)[vb], (*pts)[(*ring)[inx]]) < -eps) {
-      reflex[rCnt] = vb; rCnt = rCnt + 1u;
+    let pa = (*pts)[(*ring)[ip]]; let pb = (*pts)[vb]; let pc = (*pts)[(*ring)[inx]];
+    if (cross2d(pa, pb, pc) < -eps) { reflex[rCnt] = vb; rCnt = rCnt + 1u; }
+    let dx = pc.x - pb.x;
+    let dy = pc.y - pb.y;
+    if (abs(dx) > dEps) {
+      if (firstDx == 0.0) { firstDx = dx; } else if ((dx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
+      prevDx = dx;
+    }
+    if (abs(dy) > dEps) {
+      if (firstDy == 0.0) { firstDy = dy; } else if ((dy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
+      prevDy = dy;
     }
   }
+  if (firstDx != 0.0 && (firstDx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
+  if (firstDy != 0.0 && (firstDy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
   if (rCnt == 0u) {
-    let v0 = (*ring)[0u];
-    for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
-      let t = i - 1u;
-      (*outTris)[t * 3u + 0u] = v0;
-      (*outTris)[t * 3u + 1u] = (*ring)[i];
-      (*outTris)[t * 3u + 2u] = (*ring)[i + 1u];
+    if (xTurns > 2u || yTurns > 2u) { return 0u; }
+    if (rem != 4u) {
+      let v0 = (*ring)[0u];
+      for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
+        let t = i - 1u;
+        (*outTris)[t * 3u + 0u] = v0; (*outTris)[t * 3u + 1u] = (*ring)[i]; (*outTris)[t * 3u + 2u] = (*ring)[i + 1u];
+      }
+      return rem - 2u;
     }
-    return rem - 2u;
   }
 
   var triOut: u32 = 0u;
   var cursor: u32 = 0u;
   var guard: u32 = 0u;
   let maxGuard = rem * 2u + 16u;
-  while (rem > 3u && guard < maxGuard) {
+  while (rem > 4u && guard < maxGuard) {
     guard = guard + 1u;
     var found: u32 = 0xffffffffu;
     for (var step: u32 = 0u; step < rem; step = step + 1u) {
@@ -309,7 +328,8 @@ fn earClipCcw(
       let inx = select(i + 1u, 0u, i + 1u == rem);
       let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
       let a = (*pts)[va]; let b = (*pts)[vb]; let c = (*pts)[vc];
-      if (cross2d(a, b, c) <= eps) { continue; }
+      let maxEdgeSq = max(dot(b - a, b - a), max(dot(c - b, c - b), dot(a - c, a - c)));
+      if (cross2d(a, b, c) <= max(eps, maxEdgeSq * 1e-5)) { continue; }
       var blocked = false;
       for (var r: u32 = 0u; r < rCnt; r = r + 1u) {
         let vk = reflex[r];
@@ -324,24 +344,48 @@ fn earClipCcw(
       for (var i: u32 = 0u; i < rem; i = i + 1u) {
         let ip = select(i - 1u, rem - 1u, i == 0u);
         let inx = select(i + 1u, 0u, i + 1u == rem);
-        if (cross2d((*pts)[(*ring)[ip]], (*pts)[(*ring)[i]], (*pts)[(*ring)[inx]]) >= -eps) { found = i; break; }
+        let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
+        let a = (*pts)[va]; let b = (*pts)[vb]; let c = (*pts)[vc];
+        if (cross2d(a, b, c) > eps) {
+          var blocked = false;
+          for (var r: u32 = 0u; r < rCnt; r = r + 1u) {
+            let vk = reflex[r];
+            if (vk == va || vk == vb || vk == vc) { continue; }
+            let pk = (*pts)[vk];
+            if (dot(pk - a, pk - a) < ptEpsSq || dot(pk - b, pk - b) < ptEpsSq || dot(pk - c, pk - c) < ptEpsSq) { continue; }
+            if (pointStrictlyInTri2d(pk, a, b, c, eps)) { blocked = true; break; }
+          }
+          if (!blocked) { found = i; break; }
+        }
       }
     }
     if (found == 0xffffffffu) { break; }
     let ip = select(found - 1u, rem - 1u, found == 0u);
     let inx = select(found + 1u, 0u, found + 1u == rem);
-    (*outTris)[triOut * 3u + 0u] = (*ring)[ip];
-    (*outTris)[triOut * 3u + 1u] = (*ring)[found];
-    (*outTris)[triOut * 3u + 2u] = (*ring)[inx];
+    (*outTris)[triOut * 3u + 0u] = (*ring)[ip]; (*outTris)[triOut * 3u + 1u] = (*ring)[found]; (*outTris)[triOut * 3u + 2u] = (*ring)[inx];
     triOut = triOut + 1u;
     for (var j: u32 = found; j + 1u < rem; j = j + 1u) { (*ring)[j] = (*ring)[j + 1u]; }
     rem = rem - 1u;
     cursor = found % rem;
   }
-  if (rem == 3u) {
-    (*outTris)[triOut * 3u + 0u] = (*ring)[0u];
-    (*outTris)[triOut * 3u + 1u] = (*ring)[1u];
-    (*outTris)[triOut * 3u + 2u] = (*ring)[2u];
+  if (rem == 4u) {
+    let v0 = (*ring)[0u]; let v1 = (*ring)[1u]; let v2 = (*ring)[2u]; let v3 = (*ring)[3u];
+    let p0 = (*pts)[v0]; let p1 = (*pts)[v1]; let p2 = (*pts)[v2]; let p3 = (*pts)[v3];
+    let m02 = min(cross2d(p0, p1, p2), cross2d(p0, p2, p3));
+    let m13 = min(cross2d(p1, p2, p3), cross2d(p1, p3, p0));
+    if (max(m02, m13) < -eps) { return 0u; }
+    if (m02 >= m13) {
+      (*outTris)[triOut * 3u + 0u] = v0; (*outTris)[triOut * 3u + 1u] = v1; (*outTris)[triOut * 3u + 2u] = v2;
+      (*outTris)[(triOut + 1u) * 3u + 0u] = v0; (*outTris)[(triOut + 1u) * 3u + 1u] = v2; (*outTris)[(triOut + 1u) * 3u + 2u] = v3;
+    } else {
+      (*outTris)[triOut * 3u + 0u] = v1; (*outTris)[triOut * 3u + 1u] = v2; (*outTris)[triOut * 3u + 2u] = v3;
+      (*outTris)[(triOut + 1u) * 3u + 0u] = v1; (*outTris)[(triOut + 1u) * 3u + 1u] = v3; (*outTris)[(triOut + 1u) * 3u + 2u] = v0;
+    }
+    triOut = triOut + 2u;
+  } else if (rem == 3u) {
+    let v0 = (*ring)[0u]; let v1 = (*ring)[1u]; let v2 = (*ring)[2u];
+    if (cross2d((*pts)[v0], (*pts)[v1], (*pts)[v2]) < -eps) { return 0u; }
+    (*outTris)[triOut * 3u + 0u] = v0; (*outTris)[triOut * 3u + 1u] = v1; (*outTris)[triOut * 3u + 2u] = v2;
     triOut = triOut + 1u;
   }
   return triOut;

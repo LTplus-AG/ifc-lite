@@ -207,20 +207,25 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       for (var i: u32 = 0u; i < outerCount; i = i + 1u) { ring[i] = i; }
       var capTris: array<u32, ${MAX_SWEEP_POLY_VERTS * 3}>;
       let triCnt = earClipCcw(&pts, &ring, outerCount, &capTris);
-      if (triCnt + 2u != outerCount) { fallbackFlags[idx] = 1u; }
-      let sEnd = sinPrecise(angle); let shEnd = sinPrecise(angle * 0.5); let omcEnd = 2.0 * shEnd * shEnd;
-      for (var t: u32 = 0u; t < triCnt; t = t + 1u) {
-        let a = pts[capTris[t * 3u + 0u]];
-        let c1 = pts[capTris[t * 3u + 1u]];
-        let c2 = pts[capTris[t * 3u + 2u]];
-        let sA = vec3<f32>(a.x, a.y, 0.0);
-        let sB = vec3<f32>(c1.x, c1.y, 0.0);
-        let sC = vec3<f32>(c2.x, c2.y, 0.0);
-        let eA = revolvePt(a, axisLoc, k, sEnd, omcEnd);
-        let eB = revolvePt(c1, axisLoc, k, sEnd, omcEnd);
-        let eC = revolvePt(c2, axisLoc, k, sEnd, omcEnd);
-        emitFlatTri(sA, sC, sB, m, flip != (!alongZ), entityId, &vCur, &iCur);
-        emitFlatTri(eA, eB, eC, m, flip != (!alongZ), entityId, &vCur, &iCur);
+      if (triCnt + 2u != outerCount) {
+        fallbackFlags[idx] = 1u;
+        vCur = vStart;
+        iCur = iStart;
+      } else {
+        let sEnd = sinPrecise(angle); let shEnd = sinPrecise(angle * 0.5); let omcEnd = 2.0 * shEnd * shEnd;
+        for (var t: u32 = 0u; t < triCnt; t = t + 1u) {
+          let a = pts[capTris[t * 3u + 0u]];
+          let c1 = pts[capTris[t * 3u + 1u]];
+          let c2 = pts[capTris[t * 3u + 2u]];
+          let sA = vec3<f32>(a.x, a.y, 0.0);
+          let sB = vec3<f32>(c1.x, c1.y, 0.0);
+          let sC = vec3<f32>(c2.x, c2.y, 0.0);
+          let eA = revolvePt(a, axisLoc, k, sEnd, omcEnd);
+          let eB = revolvePt(c1, axisLoc, k, sEnd, omcEnd);
+          let eC = revolvePt(c2, axisLoc, k, sEnd, omcEnd);
+          emitFlatTri(sA, sC, sB, m, flip != (!alongZ), entityId, &vCur, &iCur);
+          emitFlatTri(eA, eB, eC, m, flip != (!alongZ), entityId, &vCur, &iCur);
+        }
       }
     }
   }

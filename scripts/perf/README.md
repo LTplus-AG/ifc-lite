@@ -49,6 +49,19 @@ Dead ends and lessons:
   chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
   imports kept `viewer-eager-js-bytes` below the bundle ceiling.
 
+## Global instance plan: staged key plan and a job cap (#13121, #13138)
+
+The plan's load-time cost was serial content-key hashing on the pre-pass
+worker, not the keyed join or the upload. Hashing the whole model before the
+first dispatch held back first paint; hashing in doubling stages, with the
+first wave planned from its own keys, removed that on the real models. On a
+very large model of small, cheap elements the stages still dispatch at
+hashing speed, which is slower than the workers mesh, so the stream finished
+far behind off. The plan therefore stops at a job cap and such models load
+exactly as off. Hashing the stages on the geometry workers is the open lever:
+the planner itself is cheap, and the workers already hold the source and the
+entity index.
+
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 
 **Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**

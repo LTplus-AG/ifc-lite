@@ -14,11 +14,12 @@
 //! beside the affinity, and a `global-key-plan-complete` event closes the
 //! staged plan with its final counts. The same keys route equal geometry to
 //! the same worker (the first wave spreads by id for first paint). Without key
-//! planning the pre-pass emits exactly as before (`prepass_emit.rs`).
+//! planning, or past [`GLOBAL_KEY_PLAN_MAX_JOBS`], [`emit_jobs`] emits exactly
+//! as the pre-pass always has: the first wave by id, then routing-key chunks.
 
 use super::global_key_plan::{key_plan_stages, voided_hosts, StagedKeyPlanner, KEY_PLAN_NONE};
 use super::prepass_affinity::fold_u128_to_u32;
-use super::prepass_events::emit_planned_jobs_chunk;
+use super::prepass_events::emit_jobs_chunk;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, IfcType};
 use ifc_lite_geometry::GeometryRouter;
 use js_sys::Function;
@@ -28,13 +29,51 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
+/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans content keys for. Hashing is serial on the
+/// pre-pass worker (about 28 µs per job on the PC, 2026-12-08) and each stage
+/// dispatches only once it is hashed, so a model of small cheap elements
+/// streams at hashing speed: 1M jobs took 37.8 s against 16.3 s off. Real
+/// models mesh slower than they hash (Holter, 61k jobs, hashes in 0.7 s under
+/// its meshing). Past the cap the load is instanced per batch, as off.
+pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 200_000;
+
+/// Whether the pre-pass plans content keys for this load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyPlanning {
+    /// Not requested (`setGlobalKeyPlanning(false)`).
+    Off,
+    /// Requested, and the model has at most [`GLOBAL_KEY_PLAN_MAX_JOBS`] jobs.
+    Planned,
+    /// Requested past the cap: emitted as [`KeyPlanning::Off`], and the
+    /// `prepass-columns` event names why (`globalPlanSkipped: "job-cap"`).
+    Capped,
+}
+
+impl KeyPlanning {
+    pub(super) fn decide(requested: bool, jobs: usize) -> Self {
+        match (requested, jobs <= GLOBAL_KEY_PLAN_MAX_JOBS) {
+            (false, _) => Self::Off,
+            (true, true) => Self::Planned,
+            (true, false) => Self::Capped,
+        }
+    }
+}
+
+/// The keys jobs are planned and routed by.
+pub(super) trait JobKeys {
+    /// The content key of a job's geometry items, or None when it never instances.
+    fn item_key(&mut self, job: &Job) -> Option<u128>;
+    /// An unplanned job's worker affinity.
+    fn routing_key(&mut self, job: &Job) -> u32;
+}
+
 /// One emission of the staged plan, in emission order.
 #[derive(Debug, PartialEq)]
 pub(super) enum PlanEmit<'a> {
     /// Before the first `jobs`: the first wave's plan. Later stages plan more keys.
     Plan { keys: usize, planned_jobs: usize },
-    /// One `jobs` chunk with its affinity and plan indices.
-    Jobs { jobs: &'a [Job], affinity: &'a [u32], plan: &'a [u32] },
+    /// One `jobs` chunk with its affinity and, when planned, its plan indices.
+    Jobs { jobs: &'a [Job], affinity: &'a [u32], plan: Option<&'a [u32]> },
     /// After the last `jobs`: the final plan, with this worker's wall clock for
     /// the first wave and for every stage since `started`.
     Complete { keys: usize, planned_jobs: usize, first_wave_ms: f64, plan_ms: f64 },
@@ -75,7 +114,7 @@ pub(super) fn plan_and_emit<E>(
             (keys.iter().zip(stage_ids).map(|(k, &id)| k.map(fold_u128_to_u32).unwrap_or(id)).collect(), chunk_size.max(1))
         };
         for ((chunk, a), p) in jobs[r].chunks(step).zip(affinity.chunks(step)).zip(job_plan.chunks(step)) {
-            emit(PlanEmit::Jobs { jobs: chunk, affinity: a, plan: p })?;
+            emit(PlanEmit::Jobs { jobs: chunk, affinity: a, plan: Some(p) })?;
         }
         if first {
             first_wave_ms = now() - started;
@@ -84,8 +123,64 @@ pub(super) fn plan_and_emit<E>(
     emit(PlanEmit::Complete { keys: planner.keys(), planned_jobs: planned, first_wave_ms, plan_ms: now() - started })
 }
 
-/// [`plan_and_emit`] over the pre-pass's jobs, as `on_event` events.
-pub(super) fn emit_planned_jobs(
+/// Emit the pre-pass jobs: [`plan_and_emit`] when `planning` is
+/// [`KeyPlanning::Planned`]; otherwise the first wave by id in one chunk, then
+/// `chunk_size` chunks by routing key, with no plan column and no plan events.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_jobs<E>(
+    planning: KeyPlanning,
+    jobs: &[Job],
+    keys: &mut impl JobKeys,
+    voided: impl FnOnce() -> FxHashSet<u32>,
+    chunk_size: usize,
+    first_wave: usize,
+    started: f64,
+    now: impl Fn() -> f64,
+    mut emit: impl FnMut(PlanEmit<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    if planning == KeyPlanning::Planned {
+        return plan_and_emit(jobs, |j| keys.item_key(j), &voided(), chunk_size, first_wave, started, now, emit);
+    }
+    let first_n = jobs.len().min(first_wave);
+    if first_n > 0 {
+        let affinity: Vec<u32> = jobs[..first_n].iter().map(|&(id, ..)| id).collect();
+        emit(PlanEmit::Jobs { jobs: &jobs[..first_n], affinity: &affinity, plan: None })?;
+    }
+    super::affinity_chunks::emit_affinity_chunks(&jobs[first_n..], chunk_size, |j| keys.routing_key(j), |jobs, affinity| {
+        emit(PlanEmit::Jobs { jobs, affinity, plan: None })
+    })
+}
+
+/// The pre-pass's keys: one decoder and one auxiliary router for the load.
+struct PrepassKeys<'a> {
+    content: &'a [u8],
+    decoder: EntityDecoder<'a>,
+    router: GeometryRouter, // not drained: meshes nothing (issue_3821_auxiliary_routers_mesh_nothing.rs)
+}
+
+impl JobKeys for PrepassKeys<'_> {
+    fn item_key(&mut self, &(id, _, _, ref ifc_type): &Job) -> Option<u128> {
+        // A class the viewer toggles as a class never instances, so it neither
+        // counts toward a key's gate nor gets planned (`CLASS_TOGGLED_TYPES`).
+        if super::batch_partition::is_class_toggled(ifc_type.name()) {
+            return None;
+        }
+        let entity = self.decoder.decode_by_id(id).ok()?;
+        self.router.geometry_item_key(&entity, &mut self.decoder)
+    }
+
+    fn routing_key(&mut self, &(id, start, end, _): &Job) -> u32 {
+        self.content
+            .get(start..end)
+            .and_then(|raw| self.router.geometry_routing_key_from_bytes(raw, &mut self.decoder))
+            .map(fold_u128_to_u32)
+            .unwrap_or(id)
+    }
+}
+
+/// [`emit_jobs`] over the pre-pass's jobs, as `on_event` events.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_prepass_jobs(
     on_event: &Function,
     content: &[u8],
     index: &Arc<ColumnarEntityIndex>,
@@ -93,19 +188,14 @@ pub(super) fn emit_planned_jobs(
     void_rels: &[(u32, usize, usize)],
     chunk_size: usize,
     first_wave: usize,
+    planning: KeyPlanning,
 ) -> Result<(), JsValue> {
     let started = js_sys::Date::now();
-    let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
-    let router = GeometryRouter::new(); // not drained: meshes nothing (issue_3821_auxiliary_routers_mesh_nothing.rs)
-    // A class the viewer toggles as a class never instances, so it neither
-    // counts toward a key's gate nor gets planned (`CLASS_TOGGLED_TYPES`).
-    let key_of = |(id, _, _, ifc_type): &Job| -> Option<u128> {
-        if super::batch_partition::is_class_toggled(ifc_type.name()) {
-            return None;
-        }
-        decoder.decode_by_id(*id).ok().and_then(|e| router.geometry_item_key(&e, &mut decoder))
+    let mut keys = PrepassKeys {
+        content,
+        decoder: EntityDecoder::with_arc_columnar_index(content, index.clone()),
+        router: GeometryRouter::new(),
     };
-    let voided = voided_hosts(content, void_rels);
     let plan_event = |kind: &str, keys: usize, planned: usize| {
         let event = js_sys::Object::new();
         crate::api::set_js_prop(&event, "type", &kind.into());
@@ -113,12 +203,13 @@ pub(super) fn emit_planned_jobs(
         crate::api::set_js_prop(&event, "plannedJobs", &(planned as f64).into());
         event
     };
-    plan_and_emit(jobs, key_of, &voided, chunk_size, first_wave, started, js_sys::Date::now, |e| match e {
+    let voided = || voided_hosts(content, void_rels);
+    emit_jobs(planning, jobs, &mut keys, voided, chunk_size, first_wave, started, js_sys::Date::now, |e| match e {
         PlanEmit::Plan { keys, planned_jobs } => {
             crate::js_catch::call1(on_event, &JsValue::NULL, &plan_event("global-key-plan", keys, planned_jobs).into())
                 .map(|_| ())
         }
-        PlanEmit::Jobs { jobs, affinity, plan } => emit_planned_jobs_chunk(on_event, jobs, affinity, Some(plan)),
+        PlanEmit::Jobs { jobs, affinity, plan } => emit_jobs_chunk(on_event, jobs, affinity, plan),
         PlanEmit::Complete { keys, planned_jobs, first_wave_ms, plan_ms } => {
             let event = plan_event("global-key-plan-complete", keys, planned_jobs);
             crate::api::set_js_prop(&event, "firstWaveMs", &first_wave_ms.into());

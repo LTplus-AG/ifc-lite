@@ -158,7 +158,9 @@ export function startFastPath(): boolean {
     clearTimer: (handle) => window.clearTimeout(handle as number),
     compileModule: () => compileSharedWasmModule(),
     warmSamples: fetchWarmSamples,
-    spawnGeometryWorker: () => accountWorkerMessages(new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }), 'geometry'),
+    // #6957: count this worker's messages like the pooled geometry workers (identity unless traced).
+    spawnGeometryWorker: () => accountWorkerMessages(
+      new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }), 'geometry'),
     standbyPool: {
       prepare: () => prewarmGeometryWorkers(4).then(() => undefined),
       has: hasWarmGeometryWorker,

@@ -35,7 +35,7 @@ import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostic
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
 import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
-import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
+import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
@@ -196,7 +196,7 @@ export async function* processParallel(
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
   let prepassJobsTotal = 0;
-  let omittedTypeRecords: number | undefined; // F2 #8341, from the prepass worker's `complete`
+  let omittedTypeRecords: number | undefined, globalPlanSkipped: GlobalPlanSkip | undefined; // F2 #8341, from the prepass worker's `complete`; why the pre-pass skipped the plan (`prepass-columns`)
   let prepassDone = false;
   let prepassError: Error | null = null;
 
@@ -1275,15 +1275,15 @@ export async function* processParallel(
             console.warn('[stream] set-prepass-columns dispatch failed:', err);
           }
         });
-        if (globalPlan) { // armed, or counts that do not match the plan; a held pool hears it when the columns are released
-          const armed = globalPlanCountsMatch(evt);
+        if (globalPlan) { // armed, or counts that do not match the plan, or skipped past the job cap; a held pool hears it when the columns are released
+          globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); console.log(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
+          const armed = globalPlanArmed(evt);
           heldPlanReport = setupLog.holding ? armed : null;
           if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
         }
 
-        // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this
-        // before the first jobs chunk, so drain here only for symmetry with the
-        // other post-scan events in case chunks were queued behind styles/index.
+        // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this before the first jobs chunk, so drain
+        // here only for symmetry with the other post-scan events in case chunks were queued behind styles/index.
         drainQueuedChunksIfReady();
       } else if (evt.type === 'complete') {
         prepassJobsTotal = evt.totalJobs as number;
@@ -1483,7 +1483,7 @@ export async function* processParallel(
         terminateWorkerQuietly(w, 'process worker');
       }
       const coordinateInfo = coordinator.getFinalCoordinateInfo();
-      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
+      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped) };
       return;
     }
 
@@ -1521,7 +1521,7 @@ export async function* processParallel(
     coordinateInfo,
     ...(loadDiagnostics ? { diagnostics: loadDiagnostics } : {}),
     ...(skippedReport ? { skippedHungElements: skippedReport } : {}),
-    ...omittedTypeRecordsField(omittedTypeRecords),
+    ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped),
   };
   } finally {
     trace.end(poolSpan);

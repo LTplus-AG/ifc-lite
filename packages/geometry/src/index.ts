@@ -207,9 +207,9 @@ export type StreamingGeometryEvent =
       diagnostics?: import('./diagnostics.js').GeometryDiagnostics;
       /** Elements skipped because their geometry never finished (#4884); omitted when none. */
       skippedHungElements?: import('./hung-job-recovery.js').SkippedHungElements;
-      /** Distinct type records whose type geometry the prepass left out because they could not
-       *  be decoded (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
+      /** Distinct type records whose type geometry the prepass left out as undecodable (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
       omittedTypeRecords?: number;
+      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans); absent otherwise. */ globalPlanSkipped?: import('./global-instance-plan.js').GlobalPlanSkip;
     };
 
 // QueuedNativeStreamingEvent and the native stream constants

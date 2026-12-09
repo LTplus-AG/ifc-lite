@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useState } from 'react';
-import { FileText, Sparkles } from 'lucide-react';
+import { FileText, PenLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
@@ -70,7 +70,7 @@ export function ReportDraftReview() {
           {REPORT_LANGUAGES.map(tag => <option key={tag} value={tag}>{reportLanguageName(tag, locale)}</option>)}
         </select>
         <Button variant="outline" size="sm" className="h-7" disabled={!canRequest || busy} onClick={requestDraft}>
-          <Sparkles className="h-3 w-3 mr-1" aria-hidden="true" />{t('aiReports.draftWithAi')}</Button>
+          <PenLine className="h-3 w-3 mr-1" aria-hidden="true" />{t('aiReports.draftWithAi')}</Button>
       </div>
       <label className="sr-only" htmlFor="assistant-report-name">{t('assistant.reportName')}</label>
       <div className="flex flex-wrap items-center gap-1">

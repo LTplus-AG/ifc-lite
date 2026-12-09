@@ -4,10 +4,29 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { batchSize } from '../src/core/batching.js';
 import { globToRegExp, matchesAny } from '../src/core/glob.js';
 import { answerDecision, pauseQueue, recordBuild, recordMerge, resumeQueue, setPriority } from '../src/core/memory.js';
 import { activePause } from '../src/core/world.js';
-import { T0, batch, memory, pr, sha } from './helpers.js';
+import { T0, batch, memory, outcomes, policy, pr, sha } from './helpers.js';
+
+describe('batchSize', () => {
+  const adaptive = policy((p) => { p.batching.minSize = 3; });
+  it.each([
+    ['above the threshold', 7, 13, 3],
+    ['at the threshold', 6, 14, 3],
+    ['unknown', 0, 4, 3],
+    ['below the threshold', 5, 15, 5],
+  ] as const)('caps batches when the failure rate is %s', (_rate, failed, merged, expected) => {
+    const mem = memory((m) => { m.recentOutcomes = outcomes(merged, failed); });
+    expect(batchSize(mem, adaptive)).toBe(expected);
+  });
+
+  it('returns one when max_size is one', () => {
+    const single = policy((p) => { p.batching = { ...p.batching, maxSize: 1, minSize: 1 }; });
+    expect(batchSize(memory(), single)).toBe(1);
+  });
+});
 
 describe('glob', () => {
   it('matches ** across segments and * within one', () => {

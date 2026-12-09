@@ -76,8 +76,9 @@ export class PolygonBuilder {
    * origin a tolerance scaled to that distance, wide enough to weld
    * genuinely distinct nearby vertices (#2622). `SectionCutter` attaches
    * `localMaxCoord` — measured on the source triangle's `Float32Array`
-   * values BEFORE `origin` was added — for exactly this reason; that's
-   * what float32 rounding noise actually scales with. This is scoped per
+   * values BEFORE `origin` was added, over only what the 2D points read
+   * (`cutPointNoiseCoord`) — for exactly this reason; that's what float32
+   * rounding noise actually scales with. This is scoped per
    * entity, computed from that entity's own segments, not the whole
    * drawing's. A short element a few metres across leaves the floor at the
    * constructor's default untouched (bit-identical); only an element whose

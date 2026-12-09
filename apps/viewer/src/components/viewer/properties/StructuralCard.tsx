@@ -175,7 +175,7 @@ export function StructuralCard({
 
           {connections.length > 0 && (
             <div className="px-3 py-2 text-xs">
-              <div className="flex items-center gap-1.5 mb-1.5 text-violet-700 dark:text-violet-400">
+              <div className="flex items-center gap-1.5 mb-1.5 text-foreground">
                 <Anchor className="h-3 w-3 shrink-0" />
                 <span className="font-semibold text-2xs">
                   {t('properties.structural.connections', localeCount(locale, connections.length))}
@@ -191,7 +191,7 @@ export function StructuralCard({
 
           {activities.length > 0 && (
             <div className="px-3 py-2 text-xs">
-              <div className="flex items-center gap-1.5 mb-1.5 text-violet-700 dark:text-violet-400">
+              <div className="flex items-center gap-1.5 mb-1.5 text-foreground">
                 <ArrowDownToLine className="h-3 w-3 shrink-0" />
                 <span className="font-semibold text-2xs">
                   {t('properties.structural.appliedLoads', localeCount(locale, activities.length))}

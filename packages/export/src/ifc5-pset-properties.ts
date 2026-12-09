@@ -27,6 +27,8 @@
  */
 
 import { PropertyValueType } from '@ifc-lite/data';
+import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, type TypedPropertyValue } from '@ifc-lite/ifcx';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 
@@ -76,6 +78,13 @@ export function toIfcxValue(value: unknown, type: PropertyValueType): unknown {
 function typedScalar(value: unknown): string | number | boolean | null {
   if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
   return JSON.stringify(value);
+}
+
+/** Read an entity's effective psets, falling back to on-demand extraction when the parser deferred properties. */
+export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, entityId: number, applyMutations: boolean): readonly PsetLike[] {
+  if (mutationView && applyMutations) return mutationView.getForEntity(entityId);
+  const eager = dataStore.properties?.getForEntity(entityId) ?? [];
+  return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }
 
 /**

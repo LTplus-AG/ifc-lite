@@ -7,9 +7,6 @@ import type { CameraAnimator } from './camera-animation.js';
 import { areFiniteNumbers, isUsableDistance } from './camera-guards.js';
 import { viewBasis } from './math.js';
 
-/** Angle from the pole within which `getRotation` reads the heading from the screen's up (#9501). */
-const POLE_BLEND = (10 * Math.PI) / 180;
-
 /** Absolute orientation and readouts share the camera's authored f64 pose. */
 export class CameraOrientation {
   constructor(
@@ -46,28 +43,16 @@ export class CameraOrientation {
     const horizontal = Math.hypot(dir.x, dir.z);
     const elevation = (Math.atan2(dir.y, horizontal) * 180) / Math.PI;
 
-    // Blend radial and screen-up headings on S¹ within POLE_BLEND of ±90° so
-    // opposing headings (e.g. inverted pitch) rotate smoothly without passing
-    // through a zero vector or flipping 180°, while agreeing headings stay exact.
-    const screenUp = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up).up;
-    const screenUpHorizontal = Math.hypot(screenUp.x, screenUp.z);
-    const weight = Math.min(1, horizontal / distance / Math.sin(POLE_BLEND));
-    const side = dir.y < 0 ? -1 : 1;
-    let azimuthRad = 0;
-    if (horizontal > 0 && (weight >= 1 || screenUpHorizontal <= 1e-9)) {
-      azimuthRad = Math.atan2(dir.x, dir.z);
-    } else if (horizontal <= 0) {
-      azimuthRad = screenUpHorizontal > 1e-9 ? Math.atan2(-side * screenUp.x, -side * screenUp.z) : 0;
-    } else {
-      const dx = dir.x / horizontal;
-      const dz = dir.z / horizontal;
-      const ux = (-side * screenUp.x) / screenUpHorizontal;
-      const uz = (-side * screenUp.z) / screenUpHorizontal;
-      const align = dx * ux + dz * uz;
-      const det = dz * ux - dx * uz;
-      const delta = align < -1 + 1e-6 ? Math.PI : Math.atan2(det, align);
-      azimuthRad = Math.atan2(dx, dz) + (1 - weight) * delta;
-    }
+    // Horizontal azimuth follows `basis.right` directly (#9501, #13191): for
+    // every upright or inverted pose across [-90°, +90°], `right` lies in the
+    // horizontal plane at unit length `(cos θ, 0, -sin θ)`, so `atan2(-right.z,
+    // right.x)` is smooth across exact ±90° plan-spin and inverted pitch with
+    // no pole-blend cutoff. Only a 90° side-rolled horizontal view makes
+    // `right` vertical; there `dir` carries full horizontal length.
+    const { right } = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up);
+    const azimuthRad = Math.hypot(right.x, right.z) > 1e-6
+      ? Math.atan2(-right.z, right.x)
+      : Math.atan2(dir.x, dir.z);
     const azimuth = (((azimuthRad * 180) / Math.PI) % 360 + 360) % 360;
 
     return { azimuth, elevation };

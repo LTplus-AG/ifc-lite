@@ -368,21 +368,40 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
           assert.ok(esc.getUp().y >= -1e-6, `inverted escape dy=${dy} must settle upright (up.y=${esc.getUp().y})`);
           assertRawUpOrthonormal(esc, `inverted escape dy=${dy}`);
         }
-        // ViewCube azimuth must not flip 180° across +84.9° -> +85.1° during inverted pitch.
+        // ViewCube azimuth must stay smooth across +84.9° -> +85.1° inverted pitch
+        // and under small transverse up perturbations at 85° (no cutoff flip, #13191).
         const inv = new Camera();
         inv.setTarget(0, 0, 0);
-        inv.setPosition(0, 0, 20);
-        inv.setUp(0, -1, 0);
-        for (const [eA, eB] of [[84.9, 85.1]] as const) {
-          const rA = (eA * Math.PI) / 180, rB = (eB * Math.PI) / 180;
-          inv.setPosition(0, 20 * Math.sin(rA), 20 * Math.cos(rA));
-          inv.setUp(0, -Math.cos(rA), Math.sin(rA));
-          const azA = inv.getRotation().azimuth;
-          inv.setPosition(0, 20 * Math.sin(rB), 20 * Math.cos(rB));
-          inv.setUp(0, -Math.cos(rB), Math.sin(rB));
-          const azB = inv.getRotation().azimuth;
-          assert.ok(Math.abs(wrapAngleDeg(azB - azA)) < 25, `inverted ViewCube heading flipped: ${azA}° -> ${azB}°`);
+        const rA = (84.9 * Math.PI) / 180, rB = (85.1 * Math.PI) / 180, r85 = (85 * Math.PI) / 180;
+        inv.setPosition(0, 20 * Math.sin(rA), 20 * Math.cos(rA));
+        inv.setUp(0, -Math.cos(rA), Math.sin(rA));
+        const azA = inv.getRotation().azimuth;
+        inv.setPosition(0, 20 * Math.sin(rB), 20 * Math.cos(rB));
+        inv.setUp(0, -Math.cos(rB), Math.sin(rB));
+        const azB = inv.getRotation().azimuth;
+        assert.ok(Math.abs(wrapAngleDeg(azB - azA)) < 1, `inverted ViewCube heading flipped: ${azA}° -> ${azB}°`);
+        inv.setPosition(0, 20 * Math.sin(r85), 20 * Math.cos(r85));
+        let prevPerturbedAz: number | null = null;
+        for (const ux of [0.002, 0.001, 0, -0.001, -0.002]) {
+          inv.setUp(ux, -Math.cos(r85), Math.sin(r85));
+          const az = inv.getRotation().azimuth;
+          if (prevPerturbedAz !== null) {
+            assert.ok(Math.abs(wrapAngleDeg(az - prevPerturbedAz)) < 1,
+              `inverted up perturbation flipped azimuth at ux=${ux}: ${prevPerturbedAz}° -> ${az}°`);
+          }
+          prevPerturbedAz = az;
         }
+        // Slightly tilted inverted pose pitching -85.1° then -0.1° (#13191).
+        const invTilt = new Camera();
+        invTilt.setTarget(0, 0, 0);
+        invTilt.setPosition(0, 0, 20);
+        invTilt.setUp(0.00012, -1, 0);
+        invTilt.orbit(0, ((-85.1 * Math.PI) / 180) / CC.ORBIT_SENSITIVITY);
+        const azBeforeStep = invTilt.getRotation().azimuth;
+        invTilt.orbit(0, ((-0.1 * Math.PI) / 180) / CC.ORBIT_SENSITIVITY);
+        const azAfterStep = invTilt.getRotation().azimuth;
+        assert.ok(Math.abs(wrapAngleDeg(azAfterStep - azBeforeStep)) < 1,
+          `tilted inverted pitch flipped azimuth: ${azBeforeStep}° -> ${azAfterStep}°`);
       }
     }
 

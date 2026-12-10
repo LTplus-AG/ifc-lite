@@ -50,6 +50,16 @@ function wrapAngleDeg(delta: number): number {
   return d;
 }
 
+function assertRawUpOrthonormal(camera: Camera, label: string): void {
+  const pos = camera.getPosition(), tgt = camera.getTarget(), rawUp = camera.getUp();
+  const f = { x: tgt.x - pos.x, y: tgt.y - pos.y, z: tgt.z - pos.z };
+  const fLen = len(f), uLen = len(rawUp);
+  assert.ok(Number.isFinite(fLen) && fLen > 1e-6, `${label}: degenerate look length ${fLen}`);
+  assert.ok(Number.isFinite(uLen) && Math.abs(uLen - 1) < 1e-6, `${label}: raw up not unit (|up|=${uLen})`);
+  const cosAngle = Math.abs((f.x * rawUp.x + f.y * rawUp.y + f.z * rawUp.z) / (fLen * uLen));
+  assert.ok(cosAngle < 1e-6, `${label}: raw authored up collinear/non-orthogonal to look (|dot|=${cosAngle})`);
+}
+
 function assertOrthonormalFinite(camera: Camera, label: string): void {
   const vp = camera.getViewProjMatrix().m;
   const p = camera.getProjMatrix().m;
@@ -57,15 +67,10 @@ function assertOrthonormalFinite(camera: Camera, label: string): void {
     assert.ok(Number.isFinite(vp[i]), `${label}: viewProj[${i}] non-finite`);
     assert.ok(Number.isFinite(p[i]), `${label}: proj[${i}] non-finite`);
   }
+  assertRawUpOrthonormal(camera, label);
+  assert.ok(camera.getUp().y >= -1e-6, `${label}: camera flipped upside-down (rawUp.y=${camera.getUp().y})`);
   const b = cameraBasis(camera);
-  for (const [name, vec] of [['right', b.right], ['up', b.up], ['forward', b.forward]] as const) {
-    assert.ok(Number.isFinite(vec.x) && Number.isFinite(vec.y) && Number.isFinite(vec.z), `${label}: ${name} non-finite`);
-    assert.ok(Math.abs(len(vec) - 1) < 1e-6, `${label}: |${name}|=${len(vec)}`);
-  }
-  assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6, `${label}: dot(right,up)`);
-  assert.ok(Math.abs(dot(b.right, b.forward)) < 1e-6, `${label}: dot(right,forward)`);
-  assert.ok(Math.abs(dot(b.up, b.forward)) < 1e-6, `${label}: dot(up,forward)`);
-  assert.ok(b.up.y >= -1e-6, `${label}: camera flipped upside-down (screenUp.y=${b.up.y})`);
+  assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6 && Math.abs(dot(b.up, b.forward)) < 1e-6, `${label}: viewBasis orthonormal`);
 }
 
 function finishPreset(camera: Camera, view: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right', bounds?: { min: Vec3; max: Vec3 }, rotation?: number): void {
@@ -323,7 +328,7 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
         const b1 = cameraBasis(c);
         const expected = Math.hypot(dx, dy) * CC.ORBIT_SENSITIVITY;
         assert.ok(c.getViewProjMatrix().m.every(Number.isFinite), `${label}: finite VP`);
-        assert.ok(Math.abs(dot(b1.right, b1.up)) < 1e-6, `${label}: orthonormal`);
+        assertRawUpOrthonormal(c, `${label} (${dx},${dy})`);
         assert.ok(basisDelta(b0, b1).angleRad <= expected * 1.15 + 1e-6, `${label}: no snap`);
       }
     }
@@ -343,14 +348,18 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
       const originalRaf = Reflect.get(globalThis, 'requestAnimationFrame');
       Reflect.set(globalThis, 'requestAnimationFrame', () => 0);
       try {
+        let prevBasis = cameraBasis(c);
         c.setPresetView(toView, bounds);
         for (let step = 1; step <= 20; step++) {
           clock += 15;
           c.update(15);
           assert.ok(c.getViewProjMatrix().m.every(Number.isFinite), `${name} step ${step}: finite VP`);
           assert.ok(c.getDistance() > 1, `${name} step ${step}: eye collided with target`);
-          const b = cameraBasis(c);
-          assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6 && Math.abs(dot(b.up, b.forward)) < 1e-6, `${name}: orthonormal`);
+          // Verify RAW authored camera.up (not viewBasis-repaired) never collapses onto look.
+          assertRawUpOrthonormal(c, `${name} step ${step}`);
+          const nextBasis = cameraBasis(c);
+          assert.ok(basisDelta(prevBasis, nextBasis).angleRad < 0.6, `${name} step ${step}: basis flip`);
+          prevBasis = nextBasis;
         }
       } finally {
         if (hadRaf) Reflect.set(globalThis, 'requestAnimationFrame', originalRaf);

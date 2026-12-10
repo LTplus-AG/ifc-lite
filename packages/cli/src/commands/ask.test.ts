@@ -235,4 +235,13 @@ describe('askCommand when the matched recipe throws', () => {
     // process.exitCode (and process.exit is never called) on the --json path.
     expect(process.exitCode).not.toBe(0);
   });
+
+  it('list-materials falls back past blank sub-material names to mat.name', () => {
+    const bim = stubBim({
+      query: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall' }] }),
+      materials: () => ({ name: 'Concrete', materials: [{ name: ' ' }] }),
+    });
+    const result = recipe('list-materials').execute(bim, { schemaVersion: 'IFC4' });
+    expect(result.materials).toEqual([{ name: 'Concrete', count: 1 }]);
+  });
 });

@@ -43,31 +43,30 @@ function point3Or(p: Record<string, unknown>, key: string, fallback: Point3D): P
 
 function optPoint2List(p: Record<string, unknown>, key: string): Point2D[] | undefined {
   const value = p[key];
-  if (!Array.isArray(value)) return undefined;
+  if (value == null) return undefined;
+  if (!Array.isArray(value)) throw new Error(`${key} must be an array of [x, y] coordinates`);
   const out: Point2D[] = [];
   for (const item of value) {
-    if (Array.isArray(item) && item.length >= 2 && typeof item[0] === 'number' && typeof item[1] === 'number') {
-      out.push([item[0], item[1]]);
+    if (!Array.isArray(item) || item.length < 2 || typeof item[0] !== 'number' || !Number.isFinite(item[0]) || typeof item[1] !== 'number' || !Number.isFinite(item[1])) {
+      throw new Error(`${key} must contain finite [x, y] coordinates`);
     }
+    out.push([item[0], item[1]]);
   }
   return out.length > 0 ? out : undefined;
 }
 
 function optOpenings(p: Record<string, unknown>): RectangularOpening[] | undefined {
   const value = p.Openings;
-  if (!Array.isArray(value)) return undefined;
+  if (value == null) return undefined;
+  if (!Array.isArray(value)) throw new Error('Openings must be an array');
   const out: RectangularOpening[] = [];
   for (const item of value) {
-    if (typeof item !== 'object' || item === null) continue;
+    if (typeof item !== 'object' || item === null) throw new Error('Openings entries must be objects');
     const rec = item as Record<string, unknown>;
-    if (typeof rec.Width === 'number' && typeof rec.Height === 'number') {
-      out.push({
-        Name: optStr(rec, 'Name'),
-        Width: rec.Width,
-        Height: rec.Height,
-        Position: point3Or(rec, 'Position', [0, 0, 0]),
-      });
-    }
+    const width = optNum(rec, 'Width');
+    const height = optNum(rec, 'Height');
+    if (width === undefined || height === undefined) throw new Error('Openings entries require finite Width and Height');
+    out.push({ Name: optStr(rec, 'Name'), Width: width, Height: height, Position: point3Or(rec, 'Position', [0, 0, 0]) });
   }
   return out;
 }

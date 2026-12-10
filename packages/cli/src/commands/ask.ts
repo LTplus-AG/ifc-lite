@@ -183,7 +183,7 @@ export const RECIPES: Recipe[] = [
       for (const e of bim.query().toArray()) {
         if (e.ref === undefined) continue;
         const mat = bim.materials(e.ref);
-        const name = extractFirstMaterialName(mat) ?? mat?.name;
+        const name = firstNonBlank(extractFirstMaterialName(mat), mat?.name);
         if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       const materials = [...counts.entries()]

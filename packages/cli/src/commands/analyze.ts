@@ -192,7 +192,7 @@ async function sendViewerCommand(port: number, cmd: Record<string, unknown>): Pr
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cmd),
   }).catch((err) => {
-    console.debug('[analyze] Viewer command delivery failed:', err);
+    console.error('[analyze] Viewer command delivery failed:', err);
   });
 }
 

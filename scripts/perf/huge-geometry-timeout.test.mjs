@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadModel } from './huge-geometry-browser.mjs';
+import * as harness from './huge-geometry-browser.mjs';
 
 test('hard load deadline closes a stuck page and returns a harness fault', async () => {
   let closed = false;
@@ -25,10 +25,47 @@ test('hard load deadline closes a stuck page and returns a harness fault', async
   const context = { pages: () => [page], close: async () => { closed = true; } };
   const session = { page, context, events: { console: [], pageErrors: [], crashed: false, closed: false } };
   const started = Date.now();
-  const result = await loadModel(session, 'http://127.0.0.1:4173', ['stuck.ifc'], { timeoutMs: 30 });
+  const result = await harness.loadModel(session, 'http://127.0.0.1:4173', ['stuck.ifc'], { timeoutMs: 30 });
 
   assert.equal(result.ok, false);
   assert.equal(result.failure.kind, 'harness-load-timeout');
   assert.equal(closed, true);
   assert.ok(Date.now() - started < 500, 'the hard deadline must not wait for the page operation');
+});
+
+test('#13142: the load deadline includes a pending WebGPU adapter request', async () => {
+  let closeCount = 0;
+  const page = {
+    goto: async () => {},
+    waitForFunction: async () => ({}),
+    evaluate: () => new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+    locator: () => ({ waitFor: async () => {} }),
+  };
+  const context = { pages: () => [page], close: async () => { closeCount++; } };
+  const events = { console: [], pageErrors: [], crashed: false, closed: false };
+  const result = await harness.loadModel({ page, context, events }, 'http://127.0.0.1:4173', [], { timeoutMs: 30 });
+  assert.equal(result.failure.kind, 'harness-load-timeout');
+  assert.equal(closeCount, 1);
+});
+
+test('#13142: cleanup sees reparented Chrome children after the profile owner exits', () => {
+  const process = (parent, group, start, state = 'S') => ({ parent, group, start, state });
+  let roots = [20];
+  let table = new Map([
+    [20, process(1, 20, '10')],
+    [21, process(20, 20, '11')],
+    [22, process(1, 22, '12')],
+  ]);
+  assert.equal(typeof harness.trackChromeProcesses, "function");
+  const scan = harness.trackChromeProcesses('/owned-profile', () => table, () => roots);
+  assert.deepEqual(scan(), [20, 21]);
+  roots = [];
+  table = new Map([
+    [21, process(1, 20, '11')],
+    [22, process(1, 22, '12')],
+    [23, process(1, 20, '13')],
+  ]);
+  assert.deepEqual(scan(), [21, 23]);
+  table = new Map([[21, process(1, 21, '14')], [23, process(1, 20, '13', 'Z')]]);
+  assert.deepEqual(scan(), []);
 });

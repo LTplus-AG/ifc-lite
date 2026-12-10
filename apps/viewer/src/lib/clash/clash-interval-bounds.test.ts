@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   exactInstancedBoundsScan,
+  readOccurrenceOrigin,
   writeCompactOutwardBounds,
   writeInstancedOutwardBounds,
 } from './clash-interval-bounds';
@@ -74,6 +75,37 @@ describe('clash-interval-bounds — f32 cancellation & outward containment', () 
         assert.ok(outward[a] <= exact[a], `axis ${a} min ${outward[a]} > exact ${exact[a]}`);
         assert.ok(outward[a + 3] >= exact[a + 3], `axis ${a} max ${outward[a + 3]} < exact ${exact[a + 3]}`);
       }
+    }
+  });
+
+  it('reads canonical f64 occurrence anchors at 88-byte instance stride (matching instanced-render.ts)', () => {
+    const STRIDE = 88;
+    const buf = new ArrayBuffer(STRIDE * 3);
+    const dv = new DataView(buf);
+    const anchors = new Float64Array([
+      10.123456789012, 20.987654321098, 30.555555555555,
+      60.651710510253906, 2.4700000286102295, -16.560546875,
+      -500000.125, 123456.75, 42.0625,
+    ]);
+    const baseline = new Float32Array(anchors.length);
+    for (let k = 0; k < 3; k += 1) {
+      for (let a = 0; a < 3; a += 1) {
+        const f32 = Math.fround(anchors[k * 3 + a]);
+        baseline[k * 3 + a] = f32;
+        dv.setFloat32(k * STRIDE + 48 + a * 4, f32, true);
+      }
+    }
+    const tpl = {
+      modelIndex: 0,
+      positions: new Float32Array(0),
+      indices: new Uint32Array(0),
+      instanceData: buf,
+      canonicalAnchors: anchors,
+      canonicalMatrixTranslations: baseline,
+    };
+    for (let k = 0; k < 3; k += 1) {
+      const got = readOccurrenceOrigin(tpl, k * STRIDE, dv);
+      assert.deepEqual(got, [anchors[k * 3], anchors[k * 3 + 1], anchors[k * 3 + 2]]);
     }
   });
 });

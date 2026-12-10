@@ -51,7 +51,8 @@ export interface TemplateLike {
   readonly canonicalMatrixTranslations?: Float32Array;
 }
 
-const INSTANCE_STRIDE_BYTES = 80;
+/** Must match `INSTANCE_STRIDE_BYTES` in `packages/renderer/src/instanced-render.ts`. */
+const INSTANCE_STRIDE_BYTES = 88;
 
 /**
  * Mirrors `occurrenceOrigin` (`packages/renderer/src/scene-instance-materialization.ts:8`):

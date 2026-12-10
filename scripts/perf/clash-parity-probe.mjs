@@ -138,8 +138,12 @@ export async function runParityCheck(opts) {
       await context.addInitScript(init);
     }
     const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1`);
+    const pageConsole = [];
+    page.on('console', (m) => { if (pageConsole.length < 200) pageConsole.push(`[${m.type()}] ${m.text().slice(0, 300)}`); });
     const loadDone = { v: false };
     const loadP = openAndWaitInteractive(page, fixturePaths, { timeoutMs: 180_000 })
+      .then(() => ({ ok: true }))
+      .catch((err) => ({ ok: false, error: String(err?.message ?? err) }))
       .finally(() => { loadDone.v = true; });
     const dialogWatch = (async () => {
       let clicked = false;
@@ -155,8 +159,16 @@ export async function runParityCheck(opts) {
         }
       }
     })();
-    await loadP;
+    const loadRes = await loadP;
     await dialogWatch;
+    if (!loadRes.ok) {
+      const diag = await page.evaluate(() => {
+        const s = globalThis.__ifc_lite_viewer_store__?.getState();
+        const hook = globalThis.__ifc_lite_scene_settled__;
+        return { loading: Boolean(s?.loading), streaming: Boolean(s?.geometryStreamingActive), models: s?.models?.size ?? 0, hasHook: typeof hook === 'function', settled: typeof hook === 'function' ? Boolean(hook()) : null };
+      }).catch(() => null);
+      throw new Error(`Load failed: ${loadRes.error} | diag=${JSON.stringify(diag)} | console=${JSON.stringify(pageConsole.slice(-8))}`);
+    }
     await page.waitForTimeout(800);
 
     const scene = await page.evaluate(SCENE_STATS);

@@ -289,7 +289,7 @@ export async function runDuplicatesWithWorkers(opts: {
     summary: summarizeClashes(clashes),
     rulesRun: [DUPLICATES_RULE],
     ruleCoverage: [
-      createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false, pairTotal),
+      createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false),
     ],
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };

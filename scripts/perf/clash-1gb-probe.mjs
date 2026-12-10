@@ -106,13 +106,16 @@ export async function runClashProbe(opts) {
       result.browserVersion = context.browser()?.version() ?? null;
       memMonitor = withPeakTracking(startOsMemoryMonitor({ profileDir, intervalMs: 100 }), 100);
       cleanups.push({ name: 'mem-monitor', fn: () => memMonitor.stop() });
-    } else if (opts.browser === 'firefox') {
+    } else if (opts.browser === 'firefox' || opts.browser === 'firefox-headed') {
+      const headed = opts.browser === 'firefox-headed';
       const ffServer = await firefox.launchServer({
-        headless: true,
+        headless: !headed,
+        env: headed ? { ...process.env, DISPLAY: process.env.DISPLAY || ':1' } : process.env,
         firefoxUserPrefs: {
           'dom.webgpu.enabled': true,
           'gfx.webgpu.force-enabled': true,
           'gfx.webgpu.ignore-blocklist': true,
+          'gfx.webrender.all': true,
         },
       });
       cleanups.push({ name: 'ff-server', fn: () => withTimeout(ffServer.close(), 8000, () => {}) });
@@ -207,26 +210,35 @@ export async function runClashProbe(opts) {
     if (!loadOutcome.ok && /scene never settled/i.test(loadOutcome.error ?? '')) {
       const settleDeadline = Date.now() + 90_000;
       let settledLate = false;
+      let lastSettleDiag = null;
       while (Date.now() < settleDeadline && !events.crashed && !events.closed) {
         const st = await page.evaluate(() => {
           const s = globalThis.__ifc_lite_viewer_store__?.getState();
           const models = [...(s?.models?.values?.() ?? [])];
           const hook = globalThis.__ifc_lite_scene_settled__;
           const sceneSettled = typeof hook === 'function' ? Boolean(hook()) : null;
+          const rStats = globalThis.__ifc_lite_render_stats__?.() ?? null;
+          const meshes = models.reduce((acc, m) => acc + (m?.geometryResult?.meshes?.length ?? 0), 0);
           return {
             loading: Boolean(s?.loading),
             streaming: Boolean(s?.geometryStreamingActive),
             models: models.length,
-            complete: models.length > 0 && models.every((m) => m.loadState === 'complete' || m.loadState === undefined),
+            meshes,
+            hasHook: typeof hook === 'function',
             sceneSettled,
+            hasAdapter: Boolean(rStats?.adapter),
+            drawCalls: rStats?.frame?.drawCalls ?? null,
+            instancedDrawn: rStats?.frame?.instancedDrawn ?? null,
           };
         }).catch(() => null);
-        if (st && !st.loading && !st.streaming && st.complete && (st.sceneSettled === true || (st.sceneSettled === null && result.env?.adapter === null))) {
+        lastSettleDiag = st;
+        if (st && !st.loading && !st.streaming && st.models > 0 && st.sceneSettled === true) {
           settledLate = true;
           break;
         }
         await new Promise((r) => setTimeout(r, 500));
       }
+      result.settleDiag = { lastSettleDiag, consoleTail: events.console.slice(-15) };
       if (settledLate) {
         loadOutcome.ok = true;
         loadOutcome.note = 'settled after 15s cap';
@@ -249,6 +261,7 @@ export async function runClashProbe(opts) {
       const rStats = globalThis.__ifc_lite_render_stats__?.();
       return { compactMeshes: compact, f32Meshes: flat, instancedDrawn: rStats?.frame?.instancedDrawn ?? null };
     });
+    result.scene.compactBeforeClash = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null);
     result.loadedBaselineOs = snapMem(memMonitor);
 
     await page.evaluate(() => globalThis.__clashOrbit?.start?.());
@@ -296,6 +309,7 @@ export async function runClashProbe(opts) {
     }
 
     if (!events.crashed && !events.closed) {
+      result.compactAfterClash = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null);
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.()).catch(() => {});
       await new Promise((r) => setTimeout(r, 1000));
       result.afterClearOs = snapMem(memMonitor);
@@ -369,7 +383,11 @@ async function main() {
     afterClearDeltaMiB: result.afterClearDeltaMiB ?? null,
     postClashUx: result.postClashUx,
     targetChecks: result.targetChecks ?? null,
+    settleDiag: result.settleDiag ?? null,
+    compactBeforeClash: result.scene?.compactBeforeClash ?? null,
+    compactAfterClash: result.compactAfterClash ?? null,
     pageErrors: (result.pageErrors ?? []).slice(0, 5),
+    consoleErrors: (result.consoleErrors ?? []).slice(0, 10),
     resultPath,
   }, null, 2));
 }

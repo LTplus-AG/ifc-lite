@@ -204,13 +204,13 @@ export function createCompactRuleCoverage(
   groupB: Uint32Array | null,
   fromMembersA: boolean,
   fromMembersB: boolean,
-  candidatesExamined: number,
+  candidatesExamined?: number,
 ): ClashRuleCoverage {
   const cov: ClashRuleCoverage = {
     rule: ruleId,
     matchedA: groupA.length,
     matchedB: groupB ? groupB.length : null,
-    candidatesExamined,
+    ...(candidatesExamined !== undefined ? { candidatesExamined } : {}),
     ...(fromMembersA ? { fromMembersA: true } : {}),
     ...(fromMembersB ? { fromMembersB: true } : {}),
   };

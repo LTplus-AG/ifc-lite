@@ -30,6 +30,10 @@ let pending: PendingGpuParametricBlob[] = [];
 const retainedByModel = new Map<string, ArrayBuffer[]>();
 const entityIdsByModel = new Map<string, Set<number>>();
 const failedEntityIdsByModel = new Map<string, Set<number>>();
+const cpuReplacedByModel = new Map<string, Set<number>>();
+const fullReplayActiveModels = new Set<string>();
+const replayAdoptedByModel = new Map<string, Set<number>>();
+const replayFailedByModel = new Map<string, Set<number>>();
 const inFlightByModel = new Map<string, number>();
 const modelGenerations = new Map<string, number>();
 const modelRevisions = new Map<string, number>();
@@ -108,7 +112,11 @@ function pruneRetainedIfFullyReplaced(modelId: string): void {
   }
 }
 
-export function noteGpuParametricDrained(modelId: string, entityIds?: readonly number[]): void {
+export function noteGpuParametricDrained(
+  modelId: string,
+  entityIds?: readonly number[],
+  failedEntityIds?: readonly number[],
+): void {
   if (entityIds && entityIds.length > 0) {
     let set = entityIdsByModel.get(modelId);
     if (!set) {
@@ -116,6 +124,33 @@ export function noteGpuParametricDrained(modelId: string, entityIds?: readonly n
       entityIdsByModel.set(modelId, set);
     }
     for (const id of entityIds) set.add(id);
+  }
+  if (fullReplayActiveModels.has(modelId)) {
+    if (failedEntityIds && failedEntityIds.length > 0) {
+      let rf = replayFailedByModel.get(modelId);
+      if (!rf) { rf = new Set<number>(); replayFailedByModel.set(modelId, rf); }
+      const ra = replayAdoptedByModel.get(modelId);
+      for (const id of failedEntityIds) { rf.add(id); ra?.delete(id); }
+    }
+    if (entityIds && entityIds.length > 0) {
+      const rf = replayFailedByModel.get(modelId);
+      let ra = replayAdoptedByModel.get(modelId);
+      if (!ra) { ra = new Set<number>(); replayAdoptedByModel.set(modelId, ra); }
+      for (const id of entityIds) { if (!rf?.has(id)) ra.add(id); }
+    }
+    // Reconcile prior GPU failures only after the entire replay for this model finishes without failing those IDs.
+    if (!hasPendingGpuParametricBlobs(modelId)) {
+      fullReplayActiveModels.delete(modelId);
+      const ra = replayAdoptedByModel.get(modelId);
+      const rf = replayFailedByModel.get(modelId);
+      const failed = failedEntityIdsByModel.get(modelId);
+      if (failed && ra) {
+        for (const id of ra) { if (!rf?.has(id)) failed.delete(id); }
+        if (failed.size === 0) failedEntityIdsByModel.delete(modelId);
+      }
+      replayAdoptedByModel.delete(modelId);
+      replayFailedByModel.delete(modelId);
+    }
   }
   pruneRetainedIfFullyReplaced(modelId);
   modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
@@ -127,6 +162,18 @@ export function getGpuParametricEntityIds(modelId: string): ReadonlySet<number> 
   return entityIdsByModel.get(modelId);
 }
 
+/** Record entities that CPU fallback remesh actually replaced so recovery replay skips them without duplicating geometry. */
+export function markGpuParametricCpuReplaced(modelId: string, entityIds: readonly number[]): void {
+  if (entityIds.length === 0) return;
+  let set = cpuReplacedByModel.get(modelId);
+  if (!set) { set = new Set<number>(); cpuReplacedByModel.set(modelId, set); }
+  for (const id of entityIds) set.add(id);
+}
+
+export function getGpuParametricCpuReplacedEntityIds(modelId: string): ReadonlySet<number> | undefined {
+  return cpuReplacedByModel.get(modelId);
+}
+
 /** Record entities whose GPU packing/dispatch failed so callers never mistake missing geometry for success. */
 export function noteGpuParametricFailed(modelId: string, entityIds: readonly number[]): void {
   if (entityIds.length === 0) return;
@@ -136,6 +183,12 @@ export function noteGpuParametricFailed(modelId: string, entityIds: readonly num
     failedEntityIdsByModel.set(modelId, set);
   }
   for (const id of entityIds) set.add(id);
+  if (fullReplayActiveModels.has(modelId)) {
+    let rf = replayFailedByModel.get(modelId);
+    if (!rf) { rf = new Set<number>(); replayFailedByModel.set(modelId, rf); }
+    const ra = replayAdoptedByModel.get(modelId);
+    for (const id of entityIds) { rf.add(id); ra?.delete(id); }
+  }
   globalRevision++;
 }
 
@@ -185,7 +238,10 @@ export function takePendingGpuParametricBlobs(): PendingGpuParametricBlob[] {
 
 export function requeueGpuParametricBlobs(blobs: readonly PendingGpuParametricBlob[]): void {
   if (blobs.length === 0) return;
-  pending = [...blobs, ...pending];
+  const existing = new Set<ArrayBuffer>(pending.map((p) => p.bytes));
+  const fresh = blobs.filter((b) => !existing.has(b.bytes));
+  if (fresh.length === 0) return;
+  pending = [...fresh, ...pending];
 }
 
 /** Re-enqueue all retained blobs across live models (used on WebGPU device recovery), skipping any already queued. */
@@ -193,13 +249,18 @@ export function replayRetainedGpuParametricBlobs(liveModelIds: ReadonlySet<strin
   const alreadyQueued = new Set<ArrayBuffer>(pending.map((p) => p.bytes));
   let count = 0;
   for (const [modelId, blobs] of retainedByModel) {
-    if (!liveModelIds.has(modelId)) continue;
+    if (!liveModelIds.has(modelId) || blobs.length === 0) continue;
     const modelGeneration = gpuParametricModelGeneration(modelId);
     for (const bytes of blobs) {
       if (alreadyQueued.has(bytes)) continue;
       pending.push({ modelId, bytes, modelGeneration });
       alreadyQueued.add(bytes);
       count++;
+    }
+    if (blobs.every((bytes) => alreadyQueued.has(bytes))) {
+      fullReplayActiveModels.add(modelId);
+      replayAdoptedByModel.delete(modelId);
+      replayFailedByModel.delete(modelId);
     }
   }
   if (count > 0) {
@@ -217,6 +278,10 @@ export function discardGpuParametricBlobs(modelId?: string): void {
     retainedByModel.clear();
     entityIdsByModel.clear();
     failedEntityIdsByModel.clear();
+    cpuReplacedByModel.clear();
+    fullReplayActiveModels.clear();
+    replayAdoptedByModel.clear();
+    replayFailedByModel.clear();
     inFlightByModel.clear();
     modelGenerations.clear();
     modelRevisions.clear();
@@ -227,6 +292,10 @@ export function discardGpuParametricBlobs(modelId?: string): void {
     retainedByModel.delete(modelId);
     entityIdsByModel.delete(modelId);
     failedEntityIdsByModel.delete(modelId);
+    cpuReplacedByModel.delete(modelId);
+    fullReplayActiveModels.delete(modelId);
+    replayAdoptedByModel.delete(modelId);
+    replayFailedByModel.delete(modelId);
     inFlightByModel.delete(modelId);
   }
   globalRevision++;

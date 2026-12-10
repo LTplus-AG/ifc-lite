@@ -15,9 +15,8 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
-import { toGlobalIdFromModels } from '@/store/globalId';
 import {
-  clearGpuParametricFailed,
+  getGpuParametricCpuReplacedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
   hasPendingGpuParametricBlobs,
@@ -30,7 +29,13 @@ import {
   takePendingGpuParametricBlobs,
   type PendingGpuParametricBlob,
 } from '@/store/gpuParametricQueue';
-import { dispatchColorBucket, extractIfgpLocalEntityIds, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
+import { dispatchColorBucket, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
+import {
+  destroyGpuDispatchHandle,
+  dropPendingGpuParametricTerminal,
+  filterCpuReplacedBuckets,
+  triggerCpuFallbackRemesh,
+} from './gpu-parametric-fallback.js';
 import { captureCameraFit, unionBounds, userMovedCamera, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 
 const MAX_READINESS_RETRIES = 40;
@@ -71,98 +76,8 @@ export function useGpuParametricDrain(params: GpuParametricDrainParams): void {
   }, [isInitialized, gpuRecoveryEpoch]);
 }
 
-function destroyHandle(h: import('@ifc-lite/renderer/gpu-tessellation').GpuDispatchHandle): void {
-  h.result.vertexBuffer.destroy();
-  h.result.indexBuffer.destroy();
-  if (h.fallbackBuffer) { h.fallbackBuffer.destroy(); h.fallbackBuffer = null; }
-}
-
-/** Terminal drop when the GPU pipeline cannot initialize: route dropped IFGP entities to CPU fallback remesh so geometry never disappears silently. */
-function dropPendingTerminal(reason: string): void {
-  const dropped = takePendingGpuParametricBlobs();
-  if (dropped.length === 0) return;
-  console.warn(`[useGpuParametricDrain] dropping ${dropped.length} pending blob(s): ${reason}`);
-  const gen = gpuParametricGeneration();
-  const models = useViewerStore.getState().models;
-  const byModel = new Map<string, { modelGen: number; localIds: number[]; globalIds: number[] }>();
-  for (const b of dropped) {
-    if (b.modelGeneration !== gpuParametricModelGeneration(b.modelId)) continue;
-    let entry = byModel.get(b.modelId);
-    if (!entry) { entry = { modelGen: b.modelGeneration, localIds: [], globalIds: [] }; byModel.set(b.modelId, entry); }
-    for (const localId of extractIfgpLocalEntityIds(b.bytes)) {
-      entry.localIds.push(localId);
-      entry.globalIds.push(toGlobalIdFromModels(models, b.modelId, localId));
-    }
-  }
-  for (const [modelId, entry] of byModel) {
-    if (entry.globalIds.length > 0) {
-      noteGpuParametricFailed(modelId, entry.globalIds);
-      triggerCpuFallbackRemesh(modelId, entry.globalIds, gen, entry.modelGen, entry.localIds);
-    }
-    noteGpuParametricDrained(modelId);
-  }
-}
-
-/** Lazily re-mesh GPU-rejected/failed entities on the CPU worker so unsupported solids never disappear silently. */
-function triggerCpuFallbackRemesh(
-  modelId: string,
-  globalIds: readonly number[],
-  genAtStart: number,
-  modelGenAtStart: number,
-  preResolvedLocalIds?: readonly number[],
-): void {
-  const uniqueGlobal = [...new Set(globalIds)];
-  if (uniqueGlobal.length === 0) return;
-  const isStillCurrent = () => genAtStart === gpuParametricGeneration() && modelGenAtStart === gpuParametricModelGeneration(modelId);
-  const runRemesh = async () => {
-    if (!isStillCurrent()) return;
-    const state = useViewerStore.getState();
-    const localIds: number[] = preResolvedLocalIds && preResolvedLocalIds.length > 0 ? [...new Set(preResolvedLocalIds)] : [];
-    if (localIds.length === 0) {
-      for (const gid of uniqueGlobal) {
-        const ref = state.resolveGlobalIdFromModels(gid);
-        if (ref && ref.modelId === modelId) localIds.push(ref.expressId);
-        else if (state.models.size <= 1) localIds.push(gid);
-      }
-    }
-    if (localIds.length === 0) return;
-    const { requestRemesh } = await import('@/lib/remesh/remesh-service');
-    if (!isStillCurrent()) return;
-    const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'shape');
-    if (isStillCurrent() && outcome.status === 'applied') {
-      clearGpuParametricFailed(modelId, outcome.globalIds);
-    } else if (isStillCurrent() && outcome.status !== 'stale') {
-      console.warn(`[useGpuParametricDrain] CPU fallback remesh for ${modelId} did not apply (${outcome.status})`);
-    }
-  };
-  markGpuParametricInFlight(modelId, 1, genAtStart, modelGenAtStart);
-  const startOrWait = async () => {
-    try {
-      const state = useViewerStore.getState();
-      if (!state.models.get(modelId)?.ifcDataStore && (state.loading || state.geometryStreamingActive)) {
-        await new Promise<void>((resolve) => {
-          const finish = () => { unsub(); resolve(); };
-          const unsub = useViewerStore.subscribe((next) => {
-            if (!isStillCurrent() || next.models.get(modelId)?.ifcDataStore || (!next.loading && !next.geometryStreamingActive)) finish();
-          });
-          const cur = useViewerStore.getState();
-          if (!isStillCurrent() || cur.models.get(modelId)?.ifcDataStore || (!cur.loading && !cur.geometryStreamingActive)) finish();
-        });
-      }
-      await runRemesh();
-    } catch (err) {
-      console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
-    } finally {
-      markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
-      if (isStillCurrent()) noteGpuParametricDrained(modelId);
-    }
-  };
-  void startOrWait();
-}
-
 export function subscribeGpuParametricDrain(
-  latest: MutableRefObject<GpuParametricDrainParams>,
-  schedule: MutableRefObject<(() => void) | null>,
+  latest: MutableRefObject<GpuParametricDrainParams>, schedule: MutableRefObject<(() => void) | null>,
 ): () => void {
   const ownerToken = ++activeDrainOwner;
   let disposed = false;
@@ -195,13 +110,13 @@ export function subscribeGpuParametricDrain(
         readinessRetries++;
         requestWake(50);
       } else {
-        dropPendingTerminal('WebGPU device/pipeline unavailable');
+        dropPendingGpuParametricTerminal('WebGPU device/pipeline unavailable');
       }
       return;
     }
     readinessRetries = 0;
     if (!renderer.isGpuTessellationEnabled()) {
-      dropPendingTerminal('GPU tessellation disabled on renderer');
+      dropPendingGpuParametricTerminal('GPU tessellation disabled on renderer');
       return;
     }
     running = true;
@@ -209,7 +124,7 @@ export function subscribeGpuParametricDrain(
       const tessellator = await renderer.getGpuTessellator();
       if (disposed) return;
       if (!tessellator) {
-        dropPendingTerminal('GpuTessellator unavailable');
+        dropPendingGpuParametricTerminal('GpuTessellator unavailable');
         return;
       }
       const mod = await import('@ifc-lite/renderer/gpu-tessellation');
@@ -221,7 +136,10 @@ export function subscribeGpuParametricDrain(
         const activeRenderer = cur.rendererRef.current;
         const activeDevice = activeRenderer?.getGPUDevice();
         const activePipeline = activeRenderer?.getPipeline();
-        if (!activeRenderer || !activeDevice || !activePipeline || activeDevice !== device) break;
+        if (!activeRenderer || !activeDevice || !activePipeline || activeDevice !== device) {
+          if (activeDevice !== device) wakePending = true;
+          break;
+        }
 
         const taken = takePendingGpuParametricBlobs();
         if (taken.length === 0) break;
@@ -235,16 +153,17 @@ export function subscribeGpuParametricDrain(
         let uploaded = 0;
 
         for (const item of taken) {
-          // Validate the blob's own captured model generation so mid-drain removal invalidates already-taken items.
-          if (genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
+          if (disposed || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
             markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
+            continue;
+          }
+          if (activeRenderer.getGPUDevice() !== device) {
+            waiting.push(item); wakePending = true;
             continue;
           }
           const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
           const idOffset = cur.modelIdToOffset ? cur.modelIdToOffset.get(item.modelId) : 0;
           if (modelIndex === undefined || idOffset === undefined) {
-            // Primary loads stream IFGP blobs before `finalizeModel` registers `modelId` in `models`;
-            // keep waiting while the model is live OR while a load/stream is still active.
             if (liveModels.has(item.modelId) || storeState.loading || storeState.geometryStreamingActive) {
               waiting.push(item);
             } else {
@@ -254,26 +173,26 @@ export function subscribeGpuParametricDrain(
           }
           const adoptedIds: number[] = [];
           const failedIds: number[] = [];
+          let deviceChanged = false;
           try {
             // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
-            const buckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
+            // Skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
+            const buckets = filterCpuReplacedBuckets(
+              mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset }),
+              getGpuParametricCpuReplacedEntityIds(item.modelId),
+            );
             for (const bucket of buckets) {
               const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
               if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
               if (handles.length === 0) continue;
 
               // Await all handles together, capturing per-handle rejections so one failure never aborts later blobs.
-              const errors = await Promise.all(
-                handles.map((h) =>
-                  h.ready
-                    ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))))
-                    : Promise.resolve(null),
-                ),
-              );
-              const stale = disposed
-                || genAtStart !== gpuParametricGeneration()
-                || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)
-                || activeRenderer.getGPUDevice() !== device;
+              const errors = await Promise.all(handles.map((h) => (
+                h.ready ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err)))) : Promise.resolve(null)
+              )));
+              deviceChanged = activeRenderer.getGPUDevice() !== device;
+              const stale = disposed || deviceChanged
+                || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId);
               const levelY = latest.current.currentLevelY;
               for (let hi = 0; hi < handles.length; hi++) {
                 const handle = handles[hi]!;
@@ -284,7 +203,7 @@ export function subscribeGpuParametricDrain(
                     if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
                     failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
                   }
-                  destroyHandle(handle);
+                  destroyGpuDispatchHandle(handle);
                   continue;
                 }
                 try {
@@ -308,26 +227,38 @@ export function subscribeGpuParametricDrain(
                 } catch (err) {
                   console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
                   failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
-                  destroyHandle(handle);
+                  destroyGpuDispatchHandle(handle);
                 }
               }
+              if (deviceChanged) break;
             }
           } catch (err) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
           } finally {
-            markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
-            if (!disposed && genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId)) {
-              if (failedIds.length > 0) {
-                noteGpuParametricFailed(item.modelId, failedIds);
-                triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration);
+            const current = !disposed && ownerToken === activeDrainOwner
+              && genAtStart === gpuParametricGeneration()
+              && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
+            if (current && (deviceChanged || activeRenderer.getGPUDevice() !== device)) {
+              // Keep retained blobs intact and re-queue for the replacement/recovered device instead of marking drained.
+              waiting.push(item); wakePending = true;
+            } else {
+              markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
+              if (current) {
+                if (failedIds.length > 0) {
+                  noteGpuParametricFailed(item.modelId, failedIds);
+                  triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration);
+                }
+                noteGpuParametricDrained(item.modelId, adoptedIds, failedIds);
               }
-              noteGpuParametricDrained(item.modelId, adoptedIds);
             }
           }
         }
 
         if (waiting.length > 0) {
-          if (genAtStart === gpuParametricGeneration()) requeueGpuParametricBlobs(waiting);
+          // Fence requeue on live drain ownership so a stale drain never duplicates blobs owned by a recovery drain.
+          if (!disposed && ownerToken === activeDrainOwner && genAtStart === gpuParametricGeneration()) {
+            requeueGpuParametricBlobs(waiting);
+          }
           for (const item of waiting) markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
         }
         if (uploaded > 0) {
@@ -365,7 +296,7 @@ export function subscribeGpuParametricDrain(
     } catch (err) {
       console.warn('[useGpuParametricDrain] drain failed:', err);
       if (ownerToken === activeDrainOwner) {
-        dropPendingTerminal('drain initialization threw');
+        dropPendingGpuParametricTerminal('drain initialization threw');
       }
     } finally {
       running = false;

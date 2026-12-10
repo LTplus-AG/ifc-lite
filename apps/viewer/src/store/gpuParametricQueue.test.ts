@@ -11,12 +11,14 @@ import { cesiumModelScope } from '@/lib/geo/cesium-model-glb';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import { subscribeGpuParametricDrain, type GpuParametricDrainParams } from '@/components/viewer/useGpuParametricDrain';
+import { filterCpuReplacedBuckets } from '@/components/viewer/gpu-parametric-fallback';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import {
   clearGpuParametricFailed,
   discardGpuParametricBlobs,
   enqueueGpuParametricBlobs,
+  getGpuParametricCpuReplacedEntityIds,
   getGpuParametricEntityIds,
   getGpuParametricFailedEntityIds,
   gpuParametricGeneration,
@@ -26,6 +28,7 @@ import {
   hasFailedGpuParametricEntities,
   hasPendingGpuParametricBlobs,
   hasRetainedGpuParametricBlobs,
+  markGpuParametricCpuReplaced,
   markGpuParametricInFlight,
   noteGpuParametricDrained,
   noteGpuParametricFailed,
@@ -191,24 +194,31 @@ describe('gpuParametricQueue', () => {
     assert.equal(ran, false);
     assert.equal(skipped, undefined);
 
-    // If a second GPU blob in scope is still pending or in flight while an earlier batch is already adopted,
-    // export must fail closed rather than returning a partial export omitting the pending blob.
+    // Regression for #13182: with a live non-null WebGPU device, a pending or in-flight GPU blob
+    // in scope must still fail closed with the draining error (distinguished from device loss).
+    const liveScene = { hasGpuTessellatedBatches: () => false, getGpuTessellatedBatches: () => [] };
+    setGlobalRendererRef({
+      current: { getScene: () => liveScene, getGPUDevice: () => ({}) } as unknown as Renderer,
+    } as RefObject<Renderer | null>);
     const pendingGen = gpuParametricGeneration();
     enqueueGpuParametricBlobs('gpuA', [new ArrayBuffer(12)], pendingGen);
     await assert.rejects(
       () => withReleasedExportGeometry(() => 'partial-should-fail', ['gpuA']),
-      GeometryUnavailableError,
-      'pending GPU blob in scope blocks partial export',
+      (err: unknown) => err instanceof GeometryUnavailableError && /still draining/.test(err.message),
+      'pending GPU blob in scope blocks partial export even with a live device',
     );
     takePendingGpuParametricBlobs();
     markGpuParametricInFlight('gpuA', 1);
     await assert.rejects(
       () => withReleasedExportGeometry(() => 'inflight-should-fail', ['gpuA']),
-      GeometryUnavailableError,
-      'in-flight GPU blob in scope blocks partial export',
+      (err: unknown) => err instanceof GeometryUnavailableError && /still draining/.test(err.message),
+      'in-flight GPU blob in scope blocks partial export even with a live device',
     );
     markGpuParametricInFlight('gpuA', -1);
     discardGpuParametricBlobs('gpuA');
+    setGlobalRendererRef({
+      current: { getScene: () => fakeScene, getGPUDevice: () => null } as unknown as Renderer,
+    } as RefObject<Renderer | null>);
 
     // If all IFGP items of a model are rejected and CPU fallback remeshing succeeds (0 GPU entities adopted),
     // retained IFGP blobs are pruned so export succeeds with the replacement CPU meshes instead of throwing.
@@ -224,7 +234,7 @@ describe('gpuParametricQueue', () => {
     assert.equal(afterFallback, 'fallback-export-ok');
   });
 
-  it('prevents disposed drain outer catch from dropping replacement blobs and retries wakes arriving mid-pass', async (t) => {
+  it('prevents disposed drain outer catch from dropping replacement blobs and retries wakes arriving mid-pass (#13182)', async (t) => {
     const initial = useViewerStore.getState();
     t.after(() => useViewerStore.setState(initial, true));
     useViewerStore.setState(fixtureModels(fixtureModel('m1')));
@@ -280,27 +290,53 @@ describe('gpuParametricQueue', () => {
     assert.equal(hasPendingGpuParametricBlobs('m1'), false, 'live drain terminally drops pending blobs when tessellator is null');
     dispose2();
 
-    // Wake arriving while drain awaits readiness must trigger a retry once mapping arrives (no stranded blobs).
+    // Regression for #13182: commit m2's mapping AFTER m2 has been placed into `waiting` while m1 awaits readiness
+    // (with uploaded === 0) so removing `wakePending` leaves m2 stranded in pending.
+    discardGpuParametricBlobs();
+    useViewerStore.setState(fixtureModels(fixtureModel('m1'), fixtureModel('m2', { idOffset: 100 })));
+    const m1Blob = new ArrayBuffer(12 + 124 + 40);
+    const m1Dv = new DataView(m1Blob);
+    m1Dv.setUint32(0, 0x5047_4649, true); m1Dv.setUint32(4, 1, true); m1Dv.setUint32(8, 1, true);
+    m1Dv.setUint32(12, 0, true); m1Dv.setUint32(12 + 4, 1, true);
+    m1Dv.setFloat32(12 + 8, 1, true); m1Dv.setFloat32(12 + 12, 1, true); m1Dv.setFloat32(12 + 16, 1, true); m1Dv.setFloat32(12 + 20, 1, true);
+    m1Dv.setFloat64(12 + 24, 1, true); m1Dv.setFloat64(12 + 64, 1, true); m1Dv.setFloat64(12 + 104, 1, true);
+    m1Dv.setUint32(12 + 120, 40, true); m1Dv.setUint32(12 + 124, 0, true);
+    m1Dv.setFloat32(12 + 128, 2, true); m1Dv.setFloat32(12 + 132, 1, true); m1Dv.setFloat32(12 + 136, 1, true);
     const gen2 = gpuParametricGeneration();
-    enqueueGpuParametricBlobs('m1', [new ArrayBuffer(12)], gen2);
-    let resolveTess3!: (v: unknown) => void;
-    const tess3Promise = new Promise<unknown>((resolve) => { resolveTess3 = resolve; });
-    const params3 = makeParams(() => tess3Promise as Promise<null>, false);
+    enqueueGpuParametricBlobs('m2', [new ArrayBuffer(12)], gen2);
+    enqueueGpuParametricBlobs('m1', [m1Blob], gen2);
+    let resolveM1Ready!: () => void;
+    let m1Dispatched = false;
+    const m1Ready = new Promise<null>((resolve) => { resolveM1Ready = () => resolve(null); });
+    const wakeTess = {
+      dispatchParametricExtrusions: () => {
+        m1Dispatched = true;
+        return {
+          result: {
+            vertexBuffer: { destroy() {} } as unknown as GPUBuffer,
+            indexBuffer: { destroy() {} } as unknown as GPUBuffer,
+            vertexCount: 0, indexCount: 0, spans: [], fallbackIndices: [], gpuTimeMs: null, destroy() {},
+          },
+          fallbackBuffer: null, ready: m1Ready, gpuTimePromise: Promise.resolve(null),
+        };
+      },
+    };
+    const params3 = makeParams(() => Promise.resolve(wakeTess) as unknown as Promise<null>, true);
     const sched3: MutableRefObject<(() => void) | null> = { current: null };
     const dispose3 = subscribeGpuParametricDrain(params3, sched3);
-    await new Promise((r) => setTimeout(r, 15));
-    // Mapping commits while drain is awaiting `getGpuTessellator()` -> wakes while `running === true`.
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(m1Dispatched, true, 'm2 is now in waiting while m1 awaits readiness inside the same pass');
     params3.current = {
       ...params3.current,
-      modelIdToIndex: new Map([['m1', 0]]),
-      modelIdToOffset: new Map([['m1', 0]]),
+      modelIdToIndex: new Map([['m1', 0], ['m2', 1]]),
+      modelIdToOffset: new Map([['m1', 0], ['m2', 100]]),
     };
     sched3.current?.();
-    // Resolve tessellator; drain processes the blob using the fresh mapping (decodes empty 12-byte buffer -> drained).
-    resolveTess3({});
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(hasPendingGpuParametricBlobs('m1'), false, 'mapping wake during active pass must not leave waiting blobs stranded');
+    resolveM1Ready();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(hasPendingGpuParametricBlobs('m2'), false, 'mapping wake arriving after m2 entered waiting must retry instead of stranding m2');
     dispose3();
+    useViewerStore.setState(fixtureModels(fixtureModel('m1')));
 
     // Primary-load blob enqueued before `finalizeModel` registers `modelId` in `models` (while `loading` is true)
     // must stay waiting rather than being dropped, then drain once `models` and mappings commit.
@@ -381,7 +417,7 @@ describe('gpuParametricQueue', () => {
     dispose5();
   });
 
-  it('prevents stale CPU fallback completion from decrementing a replacement load with the same modelId', async (t) => {
+  it('prevents stale CPU fallback completion from decrementing a replacement load with the same modelId (#13182)', async (t) => {
     const initial = useViewerStore.getState();
     t.after(() => useViewerStore.setState(initial, true));
     discardGpuParametricBlobs();
@@ -454,7 +490,7 @@ describe('gpuParametricQueue', () => {
     dispose();
   });
 
-  it('fails closed in withReleasedExportGeometry when new GPU blobs arrive or drain mid-readback', async (t) => {
+  it('fails closed in withReleasedExportGeometry when new GPU blobs arrive or drain mid-readback (#13182)', async (t) => {
     const initial = useViewerStore.getState();
     const prevBufferUsage = (globalThis as Record<string, unknown>).GPUBufferUsage;
     const prevMapMode = (globalThis as Record<string, unknown>).GPUMapMode;
@@ -545,7 +581,7 @@ describe('gpuParametricQueue', () => {
     );
   });
 
-  it('preserves retention across multi-blob takes and records partially omitted handle entities as failed', async (t) => {
+  it('preserves retention across multi-blob takes and records partially omitted handle entities as failed (#13182)', async (t) => {
     const initial = useViewerStore.getState();
     const prevBufferUsage = (globalThis as Record<string, unknown>).GPUBufferUsage;
     (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 8, UNIFORM: 64 };
@@ -658,5 +694,198 @@ describe('gpuParametricQueue', () => {
     assert.equal(getGpuParametricFailedEntityIds('m1')?.has(102), true, 'submitted entity 102 omitted from resolved handle spans is recorded as failed');
     assert.equal(getGpuParametricFailedEntityIds('m1')?.has(101), false);
     dispose();
+  });
+
+  it('preserves retained blobs and replays on the replacement device when WebGPU device swaps mid-await (#13182)', async (t) => {
+    const initial = useViewerStore.getState();
+    const prevBufferUsage = (globalThis as Record<string, unknown>).GPUBufferUsage;
+    (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 8, UNIFORM: 64 };
+    t.after(() => {
+      useViewerStore.setState(initial, true);
+      if (prevBufferUsage === undefined) delete (globalThis as Record<string, unknown>).GPUBufferUsage;
+      else (globalThis as Record<string, unknown>).GPUBufferUsage = prevBufferUsage;
+    });
+    discardGpuParametricBlobs();
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(fixtureModel('m1')), loading: false });
+
+    const buf = new ArrayBuffer(12 + 124 + 40);
+    const dv = new DataView(buf);
+    dv.setUint32(0, 0x5047_4649, true);
+    dv.setUint32(4, 1, true);
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12, 0, true);
+    dv.setUint32(12 + 4, 205, true);
+    dv.setFloat32(12 + 8, 1, true); dv.setFloat32(12 + 12, 1, true); dv.setFloat32(12 + 16, 1, true); dv.setFloat32(12 + 20, 1, true);
+    dv.setFloat64(12 + 24, 1, true); dv.setFloat64(12 + 64, 1, true); dv.setFloat64(12 + 104, 1, true);
+    dv.setUint32(12 + 120, 40, true);
+    dv.setUint32(12 + 124, 0, true);
+    dv.setFloat32(12 + 128, 2, true);
+    dv.setFloat32(12 + 132, 1, true);
+    dv.setFloat32(12 + 136, 1, true);
+    enqueueGpuParametricBlobs('m1', [buf], gpuParametricGeneration());
+
+    const makeDevice = () => ({
+      limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 },
+      createBuffer: () => ({ destroy() {} }),
+      createBindGroup: () => ({}),
+      queue: { writeBuffer: () => {} },
+    });
+    const device1 = makeDevice();
+    const device2 = makeDevice();
+    let currentDevice: ReturnType<typeof makeDevice> | null = device1;
+    let resolveFirstReady!: () => void;
+    const firstReady = new Promise<null>((resolve) => { resolveFirstReady = () => resolve(null); });
+    let dispatches = 0;
+    let destroyedOnDevice1 = 0;
+    const adoptedBatches: unknown[] = [];
+    const fakePipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) };
+    const tess = {
+      dispatchParametricExtrusions: () => {
+        dispatches++;
+        const isFirst = dispatches === 1;
+        return {
+          result: {
+            vertexBuffer: { size: 84, destroy() { if (isFirst) destroyedOnDevice1++; } } as unknown as GPUBuffer,
+            indexBuffer: { size: 12, usage: 0x08, destroy() {} } as unknown as GPUBuffer,
+            vertexCount: 3,
+            indexCount: 3,
+            spans: [{
+              entityId: 205,
+              inputIndex: 0,
+              vertexOffset: 0,
+              vertexCount: 3,
+              indexOffset: 0,
+              indexCount: 3,
+              boundsMin: [0, 0, 0] as [number, number, number],
+              boundsMax: [1, 1, 1] as [number, number, number],
+            }],
+            fallbackIndices: [],
+            gpuTimeMs: null,
+            destroy() {},
+          },
+          fallbackBuffer: null,
+          ready: isFirst ? firstReady : Promise.resolve(null),
+          gpuTimePromise: Promise.resolve(null),
+        };
+      },
+    };
+    const params: MutableRefObject<GpuParametricDrainParams> = {
+      current: {
+        rendererRef: {
+          current: {
+            getGPUDevice: () => currentDevice,
+            getPipeline: () => fakePipeline,
+            isGpuTessellationEnabled: () => true,
+            getGpuTessellator: () => Promise.resolve(tess),
+            getScene: () => ({
+              addGpuTessellatedBatch: (batch: unknown) => { adoptedBatches.push(batch); },
+              getBounds: () => null,
+            }),
+            requestRender: () => {},
+          } as unknown as Renderer,
+        },
+        isInitialized: true,
+        gpuRecoveryEpoch: 0,
+        modelIdToIndex: new Map([['m1', 0]]),
+        modelIdToOffset: new Map([['m1', 0]]),
+        cameraFittedRef: { current: false },
+        cameraSnapshotRef: { current: null },
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } } },
+        lastFitPolicyKindRef: { current: null },
+      },
+    };
+    const sched: MutableRefObject<(() => void) | null> = { current: null };
+    const dispose = subscribeGpuParametricDrain(params, sched);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(dispatches, 1, 'sole blob dispatched on device1');
+
+    // Device swaps to null (lost) while handle is awaiting readiness; resolve handle and assert retention is preserved.
+    currentDevice = null;
+    resolveFirstReady();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(destroyedOnDevice1, 1, 'stale handle on lost device1 is destroyed');
+    assert.equal(adoptedBatches.length, 0, 'stale handle on lost device1 is never adopted');
+    assert.equal(hasRetainedGpuParametricBlobs('m1'), true, 'retained blob must NOT be pruned when device changes mid-await');
+    assert.equal(hasPendingGpuParametricBlobs('m1'), true, 'interrupted blob stays pending for recovery replay');
+
+    // Replacement device2 comes online -> drain replays and adopts entity 205 cleanly.
+    currentDevice = device2;
+    sched.current?.();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(dispatches, 2, 'requeued blob dispatches on replacement device2');
+    assert.equal(adoptedBatches.length, 1, 'blob adopts cleanly on replacement device2');
+    assert.equal(getGpuParametricEntityIds('m1')?.has(205), true);
+    assert.equal(hasRetainedGpuParametricBlobs('m1'), true);
+    dispose();
+  });
+
+  it('excludes CPU-replaced entities from replay and reconciles prior failures only after full replay coverage (#13182)', () => {
+    discardGpuParametricBlobs();
+    const gen = gpuParametricGeneration();
+    const b1 = new ArrayBuffer(12);
+    const b2 = new ArrayBuffer(16);
+    enqueueGpuParametricBlobs('m1', [b1, b2], gen);
+    takePendingGpuParametricBlobs();
+
+    // Entity 101 stays on GPU; entity 102 is replaced by CPU fallback; entity 103 fails on GPU with unsuccessful CPU fallback.
+    noteGpuParametricDrained('m1', [101]);
+    noteGpuParametricFailed('m1', [102, 103]);
+    markGpuParametricCpuReplaced('m1', [102]);
+    clearGpuParametricFailed('m1', [102]);
+    assert.deepEqual([...(getGpuParametricCpuReplacedEntityIds('m1') ?? [])], [102]);
+    assert.deepEqual([...(getGpuParametricFailedEntityIds('m1') ?? [])], [103]);
+
+    // Recovery filter skips CPU-replaced 102 while preserving GPU 101 and still-failed 103 for recovery.
+    const filtered = filterCpuReplacedBuckets([{
+      colorKey: '255_255_255_255',
+      color: [1, 1, 1, 1],
+      parametric: [101, 102, 103].map((entityId) => ({
+        entityId, kind: 0, depth: 1,
+        params: [1, 1, 0, 0, 0, 0, 0, 0] as [number, number, number, number, number, number, number, number],
+        transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as [number, number, number, number, number, number, number, number, number, number, number, number],
+      })),
+      arbitrary: [], sweptDisk: [], revolved: [], surfaceSweep: [],
+    }], getGpuParametricCpuReplacedEntityIds('m1'));
+    assert.deepEqual(filtered[0]!.parametric.map((p) => p.entityId), [101, 103]);
+
+    // Full replay: adopting one piece of 103 in blob 1 must NOT clear failure while blob 2 is still in flight or fails 103.
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1'])), 2);
+    takePendingGpuParametricBlobs();
+    markGpuParametricInFlight('m1', 2, gen, gpuParametricModelGeneration('m1'));
+    markGpuParametricInFlight('m1', -1, gen, gpuParametricModelGeneration('m1'));
+    noteGpuParametricDrained('m1', [101, 103], []);
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'partial replay coverage must not clear prior failure while blob 2 is still in flight');
+    markGpuParametricInFlight('m1', -1, gen, gpuParametricModelGeneration('m1'));
+    noteGpuParametricFailed('m1', [103]);
+    noteGpuParametricDrained('m1', [], [103]);
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'replay that still fails 103 in blob 2 keeps 103 failed');
+
+    // Second full replay where BOTH blobs succeed for 103 clears 103 before drained event fires.
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1'])), 2);
+    takePendingGpuParametricBlobs();
+    markGpuParametricInFlight('m1', 2, gen, gpuParametricModelGeneration('m1'));
+    markGpuParametricInFlight('m1', -1, gen, gpuParametricModelGeneration('m1'));
+    noteGpuParametricDrained('m1', [101, 103], []);
+    let failedDuringDrainedEvent = true;
+    const off = subscribeGpuParametricBlobs((ev) => {
+      if (ev.kind === 'drained' && ev.modelId === 'm1') failedDuringDrainedEvent = hasFailedGpuParametricEntities('m1');
+    });
+    try {
+      markGpuParametricInFlight('m1', -1, gen, gpuParametricModelGeneration('m1'));
+      noteGpuParametricDrained('m1', [103], []);
+    } finally {
+      off();
+    }
+    assert.equal(failedDuringDrainedEvent, false, 'complete replay coverage clears prior failure before reporting drained');
+    assert.equal(hasFailedGpuParametricEntities('m1'), false);
+
+    // Regression for #13182: requeueGpuParametricBlobs deduplicates by buffer reference, and a disposed stale drain
+    // must not requeue waiting blobs owned by a replacement recovery drain.
+    discardGpuParametricBlobs();
+    const dupGen = gpuParametricGeneration();
+    const sharedBuf = new ArrayBuffer(12);
+    enqueueGpuParametricBlobs('m1', [sharedBuf], dupGen);
+    requeueGpuParametricBlobs([{ modelId: 'm1', bytes: sharedBuf, modelGeneration: gpuParametricModelGeneration('m1') }]);
+    assert.equal(takePendingGpuParametricBlobs().length, 1, 'requeue deduplicates already-queued blob buffer');
   });
 });

@@ -95,7 +95,7 @@ describe('gpu-parametric-dispatch', () => {
     assert.deepEqual(fallbackEntityIds, [99], 'single-item dispatch throw reports rejected entityId for CPU fallback');
   });
 
-  it('reports packer-rejected entityIds in fallbackEntityIds when count is 0', () => {
+  it('reports packer-rejected entityIds in fallbackEntityIds when count is 0 (#13182)', () => {
     const bucket: DecodedGpuParametricBucket = {
       colorKey: '255_255_255_255',
       color: [1, 1, 1, 1],
@@ -135,7 +135,7 @@ describe('gpu-parametric-dispatch', () => {
     assert.deepEqual(result.fallbackEntityIds, [42], 'packer rejection surfaces entityId rather than reading as success');
   });
 
-  it('falls back only the failing half when a split chunk dispatches half 1 and half 2 throws in pack', () => {
+  it('falls back only the failing half when a split chunk dispatches half 1 and half 2 throws in pack (#13182)', () => {
     const fakeHandle = (): GpuDispatchHandle => ({
       result: {
         vertexBuffer: { destroy() {} } as unknown as GPUBuffer,

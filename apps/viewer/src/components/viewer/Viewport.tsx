@@ -948,8 +948,10 @@ export function Viewport({
           // where global === express and the active store is the right one).
           if (scene) {
             const state = useViewerStore.getState();
+            const inHiddenModel = hiddenModelIds(state.models.values());
             const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
               for (const id of ids) {
+                if (inHiddenModel?.(id)) continue;
                 const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
                 if (type && EXCLUDE.has(type)) continue;
                 const b = getBox(id);

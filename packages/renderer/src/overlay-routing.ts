@@ -33,6 +33,16 @@ export type RGBAOverrideMap = ReadonlyMap<number, readonly [number, number, numb
 export const OPAQUE_ALPHA_CUTOFF = 0.99;
 
 /**
+ * Whether a colour override is deliberate: alpha at or above the ghost tier
+ * (`OVERRIDE_PROMOTION_MIN_ALPHA`). Its entity draws solid in the override
+ * colour, under X-Ray too, on flat and instanced geometry alike (#13209); only
+ * a user fade (`transparencyOverrides`) makes it translucent.
+ */
+export function isDeliberateOverride(override: readonly [number, number, number, number] | null | undefined): boolean {
+  return override != null && override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA;
+}
+
+/**
  * Alpha applied to everything outside an X-Ray context set (`ghostExceptIds`).
  *
  * Exported because the Cesium world view has to reach the SAME verdict this
@@ -68,11 +78,7 @@ export function shouldRouteMeshTransparent(
   if (userFaded?.(expressId)) return true;
   // Lens / Pset override above the ghost threshold → promote to opaque,
   // where the colour table paints it (#6076).
-  if (colorOverrides != null) {
-    const override = colorOverrides.get(expressId);
-    if (override != null && override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA) return false;
-  }
-  return true;
+  return !isDeliberateOverride(colorOverrides?.get(expressId));
 }
 
 /**
@@ -103,9 +109,7 @@ export function shouldRouteBatchTransparent(
   // must be split upstream — promoting them whole would turn non-overridden
   // batchmates opaque (regression flagged on PR #682).
   for (const eid of expressIds) {
-    if (userFaded?.(eid)) return true;
-    const override = colorOverrides.get(eid);
-    if (override == null || override[3] < OVERRIDE_PROMOTION_MIN_ALPHA) return true;
+    if (userFaded?.(eid) || !isDeliberateOverride(colorOverrides.get(eid))) return true;
   }
   return false;
 }
@@ -131,8 +135,7 @@ export function splitVisibleIdsByPromotion(
   const promoted = new Set<number>();
   const remaining = new Set<number>();
   for (const id of visibleIds) {
-    const o = colorOverrides.get(id);
-    if (o != null && o[3] >= OVERRIDE_PROMOTION_MIN_ALPHA && !userFaded?.(id)) promoted.add(id);
+    if (isDeliberateOverride(colorOverrides.get(id)) && !userFaded?.(id)) promoted.add(id);
     else remaining.add(id);
   }
   if (promoted.size === 0) return null;

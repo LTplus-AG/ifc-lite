@@ -6,9 +6,10 @@
  * How a colour override and X-Ray compose on one instanced occurrence.
  *
  * The two channels share the instance colour bytes, so whichever wrote last
- * would otherwise win. The rule is that the override owns RGB and the ghost
- * owns alpha: X-Ray is a stronger statement about visibility than a lens tint,
- * and the flat path resolves it the same way.
+ * would otherwise win. A deliberate override owns RGB and the fade owns alpha.
+ * The X-Ray plan does not ghost a deliberate override (`isDeliberateOverride`,
+ * #13209), so once it has run that fade is a user fade (#13179). A ghost-tier
+ * override under a fade gives way to the occurrence's own colour.
  *
  * It lives here because several writers apply it: `setInstancedColorOverrides`
  * when the override changes, `setInstancedGhosting` when the fade changes,
@@ -18,7 +19,7 @@
  * rule held together by nothing but proximity is how they drift.
  */
 
-import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
+import { isDeliberateOverride } from './overlay-routing.js';
 
 /** An occurrence's original colour at `alpha` (X-Ray fade of an un-overridden occurrence). */
 export function originalColorWithAlpha(color: readonly [number, number, number, number], alpha: number): Float32Array {
@@ -37,7 +38,7 @@ export function writeOccurrenceColor(
   override: readonly [number, number, number, number] | undefined, fade: number | undefined,
 ): void {
   // A faded occurrence drops a ghost-tier colour and shows its own, as the flat path does (#13179).
-  if (override && (fade === undefined || override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA)) {
+  if (override && (fade === undefined || isDeliberateOverride(override))) {
     writer.writeInstanceColor(device, eid, fade === undefined ? override : [override[0], override[1], override[2], fade]);
   } else if (fade !== undefined) writer.writeOriginalInstanceColors(device, eid, fade);
 }

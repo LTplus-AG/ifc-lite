@@ -152,18 +152,30 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
     else { samples.push(rec); seenById.set(id, rec); }
   }
 
-  for (const guid of requestedGuids) {
-    let id = null;
+  const uniqueGuids = [...new Set(requestedGuids)];
+  const resolvedGuidIds = new Map();
+  const needScan = [];
+  for (const guid of uniqueGuids) {
     if (typeof ds.findByGlobalIdAsync === 'function') {
-      id = await ds.findByGlobalIdAsync(guid);
+      const id = await ds.findByGlobalIdAsync(guid);
+      if (id != null) resolvedGuidIds.set(guid, id);
     } else if (typeof ds.findByGlobalId === 'function') {
-      id = ds.findByGlobalId(guid);
-    } else if (limit > 0 && limit <= 20_000_000) {
-      for (let i = 0; i < limit; i++) {
-        const cand = entities.expressId[i];
-        if (entities.getGlobalId(cand) === guid) { id = cand; break; }
-      }
+      const id = ds.findByGlobalId(guid);
+      if (id != null) resolvedGuidIds.set(guid, id);
+    } else {
+      needScan.push(guid);
     }
+  }
+  if (needScan.length > 0 && limit > 0 && limit <= 20_000_000) {
+    const wanted = new Set(needScan);
+    for (let i = 0; i < limit && wanted.size > 0; i++) {
+      const cand = entities.expressId[i];
+      const g = entities.getGlobalId(cand);
+      if (g && wanted.has(g)) { resolvedGuidIds.set(g, cand); wanted.delete(g); }
+    }
+  }
+  for (const guid of uniqueGuids) {
+    const id = resolvedGuidIds.get(guid) ?? null;
     if (id == null) {
       missingGuids.push(guid);
       continue;

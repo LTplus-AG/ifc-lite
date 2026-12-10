@@ -207,6 +207,8 @@ describe('gigabyte-memory-probe helpers', () => {
     assert.equal(s2.usedBytes, 8100 * 1048576);
     const s3 = vram.ingestLine('0, 450');
     assert.equal(s3.deltaBytes, 350 * 1048576, 'real GPU 0 allocation delta must be reported accurately');
+    vram.clear();
+    assert.equal(vram.latest(), null, 'clearing VRAM tracker when nvidia-smi exits must report null');
   });
 
   it('inspects VERIFY_PROPERTIES without triggering lazy cache map getters and falls back to getProperties', async () => {
@@ -280,6 +282,8 @@ describe('gigabyte-memory-probe helpers', () => {
 
     const badCli = spawnSync(process.execPath, [CLI_PATH, '--dist', '.', '--fixture', 'x.ifc', '--port', ''], { encoding: 'utf8' });
     assert.equal(badCli.status, 2, 'CLI must exit 2 on empty --port');
+    const emptySampleIds = spawnSync(process.execPath, [CLI_PATH, '--dist', '.', '--fixture', 'x.ifc', '--sample-ids='], { encoding: 'utf8' });
+    assert.equal(emptySampleIds.status, 2, 'CLI must exit 2 on explicit empty --sample-ids=');
   });
 
   it('hardens strict viewer server against malformed URIs, null bytes, traversal, port conflicts, and missing index.html', async () => {
@@ -620,6 +624,19 @@ describe('gigabyte-memory-probe helpers', () => {
       const loaded = loadManifestSamples(mp);
       assert.equal(loaded.expectedEntities, 1_600_000_000);
       assert.deepEqual(loaded.sampleIds, [10, 30000010, 320000010]);
+      assert.equal(loaded.allSamples.length, 3);
+
+      // With allowNoPsets, a tile-0 sample with props must not drop a >50 GiB sample with propSetCount: 0.
+      const mpMixed = join(dir, 'mixed-props.json');
+      writeFileSync(mpMixed, JSON.stringify({
+        totalEntities: 1000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 1 },
+          { tile: 320, expressId: 320000010, guid: 'G50', byteOffset: 55 * 1024 ** 3, propSetCount: 0 },
+        ],
+      }));
+      const loadedAllowNoPsets = loadManifestSamples(mpMixed, null, { allowNoPsets: true });
+      assert.deepEqual(loadedAllowNoPsets.sampleIds, [10, 320000010], 'allowNoPsets must retain >50 GiB sample with propSetCount=0');
 
       // Multi-model huge-geometry manifest must select per-file entity count and samples, never totals.entities.
       const mp2 = join(dir, 'federated.json');

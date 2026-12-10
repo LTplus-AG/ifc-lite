@@ -92,6 +92,71 @@ class RawSlabBuilder {
   }
 }
 
+const SI_PREFIX_PER_METRE = {
+  '.EXA.': 1e-18, '.PETA.': 1e-15, '.TERA.': 1e-12, '.GIGA.': 1e-9,
+  '.MEGA.': 1e-6, '.KILO.': 1e-3, '.HECTO.': 1e-2, '.DECA.': 1e-1,
+  '$': 1,
+  '.DECI.': 1e1, '.CENTI.': 1e2, '.MILLI.': 1e3, '.MICRO.': 1e6,
+  '.NANO.': 1e9, '.PICO.': 1e12, '.FEMTO.': 1e15, '.ATTO.': 1e18,
+};
+const CONVERSION_NAME_PER_METRE = { FOOT: 1 / 0.3048, FEET: 1 / 0.3048, INCH: 1 / 0.0254, INCHES: 1 / 0.0254 };
+
+export function siPrefixPerMetre(prefix) { return SI_PREFIX_PER_METRE[prefix]; }
+
+export function parseMeasureNumeric(token) {
+  const m = /(?:^|\()\s*([+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?)/.exec(token ?? '');
+  if (!m) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) ? val : null;
+}
+
+export function formatStepReal(value) {
+  if (value === 0) return '0.0';
+  const abs = Math.abs(value);
+  if (abs < 1e-4 || abs >= 1e15) return value.toExponential(6).toUpperCase();
+  const rounded = +value.toFixed(6);
+  const s = String(Object.is(rounded, -0) ? 0 : rounded);
+  return (s.includes('.') || s.includes('e') || s.includes('E')) ? s : `${s}.0`;
+}
+
+export function resolveProjectUnitsPerMetre({
+  unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
+}) {
+  const resolveUnit = (uid, visiting) => {
+    if (siLengthUnits.has(uid)) return siLengthUnits.get(uid);
+    if (unknownSiPrefixes.has(uid)) {
+      throw new Error(`Unrecognised IfcSIPrefix ${unknownSiPrefixes.get(uid)} on length unit #${uid}; pass explicit --spacing`);
+    }
+    const conv = conversionLengthUnits.get(uid);
+    if (!conv || visiting.has(uid)) return null;
+    visiting.add(uid);
+    try {
+      const mwu = conv.factorId !== null ? measureWithUnits.get(conv.factorId) : null;
+      if (mwu && mwu.value > 0) {
+        const baseUnitsPerMetre = resolveUnit(mwu.baseUnitId, visiting);
+        if (baseUnitsPerMetre !== null && baseUnitsPerMetre > 0) {
+          const unitsPerMetre = baseUnitsPerMetre / mwu.value;
+          if (Number.isFinite(unitsPerMetre) && unitsPerMetre > 0) return unitsPerMetre;
+        }
+      }
+      return CONVERSION_NAME_PER_METRE[conv.name] ?? null;
+    } finally { visiting.delete(uid); }
+  };
+  if (unitsInContextId !== null && unitAssignments.has(unitsInContextId)) {
+    for (const uid of unitAssignments.get(unitsInContextId)) {
+      const resolved = resolveUnit(uid, new Set());
+      if (resolved !== null) return resolved;
+    }
+  }
+  const firstSi = siLengthUnits.values().next();
+  if (!firstSi.done) return firstSi.value;
+  if (unknownSiPrefixes.size > 0) {
+    const [uid, prefix] = unknownSiPrefixes.entries().next().value;
+    throw new Error(`Unrecognised IfcSIPrefix ${prefix} on length unit #${uid}; pass explicit --spacing`);
+  }
+  return 1;
+}
+
 export async function compileTileTemplate({ sourcePath, info, tiles, rootEntityTypes, probeMetaById }) {
   const tokens = new GrowableTokens(Math.max(65536, (info.entityCount || 16384) * 4));
   const raw = new RawSlabBuilder();

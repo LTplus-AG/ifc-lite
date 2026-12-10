@@ -97,8 +97,7 @@ export async function runGigabyteProbe(opts) {
   };
 
   try {
-    let cdpHttpUrl = opts.cdpUrl;
-    let windowsPaths = false;
+    let cdpHttpUrl = opts.cdpUrl, windowsPaths = false, ownedPage = null;
     if (opts.cdpUrl) {
       const versionInfo = await fetchBrowserVersion(opts.cdpUrl).catch(() => /* swallow-ok: unreachable /json/version surfaces on connectOverCDP */ null);
       windowsPaths = resolveWindowsPathsMode({
@@ -106,10 +105,15 @@ export async function runGigabyteProbe(opts) {
       });
       browser = await chromium.connectOverCDP(opts.cdpUrl);
       cleanups.push({ name: 'cdp-browser', fn: () => withTimeout(browser.close(), 5_000, () => { throw new Error('browser.close timed out'); }) });
-      // Reuse persistent on-disk default context so OPFS writes hit disk rather than Incognito RAM.
+      // Reuse persistent on-disk default context so OPFS writes hit disk rather than Incognito RAM, but open a probe-owned tab.
       const existingCtx = browser.contexts()[0];
       context = existingCtx ?? await browser.newContext({ viewport: { width: 1600, height: 900 } });
-      if (!existingCtx) cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
+      if (existingCtx) {
+        ownedPage = await context.newPage();
+        cleanups.push({ name: 'probe-page', fn: () => (ownedPage.isClosed() ? null : withTimeout(ownedPage.close(), 5_000, () => null)) });
+      } else {
+        cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
+      }
     } else {
       const cdpPort = await findFreePort();
       cdpHttpUrl = `http://127.0.0.1:${cdpPort}`;
@@ -132,7 +136,7 @@ export async function runGigabyteProbe(opts) {
     for (const script of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT]) await context.addInitScript(script);
 
     const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
-    const page = await openViewerPage(context, url);
+    const page = await openViewerPage(context, url, { page: ownedPage ?? undefined });
     await page.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
     page.on('console', (m) => {
       const entry = `[${m.type()}] ${m.text().slice(0, 500)}`;
@@ -206,7 +210,7 @@ export async function runGigabyteProbe(opts) {
       .then((timings) => { settled = true; return { ok: true, timings }; })
       .catch((err) => { settled = true; return { ok: false, error: err }; });
 
-    const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest, fixturePath) : null;
+    const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest, fixturePath, { allowNoPsets: Boolean(opts.allowNoPsets) }) : null;
     const effectiveGuids = opts.guids?.length ? opts.guids : (manifestInfo?.sampleGuids ?? []);
     const effectiveSampleIds = opts.sampleIds?.length ? opts.sampleIds : (manifestInfo?.sampleIds ?? []);
     const effectiveExpectedEntities = opts.expectedEntities ?? manifestInfo?.expectedEntities ?? null;
@@ -304,7 +308,7 @@ export async function runGigabyteProbe(opts) {
         expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
       });
       const targetSample = opts.sampleIds?.length
-        ? (manifestInfo?.samples?.find((s) => s.expressId === effectiveSampleIds.at(-1)) ?? null)
+        ? (manifestInfo?.allSamples?.find((s) => s.expressId === effectiveSampleIds.at(-1)) ?? null)
         : (manifestInfo?.samples?.at(-1) ?? null);
       const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds, {
         targetSample,

@@ -207,7 +207,7 @@ export function parseProbeCliArgs() {
     orbitFrames: parseStrictNumber(v['orbit-frames'] ?? '12'),
     zoomFrames: v['zoom-frames'] !== undefined ? parseStrictNumber(v['zoom-frames']) : 0,
     guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
-    sampleIds: v['sample-ids'] ? v['sample-ids'].split(',').map((s) => parseStrictNumber(s)) : [],
+    sampleIds: v['sample-ids'] !== undefined ? v['sample-ids'].split(',').map((s) => parseStrictNumber(s)) : [],
     manifest: v.manifest ?? null,
     expectedEntities: v['expected-entities'] !== undefined ? parseStrictNumber(v['expected-entities']) : null,
     allowNoPsets: Boolean(v['allow-no-psets']),

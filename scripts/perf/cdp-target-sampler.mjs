@@ -251,8 +251,8 @@ export async function startCdpTargetSampler({
       targetsUsedPlusBackingMiB: toMiB(usedPlusBacking),
       gpuSceneMiB: toMiB(gpuSceneBytes), gpuRenderTargetMiB: toMiB(gpuRenderTargetBytes),
       gpuMiB: toMiB(gpuBytes), rendererCpuMiB: toMiB(rendererCpuBytes), combinedMiB: toMiB(combined),
-    osPrivateMiB: osMem ? toMiB(osMem.privateBytes) : null, osPssMiB: osMem?.pssBytes != null ? toMiB(osMem.pssBytes) : null, osPrivateWorkingSetMiB: osMem?.privateWorkingSetBytes != null ? toMiB(osMem.privateWorkingSetBytes) : null,
-      osWorkingSetMiB: osMem ? toMiB(osMem.workingSetBytes) : null, osByRoleMiB: osMem?.byRole ?? null, hwVramUsedMiB: osMem?.hwVramUsedBytes != null ? toMiB(osMem.hwVramUsedBytes) : null,
+    osPrivateMiB: osMem?.privateBytes != null ? toMiB(osMem.privateBytes) : null, osPssMiB: osMem?.pssBytes != null ? toMiB(osMem.pssBytes) : null, osPrivateWorkingSetMiB: osMem?.privateWorkingSetBytes != null ? toMiB(osMem.privateWorkingSetBytes) : null,
+      osWorkingSetMiB: osMem?.workingSetBytes != null ? toMiB(osMem.workingSetBytes) : null, osByRoleMiB: osMem?.byRole ?? null, hwVramUsedMiB: osMem?.hwVramUsedBytes != null ? toMiB(osMem.hwVramUsedBytes) : null,
       hwVramDeltaMiB: osMem?.hwVramDeltaBytes != null ? toMiB(osMem.hwVramDeltaBytes) : null, targets: targetSnapshots, gpuBreakdown: gpuRes?.gpu ?? null,
     };
     if (stopped || disconnectedError || !cdp.isOpen()) return;
@@ -270,10 +270,10 @@ export async function startCdpTargetSampler({
     peaks.gpuBytes = Math.max(peaks.gpuBytes, gpuBytes);
     peaks.rendererCpuBytes = Math.max(peaks.rendererCpuBytes, rendererCpuBytes);
     if (osMem) {
-      peaks.osPrivateBytes = Math.max(peaks.osPrivateBytes, osMem.privateBytes);
+      if (osMem.privateBytes != null) peaks.osPrivateBytes = Math.max(peaks.osPrivateBytes, osMem.privateBytes);
       if (osMem.pssBytes != null) peaks.osPssBytes = Math.max(peaks.osPssBytes, osMem.pssBytes);
       if (osMem.privateWorkingSetBytes != null) peaks.osPrivateWorkingSetBytes = Math.max(peaks.osPrivateWorkingSetBytes, osMem.privateWorkingSetBytes);
-      peaks.osWorkingSetBytes = Math.max(peaks.osWorkingSetBytes, osMem.workingSetBytes);
+      if (osMem.workingSetBytes != null) peaks.osWorkingSetBytes = Math.max(peaks.osWorkingSetBytes, osMem.workingSetBytes);
       if (osMem.hwVramUsedBytes != null) peaks.hwVramUsedBytes = Math.max(peaks.hwVramUsedBytes ?? -Infinity, osMem.hwVramUsedBytes);
       if (osMem.hwVramDeltaBytes != null) peaks.hwVramDeltaBytes = Math.max(peaks.hwVramDeltaBytes ?? -Infinity, osMem.hwVramDeltaBytes);
     }

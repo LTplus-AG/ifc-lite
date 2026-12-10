@@ -493,14 +493,17 @@ describe('tile-real-ifc CLI', () => {
       guidTable.add('033Ij_6zrF1A$9VrCZJBVg');
       guidTable.add('1agYHi$sn9YRZHYv5blz1H');
       guidTable.add('2QuYkH5Hn1oOlgk0OYiOp8');
-      const sourceGuidCount = guidTable.size;
+      const sourceGuidCount = guidTable.count;
       const probeMetaById = new Map([[14, { type: 'IFCSITE', propSetCount: 0 }]]);
+      const progressCalls = [];
       const fbEmitted = await emitTiledStreamingFallback({
         input: fbIn, tmpOutput: fbOut, headerText, tiles: 3, gridCols: 2, tileSpacing: 200,
         info: { maxId: 15, stride: 1000, projectId: 1, projectAggIds: new Set([15]), guidTable, rootPlacementCount: 1, probeMetaById },
         rootEntityTypes: rootTypes, useBijectiveGuids: true, formatStepReal: (v) => `${v}.0`,
+        onProgress: (p) => progressCalls.push(p),
       });
-      assert.equal(guidTable.size, sourceGuidCount, 'streaming fallback must not mutate source guidTable when useBijectiveGuids is enabled');
+      assert.equal(guidTable.count, sourceGuidCount, 'streaming fallback must not mutate source guidTable when useBijectiveGuids is enabled');
+      assert.ok(progressCalls.length > 0 && progressCalls.at(-1).tile === 3, 'streaming fallback must report progress');
       const fbRaw = readFileSync(fbOut);
       const fbGraph = parseAndValidateStepGraph(fbRaw.toString('latin1'));
       const fbSiteGuids = [14, 1014, 2014].map((id) => extractRequiredGuid(fbGraph.byId, id));
@@ -510,8 +513,36 @@ describe('tile-real-ifc CLI', () => {
         const line = fbRaw.toString('latin1', s.byteOffset, Math.min(fbRaw.length, s.byteOffset + 256)).split('\n')[0];
         const hdr = parseEntityHeader(line);
         assert.equal(hdr?.id, s.expressId, `fallback sample offset ${s.byteOffset} must point to #${s.expressId}=`);
-        if (s.guid) assert.equal(extractFirstArgGuid(line, hdr.openIdx), s.guid);
+        const parsedGuid = extractFirstArgGuid(line, hdr.openIdx);
+        assert.ok(parsedGuid && parsedGuid.length === 22, 'every fallback site sample must have a non-null 22-char GlobalId');
+        assert.equal(s.guid, parsedGuid, 'manifest sample guid must equal the emitted site GlobalId');
       }
+
+      // Reject conflicting --tiles + --target-gb, reject manifest aliasing input/output, and enforce --target-gb floor even with large comments/headers.
+      const { tileRealIfc } = await import('./tile-real-ifc.mjs');
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'both.ifc'), tiles: 1, targetGb: 0.001 }), /either tiles or targetGb/);
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'alias.ifc'), tiles: 1, manifestPath: join(fbDir, 'alias.ifc') }), /manifest/);
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'alias2.ifc'), tiles: 1, manifestPath: fbIn }), /manifest/);
+      const paddedIn = join(fbDir, 'padded.ifc');
+      const paddedOut = join(fbDir, 'padded-out.ifc');
+      const bigHeaderAndComment = SCIENTIFIC_UNIT_IFC
+        .replace('HEADER;\n', `HEADER;\n/* ${'H'.repeat(8192)} */\n`)
+        .replace('DATA;\n', `DATA;\n/* ${'C'.repeat(32_768)} */\n`);
+      writeFileSync(paddedIn, bigHeaderAndComment, 'latin1');
+      const targetBytes = 32_768;
+      const paddedRes = await tileRealIfc({ input: paddedIn, output: paddedOut, targetGb: targetBytes / 1024 ** 3 });
+      assert.ok(paddedRes.bytes >= targetBytes, `targetGb output (${paddedRes.bytes} B) must meet requested floor (${targetBytes} B) even with comment/header stripping`);
+      assert.ok(paddedRes.tiles > 1, 'comment/header-padded input must expand to multiple tiles to hit target floor');
+
+      // selectProbeMetaById must retain a >4.5 GiB sample even when 3+ early walls precede it.
+      const { selectProbeMetaById } = await import('./tile-real-ifc-emit.mjs');
+      const selected = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 2, type: 'IFCWALL', approxOffset: 200 },
+        { id: 3, type: 'IFCWALL', approxOffset: 300 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+      ], new Map([[1, 1], [2, 1], [3, 1], [4, 1]]));
+      assert.ok(selected.has(1) && selected.has(4), 'must keep both early and >4.5 GiB late hydrated samples');
     } finally {
       rmSync(fbDir, { recursive: true, force: true });
     }

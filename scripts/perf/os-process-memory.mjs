@@ -49,6 +49,7 @@ export function createHwVramTracker() {
       latest = { usedBytes, deltaBytes, baseBytes };
       return latest;
     },
+    clear() { latest = null; },
     latest: () => latest,
   };
 }
@@ -60,9 +61,11 @@ function startHwVramSampler(intervalMs) {
     '--query-gpu=index,memory.used', '--format=csv,noheader,nounits',
     '-lms', String(Math.max(500, intervalMs)),
   ], { stdio: ['ignore', 'pipe', 'ignore'] });
-  child.on('error', () => { /* swallow-ok: nvidia-smi optional */ });
+  child.on('error', () => { tracker.clear(); /* swallow-ok: nvidia-smi optional */ });
+  child.on('exit', () => tracker.clear());
   const rl = createInterface({ input: child.stdout });
   rl.on('line', (line) => tracker.ingestLine(line));
+  rl.on('close', () => tracker.clear());
   return {
     latest: () => tracker.latest(),
     stop: () => {
@@ -223,7 +226,7 @@ export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, int
   const hwVram = startHwVramSampler(safeIntervalMs);
   const withVram = (sample) => {
     const vram = hwVram.latest();
-    if (!sample) return vram ? { kind: 'vram-only', privateBytes: 0, pssBytes: null, workingSetBytes: 0, procCount: 0, hwVramUsedBytes: vram.usedBytes, hwVramDeltaBytes: vram.deltaBytes } : null;
+    if (!sample) return vram ? { kind: 'vram-only', privateBytes: null, pssBytes: null, workingSetBytes: null, procCount: null, hwVramUsedBytes: vram.usedBytes, hwVramDeltaBytes: vram.deltaBytes } : null;
     return { ...sample, hwVramUsedBytes: vram?.usedBytes ?? null, hwVramDeltaBytes: vram?.deltaBytes ?? null };
   };
 

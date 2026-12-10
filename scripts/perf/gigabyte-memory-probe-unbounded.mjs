@@ -144,7 +144,7 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
  * Load a tiler or huge-geometry manifest JSON and select up to 6 probe
  * entities spanning tile 0, >4.5 GiB, >50 GiB, and EOF for `fixturePath`.
  */
-export function loadManifestSamples(manifestPath, fixturePath = null) {
+export function loadManifestSamples(manifestPath, fixturePath = null, { allowNoPsets = false } = {}) {
   const raw = JSON.parse(readFileSync(resolve(manifestPath), 'utf8'));
   let selectedModel = null;
   if (Array.isArray(raw.models) && raw.models.length > 0) {
@@ -169,7 +169,7 @@ export function loadManifestSamples(manifestPath, fixturePath = null) {
     const hit = all.find((s) => !seen.has(s.expressId) && pred(s));
     if (hit) { seen.add(hit.expressId); chosen.push(hit); }
   };
-  const anyProps = all.some((s) => (s.propSetCount ?? 0) > 0);
+  const anyProps = !allowNoPsets && all.some((s) => (s.propSetCount ?? 0) > 0);
   const okProp = (s) => !anyProps || (s.propSetCount ?? 0) > 0;
   pickFirst((s) => (s.tile === 0 || s.byteOffset < 1024 ** 2) && okProp(s));
   pickFirst((s) => s.byteOffset >= 4.5 * 1024 ** 3 && okProp(s));
@@ -183,6 +183,7 @@ export function loadManifestSamples(manifestPath, fixturePath = null) {
   return {
     expectedEntities: Number.isInteger(totalEntities) ? totalEntities : null,
     samples: chosen,
+    allSamples: all,
     sampleIds: chosen.map((s) => s.expressId),
     sampleGuids: chosen.map((s) => s.guid).filter(Boolean),
   };
@@ -358,18 +359,15 @@ export async function runWarmReopenCheck({
       globalThis.__ifc_lite_unbounded__?.dispose?.();
     }).catch(() => { /* swallow-ok: cold page may not be unbounded */ });
   }
-  const placeholder = await context.newPage();
-  if (coldPage) {
-    await coldPage.close().catch(() => { /* swallow-ok: cold page cleanup */ });
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
-  const warmPage = await openViewerPage(context, url);
-  await warmPage.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
-  if (placeholder !== warmPage && !placeholder.isClosed()) {
-    await placeholder.close().catch(() => { /* swallow-ok: placeholder cleanup */ });
-  }
+  const warmPage = await context.newPage();
   try {
+    if (coldPage) {
+      await coldPage.close().catch(() => { /* swallow-ok: cold page cleanup */ });
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
+    await openViewerPage(context, url, { page: warmPage });
+    await warmPage.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
     const targetPage = await makeTargetPage(warmPage);
     const t0 = Date.now();
     const timings = await openAndWaitInteractive(targetPage, [fixturePath], { timeoutMs: Math.min(timeoutSec, 120) * 1000 });

@@ -32,10 +32,32 @@ import {
 
 const OUT_BUF_BYTES = 8 * 1024 * 1024;
 const DIGITS = Buffer.allocUnsafe(16);
-const SAMPLE_BYTE_MILESTONES = [
+export const SAMPLE_BYTE_MILESTONES = [
   0, 1 * 1024 ** 3, 4.5 * 1024 ** 3, 10 * 1024 ** 3,
   25 * 1024 ** 3, 50 * 1024 ** 3, 75 * 1024 ** 3, 95 * 1024 ** 3,
 ];
+
+/** Select bounded early, milestone, and late-offset probe products (preferring hydrated ones). */
+export function selectProbeMetaById(candidates, propCountByProduct) {
+  const hydrated = candidates.filter((c) => (propCountByProduct.get(c.id) ?? 0) > 0);
+  const pool = hydrated.length > 0 ? hydrated : candidates;
+  const out = new Map();
+  const add = (c) => {
+    if (c && !out.has(c.id)) out.set(c.id, { type: c.type, propSetCount: propCountByProduct.get(c.id) ?? 0 });
+  };
+  if (pool.length === 0) return out;
+  add(pool[0]);
+  for (const m of SAMPLE_BYTE_MILESTONES) {
+    if (m <= 0) continue;
+    add(pool.find((c) => c.approxOffset >= m));
+  }
+  add(pool[pool.length - 1]);
+  for (const c of pool) {
+    if (out.size >= Math.min(3, pool.length)) break;
+    add(c);
+  }
+  return out;
+}
 
 function writeAllSync(fd, buf, len) {
   let off = 0;
@@ -59,8 +81,8 @@ export function emitTiledFromTemplate({
   tmpOutput, headerText, template, tiles, gridCols, tileSpacing, info,
   useBijectiveGuids, formatStepReal, onProgress,
 }) {
-  const fd = openSync(tmpOutput, 'w');
   const outBuf = Buffer.allocUnsafe(OUT_BUF_BYTES);
+  const fd = openSync(tmpOutput, 'w');
   let pos = 0, bytesWritten = 0;
 
   const flush = () => {
@@ -78,14 +100,14 @@ export function emitTiledFromTemplate({
     else { src.copy(outBuf, 0, start, end); pos = len; }
   };
 
-  const bijectiveAlloc = useBijectiveGuids ? new BijectiveGuidAllocator(info.guidTable) : null;
-  const { rawBytes, tokens, expandedAggs, probeMetaList } = template;
-  const { ops, a, b, len: tokLen } = tokens;
   let totalLines = 0, totalEntities = 0, nextMilestoneIdx = 0;
   const samples = [];
-  const t0 = Date.now();
 
   try {
+    const bijectiveAlloc = useBijectiveGuids ? new BijectiveGuidAllocator(info.guidTable) : null;
+    const { rawBytes, tokens, expandedAggs, probeMetaList } = template;
+    const { ops, a, b, len: tokLen } = tokens;
+    const t0 = Date.now();
     appendBuf(Buffer.from(headerText, 'latin1'));
     for (let tile = 0; tile < tiles; tile++) {
       const tileStartByte = bytesWritten + pos;
@@ -144,12 +166,20 @@ export function emitTiledFromTemplate({
           if (tile === 0) appendBuf(rawBytes, a[i], b[i]);
         } else if (op === OP_TILE0_EXPANDED_AGG) {
           if (tile === 0) appendBuf(expandedAggs[a[i]]);
-        } else if (op === OP_SAMPLE_MARK && captureSamples) {
-          const meta = probeMetaList[b[i]];
-          pendingSample = {
-            tile, expressId: a[i] + offset, origId: a[i], type: meta.type,
-            byteOffset: bytesWritten + pos, propSetCount: meta.propSetCount, guid: null,
-          };
+        } else if (op === OP_SAMPLE_MARK) {
+          const curByte = bytesWritten + pos;
+          let hitMilestone = false;
+          while (nextMilestoneIdx < SAMPLE_BYTE_MILESTONES.length && curByte >= SAMPLE_BYTE_MILESTONES[nextMilestoneIdx]) {
+            hitMilestone = true;
+            nextMilestoneIdx++;
+          }
+          if (captureSamples || hitMilestone) {
+            const meta = probeMetaList[b[i]];
+            pendingSample = {
+              tile, expressId: a[i] + offset, origId: a[i], type: meta.type,
+              byteOffset: curByte, propSetCount: meta.propSetCount, guid: null,
+            };
+          }
         } else if (op === OP_SAMPLE_END && pendingSample !== null) {
           samples.push(pendingSample);
           pendingSample = null;
@@ -206,13 +236,14 @@ function createSafeWriter(stream) {
 
 export async function emitTiledStreamingFallback({
   input, tmpOutput, headerText, tiles, gridCols, tileSpacing, info, rootEntityTypes,
-  useBijectiveGuids = false, formatStepReal,
+  useBijectiveGuids = false, formatStepReal, onProgress = null,
 }) {
   const out = createWriteStream(tmpOutput, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
   const writer = createSafeWriter(out);
   const bijectiveAlloc = useBijectiveGuids ? new BijectiveGuidAllocator(info.guidTable) : null;
   let totalLines = 0, totalEntities = 0, bytesWritten = 0, nextMilestoneIdx = 0;
   const samples = [];
+  const t0 = Date.now();
   const writeTracked = async (text) => {
     await writer.write(text);
     bytesWritten += text.length;
@@ -251,14 +282,22 @@ export async function emitTiledStreamingFallback({
             if (attached.matched) attachedRoots++;
           }
         }
-        if (captureSamples && origId >= 0 && info.probeMetaById?.has(origId)) {
-          const meta = info.probeMetaById.get(origId);
-          const openIdx = rewritten.indexOf('(');
-          samples.push({
-            tile, expressId: origId + offset, origId, type: meta.type,
-            byteOffset: bytesWritten + buf.length, propSetCount: meta.propSetCount,
-            guid: openIdx >= 0 ? extractFirstArgGuid(rewritten, openIdx) : null,
-          });
+        if (origId >= 0 && info.probeMetaById?.has(origId)) {
+          const curByte = bytesWritten + buf.length;
+          let hitMilestone = false;
+          while (nextMilestoneIdx < SAMPLE_BYTE_MILESTONES.length && curByte >= SAMPLE_BYTE_MILESTONES[nextMilestoneIdx]) {
+            hitMilestone = true;
+            nextMilestoneIdx++;
+          }
+          if (captureSamples || hitMilestone) {
+            const meta = info.probeMetaById.get(origId);
+            const openIdx = rewritten.indexOf('(');
+            samples.push({
+              tile, expressId: origId + offset, origId, type: meta.type,
+              byteOffset: curByte, propSetCount: meta.propSetCount,
+              guid: openIdx >= 0 ? extractFirstArgGuid(rewritten, openIdx) : null,
+            });
+          }
         }
         buf += `${rewritten}\n`;
         totalLines += rawLineCount;
@@ -269,6 +308,10 @@ export async function emitTiledStreamingFallback({
         throw new Error(`Tile ${tile} attached ${attachedRoots}/${info.rootPlacementCount} root IFCLOCALPLACEMENT($, ...) records`);
       }
       if (buf.length > 0) await writeTracked(buf);
+      if (onProgress && (tile === tiles - 1 || (tile + 1) % Math.max(1, Math.floor(tiles / 20)) === 0)) {
+        const sec = Math.max(0.001, (Date.now() - t0) / 1000);
+        onProgress({ tile: tile + 1, tiles, bytes: bytesWritten, mbPerSec: +(bytesWritten / 1048576 / sec).toFixed(1) });
+      }
     }
     await writeTracked('ENDSEC;\nEND-ISO-10303-21;\n');
     await writer.finish();

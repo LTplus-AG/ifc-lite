@@ -148,7 +148,8 @@ interface ViewerVmResult {
   runtime: ViewerRuntimeExports;
   stats: {
     linkedPrograms: number;
-    shaderCount: number;
+    shaderSources: string[];
+    uniformNames: string[];
     bufferUploads: number;
     sseUrls: string[];
   };
@@ -163,7 +164,8 @@ function runViewerScript(modelName: string): ViewerVmResult {
   let nextHandle = 1;
   const stats = {
     linkedPrograms: 0,
-    shaderCount: 0,
+    shaderSources: [] as string[],
+    uniformNames: [] as string[],
     bufferUploads: 0,
     sseUrls: [] as string[],
   };
@@ -176,10 +178,15 @@ function runViewerScript(modelName: string): ViewerVmResult {
     createTexture: () => nextHandle++,
     createFramebuffer: () => nextHandle++,
     createRenderbuffer: () => nextHandle++,
-    getUniformLocation: () => nextHandle++,
+    getUniformLocation: (_program: unknown, name: unknown) => {
+      stats.uniformNames.push(String(name));
+      return nextHandle++;
+    },
     getShaderParameter: () => true,
     getProgramParameter: () => true,
-    shaderSource: () => { stats.shaderCount += 1; },
+    shaderSource: (_shader: unknown, source: unknown) => {
+      stats.shaderSources.push(String(source));
+    },
     linkProgram: () => { stats.linkedPrograms += 1; },
     bufferData: () => { stats.bufferUploads += 1; },
   };
@@ -249,7 +256,11 @@ function runViewerScript(modelName: string): ViewerVmResult {
 
   const epilogue = `\nglobalThis.__viewer = { mat4, addMeshBatch, entityMap, boundsMin, boundsMax };`;
   const context = vm.createContext(sandbox);
-  new vm.Script(`${match[1]}${epilogue}`).runInContext(context);
+  new vm.Script(`${match[1]}${epilogue}`, {
+    // Reject browser-only dynamic `/wasm/ifc-lite.js` imports immediately so
+    // `loadModel()` settles inside its catch block without touching Node's loader.
+    importModuleDynamically: () => Promise.reject(new Error('WASM import disabled in headless VM test')),
+  }).runInContext(context);
 
   return {
     runtime: sandbox.__viewer as ViewerRuntimeExports,
@@ -258,10 +269,22 @@ function runViewerScript(modelName: string): ViewerVmResult {
 }
 
 describe('getViewerHtml — inline client script execution', () => {
-  it('compiles and links the WebGL2 shader programs and exposes mat4 utilities', () => {
+  it('submits GLSL ES 3.00 shader sources, looks up uniforms, and exposes mat4 utilities', () => {
     const { runtime, stats } = runViewerScript('house.ifc');
-    assert.equal(stats.linkedPrograms, 3, 'main, grid, and pick shader programs must link');
-    assert.equal(stats.shaderCount, 6, 'three vertex/fragment shader pairs must be supplied');
+    assert.equal(stats.linkedPrograms, 3, 'main, grid, and pick programs must be linked');
+    assert.equal(stats.shaderSources.length, 6, 'three vertex/fragment shader pairs must be submitted');
+    for (const src of stats.shaderSources) {
+      assert.match(src, /^#version 300 es\b/, 'every shader must target GLSL ES 3.00');
+      assert.match(src, /\bvoid\s+main\s*\(\s*\)/, 'every shader must define main()');
+      assert.equal(
+        (src.match(/\{/g) ?? []).length,
+        (src.match(/\}/g) ?? []).length,
+        'every submitted shader source must have balanced braces',
+      );
+    }
+    for (const uniform of ['uMVP', 'uNormMat', 'uSectionPlane', 'uSectionEnabled', 'uEdgeStrength', 'uGridY', 'uGridScale', 'uGridExtent']) {
+      assert.ok(stats.uniformNames.includes(uniform), `missing uniform lookup: ${uniform}`);
+    }
     assert.deepEqual(stats.sseUrls, ['/events']);
 
     const identity = runtime.mat4.create();

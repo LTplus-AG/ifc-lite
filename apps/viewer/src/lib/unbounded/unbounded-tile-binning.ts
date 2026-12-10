@@ -23,9 +23,10 @@ const PRODUCT_HALF_EXTENT_M = 1.5;
 
 export class SpatialTileBinner {
   readonly tiles: UnboundedTileMeta[] = [];
-  private readonly activeCellToTile = new Map<string, UnboundedTileMeta>();
+  private activeCellToTile = new Map<string, UnboundedTileMeta | null>();
   private tileCellMetres: number;
   private readonly maxProductsPerTile: number;
+  private suppressPostCapHlod = false;
   private gMinX = Infinity;
   private gMinY = Infinity;
   private gMinZ = Infinity;
@@ -104,13 +105,13 @@ export class SpatialTileBinner {
       let tile = prevTile;
       if (!tile || tile.productCount >= this.maxProductsPerTile) {
         if (this.activeCellToTile.size >= MAX_ACTIVE_CELLS) {
-          this.activeCellToTile.clear();
-          this.tileCellMetres = Math.min(512, this.tileCellMetres * 2);
+          this.coarsenActiveCells();
           if (unres === 0) {
             cellKey = `${Math.floor(yx / this.tileCellMetres)},${Math.floor(yy / this.tileCellMetres)},${Math.floor(yz / this.tileCellMetres)}`;
           }
         }
-        const isOverflowSibling = prevTile !== undefined;
+        const hasPriorTileInCell = this.activeCellToTile.has(cellKey);
+        const suppressHlod = this.suppressPostCapHlod || hasPriorTileInCell;
         tile = {
           tileId: this.tiles.length + 1,
           min: [yx - PRODUCT_HALF_EXTENT_M, yy - PRODUCT_HALF_EXTENT_M, yz - PRODUCT_HALF_EXTENT_M],
@@ -118,7 +119,7 @@ export class SpatialTileBinner {
           productCount: 0,
           rgba8,
           sampleProductId: pid,
-          ...(isOverflowSibling ? { suppressHlod: true } : {}),
+          ...(suppressHlod ? { suppressHlod: true } : {}),
         };
         this.tiles.push(tile);
         this.activeCellToTile.set(cellKey, tile);
@@ -142,5 +143,37 @@ export class SpatialTileBinner {
 
     this.totalProductsCount += prodN;
     return { tileKeys, tileProductIds };
+  }
+
+  /**
+   * Coarsen the dyadic grid (`16 -> 32 -> ... -> 512 m`) when active cell keys
+   * reach `MAX_ACTIVE_CELLS`, preserving `null` occupancy sentinels for every
+   * previously boxed cell so revisiting an earlier position suppresses duplicate
+   * HLOD proxies. If even 512 m stays saturated, clear the map and suppress HLOD
+   * on subsequent post-cap tiles to keep memory O(1) without overlapping proxies.
+   */
+  private coarsenActiveCells(): void {
+    let current = this.activeCellToTile;
+    while (current.size >= MAX_ACTIVE_CELLS && this.tileCellMetres < 512) {
+      this.tileCellMetres = Math.min(512, this.tileCellMetres * 2);
+      const next = new Map<string, UnboundedTileMeta | null>();
+      for (const key of current.keys()) {
+        if (key.startsWith('u:')) {
+          next.set(key, null);
+        } else {
+          const [gxStr, gyStr, gzStr] = key.split(',');
+          const cx = Math.floor(Number(gxStr) / 2);
+          const cy = Math.floor(Number(gyStr) / 2);
+          const cz = Math.floor(Number(gzStr) / 2);
+          next.set(`${cx},${cy},${cz}`, null);
+        }
+      }
+      current = next;
+    }
+    if (current.size >= MAX_ACTIVE_CELLS) {
+      current.clear();
+      this.suppressPostCapHlod = true;
+    }
+    this.activeCellToTile = current;
   }
 }

@@ -117,16 +117,42 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
       lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
     });
     const afterResize = resizeBinner.assignBatch({
-      prodIds: Uint32Array.from([50_001, 50_002]),
-      prodRgba8: Uint32Array.from([0xffffffff, 0xffffffff]),
-      prodWorldXyz: Float32Array.from([640_000, 0, 0, 1_280_000, 0, 0]),
-      prodUnresolvedParent: Uint32Array.from([0, 0]),
+      prodIds: Uint32Array.from([50_001, 50_002, 50_003]),
+      prodRgba8: Uint32Array.from([0xffffffff, 0xffffffff, 0xffffffff]),
+      prodWorldXyz: Float32Array.from([640_000, 0, 0, 1_280_000, 0, 0, 0, 0, 0]),
+      prodUnresolvedParent: Uint32Array.from([0, 0, 0]),
       lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
     });
     assert.notEqual(
       afterResize.tileKeys[0],
       afterResize.tileKeys[1],
       'products at x=640,000 and x=1,280,000 must not share one tile across cell-size coarsening',
+    );
+    const newFarTile = resizeBinner.tiles[afterResize.tileKeys[0]! - 1]!;
+    const revisitedTile = resizeBinner.tiles[afterResize.tileKeys[2]! - 1]!;
+    assert.equal(newFarTile.suppressHlod, undefined, 'unvisited coarse cell after resize still emits HLOD');
+    assert.equal(revisitedTile.suppressHlod, true, 'revisiting x=0 after coarsening must suppress overlapping HLOD (#13206)');
+
+    // Regression (#13206): when 40,000 cells remain distinct even at 512 m saturation, clearing suppresses overlapping post-cap HLOD.
+    const sparseBinner = new SpatialTileBinner(1024);
+    for (let i = 0; i < cellN; i++) cellXyz[i * 3] = i * 1000;
+    sparseBinner.assignBatch({
+      prodIds: cellIds, prodRgba8: cellRgba, prodWorldXyz: cellXyz, prodUnresolvedParent: cellUnres,
+      lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
+    });
+    const postSat = sparseBinner.assignBatch({
+      prodIds: Uint32Array.from([60_001, 60_002]),
+      prodRgba8: Uint32Array.from([0xffffffff, 0xffffffff]),
+      // First product at a new 40,001st cell triggers 512 m saturation clear; second revisits x=0.
+      prodWorldXyz: Float32Array.from([cellN * 1000, 0, 0, 0, 0, 0]),
+      prodUnresolvedParent: Uint32Array.from([0, 0]),
+      lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
+    });
+    assert.notEqual(postSat.tileKeys[1], 1, 'post-clear revisit creates a new tile');
+    assert.equal(
+      sparseBinner.tiles[postSat.tileKeys[1]! - 1]!.suppressHlod,
+      true,
+      'post-512m-saturation revisit must suppress overlapping HLOD',
     );
 
     // Mismatched batch lengths and invalid scales throw RangeError.

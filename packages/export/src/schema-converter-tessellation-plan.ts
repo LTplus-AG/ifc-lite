@@ -129,3 +129,46 @@ export function planFaces(points: readonly Point[], pnIndex: string | undefined,
   }
   return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length, opened, innerLeft };
 }
+
+/**
+ * The faces of an open set grouped into patches that share a point, as the face
+ * numbers of each, in order of first face: an IfcConnectedFaceSet's faces are
+ * arcwise connected, so each patch becomes its own set.
+ */
+export function patches(faces: readonly Face[]): number[][] {
+  const parent = new Map<number, number>();
+  const find = (p: number): number => {
+    let r = p;
+    for (let next = parent.get(r); next !== undefined && next !== r; next = parent.get(r)) r = next;
+    // Path compression keeps a large mesh's chain of shared points short.
+    for (let q = p; q !== r;) { const next = parent.get(q)!; parent.set(q, r); q = next; }
+    return r;
+  };
+  for (const { outer, inner } of faces) for (const p of [...outer, ...inner.flat()]) parent.set(find(p), find(outer[0]));
+  const groups = new Map<number, number[]>();
+  faces.forEach(({ outer }, i) => {
+    const key = find(outer[0]);
+    const group = groups.get(key);
+    if (group) group.push(i); else groups.set(key, [i]);
+  });
+  return [...groups.values()];
+}
+
+/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
+export function sealed(faces: readonly Face[], count: number): boolean {
+  const uses = new Map<number, number>();
+  const walk = (loop: readonly number[]): void => {
+    for (let i = 0; i < loop.length; i++) {
+      const p = loop[i], q = loop[(i + 1) % loop.length];
+      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
+      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
+      uses.set(edge, (uses.get(edge) ?? 0) + 1);
+    }
+  };
+  for (const { outer, inner } of faces) {
+    walk(outer);
+    for (const loop of inner) walk(loop);
+  }
+  for (const n of uses.values()) if (n !== 2) return false;
+  return true;
+}

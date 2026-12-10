@@ -38,7 +38,9 @@
  *
  * A set whose lists the pre-pass cannot read is left alone (the export then
  * refuses it as before); one it can read but whose faces it cannot write (an
- * index outside its list, a point list that is not 3D) is refused at the
+ * index outside its list, a point list that is not 3D), or that would be a
+ * surface model while a Boolean result names it as an operand (IFC2X3's
+ * `IfcBooleanOperand` has no surface model, #12742), is refused at the
  * record, and the loss preview reports it blocked: both are decided when the
  * source is read, before any record is written. Armed only for an unedited
  * full export, like the structural pre-passes.
@@ -47,9 +49,10 @@ import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
+import { createOperandCheck } from './schema-converter-tessellation-operands.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, loopArea, planFaces, readPoints, type Face, type Point } from './schema-converter-tessellation-plan.js';
+import { indexList, loopArea, patches, planFaces, readPoints, sealed, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -132,6 +135,8 @@ export class TessellationConversion {
     if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
+    // Read only once a set would be a surface model: most models have none.
+    const operandRefusal = createOperandCheck(source);
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
       for (const id of source.ids(type)) {
         const slots = source.slots(id);
@@ -148,7 +153,10 @@ export class TessellationConversion {
         // A declared closed set must still meet each edge twice.
         const opened = closed === '.T.' && (why.opened || !sealed(why.faces, (this.points(points) as readonly Point[]).length));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
-        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
+        const kind = closed === '.T.' && !opened && !split ? 'brep' : 'surface';
+        const whyOperand = kind === 'surface' ? operandRefusal(id) : undefined;
+        if (whyOperand) { this.refused.set(id, whyOperand); continue; }
+        this.sets.set(id, { kind, unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -330,49 +338,6 @@ export class TessellationConversion {
     if (this.holes > 0) out.push(`${this.holes} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
-}
-
-/**
- * The faces of an open set grouped into patches that share a point, as the face
- * numbers of each, in order of first face: an IfcConnectedFaceSet's faces are
- * arcwise connected, so each patch becomes its own set.
- */
-function patches(faces: readonly Face[]): number[][] {
-  const parent = new Map<number, number>();
-  const find = (p: number): number => {
-    let r = p;
-    for (let next = parent.get(r); next !== undefined && next !== r; next = parent.get(r)) r = next;
-    // Path compression keeps a large mesh's chain of shared points short.
-    for (let q = p; q !== r;) { const next = parent.get(q)!; parent.set(q, r); q = next; }
-    return r;
-  };
-  for (const { outer, inner } of faces) for (const p of [...outer, ...inner.flat()]) parent.set(find(p), find(outer[0]));
-  const groups = new Map<number, number[]>();
-  faces.forEach(({ outer }, i) => {
-    const key = find(outer[0]);
-    const group = groups.get(key);
-    if (group) group.push(i); else groups.set(key, [i]);
-  });
-  return [...groups.values()];
-}
-
-/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
-function sealed(faces: readonly Face[], count: number): boolean {
-  const uses = new Map<number, number>();
-  const walk = (loop: readonly number[]): void => {
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i], q = loop[(i + 1) % loop.length];
-      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
-      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
-      uses.set(edge, (uses.get(edge) ?? 0) + 1);
-    }
-  };
-  for (const { outer, inner } of faces) {
-    walk(outer);
-    for (const loop of inner) walk(loop);
-  }
-  for (const n of uses.values()) if (n !== 2) return false;
-  return true;
 }
 
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */

@@ -63,7 +63,6 @@ const ALL_CAMERA_PRESET_IDS: readonly SurfaceCommandId[] = [
   'view:back',
   'view:left',
   'view:right',
-  'view:isometric',
 ];
 
 afterEach(() => {
@@ -73,6 +72,15 @@ afterEach(() => {
 
 describe('ribbon menu surface-command availability (#13200)', () => {
   it('ElementsTab Tree view menu omits host-disabled presentation-layers and hides trigger when all modes are off', () => {
+    const baseline = render(<ElementsTab />);
+    openMenu(baseline.querySelector('[data-ribbon-content-id="elements:tree-view"]'), 'Tree view (baseline)');
+    assert.equal(
+      document.querySelectorAll('[role="menu"] [data-command-id="elements:presentation-layers"]').length,
+      1,
+      'presentation-layers is present before a host disables it',
+    );
+    cleanup();
+
     withCommandGates({ 'elements:presentation-layers': 'edit.model' }, () => {
       resetFeaturesForTest({ default: 'all', disable: ['edit.model'] });
       const container = render(<ElementsTab />);
@@ -104,6 +112,15 @@ describe('ribbon menu surface-command availability (#13200)', () => {
   });
 
   it('ViewTab Views preset menu omits host-disabled camera presets and hides trigger when all presets are off', () => {
+    const baseline = render(<ViewTab />);
+    openMenu(baseline.querySelector('[data-ribbon-content-id="view:presets-menu"]'), 'Views (baseline)');
+    assert.equal(
+      document.querySelectorAll('[role="menu"] [data-command-id="view:top"]').length,
+      1,
+      'view:top is present before a host disables it',
+    );
+    cleanup();
+
     withCommandGates({ 'view:top': 'edit.model' }, () => {
       resetFeaturesForTest({ default: 'all', disable: ['edit.model'] });
       const container = render(<ViewTab />);
@@ -135,18 +152,30 @@ describe('ribbon menu surface-command availability (#13200)', () => {
   });
 
   it('HomeTab Walk split menu and ViewTab Site group hide cleanly when their features are disabled', () => {
+    const homeBaseline = render(<HomeTab />);
+    assert.equal(homeBaseline.querySelectorAll('[data-command-id="tool:walk"]').length, 1);
+    assert.equal(homeBaseline.querySelectorAll('[data-ribbon-content-id="tool:walk-menu"]').length, 1);
+    cleanup();
+
     resetFeaturesForTest({ default: 'all', disable: ['tools.walk'] });
     const home = render(<HomeTab />);
     assert.equal(home.querySelectorAll('[data-command-id="tool:walk"]').length, 0);
     assert.equal(home.querySelectorAll('[data-ribbon-content-id="tool:walk-menu"]').length, 0);
+    cleanup();
 
+    resetFeaturesForTest();
+    const viewBaseline = render(<ViewTab />);
+    assert.equal(viewBaseline.querySelectorAll('[role="group"][aria-label="Site"]').length, 1);
     cleanup();
 
     resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] });
     const view = render(<ViewTab />);
     assert.equal(view.querySelectorAll('[data-command-id="view:site-context"]').length, 0);
     assert.equal(view.querySelectorAll('[data-command-id="view:flood-check"]').length, 0);
-    const groupCaptions = [...view.querySelectorAll('span')].map((el) => el.textContent?.trim());
-    assert.equal(groupCaptions.includes('Site'), false, 'empty Site group must not render when third-party features are off');
+    assert.equal(
+      view.querySelectorAll('[role="group"][aria-label="Site"]').length,
+      0,
+      'empty Site group must not render when third-party features are off',
+    );
   });
 });

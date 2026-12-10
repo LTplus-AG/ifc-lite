@@ -15,7 +15,13 @@ import { StatusBar } from './StatusBar';
 import { FlavorDialogHost } from '@/components/extensions/FlavorDialogHost';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportContainer } from './ViewportContainer';
-import { ModelToolRail } from './model/ModelToolRail';
+import {
+  AnonymizedExportDialogHost,
+  EntityContextMenuHost,
+  ModelToolRailHost,
+  SearchModalHost,
+  TourHostLazy,
+} from './ViewerLayoutLazyHosts';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
 import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -38,8 +44,6 @@ import { useProcessedModelAutoload } from '@/hooks/useProcessedModelAutoload';
 import { useArtifactDeepLink } from '@/hooks/useArtifactDeepLink';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
-import { EntityContextMenu } from './EntityContextMenu';
-import { AnonymizedExportDialog } from './anonymized-export/AnonymizedExportDialog';
 import { useDuplicateShortcut } from './useDuplicateShortcut';
 import { HoverTooltip } from './HoverTooltip';
 import { BottomStrip } from './BottomStrip';
@@ -54,14 +58,11 @@ const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentB
 const LEFT_PANEL_MIN_SIZE = 10;
 import { ActivityTrayDialog } from './activity/ActivityTray';
 import { CommandPaletteHost as CommandPalette } from './CommandPaletteHost';
-import { SearchModal } from './SearchModal';
 import { FlowStartupPrompt } from './flow/FlowStartupPrompt';
-import { TourHost } from '@/components/tours/TourHost';
 import { SidebarDock } from './sidebar/SidebarDock';
 import { useEmptyStartFold, useIsEmptyStart } from './welcome/useEmptyStartFold';
 import { WorkspaceMigrationNotice } from './WorkspaceMigrationNotice';
-import { FloatingPanelHost } from './dock/FloatingPanelHost';
-import { PanelWindowHost } from './dock/PanelWindowHost';
+import { FloatingPanelHostLazy, PanelWindowHostLazy } from './dock/DockLazyHosts';
 import {
   getAnalysisExtensionById,
   getAnalysisExtensionsSnapshot,
@@ -256,19 +257,19 @@ export function ViewerLayout() {
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
         <ConfirmDialogHost />
-        <EntityContextMenu />
+        <EntityContextMenuHost />
         <HoverTooltip />
         <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
-        <SearchModal />
-        <TourHost />
+        <SearchModalHost />
+        <TourHostLazy />
         <FlowStartupPrompt />
         {/* Trigger-less: this instance exists so the entity context menu's
             "Export anonymized…" (which only sets `anonymizedExportRequested`,
             no trigger of its own) has a mounted dialog regardless of whether the export toolbar
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
-        <AnonymizedExportDialog surface="context_menu" />
+        <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         {isMobile
           ? <MobileSearchInline />
@@ -317,7 +318,7 @@ export function ViewerLayout() {
                         with it) or over the hierarchy / sidebar (#1245). */}
                     <div data-floating-snap-bounds className="h-full w-full overflow-hidden relative flex">
                       {/* Model workspace (#6232): its tool rail, then the Plan ‖ 3D split. */}
-                      <ModelToolRail />
+                      <ModelToolRailHost />
                       <ModelWorkspaceSplit>
                       {sideBySideDrawing ? (
                         // Side-by-side 2D/3D preset (#5515): the drawing docks
@@ -367,7 +368,7 @@ export function ViewerLayout() {
             />
 
             {/* Floating / docked workspace-panel windows (#1201) */}
-            <FloatingPanelHost />
+            <FloatingPanelHostLazy />
           </div>
         )}
 
@@ -387,7 +388,7 @@ export function ViewerLayout() {
 
         {/* Panels popped out into OS / PiP windows (#1208) — portalled into the
             child documents; live-synced via the shared store. */}
-        <PanelWindowHost />
+        <PanelWindowHostLazy />
       </div>
     </PersistentToolHosts></TooltipProvider>
   );

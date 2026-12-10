@@ -30,7 +30,7 @@ function polygonFor(entityId: number, ifcType: string, modelIndex = 0): DrawingP
 }
 
 function symbolFor(kind: PlanSymbol['kind'], entityId: number, ifcType: string, modelIndex = 0): PlanSymbol {
-  const type = kind === 'door' ? 'door-swing' : kind === 'window' ? 'window-frame' : 'stair-arrow';
+  const type = kind === 'door' || kind === 'opening-lines' ? 'door-swing' : kind === 'window' ? 'window-frame' : 'stair-arrow';
   return {
     kind,
     entityId,
@@ -75,8 +75,24 @@ describe('withoutSymbolizedBodies (#12672)', () => {
     expect(filtered.layerBaseCutPolygons?.map((p) => p.entityId)).toEqual([3]);
   });
 
-  it('returns the original drawing unchanged when only stair arrows are present', () => {
-    const drawing = baseDrawing([symbolFor('stair-arrow', 3, 'IfcStairFlight')]);
+  it('returns the original drawing unchanged when only stair arrows or opening lines are present', () => {
+    const drawing = baseDrawing([
+      symbolFor('stair-arrow', 3, 'IfcStairFlight'),
+      symbolFor('opening-lines', 1, 'IfcDoor'),
+    ]);
     expect(withoutSymbolizedBodies(drawing)).toBe(drawing);
+  });
+
+  it('keeps door and window bodies when only opening-lines symbols augment them (#13064)', () => {
+    const drawing = baseDrawing([
+      symbolFor('opening-lines', 1, 'IfcDoor'),
+      symbolFor('window', 2, 'IfcWindow'),
+    ]);
+
+    const filtered = withoutSymbolizedBodies(drawing);
+    expect(filtered.lines.map((l) => l.entityId)).toEqual([1, 3, 4]);
+    expect(filtered.cutPolygons.map((p) => p.entityId)).toEqual([1, 3, 4]);
+    expect(filtered.projectionPolygons.map((p) => p.entityId)).toEqual([1, 3]);
+    expect(filtered.layerBaseCutPolygons?.map((p) => p.entityId)).toEqual([1, 3]);
   });
 });

@@ -73,6 +73,7 @@ export const miscPanelsBEn = {
   // ---- PointCloudPanel.tsx --------------------------------------------
   'pointCloudPanel.title': 'Point Cloud',
   'pointCloudPanel.close': 'Close point cloud panel',
+  'pointCloudPanel.inlineRenderFailed': 'Could not display the inline IFCx point cloud.',
   'pointCloudPanel.assetCount': { one: '{count} asset', other: '{count} assets' },
   'pointCloudPanel.colourSectionLabel': 'Colour',
   'pointCloudPanel.colorMode.rgb.label': 'RGB',

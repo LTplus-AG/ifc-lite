@@ -18,6 +18,7 @@ export const miscPanelsBFr = {
   // ---- PointCloudPanel.tsx
   'pointCloudPanel.title': 'Nuage de points',
   'pointCloudPanel.close': 'Fermer le panneau du nuage de points',
+  'pointCloudPanel.inlineRenderFailed': 'Impossible d’afficher le nuage de points intégré au fichier IFCx.',
   'pointCloudPanel.assetCount': { one: '{count} ressource', many: '{count} de ressources', other: '{count} ressources' },
   'pointCloudPanel.colourSectionLabel': 'Couleur',
   'pointCloudPanel.colorMode.rgb.label': 'RVB',

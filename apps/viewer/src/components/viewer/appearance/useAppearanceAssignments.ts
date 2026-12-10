@@ -54,22 +54,30 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
   const [bindings, setBindings] = useState(new Map<string, { modelId: string; sourceId: string }>());
   const [version, setVersion] = useState(0);
   const busy = applyRun.busy;
-  const releasePreview = useCallback(() => {
+  const releasePreviewResources = useCallback(() => {
     const current = draft.current; draft.current = null;
     if (current) try { current.preview.session?.cancel(); } finally { appearanceAssets.releaseOwner(current.owner); }
-    setOriginal(false);
   }, []);
+  const releasePreview = useCallback(() => { releasePreviewResources(); setOriginal(false); }, [releasePreviewResources]);
   function cancel() {
     applyRun.reset(); releasePreview();
     setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
   }
-  useEffect(() => {
-    if (applyRun.state.kind === 'failed') {
-      releasePreview(); setStatus('error'); setNotice(localizedError(applyRun.state.error));
-    } else if (applyRun.state.kind === 'cancelled') {
-      releasePreview(); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
+  const outcome = applyRun.state;
+  const [seenOutcome, setSeenOutcome] = useState(outcome);
+  if (seenOutcome !== outcome) {
+    setSeenOutcome(outcome);
+    if (outcome.kind === 'failed') {
+      releasePreviewResources();
+      setOriginal(false); setStatus('error'); setNotice(localizedError(outcome.error));
+    } else if (outcome.kind === 'cancelled') {
+      releasePreviewResources();
+      setOriginal(false); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
     }
-  }, [applyRun.state, releasePreview]);
+  }
+  useEffect(() => {
+    if (applyRun.state.kind === 'failed' || applyRun.state.kind === 'cancelled') releasePreviewResources();
+  }, [applyRun.state, releasePreviewResources]);
   useEffect(() => {
     worker.current = createAppearancePlanner();
     return () => { worker.current?.dispose(); worker.current = null;
@@ -93,29 +101,58 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
       signal.throwIfAborted(); setVersion(v => v + 1); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.reviewedRestored'));
     });
   }, [enabled]);
-  useEffect(() => { if (!enabled) cancel(); }, [enabled]);
-  useEffect(() => {
-    if (!rows.length || status === 'applying') return;
-    if (room) {
-      applyRun.reset();
-      roomBlocked.current = true; releasePreview(); setStatus('stale');
-      setNotice(translatedMessage('appearance.assignments.status.leaveRoom'));
-      return;
+  const [seenEnabled, setSeenEnabled] = useState<boolean | null>(null);
+  if (seenEnabled !== enabled) {
+    setSeenEnabled(enabled);
+    if (!enabled) {
+      setOriginal(false); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
     }
-    try {
-      const stale: string[] = [];
-      for (const row of rows) {
-        try { live.current.get(row.id)?.validate(); }
-        catch (error) { live.current.delete(row.id); stale.push(message(error)); }
+  }
+  useEffect(() => { if (!enabled) { applyRun.reset(); releasePreviewResources(); } }, [enabled, applyRun.reset, releasePreviewResources]);
+  const assignmentWatch = [models, revision, sources, room, applyRun.busy] as const;
+  const [seenAssignmentWatch, setSeenAssignmentWatch] = useState<typeof assignmentWatch | null>(null);
+  const assignmentWatchChanged = seenAssignmentWatch === null
+    || assignmentWatch.some((value, index) => !Object.is(value, seenAssignmentWatch[index]));
+  const pendingRelease = useRef<'room' | 'stale' | null>(null);
+  if (assignmentWatchChanged) {
+    setSeenAssignmentWatch(assignmentWatch);
+    pendingRelease.current = null;
+    if (rows.length && status !== 'applying') {
+      if (room) {
+        roomBlocked.current = true;
+        pendingRelease.current = 'room';
+        releasePreviewResources();
+        setOriginal(false); setStatus('stale'); setNotice(translatedMessage('appearance.assignments.status.leaveRoom'));
+      } else {
+        try {
+          const stale: string[] = [];
+          for (const row of rows) {
+            try { live.current.get(row.id)?.validate(); }
+            catch (error) { live.current.delete(row.id); stale.push(message(error)); }
+          }
+          if (stale.length) { setVersion(v => v + 1); throw new Error(stale[0]); }
+          draft.current?.preparation.validate();
+          if (roomBlocked.current) {
+            roomBlocked.current = false; setStatus('idle');
+            setNotice(translatedMessage('appearance.assignments.status.changed'));
+          }
+        } catch (error) {
+          roomBlocked.current = false;
+          pendingRelease.current = 'stale';
+          releasePreviewResources();
+          setOriginal(false); setStatus('stale');
+          setNotice(translatedMessage('appearance.assignments.status.stale', { reason: message(error) }));
+        }
       }
-      if (stale.length) { setVersion(v => v + 1); throw new Error(stale[0]); }
-      draft.current?.preparation.validate();
-      if (roomBlocked.current) {
-        roomBlocked.current = false; setStatus('idle');
-        setNotice(translatedMessage('appearance.assignments.status.changed'));
-      }
-    } catch (error) { roomBlocked.current = false; releasePreview(); setStatus('stale'); setNotice(translatedMessage('appearance.assignments.status.stale', { reason: message(error) })); }
-  }, [models, revision, sources, room, applyRun.busy, applyRun.reset]);
+    }
+  }
+  useEffect(() => {
+    const kind = pendingRelease.current;
+    if (!kind) return;
+    pendingRelease.current = null;
+    if (kind === 'room') applyRun.reset();
+    releasePreviewResources();
+  }, [models, revision, sources, room, applyRun.busy, applyRun.reset, releasePreviewResources]);
 
   function save(next: AppearanceAssignment[]) {
     if (next.length) resolveAppearanceAssignments(next);

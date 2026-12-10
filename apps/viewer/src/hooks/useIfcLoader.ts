@@ -908,7 +908,7 @@ export function useIfcLoader() {
         if (isStale()) return;
         const setAlignmentAvailable = useViewerStore.getState().setPointCloudAlignmentAvailable;
         const alignmentEnabled = useViewerStore.getState().pointCloudAlignmentEnabled;
-        const { ingestPointCloud } = await import('./ingest/pointCloudIngest.js');
+        const [{ ingestPointCloud }] = await Promise.all([import('./ingest/pointCloudIngest.js'), import('@ifc-lite/renderer')]);
         if (isStale()) return;
         const ingest = ingestPointCloud({
           format,

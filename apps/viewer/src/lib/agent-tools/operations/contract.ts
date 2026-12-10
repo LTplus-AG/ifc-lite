@@ -91,3 +91,17 @@ export const pointSchema: JSONSchemaType<[number, number, number]> = {
 export const referenceSchema: JSONSchemaType<{ express_ids: number[] }> = {
   type: 'object', properties: { express_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 1000 } }, required: ['express_ids'], additionalProperties: false,
 };
+const nativeJsonSchema = {
+  type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false,
+};
+export const nativeJsonOut = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
+export function nativeJsonMeta(
+  owner: string,
+  id: string,
+  description: string,
+  effects: readonly Effect[] = ['read'],
+  extra?: Pick<Operation, 'features' | 'policy' | 'candidateOnly' | 'synchronous' | 'completion'>,
+) {
+  const capability = effects.length === 1 && effects[0] === 'read' ? ('read' as const) : ('commands-and-edits' as const);
+  return { id, owner, description, effects, capability, implementation: 'native-store' as const, outputSchema: nativeJsonSchema, ...extra };
+}

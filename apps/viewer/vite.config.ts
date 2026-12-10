@@ -8,7 +8,8 @@ import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
 import {
-  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup, drawing2dLevelMarkersChunkGroup,
+  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup,
+  drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
   drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
   processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
   stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
@@ -346,12 +347,12 @@ export default defineConfig(({ mode }) => {
             cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
             quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
-            stepExportChunkGroup, drawing2dLevelMarkersChunkGroup,
+            stepExportChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,
             ...bootPackageLeavesChunkGroups,
-            drawingSharedChunkGroup,
+            drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,
             {

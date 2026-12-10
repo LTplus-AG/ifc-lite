@@ -12,31 +12,71 @@ use crate::gpu_parametric_wire::{
 };
 use crate::processors::swept::{RevolvedPlan, SurfaceCurveSweepPlan, SweptDiskPlan};
 use crate::profile::Profile2D;
-use nalgebra::{Matrix4, Point2};
+use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
-fn round_profile_f32(region: &Profile2D) -> Profile2D {
-    Profile2D {
-        outer: region.outer.iter().map(|p| Point2::new((p.x as f32) as f64, (p.y as f32) as f64)).collect(),
-        holes: region
-            .holes
-            .iter()
-            .map(|h| h.iter().map(|p| Point2::new((p.x as f32) as f64, (p.y as f32) as f64)).collect())
-            .collect(),
+#[inline(never)]
+fn round_ring_f32(ring: &[Point2<f64>]) -> Vec<Point2<f64>> {
+    let mut out = Vec::with_capacity(ring.len());
+    for p in ring {
+        out.push(Point2::new((p.x as f32) as f64, (p.y as f32) as f64));
     }
+    out
 }
 
-fn pack_vec3_f32(iter: impl Iterator<Item = [f64; 3]>, cap: usize) -> Option<Vec<f32>> {
-    let mut v = Vec::with_capacity(cap * 3);
-    for [x, y, z] in iter {
-        let (fx, fy, fz) = (x as f32, y as f32, z as f32);
-        if !fx.is_finite() || !fy.is_finite() || !fz.is_finite() {
+#[inline(never)]
+fn round_profile_f32(region: &Profile2D) -> Profile2D {
+    let mut holes = Vec::with_capacity(region.holes.len());
+    for h in &region.holes {
+        holes.push(round_ring_f32(h));
+    }
+    Profile2D { outer: round_ring_f32(&region.outer), holes }
+}
+
+#[inline(never)]
+fn push_triple_f32(out: &mut Vec<f32>, x: f64, y: f64, z: f64) -> bool {
+    let (fx, fy, fz) = (x as f32, y as f32, z as f32);
+    if !fx.is_finite() || !fy.is_finite() || !fz.is_finite() {
+        return false;
+    }
+    out.extend_from_slice(&[fx, fy, fz]);
+    true
+}
+
+#[inline(never)]
+fn pack_pts_f32(pts: &[Point3<f64>]) -> Option<Vec<f32>> {
+    let mut v = Vec::with_capacity(pts.len() * 3);
+    for p in pts {
+        if !push_triple_f32(&mut v, p.x, p.y, p.z) {
             return None;
         }
-        v.extend_from_slice(&[fx, fy, fz]);
     }
     Some(v)
 }
 
+#[inline(never)]
+fn pack_vecs_f32(vecs: &[Vector3<f64>]) -> Option<Vec<f32>> {
+    let mut v = Vec::with_capacity(vecs.len() * 3);
+    for u in vecs {
+        if !push_triple_f32(&mut v, u.x, u.y, u.z) {
+            return None;
+        }
+    }
+    Some(v)
+}
+
+#[inline(never)]
+fn all_f32_finite(slices: &[&[f32]]) -> bool {
+    for s in slices {
+        for &v in *s {
+            if !v.is_finite() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[inline(never)]
 fn check_sweep_bounds(
     aff: &[f64; 12],
     points: &[f32],
@@ -107,7 +147,7 @@ pub(super) fn emit_swept_disk(
             || n > GPU_SWEEP_MAX_STATIONS
             || ua.len() != points.len()
             || va.len() != points.len()
-            || !points.iter().chain(ua.iter()).chain(va.iter()).all(|v| v.is_finite())
+            || !all_f32_finite(&[&points, &ua, &va])
         {
             return false;
         }
@@ -149,7 +189,7 @@ pub(super) fn emit_revolved(
     }
     let ax_loc = [axis_loc.x as f32, axis_loc.y as f32, axis_loc.z as f32];
     let ax_dir = [axis_dir.x as f32, axis_dir.y as f32, axis_dir.z as f32];
-    if !ax_loc.iter().all(|v| v.is_finite()) || !ax_dir.iter().all(|v| v.is_finite()) {
+    if !all_f32_finite(&[&ax_loc, &ax_dir]) {
         return false;
     }
     for region in &regions {
@@ -210,13 +250,11 @@ pub(super) fn emit_surface_sweep(
     if stations < min_pts || stations > GPU_SWEEP_MAX_STATIONS {
         return false;
     }
-    let Some(points) = pack_vec3_f32(plan.points[..stations].iter().map(|p| [p.x, p.y, p.z]), stations) else {
-        return false;
-    };
-    let Some(u_axes) = pack_vec3_f32(perp1s[..stations].iter().map(|u| [u.x, u.y, u.z]), stations) else {
-        return false;
-    };
-    let Some(v_axes) = pack_vec3_f32(perp2s[..stations].iter().map(|v| [v.x, v.y, v.z]), stations) else {
+    let (Some(points), Some(u_axes), Some(v_axes)) = (
+        pack_pts_f32(&plan.points[..stations]),
+        pack_vecs_f32(&perp1s[..stations]),
+        pack_vecs_f32(&perp2s[..stations]),
+    ) else {
         return false;
     };
     let strips = if closed { stations } else { stations - 1 };

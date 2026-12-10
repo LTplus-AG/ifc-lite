@@ -160,6 +160,7 @@ impl IfcAPI {
         self.record_input_refusals(&setup.decoder, setup.router.length_unit_refused());
     }
 
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn try_emit_gpu_parametric(
         &self,

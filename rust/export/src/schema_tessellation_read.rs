@@ -4,8 +4,8 @@
 //! representations over them and their IFC2X3 labels.
 //! Part of `schema_tessellation.rs`.
 
-use ifc_lite_core::slot::IfcIndexedPolygonalFaceWithVoids;
-use std::collections::HashMap;
+use ifc_lite_core::slot::{IfcBooleanResult, IfcIndexedPolygonalFaceWithVoids};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::schema_structural_axes::list_items;
@@ -13,7 +13,7 @@ use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_tessellation_omit::{
     COLOUR_MAP, POLYGONAL_TEXTURE_MAP, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS, TEXTURE_MAP,
 };
-use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan};
+use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan, Point};
 
 pub(crate) const TRIANGULATED: &str = "IFCTRIANGULATEDFACESET";
 pub(crate) const POLYGONAL: &str = "IFCPOLYGONALFACESET";
@@ -23,6 +23,8 @@ pub(crate) const FACE_WITH_VOIDS: &str = "IFCINDEXEDPOLYGONALFACEWITHVOIDS";
 pub(crate) const SHAPE: &str = "IFCSHAPEREPRESENTATION";
 pub(crate) const STYLED: &str = "IFCSTYLEDITEM";
 pub(crate) const REPRESENTATION_TYPE: usize = 2;
+/// IFC4's `IfcBooleanResult` and its subtype, which keeps its operand slots.
+const BOOLEAN_RESULTS: [&str; 2] = ["IFCBOOLEANRESULT", "IFCBOOLEANCLIPPINGRESULT"];
 
 pub(crate) struct Span {
     pub(crate) start: usize,
@@ -41,7 +43,7 @@ pub(crate) struct Set {
     pub(crate) points: u32,
     /// The polygonal face records it names; empty for a triangulated set.
     pub(crate) face_records: Vec<u32>,
-    pub(crate) list: Rc<Vec<String>>,
+    pub(crate) list: Rc<Vec<Point>>,
     pub(crate) plan: Plan,
 }
 
@@ -64,6 +66,8 @@ pub(crate) struct Index<'a> {
     pub(crate) kinds: HashMap<u32, String>,
     pub(crate) spans: HashMap<u32, Span>,
     pub(crate) order: Vec<u32>,
+    /// The Boolean results, read for their operands only once a set would be a surface model (#12742).
+    booleans: Vec<Span>,
 }
 
 impl<'a> Index<'a> {
@@ -73,6 +77,7 @@ impl<'a> Index<'a> {
             kinds: HashMap::new(),
             spans: HashMap::new(),
             order: Vec::new(),
+            booleans: Vec::new(),
         };
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
@@ -80,6 +85,10 @@ impl<'a> Index<'a> {
                 continue;
             }
             let ty = ty.to_ascii_uppercase();
+            if BOOLEAN_RESULTS.contains(&ty.as_str()) {
+                index.booleans.push(Span { start, end });
+                continue;
+            }
             let related = matches!(
                 ty.as_str(),
                 TRIANGULATED
@@ -104,6 +113,23 @@ impl<'a> Index<'a> {
             }
         }
         index
+    }
+
+    /// What a Boolean result names as an operand, or `None` when a Boolean record cannot be read. The TypeScript twin is `booleanOperands`.
+    fn operands(&self) -> Option<HashSet<u32>> {
+        let at = IfcBooleanResult::FIRST_OPERAND.index()..=IfcBooleanResult::SECOND_OPERAND.index();
+        let mut operands = HashSet::new();
+        for span in &self.booleans {
+            let (_, slots) = crate::step_log::read_slots(&text(self.content, span))?;
+            for slot in slots.get(at.clone())? {
+                if let Some(id) = slot_ref(slot) {
+                    operands.insert(id);
+                } else if !slot_unset(slot) {
+                    return None;
+                }
+            }
+        }
+        Some(operands)
     }
 
     fn read_record(&self, id: u32) -> Option<(String, Vec<String>)> {
@@ -157,8 +183,10 @@ impl<'a> Index<'a> {
 
     /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces.
     pub(crate) fn sets(&self) -> Vec<Set> {
-        let mut lists: HashMap<u32, Option<Rc<Vec<String>>>> = HashMap::new();
+        let mut lists: HashMap<u32, Option<Rc<Vec<Point>>>> = HashMap::new();
         let mut sets: Vec<Set> = Vec::new();
+        // Read only once a set would be a surface model: most models have none.
+        let mut operands: Option<Option<HashSet<u32>>> = None;
         for &id in &self.order {
             let Some((ty, slots)) = self.read_record(id) else {
                 continue;
@@ -194,19 +222,27 @@ impl<'a> Index<'a> {
             let Some(list) = list else { continue };
             let plan = self
                 .raw_faces(triangles, &slots)
-                .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
+                .and_then(|raw| plan_faces(&list, &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
-            // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
+            // A declared closed set must still meet each edge twice.
             let opened = closed == ".T."
-                && (plan.opened
-                    || ((plan.left > 0 || plan.inner_left > 0)
-                        && !crate::schema_tessellation::sealed(&plan.faces)));
+                && (plan.opened || !crate::schema_tessellation::sealed(&plan.faces));
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
+            let solid = closed == ".T." && !opened && !split;
+            // IFC2X3's `IfcBooleanOperand` has no surface model: left out, so the export refuses it (#12742).
+            if !solid
+                && operands
+                    .get_or_insert_with(|| self.operands())
+                    .as_ref()
+                    .is_none_or(|set| set.contains(&id))
+            {
+                continue;
+            }
             sets.push(Set {
                 id,
-                closed: closed == ".T." && !opened && !split,
+                closed: solid,
                 opened,
                 split,
                 unset: closed == "$",

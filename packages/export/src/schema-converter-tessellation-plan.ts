@@ -11,7 +11,7 @@
  * left out, so a set either converts whole or is refused whole. A loop then
  * keeps one entry per point (an IfcPolyLoop's points are UNIQUE and need three,
  * IFC2X3 WR21): a point repeated back to back, as a ring closed by naming its
- * first point again, is collapsed; any other repeat, or fewer than three
+ * first point or its coordinates again, is collapsed; any other repeat, or fewer than three
  * distinct points, leaves the loop out.
  */
 import { listItems } from './schema-converter-structural-axes.js';
@@ -21,6 +21,11 @@ import { withoutComments } from './step-comment-skip.js';
 
 /** One face: its outer loop and any inner loops, as 1-based numbers into the point list. */
 export interface Face { outer: number[]; inner: number[][] }
+export interface Point {
+  token: string;
+  coords: readonly number[];
+}
+
 export interface Plan {
   faces: Face[];
   /** Faces left out for want of a valid outer loop. */
@@ -39,13 +44,33 @@ export const indexList = (token: string | undefined): number[] | null => {
   return items?.every(isIndex) ? items.map(Number) : null;
 };
 
-/** The points of an `IfcCartesianPointList3D` `CoordList`, each as its trimmed tuple, or why it is not one. */
-export function readPoints(coordList: string | undefined): readonly string[] | string {
+/** The points of an `IfcCartesianPointList3D` `CoordList`, each with its trimmed STEP tuple and numeric coordinates, or why it is not one. */
+export function readPoints(coordList: string | undefined): readonly Point[] | string {
   const members = listItems(coordList);
-  if (!members || members.length === 0 || members.some((m) => listItems(m)?.length !== 3 || !listItems(m)!.every((n) => Number.isFinite(parseStepNumber(n))))) {
-    return 'its point list CoordList is not a list of 3D points';
+  const invalid = 'its point list CoordList is not a list of 3D points';
+  if (!members?.length) return invalid;
+  const points: Point[] = [];
+  for (const member of members) {
+    const coords = listItems(member)?.map(parseStepNumber);
+    if (coords?.length !== 3 || !coords.every(Number.isFinite)) return invalid;
+    points.push({ token: member.trim(), coords });
   }
-  return members.map((m) => m.trim());
+  return points;
+}
+
+/** A translated triangle fan gives the signed area vector of a planar loop. */
+export function loopArea(loop: readonly number[], points: readonly Point[]): number[] {
+  const origin = points[loop[0] - 1].coords;
+  const area = [0, 0, 0];
+  for (let i = 1; i + 1 < loop.length; i++) {
+    const a = points[loop[i] - 1].coords;
+    const b = points[loop[i + 1] - 1].coords;
+    for (let axis = 0; axis < 3; axis++) {
+      const u = (axis + 1) % 3, v = (axis + 2) % 3;
+      area[axis] += (a[u] - origin[u]) * (b[v] - origin[v]) - (a[v] - origin[v]) * (b[u] - origin[u]);
+    }
+  }
+  return area;
 }
 
 /** `at` without a point repeated back to back (the ring's end meeting its start included), or null when fewer than three distinct points, or any repeat, remain. */
@@ -55,7 +80,7 @@ function simple(at: readonly number[]): number[] | null {
 }
 
 /** The faces of a set over `points`, indexed through `pnIndex` when it is set; a reason when the set cannot be written. */
-export function planFaces(points: readonly string[], pnIndex: string | undefined, faces: readonly Face[]): Plan | string {
+export function planFaces(points: readonly Point[], pnIndex: string | undefined, faces: readonly Face[]): Plan | string {
   const pn = indexList(pnIndex);
   if (!slotUnset(pnIndex) && pn === null) return 'its PnIndex is not a list of indices';
   const reach = pn ? pn.length : points.length;
@@ -66,6 +91,11 @@ export function planFaces(points: readonly string[], pnIndex: string | undefined
       const point = pn ? pn[index - 1] : index;
       if (point < 1 || point > points.length) return `PnIndex names point ${point} of ${points.length}`;
       at.push(point);
+    }
+    // Remove a closing vertex at the same position, keeping the first index for edge matching.
+    if (at.length > 1) {
+      const first = points[at[0] - 1].coords;
+      while (at.length > 1 && points[at[at.length - 1] - 1].coords.every((v, i) => v === first[i])) at.pop();
     }
     return at;
   };
@@ -98,4 +128,47 @@ export function planFaces(points: readonly string[], pnIndex: string | undefined
     kept.push({ outer: loop, inner: holes });
   }
   return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length, opened, innerLeft };
+}
+
+/**
+ * The faces of an open set grouped into patches that share a point, as the face
+ * numbers of each, in order of first face: an IfcConnectedFaceSet's faces are
+ * arcwise connected, so each patch becomes its own set.
+ */
+export function patches(faces: readonly Face[]): number[][] {
+  const parent = new Map<number, number>();
+  const find = (p: number): number => {
+    let r = p;
+    for (let next = parent.get(r); next !== undefined && next !== r; next = parent.get(r)) r = next;
+    // Path compression keeps a large mesh's chain of shared points short.
+    for (let q = p; q !== r;) { const next = parent.get(q)!; parent.set(q, r); q = next; }
+    return r;
+  };
+  for (const { outer, inner } of faces) for (const p of [...outer, ...inner.flat()]) parent.set(find(p), find(outer[0]));
+  const groups = new Map<number, number[]>();
+  faces.forEach(({ outer }, i) => {
+    const key = find(outer[0]);
+    const group = groups.get(key);
+    if (group) group.push(i); else groups.set(key, [i]);
+  });
+  return [...groups.values()];
+}
+
+/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
+export function sealed(faces: readonly Face[], count: number): boolean {
+  const uses = new Map<number, number>();
+  const walk = (loop: readonly number[]): void => {
+    for (let i = 0; i < loop.length; i++) {
+      const p = loop[i], q = loop[(i + 1) % loop.length];
+      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
+      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
+      uses.set(edge, (uses.get(edge) ?? 0) + 1);
+    }
+  };
+  for (const { outer, inner } of faces) {
+    walk(outer);
+    for (const loop of inner) walk(loop);
+  }
+  for (const n of uses.values()) if (n !== 2) return false;
+  return true;
 }

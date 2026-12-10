@@ -23,6 +23,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, ChevronDown, ChevronUp, ExternalLink, Key } from 'lucide-react';
 import {
   Dialog,
@@ -100,15 +101,10 @@ export function ByokKeyModal({
   const [apiKeys, setApiKeys] = useState<ApiKeyConfig>(() => getApiKeys());
 
   // Re-sync the controlled tab whenever the modal re-opens with a (possibly new) initial provider.
-  useEffect(() => {
-    if (open) setProvider(initialProvider);
-  }, [open, initialProvider]);
+  if (useChanged([open, initialProvider]) && open) setProvider(initialProvider);
 
-  // Keep saved-state badges in sync across open/save/clear.
-  useEffect(() => {
-    setApiKeys(getApiKeys());
-    return subscribeApiKeys(() => setApiKeys(getApiKeys()));
-  }, []);
+  // Keep saved-state badges in sync across save and clear. The first read is the initial state.
+  useEffect(() => subscribeApiKeys(() => setApiKeys(getApiKeys())), []);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -40,7 +40,7 @@ import { hasSymbolicOwners } from './symbolic-parse-source-key.js';
 import { flatParseCompletion, markFlatParse } from './symbolic-parse-outcomes.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { peekSourceFlat, seedSourceFlat } from './symbolic-source-flat-cache.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { SNAPSHOT_CAPTURE_MAX_BYTES } from './coldSceneCapture.js';
 import type { CapturedScene, SnapshotWriteOutcome } from './sceneSnapshotWrite.js';
 import { buildOpfsOptionsKey } from './geometryCacheKey.js';

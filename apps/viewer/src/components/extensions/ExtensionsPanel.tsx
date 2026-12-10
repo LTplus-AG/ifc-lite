@@ -21,6 +21,7 @@
 import { isAiChatAvailable } from '@/components/viewer/surface-command-features';
 import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Puzzle, Trash2, Upload, Wrench, X, MessageSquare } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';
@@ -65,19 +66,24 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { pending, setPending, handleFiles, handleApprove, busy } = useBundleReview(host);
   const [dragOver, setDragOver] = useState(false);
-  const [view, setView] = useState<'installed' | 'ideas' | 'audit' | 'repair'>('installed');
-  // Ideas, chat authoring and forks land in the AI chat; a host can switch it off (`lib/features`).
-  const ai = isAiChatAvailable();
   /** Deep-link entry point (Command Palette "Author an extension…"). */
   const extensionsRequestedView = useViewerStore((s) => s.extensionsRequestedView);
-  const setExtensionsRequestedView = useViewerStore((s) => s.setExtensionsRequestedView);
+  const [view, setView] = useState<'installed' | 'ideas' | 'audit' | 'repair'>(
+    () => extensionsRequestedView ?? 'installed',
+  );
+  // Ideas, chat authoring and forks land in the AI chat; a host can switch it off (`lib/features`).
+  const ai = isAiChatAvailable();
 
+  if (useChanged([extensionsRequestedView]) && extensionsRequestedView) {
+    setView(extensionsRequestedView);
+  }
   useEffect(() => {
-    if (extensionsRequestedView) {
-      setView(extensionsRequestedView);
-      setExtensionsRequestedView(null);
+    if (!extensionsRequestedView) return;
+    const state = useViewerStore.getState();
+    if (state.extensionsRequestedView === extensionsRequestedView) {
+      state.setExtensionsRequestedView(null);
     }
-  }, [extensionsRequestedView, setExtensionsRequestedView]);
+  }, [extensionsRequestedView]);
 
 
   return (

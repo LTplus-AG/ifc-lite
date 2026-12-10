@@ -16,7 +16,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { CacheLoadResult, loadFederatedCacheHit } from './ifcCacheDecode.js';
 import type { AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 

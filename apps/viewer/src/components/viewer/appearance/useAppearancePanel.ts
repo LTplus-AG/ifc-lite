@@ -4,6 +4,8 @@
 import { compareNativeAppearancePreview } from '@/lib/appearance/appearance-native-preview';
 
 import { useAsyncRun } from '@/hooks/useAsyncRun';
+import { useChanged } from '@/hooks/useChanged';
+import { isAbortError } from '@/lib/runs/abort';
 import { resolveAppearanceScope } from '@/lib/appearance/query-scope.js';
 import { modelDisplayLabels } from '@/lib/model-labels.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -73,10 +75,7 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
   const [counts, setCounts] = useState({ affected: 0, excluded: 0, reasons: [] as string[] });
   const [convertedObjects, setConvertedObjects] = useState<NonNullable<AppearancePanelViewProps['convertedObjects']>>([]);
   const [previewEnabled, setPreviewEnabled] = useState(canResumeModel && (savedDraft?.previewEnabled ?? true));
-  const previousIntent = useRef(intent);
-  useEffect(() => {
-    if (previousIntent.current !== intent) { previousIntent.current = intent; setPreviewEnabled(true); }
-  }, [intent]);
+  if (useChanged([intent])) setPreviewEnabled(true);
   const pendingAbort = useRef<AbortController | null>(null);
   const applyRun = useAsyncRun();
   const appliedRevision = useRef<string | null>(null);
@@ -140,30 +139,48 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
 
   const previewInputs = [intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason,
     mutationVersion, previewEnabled, suspendPreview, faceMasks.masks] as const;
-  const previousPreviewInputs = useRef<typeof previewInputs | null>(null);
-  const inputsChangedWhileBusy = useRef(false);
-  useEffect(() => {
-    const previousInputs = previousPreviewInputs.current;
-    const inputsChanged = previousInputs === null || previewInputs.some((value, index) => !Object.is(value, previousInputs[index]));
-    previousPreviewInputs.current = previewInputs;
-    if (applyRun.busy) {
-      // Entering the busy state alone does not invalidate the reviewed preview.
-      inputsChangedWhileBusy.current ||= inputsChanged;
-      return;
-    }
-    const needsReplan = inputsChanged || inputsChangedWhileBusy.current;
-    inputsChangedWhileBusy.current = false;
-    if (!needsReplan && applyRun.state.kind === 'failed') {
-      setStatus('error'); setStatusMessage(rawMessage(applyRun.state.error));
-      return;
-    }
+  const [seenPreviewInputs, setSeenPreviewInputs] = useState<typeof previewInputs | null>(null);
+  const [deferredReplan, setDeferredReplan] = useState(false);
+  const [replanToken, setReplanToken] = useState(0);
+  const [failedReplanToken, setFailedReplanToken] = useState<number | null>(null);
+
+  const inputsChanged = seenPreviewInputs === null
+    || previewInputs.some((value, index) => !Object.is(value, seenPreviewInputs[index]));
+  const needsReplan = !applyRun.busy && (inputsChanged || deferredReplan);
+
+  if (inputsChanged) {
+    setSeenPreviewInputs(previewInputs);
+    if (applyRun.busy && !deferredReplan) setDeferredReplan(true);
+  }
+  if (needsReplan) {
+    if (deferredReplan) setDeferredReplan(false);
+    setReplanToken(token => token + 1);
     if (intent !== 'apply' || !modelId || unavailableReason) {
-      const previous = draft.current; draft.current = null;
-      discardDraft(previous);
-      snapshot.current = null; setCatalogState(null); setConvertedObjects([]); faceMasks.reset();
+      setCatalogState(null);
+      setConvertedObjects([]);
       setStatus('idle');
       setCounts({ affected: 0, excluded: 0, reasons: [] });
       setStatusMessage(undefined);
+    } else if (previewEnabled && !suspendPreview && sourceId) {
+      setConvertedObjects([]);
+      setCounts({ affected: 0, excluded: 0, reasons: [] });
+      setStatus('preparing');
+      setStatusMessage(translatedMessage('appearance.controller.preparingPreview'));
+    } else if (suspendPreview || !sourceId) {
+      setConvertedObjects([]);
+      setCounts({ affected: 0, excluded: 0, reasons: [] });
+      setStatus('idle');
+      if (!sourceId) setStatusMessage(undefined);
+    }
+  }
+
+  useEffect(() => {
+    if (applyRun.busy || failedReplanToken === replanToken) return;
+    if (intent !== 'apply' || !modelId || unavailableReason) {
+      const previous = draft.current; draft.current = null;
+      discardDraft(previous);
+      snapshot.current = null;
+      faceMasks.reset();
       return;
     }
     if (suspendPreview || !previewEnabled || !sourceId) {
@@ -177,10 +194,7 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
     }
     const owner: AppearanceAssetOwner = { kind: 'draft', id: crypto.randomUUID() };
     let adopted = false;
-    supported.current = []; setConvertedObjects([]);
-    setCounts({ affected: 0, excluded: 0, reasons: [] });
-    setStatus('preparing'); setStatusMessage(translatedMessage(previewEnabled && sourceId
-      ? 'appearance.controller.preparingPreview' : 'appearance.controller.preparingScope'));
+    supported.current = [];
     const timer = setTimeout(() => { void (async () => {
       try {
         const worker = planner.current;
@@ -236,7 +250,7 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
       } finally { if (!adopted) appearanceAssets.releaseOwner(owner); }
     })(); }, 250);
     return () => { clearTimeout(timer); controller.abort(); if (!adopted) appearanceAssets.releaseOwner(owner); };
-  }, [intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason, mutationVersion, previewEnabled, suspendPreview, faceMasks.masks, applyRun.busy, applyRun.state]);
+  }, [replanToken, failedReplanToken, applyRun.busy, intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason, mutationVersion, previewEnabled, suspendPreview, faceMasks.masks]);
 
   async function upload(file: File): Promise<void> {
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) { await pdfSource.upload(file); return; }
@@ -300,13 +314,23 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
     const renderer = getGlobalRenderer();
     if (!current?.session || !renderer || status !== 'ready') return;
     const session = current.session;
+    const applyToken = replanToken;
     await applyRun.start(async ({ signal, isCurrent }) => {
       setStatus('applying');
-      await commitAppearance(current.modelId, current.assetIds, current.plan, renderer, session, current.groups, current.source, {
-        signal,
-        onProgress: phase => { if (isCurrent()) setStatusMessage(translatedMessage(phase === 'preparing'
-          ? 'appearance.controller.preparingChanges' : 'appearance.controller.saving')); },
-      });
+      try {
+        await commitAppearance(current.modelId, current.assetIds, current.plan, renderer, session, current.groups, current.source, {
+          signal,
+          onProgress: phase => { if (isCurrent()) setStatusMessage(translatedMessage(phase === 'preparing'
+            ? 'appearance.controller.preparingChanges' : 'appearance.controller.saving')); },
+        });
+      } catch (error) {
+        if (isCurrent() && !isAbortError(error)) {
+          setFailedReplanToken(applyToken);
+          setStatus('error');
+          setStatusMessage(rawMessage(error));
+        }
+        throw error;
+      }
       if (!isCurrent()) return;
       setPreviewEnabled(false); setConvertedObjects([]);
       faceMasks.clearApplied((current.plan.conversions ?? []).map(conversion => conversion.productId));

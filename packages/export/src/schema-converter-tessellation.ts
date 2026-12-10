@@ -18,7 +18,7 @@
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
  *   that loses a face or hole naming three or more distinct points (a dropped
- *   face takes its holes), or loses any loop and keeps faces that do not meet
+ *   face takes its holes), or has kept faces that do not meet
  *   every edge exactly twice: its shell is open. So is a closed set whose faces
  *   fall into patches that share no point: an IfcClosedShell is one connected
  *   shell, so each patch is a face set of the surface model;
@@ -38,7 +38,9 @@
  *
  * A set whose lists the pre-pass cannot read is left alone (the export then
  * refuses it as before); one it can read but whose faces it cannot write (an
- * index outside its list, a point list that is not 3D) is refused at the
+ * index outside its list, a point list that is not 3D), or that would be a
+ * surface model while a Boolean result names it as an operand (IFC2X3's
+ * `IfcBooleanOperand` has no surface model, #12742), is refused at the
  * record, and the loss preview reports it blocked: both are decided when the
  * source is read, before any record is written. Armed only for an unedited
  * full export, like the structural pre-passes.
@@ -47,9 +49,10 @@ import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
+import { createOperandCheck } from './schema-converter-tessellation-operands.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
+import { indexList, loopArea, patches, planFaces, readPoints, sealed, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -87,7 +90,7 @@ export class TessellationConversion {
   private readonly retyped = new Map<number, string>();
   private source: SourceRecords | undefined;
   private readonly pointIds = new Map<number, Map<number, number>>();
-  private readonly pointLists = new Map<number, readonly string[] | string>();
+  private readonly pointLists = new Map<number, readonly Point[] | string>();
   private readonly pending: string[] = [];
   private normals = 0;
   private tagLists = 0;
@@ -132,6 +135,8 @@ export class TessellationConversion {
     if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
+    // Read only once a set would be a surface model: most models have none.
+    const operandRefusal = createOperandCheck(source);
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
       for (const id of source.ids(type)) {
         const slots = source.slots(id);
@@ -145,10 +150,13 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
-        const opened = closed === '.T.' && (why.opened || ((why.left > 0 || why.innerLeft > 0) && !sealed(why.faces, (this.points(points) as readonly string[]).length)));
+        // A declared closed set must still meet each edge twice.
+        const opened = closed === '.T.' && (why.opened || !sealed(why.faces, (this.points(points) as readonly Point[]).length));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
-        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
+        const kind = closed === '.T.' && !opened && !split ? 'brep' : 'surface';
+        const whyOperand = kind === 'surface' ? operandRefusal(id) : undefined;
+        if (whyOperand) { this.refused.set(id, whyOperand); continue; }
+        this.sets.set(id, { kind, unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -222,7 +230,7 @@ export class TessellationConversion {
   }
 
   /** The point list `list` as written points, or why it is not one. */
-  private points(list: number): readonly string[] | string {
+  private points(list: number): readonly Point[] | string {
     let points = this.pointLists.get(list);
     if (points === undefined) {
       points = readPoints(this.source!.slots(list)?.[0]);
@@ -260,7 +268,7 @@ export class TessellationConversion {
   private write(id: number, set: FaceSet): string {
     const slots = this.source!.slots(id)!;
     const list = slotRef(slots[0])!;
-    const points = this.points(list) as readonly string[];
+    const points = this.points(list) as readonly Point[];
     const plan = this.plan(id, this.source!.type(id)!, slots);
     if (typeof plan === 'string') throw new Error(`Cannot convert #${id} to IFC2X3: ${plan}.`);
     // The point a face's 1-based index names; the cache is per point list, so sets over one list share points.
@@ -272,20 +280,29 @@ export class TessellationConversion {
       if (pid === undefined) {
         pid = this.ids();
         used.set(at, pid);
-        lines.push(`#${pid}=IFCCARTESIANPOINT(${points[at - 1]});`);
+        lines.push(`#${pid}=IFCCARTESIANPOINT(${points[at - 1].token});`);
       }
       return pid;
     };
-    const bound = (indices: number[], outer: boolean): number => {
+    const bound = (indices: number[], outer: boolean, orientation = true): number => {
       const refs = indices.map((i) => `#${point(i)}`).join(',');
       const lid = this.ids();
       lines.push(`#${lid}=IFCPOLYLOOP((${refs}));`);
       const bid = this.ids();
-      lines.push(`#${bid}=${outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.T.);`);
+      lines.push(`#${bid}=${outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.${orientation ? 'T' : 'F'}.);`);
       return bid;
     };
     const faceIds = plan.faces.map(({ outer, inner }) => {
-      const bounds = [bound(outer, true), ...inner.map((i) => bound(i, false))];
+      const bounds = [bound(outer, true)];
+      if (inner.length > 0) {
+        const normal = loopArea(outer, points);
+        for (const hole of inner) {
+          // A hole's effective winding must oppose the outer loop.
+          const area = loopArea(hole, points);
+          const sameWinding = normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0;
+          bounds.push(bound(hole, false, !sameWinding));
+        }
+      }
       const fid = this.ids();
       lines.push(`#${fid}=IFCFACE((${bounds.map((b) => `#${b}`).join(',')}));`);
       return fid;
@@ -321,49 +338,6 @@ export class TessellationConversion {
     if (this.holes > 0) out.push(`${this.holes} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
-}
-
-/**
- * The faces of an open set grouped into patches that share a point, as the face
- * numbers of each, in order of first face: an IfcConnectedFaceSet's faces are
- * arcwise connected, so each patch becomes its own set.
- */
-function patches(faces: readonly Face[]): number[][] {
-  const parent = new Map<number, number>();
-  const find = (p: number): number => {
-    let r = p;
-    for (let next = parent.get(r); next !== undefined && next !== r; next = parent.get(r)) r = next;
-    // Path compression keeps a large mesh's chain of shared points short.
-    for (let q = p; q !== r;) { const next = parent.get(q)!; parent.set(q, r); q = next; }
-    return r;
-  };
-  for (const { outer, inner } of faces) for (const p of [...outer, ...inner.flat()]) parent.set(find(p), find(outer[0]));
-  const groups = new Map<number, number[]>();
-  faces.forEach(({ outer }, i) => {
-    const key = find(outer[0]);
-    const group = groups.get(key);
-    if (group) group.push(i); else groups.set(key, [i]);
-  });
-  return [...groups.values()];
-}
-
-/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
-function sealed(faces: readonly Face[], count: number): boolean {
-  const uses = new Map<number, number>();
-  const walk = (loop: readonly number[]): void => {
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i], q = loop[(i + 1) % loop.length];
-      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
-      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
-      uses.set(edge, (uses.get(edge) ?? 0) + 1);
-    }
-  };
-  for (const { outer, inner } of faces) {
-    walk(outer);
-    for (const loop of inner) walk(loop);
-  }
-  for (const n of uses.values()) if (n !== 2) return false;
-  return true;
 }
 
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */

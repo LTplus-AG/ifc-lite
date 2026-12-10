@@ -11,7 +11,7 @@ import { toast } from '@/components/ui/toast';
 import { appliedGaussianUpAxis, gaussianCaptureFrame, gaussianUploadPlacement } from './gaussianCaptureFrame.js';
 import { openGaussianCaptureRows } from './gaussianWorker.js';
 import type { CaptureUpAxis } from './pointCloudFrame.js';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 /** `splats` issued `handle`; every call on the handle goes to that adapter alone. */
 /** `rows` is the capture's canonical row source (#9018); no copy of the rows is kept here. */

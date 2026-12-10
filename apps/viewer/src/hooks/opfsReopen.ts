@@ -46,7 +46,7 @@ import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { markFlatParse } from './symbolic-parse-outcomes.js';
 import { ensureParseFor } from './symbolic-parse-cache.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';

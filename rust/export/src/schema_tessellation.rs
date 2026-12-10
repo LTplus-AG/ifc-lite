@@ -13,7 +13,7 @@
 //!   unset `Closed` is written as the surface model: a solid is a claim the
 //!   source did not make, and a closed surface model is no weaker file. So is
 //!   a closed set that loses a face or hole naming three or more distinct
-//!   points (a dropped face takes its holes), or loses any loop and keeps
+//!   points (a dropped face takes its holes), or has kept
 //!   faces that do not meet every edge exactly twice: its shell is open. So
 //!   is a closed set whose faces fall into patches that share no point: an
 //!   `IfcClosedShell` is one connected shell, so each patch is a face set of
@@ -33,9 +33,11 @@
 //!   IFC2X3 slot: dropped and reported.
 //!
 //! A set whose lists cannot be read, or whose faces cannot be written (an
-//! index outside its list, a point list that is not 3D), is left alone, so the
-//! export refuses it as before (the TypeScript twin refuses it at the record
-//! with the reason). That is decided before representations are settled, so
+//! index outside its list, a point list that is not 3D), or that would be a
+//! surface model while a Boolean result names it as an operand (IFC2X3's
+//! `IfcBooleanOperand` has no surface model, #12742), is left alone, so the
+//! export refuses it, or the point list only it consumed (the TypeScript twin
+//! refuses it at the record with the reason). That is decided before representations are settled, so
 //! the unreadable never shapes the readable. Only an unedited full export arms
 //! it, with every record converted here at scan time and its ids taken from
 //! the writer's allocator in file order.
@@ -138,6 +140,8 @@ impl Tessellation {
             let mut face_ids: Vec<u32> = Vec::new();
             for (outer, voids) in &set.plan.faces {
                 let mut bounds = Vec::new();
+                let normal = (!voids.is_empty())
+                    .then(|| crate::schema_tessellation_plan::loop_area(outer, &set.list));
                 for (k, indices) in std::iter::once(outer).chain(voids).enumerate() {
                     let mut refs = Vec::new();
                     for &at in indices {
@@ -146,8 +150,10 @@ impl Tessellation {
                             None => {
                                 let p = allocate()?;
                                 point_ids.insert((set.points, at), p);
-                                lines
-                                    .push(format!("#{p}=IFCCARTESIANPOINT({});", set.list[at - 1]));
+                                lines.push(format!(
+                                    "#{p}=IFCCARTESIANPOINT({});",
+                                    set.list[at - 1].token
+                                ));
                                 p
                             }
                         };
@@ -160,7 +166,14 @@ impl Tessellation {
                     } else {
                         "IFCFACEBOUND"
                     };
-                    lines.push(format!("#{b}={bound}(#{l},.T.);"));
+                    // A hole's effective winding must oppose the outer loop.
+                    let reverse = k > 0
+                        && normal.is_some_and(|normal| {
+                            let area = crate::schema_tessellation_plan::loop_area(indices, &set.list);
+                            normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0.0
+                        });
+                    let orientation = if reverse { 'F' } else { 'T' };
+                    lines.push(format!("#{b}={bound}(#{l},.{orientation}.);"));
                     bounds.push(format!("#{b}"));
                 }
                 let f = allocate()?;

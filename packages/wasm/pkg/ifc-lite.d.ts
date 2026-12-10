@@ -264,6 +264,41 @@ export class AlignmentAxisJs {
 }
 
 /**
+ * Unified worker-side clash executor: paged broad phase, bounded chunk
+ * narrow phase with prototype sharing, and exact sort-and-sweep duplicates.
+ */
+export class ClashChunkWorker {
+    free(): void;
+    [Symbol.dispose](): void;
+    broadDispose(): void;
+    broadInit(aabbs_f64: Float64Array | number[], object_ids: Uint32Array | number[] | null | undefined, group_a: Uint32Array | number[], group_b: Uint32Array | number[] | null | undefined, margin: number, max_pairs: number): void;
+    /**
+     * Fetch the next broad-phase page packed as:
+     * `[startOrdinal, accepted, dropped, doneU32, a0, b0, a1, b1, ...]`.
+     */
+    broadNextPage(page_limit: number): Uint32Array;
+    /**
+     * Off-thread exact one-axis sort-and-sweep duplicate finder.
+     * Returns packed triples `[a, b, box_exact_u32, ...]` in exact sweep order.
+     */
+    dupSweep(aabbs_f64: Float64Array | number[], object_ids: Uint32Array | number[] | null | undefined, position_tolerance: number, exact_tolerance: number, legacy_iou: boolean, iou_threshold: number, exact_threshold: number): Uint32Array;
+    constructor(max_bvh_bytes: number);
+    registerPrototypes(positions: Float32Array | number[], pos_ranges: Uint32Array | number[], indices: Uint32Array | number[], idx_ranges: Uint32Array | number[]): void;
+    /**
+     * Execute one narrow-phase chunk.
+     *
+     * Returns packed `u32` metadata:
+     * `[candidatesExamined, invalidElements, count, origIdx0, (status0 | (distKind0 << 8)), ...]`.
+     * Call [`Self::take_chunk_floats`] immediately after to take the matching
+     * `count * 11` `f64` payload:
+     * `[distance, depthFloor, px, py, pz, minx, miny, minz, maxx, maxy, maxz]` per hit.
+     */
+    runChunk(flat_positions: Float32Array | number[], flat_pos_ranges: Uint32Array | number[], flat_indices: Uint32Array | number[], flat_idx_ranges: Uint32Array | number[], inst_proto_ids: Uint32Array | number[], inst_mat3: Float32Array | number[], inst_origins: Float64Array | number[], elem_slots: Uint32Array | number[], pair_a: Uint32Array | number[], pair_b: Uint32Array | number[], orig_pair_idx: Uint32Array | number[], is_self_rule: boolean, mode: number, tolerance: number, clearance: number, report_touch: boolean): Uint32Array;
+    setMaxBvhBytes(max_bvh_bytes: number): void;
+    takeChunkFloats(): Float64Array;
+}
+
+/**
  * The overlap solid of one clashing pair, or the reason there is none.
  */
 export class ClashIntersectionSolidJs {
@@ -352,6 +387,8 @@ export class ClashRunResult {
     readonly a: Uint32Array;
     readonly b: Uint32Array;
     readonly bounds: Float64Array;
+    readonly candidatesDropped: number;
+    readonly candidatesProcessed: number;
     readonly depthFloor: Float64Array;
     readonly distanceKind: Uint8Array;
     readonly distance: Float64Array;
@@ -366,26 +403,28 @@ export class ClashSession {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Ingest N elements from flat arenas.
-     *
-     * - `positions`: concatenated per-element vertex coords (x,y,z,...)
-     * - `pos_ranges`: 2 per element = [float_offset, float_len]
-     * - `indices`: concatenated per-element LOCAL (0-based) triangle indices
-     * - `idx_ranges`: 2 per element = [idx_offset, idx_len]
-     * - `aabbs`: 6 per element = [minx,miny,minz,maxx,maxy,maxz]
+     * Zero-clone ingest with full-precision `f64` AABBs and optional dense
+     * `object_ids` matching TS `sameClashObject` across split sub-prims.
+     */
+    ingestF64(positions: Float32Array | number[], pos_ranges: Uint32Array | number[], indices: Uint32Array | number[], idx_ranges: Uint32Array | number[], aabbs: Float64Array | number[], object_ids?: Uint32Array | number[] | null): void;
+    /**
+     * Ingest N elements from flat `f32` arenas (legacy ABI).
      */
     ingest(positions: Float32Array | number[], pos_ranges: Uint32Array | number[], indices: Uint32Array | number[], idx_ranges: Uint32Array | number[], aabbs: Float32Array | number[]): void;
     constructor();
     /**
-     * Run one rule. `group_a`/`group_b` are GLOBAL element indices.
-     * OMIT `group_b` (pass `undefined`/`null`) for a self-clash within
-     * `group_a`; pass an array -- INCLUDING an empty one -- for a two-sided
-     * rule. An empty array is a B side that matched nothing and yields no
-     * clashes, which is why this is nullable rather than "empty means
-     * self" (#5354). `mode`: 0 = hard, 1 = clearance. Records carry GLOBAL
-     * element indices.
+     * Run one rule honoring `max_pairs` (`u32::MAX` means unbounded) and
+     * reporting exact `candidatesProcessed` / `candidatesDropped`.
+     */
+    runRuleBounded(group_a: Uint32Array | number[], group_b: Uint32Array | number[] | null | undefined, mode: number, tolerance: number, clearance: number, report_touch: boolean, max_pairs: number): ClashRunResult;
+    /**
+     * Run one rule unbounded (existing ABI).
      */
     runRule(group_a: Uint32Array | number[], group_b: Uint32Array | number[] | null | undefined, mode: number, tolerance: number, clearance: number, report_touch: boolean): ClashRunResult;
+    /**
+     * Set the hard per-session BVH LRU cache cap in bytes.
+     */
+    setMaxBvhBytes(max_bvh_bytes: number): void;
 }
 
 /**
@@ -2838,6 +2877,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_alignmentaxisjs_free: (a: number, b: number) => void;
+    readonly __wbg_clashchunkworker_free: (a: number, b: number) => void;
     readonly __wbg_clashintersectionsolidjs_free: (a: number, b: number) => void;
     readonly __wbg_clashrunresult_free: (a: number, b: number) => void;
     readonly __wbg_clashsession_free: (a: number, b: number) => void;
@@ -2871,6 +2911,15 @@ export interface InitOutput {
     readonly alignmentaxisjs_geometricHorizontalLengthMeters: (a: number) => number;
     readonly alignmentaxisjs_new: (a: number, b: number, c: number, d: number) => void;
     readonly clashIntersectionSolid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly clashchunkworker_broadDispose: (a: number) => void;
+    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly clashchunkworker_broadNextPage: (a: number, b: number, c: number) => void;
+    readonly clashchunkworker_dupSweep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly clashchunkworker_new: (a: number) => number;
+    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly clashchunkworker_runChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number, b1: number, c1: number) => void;
+    readonly clashchunkworker_setMaxBvhBytes: (a: number, b: number) => void;
+    readonly clashchunkworker_takeChunkFloats: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_degenerateReason: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_indices: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_isSolid: (a: number) => number;
@@ -2882,14 +2931,19 @@ export interface InitOutput {
     readonly clashrunresult_a: (a: number, b: number) => void;
     readonly clashrunresult_b: (a: number, b: number) => void;
     readonly clashrunresult_bounds: (a: number, b: number) => void;
+    readonly clashrunresult_candidatesDropped: (a: number) => number;
+    readonly clashrunresult_candidatesProcessed: (a: number) => number;
     readonly clashrunresult_depthFloor: (a: number, b: number) => void;
     readonly clashrunresult_distance: (a: number, b: number) => void;
     readonly clashrunresult_distanceKind: (a: number, b: number) => void;
     readonly clashrunresult_points: (a: number, b: number) => void;
     readonly clashrunresult_status: (a: number, b: number) => void;
     readonly clashsession_ingest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly clashsession_ingestF64: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly clashsession_new: () => number;
     readonly clashsession_runRule: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
+    readonly clashsession_runRuleBounded: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => number;
+    readonly clashsession_setMaxBvhBytes: (a: number, b: number) => void;
     readonly compactbatch_anchors: (a: number) => any;
     readonly compactbatch_bounds: (a: number) => any;
     readonly compactbatch_cells: (a: number) => any;

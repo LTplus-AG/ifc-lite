@@ -13,7 +13,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlane } from '@/store';
 import { invalidateSelectionPick, markTouchSelection, selectViewportTarget } from './referenceSelection.js';
 import { focusedClashOrbitPivot, sceneAnchorOrbitPivot } from './orbitPivot.js';
-import { cameraPoseKey, createZoomSurfacePicker, type SurfacePoint } from './zoomSurface.js';
+import { cameraPoseKey, createZoomSurfacePicker, isPointInFrontOfCamera, type SurfacePoint } from './zoomSurface.js';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
@@ -263,7 +263,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
           // Only a zoom-in step (negative delta, as `Camera.zoom` reads it)
           // can pass through a surface, so only it picks.
           if (delta < 0) {
-            if (pinchSurface?.pose !== cameraPoseKey(camera)) pinchSurface = { point: pickSurface(x, y), pose: '' };
+            if (pinchSurface?.pose !== cameraPoseKey(camera) || (pinchSurface.point && !isPointInFrontOfCamera(camera, pinchSurface.point))) pinchSurface = { point: pickSurface(x, y), pose: '' };
             // The depth probe (#8769) is cheap: re-pick every step, keeping the known point on a miss.
             else if (pickSurface.live?.()) pinchSurface.point = pickSurface(x, y) ?? pinchSurface.point;
             camera.zoom(delta, false, x, y, rect.width, rect.height, false, pinchSurface.point ?? undefined);

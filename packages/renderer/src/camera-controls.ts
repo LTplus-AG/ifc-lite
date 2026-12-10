@@ -16,6 +16,8 @@ import type { Vec3 } from './types.js';
 import {
   acceptZoomStep,
   captureZoomState,
+  computeOrthoZoomSize,
+  computePerspectiveZoomStep,
   shiftTargetTowardsMouse,
   zoomOrthographic,
   zoomPerspective,
@@ -28,7 +30,6 @@ import {
   areFiniteNumbers,
   isUsableCursorAnchor,
   isUsableDistance,
-  usableOrthoSize,
 } from './camera-guards.js';
 
 function sub(a: Vec3, b: Vec3): Vec3 {
@@ -175,7 +176,6 @@ export class CameraControls {
     if (!isUsableDistance(distance, CC.MIN_PERSPECTIVE_DISTANCE)) return false;
 
     const normalizedDelta = Math.sign(delta) * Math.min(Math.abs(delta) * CC.ZOOM_SENSITIVITY, CC.MAX_ZOOM_DELTA);
-    const zoomFactor = 1 + normalizedDelta;
     const forward = scale(dir, -1 / distance);
 
     const anchor = mouseX !== undefined && mouseY !== undefined
@@ -186,19 +186,27 @@ export class CameraControls {
 
     const before = captureZoomState(this.state, this.orbitCenter);
     if (this.state.projectionMode === 'orthographic') {
-      const nextOrthoSize = usableOrthoSize(this.state.orthoSize * zoomFactor);
+      const nextOrthoSize = computeOrthoZoomSize(this.state, normalizedDelta);
       if (nextOrthoSize === null) return false;
-      const effectiveFactor = nextOrthoSize / this.state.orthoSize;
+      const lateralDelta = this.state.orthoSize - nextOrthoSize;
 
       if (anchor) {
-        shiftTargetTowardsMouse(this.state, dir, distance, forward, effectiveFactor, anchor.mouseX, anchor.mouseY, anchor.canvasWidth, anchor.canvasHeight);
+        shiftTargetTowardsMouse(
+          this.state, forward, lateralDelta,
+          anchor.mouseX, anchor.mouseY, anchor.canvasWidth, anchor.canvasHeight,
+        );
       }
       zoomOrthographic(this.state, dir, nextOrthoSize);
     } else {
+      const step = computePerspectiveZoomStep(this.state, distance, normalizedDelta, fastZoom);
       if (anchor) {
-        shiftTargetTowardsMouse(this.state, dir, distance, forward, zoomFactor, anchor.mouseX, anchor.mouseY, anchor.canvasWidth, anchor.canvasHeight);
+        const lateralDelta = step.eyeForwardDelta * Math.tan(this.state.camera.fov / 2);
+        shiftTargetTowardsMouse(
+          this.state, forward, lateralDelta,
+          anchor.mouseX, anchor.mouseY, anchor.canvasWidth, anchor.canvasHeight,
+        );
       }
-      zoomPerspective(this.state, this.orbitCenter, distance, forward, zoomFactor, fastZoom);
+      zoomPerspective(this.state, this.orbitCenter, forward, step);
     }
 
     if (!acceptZoomStep(this.state, this.orbitCenter, before)) return false;

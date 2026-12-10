@@ -122,11 +122,21 @@ export class CameraOrientation {
       y: target.y + distance * sinElev,
       z: target.z + distance * cosElev * cosTheta,
     };
-    // Keep world Y up off the pole (preserving callers expecting `(0,1,0)`),
-    // switching smoothly to orthonormal screen-up within 0.001° of ±90°.
-    this.state.camera.up = Math.abs(clampedElev) >= 89.999
-      ? { x: -sinElev * sinTheta, y: cosElev, z: -sinElev * cosTheta }
-      : { x: 0, y: 1, z: 0 };
+    // Keep exact world Y up across ordinary elevations (|elev| <= 85°), and
+    // C¹-smoothly blend into the orthonormal meridian screen-up across (85°, 90°]
+    // so `getUp()` has no step discontinuity and never becomes collinear with look.
+    const absElev = Math.abs(clampedElev);
+    if (absElev <= 85) {
+      this.state.camera.up = { x: 0, y: 1, z: 0 };
+    } else {
+      const s = (absElev - 85) / 5;
+      const w = s * s * (3 - 2 * s);
+      const ux = w * (-sinElev * sinTheta);
+      const uy = (1 - w) + w * cosElev;
+      const uz = w * (-sinElev * cosTheta);
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      this.state.camera.up = { x: ux / uLen, y: uy / uLen, z: uz / uLen };
+    }
     this.updateMatrices();
   }
 }

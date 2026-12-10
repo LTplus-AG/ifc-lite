@@ -293,7 +293,7 @@ export function CapabilityReview({
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             <X className="mr-1 h-4 w-4" />
-            {t('extensionsPanels.capabilityReview.cancelButton')}
+            {t('common.cancel')}
           </Button>
           <Button
             disabled={busy || !canApprove}

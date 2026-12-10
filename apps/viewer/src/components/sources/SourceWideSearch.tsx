@@ -80,7 +80,7 @@ export function SourceWideSearch({ provider, ctx, onDownload, busy, downloadStat
         </li>)}
       </ul>
       <LoadMoreRow hasMore={paged.hasMore} loading={paged.loadingMore} onLoadMore={() => { setError(null); paged.loadMore(); }} label={t('sources.workspace.moreSearch')} />
-      {error && <Button size="sm" variant="outline" onClick={submit}>{t('sources.resourceDetails.retry')}</Button>}
+      {error && <Button size="sm" variant="outline" onClick={submit}>{t('common.retry')}</Button>}
     </div>}
   </section>;
 }

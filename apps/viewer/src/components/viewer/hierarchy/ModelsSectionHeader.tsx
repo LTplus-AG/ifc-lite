@@ -80,7 +80,7 @@ export function ModelsSectionHeader({ count }: { count: number }) {
 
   return (
     <>
-      <SectionHeader icon={FileBox} title={t('hierarchy.modelsSection.title')} count={count} />
+      <SectionHeader icon={FileBox} title={t('common.models')} count={count} />
       {(inUse.length > 0 || filterActive || view.groupByTag) && (
         <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950" data-model-tag-controls>
           <Button
@@ -144,7 +144,7 @@ export function ModelsSectionHeader({ count }: { count: number }) {
                 aria-label={t('hierarchy.modelsSection.clearFilterAriaLabel')}
                 onClick={() => setModelTagView({ filterTagIds: [], filterUntagged: false })}
               >
-                {t('hierarchy.modelsSection.clear')}
+                {t('common.clear')}
               </Button>
               <span className="ml-auto text-2xs font-mono text-zinc-500" data-model-tag-filter-count>
                 {t('hierarchy.modelsSection.matchingCount', { matching: formatLocaleNumber(locale, matching.length), total: formatLocaleNumber(locale, models.size) })}

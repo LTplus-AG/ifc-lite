@@ -217,7 +217,7 @@ export function FloatingPanel({
           <button
             type="button"
             data-no-drag
-            title={t('viewerShell.dialog.close')}
+            title={t('common.close')}
             onClick={onClose}
             className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >

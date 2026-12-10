@@ -212,11 +212,6 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
   };
 }
 
-/** Changes a user should be told about (a v1 -> v2 stamp alone is silent). */
-export function layoutChangesNeedReview(changes: readonly LayoutChange[]): boolean {
-  return changes.length > 0;
-}
-
 /** Stable key for a change, for lists and de-duplication. */
 export function layoutChangeKey(change: LayoutChange): string {
   switch (change.kind) {

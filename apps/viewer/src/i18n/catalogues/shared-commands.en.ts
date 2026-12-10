@@ -62,7 +62,6 @@ export const sharedCommandsEn = {
   'exportCommands.csv.menuLabel': 'Export CSV',
   'exportCommands.csv.tooltip': 'Export CSV tables',
   'exportCommands.csv.item.entities': 'Entities',
-  'exportCommands.csv.item.properties': 'Properties',
   'exportCommands.csv.item.quantities': 'Quantities',
   'exportCommands.csv.item.spatial': 'Spatial Hierarchy',
 
@@ -128,10 +127,8 @@ export const sharedCommandsEn = {
 
   'classVisibility.viewHeading': '3D View',
   'classVisibility.viewModeAriaLabel': '3D view mode',
-  'classVisibility.modelMode': 'Model',
   'classVisibility.typesMode': 'Types',
   'classVisibility.heading': 'Visibility',
-  'classVisibility.reset': 'Reset',
 
   'classVisibility.spaces.label': 'Spaces',
   'classVisibility.spaces.description': 'Room volumes (IfcSpace)',

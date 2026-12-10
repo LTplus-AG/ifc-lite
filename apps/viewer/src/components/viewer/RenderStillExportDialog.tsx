@@ -163,11 +163,11 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
     icon={<Icon className="h-5 w-5" />}
     title={t(titleKey)}
     description={t(video ? 'geometryExport.renderVideo.description' : 'geometryExport.renderStill.description')}
-    cancelLabel={t('geometryExport.kmz.cancelButton')}
+    cancelLabel={t('common.cancel')}
     exportLabel={t('geometryExport.kmz.exportButton')}
     exportingLabel={t('geometryExport.kmz.exportingButton')}
     successTitle={t('geometryExport.kmz.successTitle')}
-    errorTitle={t('geometryExport.kmz.errorTitle')}
+    errorTitle={t('common.error')}
     filenamePreview={filename}
     exportDisabled={!available || !!problem || (video && (!frames || tooLong))}
     onExport={handleExport}

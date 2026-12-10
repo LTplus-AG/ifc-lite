@@ -25,7 +25,7 @@ export function SourceWriteBackDialog({ modelId, onClose }: { modelId: string; o
   if (binding && provider && modes.length) return <BoundWriteBackDialog binding={binding} provider={provider} modes={modes} onClose={onClose} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent>
     <DialogHeader><DialogTitle>{t('sources.writeBack.open')}</DialogTitle><DialogDescription>{t('sources.writeBack.unavailable')}</DialogDescription></DialogHeader>
-    <Button onClick={onClose}>{t('sources.writeBack.close')}</Button>
+    <Button onClick={onClose}>{t('common.close')}</Button>
   </DialogContent></Dialog>;
 }
 
@@ -99,7 +99,7 @@ function BoundWriteBackDialog({ binding, provider, modes, onClose }: {
       </form>}
       <DialogFooter>
         {busy && <Button variant="outline" onClick={() => upload.current?.abort()}>{t('sources.writeBack.cancel')}</Button>}
-        <Button variant="outline" disabled={busy} onClick={onClose}>{t('sources.writeBack.close')}</Button>
+        <Button variant="outline" disabled={busy} onClick={onClose}>{t('common.close')}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

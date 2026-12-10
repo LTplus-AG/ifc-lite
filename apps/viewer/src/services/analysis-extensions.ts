@@ -91,35 +91,3 @@ export function openAnalysisExtension(id: string): boolean {
   setActiveId(id);
   return true;
 }
-
-export function toggleAnalysisExtension(id: string): boolean {
-  if (activeId === id) {
-    closeActiveAnalysisExtension();
-    return false;
-  }
-  return openAnalysisExtension(id);
-}
-
-export function registerAnalysisExtensions(definitions: AnalysisExtensionDefinition[]): () => void {
-  const nextEntries = definitions.map((definition) => [definition.id, definition] as const);
-  nextEntries.forEach(([id, definition]) => {
-    extensions.set(id, definition);
-  });
-  emit();
-
-  return () => {
-    let shouldEmit = false;
-    for (const [id] of nextEntries) {
-      if (extensions.delete(id)) {
-        shouldEmit = true;
-      }
-      if (activeId === id) {
-        activeId = null;
-        shouldEmit = true;
-      }
-    }
-    if (shouldEmit) {
-      emit();
-    }
-  };
-}

@@ -90,7 +90,7 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
           </div>
 
           <div className="flex items-center gap-1 text-2xs">
-            <span className="mr-auto text-muted-foreground uppercase tracking-wider">{t('cesiumGeo.placement.heightLabel')}</span>
+            <span className="mr-auto text-muted-foreground uppercase tracking-wider">{t('common.height')}</span>
             <NudgeButton onClick={() => c.nudgeHeight(-c.nudgeStep)} aria-label={t('cesiumGeo.placement.nudgeHeightDownAriaLabel')}>{t('cesiumGeo.placement.nudgeHeightDownLabel')}</NudgeButton>
             <NudgeButton onClick={() => c.nudgeHeight(c.nudgeStep)} aria-label={t('cesiumGeo.placement.nudgeHeightUpAriaLabel')}>{t('cesiumGeo.placement.nudgeHeightUpLabel')}</NudgeButton>
           </div>

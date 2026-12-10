@@ -200,12 +200,12 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
       icon={<EyeOff className="h-5 w-5" />}
       title={t('anonymizedExport.dialog.title')}
       description={t('anonymizedExport.dialog.description')}
-      cancelLabel={t('anonymizedExport.dialog.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('anonymizedExport.dialog.exportButtonLabel')}
       exportingLabel={t('anonymizedExport.dialog.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('anonymizedExport.dialog.successTitle')}
-      errorTitle={t('anonymizedExport.dialog.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={`${anonymizedStem(fileStem)}.ifc`}
       exportDisabled={!set.hasSelection || set.includedIds.size === 0}
       onExport={handleExport}
@@ -281,7 +281,7 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
           {isExporting && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Spinner size="md" />
-              {t('anonymizedExport.dialog.exportingStatus')}
+              {t('common.exporting')}
             </div>
           )}
         </>

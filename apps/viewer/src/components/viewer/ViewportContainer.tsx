@@ -12,7 +12,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 import { useAuthoredGridOverlay } from './useAuthoredGridOverlay';
-import { ingestDxfFiles, splitDxfFiles } from '@/hooks/ingest/dxfIngest';
+import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { Viewport } from './Viewport';
 import { useWindowFileDrop } from './useWindowFileDrop';
 import { ViewportOverlays } from './ViewportOverlays';
@@ -23,7 +23,6 @@ import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { useTranslation } from '@/i18n';
 import { MergeLayersBanner } from './MergeLayersBanner';
 import { GeometryModeBanner } from './GeometryModeBanner';
-import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
 import { HudChip } from '@/components/viewport-ui/hud/HudChip';
@@ -31,17 +30,20 @@ import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 import { Spinner } from '@/components/ui/spinner';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
-import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
-import { AnnotationLayer } from './annotations/AnnotationLayer';
-import { CollabPresenceLayer } from './CollabPresenceLayer';
-import { MeasurementSceneLayer } from './scene/MeasurementSceneLayer';
-import { BasepointOverlay } from './BasepointOverlay';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
-import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
+import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
-import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
-import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
-import { useSolarSweep } from '@/hooks/useSolarSweep';
+import {
+  AnnotationLayerHost,
+  BasepointOverlayHost,
+  CesiumPlacementGizmoHost,
+  CollabPresenceLayerHost,
+  LandXmlUnitsRefusalPromptHost,
+  MeasurementSceneLayerHost,
+  ZoneAssignmentSyncHost,
+  ZoneOverlayHost,
+} from './ViewportLazyHosts';
+import { SolarStudyHost } from './ViewportRendererLazyHosts';
 import { getViewerStoreApi, useViewerStore, LiveViewerScope } from '@/store';
 import { isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from '@/hooks/useViewerSelectors';
@@ -281,11 +283,7 @@ function ViewportContainerLive() {
       mapConversion: preview ? { ...sourceGeoref.mapConversion, ...preview } : sourceGeoref.mapConversion };
   }, [sourceGeoref, projectionKind, cesiumPlacementDraft, cesiumPlacementDraftModelId]);
 
-  // Feed the solar study's sun position into the WebGPU lighting environment
-  // (viewer-space sun direction + panel readout when Cesium is off).
-  useSolarEnvironment(georef);
-  // Sweep animation runs here so collapsing/closing the panel doesn't stop it.
-  useSolarSweep();
+  // Solar study environment + sweep run inside SolarStudyHost once solarEnabled turns on.
 
   // Determine whether Cesium button should be visible (model has georef or user added it via mutations).
   // Runs independently of cesiumEnabled so the button appears/disappears reactively.
@@ -457,7 +455,7 @@ function ViewportContainerLive() {
     const attempt = () => {
       if (!guardWebGpu(attempt, { replay: 'free' })) return;
       const { dxfFiles, modelFiles: allDropped } = splitDxfFiles(droppedFiles);
-      if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+      if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
       if (allDropped.length === 0) return;
 
       // Keep glTF sidecars beside the document until they are packed into GLB.
@@ -497,7 +495,7 @@ function ViewportContainerLive() {
 
       // DXF reference underlays split off before model routing (issue #1782).
       const { dxfFiles, modelFiles } = splitDxfFiles(files);
-      if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+      if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
 
       // Filter to supported files (IFC, IFCX, GLB). The <input> path yields no
       // live handle, so these models are not refreshable.
@@ -522,8 +520,8 @@ function ViewportContainerLive() {
     const opened = await openIfcFilesWithHandles();
     if (!opened) return;
     // DXF reference underlays split off before model routing (issue #1782).
-    const dxfPicked = opened.filter((o) => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map((o) => o.file));
+    const dxfPicked = opened.filter((o) => isDxfFileName(o.file.name));
+    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map((o) => o.file));
     const supported = opened.filter((o) => isSupportedFile(o.file) || isModelSidecarFile(o.file));
     if (supported.length === 0) {
       reportFileOpenRejected(opened.map((o) => o.file));
@@ -761,7 +759,7 @@ function ViewportContainerLive() {
         </Suspense>
       )}
       {georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmo
+        <CesiumPlacementGizmoHost
           modelId={georef.sourceModelId}
           mapConversion={georef.mapConversion}
           baseMapConversion={georef.baseMapConversion}
@@ -789,13 +787,13 @@ function ViewportContainerLive() {
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
-        <AnnotationLayer />
-        <CollabPresenceLayer />
+        <AnnotationLayerHost />
+        <CollabPresenceLayerHost />
         {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
-        <BasepointOverlay />
+        <BasepointOverlayHost />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
-        <ZoneOverlay />
-        <MeasurementSceneLayer />
+        <ZoneOverlayHost />
+        <MeasurementSceneLayerHost />
         <ToolOverlays />
       </SceneOverlayRoot>
       <ViewportOverlays />
@@ -809,13 +807,14 @@ function ViewportContainerLive() {
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       {/* #5175: offers a retry with a user-chosen linear unit when a LandXML
           load refuses because the source declares no <Units>. */}
-      <LandXmlUnitsRefusalPrompt />
+      <LandXmlUnitsRefusalPromptHost />
       {/* A federated LandXML that would align under an assumption the user can choose. */}
       <LandXmlAssumptionRefusalPromptSlot />
       <VisibilityChips />
       <EmptyVisibilityNotice visible={visibleResultEmpty} />
-      <ZoneAssignmentSyncMount />
+      <ZoneAssignmentSyncHost />
       <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
+      <SolarStudyHost georef={georef} />
       <Toaster variant="absolute" />
     </div>
   );

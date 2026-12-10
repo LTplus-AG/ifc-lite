@@ -38,22 +38,20 @@ import { orientSymbolicDrawingLines } from './orientSymbolicDrawingLines.js';
 import type { SpatialHierarchy } from '@ifc-lite/data';
 import * as IfcWasm from '@ifc-lite/wasm';
 import { customPlaneCenter, toGlobalIdFromModels, useViewerStore } from '@/store';
-import { saveGeneratedSectionConfig, consumeRestoredSectionConfig } from './useDrawing2DPersistence.js';
+import { saveGeneratedSectionConfig, useRestoredSectionPlane } from './useDrawing2DPersistence.js';
 import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibility';
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
 import { drawingRenderShift } from './drawingRenderShift.js';
-import { AXIS_MAP, AXIS_MAP_REVERSE } from './drawingSectionAxis.js';
+import { AXIS_MAP } from './drawingSectionAxis.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
-import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
-import { restoredCutPosition } from '@/lib/section/section-distance';
 import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
 import { isGeometryHeld } from '@/lib/pick-gating';
 import { assertInstancedReady, DrawingGeometryPendingError, drawingHasGeometry, instancedEpoch, useInstancedDrawingRevision } from '@/lib/drawing/drawing-instanced-presence';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 // The winding-robust Rust `meshOutline2d` binding (issue #979) is gitignored →
 // CI-built, so reference it defensively: against an older wasm bundle it's
 // undefined and projection falls back to the TS mesh silhouette. The wasm
@@ -887,46 +885,7 @@ export function useDrawingGeneration({
   // on WASM meshing for bounds. `consumeRestoredSectionConfig` is one-shot,
   // so an extra, premature firing (bounds ready, restore not concluded yet)
   // is a harmless no-op, not a second consumption.
-  useEffect(() => {
-    const bounds = geometryResult?.coordinateInfo?.shiftedBounds;
-    if (!bounds) return;
-    const modelId = useViewerStore.getState().activeModelId;
-    if (!modelId) return;
-    const restored = consumeRestoredSectionConfig(modelId);
-    if (!restored) return;
-
-    const axis = restored.plane.axis;
-    // Unclamped: a cut saved above or below the bounds comes back there
-    // (#8162); a degenerate span or non-finite result restores the centre, 50.
-    const position = restoredCutPosition(restored.plane.position, bounds.min[axis], bounds.max[axis]);
-
-    const customPlane = restored.plane.customPlane;
-    useViewerStore.setState((state) => ({
-      sectionPlane: {
-        ...state.sectionPlane,
-        name: state.sectionPlane.name || FIRST_SECTION_PLANE_NAME,
-        axis: AXIS_MAP_REVERSE[axis],
-        position,
-        flipped: restored.plane.flipped,
-        enabled: true,
-        custom: customPlane
-          ? {
-              normal: [customPlane.normal.x, customPlane.normal.y, customPlane.normal.z],
-              distance: customPlane.distance,
-              // `origin` is already the projected pick point ON the plane
-              // (`dot(origin, normal) === distance`), so using it as
-              // `pickedAt` satisfies `customPlaneCenter`'s round-trip
-              // invariant exactly (see that function's own doc in
-              // `sectionSlice.ts`) — no original pick point survives the
-              // world-space `SectionConfig` this was restored from.
-              pickedAt: [customPlane.origin.x, customPlane.origin.y, customPlane.origin.z],
-              tangent: [customPlane.tangent.x, customPlane.tangent.y, customPlane.tangent.z],
-              bitangent: [customPlane.bitangent.x, customPlane.bitangent.y, customPlane.bitangent.z],
-            }
-          : undefined,
-      },
-    }));
-  }, [geometryResult, displayOptions]);
+  useRestoredSectionPlane(geometryResult, displayOptions);
 
   // Match useRenderUpdates: a saved overlay preference needs the section tool.
   // Compare actual inputs, not callback identities or the drawing we publish.

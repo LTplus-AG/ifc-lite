@@ -190,7 +190,6 @@ export const storeyManagerRu = {
   "storeyManager.binding.fixed": "Фиксированная высота",
   "storeyManager.insert.summary": "Новый этаж {storey} на отметке {elevation} м. Высота между этажами остаётся {height} м. Этажей со смещением: {count}.",
   "storeyManager.insert.confirm": "Вставить этаж",
-  "storeyManager.copy.show": "Показать",
   "storeyManager.copy.walls": {"one": "{count} стена", "few": "{count} стены", "many": "{count} стен", "other": "{count} стены"},
   "storeyManager.copy.targets": {"one": "{count} этаж", "few": "{count} этажа", "many": "{count} этажей", "other": "{count} этажа"},
   "storeyManager.copy.newElements": {"one": "{count} новый элемент", "few": "{count} новых элемента", "many": "{count} новых элементов", "other": "{count} нового элемента"},

@@ -36,3 +36,8 @@ export {
   readbackBatchAsMeshData, packMeshPlacements, dispatchGpuMeshPlacement,
   type MeshPlacementInstance, type PackedMeshPlacementBatch,
 } from './scene-adapter.js';
+export {
+  decodeGpuParametricBlob,
+  type DecodedGpuParametricBucket, type DecodeGpuParametricOptions,
+} from './decode-ifgp.js';
+export { readbackGpuBatchesAsMeshData, type ReadbackGpuBatchesOptions } from './scene-readback.js';

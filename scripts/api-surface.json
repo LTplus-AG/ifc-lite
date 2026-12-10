@@ -10858,6 +10858,8 @@
     "Affine3x4: type",
     "ArbitraryExtrusionInput: interface",
     "CpuReferenceMetrics: interface",
+    "DecodeGpuParametricOptions: interface",
+    "DecodedGpuParametricBucket: interface",
     "EQUIVALENCE_BBOX_REL_TOL: const",
     "EQUIVALENCE_VOLUME_REL_TOL: const",
     "GPU_VERTEX_BYTES: const",
@@ -10889,6 +10891,7 @@
     "PackedSweptDiskBatch: interface",
     "ParametricExtrusionInput: interface",
     "ParametricProfileKind: enum",
+    "ReadbackGpuBatchesOptions: interface",
     "RevolvedInput: interface",
     "SurfaceCurveSweepInput: interface",
     "SweptDiskInput: interface",
@@ -10896,6 +10899,7 @@
     "classifyGpuEquivalence: function",
     "collectSpanEntityBounds: function",
     "createGpuTessellatedBatchedMesh: function",
+    "decodeGpuParametricBlob: function",
     "dispatchGpuMeshPlacement: function",
     "ifcZUpToViewerYUp: function",
     "isFastAnalyticKind: function",
@@ -10907,7 +10911,8 @@
     "packSurfaceCurveSweeps: function",
     "packSweptDisks: function",
     "parametricExtrusionBudget: function",
-    "readbackBatchAsMeshData: function"
+    "readbackBatchAsMeshData: function",
+    "readbackGpuBatchesAsMeshData: function"
   ],
   "@ifc-lite/rhino3dm": [
     "EncodedRhinoScene: interface",

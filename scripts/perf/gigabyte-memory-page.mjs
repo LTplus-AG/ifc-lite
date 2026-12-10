@@ -108,7 +108,7 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
  * standard in-memory stores.
  */
 export const VERIFY_PROPERTIES_ASYNC = async ({
-  requestedGuids = [], requestedIds = [], selectedId = null,
+  requestedGuids = [], requestedIds = [], propExpectedIds = null, selectedId = null,
   expectedEntities = null, allowNoPsets = false,
 }) => {
   const st = globalThis.__ifc_lite_viewer_store__?.getState();
@@ -129,10 +129,11 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
     const qtys = typeof ds.getQuantitiesAsync === 'function'
       ? await ds.getQuantitiesAsync(id)
       : (ds.getQuantities?.(id) ?? []);
+    const rawType = ent?.type ?? entities?.getTypeName?.(id) ?? '';
     return {
       id,
       guid: ent?.globalId ?? ent?.guid ?? entities?.getGlobalId?.(id) ?? '',
-      type: ent?.type ?? entities?.getTypeName?.(id) ?? '',
+      type: rawType && rawType !== 'Unknown' ? rawType : '',
       name: ent?.name ?? entities?.getName?.(id) ?? '',
       byteOffset: ent?.byteOffset ?? null,
       propertySets: props ?? [],
@@ -212,10 +213,13 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
   const selected = selectedId != null ? await readOne(selectedId) : null;
   const selectedValid = selected !== null && Boolean(selected.type || selected.guid || selected.name);
   const hasPropsOrQty = (entry) => (entry?.propertySets?.length ?? 0) > 0 || (entry?.quantitySets?.length ?? 0) > 0;
+  const propExpectedSet = Array.isArray(propExpectedIds) && propExpectedIds.length > 0 ? new Set(propExpectedIds) : null;
+  const propTargets = propExpectedSet ? samples.filter((s) => propExpectedSet.has(s.id)) : samples;
   const propOk = allowNoPsets
     ? (samples.every((s) => Boolean(s.type)) && (selectedValid || samples.length > 0))
     : ((requestedGuids.length > 0 || requestedIds.length > 0)
-      ? (samples.length > 0 && samples.every(hasPropsOrQty))
+      ? (samples.length > 0 && samples.every((s) => Boolean(s.type))
+        && (propExpectedSet ? (propTargets.length === propExpectedSet.size && propTargets.every(hasPropsOrQty)) : samples.every(hasPropsOrQty)))
       : (samples.some(hasPropsOrQty) || hasPropsOrQty(selected)));
   const entityCountMatch = expectedEntities === null ? true : count === expectedEntities;
 
@@ -258,7 +262,7 @@ function summarizeFramePacing(frames) {
 }
 
 export async function runInteractivityChecks(page, {
-  orbitFrames = 12, zoomFrames = 0, guids = [], sampleIds = [],
+  orbitFrames = 12, zoomFrames = 0, guids = [], sampleIds = [], propExpectedIds = null,
   expectedEntities = null, allowNoPsets = false,
 } = {}) {
   const checks = { orbit: null, pick: null, properties: null };
@@ -313,7 +317,7 @@ export async function runInteractivityChecks(page, {
       }).catch(() => false);
     const evalPromise = useAsyncVerifier
       ? page.evaluate(VERIFY_PROPERTIES_ASYNC, {
-        requestedGuids: guids, requestedIds: sampleIds,
+        requestedGuids: guids, requestedIds: sampleIds, propExpectedIds,
         selectedId: checks.pick?.id ?? null, expectedEntities, allowNoPsets,
       })
       : page.evaluate(VERIFY_PROPERTIES, {

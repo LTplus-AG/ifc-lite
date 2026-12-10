@@ -260,9 +260,11 @@ export async function tileRealIfc({
   }
 
   const tmpOutput = `${output}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  const sourceGuidTable = targetBytes !== null && info.guidTable ? info.guidTable.clone() : null;
   let totalLines = 0, totalEntities = 0, samples = [], effectiveCols = 2;
 
   const emitForTileCount = async (tileCount) => {
+    if (sourceGuidTable) info.guidTable = sourceGuidTable.clone();
     effectiveCols = gridCols ?? (tileCount > 4 ? Math.ceil(Math.sqrt(tileCount)) : 2);
     const useBijectiveGuids = maxGuidSlots === null && tileCount > 1;
     info.stride = computeStride(info.maxId, tileCount, tightStride);

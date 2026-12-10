@@ -555,6 +555,31 @@ describe('tile-real-ifc CLI', () => {
         { id: 5, type: 'IFCWALL', approxOffset: 5.5 * 1024 ** 3 },
       ], new Map([[1, 2], [5, 1]]));
       assert.ok(preferLate.has(1) && preferLate.has(5) && !preferLate.has(4), 'within >4.5 GiB milestone, hydrated product is preferred');
+      const keepEof = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 55, type: 'IFCWALL', approxOffset: 55 * 1024 ** 3 },
+        { id: 105, type: 'IFCWALL', approxOffset: 105 * 1024 ** 3 },
+      ], new Map([[1, 2], [55, 2]]));
+      assert.ok(keepEof.has(1) && keepEof.has(55) && keepEof.has(105), 'unhydrated EOF tail must stay alongside earlier hydrated >50 GiB sample');
+
+      // Retry under explicit maxGuidSlots must restore source-only GUID reservations so discarded attempt GUIDs do not inflate slot demand.
+      const retryIn = join(fbDir, 'retry-guid-cap.ifc');
+      const retryOut = join(fbDir, 'retry-guid-cap-out.ifc');
+      const extraWalls = Array.from({ length: 90 }, (_, i) => {
+        const id = 100 + i;
+        const suffix = String(i).padStart(4, '0');
+        return `#${id}=IFCWALL('100000000000000000${suffix}',$,'W${i}',$,$,#13,$,$,$);`;
+      }).join('\n');
+      const retrySrc = SCIENTIFIC_UNIT_IFC
+        .replace('#15=IFCRELAGGREGATES(', `${extraWalls}\n#15=IFCRELAGGREGATES(/* ${'W'.repeat(8192)} */`)
+        .replace('ENDSEC;\nEND-ISO-10303-21;', 'ENDSEC;\nEND-ISO-10303-21;');
+      writeFileSync(retryIn, retrySrc, 'latin1');
+      const retryTargetBytes = 28_000;
+      const retryRes = await tileRealIfc({
+        input: retryIn, output: retryOut, targetGb: retryTargetBytes / 1024 ** 3, maxGuidSlots: 1024,
+      });
+      assert.ok(retryRes.bytes >= retryTargetBytes, 'retry under maxGuidSlots=1024 must succeed after restoring source-only reservations');
+      assert.ok(retryRes.tiles >= 3, 'retry must expand past initial tile estimate');
     } finally {
       rmSync(fbDir, { recursive: true, force: true });
     }

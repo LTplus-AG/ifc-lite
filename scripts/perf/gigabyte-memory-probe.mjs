@@ -216,6 +216,7 @@ export async function runGigabyteProbe(opts) {
     const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest, fixturePath, { allowNoPsets: Boolean(opts.allowNoPsets) }) : null;
     const effectiveGuids = opts.guids?.length ? opts.guids : (manifestInfo?.sampleGuids ?? []);
     const effectiveSampleIds = opts.sampleIds?.length ? opts.sampleIds : (manifestInfo?.sampleIds ?? []);
+    const effectivePropExpectedIds = opts.sampleIds?.length ? null : (manifestInfo?.propExpectedIds ?? null);
     const effectiveExpectedEntities = opts.expectedEntities ?? manifestInfo?.expectedEntities ?? null;
     let lastProgressLog = 0;
 
@@ -307,16 +308,15 @@ export async function runGigabyteProbe(opts) {
       }
       result.checks = await runInteractivityChecks(page, {
         orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
-        guids: effectiveGuids, sampleIds: effectiveSampleIds,
+        guids: effectiveGuids, sampleIds: effectiveSampleIds, propExpectedIds: effectivePropExpectedIds,
         expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
       });
       const targetSample = opts.sampleIds?.length
         ? (manifestInfo?.allSamples?.find((s) => s.expressId === effectiveSampleIds.at(-1)) ?? null)
         : (manifestInfo?.samples?.at(-1) ?? null);
       const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds, {
-        targetSample,
-        allowNoPsets: Boolean(opts.allowNoPsets),
-        requireSamples: Boolean(opts.manifest || opts.sampleIds?.length),
+        targetSample, requireSamples: Boolean(opts.manifest || opts.sampleIds?.length),
+        allowNoPsets: Boolean(opts.allowNoPsets) || (targetSample?.propSetCount === 0 && Boolean(effectivePropExpectedIds?.length)),
       });
       if (latePick) result.checks.lateOffsetPick = latePick;
       result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]|\[unbounded\]|WebGPU|validation/i.test(l)).slice(-80);
@@ -326,7 +326,7 @@ export async function runGigabyteProbe(opts) {
           result.warmReopen = await runWarmReopenCheck({
             context, coldPage: page, baseUrl, cleanQuery, fixturePath, makeTargetPage, initPage: ownedPage ? installInitScripts : null,
             timeoutSec: opts.timeoutSec, orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
-            guids: effectiveGuids, sampleIds: effectiveSampleIds,
+            guids: effectiveGuids, sampleIds: effectiveSampleIds, propExpectedIds: effectivePropExpectedIds,
             expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
             screenshotsDir: opts.screenshotsDir,
           });

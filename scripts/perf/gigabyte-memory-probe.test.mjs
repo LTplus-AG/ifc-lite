@@ -716,12 +716,60 @@ describe('gigabyte-memory-probe helpers', () => {
         });
         assert.equal(pickedRes?.ok, true, 'late-offset pick must read metadata/props from first model store before state.ifcDataStore');
         assert.equal(pickedRes?.pickedGuid, 'LATE_GUID');
+
+        // VERIFY_PROPERTIES_ASYNC must reject Unknown sentinel for missing IDs under allowNoPsets=true,
+        // and enforce property presence per-sample via propExpectedIds without rejecting unhydrated late samples.
+        const { VERIFY_PROPERTIES_ASYNC } = await import(pathToFileURL(PAGE_PATH).href);
+        const mixedStore = {
+          entityCount: 2,
+          entities: {
+            count: 2,
+            expressId: [11, 42],
+            getTypeName: (id) => (id === 11 || id === 42 ? 'IfcWall' : 'Unknown'),
+            getGlobalId: (id) => (id === 11 ? 'G11' : id === 42 ? 'G42' : ''),
+            getName: () => '',
+          },
+          getEntity: (id) => (id === 11 || id === 42 ? { type: 'IfcWall', globalId: `G${id}`, name: `W${id}` } : null),
+          getProperties: (id) => (id === 11 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+          getQuantities: () => [],
+        };
+        globalThis.__ifc_lite_viewer_store__ = {
+          getState: () => ({ models: new Map([['m1', { ifcDataStore: mixedStore }]]), ifcDataStore: null }),
+        };
+        const missingUnknown = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [999, 42], selectedId: 42, expectedEntities: 2, allowNoPsets: true,
+        });
+        assert.equal(missingUnknown.ok, false, 'missing ID returning Unknown type sentinel must fail even under allowNoPsets=true');
+        assert.deepEqual(missingUnknown.missingIds, [999]);
+        const mixedPass = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [11, 42], propExpectedIds: [11], selectedId: 42, expectedEntities: 2, allowNoPsets: false,
+        });
+        assert.equal(mixedPass.ok, true, 'mixed manifest passes when hydrated ID has psets and unhydrated late ID resolves cleanly');
+        const allUnhydratedFail = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [42], propExpectedIds: [], selectedId: 42, expectedEntities: 2, allowNoPsets: false,
+        });
+        assert.equal(allUnhydratedFail.ok, false, 'all-unhydrated fixture must still fail default mode without --allow-no-psets');
       } finally {
         if (prevViewerStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
         else globalThis.__ifc_lite_viewer_store__ = prevViewerStore;
         if (prevUnbounded === undefined) delete globalThis.__ifc_lite_unbounded__;
         else globalThis.__ifc_lite_unbounded__ = prevUnbounded;
       }
+
+      // loadManifestSamples must keep an independent unhydrated EOF sample at 105 GiB even when 55 GiB is hydrated.
+      const eofManifestPath = join(dir, 'eof-mixed-manifest.json');
+      const G = 1024 ** 3;
+      writeFileSync(eofManifestPath, JSON.stringify({
+        totalEntities: 1_000_000,
+        samples: [
+          { expressId: 10, guid: 'G0', tile: 0, byteOffset: 256, propSetCount: 2 },
+          { expressId: 55, guid: 'G55', tile: 50, byteOffset: 55 * G, propSetCount: 2 },
+          { expressId: 105, guid: 'G105', tile: 100, byteOffset: 105 * G, propSetCount: 0 },
+        ],
+      }));
+      const eofLoaded = loadManifestSamples(eofManifestPath, null, { allowNoPsets: false });
+      assert.deepEqual(eofLoaded.sampleIds, [10, 55, 105], 'EOF sample at 105 GiB must be retained independently of 55 GiB hydrated sample');
+      assert.deepEqual(eofLoaded.propExpectedIds, [10, 55], 'propExpectedIds tracks only hydrated samples');
       assert.equal(await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: false }), null, 'non-unbounded load allows absent index hook');
       assert.equal((await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: true }))?.ok, false, 'perf.unbounded load must fail when index hook is absent');
       const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));

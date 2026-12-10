@@ -200,6 +200,14 @@ export class GuidTable {
     this._tmp = new Uint32Array(4);
   }
 
+  clone() {
+    const copy = new GuidTable(this.capacity, this.maxSlots);
+    copy.count = this.count;
+    copy.hasZero = this.hasZero;
+    copy.slots.set(this.slots);
+    return copy;
+  }
+
   _grow() {
     const nextCap = this.capacity * 2;
     if (nextCap > this.maxSlots) {

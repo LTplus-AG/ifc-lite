@@ -45,7 +45,8 @@ export function selectProbeMetaById(candidates, propCountByProduct) {
   const add = (c) => {
     if (c && !out.has(c.id)) out.set(c.id, { type: c.type, propSetCount: propCountByProduct.get(c.id) ?? 0 });
   };
-  const pickAt = (pred) => candidates.find((c) => isHydrated(c) && pred(c)) ?? candidates.find(pred);
+  const pickAt = (pred) => candidates.find((c) => !out.has(c.id) && isHydrated(c) && pred(c))
+    ?? candidates.find((c) => !out.has(c.id) && pred(c));
   add(pickAt(() => true));
   for (let i = 0; i < SAMPLE_BYTE_MILESTONES.length; i++) {
     const lo = SAMPLE_BYTE_MILESTONES[i];
@@ -54,8 +55,9 @@ export function selectProbeMetaById(candidates, propCountByProduct) {
     add(pickAt((c) => c.approxOffset >= lo && c.approxOffset < hi));
   }
   const tail = candidates[candidates.length - 1];
-  const lastHydrated = [...candidates].reverse().find((c) => isHydrated(c) && c.approxOffset >= tail.approxOffset * 0.5);
-  add(lastHydrated ?? tail);
+  const lastHydrated = [...candidates].reverse().find((c) => !out.has(c.id) && isHydrated(c) && c.approxOffset >= tail.approxOffset * 0.5);
+  if (lastHydrated) add(lastHydrated);
+  add(tail);
   const hydrated = candidates.filter(isHydrated);
   const fillPool = hydrated.length > 0 ? hydrated : candidates;
   for (const c of fillPool) {

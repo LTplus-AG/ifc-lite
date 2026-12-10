@@ -109,9 +109,10 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
       const qtys = typeof ds?.getQuantitiesAsync === 'function'
         ? await ds.getQuantitiesAsync(id)
         : (ds?.getQuantities?.(id) ?? []);
+      const rawType = ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '';
       return {
         id,
-        type: ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '',
+        type: rawType && rawType !== 'Unknown' ? rawType : '',
         guid: ent?.globalId ?? ent?.guid ?? ds?.entities?.getGlobalId?.(id) ?? '',
         byteOffset: Number.isFinite(ent?.byteOffset) ? ent.byteOffset : null,
         propSetCount: Array.isArray(props) ? props.length : 0,
@@ -177,18 +178,19 @@ export function loadManifestSamples(manifestPath, fixturePath = null, { allowNoP
   pickPreferred((s) => s.byteOffset >= 50 * G);
   if (all.length > 0) {
     const eof = all[all.length - 1];
-    const last = (!allowNoPsets ? [...all].reverse().find((s) => (s.propSetCount ?? 0) > 0 && s.byteOffset >= eof.byteOffset * 0.5) : null) ?? eof;
-    pickPreferred((s) => s === last);
+    const lastHyd = !allowNoPsets
+      ? [...all].reverse().find((s) => !seen.has(s.expressId) && (s.propSetCount ?? 0) > 0 && s.byteOffset >= eof.byteOffset * 0.5)
+      : null;
+    if (lastHyd && lastHyd !== eof) { seen.add(lastHyd.expressId); chosen.push(lastHyd); }
+    if (!seen.has(eof.expressId)) { seen.add(eof.expressId); chosen.push(eof); }
   }
   if (chosen.length === 0 && all.length > 0) pickPreferred(() => true);
-  const totalEntities = raw.totalEntities
-    ?? (selectedModel ? selectedModel.entities : raw.totals?.entities)
-    ?? null;
+  const totalEntities = raw.totalEntities ?? (selectedModel ? selectedModel.entities : raw.totals?.entities) ?? null;
   return {
     expectedEntities: Number.isInteger(totalEntities) ? totalEntities : null,
-    samples: chosen,
-    allSamples: all,
+    samples: chosen, allSamples: all,
     sampleIds: chosen.map((s) => s.expressId),
+    propExpectedIds: chosen.filter((s) => (s.propSetCount ?? 0) > 0).map((s) => s.expressId),
     sampleGuids: chosen.map((s) => s.guid).filter(Boolean),
   };
 }
@@ -355,7 +357,7 @@ export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warm
  */
 export async function runWarmReopenCheck({
   context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage, initPage = null,
-  timeoutSec, orbitFrames, zoomFrames = 0, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
+  timeoutSec, orbitFrames, zoomFrames = 0, guids, sampleIds, propExpectedIds = null, expectedEntities, allowNoPsets, screenshotsDir,
 }) {
   if (coldPage) {
     await coldPage.evaluate(async () => {
@@ -378,7 +380,7 @@ export async function runWarmReopenCheck({
     const timings = await openAndWaitInteractive(targetPage, [fixturePath], { timeoutMs: Math.min(timeoutSec, 120) * 1000 });
     const wallMs = Date.now() - t0;
     const checks = await runInteractivityChecks(warmPage, {
-      orbitFrames, zoomFrames, guids, sampleIds, expectedEntities, allowNoPsets,
+      orbitFrames, zoomFrames, guids, sampleIds, propExpectedIds, expectedEntities, allowNoPsets,
     });
     const shots = screenshotsDir
       ? await captureMultiAngleScreenshots(warmPage, join(resolve(screenshotsDir), 'warm-reopen'))

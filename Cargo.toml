@@ -1,6 +1,6 @@
 [workspace]
 exclude = ["rust/python"]
-members = ["rust/imported-geometry", "rust/core", "rust/cache", "rust/diff", "rust/diff-wasm", "rust/rhino-wasm", "rust/geoparquet-wasm", "rust/semantic-wasm", "rust/git", "rust/geometry", "rust/geometry-runtime", "rust/retained-native", "rust/processing", "rust/clash", "rust/ffi", "rust/export", "rust/wasm-bindings", "rust/landxml", "rust/ifcx-kernel", "rust/cloud-import", "rust/testkit", "apps/server"]
+members = ["rust/imported-geometry", "rust/core", "rust/cache", "rust/diff", "rust/diff-wasm", "rust/rhino-wasm", "rust/geoparquet-wasm", "rust/semantic-wasm", "rust/git", "rust/geometry", "rust/geometry-runtime", "rust/retained-native", "rust/processing", "rust/clash", "rust/ffi", "rust/export", "rust/unbounded-scan", "rust/wasm-bindings", "rust/landxml", "rust/ifcx-kernel", "rust/cloud-import", "rust/testkit", "apps/server"]
 resolver = "2"
 
 [workspace.package]
@@ -23,6 +23,7 @@ ifc-lite-geometry = { version = "33.0.0", path = "rust/geometry", default-featur
 ifc-lite-processing = { version = "33.0.0", path = "rust/processing", default-features = false }
 ifc-lite-clash = { version = "33.0.0", path = "rust/clash" }
 ifc-lite-export = { version = "33.0.0", path = "rust/export", default-features = false }
+ifc-lite-unbounded-scan = { version = "33.0.0", path = "rust/unbounded-scan" }
 ifc-lite-wasm = { version = "33.0.0", path = "rust/wasm-bindings" }
 ifc-lite-landxml = { version = "33.0.0", path = "rust/landxml" }
 # The ifcx-param evaluator, a registry crate (LTplus-AG/ifcx-param), one exact version for the
@@ -131,6 +132,9 @@ opt-level = 3
 inherits = "release"
 
 [profile.wasm-core.package.ifc-lite-export]
+opt-level = "z"
+
+[profile.wasm-core.package.ifc-lite-unbounded-scan]
 opt-level = "z"
 
 [profile.wasm-core.package.ifc-lite-landxml]

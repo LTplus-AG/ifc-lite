@@ -3,9 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::UnboundedStreamScanner;
-use crate::api::unbounded_scan_parse::{
-    SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY,
+use ifc_lite_unbounded_scan::wire::{
+    COL_AGG_CHILDREN, COL_AGG_PARENTS, COL_BLOCK_LENS, COL_BLOCK_MAX_IDS, COL_BLOCK_MIN_IDS,
+    COL_BLOCK_START_HI, COL_BLOCK_START_LO, COL_GUID_IDS, COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
+    COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SPATIAL_CONTAIN_COUNTS,
+    COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS, COL_STYLE_VALS, COL_VOID_KEYS,
+    COL_VOID_VALS,
 };
+use ifc_lite_unbounded_scan::{SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
 const SAMPLE_IFC: &str = "\
 ISO-10303-21;
@@ -65,29 +70,29 @@ fn streaming_scanner_exact_across_tiny_chunks_and_64bit_offsets() {
         let out = scanner.process_chunk_internal(piece, off, false);
         total_entities += out.entity_count;
         oversized += out.oversized_id_count;
-        for (&k, &v) in out.prop_keys.iter().zip(&out.prop_vals) {
+        for (&k, &v) in out.col(COL_PROP_KEYS).iter().zip(out.col(COL_PROP_VALS)) {
             prop_edges.push((k, v));
         }
-        for (&k, &v) in out.void_keys.iter().zip(&out.void_vals) {
+        for (&k, &v) in out.col(COL_VOID_KEYS).iter().zip(out.col(COL_VOID_VALS)) {
             void_edges.push((k, v));
         }
-        for (&k, &v) in out.style_keys.iter().zip(&out.style_vals) {
+        for (&k, &v) in out.col(COL_STYLE_KEYS).iter().zip(out.col(COL_STYLE_VALS)) {
             style_edges.push((k, v));
         }
-        guid_ids.extend_from_slice(&out.guid_ids);
-        for i in 0..out.block_min_ids.len() {
-            let s = u64::from(out.block_start_lo[i]) | (u64::from(out.block_start_hi[i]) << 32);
-            blocks.push((out.block_min_ids[i], out.block_max_ids[i], s, out.block_lens[i]));
+        guid_ids.extend_from_slice(out.col(COL_GUID_IDS));
+        for i in 0..out.col(COL_BLOCK_MIN_IDS).len() {
+            let s = u64::from(out.col(COL_BLOCK_START_LO)[i]) | (u64::from(out.col(COL_BLOCK_START_HI)[i]) << 32);
+            blocks.push((out.col(COL_BLOCK_MIN_IDS)[i], out.col(COL_BLOCK_MAX_IDS)[i], s, out.col(COL_BLOCK_LENS)[i]));
         }
-        prod_ids.extend_from_slice(&out.prod_ids);
-        prod_rep_maps.extend_from_slice(&out.prod_rep_map_ids);
+        prod_ids.extend_from_slice(out.col(COL_PROD_IDS));
+        prod_rep_maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
         prod_xyz.extend_from_slice(&out.prod_world_xyz);
     }
     let tail = scanner.process_chunk_internal(&[], 0, true);
     assert!(!tail.truncated_eof, "clean ENDSEC must not flag truncated_eof");
-    for i in 0..tail.block_min_ids.len() {
-        let s = u64::from(tail.block_start_lo[i]) | (u64::from(tail.block_start_hi[i]) << 32);
-        blocks.push((tail.block_min_ids[i], tail.block_max_ids[i], s, tail.block_lens[i]));
+    for i in 0..tail.col(COL_BLOCK_MIN_IDS).len() {
+        let s = u64::from(tail.col(COL_BLOCK_START_LO)[i]) | (u64::from(tail.col(COL_BLOCK_START_HI)[i]) << 32);
+        blocks.push((tail.col(COL_BLOCK_MIN_IDS)[i], tail.col(COL_BLOCK_MAX_IDS)[i], s, tail.col(COL_BLOCK_LENS)[i]));
     }
 
     // 23 DATA records (header #999, comment #888, string #777, comment #666 MUST NOT be counted).
@@ -117,12 +122,14 @@ fn monotonic_run_splits_cleanly_on_tile_root_id_jump() {
     // Mirrors tile-real-ifc: tile 1 prepends #11339587..#11339589 before #5670001..#5670003.
     let ifc = b"DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#11339587=IFCCARTESIANPOINT((1.,0.,0.));\n#11339589=IFCLOCALPLACEMENT($,#11339587);\n#5670001=IFCCARTESIANPOINT((0.,0.,0.));\n#5670002=IFCCARTESIANPOINT((1.,0.,0.));\nENDSEC;\n";
     let mut scanner = UnboundedStreamScanner::new(false);
-    let mut out = scanner.process_chunk_internal(ifc, 0, false);
+    let out = scanner.process_chunk_internal(ifc, 0, false);
     let tail = scanner.process_chunk_internal(&[], 0, true);
-    out.block_min_ids.extend_from_slice(&tail.block_min_ids);
-    out.block_max_ids.extend_from_slice(&tail.block_max_ids);
-    assert_eq!(out.block_min_ids, vec![1, 5670001]);
-    assert_eq!(out.block_max_ids, vec![11339589, 5670002]);
+    let mut mins = out.col(COL_BLOCK_MIN_IDS).to_vec();
+    let mut maxs = out.col(COL_BLOCK_MAX_IDS).to_vec();
+    mins.extend_from_slice(tail.col(COL_BLOCK_MIN_IDS));
+    maxs.extend_from_slice(tail.col(COL_BLOCK_MAX_IDS));
+    assert_eq!(mins, vec![1, 5670001]);
+    assert_eq!(maxs, vec![11339589, 5670002]);
 }
 
 #[test]
@@ -144,7 +151,7 @@ ENDSEC;
 ";
     let mut scanner = UnboundedStreamScanner::new(false);
     let out = scanner.process_chunk_internal(ifc.as_bytes(), 0, true);
-    assert_eq!(out.spatial_node_ids, vec![1, 2, 3, 4, 5]);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[1, 2, 3, 4, 5]);
     assert_eq!(
         out.spatial_node_kinds,
         vec![SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_BUILDING, SPATIAL_STOREY, SPATIAL_STOREY]
@@ -156,10 +163,10 @@ ENDSEC;
     assert!(out.spatial_node_elevations[0].is_nan());
     assert!((out.spatial_node_elevations[3] - (-3.5)).abs() < 1e-9);
     assert!((out.spatial_node_elevations[4] - 0.0).abs() < 1e-9);
-    assert_eq!(out.agg_parents, vec![1, 2, 3, 3]);
-    assert_eq!(out.agg_children, vec![2, 3, 4, 5]);
-    assert_eq!(out.spatial_contain_ids, vec![4, 5]);
-    assert_eq!(out.spatial_contain_counts, vec![5, 1]);
+    assert_eq!(out.col(COL_AGG_PARENTS), &[1, 2, 3, 3]);
+    assert_eq!(out.col(COL_AGG_CHILDREN), &[2, 3, 4, 5]);
+    assert_eq!(out.col(COL_SPATIAL_CONTAIN_IDS), &[4, 5]);
+    assert_eq!(out.col(COL_SPATIAL_CONTAIN_COUNTS), &[5, 1]);
 }
 
 #[test]
@@ -178,15 +185,15 @@ fn detects_truncated_eof_and_placement_cycles() {
     let cyclic = b"DATA;\n#1=IFCCARTESIANPOINT((1.,2.,3.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT(#3,#2);\n#4=IFCWALL('0123456789abcdefghijkl',$,'W',$,$,#3,#99,$);\nENDSEC;\n";
     let mut s3 = UnboundedStreamScanner::new(false);
     let out = s3.process_chunk_internal(cyclic, 0, true);
-    assert_eq!(out.prod_ids, vec![4]);
-    assert_eq!(out.prod_unresolved_parent, vec![3]);
+    assert_eq!(out.col(COL_PROD_IDS), &[4]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[3]);
 
     // 4. Local placement referencing an absent/evicted axis must report unresolved != 0, never silent identity.
     let missing_axis = b"DATA;\n#3=IFCLOCALPLACEMENT($,#99999);\n#4=IFCWALL('0123456789abcdefghijkl',$,'W',$,$,#3,#99,$);\nENDSEC;\n";
     let mut s4 = UnboundedStreamScanner::new(false);
     let out4 = s4.process_chunk_internal(missing_axis, 0, true);
-    assert_eq!(out4.prod_ids, vec![4]);
-    assert_eq!(out4.prod_unresolved_parent, vec![3]);
+    assert_eq!(out4.col(COL_PROD_IDS), &[4]);
+    assert_eq!(out4.col(COL_PROD_UNRESOLVED_PARENT), &[3]);
 }
 
 #[test]
@@ -221,10 +228,10 @@ fn handles_long_product_names_non_root_guids_multi_item_body_and_huge_spatial_co
     let mut storey40 = 0u32;
     for (idx, piece) in ifc.as_bytes().chunks(65_536).enumerate() {
         let out = scanner.process_chunk_internal(piece, (idx * 65_536) as u64, false);
-        prod_ids.extend_from_slice(&out.prod_ids);
-        prod_rep_maps.extend_from_slice(&out.prod_rep_map_ids);
-        guid_ids.extend_from_slice(&out.guid_ids);
-        for (&sid, &cnt) in out.spatial_contain_ids.iter().zip(&out.spatial_contain_counts) {
+        prod_ids.extend_from_slice(out.col(COL_PROD_IDS));
+        prod_rep_maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
+        guid_ids.extend_from_slice(out.col(COL_GUID_IDS));
+        for (&sid, &cnt) in out.col(COL_SPATIAL_CONTAIN_IDS).iter().zip(out.col(COL_SPATIAL_CONTAIN_COUNTS)) {
             if sid == 40 { storey40 += cnt; }
         }
     }
@@ -279,8 +286,8 @@ fn handles_section_markers_step_escapes_canonical_frames_and_unbounded_rels() {
     let mut s_giant = UnboundedStreamScanner::new(false);
     let out_g = s_giant.process_chunk_internal(giant_ifc.as_bytes(), 0, true);
     assert!(!out_g.truncated_eof);
-    assert_eq!(out_g.block_min_ids, vec![1, 2, 3], ">256 KiB record #2 must occupy its own block");
-    assert_eq!(out_g.block_max_ids, vec![1, 2, 3]);
+    assert_eq!(out_g.col(COL_BLOCK_MIN_IDS), &[1, 2, 3], ">256 KiB record #2 must occupy its own block");
+    assert_eq!(out_g.col(COL_BLOCK_MAX_IDS), &[1, 2, 3]);
 
     // 3. STEP string escape decoding in spatial names (Br\X2\00FC\X0\cke -> Brücke)
     //    and canonical Axis2Placement frame for tilted Axis=(4,0,1), RefDirection=$.
@@ -313,8 +320,8 @@ ENDSEC;
     // Canonical Axis2Placement::matrix projects world X onto plane perp to (4,0,1):
     // z = (4,0,1)/sqrt(17), x = (1,0,-4)/sqrt(17) -> local (10,0,0) maps to (10/sqrt(17), 0, -40/sqrt(17)).
     let inv_s17 = 1.0f32 / 17.0f32.sqrt();
-    assert_eq!(out_f.prod_ids, vec![9, 11, 15, 19]);
-    assert_eq!(out_f.prod_unresolved_parent, vec![0, 10, 14, 18], "missing axis, 4D point, and inf point must all be unresolved");
+    assert_eq!(out_f.col(COL_PROD_IDS), &[9, 11, 15, 19]);
+    assert_eq!(out_f.col(COL_PROD_UNRESOLVED_PARENT), &[0, 10, 14, 18], "missing axis, 4D point, and inf point must all be unresolved");
     assert!((out_f.prod_world_xyz[0] - 10.0 * inv_s17).abs() < 1e-3);
     assert!(out_f.prod_world_xyz[1].abs() < 1e-3);
     assert!((out_f.prod_world_xyz[2] - (-40.0 * inv_s17)).abs() < 1e-3);
@@ -350,10 +357,10 @@ ENDSEC;
     let mut trunc_recs = 0u32;
     for (idx, piece) in ifc_big.as_bytes().chunks(65_536).enumerate() {
         let out = s_big.process_chunk_internal(piece, (idx * 65_536) as u64, false);
-        prop_count += out.prop_keys.len();
-        agg_count += out.agg_children.len();
-        prod_ids.extend_from_slice(&out.prod_ids);
-        prod_maps.extend_from_slice(&out.prod_rep_map_ids);
+        prop_count += out.col(COL_PROP_KEYS).len();
+        agg_count += out.col(COL_AGG_CHILDREN).len();
+        prod_ids.extend_from_slice(out.col(COL_PROD_IDS));
+        prod_maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
         trunc_recs += out.truncated_record_count;
     }
     let tail_big = s_big.process_chunk_internal(&[], 0, true);
@@ -373,8 +380,8 @@ ENDSEC;
     let _ = s_evict.process_chunk_internal(chunk1.as_bytes(), 0, false);
     let chunk2 = b"#50000=IFCWALL('5123456789abcdefghijkl',$,'AfterEvict',$,$,#3,#99,$);\nENDSEC;\n";
     let out2 = s_evict.process_chunk_internal(chunk2, chunk1.len() as u64, true);
-    assert_eq!(out2.prod_ids, vec![50000]);
-    assert_eq!(out2.prod_unresolved_parent, vec![0], "shared placement must resolve after point_spans eviction");
+    assert_eq!(out2.col(COL_PROD_IDS), &[50000]);
+    assert_eq!(out2.col(COL_PROD_UNRESOLVED_PARENT), &[0], "shared placement must resolve after point_spans eviction");
     assert!((out2.prod_world_xyz[0] - 7.0).abs() < 1e-3);
     assert!((out2.prod_world_xyz[1] - 8.0).abs() < 1e-3);
     assert!((out2.prod_world_xyz[2] - 9.0).abs() < 1e-3);

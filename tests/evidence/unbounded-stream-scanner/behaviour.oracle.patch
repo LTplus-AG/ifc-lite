@@ -1,12 +1,12 @@
-diff --git a/rust/wasm-bindings/src/api/unbounded_scan_records.rs b/rust/wasm-bindings/src/api/unbounded_scan_records.rs
---- a/rust/wasm-bindings/src/api/unbounded_scan_records.rs
-+++ b/rust/wasm-bindings/src/api/unbounded_scan_records.rs
-@@ -117,5 +117,8 @@ impl UnboundedStreamScanner {
+diff --git a/rust/unbounded-scan/src/records.rs b/rust/unbounded-scan/src/records.rs
+--- a/rust/unbounded-scan/src/records.rs
++++ b/rust/unbounded-scan/src/records.rs
+@@ -145,5 +145,8 @@ impl UnboundedStreamScannerCore {
          // Monotonic-run block splitting: flush cleanly on any ID decrease, when
          // an oversized (>256 KiB) record needs its own block, or at >= 256 KiB span.
 +        if self.cur_block_active && (id <= self.cur_block_max_id || rec_bytes > BLOCK_TARGET_BYTES) {
 +            self.flush_cur_block(out);
 +        }
          if !self.cur_block_active {
-             self.cur_block_active = true;
-             self.cur_block_min_id = id;
+             self.cur_block_active = true; self.cur_block_min_id = id;
+             self.cur_block_max_id = id; self.cur_block_start = self.rec_start;

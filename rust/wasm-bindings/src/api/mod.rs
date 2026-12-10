@@ -58,10 +58,6 @@ mod space_plate_input;
 pub(crate) mod styling;
 mod symbolic;
 mod unbounded_scan;
-mod unbounded_scan_parse;
-mod unbounded_scan_records;
-mod unbounded_scan_section;
-mod unbounded_scan_wire;
 mod zone_split;
 
 use csg_diagnostics::{drain_and_log_csg_diagnostics, warn_refused_products};

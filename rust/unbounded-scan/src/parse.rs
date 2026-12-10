@@ -5,7 +5,7 @@
 //! Pure STEP attribute, placement-transform, and GUID helpers for
 //! [`super::unbounded_scan::UnboundedStreamScanner`].
 
-use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
+use ifc_lite_core::parser::{skip_step_trivia, step_numeric_literal_len};
 use ifc_lite_core::{decode_ifc_string, IfcType};
 use ifc_lite_geometry::placement::Axis2Placement;
 use ifc_lite_processing::style::default_color_for_type;
@@ -19,12 +19,12 @@ pub(super) const REL_INDEXED_MAP: u8 = 6;
 pub(super) const REL_AGGREGATES: u8 = 7;
 pub(super) const REL_CONTAINED: u8 = 8;
 
-pub(super) const SPATIAL_PROJECT: u8 = 1;
-pub(super) const SPATIAL_SITE: u8 = 2;
-pub(super) const SPATIAL_BUILDING: u8 = 3;
-pub(super) const SPATIAL_STOREY: u8 = 4;
-pub(super) const SPATIAL_FACILITY: u8 = 5;
-pub(super) const SPATIAL_FACILITY_PART: u8 = 6;
+pub const SPATIAL_PROJECT: u8 = 1;
+pub const SPATIAL_SITE: u8 = 2;
+pub const SPATIAL_BUILDING: u8 = 3;
+pub const SPATIAL_STOREY: u8 = 4;
+pub const SPATIAL_FACILITY: u8 = 5;
+pub const SPATIAL_FACILITY_PART: u8 = 6;
 
 pub(super) const IDENTITY_AFFINE: [f64; 12] = [
     1.0, 0.0, 0.0, 0.0,
@@ -32,7 +32,7 @@ pub(super) const IDENTITY_AFFINE: [f64; 12] = [
     0.0, 0.0, 1.0, 0.0,
 ];
 
-#[inline]
+#[inline(never)]
 pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for &b in bytes {
@@ -48,6 +48,7 @@ fn is_guid_char(b: u8) -> bool {
 }
 
 /// Extract FNV-1a 64-bit hash of attribute 0 if it is a valid 22-char IFC GlobalId string.
+#[inline(never)]
 pub(super) fn extract_guid_hash64(body: &[u8]) -> Option<u64> {
     let open = memchr::memchr(b'(', body)?;
     let mut i = open + 1;
@@ -74,6 +75,7 @@ pub(super) fn extract_guid_hash64(body: &[u8]) -> Option<u64> {
 }
 
 /// Locate the byte slice of top-level argument `slot` (0-based) inside a STEP record body `(a0, a1, ...)`.
+#[inline(never)]
 pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
     let open = memchr::memchr(b'(', body)?;
     let mut i = open + 1;
@@ -138,7 +140,7 @@ pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
     None
 }
 
-#[inline]
+#[inline(never)]
 fn trim_ascii(mut s: &[u8]) -> &[u8] {
     while let Some(&first) = s.first() {
         if first.is_ascii_whitespace() { s = &s[1..]; } else { break; }
@@ -149,7 +151,7 @@ fn trim_ascii(mut s: &[u8]) -> &[u8] {
     s
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn parse_single_ref(tok: &[u8]) -> Option<u32> {
     let t = trim_ascii(tok);
     if t.first() != Some(&b'#') || t.len() < 2 {
@@ -171,11 +173,13 @@ pub(super) fn parse_single_ref(tok: &[u8]) -> Option<u32> {
     u32::try_from(val).ok()
 }
 
+#[inline(never)]
 pub(super) fn parse_ref_at(body: &[u8], slot: usize) -> Option<u32> {
     parse_single_ref(top_level_attr(body, slot)?)
 }
 
 /// Extract all `#id` references from a list attribute `(#1, #2, ...)` or single `#1`.
+#[inline(never)]
 pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
     let mut i = 0;
     let len = slice.len();
@@ -197,6 +201,7 @@ pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
     }
 }
 
+#[inline(never)]
 pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) {
     out.clear();
     if let Some(slice) = top_level_attr(body, slot) {
@@ -205,13 +210,14 @@ pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) {
 }
 
 /// Return true iff `upper` is a schema `IfcRoot` subtype (slot 0 is `GlobalId`).
-#[inline]
+#[inline(never)]
 pub(super) fn is_ifc_root_type(upper: &str) -> bool {
     IfcType::from_str(upper).is_subtype_of(IfcType::IfcRoot)
 }
 
 /// Extract, apostrophe-unescape, and STEP-decode a single-quoted string at `slot`
 /// (bounded to 256 UTF-8 bytes on a valid character boundary).
+#[inline(never)]
 pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
     let tok = top_level_attr(body, slot)?;
     let inner = tok.strip_prefix(b"'")?.strip_suffix(b"'")?;
@@ -236,20 +242,17 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
     Some(decoded[..end].to_owned())
 }
 
-#[inline(always)]
+#[inline(never)]
 fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
     let start = skip_step_trivia(bytes, i)?;
-    let (number, len) = read_step_number(&bytes[start..])?;
-    let val = match number {
-        StepNumber::Integer(v) => v as f64,
-        StepNumber::Real(v) => v,
-        StepNumber::Unrepresentable(_) => return None,
-    };
+    let len = step_numeric_literal_len(&bytes[start..])?;
+    let val: f64 = core::str::from_utf8(&bytes[start..start + len]).ok()?.parse().ok()?;
     val.is_finite().then_some((val, skip_step_trivia(bytes, start + len)?))
 }
 
 /// Parse an optional numeric `f64` attribute at `slot` using the canonical STEP
-/// number reader (returns `None` for `$`, malformed, or non-finite values).
+/// number grammar (returns `None` for `$`, malformed, or non-finite values).
+#[inline(never)]
 pub(super) fn parse_f64_at(body: &[u8], slot: usize) -> Option<f64> {
     let tok = top_level_attr(body, slot)?;
     if tok.is_empty() || tok == b"$" || tok == b"*" { return None; }
@@ -260,28 +263,34 @@ pub(super) fn parse_f64_at(body: &[u8], slot: usize) -> Option<f64> {
 /// Parse `((x,y[,z]))` under the canonical coordinate-leaf rule: exactly 2 or 3
 /// finite STEP numbers (2D promotes to `z = 0.0`), rejecting extra components,
 /// non-finite values, or trailing attributes.
+#[inline(never)]
 pub(super) fn parse_vec3_body(body: &[u8]) -> Option<[f64; 3]> {
-    let mut i = skip_step_trivia(body, 0)?;
-    if *body.get(i)? != b'(' { return None; }
+    let mut i = 0;
+    for _ in 0..2 {
+        i = skip_step_trivia(body, i)?;
+        if *body.get(i)? != b'(' { return None; }
+        i += 1;
+    }
+    let mut out = [0.0f64; 3];
+    for (k, slot) in out.iter_mut().enumerate() {
+        let (v, next) = step_coord(body, i)?;
+        *slot = v;
+        i = next;
+        match *body.get(i)? {
+            b',' if k < 2 => { i += 1; }
+            b')' if k >= 1 => { i += 1; break; }
+            _ => return None,
+        }
+    }
+    i = skip_step_trivia(body, i)?;
+    if *body.get(i)? != b')' { return None; }
     i = skip_step_trivia(body, i + 1)?;
-    if *body.get(i)? != b'(' { return None; }
-    let (x, i) = step_coord(body, i + 1)?;
-    if *body.get(i)? != b',' { return None; }
-    let (y, i) = step_coord(body, i + 1)?;
-    let (z, i) = match *body.get(i)? {
-        b')' => (0.0, i),
-        b',' => step_coord(body, i + 1)?,
-        _ => return None,
-    };
-    if *body.get(i)? != b')' { return None; }
-    let i = skip_step_trivia(body, i + 1)?;
-    if *body.get(i)? != b')' { return None; }
-    let i = skip_step_trivia(body, i + 1)?;
-    matches!(body.get(i), None | Some(b';')).then_some([x, y, z])
+    matches!(body.get(i), None | Some(b';')).then_some(out)
 }
 
 /// Build an orthonormal 3x4 affine matrix (row-major) via the canonical
 /// [`Axis2Placement::matrix`] frame.
+#[inline(never)]
 pub(super) fn build_axis2_affine(
     origin: [f64; 3],
     axis: Option<[f64; 3]>,
@@ -295,7 +304,7 @@ pub(super) fn build_axis2_affine(
     ]
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn compose_affine(p: &[f64; 12], l: &[f64; 12]) -> [f64; 12] {
     let mut out = [0.0f64; 12];
     for r in 0..3 {
@@ -308,7 +317,7 @@ pub(super) fn compose_affine(p: &[f64; 12], l: &[f64; 12]) -> [f64; 12] {
     out
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn rel_kind(upper: &str) -> u8 {
     match upper {
         "IFCRELDEFINESBYPROPERTIES" => REL_PROPS,
@@ -327,30 +336,22 @@ pub(super) fn rel_kind(upper: &str) -> u8 {
 /// member lists are parsed incrementally across chunk boundaries.
 #[inline]
 pub(super) fn stream_rel_kind(upper: &str) -> u8 {
-    match upper {
-        "IFCRELDEFINESBYPROPERTIES" => REL_PROPS,
-        "IFCRELDEFINESBYTYPE" => REL_TYPES,
-        "IFCRELASSOCIATESMATERIAL" => REL_MATERIALS,
-        "IFCRELAGGREGATES" => REL_AGGREGATES,
-        "IFCRELCONTAINEDINSPATIALSTRUCTURE" => REL_CONTAINED,
+    match rel_kind(upper) {
+        rk @ (REL_PROPS | REL_TYPES | REL_MATERIALS | REL_AGGREGATES | REL_CONTAINED) => rk,
         _ => 0,
     }
 }
 
 /// Body capture cap by IFC entity type. Returns `0` for giant mesh-vertex/face
 /// records so the scanner blasts past multi-hundred-MB arrays without buffering.
-#[inline]
+#[inline(never)]
 pub(super) fn body_cap_for_type(upper: &str) -> usize {
+    match rel_kind(upper) {
+        REL_PROPS | REL_TYPES | REL_MATERIALS | REL_AGGREGATES | REL_CONTAINED => return 128,
+        REL_VOIDS | REL_STYLED_ITEM | REL_INDEXED_MAP => return 4096,
+        _ => {}
+    }
     match upper {
-        "IFCRELCONTAINEDINSPATIALSTRUCTURE"
-        | "IFCRELDEFINESBYPROPERTIES"
-        | "IFCRELDEFINESBYTYPE"
-        | "IFCRELASSOCIATESMATERIAL"
-        | "IFCRELAGGREGATES" => 128,
-        "IFCRELVOIDSELEMENT"
-        | "IFCSTYLEDITEM"
-        | "IFCINDEXEDCOLOURMAP"
-        | "IFCINDEXEDTEXTUREMAP" => 4096,
         "IFCCARTESIANPOINTLIST3D"
         | "IFCCARTESIANPOINTLIST2D"
         | "IFCTRIANGULATEDFACESET"
@@ -372,7 +373,7 @@ pub(super) fn body_cap_for_type(upper: &str) -> usize {
     }
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn default_rgba8_for_type(upper: &str) -> u32 {
     let [rf, gf, bf, af] = default_color_for_type(IfcType::from_str(upper)).0;
     let r = (rf.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -382,7 +383,7 @@ pub(super) fn default_rgba8_for_type(upper: &str) -> u32 {
     r | (g << 8) | (b << 16) | (a << 24)
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn spatial_node_kind(upper: &str) -> u8 {
     match upper {
         "IFCPROJECT" => SPATIAL_PROJECT,

@@ -1917,6 +1917,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-unbounded-scan"
+version = "33.0.0"
+dependencies = [
+ "ifc-lite-core",
+ "ifc-lite-geometry",
+ "ifc-lite-processing",
+ "memchr",
+ "rustc-hash",
+]
+
+[[package]]
 name = "ifc-lite-wasm"
 version = "33.0.0"
 dependencies = [
@@ -1928,8 +1939,8 @@ dependencies = [
  "ifc-lite-landxml",
  "ifc-lite-processing",
  "ifc-lite-testkit",
+ "ifc-lite-unbounded-scan",
  "js-sys",
- "memchr",
  "rayon-core",
  "rustc-hash",
  "serde",

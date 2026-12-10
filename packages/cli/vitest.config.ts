@@ -21,13 +21,4 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     server: { deps: { external: [BUILT_SIBLING] } },
   },
-  resolve: {
-    alias: {
-      // parquet-wasm is an optional dependency dynamically imported by
-      // @ifc-lite/export. It is never exercised in CLI unit tests, but
-      // Vite's import-analysis plugin still tries to resolve it. Alias
-      // it to a no-op module so the test suite can load.
-      'parquet-wasm': '/dev/null',
-    },
-  },
 });

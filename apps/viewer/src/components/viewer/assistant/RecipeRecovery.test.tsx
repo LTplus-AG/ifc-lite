@@ -7,7 +7,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { FLOW_VERSION } from '@ifc-lite/flow';
-import { cleanup, click, render, type, waitFor } from '@/test/render';
+import { cleanup, click, render, renderCommits, type, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
@@ -86,6 +86,16 @@ test('#7055 changing between unsaved project scopes clears edits before a native
   await waitFor(() => preferencesFor(scope) !== null, 'second scope saved natively');
   assert.equal(preferencesFor(scope)?.houseRules, undefined);
   assert.equal(preferencesFor(projectScope([first])), null);
+});
+
+test('#12305 another project scope clears typed preferences on its first commit', () => {
+  useViewerStore.setState(fixtureModels({ ...fixtureModel('first'), sourceFingerprint: 'first-source' }));
+  const ui = renderCommits(<ProjectPreferences />, (container) => container.querySelector('textarea')?.value);
+  const field = ui.container.querySelector<HTMLTextAreaElement>('textarea'); assert.ok(field);
+  type(field, 'Terminology for the first project only');
+  const commits = ui.during(() => useViewerStore.setState(fixtureModels({ ...fixtureModel('second'), sourceFingerprint: 'second-source' })));
+  assert.ok(commits.length > 0);
+  assert.deepEqual(commits.filter((text) => text !== ''), []);
 });
 
 test('#7055 a recipe prompt asks before replacing an unsent question and cancellation preserves it', async () => {

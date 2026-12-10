@@ -9,7 +9,8 @@
  * the field and is announced.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
@@ -43,7 +44,7 @@ export function StoreyInlineField({
   // text while it is typed, so "unchanged" means unchanged from here.
   const started = useRef(value);
   const errorId = useId();
-  useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
+  if (useChanged([value, editing]) && !editing) setDraft(value);
 
   // Enter keeps a refused value in the field, with its message, to fix it.
   // Blur and Escape put the stored value back.

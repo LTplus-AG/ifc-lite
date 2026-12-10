@@ -20,15 +20,19 @@ export function SpatialLocationBadge({ spatialInfo }: { spatialInfo: SpatialLoca
   if (!spatialInfo) return null;
   const fmt = (value: number) => formatLocaleNumber(locale, value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  // At centimetre precision a sub-half-centimetre offset reads as ground level.
+  const rawElevation = spatialInfo.elevation;
+  const elevation = rawElevation !== undefined && Math.abs(rawElevation) < 0.005 ? 0 : rawElevation;
+
   // Neutral key/value rows (#8802): the storey, then its elevation and height
   // each under their own label so no number is left unexplained.
   return (
     <>
       <InspectorRow label={t('properties.spatialLocation.storeyLabel')} value={spatialInfo.storeyName} />
-      {spatialInfo.elevation !== undefined && (
+      {elevation !== undefined && (
         <InspectorRow
           label={t('properties.spatialLocation.elevationLabel')}
-          value={t('properties.spatialLocation.elevationDisplay', { sign: spatialInfo.elevation >= 0 ? '+' : '', value: fmt(spatialInfo.elevation) })}
+          value={t('properties.spatialLocation.elevationDisplay', { sign: elevation >= 0 ? '+' : '', value: fmt(elevation) })}
           mono
           copy={false}
         />

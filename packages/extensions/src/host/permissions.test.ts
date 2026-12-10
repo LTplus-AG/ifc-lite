@@ -24,6 +24,8 @@ describe('capabilitiesToPermissions — empty', () => {
       lens: true,
       export: false,
       files: false,
+      network: false,
+      semantic: false,
     });
   });
 });
@@ -35,6 +37,7 @@ describe('capabilitiesToPermissions — model', () => {
     expect(perms.query).toBe(true);
     expect(perms.mutate).toBe(false);
     expect(perms.store).toBe(false);
+    expect(perms.network).toBe(false);
   });
 
   it('model.mutate enables mutate (and implies read)', () => {
@@ -82,18 +85,33 @@ describe('capabilitiesToPermissions — export', () => {
   });
 });
 
+describe('capabilitiesToPermissions — network', () => {
+  it('network.fetch enables network without granting model or export access', () => {
+    const perms = capabilitiesToPermissions([p('network.fetch:example.com')]);
+    expect(perms.network).toBe(true);
+    expect(perms.model).toBe(false);
+    expect(perms.export).toBe(false);
+    expect(perms.semantic).toBe(false);
+  });
+});
+
+describe('capabilitiesToPermissions — semantic', () => {
+  it('semantic.evaluate enables semantic without granting model, export, or network access', () => {
+    const perms = capabilitiesToPermissions([p('semantic.evaluate')]);
+    expect(perms.semantic).toBe(true);
+    expect(perms.model).toBe(false);
+    expect(perms.query).toBe(false);
+    expect(perms.export).toBe(false);
+    expect(perms.network).toBe(false);
+  });
+});
+
 describe('capabilitiesToPermissions — out-of-scope scopes', () => {
   it('storage.local does not flip any sandbox flag', () => {
     const perms = capabilitiesToPermissions([p('storage.local')]);
     expect(perms.model).toBe(false);
     expect(perms.export).toBe(false);
     expect(perms.viewer).toBe(false);
-  });
-
-  it('network.fetch does not flip any sandbox flag', () => {
-    const perms = capabilitiesToPermissions([p('network.fetch:example.com')]);
-    expect(perms.model).toBe(false);
-    expect(perms.export).toBe(false);
   });
 
   it('ui.* does not flip any sandbox flag', () => {

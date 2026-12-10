@@ -126,6 +126,7 @@ The generator exits non-zero and writes nothing if any code of the index has no 
 - STEP writing helpers shared by the TypeScript serializers (the Rust STEP exporter behind `GeometryProcessor.exportStep` has its own writer) (`generateHeader`, `generateStepFileWithRegistry`, `toStepLineWithRegistry`, `escapeStepString`, `formatStepReal`)
 - Spatial-structure and placement helpers (`isStoreyLikeSpatialType`, `findStoreyByElevation`, `walkPlacementChain`, `collectSpatialAncestors`)
 - `@ifc-lite/data/node`: Node-only `readPackageVersion`, kept out of the root entry so browser bundles never pull in `node:fs`
+- The one event-loop yield (`yieldForPaint`, `yieldToEventLoop`, `yieldToTask`, `yieldToTimer`; the module doc says which to pick), also as `@ifc-lite/data/yield` for packages that should not load the rest of this entry. `scripts/check-yield-copies.mjs` blocks hand-rolled copies.
 
 ## API
 

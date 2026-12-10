@@ -28,6 +28,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { isQueueRef } from './lib/queue-ref.mjs';
 
 /** Packages whose suites run in their own jobs (viewer-tests, provenance-tests). */
 export const OWN_JOB = Object.freeze(['@ifc-lite/viewer', '@ifc-lite/provenance']);
@@ -130,7 +131,7 @@ function inputs() {
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return { reason: 'expected a pull_request event' };
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const prHead = event.pull_request?.head;
-  if (prHead?.ref?.startsWith('mergify/merge-queue/')) return { reason: 'merge-queue head' };
+  if (isQueueRef(prHead?.ref)) return { reason: 'merge-queue head' };
   const parents = capture('git', ['show', '-s', '--format=%P', 'HEAD']).trim().split(' ');
   if (parents.length !== 2 || !parents.every((sha) => /^[a-f0-9]{40}$/.test(sha))) {
     return { reason: 'checkout does not have exactly two parents' };

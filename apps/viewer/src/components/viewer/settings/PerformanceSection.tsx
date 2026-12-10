@@ -47,7 +47,7 @@ export function PerformanceSection() {
               aria-label={t('settings.performance.resetNamed', { name: t(definition.labelKey) })}
               onClick={() => { definition.reset(); refresh((value) => value + 1); }}
             >
-              {t('settings.performance.reset')}
+              {t('common.reset')}
             </Button>
           </div>
         ))}

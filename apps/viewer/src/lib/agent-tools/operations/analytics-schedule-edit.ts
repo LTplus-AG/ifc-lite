@@ -6,7 +6,7 @@ import type { JSONSchemaType } from 'ajv';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
 import { useViewerStore } from '@/store';
-import { parseIsoDate } from '@/store/slices/schedule-edit-helpers';
+import { isUnwritableTaskDate, parseIsoDate } from '@/store/slices/schedule-edit-helpers';
 import { mutationPermission } from '@/store/mutation-permission';
 import { entityExists, resolveRef } from '../refs';
 import { importScheduleFromText } from '@/components/viewer/schedule/import';
@@ -60,6 +60,7 @@ export const analyticsScheduleEditOperations = [
     if ((row.taskTime?.scheduleStart ?? '') !== i.expected_start || (row.taskTime?.scheduleFinish ?? '') !== i.expected_finish) throw stale('Task dates changed since inspection.');
     const start = parseIsoDate(i.ScheduleStart); const finish = parseIsoDate(i.ScheduleFinish);
     if (start === undefined || finish === undefined || finish < start) throw invalidInput('invalid-value', 'Supply valid ISO dates with finish at or after start.');
+    if (isUnwritableTaskDate(i.ScheduleStart) || isUnwritableTaskDate(i.ScheduleFinish)) throw invalidInput('invalid-value', 'Task dates must be in years 0000-9999 with a 4-digit year.');
     c.commit(() => useViewerStore.getState().updateTaskTime(i.id, { scheduleStart: i.ScheduleStart, scheduleFinish: i.ScheduleFinish })); return receipt();
   }),
   operation<{ Name: string; duration_days: number; after_id: string }>(write('schedule.addTask', 'Create one native task and its timing in the exact target-model Gantt snapshot as one undo step.'), {

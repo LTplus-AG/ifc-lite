@@ -1,5 +1,222 @@
 # @ifc-lite/cli
 
+## 0.51.2
+
+### Patch Changes
+
+- [#12686](https://github.com/LTplus-AG/ifc-lite/pull/12686) [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db) Thanks [@louistrue](https://github.com/louistrue)! - The 2D plan symbol extraction now reads a representation in a `Plan` context, or of type `Annotation2D`, whatever its identifier. Bonsai writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan subcontext, so those symbols were skipped and the windows drew no authored symbol. Representations identified Plan, Annotation, FootPrint or Axis are read as before.
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`ae898f2`](https://github.com/LTplus-AG/ifc-lite/commit/ae898f2fb996365d5ab48f54f5823382a1b04419), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`dbad45b`](https://github.com/LTplus-AG/ifc-lite/commit/dbad45bbd8fdbb873722ddfc760528a5655ebc32), [`94d4861`](https://github.com/LTplus-AG/ifc-lite/commit/94d48617f9f29998f77c783cba8f48d812dbb603), [`14b59ed`](https://github.com/LTplus-AG/ifc-lite/commit/14b59ed48d274cf0bffa54f4e56fe3ef909d10ad), [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`2ae7138`](https://github.com/LTplus-AG/ifc-lite/commit/2ae71385c834ecd399d72a5e1fad4ffc5b1618c6)]:
+  - @ifc-lite/cache@3.9.0
+  - @ifc-lite/geometry@10.1.0
+  - @ifc-lite/parser@11.4.3
+  - @ifc-lite/sdk@11.2.0
+  - @ifc-lite/wasm@16.0.0
+  - @ifc-lite/mcp@0.38.0
+  - @ifc-lite/ifcx@4.8.1
+  - @ifc-lite/export@7.2.0
+  - @ifc-lite/mutations@4.2.3
+  - @ifc-lite/ids@4.0.10
+  - @ifc-lite/ids-authoring@0.3.18
+  - @ifc-lite/rules@0.8.14
+  - @ifc-lite/clash@3.2.4
+  - @ifc-lite/diff@0.13.12
+  - @ifc-lite/viewer-core@0.3.2
+
+## 0.51.1
+
+### Patch Changes
+
+- [#12367](https://github.com/LTplus-AG/ifc-lite/pull/12367) [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02) Thanks [@petruconduraru](https://github.com/petruconduraru)! - An IFC2X3 `IfcDiscreteAccessoryType`, `IfcFastenerType` or `IfcMechanicalFastenerType` converted to IFC4 or IFC4X3 now gets `.NOTDEFINED.` in `PredefinedType`, which those schemas require, instead of `$`. The slot did not exist in IFC2X3, so the source offers no value, and `ElementType` and every other carried value are unchanged. The TypeScript and Rust converters read one generated table of required slots whose enum has `NOTDEFINED`, so no other type changes.
+
+- [#12528](https://github.com/LTplus-AG/ifc-lite/pull/12528) [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Deleting a wall, door or other product no longer leaves records that only it
+  used, each invalid in the exported file. Its shape, its placement, an opening
+  that voided it (with that opening's own shape and placement) and a material
+  layer set usage that only it was associated with are removed with it. A door
+  or window that filled the removed opening stays and only loses its fill
+  relationship. Undo of the delete restores every one of those records and redo
+  removes them again. `bim.store.removeEntity`, the MCP `entity_delete` tool, the
+  CLI and the viewer delete all go through the new `removeProductInStore`.
+
+- [#12390](https://github.com/LTplus-AG/ifc-lite/pull/12390) [`3962fed`](https://github.com/LTplus-AG/ifc-lite/commit/3962fed44dbbe7aaf0a7f6d3f21afa0f81431c90) Thanks [@louistrue](https://github.com/louistrue)! - `layer log` no longer crashes on a layer from another tool whose provenance
+  manifest has no author or a principal that is not a string. Such a layer, and
+  one with a blank principal, is listed with the author `unknown`; a missing
+  `created` or `intent` prints as `-`, and a null manifest as `(no manifest)`.
+
+- [#12404](https://github.com/LTplus-AG/ifc-lite/pull/12404) [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2) Thanks [@louistrue](https://github.com/louistrue)! - New `readProvenance` returns a `StoredProvenance`: the stored manifest as
+  it can actually be read. A layer from another tool or older history could
+  lack an author, store a principal that is not a string, or omit `created`
+  or `intent`, and every reader crashed with `Cannot read properties of
+  undefined`. With `readProvenance`, `author` is always present with `kind`
+  and `principal` set to `undefined` when unreadable, `created` and `intent`
+  are optional, and a `null` or non-object manifest reads as no manifest.
+  Fields that gate merges read fail-closed: an unreadable check reads as
+  failing, a declared base never reads as baseless (an id with no readable
+  kind is kept as a layer base, an unreadable id matches nothing), an
+  unreadable scope claim is kept as text that matches nothing, and a merge
+  record naming its candidate stays a merge record. `readProvenance` returns
+  the fields the v1 schema declares, and only those: a valid manifest's
+  declared fields read back unchanged, and a key the schema does not declare
+  (such as an extra author key) is not returned. `getProvenance` is unchanged
+  and now deprecated: it returns the stored value unchecked, including any
+  undeclared key. Stored files are not rewritten. No existing exported type
+  changes shape, so this is a minor bump.
+  
+  Readers moved to `readProvenance`:
+  - CLI `layer log` keeps its output from [#12390](https://github.com/LTplus-AG/ifc-lite/issues/12390) and reads through
+    `readProvenance`. `layer rebase` authors the rebased layer as the rebaser
+    when the stored principal names nobody, and as `agent` when the stored kind
+    is unreadable, so the approval gate still applies. When rebase keeps the
+    stored principal, it copies the raw author record, including undeclared keys.
+  - `@ifc-lite/merge`: a candidate with no readable author kind or with a
+    missing, empty, or whitespace-only author principal needs approval on a
+    `requireHumanApproval` ref, like a manifest-less one.
+  - MCP `add_review_feedback` and `respond_to_review` work on such a layer.
+  - Collab server: an authenticated push of a manifest with no author is
+    refused with 403, and review approval and merge of a stored author-less
+    layer answer 200 / 403 instead of 500. The push gate still validates the
+    manifest as pushed. At the protected-ref merge gate and the self-approval
+    check, a blank or whitespace principal counts as no author, so such a
+    layer is refused at merge like an author-less one (before, it merged).
+  - Viewer provenance panel shows such a layer with an unknown author instead
+    of a "malformed manifest" notice.
+
+- [#12398](https://github.com/LTplus-AG/ifc-lite/pull/12398) [`1c7b954`](https://github.com/LTplus-AG/ifc-lite/commit/1c7b95444303cbab253d893201c8d0420d9effa0) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve members whose edge sits in an `IfcShapeRepresentation` typed `Edge` now vote for the RTC offset, so an analysis-only model written that way keeps its tubes at national-grid coordinates. A mapped source whose raw coordinates the model RTC leaves far away, because its `MappingTarget` or placement moves or turns it, is now rebased by its own anchor in f64, so mapped member tubes and mapped faces keep their precision near 5,000,000 m. Textured mapped face sets are not covered yet.
+
+- [#12519](https://github.com/LTplus-AG/ifc-lite/pull/12519) [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A property or quantity defined on an element's type (`IfcRelDefinesByType`, then the type's `HasPropertySets`, `IfcElementQuantity` included) now reaches `export` and `schedule` columns, `query --where`, `--sum` and the other aggregations, sorting and grouping, and `props`. Before, only what the element itself carried was read, so `export --type IfcSlab --columns Name,Pset_SlabCommon.SurfaceSpreadOfFlame` printed an empty cell where the slab's type held `A2 s1 d0`. The merge is per property and per quantity, and the element's own value wins over the type's.
+  
+  `TypePropertiesData` gains an optional `quantities` field: the type's quantity sets, filled by the headless backend (so `props` and `query --type-props` show them too). The headless backend's query filters (`.where()`, `.select()`, and so `export --where` and `query --select`) read the same merged sets, so they return the rows `query --where` does. `bim.properties()` and `bim.quantities()` are unchanged and still answer for the element alone.
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02), [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d), [`676905f`](https://github.com/LTplus-AG/ifc-lite/commit/676905fd9a217a1490781674d21820ac946caca0), [`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`ca9ba3a`](https://github.com/LTplus-AG/ifc-lite/commit/ca9ba3ad41aeafb7b2e0a94e2de9f8b91d4d5ffc), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c), [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543), [`63b0cef`](https://github.com/LTplus-AG/ifc-lite/commit/63b0cef669d38ea692e49db9d21bd16734caa2c3), [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747), [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2), [`e6cc118`](https://github.com/LTplus-AG/ifc-lite/commit/e6cc11838c97d853929ff8ef6e2fd445efb03da7), [`1c7b954`](https://github.com/LTplus-AG/ifc-lite/commit/1c7b95444303cbab253d893201c8d0420d9effa0), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515), [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/sandbox@4.1.0
+  - @ifc-lite/sdk@11.1.0
+  - @ifc-lite/export@7.1.2
+  - @ifc-lite/wasm@15.0.0
+  - @ifc-lite/create@6.3.0
+  - @ifc-lite/mcp@0.37.0
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/query@2.5.8
+  - @ifc-lite/ifcx@4.8.0
+  - @ifc-lite/merge@0.5.2
+  - @ifc-lite/mutations@4.2.2
+  - @ifc-lite/flow-nodes@0.14.2
+  - @ifc-lite/semantic@0.2.6
+  - @ifc-lite/ids-authoring@0.3.16
+  - @ifc-lite/rules@0.8.12
+  - @ifc-lite/clash@3.2.3
+  - @ifc-lite/diff@0.13.11
+  - @ifc-lite/viewer-core@0.3.1
+  - @ifc-lite/cache@3.8.4
+
+## 0.51.0
+
+### Minor Changes
+
+- [#12361](https://github.com/LTplus-AG/ifc-lite/pull/12361) [`0668e66`](https://github.com/LTplus-AG/ifc-lite/commit/0668e66165a5913d6e321b5c56d8905814645f6e) Thanks [@louistrue](https://github.com/louistrue)! - The GeoParquet footprint export (`ifc-lite export --format geoparquet`, `@ifc-lite/wasm/geoparquet`, and the `.bos` `Entities.parquet`) writes the resolved EPSG CRS as full PROJJSON in `geo.columns.Footprint.crs`, so GDAL, DuckDB spatial and GeoPandas read the footprints in that CRS. It had always been `null`. Definitions are bundled for the UTM zones of WGS 84, ETRS89 and NAD83 and for 15 further projected CRSs (among them EPSG:2056, 21781, 27700, 28992, 32119, 2154 and 3857). A compound CRS, a non-metre map unit or a code without a bundled definition keeps `crs: null` (unknown), now with a warning; the code is still reported as before.
+
+### Patch Changes
+
+- [#12269](https://github.com/LTplus-AG/ifc-lite/pull/12269) [`23df7ec`](https://github.com/LTplus-AG/ifc-lite/commit/23df7ecd68c4eeb5621a0f933eacc3464eee7e96) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `query --spatial --storey <name>` now resolves the name like `query --storey` does: a name that matches no storey is refused, and a real one narrows the spatial tree to that storey. It used to ignore the flag, so a mistyped storey printed the whole tree and exited 0.
+  
+  `export --storey <name>` now uses the same resolver. It refuses a name that matches no storey and refuses a substring that matches differently named storeys. It also exports every storey that shares an exact Name, where it used to export only the first match.
+  
+  In `query --spatial` and its `--summary`, storeys that share a Name are now listed separately as `Name #<expressId>`. They used to overwrite each other, so one storey's elements were dropped.
+
+- [#12295](https://github.com/LTplus-AG/ifc-lite/pull/12295) [`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b) Thanks [@louistrue](https://github.com/louistrue)! - Georeferencing now reads the IFC4X3 coordinate operations carried as property sets in IFC2x3 and IFC4 files: `ePset_MapConversionScaled`, `ePset_RigidOperation` and `ePset_GeographicCRS` (any casing), with the entity attribute names as property names. They are read after the IFC4 entities, where `ePset_MapConversion` already was.
+  
+  - `ePset_MapConversionScaled` places the model like `IfcMapConversionScaled`, FactorX/Y/Z included. Beside an `ePset_MapConversion` it supplies the factors, and `ePset_MapConversion` wins where both name a property.
+  - `ePset_RigidOperation` (FirstCoordinate, SecondCoordinate, Height) is a pure translation, like `IfcRigidOperation`. It is refused in the same cases: mixed or untyped coordinates, plane angles without a geographic CRS, lengths against one, or an angle unit that cannot be resolved. The viewer shows it read-only.
+  - `ePset_GeographicCRS` declares a lon/lat CRS. Plane-angle coordinates use its `AngleUnit` label (DEGREE, RADIAN, GRAD), else the project's plane-angle unit.
+  
+  All three report the `ePSetMapConversion` source, so their offsets are read in the project length unit as before. FactorX/Y/Z are now also read from an `ePset_MapConversion` that carries them, and refuse the placement when out of range, like its other members.
+  
+  An `ePset_RigidOperation` is treated like an `IfcRigidOperation` downstream: the SDK's `bim.georef.get()` reports it as `RigidOperation` and `update` refuses it, georef-check labels it (and an `ePset_GeographicCRS`) as the rigid operation and geographic CRS it carries, and `ifc-lite site-context` refuses it as no map conversion. `bim.georef` counts the three new sets as convention sets when the reader uses them: `update` refuses while one is present (it does not edit them), and `remove` and `set` with `replace` delete every convention copy and list it. While one is present, a property edit makes `get()` report the file's own reading as `untrusted`, with a map unit no write carries. A set the reader ignores (an `ePset_GeographicCRS` beside an `ePset_ProjectedCRS`) neither georeferences the model nor blocks a write.
+  
+  A normalized merge (`unitReconciliation: 'normalize'`) keeps an `ePset_RigidOperation` model where it was: its coordinates stay as written when the CRS set names a MapUnit, and are rescaled as project lengths otherwise.
+- Updated dependencies [[`141b44e`](https://github.com/LTplus-AG/ifc-lite/commit/141b44e8f10dd84c0f07c04266c640c6f4d3b1a3), [`0668e66`](https://github.com/LTplus-AG/ifc-lite/commit/0668e66165a5913d6e321b5c56d8905814645f6e), [`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b)]:
+  - @ifc-lite/wasm@14.3.0
+  - @ifc-lite/parser@11.4.0
+  - @ifc-lite/sdk@11.0.2
+  - @ifc-lite/georef-check@0.3.1
+  - @ifc-lite/export@7.1.1
+  - @ifc-lite/diff@0.13.10
+  - @ifc-lite/ids@4.0.7
+  - @ifc-lite/ids-authoring@0.3.15
+  - @ifc-lite/rules@0.8.11
+
+## 0.50.0
+
+### Minor Changes
+
+- [#12231](https://github.com/LTplus-AG/ifc-lite/pull/12231) [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite export <file> --format geoparquet --out footprints.parquet` writes a GeoParquet 1.1
+  file: one row per entity with its plan footprint as WKB (`Footprint`) and `FootprintBbox`, in map
+  coordinates when the model's `IfcMapConversion` resolves to an EPSG CRS, else IFC world metres.
+  The CRS, or a warning saying why there is none, goes to stderr. A model with no footprint is
+  refused. The writer is the Rust BOS footprint exporter, shipped as its own on-demand wasm
+  (`@ifc-lite/wasm/geoparquet`, `exportGeoParquet`) and exposed as `exportGeoParquet` in
+  `@ifc-lite/geometry`; the default engine and the `@ifc-lite/wasm/rhino` export payload are
+  unchanged.
+
+- [#12267](https://github.com/LTplus-AG/ifc-lite/pull/12267) [`8988193`](https://github.com/LTplus-AG/ifc-lite/commit/898819309d497bdbea7e9fcb32146e4311c80d52) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `ifc-lite export --format csv --separator '\t'` now writes a tab-separated file. The shell hands `\t` over as backslash and `t`, which became the file's two-character "delimiter", so a TSV reader saw one column per row. A CSV separator that is not one character, or is a quote or a line break, is now refused with a clear error instead of writing a file no CSV parser can split.
+
+### Patch Changes
+
+- [#12203](https://github.com/LTplus-AG/ifc-lite/pull/12203) [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314) Thanks [@louistrue](https://github.com/louistrue)! - A blank user ('' or whitespace only) is no longer treated as a person. The library functions treat one as absent and never throw for it; the app boundaries (CLI flags, MCP tool inputs, viewer operations) refuse it with a clear error.
+  
+  - `@ifc-lite/mcp`: `MCPServer` drops a blank `AuthScope.user`, so the caller is anonymous. Remote BCF publication refuses it (`PERMISSION_DENIED`) instead of opening a journal for it, it no longer matches a blank reviewer entry (its reviews are unowned, like any caller without a user), and layer provenance records `mcp-agent` instead of the blank name. `request_review` refuses a blank reviewer, and the BCF tools refuse a blank `author` / `modified_by` (`INVALID_INPUT`).
+  - `@ifc-lite/bcf`: `createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the default author `ifc-lite` when given a blank one, and `createBCFFromIDSReport` uses its default author; none of them throw. New export `namesAuthor(author)` is that rule, for callers that want to refuse a blank author themselves. Reading an archive is unchanged: a BCF 2.1 file's own blank author is still kept as written.
+  - `@ifc-lite/ifcx`: `createProvenanceManifest` records a blank `author.principal` as `unknown` instead of keeping the blank name (an empty one used to throw). Stored manifests are not rewritten.
+  - `@ifc-lite/cli`: `bcf create` and `bcf add-comment` exit with a usage error on a blank `--author`, and `layer publish`, `merge`, `revert` and `rebase` on a blank `--principal`. `layer rebase` of a layer whose stored principal is blank authors the result as `--principal` (or the default principal) instead of keeping the blank name, and the default principal skips a blank `USER`/`USERNAME`.
+  - `@ifc-lite/viewer`: the `bcf.author` operation and the MCP playground's BCF tools refuse a blank author, Flow publish treats a stored blank layer author as absent, a blank author saved earlier falls back to the default, and a layer review exported with a blank topic author is written as `anonymous`.
+  - `@ifc-lite/collab`, `@ifc-lite/merge`: a published, merge or revert layer's header `author` now comes from its manifest, so a blank principal reads `unknown` in both.
+
+- [#12244](https://github.com/LTplus-AG/ifc-lite/pull/12244) [`e23a9a3`](https://github.com/LTplus-AG/ifc-lite/commit/e23a9a348db54df90ad85c78dda410bccfa37dcd) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `diagnose-geometry --product <GlobalId>` now refuses a GlobalId that names no entity even when the file has no geometry diagnostics to report. It used to print `null` (or the no-diagnostics line) and exit 0, as if the id had been looked up.
+
+- [#12268](https://github.com/LTplus-AG/ifc-lite/pull/12268) [`c334722`](https://github.com/LTplus-AG/ifc-lite/commit/c3347222544ad3bd09963752141c5aa4236c2424) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `props --id`, `mutate --id` and `anonymize --id` now accept only an express ID (`42` or `[#42](https://github.com/LTplus-AG/ifc-lite/issues/42)`). They used to read the leading digits of anything, so a GlobalId such as `3WWq...` or a typo such as `42x` printed, rewrote or exported a different, real entity ([#3](https://github.com/LTplus-AG/ifc-lite/issues/3), [#42](https://github.com/LTplus-AG/ifc-lite/issues/42)) and exited 0. A value that is not an express ID is now refused.
+
+- [#12274](https://github.com/LTplus-AG/ifc-lite/pull/12274) [`2a32d9b`](https://github.com/LTplus-AG/ifc-lite/commit/2a32d9bf70d3859843fc24ac287cc03c46422cf3) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `mutate --set Name=Zürich` (and `Description` / `ObjectType`) no longer writes the
+  raw UTF-8 bytes of a non-ASCII value into the STEP file. A reader that takes the
+  file as ASCII, as ISO 10303-21 says it is, saw two stray Latin-1 characters in
+  place of `ü`. The value now goes through the same string encoder the property
+  path uses: non-ASCII text is written as `\X2\` / `\X4\` directives, control
+  characters and newlines as directives rather than raw, and `\` and `'` are
+  still doubled.
+
+- [#12165](https://github.com/LTplus-AG/ifc-lite/pull/12165) [`cf3ab5a`](https://github.com/LTplus-AG/ifc-lite/commit/cf3ab5a906075a181887f0a6603421e724170593) Thanks [@louistrue](https://github.com/louistrue)! - `query`, `props`, `schedule`, `clash` and `ext init` no longer read a flag's
+  value as their input when the flag comes first: `query --type IfcWall m.ifc`
+  tried to open `IfcWall` as the model, and `props --id 5 m.ifc` read `5`. Each
+  now skips the values of its own value flags when finding the input.
+
+- [#12292](https://github.com/LTplus-AG/ifc-lite/pull/12292) [`5806945`](https://github.com/LTplus-AG/ifc-lite/commit/5806945a89d946147dbad842ce32e68bccfaa017) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `ifc-lite convert` now prints the exporter's warnings, as `anonymize` and `merge` already did: a value
+  the target schema has no spelling for (for example an `IfcOwnerHistory` `ChangeAction` of `.NOTDEFINED.`
+  in IFC2X3 output) is reported on stderr as `Warning: ...`, and as a `warnings` field with `--json`. The
+  written file is unchanged.
+
+- [#12194](https://github.com/LTplus-AG/ifc-lite/pull/12194) [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve and surface members whose topology is placed through an `IfcMappedItem` (`MappedRepresentation`) now mesh like directly represented ones: a curve member's edge becomes its tube and a surface member's face its slab, placed by the mapping once. The member's `Axis` and `Thickness` are read in the member's frame, so a rotated or uniformly scaled mapping no longer turns the tube's sides or changes the slab's thickness. A non-uniformly scaled mapping takes its mean scale. Georeferenced mapped surface members now anchor the model's RTC offset like direct ones.
+
+- [#12230](https://github.com/LTplus-AG/ifc-lite/pull/12230) [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44) Thanks [@louistrue](https://github.com/louistrue)! - A STEP file whose DATA section has content but no record the parser can read is now refused instead of loading as an empty model. `parseModel` (and so the SDK's `openModel`) and `parseAuto`'s STEP branch throw `IfcInputError` with code `MISSING_DATA`, and the new `assertParsedEntities(store, bytes, label)` applies the same rule to a store from the tolerant `IfcParser.parseColumnar`. The CLI loader uses it, so every command that loads a model (`info`, `query`, `export`, …) now exits 1 with the reason on a file whose DATA section is only `[#1](https://github.com/LTplus-AG/ifc-lite/issues/1)=garbage;` or a stray line, instead of printing `Entities: 0`; `check` and `delivery` report it as an error entry. A store with no entity from a file that has no `END-ISO-10303-21;` terminator is refused as `TRUNCATED_STEP`, the code `parseModel` gives it, so `parseAuto` and `delivery` no longer accept a file cut off inside DATA as empty. An empty DATA section (only whitespace or comments, as a delta export with no changes writes) still loads as an empty model. `oci push`, which checks the envelope without parsing, and the MCP recovery loader are unchanged.
+
+- [#12201](https://github.com/LTplus-AG/ifc-lite/pull/12201) [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve members in georeferenced models keep their 10 cm tube. At coordinates near 5,000,000 m the tube's corners were narrowed to f32 at world magnitude, where f32 spacing is 0.5 m, so the tube collapsed to a flat strip. Its edge points are now rebased by the model's RTC offset in f64 before narrowing, as structural faces already were, including for a member whose edge is reached through a mapped item (with the offset taken into the mapped source's frame). A curve member whose edge sits in an `IfcTopologyRepresentation` with its georeference in the edge coordinates (origin placement) now also votes in RTC detection, so such an analysis-only model gets an offset. A curve member whose edge or map sits in an `IfcShapeRepresentation` does not vote yet.
+- Updated dependencies [[`501e0b5`](https://github.com/LTplus-AG/ifc-lite/commit/501e0b5589a73a4959063da2fabc1fedbb0a44e8), [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314), [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`f961878`](https://github.com/LTplus-AG/ifc-lite/commit/f96187893032cea9f8dd5ff9e4d05d64f742dae8), [`8fc9e9f`](https://github.com/LTplus-AG/ifc-lite/commit/8fc9e9ff3efeb1a5aa2f4929211afadeeaa9ba71), [`587149c`](https://github.com/LTplus-AG/ifc-lite/commit/587149c4c155dfdad56a14fa4798e2a001bf0b41), [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf), [`1080897`](https://github.com/LTplus-AG/ifc-lite/commit/10808974b893aa570c5934b9fb445ac279a8eb0c), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44), [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895), [`8a195ae`](https://github.com/LTplus-AG/ifc-lite/commit/8a195ae3c5839a8ed7aec300fe168032c8088488)]:
+  - @ifc-lite/export@7.1.0
+  - @ifc-lite/bcf@6.2.0
+  - @ifc-lite/ifcx@4.7.2
+  - @ifc-lite/mcp@0.36.0
+  - @ifc-lite/merge@0.5.1
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/wasm@14.2.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+  - @ifc-lite/rules@0.8.10
+  - @ifc-lite/ids@4.0.6
+  - @ifc-lite/clash@3.2.2
+  - @ifc-lite/cache@3.8.3
+  - @ifc-lite/mutations@4.2.1
+  - @ifc-lite/sdk@11.0.1
+  - @ifc-lite/diff@0.13.9
+  - @ifc-lite/ids-authoring@0.3.14
+
 ## 0.49.4
 
 ### Patch Changes

@@ -1,0 +1,17 @@
+{
+  "id": "140061922311",
+  "runId": 45861190789,
+  "date": "2026-11-26",
+  "queuePr": 11553,
+  "job": "Viewer E2E smoke (1/8)",
+  "failedStep": "Retry the failed E2E tests once",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Run node scripts/ci-shard-retry.mjs e2e\nnode scripts/ci-shard-retry.mjs e2e\nshell: /usr/bin/bash -e {0}\n## Shard retry (`CI_SHARD_RETRY=on`): e2e shard 1/8\nThe first attempt failed. Not retried: the first attempt left no .last-run.json.\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "infra",
+  "reason": "Process killed with exit code 137 (runner out of memory) in the E2E run; the same PR has later green queue runs.",
+  "evidence": "exit 137"
+}

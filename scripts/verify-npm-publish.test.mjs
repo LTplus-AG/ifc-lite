@@ -89,6 +89,8 @@ function run(root, { bin = null, env: extra = {}, retries = 1, delay = 1, args =
   delete env.NPM_PUBLISH_RESULT;
   delete env.PUBLISH_OUTCOME;
   delete env.RELEASE_RESULT;
+  // A host export would put the real-clock tests on the virtual clock.
+  delete env.VERIFY_NPM_PUBLISH_TEST_QUERY_MS;
   Object.assign(env, extra);
   if (bin) env.PATH = `${bin}:${env.PATH}`;
   const res = spawnSync(

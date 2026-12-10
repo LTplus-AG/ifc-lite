@@ -70,7 +70,7 @@ export function usePreviewIsolation({ enabled, targetModelId, includedIds }: Use
       selectedId: store.selectedEntityId,
     };
     return () => restore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot capture on the enable transition, like useSpaceSceneFraming
+    // one-shot capture on the enable transition, like useSpaceSceneFraming
   }, [enabled, restore]);
 
   // Re-apply the isolated set whenever the included set changes, while enabled.

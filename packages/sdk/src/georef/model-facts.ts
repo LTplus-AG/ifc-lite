@@ -11,23 +11,50 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
+import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
-import { locateConventionSets } from './epset-locator.js';
-import type { GeorefStorage } from './types.js';
+import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
+import type { GeorefStorage, GeoreferencingState } from './types.js';
 
-/** The two IFC2X3 convention property sets, matched case-insensitively like the reader. */
-export const EPSET_MAP_CONVERSION = 'ePSet_MapConversion';
-export const EPSET_PROJECTED_CRS = 'ePSet_ProjectedCRS';
+/** The two IFC2X3 convention property sets bim.georef writes, spelled as the guide spells them. */
+export const EPSET_MAP_CONVERSION = GEOREF_PSET_NAMES.mapConversion;
+export const EPSET_PROJECTED_CRS = GEOREF_PSET_NAMES.projectedCRS;
+
+/** Whether a convention copy is one of the two sets bim.georef writes. */
+export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
+  const key = georefPsetKey(set.name);
+  return key !== undefined && WRITTEN_PSET_KEYS.has(key);
+}
+
+/** The convention copies the reader can place the model by: the written pair, and the operation sets it uses. */
+export function relevantSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
+  const { covers } = relevance(facts.ePSets.map((set) => set.name));
+  return facts.ePSets.filter((set) => covers(set.name));
+}
+
+/** The IFC4X3 operation sets the reader uses, which bim.georef neither writes nor reads back. */
+export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] =>
+  relevantSetsOf(facts).filter((set) => !isWrittenSet(set));
+
+/**
+ * An entity reading governs (an IfcMapConversion, IfcRigidOperation or named IfcProjectedCRS / IfcGeographicCRS): the
+ * reader never reaches the convention sets. A rigid operation is told apart by `source`, as its state type is
+ * `IfcRigidOperation` whether an entity or an ePSet_RigidOperation carries it; a CRS a convention set carries is
+ * typed `ePSet_ProjectedCRS` (`read.ts`).
+ */
+export const governedByEntity = (state: GeoreferencingState): boolean => !!(
+  (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion')
+  || (state.RigidOperation && state.source !== 'ePSet_MapConversion')
+  || (state.ProjectedCRS && state.ProjectedCRS.type !== 'ePSet_ProjectedCRS' && !!state.ProjectedCRS.Name?.trim()));
 
 /** An IFC2X3 convention set as found on its host. */
 export interface EPSetLocation {
   hostId: number;
   /** The set's own spelling in the file (`ePset_…` is common). */
   name: string;
-  /** Property name → value, as the mutation view reports it. */
-  values: Record<string, unknown>;
+  /** Nominal values in property order, including repeated names. */
+  nominals: Array<readonly [string, unknown]>;
   /** The host is an IfcSite, IfcProject or IfcBuilding, where the convention puts the sets. */
   managed: boolean;
   /** The session edited or created this copy, so the exported file re-emits it. */

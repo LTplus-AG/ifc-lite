@@ -51,26 +51,57 @@ impl IfcEdgeProcessor {
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
     ) -> Result<EdgePlan> {
-        lower_member_edge(entity, decoder, quality, None, TUBE_HALF_WIDTH_M)
+        lower_member_edge(entity, decoder, quality, None, None, TUBE_HALF_WIDTH_M, None)
     }
 }
 
 /// An edge of a structural curve member: framed by the member's `Axis`
 /// (`axis`, an `IfcDirection` id; IFC2X3 has none) and `half_width` file
 /// units wide. An `Axis` that does not read as a 3D direction falls back to
-/// the default frame, as IFC2X3 does.
+/// the default frame, as IFC2X3 does. `to_source` takes `Axis` from the
+/// member's frame into a mapped source's (`StructuralMemberItem::through_mapping`).
+/// `rtc_file_units` is subtracted from the sampled points in f64, so the tube
+/// is built near the origin and keeps its width at national-grid coordinates
+/// (#12087 review).
 pub(crate) fn lower_member_edge(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: crate::TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
     axis: Option<u32>,
     half_width: f64,
+    to_source: Option<nalgebra::Matrix3<f64>>,
 ) -> Result<EdgePlan> {
-    let points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
+    let mut points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
+    if let Some((x, y, z)) = rtc_file_units {
+        let offset = Vector3::new(x, y, z);
+        points.iter_mut().for_each(|point| *point -= offset);
+    }
     let axis = axis
         .and_then(|id| decoder.direction3(id).ok())
-        .and_then(|ratios| stable_unit_direction(Vector3::from(ratios)));
-    Ok(EdgePlan { points, axis, half_width })
+        .map(|ratios| to_source.map_or(Vector3::from(ratios), |to_source| to_source * Vector3::from(ratios)))
+        .and_then(stable_unit_direction);
+    Ok(EdgePlan { points, axis, half_width, rtc_applied: rtc_file_units.is_some() })
+}
+
+/// The first vertex of an edge item (raw file units, its own frame): the
+/// `EdgeStart` point, through `IfcOrientedEdge.EdgeElement`. The RTC vote and
+/// the rebase probe read it; orientation does not matter to either.
+pub(crate) fn first_vertex(edge: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<(f64, f64, f64)> {
+    let mut underlying;
+    let mut edge = edge;
+    for _ in 0..MAX_EDGE_REFERENCE_DEPTH {
+        if edge.ifc_type != IfcType::IfcOrientedEdge {
+            if !edge.ifc_type.is_subtype_of(IfcType::IfcEdge) {
+                return None;
+            }
+            let vertex = decoder.decode_by_id(edge.get_ref(slot::IfcEdge::EDGE_START.index())?).ok()?;
+            return decoder.get_cartesian_point_fast(vertex.get_ref(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?);
+        }
+        underlying = decoder.decode_by_id(edge.get_ref(slot::IfcOrientedEdge::EDGE_ELEMENT.index())?).ok()?;
+        edge = &underlying;
+    }
+    None
 }
 
 impl Default for IfcEdgeProcessor {
@@ -84,8 +115,8 @@ impl GeometryProcessor for IfcEdgeProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        if rtc_file_units.is_some() { return None; }
-        Some(self.lower(entity, decoder, quality).map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
+        let plan = lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M, None);
+        Some(plan.map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
     }
 
     fn process(

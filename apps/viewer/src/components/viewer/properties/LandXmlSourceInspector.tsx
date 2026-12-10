@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import type { UseTranslationResult } from '@/i18n';
 import {
@@ -189,7 +190,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     [models, selected],
   );
 
-  useEffect(() => setNavigationPage(0), [selected.modelId, selected.sourceId]);
+  if (useChanged([selected.modelId, selected.sourceId])) setNavigationPage(0);
 
   if (!record) return null;
   if (record.kind === 'alignment' || record.kind === 'alignment-segment' || record.kind === 'unsupported-transition') {

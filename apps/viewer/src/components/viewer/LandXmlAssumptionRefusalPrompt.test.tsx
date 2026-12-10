@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { act, type ComponentType } from 'react';
 import { useViewerStore } from '@/store';
-import { render, cleanup, click, waitFor } from '@/test/render';
+import { render, renderCommits, cleanup, click, waitFor } from '@/test/render';
 import { ViewportHud } from '../viewport-ui/hud/ViewportHud.js';
 
 // Type-only: erased at runtime, so the file still loads with the change reverted.
@@ -155,5 +155,19 @@ describe('LandXmlAssumptionRefusalPrompt', () => {
     publish(['sharedVerticalDatum'], [], 'b.xml');
     await waitFor(() => /b\.xml/.test(document.querySelector('[role="alert"]')?.textContent ?? ''), 'the second refusal', 3000);
     assert.equal(checkboxes()[0].checked, true, 'each file starts from its own offer');
+  });
+
+  it('#12305 the next file\'s refusal is pre-checked on its first commit', async () => {
+    assert.ok(Slot, 'the viewport mounts a LandXML assumption refusal prompt');
+    const Mounted = Slot;
+    const ui = renderCommits(<><ViewportHud /><Mounted /></>, () => checkboxes()[0]?.checked);
+    publish(['sharedVerticalDatum'], [], 'a.xml');
+    await prompt();
+    click(checkboxes()[0]);
+    assert.equal(checkboxes()[0].checked, false);
+    const next: Offer = ['sharedVerticalDatum'];
+    assert.equal(ui.during(() => useViewerStore.setState({
+      landXmlAssumptionRefusal: { fileName: 'b.xml', message: MESSAGE, offer: next, retry: () => {} },
+    }))[0], true);
   });
 });

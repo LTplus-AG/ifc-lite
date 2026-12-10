@@ -318,7 +318,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     if (models.length === 0) return { phase: 'ready', failure: null };
     const doc = session.doc;
     if (doc.getMap('entities').size > 0 && doc.getMap('models').size === 0) {
-      // eslint-disable-next-line no-console
       console.warn('[collab] room was shared before model slots existed; not seeding into it');
       return { phase: 'ready', failure: null };
     }
@@ -330,7 +329,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     for (const [order, model] of models.entries()) {
       const slot = deps.roomModels.get(model.modelId);
       if (!slot) {
-        // eslint-disable-next-line no-console
         console.error('[collab] seed model has no room slot:', model.modelId);
         continue;
       }
@@ -355,7 +353,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     });
     const failure = seedFailureMessage(report);
     if (failure) {
-      // eslint-disable-next-line no-console
       console.error('[collab] geometry seed incomplete:', failure, report);
     }
     // The marker was the last local write: once the relay's state vector
@@ -364,7 +361,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     const confirmed = await deps.confirmRelay();
     if (!deps.isCurrent()) return null;
     if (!confirmed) {
-      // eslint-disable-next-line no-console
       console.error('[collab] the relay did not confirm the seed');
       // A seed that was already incomplete keeps its own, more specific
       // reason next to the delivery one: both are true for the owner.
@@ -378,7 +374,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     // A throw here means the seed did not complete: the room may hold a
     // partial model or none at all. Never let the Share dialog call that a
     // success.
-    // eslint-disable-next-line no-console
     console.error('[collab] model seeding failed:', err);
     // Tell joiners too. This path never learned how much geometry the model
     // had, so the marker records "interrupted" rather than "expected: 0",
@@ -389,7 +384,6 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
         writeGeometrySeedMarker(session.doc, interruptedSeedMarker(new Date().toISOString()));
       });
     } catch (markerErr) {
-      // eslint-disable-next-line no-console
       console.error('[collab] could not record the interrupted seed:', markerErr);
     }
     return {

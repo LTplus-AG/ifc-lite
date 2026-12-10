@@ -67,7 +67,7 @@ export function ListModelTagScopeEditor({ value, onChange }: ListModelTagScopeEd
   return (
     <div className="mt-3 space-y-1.5" data-list-model-tag-scope>
       <label className="flex items-center gap-2 text-2xs text-muted-foreground">
-        <span className="shrink-0">{t('lists.modelTagScope.models')}</span>
+        <span className="shrink-0">{t('common.models')}</span>
         <select
           aria-label={t('lists.modelTagScope.selectAriaLabel')}
           value={value?.op ?? 'all'}

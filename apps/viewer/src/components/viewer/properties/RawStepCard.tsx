@@ -15,13 +15,14 @@
  * open can edit `XDim` without consulting the script panel.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, FileBox, Info } from 'lucide-react';
 import { getAttributeNames } from '@ifc-lite/parser';
 import type { EntityRef } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { RawStepRow } from './RawStepRow';
 import { extractRawStepTokens, serializeStepToken } from './raw-step-format';
 import { useTranslation } from '@/i18n';
@@ -135,9 +136,7 @@ export function RawStepCard({
   // Reset whenever the root selection changes — drilling stays scoped
   // to a single 3D click, otherwise the UI feels haunted.
   const [navStack, setNavStack] = useState<number[]>([]);
-  useEffect(() => {
-    setNavStack([]);
-  }, [modelId, entityId]);
+  if (useChanged([modelId, entityId])) setNavStack([]);
 
   const currentId = navStack.length > 0 ? navStack[navStack.length - 1] : entityId;
   const isAtRoot = navStack.length === 0;
@@ -240,7 +239,7 @@ export function RawStepCard({
           <button
             type="button"
             onClick={handleBack}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-accent text-foreground"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-background text-foreground"
             title={t('properties.rawStep.backOneStepTooltip')}
           >
             <ArrowLeft className="h-3 w-3" />
@@ -249,7 +248,7 @@ export function RawStepCard({
           <button
             type="button"
             onClick={handleResetToRoot}
-            className="px-1 py-0.5 rounded text-muted-foreground hover:bg-muted truncate"
+            className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground truncate"
             title={t('properties.rawStep.backToSelectedTooltip', { type: entityType, id: entityId })}
           >
             {entityType} #{entityId}
@@ -261,7 +260,7 @@ export function RawStepCard({
                 type="button"
                 onClick={() => setNavStack(navStack.slice(0, i + 1))}
                 disabled={i === navStack.length - 1}
-                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-muted disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
+                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
               >
                 #{id}
               </button>

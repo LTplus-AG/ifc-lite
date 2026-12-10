@@ -28,6 +28,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * field on every file swap.
  */
 const PINNED_SESSION_RESET_KEYS: readonly string[] = [
+  'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
@@ -65,7 +66,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'interactionMode', 'isolatedEntities',
   'landXmlUnitsRefusal', // #5175 LandXML units-refusal retry prompt: dies with the load it belongs to
   'landXmlAssumptionRefusal', // LandXML georef-assumption retry prompt: dies with the load it belongs to
-  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackPathToId', 'layersPanelVisible',
+  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId', 'layersPanelVisible',
   'lensAppliedColors',
   'lensAppliedHiddenIds', 'lensAutoColorLegend', 'lensColorMap',
   'lensHiddenIds', 'lensPanelVisible', 'lensRuleCounts', 'lensRuleEntityIds',
@@ -123,7 +124,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'activeModelId', 'activeStorey', 'basketVisibilityOwned', 'classFilter',
   'contextMenu', 'geometryResult', 'ghostExceptEntities', 'hiddenEntities',
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
-  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackPathToId',
+  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
   'meshColorBackup', 'models', 'pinboardEntities', 'sceneState', // #5893: every model gone is a new scene too
   'selectedEntities', 'selectedEntitiesSet',
   'selectedEntity', 'selectedEntityId', 'selectedEntityIds', 'selectedLandXmlSource', 'selectedModelId', 'selectedStoreys', 'selectionRevision',
@@ -176,7 +177,7 @@ const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
   'cloudAnnotation2DPoints', 'cloudAnnotations2D', 'contextMenu', 'drawing2DDisplayOptions', 'geometryResult',
   'ghostExceptEntities', 'hiddenEntities',
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
-  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackPathToId',
+  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
   'measure2DCurrent', 'measure2DResults', 'measure2DSnapPoint', 'measure2DStart', 'meshColorBackup', 'models', 'pinboardEntities',
   'pointCloudDeviationStatistics', // #6833 the run measured scan points against the removed model's meshes
   'polygonArea2DPoints', 'polygonArea2DResults',
@@ -217,10 +218,10 @@ function modelRemovedFixture() {
     ifcDataStore: null,
     geometryResult: null,
     mutationViews: new Map(),
-    // #4309: a federated layer stack where entry 'A' is the model being
-    // removed (`LayerStackEntry.id` mirrors the `FederatedModel.id`
-    // `useIfcFederation.ts`'s per-layer `storeAddModel` loop assigns it).
+    // #4309: a federated layer stack composed as model 'A', the model being
+    // removed (`setLayerStack` records it as `layerStackModelId`, #12217).
     layerStack: [{ id: 'A', name: 'a.ifcx' }],
+    layerStackModelId: 'A',
     layerStackPathToId: new Map([['wall-1', 42]]),
     layerStackDiff: { layerId: 'A', diff: { added: [], deleted: [], modified: [] } },
     layerDiffBusy: true,
@@ -239,6 +240,7 @@ function modelRemovedFixture() {
  * `owns` list fails even when no scope emits it under an empty state.
  */
 const PINNED_OWNED_KEYS: readonly string[] = [
+  'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
@@ -279,7 +281,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'ifcDataStore', 'interactionMode', 'isolatedEntities',
   'landXmlUnitsRefusal', // #5175
   'landXmlAssumptionRefusal',
-  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackPathToId', 'layersPanelVisible',
+  'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId', 'layersPanelVisible',
   'lensAppliedColors',
   'lensAppliedHiddenIds', 'lensAutoColorLegend',
   'lensColorMap', 'lensHiddenIds', 'lensPanelVisible', 'lensRuleCounts', 'lensRuleEntityIds',

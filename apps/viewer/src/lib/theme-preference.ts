@@ -42,32 +42,35 @@ function fromLegacy(value: string | null): ThemePreference | null {
 /**
  * The stored preference, migrating the legacy key once: a legacy value is
  * written under the new key, and the legacy key is removed whatever it held,
- * so the next read sees one setting. Storage that throws (private
- * mode, blocked site data) reads as `system`.
+ * so the next read sees one setting. If storage cannot be read, follow the
+ * system. If migration cannot write, keep using the legacy preference.
  */
-export function readThemePreference(storage: Storage | undefined = globalThis.localStorage): ThemePreference {
-  if (!storage) return 'system';
+export function readThemePreference(storage?: Storage): ThemePreference {
+  let preference: ThemePreference = 'system';
   try {
+    storage ??= globalThis.localStorage;
+    if (!storage) return preference;
+
     const saved = storage.getItem(THEME_STORAGE_KEY);
     if (isThemePreference(saved)) {
-      storage.removeItem(LEGACY_THEME_STORAGE_KEY);
-      return saved;
+      preference = saved;
+    } else {
+      const migrated = fromLegacy(storage.getItem(LEGACY_THEME_STORAGE_KEY));
+      if (migrated) {
+        preference = migrated;
+        storage.setItem(THEME_STORAGE_KEY, migrated);
+      }
     }
-    const migrated = fromLegacy(storage.getItem(LEGACY_THEME_STORAGE_KEY));
     storage.removeItem(LEGACY_THEME_STORAGE_KEY);
-    if (migrated) {
-      storage.setItem(THEME_STORAGE_KEY, migrated);
-      return migrated;
-    }
   } catch (error) {
-    console.warn('[theme] could not read the stored theme; following the system', error);
+    console.warn('[theme] could not access stored theme preferences', error);
   }
-  return 'system';
+  return preference;
 }
 
-export function persistThemePreference(preference: ThemePreference, storage: Storage | undefined = globalThis.localStorage): void {
+export function persistThemePreference(preference: ThemePreference, storage?: Storage): void {
   try {
-    storage?.setItem(THEME_STORAGE_KEY, preference);
+    (storage ?? globalThis.localStorage)?.setItem(THEME_STORAGE_KEY, preference);
   } catch (error) {
     console.warn('[theme] could not persist the theme', error);
   }
@@ -84,12 +87,13 @@ export function resolveTheme(preference: ThemePreference, prefersDark: boolean =
   return preference;
 }
 
-/** Calls `onChange` whenever the system theme flips; returns the unsubscribe. */
+/** Reports the current system theme and subsequent changes; returns the unsubscribe. */
 export function subscribeSystemTheme(onChange: (prefersDark: boolean) => void): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
   const query = window.matchMedia(DARK_QUERY);
   const listener = (event: MediaQueryListEvent) => onChange(event.matches);
   query.addEventListener('change', listener);
+  onChange(query.matches);
   return () => query.removeEventListener('change', listener);
 }
 

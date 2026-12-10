@@ -22,20 +22,24 @@ import { deterministicGlobalId, taskProductExpressIds } from '@ifc-lite/parser';
 import {
   parseIsoDate,
   msToIsoDuration,
-  addIsoDurationToEpoch,
   toIsoUtc,
+  isUnwritableTaskDate,
   isoNowAt8,
   reconcileTaskTime,
+  sameTaskDuration,
   cloneExtraction,
   resolveWorkScheduleFilter,
-  resolveSingleModelId,
-  resolveIdOffset,
+  resolveScheduleSourceModelId,
+  resolveScheduleProducts,
   addTaskInputProducts,
   dropTaskProducts,
 } from './schedule-edit-helpers.js';
 import { taskStartEpoch, taskFinishEpoch, taskStartIso, plannedEditBase } from './schedule-task-dates.js';
 
 export type GanttTimeScale = 'hour' | 'day' | 'week' | 'month' | 'year';
+
+/** Ids an assign/unassign refused because the schedule's model does not own them. */
+export interface ScheduleProductEditResult { skippedForeign: number }
 
 /**
  * Undo / redo entry — discriminated union with two kinds:
@@ -214,9 +218,9 @@ export interface ScheduleSlice {
    * Patch a task's schedule time fields. The three related values
    * (`scheduleStart`, `scheduleFinish`, `scheduleDuration`) are kept
    * internally consistent: if the caller supplies any two, the third is
-   * recomputed; if only one is supplied, the others are preserved from
-   * the existing `taskTime`. Rejects finish-before-start by ignoring
-   * that patch (caller can surface a validation error).
+   * recomputed. A duration edit without a finish derives the finish from
+   * the start. An edit to one date preserves the other date when present.
+   * Invalid time windows are ignored.
    */
   updateTaskTime: (
     globalId: string,
@@ -224,13 +228,14 @@ export interface ScheduleSlice {
   ) => void;
   /**
    * Append products (renderer-space global IDs) to a task's assignment
-   * list. Federation-aware: globals are translated to local expressIds
-   * using the active source model's `idOffset`. De-duplicates against
-   * existing membership so double-clicking "Add" is safe.
+   * list. Each id is resolved against the schedule's source model; ids it
+   * does not own are refused and counted in `skippedForeign` (#12219) so
+   * the caller can tell the user. De-duplicates against existing
+   * membership so double-clicking "Add" is safe.
    */
-  assignProductsToTask: (taskGlobalId: string, globalProductIds: number[]) => void;
-  /** Remove products (global IDs) from a task's assignment list. */
-  unassignProductsFromTask: (taskGlobalId: string, globalProductIds: number[]) => void;
+  assignProductsToTask: (taskGlobalId: string, globalProductIds: number[]) => ScheduleProductEditResult;
+  /** Remove products (global IDs) from a task, resolved the same way. */
+  unassignProductsFromTask: (taskGlobalId: string, globalProductIds: number[]) => ScheduleProductEditResult;
   /**
    * Delete a task and cascade-clean dependent entities:
    *   • drop `IfcRelSequence` edges that reference it (either side)
@@ -328,7 +333,9 @@ interface ScheduleCrossSliceReads {
   /** modelSlice — id of the model the user is currently focused on. */
   activeModelId?: string | null;
   /** modelSlice — every model the viewer knows about, keyed by id. */
-  models?: Map<string, { idOffset?: number }>;
+  models?: Map<string, unknown>;
+  /** modelSlice — does this model own this global id, and as which local id? */
+  resolveGlobalIdInModel?: (modelId: string, globalId: number) => { expressId: number } | null;
   /** mutationSlice — set of model ids that have pending edits. */
   dirtyModels?: Set<string>;
   /** mutationSlice — monotonic version number; bumped on every write. */
@@ -601,16 +608,18 @@ export const createScheduleSlice: StateCreator<
     const idx = current.tasks.findIndex(t => t.globalId === globalId);
     if (idx < 0) return;
 
-    // Validate BEFORE pushing a snapshot. Previously we'd push then
-    // pop-on-reject, which was correct but left the rejected snapshot
-    // briefly on the stack and forced the stack-length observers to
-    // re-render. With field-patch snapshots we only need the `taskTime`
-    // field's prior state, so compute the validation check against a
-    // dry-run merge first.
-    const prevTimeProbe = plannedEditBase(current.tasks[idx].taskTime);
-    const mergedProbe = { ...prevTimeProbe, ...patch };
-    const reconciledProbe = reconcileTaskTime(mergedProbe);
-    if (!reconciledProbe) return; // finish < start — silent reject
+    if (isUnwritableTaskDate(patch.scheduleStart) || isUnwritableTaskDate(patch.scheduleFinish)) return;
+    const previous = current.tasks[idx].taskTime;
+    const preferDuration = patch.scheduleDuration !== undefined && patch.scheduleFinish === undefined;
+    const reconciled = reconcileTaskTime({ ...plannedEditBase(previous), ...patch }, preferDuration);
+    if (!reconciled) return;
+    if (preferDuration && previous
+      && reconciled.scheduleStart === previous.scheduleStart
+      && sameTaskDuration(previous.scheduleDuration, reconciled.scheduleDuration)) {
+      const previousFinish = parseIsoDate(previous.scheduleFinish);
+      if (reconciled.scheduleFinish === previous.scheduleFinish
+        || (previousFinish !== undefined && previousFinish === parseIsoDate(reconciled.scheduleFinish))) return;
+    }
 
     const beforeFields = pickExistingFields(current.tasks[idx], ['taskTime']);
     pushFieldPatchSnapshot(
@@ -621,65 +630,44 @@ export const createScheduleSlice: StateCreator<
     );
 
     const next = cloneExtraction(current);
-    const t = next.tasks[idx];
-    const prevTime = plannedEditBase(t.taskTime);
-    // Combine prior + patch; then reconcile start/finish/duration so
-    // whichever pair the user supplied wins and the third is derived.
-    const merged = { ...prevTime, ...patch };
-    const reconciled = reconcileTaskTime(merged);
-    if (!reconciled) {
-      // Defensive — the probe above already caught this case, so this
-      // branch shouldn't be reachable. Left in so we never commit a
-      // malformed taskTime.
-      const s = get();
-      if (s.scheduleUndoStack.length > 0) {
-        const popped = s.scheduleUndoStack.slice(0, -1);
-        set({ scheduleUndoStack: popped });
-      }
-      return;
-    }
-    t.taskTime = reconciled;
+    next.tasks[idx].taskTime = reconciled;
     commitEdit(get, set, next);
   },
 
   assignProductsToTask: (taskGlobalId, globalProductIds) => {
-    if (globalProductIds.length === 0) return;
-    const current = get().scheduleData;
-    if (!current) return;
-    const idx = current.tasks.findIndex(t => t.globalId === taskGlobalId);
-    if (idx < 0) return;
-
-    // Federation: convert incoming globals → local expressIds using the
-    // schedule's source model. When there's no source yet (purely parsed
-    // schedule) fall back to the single-model assumption.
     const s = get();
-    const sourceModelId = s.scheduleSourceModelId ?? resolveSingleModelId(s);
-    const idOffset = resolveIdOffset(s, sourceModelId);
-    const toLocal = (g: number): number => g - idOffset;
+    const current = s.scheduleData;
+    const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
+    if (!current || idx < 0) return { skippedForeign: 0 };
 
-    pushScheduleSnapshot(get, set, `Assign ${globalProductIds.length} product(s)`);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
+    if (products.length === 0) return { skippedForeign };
+
+    pushScheduleSnapshot(get, set, `Assign ${products.length} product(s)`);
     const next = cloneExtraction(current);
-    addTaskInputProducts(next.tasks[idx], globalProductIds.map(g => ({ local: toLocal(g), global: String(g) })));
+    addTaskInputProducts(next.tasks[idx], products);
     commitEdit(get, set, next);
+    return { skippedForeign };
   },
 
   unassignProductsFromTask: (taskGlobalId, globalProductIds) => {
-    if (globalProductIds.length === 0) return;
-    const current = get().scheduleData;
-    if (!current) return;
-    const idx = current.tasks.findIndex(t => t.globalId === taskGlobalId);
-    if (idx < 0) return;
-
     const s = get();
-    const sourceModelId = s.scheduleSourceModelId ?? resolveSingleModelId(s);
-    const idOffset = resolveIdOffset(s, sourceModelId);
-    const localsToDrop = new Set(globalProductIds.map(g => g - idOffset));
-    const globalsToDrop = new Set(globalProductIds.map(g => String(g)));
+    const current = s.scheduleData;
+    const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
+    if (!current || idx < 0) return { skippedForeign: 0 };
 
-    pushScheduleSnapshot(get, set, `Remove ${globalProductIds.length} product(s)`);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
+    if (products.length === 0) return { skippedForeign };
+
+    pushScheduleSnapshot(get, set, `Remove ${products.length} product(s)`);
     const next = cloneExtraction(current);
-    dropTaskProducts(next.tasks[idx], localsToDrop, globalsToDrop);
+    dropTaskProducts(
+      next.tasks[idx],
+      new Set(products.map(p => p.local)),
+      new Set(products.map(p => p.global)),
+    );
     commitEdit(get, set, next);
+    return { skippedForeign };
   },
 
   deleteTask: (globalId) => {
@@ -765,17 +753,18 @@ export const createScheduleSlice: StateCreator<
 
     // Derive default start: after the predecessor's finish when we have
     // one, otherwise the schedule range start, otherwise today at 08:00.
+    // An anchor whose task could not be written in years 0000-9999 falls
+    // back to today too (#13128).
     const predIdx = afterGid ? next.tasks.findIndex(t => t.globalId === afterGid) : -1;
-    let startIso: string;
-    if (predIdx >= 0) {
-      const predFinish = taskFinishEpoch(next.tasks[predIdx]);
-      startIso = predFinish !== undefined ? toIsoUtc(predFinish) : isoNowAt8();
-    } else {
-      const rangeStart = computeScheduleRange(next)?.start;
-      startIso = rangeStart !== undefined ? toIsoUtc(rangeStart) : isoNowAt8();
-    }
+    const durationMs = durationDays * 86_400_000;
+    const anchor = predIdx >= 0 ? taskFinishEpoch(next.tasks[predIdx]) : computeScheduleRange(next)?.start;
+    const anchorIso = anchor === undefined ? undefined : toIsoUtc(anchor);
+    const anchorFits = anchorIso !== undefined && toIsoUtc(anchor! + durationMs) !== undefined;
+    const startIso = anchorFits ? anchorIso : isoNowAt8();
     const startMs = parseIsoDate(startIso) ?? Date.now();
-    const finishMs = startMs + durationDays * 86_400_000;
+    // Only a caller-supplied duration of millennia can overflow from today; such a task gets no length.
+    const finishIso = toIsoUtc(startMs + durationMs) ?? startIso;
+    const finishMs = parseIsoDate(finishIso) ?? startMs;
 
     const newTask: ScheduleTaskInfo = {
       expressId: 0,
@@ -791,7 +780,7 @@ export const createScheduleSlice: StateCreator<
         : [],
       taskTime: {
         scheduleStart: startIso,
-        scheduleFinish: toIsoUtc(finishMs),
+        scheduleFinish: finishIso,
         scheduleDuration: msToIsoDuration(finishMs - startMs),
       },
     };
@@ -813,7 +802,7 @@ export const createScheduleSlice: StateCreator<
         description: 'User-authored',
         creationDate: startIso,
         startTime: startIso,
-        finishTime: toIsoUtc(finishMs),
+        finishTime: finishIso,
         predefinedType: 'PLANNED',
         taskGlobalIds: [newGid],
       });
@@ -827,9 +816,16 @@ export const createScheduleSlice: StateCreator<
     next.hasSchedule = true;
 
     // Auto-select the new task so the Inspector's Task card lights up
-    // for immediate rename.
+    // for immediate rename. The first task creates the schedule: pin the
+    // model it belongs to, as setScheduleData does for an extracted one, so
+    // product resolution (#12219) and the dirty flag do not follow later
+    // active-model switches.
     const nextSelected = new Set<string>([newGid]);
-    commitEdit(get, set, next, { selectedTaskGlobalIds: nextSelected });
+    const { models, activeModelId } = get();
+    commitEdit(get, set, next, {
+      selectedTaskGlobalIds: nextSelected,
+      ...(current ? {} : { scheduleSourceModelId: resolveScheduleSourceModelId(models ?? new Map(), activeModelId) || null }),
+    });
 
     return newGid;
   },
@@ -1045,12 +1041,12 @@ function commitEdit(
 ): void {
   const range = computeScheduleRange(next);
   set(state => {
-    const sourceModelId = state.scheduleSourceModelId;
+    const sourceModelId = extra?.scheduleSourceModelId ?? state.scheduleSourceModelId;
     const newDirty = new Set(state.dirtyModels);
     if (sourceModelId) newDirty.add(sourceModelId);
     const bump = (state.mutationVersion ?? 0) + 1;
     return {
-      ...(extra ?? {}),
+      ...extra,
       scheduleData: next,
       scheduleRange: range,
       scheduleIsEdited: true,

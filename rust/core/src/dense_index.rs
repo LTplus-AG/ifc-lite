@@ -46,6 +46,30 @@ impl DenseEntityIndex {
         Some(index)
     }
 
+    /// Build directly from strictly ascending `(id, start, length)` rows without
+    /// allocating three intermediate parallel column buffers.
+    pub fn try_from_sorted_rows(rows: &[(u32, u32, u32)]) -> Option<Self> {
+        if rows.is_empty() || !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            return None;
+        }
+        let slots = u64::from(rows.last()?.0) + 1;
+        let words = slots.div_ceil(64);
+        if slots * 8 + words * 8 > rows.len() as u64 * 12 { return None; }
+        let slots = usize::try_from(slots).ok()?;
+        let mut index = Self {
+            starts: vec![0; slots], lengths: vec![0; slots],
+            present: vec![0; usize::try_from(words).ok()?],
+            grid_axis_index: Arc::default(),
+        };
+        for &(id, start, length) in rows {
+            let slot = id as usize;
+            index.starts[slot] = start;
+            index.lengths[slot] = length;
+            index.present[slot / 64] |= 1u64 << (slot % 64);
+        }
+        Some(index)
+    }
+
     /// Every indexed `(start, end)` span, by ascending id, as
     /// [`Self::lookup`] returns it.
     pub fn spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {

@@ -47,11 +47,13 @@
  */
 
 import { cssToAci } from './aci-colors.js';
+import { truncateDxfText } from './encoding.js';
 import { dxfWidthFactor } from './text-layout.js';
+import { dxfSegmentKey, fmt } from './coincident.js';
 import type { Point2D } from '../types.js';
 
 /** Line style resolved to a DXF linetype. `dashed` maps to the `DASHED` LTYPE. */
-export type DxfLinetype = 'CONTINUOUS' | 'DASHED';
+export type DxfLinetype = 'CONTINUOUS' | 'DASHED' | 'CENTER';
 
 /** Horizontal text justification (subset of DXF group 72). */
 export type DxfTextHAlign = 'left' | 'center' | 'right';
@@ -118,23 +120,14 @@ export function sanitizeDxfLayerName(name: string): string {
   return safe.slice(0, MAX_LAYER_NAME_LENGTH);
 }
 
-/** Sanitize a single line of DXF TEXT content: strip control characters (no raw newlines). */
+/** One line of DXF TEXT: no control characters, and `%%` kept literal (`%%%` is one `%`, #12704) rather than read as a code. */
 function sanitizeDxfText(text: string): string {
-  return stripControlChars(text, ' ');
+  return stripControlChars(text, ' ').replace(/%{2,}/g, (run) => '%%%'.repeat(run.length));
 }
 
 /** Sanitize a `999` comment line: no raw newlines/control characters. */
 function sanitizeDxfComment(text: string): string {
   return stripControlChars(text, ' ');
-}
-
-function fmt(n: number): string {
-  // Non-finite input stays deterministic ('0.0'); the condition is surfaced
-  // to the caller via DxfWriter.extend()'s once-per-document console.warn.
-  if (!Number.isFinite(n)) return '0.0';
-  // Fixed precision keeps output deterministic (stable for golden/round-trip
-  // tests) while giving sub-micrometre resolution at metre scale.
-  return n.toFixed(6);
 }
 
 interface EntityWrite {
@@ -156,9 +149,8 @@ export interface DxfWriterOptions {
 /**
  * Accumulates DXF entities and layer definitions, then assembles the full
  * ASCII DXF R12 (AC1009) document text. One writer instance == one DXF
- * file; layers are registered on first use (`addPolyline`/`addLine`/
- * `addText`) via a CSS colour, resolved to the nearest ACI with
- * {@link cssToAci}.
+ * file; register each layer with {@link layer} (CSS colour, resolved to the
+ * nearest ACI) before adding entities to it, so their colour can be BYLAYER.
  */
 export class DxfWriter {
   private readonly layers = new Map<string, DxfLayerRecord>(); // uppercase sanitized names
@@ -170,27 +162,24 @@ export class DxfWriter {
   private minY = Infinity;
   private maxX = -Infinity;
   private maxY = -Infinity;
-  /** One warning per document for non-finite input coordinates — see extend(). */
-  private warnedNonFinite = false;
+  /** Warnings already logged in this document (non-finite input, cut TEXT): each is logged once. */
+  private readonly warned = new Set<string>();
+  /** Keys of the LINEs written so far (layer, colour group and undirected endpoints), see addLine. */
+  private readonly lineKeys = new Set<string>();
 
   constructor(options: DxfWriterOptions = {}) {
     this.headerComment = sanitizeDxfComment(options.headerComment ?? DEFAULT_HEADER_COMMENT);
   }
 
+  private warnOnce(key: string, message: string): void {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    console.warn(`[DxfWriter] ${message} (further occurrences in this document are not logged)`);
+  }
+
   private extend(p: Point2D): void {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-      // A bad upstream coordinate (e.g. a pathological georeference scale)
-      // would otherwise vanish silently: NaN fails every comparison below, so
-      // it never extends $EXTMIN/$EXTMAX, and fmt() writes it as a
-      // deterministic 0.0. Keep both behaviours (the file stays valid and
-      // reproducible) but surface the problem — once per document, not per
-      // vertex, so a fully-degenerate polyline can't spam the console.
-      if (!this.warnedNonFinite) {
-        this.warnedNonFinite = true;
-        console.warn(
-          `[DxfWriter] non-finite coordinate (${p.x}, ${p.y}) — written as 0.0 and excluded from $EXTMIN/$EXTMAX (further occurrences in this document are not logged)`,
-        );
-      }
+      this.warnOnce('non-finite', `non-finite coordinate (${p.x}, ${p.y}): read as 0.0 and excluded from $EXTMIN/$EXTMAX`);
       return;
     }
     if (p.x < this.minX) this.minX = p.x;
@@ -222,25 +211,24 @@ export class DxfWriter {
     return safe;
   }
 
-  /** `62\n<aci>\n` when an entity overrides its layer's colour, else ''. */
-  private colorOverrideGroup(cssColor: string | undefined): string {
-    return cssColor !== undefined ? '62\n' + cssToAci(cssColor) + '\n' : '';
+  /** `62\n<aci>\n` when the entity's colour differs from its layer's; else '' so the entity is BYLAYER (#12667). */
+  private colorOverrideGroup(layer: string, cssColor: string | undefined): string {
+    const aci = cssColor === undefined ? undefined : cssToAci(cssColor);
+    return aci === undefined || aci === this.layers.get(layer.toUpperCase())?.aci ? '' : '62\n' + aci + '\n';
   }
 
   /**
    * Add a closed or open polyline (tessellated arcs/circles are pre-sampled
    * by the caller), written as classic `POLYLINE` + `VERTEX`* + `SEQEND` —
    * `LWPOLYLINE` does not exist before R14. `colorOverride` (CSS colour)
-   * emits a per-entity ACI (group 62) on the POLYLINE header instead of
-   * inheriting the layer colour — used when several IFC types share one
-   * category layer but render with distinct colours in the source drawing
-   * (matching the SVG exporter's per-entity fill/stroke).
+   * writes a per-entity ACI (group 62) when it differs from the layer's, for
+   * IFC types that share a category layer but keep their own colour (SVG parity).
    */
   addPolyline(points: readonly Point2D[], layer: string, closed: boolean, colorOverride?: string): void {
     if (points.length < 2) return;
     for (const p of points) this.extend(p);
     const pts = points.slice();
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
     this.entities.push(() => {
       // The 10/20/30 "dummy point" (always 0) is part of the R12 POLYLINE
       // entity — the real coordinates live on the VERTEX chain.
@@ -255,16 +243,24 @@ export class DxfWriter {
     });
   }
 
-  /** Add a single straight segment. `colorOverride`: see {@link addPolyline}. */
+  /** Count points that coincident LINEs already draw: extents and the non-finite warning, nothing written. */
+  notePoints(points: readonly Point2D[]): void { for (const p of points) this.extend(p); }
+
+  /** A straight segment (`colorOverride`: see {@link addPolyline}); a repeat on its layer and colour, either way round, is skipped. */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
-    this.extend(start);
-    this.extend(end);
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const startPoint = { x: start.x, y: start.y };
+    const endPoint = { x: end.x, y: end.y };
+    this.extend(startPoint); // before the dedupe, so a skipped non-finite duplicate still warns
+    this.extend(endPoint);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
+    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(startPoint, endPoint);
+    if (this.lineKeys.has(key)) return;
+    this.lineKeys.add(key);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
-        '10\n' + fmt(start.x) + '\n20\n' + fmt(start.y) + '\n30\n0.0\n' +
-        '11\n' + fmt(end.x) + '\n21\n' + fmt(end.y) + '\n31\n0.0\n',
+        '10\n' + fmt(startPoint.x) + '\n20\n' + fmt(startPoint.y) + '\n30\n0.0\n' +
+        '11\n' + fmt(endPoint.x) + '\n21\n' + fmt(endPoint.y) + '\n31\n0.0\n',
     );
   }
 
@@ -287,29 +283,27 @@ export class DxfWriter {
       widthScale?: number; fitTo?: Point2D; fitUniform?: boolean; // group 41 (omitted at 1); Fit (72=5), or Aligned (72=3) when uniform, replaces it
     } = {},
   ): void {
-    const clean = sanitizeDxfText(text);
-    // `height <= 0` alone lets NaN/Infinity through (both compare false), and
-    // `fmt` would then write them as the deterministic '0.0' fallback — i.e. a
-    // zero-height, invisible TEXT entity, exactly what the guard exists to
-    // skip. Reject non-finite heights outright instead.
+    const full = sanitizeDxfText(text);
+    const { text: clean, cut } = truncateDxfText(full);
+    const appliedFitTo = clean === full ? options.fitTo : undefined; // a cut or trimmed label is not stretched over the full one's span
+    // `height <= 0` alone lets NaN/Infinity through (both compare false), and `fmt` would write
+    // them as its '0.0' fallback: a zero-height, invisible TEXT entity. Reject non-finite heights.
     if (!clean.trim() || !Number.isFinite(height) || height <= 0) return;
-    this.extend(position); if (options.fitTo) this.extend(options.fitTo); // the fitted span is extent too
+    if (cut) this.warnOnce('text-cut', `TEXT over the R12 255-byte limit was cut: ${JSON.stringify(text.slice(0, 60))}${text.length > 60 ? '…' : ''}`);
+    this.extend(position); if (options.fitTo) this.extend(options.fitTo); // the fitted span is extent too, cut or not
+    const [hCode, vCode] = appliedFitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
+    const alignPoint = hCode !== 0 || vCode !== 0 ? appliedFitTo ?? position : undefined;
+    const colorGroup = this.colorOverrideGroup(layer, options.colorOverride);
     const rotationDeg = options.rotationDeg ?? 0;
-    const [hCode, vCode] = options.fitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
-    const needsAlignPoint = hCode !== 0 || vCode !== 0;
-    const colorGroup = this.colorOverrideGroup(options.colorOverride);
-    const widthScale = options.fitTo ? undefined : dxfWidthFactor(options.widthScale);
+    const widthScale = appliedFitTo ? undefined : dxfWidthFactor(options.widthScale);
     this.entities.push(() => {
       let s =
         '0\nTEXT\n8\n' + layer + '\n' + colorGroup +
         '10\n' + fmt(position.x) + '\n20\n' + fmt(position.y) + '\n30\n0.0\n' +
         '40\n' + fmt(height) + '\n1\n' + clean + '\n' + (widthScale ? '41\n' + fmt(widthScale) + '\n' : '') +
         '50\n' + fmt(rotationDeg) + '\n' +
-        '72\n' + hCode + '\n' +
-        '73\n' + vCode + '\n';
-      if (needsAlignPoint) {
-        s += '11\n' + fmt((options.fitTo ?? position).x) + '\n21\n' + fmt((options.fitTo ?? position).y) + '\n31\n0.0\n';
-      }
+        '72\n' + hCode + '\n73\n' + vCode + '\n';
+      if (alignPoint) s += '11\n' + fmt(alignPoint.x) + '\n21\n' + fmt(alignPoint.y) + '\n31\n0.0\n';
       return s;
     });
   }
@@ -335,7 +329,8 @@ export class DxfWriter {
   }
 
   private buildLtypeTable(): string {
-    let s = '0\nTABLE\n2\nLTYPE\n70\n2\n';
+    const usesCenter = [...this.layers.values()].some((l) => l.linetype === 'CENTER');
+    let s = '0\nTABLE\n2\nLTYPE\n70\n' + (usesCenter ? 3 : 2) + '\n';
     s += '0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n';
     // Dash 0.2, gap 0.1 (metres) — a reasonable default at typical drawing
     // scale. R12 pattern elements are plain `49` lengths; group 74
@@ -344,6 +339,8 @@ export class DxfWriter {
     s +=
       '0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n0.3\n' +
       '49\n0.2\n49\n-0.1\n';
+    // Chain-dotted (long dash, dot) for design-grid axes (#12776).
+    if (usesCenter) s += '0\nLTYPE\n2\nCENTER\n70\n0\n3\nCenter line\n72\n65\n73\n4\n40\n0.85\n49\n0.6\n49\n-0.1\n49\n0.05\n49\n-0.1\n';
     s += '0\nENDTAB\n';
     return s;
   }

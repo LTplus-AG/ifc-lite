@@ -5,7 +5,7 @@
 /** IDS (Information Delivery Specification) types, per buildingSMART IDS 1.0. */
 
 import type { IDSConstraint } from './constraint-types.js';
-import type { IDS11FacetInstructions as Ins, IDS11FacetUri as Uri, IDSPreviewFlags } from './preview/types.js';
+import type { IDS11FacetInstructions, IDS11FacetUri, IDSPreviewFlags } from './preview/types.js';
 
 // ============================================================================
 // IDS Document Structure
@@ -131,7 +131,7 @@ export type IDSFacet =
 export type FacetType = IDSFacet['type'];
 
 /** Entity facet - match by IFC entity type */
-export interface IDSEntityFacet extends Ins {
+export interface IDSEntityFacet extends IDS11FacetInstructions {
   type: 'entity';
   /** Entity type name constraint (e.g., "IFCWALL") */
   name: IDSConstraint;
@@ -140,7 +140,7 @@ export interface IDSEntityFacet extends Ins {
 }
 
 /** Attribute facet - match by IFC attribute value */
-export interface IDSAttributeFacet extends Ins {
+export interface IDSAttributeFacet extends IDS11FacetInstructions {
   type: 'attribute';
   /** Attribute name constraint (e.g., "Name", "Description") */
   name: IDSConstraint;
@@ -149,7 +149,7 @@ export interface IDSAttributeFacet extends Ins {
 }
 
 /** Property facet - match by property set and property value */
-export interface IDSPropertyFacet extends Ins, Uri {
+export interface IDSPropertyFacet extends IDS11FacetInstructions, IDS11FacetUri {
   type: 'property';
   /** Property set name constraint */
   propertySet: IDSConstraint;
@@ -162,7 +162,7 @@ export interface IDSPropertyFacet extends Ins, Uri {
 }
 
 /** Classification facet - match by classification reference */
-export interface IDSClassificationFacet extends Ins, Uri {
+export interface IDSClassificationFacet extends IDS11FacetInstructions, IDS11FacetUri {
   type: 'classification';
   /** Optional classification system name constraint */
   system?: IDSConstraint;
@@ -171,14 +171,14 @@ export interface IDSClassificationFacet extends Ins, Uri {
 }
 
 /** Material facet - match by material assignment */
-export interface IDSMaterialFacet extends Ins, Uri {
+export interface IDSMaterialFacet extends IDS11FacetInstructions, IDS11FacetUri {
   type: 'material';
   /** Optional material value/name constraint */
   value?: IDSConstraint;
 }
 
 /** PartOf facet - match by spatial/compositional relationship */
-export interface IDSPartOfFacet extends Ins {
+export interface IDSPartOfFacet extends IDS11FacetInstructions {
   type: 'partOf';
   /** Relationship type (normalised; defaults to `IfcRelContainedInSpatialStructure` when unrecognised). */
   relation: PartOfRelation;

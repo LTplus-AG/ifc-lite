@@ -9,14 +9,13 @@
  * the element's `expressId`; the renderer recolours them from this map.
  */
 
-import { capHighlightKey, type RenderOptions } from '@ifc-lite/renderer';
+import { capHighlightKey, type RenderOptions } from '@ifc-lite/renderer/core';
 import type { ThemeMode } from '@/store/slices/uiSlice';
 import { OVERLAY_PALETTES, tokenToRgba } from '@/lib/viewport-ui/overlay-theme';
 
 type Rgba = readonly [number, number, number, number];
 
-/** The cap fills per theme (sRGB-direct): the selection takes `highlight-primary`,
- *  the hovered element the lighter `highlight-muted` wash. */
+/** Section caps use the selection blue and a lighter hover wash in sRGB-direct. */
 function capHighlightColors(theme: ThemeMode): { selection: Rgba; hover: Rgba } {
   const palette = OVERLAY_PALETTES[theme];
   return { selection: tokenToRgba(palette['highlight-primary']), hover: tokenToRgba(palette['highlight-muted']) };
@@ -42,7 +41,7 @@ export function sectionCapHighlight(
   selectedModelIndex?: number,
 ): NonNullable<RenderOptions['capHighlight']> | null {
   if (state.activeTool !== 'section') return null;
-  const { selection: CAP_SELECTION_COLOR, hover: CAP_HOVER_COLOR } = capHighlightColors(state.theme);
+  const { selection, hover } = capHighlightColors(state.theme);
   const out = new Map<string, Rgba>();
   const hovered = state.hoverHighlightEnabled ? state.hoverState.entityId : null;
   // An element that is also selected (in the hovered element's model, or in any model when the
@@ -51,8 +50,8 @@ export function sectionCapHighlight(
   const hoverModel = state.hoverState.modelIndex;
   const hoverIsSelected = hovered != null && (selectedModelIndex === undefined || selectedModelIndex === hoverModel)
     && (hovered === selectedId || selectedIds?.has(hovered) === true);
-  if (hovered != null && !hoverIsSelected) out.set(capHighlightKey(hoverModel, hovered), CAP_HOVER_COLOR);
-  if (selectedId != null) out.set(capHighlightKey(selectedModelIndex, selectedId), CAP_SELECTION_COLOR);
-  if (selectedIds) for (const id of selectedIds) out.set(capHighlightKey(selectedModelIndex, id), CAP_SELECTION_COLOR);
+  if (hovered != null && !hoverIsSelected) out.set(capHighlightKey(hoverModel, hovered), hover);
+  if (selectedId != null) out.set(capHighlightKey(selectedModelIndex, selectedId), selection);
+  if (selectedIds) for (const id of selectedIds) out.set(capHighlightKey(selectedModelIndex, id), selection);
   return out.size > 0 ? out : null;
 }

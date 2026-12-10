@@ -23,15 +23,17 @@ import type {
   ProfileEntry,
   MeshOutline2D,
 } from './types.js';
-import { DEFAULT_SECTION_CONFIG } from './types.js';
+import { createSectionConfig } from './section-config.js';
 import { HatchGenerator } from './hatch-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import type { SVGExportOptions } from './svg-exporter.js';
 import { GPUSectionCutter } from './gpu-section-cutter.js';
 import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.js';
 import { DrawingSession } from './drawing-session.js';
+import type { LikeCutKey } from './cut-join.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
-import { generateWithOpeningSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import type { LevelStorey, LevelMarkerOptions } from './level-markers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -73,10 +75,32 @@ export interface GeneratorOptions {
    * can sit behind other geometry and must print dashed.
    */
   extraLines?: DrawingLine[];
+  /**
+   * Which cut polygons draw as one region where they touch (no mitre line at
+   * an L corner, no line across a T): a key per polygon, alike when equal,
+   * `null` never joined. Defaults to `sameMaterialCutKey` (walls, slabs, roofs
+   * and columns, each with its own kind, of one `IfcMaterial` id). `false`
+   * draws every polygon's own outline, as before. Polygons stay one per
+   * element and layer; a joined one carries `DrawingPolygon.outline`.
+   */
+  likeCuts?: LikeCutKey | false;
+  /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
+  maxPixelSize?: number;
+  /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
+  maxPixels?: number;
   /** Progress callback */
   onProgress?: (stage: string, progress: number) => void;
   /** Abandons the drawing between batches: the promise rejects with the signal's reason. */
   signal?: AbortSignal;
+  /**
+   * Storeys to mark with level markers (#12707). Opt-in: unset, the drawing
+   * carries none. Only a cardinal vertical section or elevation gets them; see
+   * `withLevelMarkers`. Applied when the drawing is finished, on a batch session
+   * (`beginDrawing`) as on `generateFromSource`.
+   */
+  levelStoreys?: readonly LevelStorey[];
+  /** How the level markers are drawn and labelled (with `levelStoreys`). */
+  levelMarkerOptions?: LevelMarkerOptions;
 }
 
 const DEFAULT_OPTIONS: GeneratorOptions = {
@@ -221,30 +245,13 @@ export class Drawing2DGenerator {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Create a section configuration from simple parameters
- */
-export function createSectionConfig(
-  axis: 'x' | 'y' | 'z',
-  position: number,
-  options: Partial<Omit<SectionConfig, 'plane'>> = {}
-): SectionConfig {
-  return {
-    plane: {
-      axis,
-      position,
-      flipped: false,
-    },
-    ...DEFAULT_SECTION_CONFIG,
-    ...options,
-  };
-}
-
-/**
  * Quick helper to generate a floor plan. `elevation` is the render-frame Y of
  * the cut, or a {@link StoreyCut} height above a storey floor, which is moved
  * into that frame with {@link storeyCutElevation}. With `openingSymbols`, a
  * door swing uses the element's total height and a window frame requires a
- * mesh piece that spans the cut.
+ * mesh piece that spans the cut. With `stairArrows`, each drawn stair flight
+ * that rises along one straight run gets a walking-line UP arrow over its drawn
+ * treads; see {@link PlanSymbolOptions.stairArrows} (#12694).
  */
 export async function generateFloorPlan(
   meshes: MeshData[],
@@ -260,20 +267,21 @@ export async function generateFloorPlan(
     const config = createSectionConfig('y', cutY, { projectionDepth: 3, scale: 100 });
     // Select the Model-view meshes first: dropping symbolized doors and windows
     // must not change which type-library geometry generate() keeps.
-    return await generateWithOpeningSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
+    return await generateWithPlanSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }
 }
 
 /**
- * Quick helper to generate a section
+ * Quick helper to generate a section or elevation. With `openingSymbols`, a door or window facing the view gets
+ * its dashed opening lines (`planSymbols` of kind `opening-lines`, #13064); see {@link PlanSymbolOptions}.
  */
 export async function generateSection(
   meshes: MeshData[],
   axis: 'x' | 'z',
   position: number,
-  options?: Partial<GeneratorOptions>
+  options?: Partial<GeneratorOptions> & PlanSymbolOptions
 ): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   try {
@@ -284,7 +292,7 @@ export async function generateSection(
       scale: 100,
     });
 
-    return await generator.generate(meshes, config, options);
+    return await generateWithPlanSymbols(meshes, config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

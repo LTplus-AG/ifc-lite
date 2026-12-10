@@ -202,7 +202,6 @@ const x = 1;
     expect(result).not.toContain('import');
     expect(result).not.toContain('./utils.js');
     expect(result).toContain('const x = 1');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`${result}\nreturn x;`)()).toBe(1);
   });
 
@@ -215,7 +214,6 @@ const y = 2;
     expect(result).not.toContain('import');
     expect(result).not.toContain('* as utils');
     expect(result).toContain('const y = 2');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`${result}\nreturn y;`)()).toBe(2);
   });
 
@@ -228,7 +226,6 @@ const z = 3;
     expect(result).not.toContain('import');
     expect(result).not.toContain('./setup.js');
     expect(result).toContain('const z = 3');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`${result}\nreturn z;`)()).toBe(3);
   });
 
@@ -237,7 +234,6 @@ const z = 3;
     const result = await transpileTypeScript(code);
     expect(result).not.toContain('export');
     expect(result).toContain('const total');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`${result}\nreturn total;`)()).toBe(42);
   });
 
@@ -246,7 +242,6 @@ const z = 3;
     const result = await transpileTypeScript(code);
     expect(result).not.toContain('export');
     expect(result).not.toContain('default');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`return ${result}`)()).toBe(99);
   });
 
@@ -259,7 +254,6 @@ const done = true;
     expect(result).not.toContain('export');
     expect(result).not.toContain('./other.js');
     expect(result).toContain('const done = true');
-    // eslint-disable-next-line no-new-func
     expect(new Function(`${result}\nreturn done;`)()).toBe(true);
   });
 });

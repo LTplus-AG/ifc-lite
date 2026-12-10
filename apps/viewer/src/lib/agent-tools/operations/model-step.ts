@@ -14,7 +14,7 @@ import { buildMergeInputs } from '@/components/viewer/export-merge-inputs';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { operation, viewerOperation } from './contract';
 import { exportMetadata } from './exports-common';
-import { exportGuard, refuseComposedLayer } from './export-native-runtime';
+import { exportGuard } from './export-native-runtime';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 interface Options {
@@ -49,7 +49,7 @@ export const stepExportOperations = [
         isolatedEntityIds: i.visible_only ? visibility.isolatedLocalIds : undefined,
         georefMutations: i.apply_mutations ? state.georefMutations.get(id) : undefined,
         application: 'ifc-lite', description: 'Exported through native viewer operations', onProgress: () => current() },
-      scheduleState: { scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited, scheduleSourceModelId: state.scheduleSourceModelId },
+      scheduleState: { scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited, scheduleSourceModelId: state.scheduleSourceModelId, loadedModelCount: state.models.size },
     });
     current();
     const file = await packagePortableIfcAsync(id, result.content, result.resources);
@@ -61,7 +61,6 @@ export const stepExportOperations = [
   } as unknown as JSONSchemaType<Options & { model_ids: string[]; unit_reconciliation: 'auto' | 'normalize' | 'assume-shared' }>, async (i, c) => {
     if (!i.include_geometry) throw invalidInput('conflict', 'The native merged STEP workflow always includes its source geometry; use the single-model geometry option instead.');
     const current = exportGuard(c, i.model_ids, i.visible_only); current();
-    for (const id of i.model_ids) refuseComposedLayer(id, i.model_ids);
     const state = useViewerStore.getState();
     const models = i.model_ids.map(id => { const model = state.models.get(id); if (!model || model.gaussianSplat) throw invalidInput('unknown-target', `No exportable native model: ${id}`); return model; });
     retainedGuard(i.model_ids, i.visible_only, i.include_geometry);

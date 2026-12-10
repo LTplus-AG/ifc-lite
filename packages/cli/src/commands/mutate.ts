@@ -11,7 +11,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, parseExpressId } from '../output.js';
 import { createSourceMutationView } from './mutation-base.js';
 import { StepExporter } from '@ifc-lite/export';
 import { PropertyValueType, findAttribute, type IfcSchemaVersion } from '@ifc-lite/data';
@@ -165,7 +165,8 @@ export async function mutateCommand(args: string[]): Promise<void> {
   let targets: any[] = [];
 
   if (idStr) {
-    const expressId = parseInt(idStr, 10);
+    const expressId = parseExpressId(idStr);
+    if (expressId === undefined) fatal(`--id must be an express ID such as 42 or #42, got "${idStr}" (a GlobalId is not accepted)`);
     const entity = bim.entity({ modelId: 'default', expressId });
     if (!entity) fatal(missingEntityMessage(expressId, scanCompletenessWarnings(store)));
     targets = [entity];
@@ -243,6 +244,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
   const result = exporter.export({
     schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
     applyMutations: true,
+    preserveSource: attributeMutations.length === 0,
   });
 
   // Apply attribute mutations via STEP text post-processing

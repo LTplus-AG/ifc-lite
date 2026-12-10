@@ -64,6 +64,7 @@ import type { ExtractedPropertySets } from './comparePropertySets.js';
 import { buildDataInput } from './buildDataInput.js';
 export { AUTHORED_KEY_PREFIX } from './authoredKeys.js';
 import { worldPlacementFingerprint, type PlacementComposeCache } from './worldPlacement.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /**
  * Adapter handle threaded through the diff onto each {@link CompareDiffEntry}.
@@ -296,7 +297,7 @@ export async function buildEntityFingerprints(
     // periodically or the whole placement pass blocks the main thread before
     // the first fingerprint yield is ever reached.
     if (++scanned % 1500 === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldForPaint();
     }
   }
 
@@ -362,7 +363,7 @@ export async function buildEntityFingerprints(
     // the viewport stays responsive and the "Comparing…" spinner keeps
     // animating instead of the UI freezing (#924).
     if (++processed % 1500 === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldForPaint();
     }
   }
 
@@ -372,7 +373,7 @@ export async function buildEntityFingerprints(
   for (let start = 0; start < inputs.length; start += 1500) {
     const hashes = buildFingerprintBatch(inputs.slice(start, start + 1500));
     for (let i = 0; i < hashes.length; i++) Object.assign(fingerprints[start + i], hashes[i]);
-    if (start + 1500 < inputs.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (start + 1500 < inputs.length) await yieldForPaint();
   }
   return fingerprints;
 }

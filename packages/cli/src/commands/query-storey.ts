@@ -15,6 +15,7 @@
  * from the result depending on array order).
  */
 
+import type { BimContext, EntityData } from '@ifc-lite/sdk';
 import { fatal } from '../output.js';
 
 /**
@@ -39,19 +40,32 @@ import { fatal } from '../output.js';
  * Exits via `fatal()` (never returns) if no storey matches at all, or if the
  * substring tier matches storeys with different Names.
  */
-export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
+export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<number> {
+  const storeyIds = new Set<number>();
+  for (const storey of resolveStoreys(bim, storeyFilter)) {
+    for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
+  }
+  return storeyIds;
+}
+
+/**
+ * The storeys `--storey <filter>` names, by the resolution order above. Shared
+ * by every path that takes `--storey` (`query` entity listing and `--spatial`)
+ * so none of them can answer for a name that matches nothing.
+ */
+export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityData[] {
   const storeys = bim.storeys();
-  const byExpressId = storeys.find((s: any) => String(s.ref.expressId) === storeyFilter);
-  let matchedStoreys: any[];
+  const byExpressId = storeys.find((s) => String(s.ref.expressId) === storeyFilter);
+  let matchedStoreys: EntityData[];
   if (byExpressId) {
     matchedStoreys = [byExpressId];
   } else {
-    const exactNameMatches = storeys.filter((s: any) => s.name === storeyFilter);
+    const exactNameMatches = storeys.filter((s) => s.name === storeyFilter);
     if (exactNameMatches.length > 0) {
       matchedStoreys = exactNameMatches;
     } else {
-      matchedStoreys = storeys.filter((s: any) => s.name.toLowerCase().includes(storeyFilter.toLowerCase()));
-      const distinctNames = [...new Set(matchedStoreys.map((s: any) => s.name))];
+      matchedStoreys = storeys.filter((s) => s.name.toLowerCase().includes(storeyFilter.toLowerCase()));
+      const distinctNames = [...new Set(matchedStoreys.map((s) => s.name))];
       if (distinctNames.length > 1) {
         fatal(
           `Storey "${storeyFilter}" is ambiguous: it matches ${distinctNames.length} differently named storeys ` +
@@ -61,12 +75,39 @@ export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
     }
   }
   if (matchedStoreys.length === 0) {
-    const names = storeys.map((s: any) => s.name).filter(Boolean).join(', ');
+    const names = storeys.map((s) => s.name).filter(Boolean).join(', ');
     fatal(`Storey "${storeyFilter}" not found. Available: ${names || '(none)'}`);
   }
-  const storeyIds = new Set<number>();
-  for (const storey of matchedStoreys) {
-    for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
+  return matchedStoreys;
+}
+
+/**
+ * One distinct `--spatial` tree key per storey, in order. Storeys can legally
+ * share a Name (siblings under different buildings), and keying by Name alone
+ * would let the later storey overwrite the earlier one's elements. Every key
+ * that more than one storey would get is suffixed with that storey's
+ * expressId, and this repeats until all keys are unique, so a generated key
+ * that equals another storey's literal Name (`Level 1 #5`) is resolved too.
+ * Only different storeys count as colliding, and each round lengthens their
+ * keys with an id that differs per storey, so it terminates.
+ */
+export function storeyTreeKeys(storeys: EntityData[]): string[] {
+  const keys = storeys.map((s) => s.name || `Storey #${s.ref.expressId}`);
+  for (;;) {
+    // Distinct storeys per key: the same storey listed twice shares a key harmlessly.
+    const owners = new Map<string, Set<number>>();
+    for (const [i, k] of keys.entries()) {
+      const ids = owners.get(k) ?? new Set<number>();
+      ids.add(storeys[i].ref.expressId);
+      owners.set(k, ids);
+    }
+    let changed = false;
+    for (const [i, k] of keys.entries()) {
+      if ((owners.get(k)?.size ?? 0) > 1) {
+        keys[i] = `${k} #${storeys[i].ref.expressId}`;
+        changed = true;
+      }
+    }
+    if (!changed) return keys;
   }
-  return storeyIds;
 }

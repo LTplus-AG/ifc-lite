@@ -65,3 +65,31 @@ describe('findQuantityInSets', () => {
     expect(findQuantityInSets(sets, 'Qto_WallBaseQuantities', 'GrossVolume')).toBeUndefined();
   });
 });
+
+describe('findQuantityInSets legacy BaseQuantities fallback', () => {
+  it('reads an IFC2X3 BaseQuantities set for a Qto_<X>BaseQuantities lookup', () => {
+    const sets: QtoSets = [
+      { name: 'BaseQuantities', quantities: [{ name: 'NetFloorArea', value: 92.8 }] },
+    ];
+
+    expect(findQuantityInSets(sets, 'Qto_SpaceBaseQuantities', 'NetFloorArea')?.value).toBe(92.8);
+  });
+
+  it('prefers an exact Qto_ set over BaseQuantities', () => {
+    const sets: QtoSets = [
+      { name: 'BaseQuantities', quantities: [{ name: 'NetFloorArea', value: 1 }] },
+      { name: 'Qto_SpaceBaseQuantities', quantities: [{ name: 'NetFloorArea', value: 2 }] },
+    ];
+
+    expect(findQuantityInSets(sets, 'Qto_SpaceBaseQuantities', 'NetFloorArea')?.value).toBe(2);
+  });
+
+  it('does not alias other set names to BaseQuantities', () => {
+    const sets: QtoSets = [
+      { name: 'BaseQuantities', quantities: [{ name: 'NetFloorArea', value: 92.8 }] },
+    ];
+
+    expect(findQuantityInSets(sets, 'Qto_SpaceBaseQuantities_Custom', 'NetFloorArea')).toBeUndefined();
+    expect(findQuantityInSets(sets, 'Pset_Whatever', 'NetFloorArea')).toBeUndefined();
+  });
+});

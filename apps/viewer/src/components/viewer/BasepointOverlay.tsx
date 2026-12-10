@@ -73,11 +73,9 @@ export function BasepointOverlay() {
   }, [models, anchorModelIdOverride, georefMutations]);
 
   // Recompute every model's IFC-origin viewer position when the inputs change.
+  if (!showModelBasepoints && dots.length > 0) setDots([]);
   useEffect(() => {
-    if (!showModelBasepoints) {
-      setDots([]);
-      return;
-    }
+    if (!showModelBasepoints) return;
 
     let cancelled = false;
 
@@ -115,7 +113,6 @@ export function BasepointOverlay() {
     })();
 
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showModelBasepoints, models, anchorInput, georefMutations]);
 
   if (!showModelBasepoints) return null;

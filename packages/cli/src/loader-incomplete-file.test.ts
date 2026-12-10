@@ -83,6 +83,26 @@ describe('a complete file with no entities is refused too', () => {
     );
     expect(stderr).toMatch(/no DATA section/);
   });
+
+  // The tolerant parser skips what it cannot read, so these parsed to an empty
+  // store and `info` answered "Entities: 0" with exit 0 (#12226 follow-up).
+  const withData = (data: string) =>
+    `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${data}ENDSEC;\nEND-ISO-10303-21;\n`;
+  it.each([
+    ['a garbage record', '#1=garbage;\n'],
+    ['a line that is no record', 'this is not a record\n'],
+  ])('rejects a DATA section holding only %s', async (_, data) => {
+    expect(await rejectionFor(withData(data))).toMatch(/no record the parser can read/);
+  });
+
+  // ifc-lite writes these itself (a delta export with no changes), and `diff` takes one as an empty side.
+  it('still loads an empty DATA section as an empty model', async () => {
+    expect(await rejectionFor(withData('/* nothing changed */\n'))).toBeNull();
+  });
+
+  it('still loads good records next to an unreadable one', async () => {
+    expect(await rejectionFor(withData("#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n#2=garbage;\n"))).toBeNull();
+  });
 });
 
 describe('well-formed files still load', () => {

@@ -29,7 +29,7 @@ export function GeneralSection() {
   return (
     <div className="space-y-4">
       <SettingsGroup title={t('settings.general.appearanceTitle')}>
-        <SettingsRow label={t('settings.general.theme')}>
+        <SettingsRow compactChoice label={t('settings.general.theme')}>
           <SettingsChoice<ThemePreference>
             id="settings-theme"
             label={t('settings.general.theme')}

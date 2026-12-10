@@ -32,7 +32,7 @@ export type HatchPatternType =
 export interface HatchPattern {
   /** Pattern type */
   type: HatchPatternType;
-  /** Line spacing in mm at 1:1 scale */
+  /** Line spacing in millimetres on the printed sheet (paper mm), at every drawing scale */
   spacing: number;
   /** Primary angle in degrees */
   angle: number;
@@ -370,7 +370,7 @@ export const TYPE_LINE_WEIGHTS: Record<string, Partial<Record<LineCategory, numb
 export function getLineStyle(category: LineCategory, ifcType?: string): LineStyle {
   const baseStyle = LINE_STYLES[category];
 
-  if (ifcType && TYPE_LINE_WEIGHTS[ifcType]) {
+  if (ifcType && Object.hasOwn(TYPE_LINE_WEIGHTS, ifcType)) {
     const override = TYPE_LINE_WEIGHTS[ifcType][category];
     if (override !== undefined) {
       return { ...baseStyle, weight: override };

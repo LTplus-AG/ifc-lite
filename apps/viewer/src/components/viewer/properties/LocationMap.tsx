@@ -18,6 +18,7 @@ import { useLocationMapReady } from './use-location-map-ready.js';
 import { LocationMapWaiting } from './LocationMapWaiting.js';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Map as MapIcon, MapPinOff, Search, Mountain, MapPin, X, Check } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Spinner } from '@/components/ui/spinner';
@@ -26,7 +27,7 @@ import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { reprojectFromLatLon, queryTerrainElevation, computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
-import { buildKmzForResolvedGeoref } from '@/lib/geo/kmz-export';
+import { buildKmzForResolvedGeoref, kmzDocumentName } from '@/lib/geo/kmz-export';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter';
 import type { InstancedModelRange } from '@/utils/instancedExport';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
@@ -74,7 +75,7 @@ export interface LocationMapProps {
    * range instead.
    */
   instancedModelRange?: InstancedModelRange | null;
-  modelName?: string; // the displayed model's; the KMZ download is filed under it (#5833)
+  modelName?: string; // the displayed model's; the KMZ download and its document are named after it (#5833, #12221)
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1 (metres). */
   lengthUnitScale?: number;
   /** Whether georeference origin editing is enabled */
@@ -218,12 +219,10 @@ export function LocationMap({
   const footprintRef = useRef<[number, number][] | null>(null);
 
   // Compute building footprint from bounding box
+  if (useChanged([mapConversion, projectedCRS, coordinateInfo, lengthUnitScale])) setFootprint(null);
   useEffect(() => {
-    if (!mapConversion || !projectedCRS || !coordinateInfo) {
-      setFootprint(null);
-      footprintRef.current = null;
-      return;
-    }
+    footprintRef.current = null;
+    if (!mapConversion || !projectedCRS || !coordinateInfo) return;
 
     let cancelled = false;
 
@@ -488,7 +487,8 @@ export function LocationMap({
       // If footprint was already computed before the map was created, add it now
       if (footprintRef.current) {
         map.once('load', () => {
-          addFootprintToMap(map, footprintRef.current!);
+          const current = footprintRef.current;
+          if (current) addFootprintToMap(map, current);
         });
       }
     }).catch(err => {
@@ -576,7 +576,7 @@ export function LocationMap({
         // loaded model's instanced occurrences leak into this one export (PR
         // #2878 review).
         instancedModelRange,
-        name: t('properties.modelMetadata.ifcModel'),
+        name: kmzDocumentName(modelName), // as the Export KMZ dialog names it; it was always "IFC Model", a GLB or a .3dm included (#12221)
       }, createKmzProcessor);
       if (typeof kmz === 'string') {
         toast.error(t('properties.locationMap.kmzExportFailedWithReason', { reason: kmz }));

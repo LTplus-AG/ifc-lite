@@ -31,7 +31,7 @@ import {
 } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { createHeadlessContext } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson, validateLimit, positionals } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, validateLimit, positionals, parseExpressId } from '../output.js';
 
 const USAGE =
   'Usage: ifc-lite anonymize <file.ifc> --out F\n' +
@@ -96,8 +96,8 @@ export async function anonymizeCommand(args: string[]): Promise<void> {
   for (const token of getAllFlags(args, '--id').flatMap((v) => v.split(','))) {
     const t = token.trim();
     if (!t) continue;
-    const expressId = parseInt(t.startsWith('#') ? t.slice(1) : t, 10);
-    if (Number.isNaN(expressId) || !bim.entity({ modelId: 'default', expressId })) {
+    const expressId = parseExpressId(t);
+    if (expressId === undefined || !bim.entity({ modelId: 'default', expressId })) {
       fatal(`--id: entity not found: ${token}`);
       return;
     }

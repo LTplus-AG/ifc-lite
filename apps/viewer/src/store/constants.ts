@@ -249,7 +249,7 @@ export const UI_DEFAULTS = {
   /** Default active tool */
   ACTIVE_TOOL: 'select',
   /** Stored theme preference (`ifclite-theme`, legacy key migrated once); `system` when unset */
-  THEME_PREFERENCE: readThemePreference(typeof window === 'undefined' ? undefined : window.localStorage),
+  THEME_PREFERENCE: readThemePreference(),
   HOVER_TOOLTIPS_ENABLED: false, // default hover tooltips state
   HOVER_HIGHLIGHT_ENABLED: true, // pre-highlight outline (#5390), on by default, independent of tooltips
   /** Global visual enhancement kill switch */

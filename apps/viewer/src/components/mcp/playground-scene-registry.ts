@@ -302,7 +302,6 @@ export function buildEntityRecords(
         // Optional metadata enrichment — if EntityNode regresses, fall
         // back to the geometry-derived fields (already populated).
         // Surface at debug level so a real parser issue isn't silent.
-        // eslint-disable-next-line no-console
         console.debug('[playground-viewer] EntityNode metadata lookup failed', { expressId: md.expressId, err });
       }
     }

@@ -104,9 +104,7 @@ function ModelReportCard({
         <span className={cn('shrink-0 text-2xs font-medium', status.className)}>{t(status.labelKey)}</span>
       </div>
       <div className="mt-0.5 text-2xs text-muted-foreground">
-        {report.schemaVersion}
-        {report.loadFormat ? ` · ${report.loadFormat}` : ''}
-        {report.loadPath ? ` · ${report.loadPath}` : ''}
+        {[report.schemaVersion, report.loadFormat, report.loadPath].filter(Boolean).join(' · ')}
         {report.tessellationTier ? t('loadReportPanel.tierSuffix', { tier: report.tessellationTier }) : ''}
         {report.skipSmallCuts ? t('loadReportPanel.fastModeSuffix') : ''}
       </div>
@@ -165,7 +163,7 @@ export function LoadReportPanel({ onClose }: LoadReportPanelProps) {
           <Download className="h-3.5 w-3.5" />
         </IconButton>
         {onClose && (
-          <IconButton label={t('loadReportPanel.closeTitle')} className="h-6 w-6" onClick={onClose}>
+          <IconButton label={t('common.close')} className="h-6 w-6" onClick={onClose}>
             <X className="h-3.5 w-3.5" />
           </IconButton>
         )}

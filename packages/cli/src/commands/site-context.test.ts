@@ -261,6 +261,26 @@ describe('ifc-lite site-context refusals', () => {
     expect(await refusal([p('nogeoref.ifc'), '--out', p('x.glb')])).toMatch(/needs an IfcMapConversion to EPSG:2056.*--centre E,N/);
   });
 
+  it('refuses an IFC2X3 ePset_RigidOperation like an IfcRigidOperation: no map conversion (#12262)', async () => {
+    await writeFile(p('rigid-epset.ifc'), `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1mj5Hja8yfJfRTJSXP39EZ',$,'P',$,$,$,$,$,$);
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);
+#16=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11));
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+ENDSEC;
+END-ISO-10303-21;
+`);
+    expect(await refusal([p('rigid-epset.ifc'), '--out', p('x.glb')])).toMatch(/an ePSet_RigidOperation, not a map conversion/);
+  });
+
   it('refuses a vertical datum other than LN02', async () => {
     expect(await refusal([p('lhn95.ifc'), '--out', p('x.glb')])).toMatch(/LHN95.*refusing to mix height systems/);
   });

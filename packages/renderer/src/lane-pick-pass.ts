@@ -70,7 +70,10 @@ export class LanePickPass {
    * pass stays off and large models keep the CPU raycast.
    */
   private validated = false;
+  private validationDone = false;
+  private readonly validationReady: Promise<void>;
   get ready(): boolean { return this.validated; }
+  whenReady(): Promise<void> | null { return this.validationDone ? null : this.validationReady; }
 
   /** Throws when pipeline creation throws; `Picker` then leaves the pass off. */
   constructor(private readonly device: GPUDevice, private readonly extraClipBuffer: GPUBuffer) {
@@ -119,11 +122,15 @@ export class LanePickPass {
       void settle().catch((scopeError: unknown) => console.warn('[LanePickPass] error scope cleanup failed:', scopeError));
       throw err;
     }
-    void settle().then(([validation, internal]) => {
+    this.validationReady = settle().then(([validation, internal]) => {
       const error = validation ?? internal;
       if (error) console.warn('[LanePickPass] batch pick pipelines rejected; large models keep the CPU raycast:', error.message);
       else this.validated = true;
-    }, (err: unknown) => console.warn('[LanePickPass] could not confirm the batch pick pipelines; large models keep the CPU raycast:', err));
+      this.validationDone = true;
+    }, (err: unknown) => {
+      console.warn('[LanePickPass] could not confirm the batch pick pipelines; large models keep the CPU raycast:', err);
+      this.validationDone = true;
+    });
   }
 
   /**

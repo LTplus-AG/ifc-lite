@@ -121,7 +121,6 @@ export async function releaseRoomClaim(roomId: string, adminToken: string): Prom
     });
     return res.ok;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] releasing the unused room claim failed:', err);
     return false;
   }

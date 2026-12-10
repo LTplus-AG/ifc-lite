@@ -121,6 +121,18 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a missing DC term', json => { delete json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_0_COEF_0']; }, /SH_DEGREE_0_COEF_0/],
   ['an unknown splat attribute', json => { json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_1_COEF_5'] = 0; }, /unknown attribute/],
   ['SPZ compression', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz: {} }; }, /SPZ/],
+  // CesiumJS's tower sample: SPZ 2 required, its data only in the compressed stream (no accessor bufferViews).
+  ['required SPZ 2 compression', json => {
+    json.extensionsRequired = ['KHR_gaussian_splatting', 'KHR_gaussian_splatting_compression_spz_2'];
+    json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz_2: { bufferView: 0 } };
+    for (const accessor of json.accessors) delete accessor.bufferView;
+  }, /SPZ compression \(KHR_gaussian_splatting_compression_spz_2\)/],
+  ['SPZ compression listed only as required', json => { json.extensionsRequired = ['KHR_gaussian_splatting', 'KHR_gaussian_splatting_compression_spz']; }, /SPZ compression \(KHR_gaussian_splatting_compression_spz\)/],
+  // Not listed as required: admitted as a capture, it then failed decoding as "Degenerate Gaussian rotation".
+  ['SPZ 2 compression not listed as required', json => {
+    json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz_2: { bufferView: 0 } };
+    for (const accessor of json.accessors) delete accessor.bufferView;
+  }, /SPZ compression \(KHR_gaussian_splatting_compression_spz_2\)/],
   ['a linear colour space', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.colorSpace = 'lin_rec709_display'; }, /colorSpace/],
   ['a missing kernel', json => { delete json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.kernel; }, /kernel/],
   ['a TRIANGLES primitive', json => { json.meshes[0].primitives[0].mode = 4; }, /POINTS/],

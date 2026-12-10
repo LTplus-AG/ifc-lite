@@ -1,0 +1,17 @@
+{
+  "id": "140430628265",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 12)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "#     at async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n# Subtest: workspace undo and redo replay a real bulk edit and update palette availability (\\#8947)\nnot ok 7 - workspace undo and redo replay a real bulk edit and update palette availability (\\#8947)\n  ---\n  duration_ms: 633.349125\n  type: 'test'\n  location: '<repo>/apps/viewer/src/components/viewer/CommandPalette.author-hosts.test.tsx:10:8077'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    null !== 4\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 4\n  actual: ~\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (<repo>/apps/viewer/src/components/viewer/CommandPalette.author-hosts.test.tsx:189:10)\n    async Test.run (node:internal/test_runner/test:1054:7)\n…\n# skipped 0\n# todo 0\n# duration_ms 20486.532821\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 12\nThe first attempt failed. Retried once: **failed** (src/components/viewer/CommandPalette.author-hosts.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| workspace undo and redo replay a real bulk edit and update palette availability (#8947) | `src/components/viewer/CommandPalette.author-hosts.test.tsx` |\n| disables writer controls and explains Edit mode while preserving the export controls (#5901) | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| explains server property loading and failure as the write target changes (#10469) | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| keeps Write available to sweep this set after its last member leaves (#5901) | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| writes the property set when the panel button is clicked | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| downloads a CSV when the panel button is clicked | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| emits an IfcSpatialZone when the panel button is clicked | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\n| refuses a second click in the same tick as the first | `src/components/viewer/ZoneWriteBackControl.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

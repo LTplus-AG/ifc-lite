@@ -30,9 +30,7 @@ const require = createRequire(import.meta.url);
 
 // apache-arrow's browser export map hides the `.d.ts` from TS's strict
 // resolver, same as the modules under test.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let arrow: any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let parquet: any;
 
 beforeAll(async () => {

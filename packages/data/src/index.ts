@@ -130,11 +130,11 @@ export {
   findPropertySet,
   findDataType,
   findAttribute,
-  getAttributeXsdTypes,
   getInheritanceChain,
   isEntitySubtypeOf,
   RESERVED_PSET_PREFIXES,
 } from './ifc-schema/index.js';
+export { getAttributeXsdTypes } from './ifc-schema/attribute-xsd-types.js';
 export { expandTypeNamesToDescendants } from './ifc-schema/descendants.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser
@@ -175,6 +175,9 @@ export type {
 
 // Logging utilities
 export { createLogger, logger, type LogLevel, type LogContext } from './logger.js';
+
+// The one event-loop yield (#12214); scripts/check-yield-copies.mjs blocks copies.
+export { yieldForPaint, yieldToEventLoop, yieldToTask, yieldToTimer } from './yield-to-event-loop.js';
 
 // SAB-safe TextDecoder helper. Both Firefox and Chromium reject
 // `TextDecoder.decode()` on SharedArrayBuffer-backed views as a

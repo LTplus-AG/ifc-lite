@@ -102,7 +102,6 @@ function watchNetwork(sdk?: PostHog): { calls: string[]; restore: () => void } {
   navigator.sendBeacon = ((url: string | URL) => { calls.push(`beacon ${String(url)}`); return true; }) as typeof navigator.sendBeacon;
   XMLHttpRequest.prototype.open = function open(this: XMLHttpRequest, method: string, url: string | URL) {
     calls.push(`xhr ${method} ${String(url)}`);
-    // eslint-disable-next-line prefer-rest-params
     return originalOpen.apply(this, arguments as unknown as Parameters<typeof originalOpen>);
   } as typeof XMLHttpRequest.prototype.open;
   if (sdk) {

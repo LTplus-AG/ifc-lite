@@ -11,6 +11,8 @@
  */
 
 import { BsddNamespace } from '@ifc-lite/sdk';
+import { namesAuthor } from '@ifc-lite/bcf';
+import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import type { AgentTool, ReadyModel, ToolHost } from '@/lib/agent-tools/types';
 import type { LoadedPlaygroundModel } from './playground-dispatcher.js';
 
@@ -22,6 +24,13 @@ import type { LoadedPlaygroundModel } from './playground-dispatcher.js';
  * implementation but swap the base URL.
  */
 const PROXIED_BSDD = new BsddNamespace({ apiBase: '/api/bsdd' });
+
+/** A given BCF author must name someone; INVALID_INPUT like the MCP schema's `\S` pattern. */
+export function playgroundAuthor(value: unknown): string {
+  if (typeof value !== 'string') return 'ifc-lite-playground';
+  if (!namesAuthor(value)) throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'A BCF author must name someone; a blank one names nobody.' });
+  return value;
+}
 
 export function playgroundModelHandle(model: LoadedPlaygroundModel): ReadyModel {
   return {

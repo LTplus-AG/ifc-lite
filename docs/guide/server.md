@@ -181,7 +181,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v7` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v8` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -832,13 +832,13 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v7             # POST /parse JSON response
+{SHA256}-{filter}-json-v8             # POST /parse JSON response
 {SHA256}-{filter}-parquet-v8          # Geometry (default layout)
 {SHA256}-{filter}-parquet-v9          # Geometry (parquet_layout=shared-shapes)
 {SHA256}-{filter}-parquet-metadata-v6 # Metadata header
 {SHA256}-{filter}-datamodel-v9        # Properties & hierarchy
 {SHA256}-{filter}-datamodel-rooted-v9 # Same, rooted-only entities table (data_model_entities=rooted)
-{SHA256}-{filter}-symbolic-v4         # 2D symbol stream
+{SHA256}-{filter}-symbolic-v5         # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
@@ -1230,7 +1230,7 @@ Before #5750 those used a `text/plain` body or no body at all.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `BAD_REQUEST` | 400 | Malformed request: bad query value, bad path key, not multipart, or a gzip / `.ifcZIP` upload that does not decompress |
+| `BAD_REQUEST` | 400 | Malformed request: bad query value, bad path key, not multipart, a gzip / `.ifcZIP` upload that does not decompress, or an upload that is not IFC-SPF once decompressed (ifcXML, an empty file, other bytes, or no leading signature: after an optional UTF-8 BOM, whitespace and `/* */` comments, `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21` in any letter case, then optional whitespace or comments and `;`) |
 | `MISSING_FILE` | 400 | Multipart upload with no `file` field |
 | `MULTIPART_ERROR` | 400 | The multipart body could not be read |
 | `UNAUTHORIZED` | 401 | Bearer token missing or wrong |
@@ -1339,8 +1339,8 @@ try {
 - [API Reference](../api/typescript.md) - Complete API documentation
 - [Architecture](../architecture/overview.md) - System design details
 
-Symbolic sidecars are cached under `-symbolic-v4` and full JSON responses under
-`-json-v7`, which carry direct fill provenance. Existing Parquet geometry keys stay valid;
+Symbolic sidecars are cached under `-symbolic-v5` and full JSON responses under
+`-json-v8`, which carry direct fill provenance and each fill's authored `style`. Existing Parquet geometry keys stay valid;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
 

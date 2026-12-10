@@ -11,14 +11,15 @@ use crate::error::ApiError;
 use crate::AppState;
 use axum::extract::Multipart;
 use flate2::read::GzDecoder;
+use ifc_lite_core::parser::skip_step_trivia;
 use ifc_lite_processing::{IfcZipError, TessellationQuality};
 use std::borrow::Cow;
 use std::io::Read;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// Admit an upload and read it: the one sequence every upload route runs
-/// (#7676).
+/// Admit an upload, read it and refuse it unless it is IFC-SPF: the one
+/// sequence every upload route runs (#7676).
 ///
 /// Admission comes BEFORE the body is buffered: N concurrent large uploads
 /// each buffering the whole file is the outage it exists to prevent. Multipart
@@ -37,6 +38,7 @@ pub(crate) async fn admit_upload(
     let max_file_size_mb = state.config.max_file_size_mb;
     let admission = state.admission.acquire(max_file_size_mb as u64 * 1024 * 1024).await?;
     let (file, admission) = extract_file_holding(multipart, max_file_size_mb, admission).await?;
+    refuse_non_step(&file)?;
     Ok((admission, file))
 }
 
@@ -179,6 +181,21 @@ pub(crate) async fn extract_file_holding<H: Send + 'static>(
     Err(ApiError::MissingFile)
 }
 
+/// Refuse an unwrapped `.ifcZIP` model entry that is XML. The container may
+/// hold ifcXML, which nothing here reads: parsed as STEP it came back as an
+/// empty model with a 200. Only XML is refused, so every other entry parses
+/// exactly as the same bytes uploaded unzipped do.
+fn refuse_xml_entry(model: &[u8]) -> Result<(), ApiError> {
+    let body = model.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(model);
+    let start = ifc_lite_core::parser::skip_step_trivia(body, 0);
+    if start.is_some_and(|at| body.get(at) == Some(&b'<')) {
+        return Err(ApiError::BadRequest(
+            "The .ifcZIP model entry is ifcXML, which is not supported. Export the model as IFC-SPF (.ifc).".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Undo the upload's transport compression, if any: a `.ifcZIP` container or
 /// a gzip stream, recognised by their magic bytes. Blocking; call it on the
 /// blocking pool. A stream that does not decode is the client's error, `400`
@@ -187,6 +204,7 @@ fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize)
     let original_size = bytes.len();
     // A zip container (.ifcZIP) yields its model entry; anything else comes back borrowed.
     if let Cow::Owned(model) = unwrap_ifczip(&bytes, max_bytes, max_file_size_mb)? {
+        refuse_xml_entry(&model)?;
         tracing::info!(
             compressed_size = original_size,
             model_size = model.len(),
@@ -237,6 +255,70 @@ fn unwrap_ifczip(
         IfcZipError::TooLarge { .. } => ApiError::FileTooLarge { max_mb: max_file_size_mb },
         other => ApiError::BadRequest(other.to_string()),
     })
+}
+
+/// How far into a decoded upload [`refuse_non_step`] looks for the signature.
+/// It runs on the async worker, so it reads a prefix, never the whole file.
+const SIGNATURE_WINDOW: usize = 64 * 1024;
+
+/// Refuse a decoded upload that is not IFC-SPF. Nothing here reads another
+/// format: parsed as STEP it is an empty model. The header is judged as the
+/// viewer's admission judges it (`classifyStepHeader` in
+/// `apps/viewer/src/hooks/ingest/nonModelContent.ts`), since the viewer sends
+/// what it admits here.
+///
+/// Only a window that decides is refused: one cut while the header is still
+/// [`StepHeader::Incomplete`] (a long exporter comment) goes on to the parser,
+/// as it always did.
+fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
+    let head = &model[..model.len().min(SIGNATURE_WINDOW)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let accepted = match classify_step_header(head) {
+        StepHeader::Step => true,
+        StepHeader::Incomplete => model.len() > SIGNATURE_WINDOW,
+        StepHeader::Other => false,
+    };
+    if accepted {
+        return Ok(());
+    }
+    tracing::warn!(size = model.len(), "Refusing an upload that is not IFC-SPF");
+    Err(ApiError::BadRequest(
+        "The uploaded file is not an IFC-SPF (STEP) file: its first statement is not \
+         `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;` (any letter case). \
+         ifcXML and other formats are not supported; export the model as .ifc."
+            .into(),
+    ))
+}
+
+/// The spellings the viewer's `STEP_MARKER` admits, matched in any case.
+const STEP_IDENTIFIERS: [&[u8]; 3] = [b"ISO-10303-21", b"ISO 10303-21", b"ISO10303-21"];
+
+enum StepHeader {
+    Step,
+    /// The bytes end before they decide: inside a comment, part way through
+    /// the identifier, or before the `;` that ends it.
+    Incomplete,
+    Other,
+}
+
+/// After STEP trivia, an identifier, trivia and `;`.
+fn classify_step_header(head: &[u8]) -> StepHeader {
+    let Some(at) = skip_step_trivia(head, 0) else { return StepHeader::Incomplete };
+    let lead = &head[at..];
+    let Some(id) = STEP_IDENTIFIERS.iter().find(|id| starts_with_ignoring_case(lead, id)) else {
+        let partial = lead == b"/" || STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(id, lead));
+        return if partial { StepHeader::Incomplete } else { StepHeader::Other };
+    };
+    let Some(at) = skip_step_trivia(lead, id.len()) else { return StepHeader::Incomplete };
+    match &lead[at..] {
+        [] | [b'/'] => StepHeader::Incomplete,
+        [b';', ..] => StepHeader::Step,
+        _ => StepHeader::Other,
+    }
+}
+
+fn starts_with_ignoring_case(bytes: &[u8], prefix: &[u8]) -> bool {
+    bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 #[cfg(test)]

@@ -1,8 +1,14 @@
 {
   "name": "@ifc-lite/parser",
-  "version": "11.2.0",
+  "version": "11.4.3",
   "description": "IFC/STEP parser for IFC-Lite",
   "type": "module",
+  "sideEffects": [
+    "./src/parser.worker.ts",
+    "./dist/parser.worker.js",
+    "./src/generated/test-compile.ts",
+    "./dist/generated/test-compile.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

@@ -26,6 +26,7 @@ import { generateUuid } from '@ifc-lite/encoding';
 import { DEFAULT_ASPECT_RATIO, computeCameraFromBounds, requireAspectRatioOption, requireCamerasForVersion, unionBoundsForEveryKey } from './ids-camera.js';
 import type { EntityBoundsInput } from './ids-camera.js';
 import { fillMissingSnapshots } from './placeholder-snapshot.js';
+import { namesAuthor } from './author.js';
 
 export type { EntityBoundsInput } from './ids-camera.js';
 
@@ -235,7 +236,7 @@ export function createBCFFromIDSReport(
   options: IDSBCFExportOptions = {},
 ): BCFProject {
   const {
-    author = DEFAULT_AUTHOR,
+    author: givenAuthor,
     projectName,
     version = '2.1',
     topicGrouping = 'per-entity',
@@ -252,6 +253,8 @@ export function createBCFFromIDSReport(
   // Checked here, where the caller set it, rather than left to writeBCF --
   // which can only name a viewpoint GUID this file generated (#3849).
   const aspectRatio = requireAspectRatioOption(requestedAspectRatio);
+  // A blank author names nobody: the same as leaving it out.
+  const author = namesAuthor(givenAuthor) ? givenAuthor : DEFAULT_AUTHOR;
 
   const project = createProject(projectName ?? report.title, version);
 

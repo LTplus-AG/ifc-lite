@@ -25,19 +25,10 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useState, useCallback, useMemo, useEffect } from 'react';
-import { Download, AlertCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useCallback, useMemo } from 'react';
+import { Download } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { toast } from '@/components/ui/toast';
@@ -47,6 +38,12 @@ import { isStepSourceModel } from './step-export-source';
 import { useTranslation } from '@/i18n';
 import { produceNativeUsd } from '@/lib/export/native-scenes';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
+import {
+  ExportMissingModelAlert,
+  ExportModelSelectRow,
+  ExportTriggerButton,
+  useSelectedExportModel,
+} from './export-dialog-controls';
 
 interface UsdExportDialogProps {
   surface: ExportSurface;
@@ -57,8 +54,6 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
   const { t } = useTranslation();
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
-
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
 
   // Only STEP-backed IFC models can be exported — USD is rebuilt from the
   // source, not the tessellated geometry. `isStepSourceModel` also excludes
@@ -76,17 +71,7 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
         })),
     [models],
   );
-
-  useEffect(() => {
-    if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
-      setSelectedModelId(modelList[0].id);
-    }
-  }, [modelList, selectedModelId]);
-
-  const selectedModel = useMemo(
-    () => modelList.find((m) => m.id === selectedModelId),
-    [modelList, selectedModelId],
-  );
+  const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
     // #8415: a dialog can stay open while a model switches kernels; recheck the live launch policy.
@@ -125,50 +110,27 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
 
   return (
     <ExportDialogShell
-      trigger={
-        trigger || (
-          <Button variant="outline" size="sm">
-            <Download className="h-4 w-4 mr-2" />
-            {t('geometryExport.usd.triggerButton')}
-          </Button>
-        )
-      }
+      trigger={trigger || <ExportTriggerButton label={t('geometryExport.usd.triggerButton')} />}
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.usd.dialogTitle')}
       description={t('geometryExport.usd.dialogDescription', { usdaExt: '.usda' })}
-      cancelLabel={t('geometryExport.usd.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.usd.exportButton')}
       exportingLabel={t('geometryExport.usd.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.usd.successTitle')}
-      errorTitle={t('geometryExport.usd.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel}
       onExport={handleExport}
     >
-      {/* Model selector — only shown when multiple are loaded */}
-      {modelList.length > 1 && (
-        <div className="flex items-center gap-4">
-          <Label className="w-32">{t('geometryExport.usd.modelLabel')}</Label>
-          <Select value={selectedModelId} onValueChange={setSelectedModelId}>
-            <SelectTrigger>
-              <SelectValue placeholder={t('geometryExport.usd.selectModelPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent>
-              {modelList.map((m) => {
-                const maxLen = 32;
-                const displayName =
-                  m.name.length > maxLen ? m.name.slice(0, maxLen) + '…' : m.name;
-                return (
-                  <SelectItem key={m.id} value={m.id} title={m.name}>
-                    {displayName}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+      <ExportModelSelectRow
+        models={modelList}
+        value={selectedModelId}
+        onValueChange={setSelectedModelId}
+        label={t('common.model')}
+        placeholder={t('geometryExport.usd.selectModelPlaceholder')}
+      />
 
       {/* Output format indicator */}
       <div className="flex items-center gap-4">
@@ -189,13 +151,10 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
       </p>
 
       {!selectedModel && (
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>{t('geometryExport.usd.noSourceTitle')}</AlertTitle>
-          <AlertDescription>
-            {t('geometryExport.usd.noSourceDescription')}
-          </AlertDescription>
-        </Alert>
+        <ExportMissingModelAlert
+          title={t('geometryExport.usd.noSourceTitle')}
+          description={t('geometryExport.usd.noSourceDescription')}
+        />
       )}
     </ExportDialogShell>
   );

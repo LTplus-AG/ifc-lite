@@ -4,7 +4,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import { isSurfaceCommandAvailable } from './surface-command-features';
-import { useState, useEffect, useLayoutEffect, useCallback, Suspense } from 'react';
+import { useRef, Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { X, Info, Keyboard, ExternalLink, GraduationCap, Newspaper } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -13,8 +13,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { LearnTab } from '@/components/tours/LearnTab';
 import { navigateToPath } from '@/services/app-navigation';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
-import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
+import type { InfoDialogTab } from './useKeyboardShortcutsDialog';
 import { AboutTab } from './KeyboardShortcutsDialogTabs';
 import { ShortcutsTab } from './ShortcutsTab';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
@@ -28,7 +27,8 @@ const WhatsNewTab = lazyChunk(() => import('./KeyboardShortcutsWhatsNewTab').the
 // second copy of the key.
 export { PrivacyBanner } from './KeyboardShortcutsDialogTabs';
 
-export type InfoDialogTab = 'about' | 'whatsnew' | 'shortcuts' | 'learn';
+export type { InfoDialogTab } from './useKeyboardShortcutsDialog';
+export { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
 
 const TABS: ReadonlyArray<{ value: InfoDialogTab; Icon: typeof Info; label: TranslationKey }> = [
   { value: 'about', Icon: Info, label: 'keyboardShortcuts.tabs.about' },
@@ -60,6 +60,8 @@ interface InfoDialogProps {
  */
 export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialogProps) {
   const { t } = useTranslation();
+  const opener = useRef<HTMLElement | null>(null);
+  const initialFocus = useRef<HTMLButtonElement>(null);
   const learn = isSurfaceCommandAvailable({ id: 'learn:hub' });
   const tabs = TABS.filter(({ value }) => value !== 'learn' || learn);
   // A deep link to a tab that is not offered opens on About.
@@ -78,7 +80,21 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
           explicitly (CodeRabbit, #5817 review) rather than leaving it
           unset, which some Radix versions read as "forgot to wire one up"
           and warn about in dev. */}
-      <DialogContent scrollBody hideCloseButton aria-describedby={undefined} className="gap-0 p-0 bg-card">
+      <DialogContent scrollBody hideCloseButton aria-describedby={undefined} className="gap-0 p-0 bg-card"
+        onOpenAutoFocus={(event) => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          if (initialFocus.current) {
+            event.preventDefault();
+            initialFocus.current.focus();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (opener.current?.isConnected) {
+            event.preventDefault();
+            opener.current.focus();
+          }
+          opener.current = null;
+        }}>
         {/* Header — the MCP CTA lives here, in line with the title, so
             it's a discoverable "what else can this do?" affordance
             without crowding the modeling toolbar. On a narrow screen its
@@ -95,7 +111,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
               <span className="truncate">{t('keyboardShortcuts.header.mcpCta')}</span>
               <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
             </button>}
-            <IconButton label={t('viewerShell.dialog.close')} variant="ghost" size="icon-sm" className="shrink-0" onClick={onClose}>
+            <IconButton label={t('common.close')} variant="ghost" size="icon-sm" className="shrink-0" onClick={onClose}>
               <X className="h-4 w-4" />
             </IconButton>
           </div>
@@ -110,7 +126,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
                 selected tab stays in view. */}
             <TabsList scrollable className="w-full justify-start max-sm:h-auto">
               {tabs.map(({ value, Icon, label }) => (
-                <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                <TabsTrigger ref={value === firstTab ? initialFocus : undefined} key={value} value={value} className={TAB_TRIGGER_CLASS}>
                   <Icon className="h-3.5 w-3.5" />
                   {t(label)}
                 </TabsTrigger>
@@ -129,7 +145,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
         </Tabs>
 
         {/* Footer */}
-        <div className="shrink-0 p-4 border-t text-center">
+        <div className="shrink-0 border-t px-4 py-1.5 text-center sm:py-2">
           <span className="text-xs text-muted-foreground">
             {t('keyboardShortcuts.footer.pressPrefix')}{' '}
             <kbd className="px-1 py-0.5 bg-muted rounded border font-mono text-xs">
@@ -141,46 +157,4 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
       </DialogContent>
     </Dialog>
   );
-}
-
-// Hook to manage info dialog state (renamed export for backward compatibility)
-export function useKeyboardShortcutsDialog() {
-  const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<InfoDialogTab | undefined>(undefined);
-
-  const toggle = useCallback(() => {
-    setTab(undefined);
-    setOpen((o) => !o);
-  }, []);
-  const close = useCallback(() => setOpen(false), []);
-  /** Deep-link open on a specific tab (e.g. the Learn hub). Always opens. */
-  const openTab = useCallback((next: InfoDialogTab) => {
-    setTab(next);
-    setOpen(true);
-  }, []);
-
-  useEffect(() => {
-    const showShortcuts = (event: Event) => {
-      const tab = (event as CustomEvent<{ tab?: InfoDialogTab } | undefined>).detail?.tab;
-      if (tab) openTab(tab);
-      else toggle();
-    };
-    window.addEventListener(EVENT_SHOW_SHORTCUTS, showShortcuts);
-    return () => window.removeEventListener(EVENT_SHOW_SHORTCUTS, showShortcuts);
-  }, [openTab, toggle]);
-
-  useLayoutEffect(() => {
-    const toggleFromKey = () => {
-      setTab('shortcuts');
-      setOpen((value) => !value);
-    };
-    const removeGlobal = registerKeyboardCommand('help.shortcuts', toggleFromKey);
-    // The same key closes its own modal; other global keys stay blocked.
-    const removeModal = open
-      ? registerKeyboardCommand('help.shortcuts', toggleFromKey, { layer: 'modal' })
-      : () => {};
-    return () => { removeGlobal(); removeModal(); };
-  }, [open]);
-
-  return { open, tab, toggle, close, openTab };
 }

@@ -37,6 +37,7 @@ import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';
 import { TriangleCountRow } from './TriangleCountRow';
 import { GaussianCaptureMetadataPanel } from './GaussianCaptureMetadataPanel';
+import { modelKindLabelKey, modelSource, modelSourceTag } from '@/lib/model-source-format';
 
 /** Model metadata. A Gaussian capture is a different component type, so
  * switching between it and an IFC model remounts rather than reorders hooks. */
@@ -192,6 +193,11 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     };
   }, [model.landXmlDocument]);
 
+  // Every load registers the placeholder schema IFC4: name the model by what it was read from.
+  const source = modelSource(model);
+  const sourceTag = modelSourceTag(model);
+  const ifc = source.kind !== 'source'; // a loading model shows the IFC rows as pending, as before
+
   return (
     <div className="h-full flex flex-col bg-background">
       {/* Header: the model's name in real case, its kind and schema quietly below */}
@@ -201,9 +207,11 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         </h3>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <FileBox className="h-3 w-3 shrink-0" />
-          <span className="truncate">{model.sourceSchema ? t('properties.modelMetadata.sourceModel') : t('properties.modelMetadata.ifcModel')}</span>
-          <span aria-hidden="true">·</span>
-          <span className="shrink-0 font-mono">{model.sourceSchema ?? model.schemaVersion}</span>
+          <span className="truncate">{t(modelKindLabelKey(source))}</span>
+          {sourceTag && <>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0 font-mono">{sourceTag}</span>
+          </>}
         </div>
       </div>
 
@@ -260,28 +268,26 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           </section>
         )}
 
-        {/* IFC entity statistics or truthful source-record counts. */}
+        {/* IFC entity statistics or truthful source-record counts. A non-IFC
+            source (GLB, .3dm, point cloud) has no storeys or express ids, and its
+            store's entities and spatial tree are synthetic, so only its triangles are counted. */}
         <section className="border-b border-border pb-1">
-          <InspectorHeading>{model.sourceSchema ? t('properties.modelMetadata.sourceStatisticsHeading') : t('properties.modelMetadata.statisticsHeading')}</InspectorHeading>
-          <InspectorRow
-            label={model.sourceSchema ? t('properties.modelMetadata.sourceSurfaces') : t('properties.modelMetadata.totalEntities')}
-            value={model.sourceSchema ? formatLocaleNumber(locale, landXmlStats.surfaces) : entityCount != null ? formatLocaleNumber(locale, entityCount) : t('properties.modelMetadata.notAvailable')}
-            copy={false}
-          />
-          <InspectorRow
-            label={model.sourceSchema ? t('properties.modelMetadata.sourcePoints') : t('properties.modelMetadata.buildingStoreys')}
-            value={model.sourceSchema ? formatLocaleNumber(locale, landXmlStats.points) : stats ? formatLocaleNumber(locale, stats.storeys) : STAT_PENDING}
-            copy={false}
-          />
-          <InspectorRow
-            label={model.sourceSchema ? t('properties.modelMetadata.sourceOverlays') : t('properties.modelMetadata.elementsWithGeometry')}
-            value={model.sourceSchema ? formatLocaleNumber(locale, landXmlStats.overlays) : stats ? formatLocaleNumber(locale, stats.elementsWithGeometry) : STAT_PENDING}
-            copy={false}
-          />
+          <InspectorHeading>{ifc ? t('properties.modelMetadata.statisticsHeading') : t('properties.modelMetadata.sourceStatisticsHeading')}</InspectorHeading>
+          {model.sourceSchema ? <>
+            <InspectorRow label={t('properties.modelMetadata.sourceSurfaces')} value={formatLocaleNumber(locale, landXmlStats.surfaces)} copy={false} />
+            <InspectorRow label={t('properties.modelMetadata.sourcePoints')} value={formatLocaleNumber(locale, landXmlStats.points)} copy={false} />
+            <InspectorRow label={t('properties.modelMetadata.sourceOverlays')} value={formatLocaleNumber(locale, landXmlStats.overlays)} copy={false} />
+          </> : ifc && <>
+              <InspectorRow
+                label={t('properties.modelMetadata.totalEntities')}
+                value={entityCount != null ? formatLocaleNumber(locale, entityCount) : t('properties.modelMetadata.notAvailable')}
+                copy={false}
+              />
+              <InspectorRow label={t('properties.modelMetadata.buildingStoreys')} value={stats ? formatLocaleNumber(locale, stats.storeys) : STAT_PENDING} copy={false} />
+              <InspectorRow label={t('properties.modelMetadata.elementsWithGeometry')} value={stats ? formatLocaleNumber(locale, stats.elementsWithGeometry) : STAT_PENDING} copy={false} />
+          </>}
           <TriangleCountRow modelId={model.id} />
-          {!model.sourceSchema && (
-            <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={formatLocaleNumber(locale, maxExpressId)} copy={false} />
-          )}
+          {ifc && <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={formatLocaleNumber(locale, maxExpressId)} copy={false} />}
         </section>
 
         {model.sourceSchema && model.landXmlDocument && <TerrainImageryCard model={model} />}
@@ -297,7 +303,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         {/* Classification Systems — lists every system found in this
             model (not just one), matching the request that a model can
             carry several (Uniclass, OmniClass, a national system, ...). */}
-        <section className="border-b border-border pb-1">
+        {ifc && <section className="border-b border-border pb-1">
           <InspectorHeading>{t('properties.modelMetadata.classificationSystemsHeading')}</InspectorHeading>
           {classificationSystems.unresolved && (
             <p className="flex min-h-7 items-center gap-2 px-3 text-xs text-muted-foreground">
@@ -317,7 +323,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
               <span className="truncate">{system}</span>
             </p>
           ))}
-        </section>
+        </section>}
 
         {/* Georeferencing — kept at the bottom because it embeds a
             tall location map; placing it earlier would push the

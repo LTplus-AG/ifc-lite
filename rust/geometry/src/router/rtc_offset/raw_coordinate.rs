@@ -45,6 +45,10 @@ impl GeometryRouter {
             IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcFace => {
                 self.face_first_vertex(item, decoder)
             }
+            // A structural member's tube rebases its edge points in f64 (#12087).
+            IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => {
+                crate::processors::structural_edge::first_vertex(item, decoder)
+            }
             IfcType::IfcTriangulatedFaceSet
             | IfcType::IfcTriangulatedIrregularNetwork
             | IfcType::IfcPolygonalFaceSet => self.tessellated_first_vertex(item, decoder),

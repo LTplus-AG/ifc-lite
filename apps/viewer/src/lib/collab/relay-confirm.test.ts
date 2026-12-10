@@ -142,7 +142,6 @@ describe('confirmRelayHoldsState (#4446)', () => {
           // Drain the microtask queue fully (via a REAL setImmediate, not the
           // mocked clock) before the next tick, so the production loop's
           // `await` chain settles at each 1 ms mark instead of racing ahead.
-          // eslint-disable-next-line no-await-in-loop
           await new Promise((resolve) => { setImmediate(resolve); });
         }
         ok = await resultPromise;

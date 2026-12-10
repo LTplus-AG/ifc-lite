@@ -60,7 +60,7 @@ const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
     ("apps/server", 4104424009168246343),
     ("rust/core", 12047162731621104476),
     ("rust/export", 9041737852405882032),
-    ("rust/geometry", 15515322857597455340),
+    ("rust/geometry", 888569664944178835),
     ("rust/processing", 17280176202079189016),
     ("rust/wasm-bindings", 2938203718511825757),
 ];

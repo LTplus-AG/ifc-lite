@@ -27,7 +27,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { useCollabShareReview } from '@/lib/collab/share-review';
 import { useTranslation } from '@/i18n';
 import { isCollabEnabled } from '@/lib/collab/config';
-import { ingestDxfFiles, splitDxfFiles } from '@/hooks/ingest/dxfIngest';
+import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
@@ -51,6 +51,9 @@ const ShareDialog = lazyChunk(loadShareDialog);
 // FILE_ACCEPT offers `.dxf` while `isSupportedModelFile` rejects it: DXF
 // files are 2D reference underlays, not models, and split off to the DXF
 // ingest path (issue #1782) before model routing.
+
+/** A refused composition already showed its error card; its rejection is for awaiting callers (#12217). */
+const logRefusedComposition = (error: unknown) => console.warn('[toolbar] IFCX composition refused:', error);
 
 /** Re-exported so the toolbar's existing call sites keep their import path. */
 export { isSupportedModelFile };
@@ -143,7 +146,7 @@ export function useFileCommands(): FileCommands {
     const stackHandler = (e: Event) => {
       const files = (e as CustomEvent<unknown>).detail;
       if (Array.isArray(files) && files.every((f) => f instanceof File) && files.length > 0 && !refuseWhileWorkflowBusy(t)) {
-        void loadFederatedIfcx(files as File[]);
+        loadFederatedIfcx(files as File[]).catch(logRefusedComposition);
       }
     };
     window.addEventListener('ifc-lite:load-file', handler);
@@ -167,11 +170,12 @@ export function useFileCommands(): FileCommands {
       void loadFile(supportedFiles[0], { kind: 'primary' }, { sourceHandle: handles?.[0] });
       return;
     }
-    const allIfcx = supportedFiles.every(isIfcxModelFile);
+    // A stack is one primary loadFile, which resets the scene itself once it commits (#12217); a stack
+    // refused before that (not IFCX, a running workflow) leaves the open model in place.
+    if (supportedFiles.every(isIfcxModelFile)) { loadFederatedIfcx(supportedFiles).catch(logRefusedComposition); return; }
     resetViewerState();
     clearAllModels();
-    if (allIfcx) void loadFederatedIfcx(supportedFiles);
-    else void loadFilesSequentially(supportedFiles, handles);
+    void loadFilesSequentially(supportedFiles, handles);
   }, [loadFile, loadFilesSequentially, loadFederatedIfcx, resetViewerState, clearAllModels, t]);
 
   const prepareAndOpen = usePreparedModelFileRoute(routeOpenedFiles);
@@ -182,7 +186,7 @@ export function useFileCommands(): FileCommands {
 
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
 
     // Filter to supported files (IFC, IFCX, GLB, point clouds)
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
@@ -215,7 +219,7 @@ export function useFileCommands(): FileCommands {
     if (newFilesAreIfcx && existingIsIfcx) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
-      void addIfcxOverlays(supportedFiles);
+      addIfcxOverlays(supportedFiles).catch(logRefusedComposition);
     } else if (newFilesAreIfcx && !existingIsIfcx && ifcDataStore) {
       // User trying to add IFCX to IFC4 model - won't work
       console.warn('[toolbar] Cannot add IFCX files to non-IFCX model');
@@ -233,7 +237,7 @@ export function useFileCommands(): FileCommands {
     if (!files || files.length === 0) return;
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
     // <input> yields no live handle, so models added this way aren't refreshable.
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
     if (supportedFiles.length === 0 && modelFiles.length > 0) reportFileOpenRejected(modelFiles);
@@ -253,8 +257,8 @@ export function useFileCommands(): FileCommands {
     const opened = await openIfcFilesWithHandles();
     if (!opened) return;
     // DXF reference underlays split off before model routing (issue #1782).
-    const dxfPicked = opened.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    const dxfPicked = opened.filter(o => isDxfFileName(o.file.name));
+    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file));
     const supported = opened.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
     prepareAndAdd(supported.map(o => o.file), supported.map(o => o.handle));
   }, [prepareAndAdd]);
@@ -272,8 +276,8 @@ export function useFileCommands(): FileCommands {
     const picked = await openIfcFilesWithHandles();
     if (!picked) return; // cancelled, unavailable, or picker failed
     // DXF reference underlays split off before model routing (issue #1782).
-    const dxfPicked = picked.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    const dxfPicked = picked.filter(o => isDxfFileName(o.file.name));
+    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file));
     // The picker keeps an "all files" option, so drop anything unsupported
     // before it reaches the load pipeline (matches the <input> + Add Model paths).
     const opened = picked.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));

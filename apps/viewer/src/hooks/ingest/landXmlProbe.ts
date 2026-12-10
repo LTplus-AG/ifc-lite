@@ -4,6 +4,7 @@
 
 import type { LandXmlSourceBuffer } from './landXmlIngest.js';
 import type { LandXmlAlignmentInspectionResult, LandXmlAlignmentProbeResult } from './landXmlAlignmentWasm.js';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export interface LandXmlAlignmentProbeRequest {
   alignmentSourceId: string;
@@ -34,37 +35,18 @@ export function probeLandXmlAlignmentInWorker(
   if (typeof Worker === 'undefined') {
     return Promise.reject(new Error('LandXML alignment probing requires a worker-capable browser.'));
   }
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./landXmlProbe.worker.ts', import.meta.url), { type: 'module' });
-    let complete = false;
-    const finish = (): boolean => {
-      if (complete) return false;
-      complete = true;
-      signal.removeEventListener('abort', abort);
-      worker.terminate();
-      return true;
-    };
-    const abort = () => {
-      if (finish()) reject(new Error('LandXML alignment probe cancelled'));
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onmessage = (event: MessageEvent<ProbeWorkerResponse>) => {
-      if (!finish()) return;
-      if (event.data.ok) resolve({ probes: event.data.probes, inspection: event.data.inspection });
-      else reject(new Error(event.data.error));
-    };
-    worker.onerror = (event) => {
-      if (finish()) reject(new Error(event.message || 'LandXML alignment probe worker failed'));
-    };
-    if (signal.aborted) {
-      abort();
-      return;
-    }
-    const transferable = typeof SharedArrayBuffer === 'undefined' || !(buffer instanceof SharedArrayBuffer);
-    try {
-      worker.postMessage({ buffer, ...request }, transferable ? [buffer] : []);
-    } catch (cause) {
-      if (finish()) reject(cause);
-    }
+  const transferable = typeof SharedArrayBuffer === 'undefined' || !(buffer instanceof SharedArrayBuffer);
+  return oneShotWorkerRun<Worker, ProbeWorkerResponse, LandXmlAlignmentProbeResponse>({
+    createWorker: () => new Worker(new URL('./landXmlProbe.worker.ts', import.meta.url), { type: 'module' }),
+    signal,
+    createAbortError: () => new Error('LandXML alignment probe cancelled'),
+    createStartError: (cause) => cause,
+    createCrashError: (event) => new Error(event.message || 'LandXML alignment probe worker failed'),
+    createPostError: (cause) => cause,
+    onMessage: (data, { resolve, reject }) => {
+      if (data.ok) resolve({ probes: data.probes, inspection: data.inspection });
+      else reject(new Error(data.error));
+    },
+    post: (worker) => worker.postMessage({ buffer, ...request }, transferable ? [buffer] : []),
   });
 }

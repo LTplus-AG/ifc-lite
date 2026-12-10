@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Inputs the block editors share (#4940, #5142): the field class, the width picker, the clamped number. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { BLOCK_SCALE_MAX, BLOCK_SCALE_MIN, type BlockWidth } from '@/lib/document/types';
 
@@ -13,7 +14,7 @@ export const field = 'min-w-0 rounded border border-border bg-transparent px-1.5
 export function WidthEditor({ width, onChange }: { width: BlockWidth | undefined; onChange: (width: BlockWidth) => void }) {
   const { t } = useTranslation();
   return (
-    <label className="inline-flex items-center gap-1 text-muted-foreground">{t('document.block.widthLabel')}
+    <label className="inline-flex items-center gap-1 text-muted-foreground">{t('common.width')}
       <select className={field} value={width ?? 'full'} onChange={(e) => onChange(e.target.value as BlockWidth)} aria-label={t('document.block.widthAriaLabel')} title={t('document.block.widthTitle')}>
         <option value="full">{t('document.block.widthFull')}</option><option value="half">{t('document.block.widthHalf')}</option>
       </select>
@@ -50,8 +51,9 @@ export function BlockScaleEditor({ scale, onChange }: { scale: number | undefine
  * The raw text is kept in local state; `onCommit` only fires the clamped number once editing ends.
  */
 export function ClampedNumberInput({ value, min, max, placeholder, ariaLabel, allowUndefined, integer, onCommit }: { value: number | undefined; min: number; max: number; placeholder?: string; ariaLabel: string; allowUndefined?: boolean; /** Whole numbers only: a typed 120.5 is committed, and shown, as 121 (the field's own `step`). */ integer?: boolean; onCommit: (value: number | undefined) => void }) {
-  const [text, setText] = useState(value === undefined ? '' : String(value));
-  useEffect(() => { setText(value === undefined ? '' : String(value)); }, [value]);
+  const shown = value === undefined ? '' : String(value);
+  const [text, setText] = useState(shown);
+  if (useChanged([value])) setText(shown);
   const commit = (): void => {
     const trimmed = text.trim();
     if (trimmed === '') {

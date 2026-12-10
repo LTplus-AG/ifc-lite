@@ -10,7 +10,7 @@ import { checkedExpressId } from './express-id.js';
 import type { EntityRef } from './types.js';
 import { internType, lastEqualIndex, type CompactEntityIndexColumns } from './compact-entity-index-columns.js';
 import { LazyMembership } from './compact-entity-index-membership.js';
-import { yieldToEventLoop } from './yield-to-event-loop.js';
+import { yieldToEventLoop } from '@ifc-lite/data';
 
 /**
  * Compact read-only entity index backed by sorted typed arrays.

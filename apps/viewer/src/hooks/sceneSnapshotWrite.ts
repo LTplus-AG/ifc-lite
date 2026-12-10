@@ -16,7 +16,7 @@
  * so harnesses that wait for `cache.write*` spans wait for it too.
  */
 
-import { encodeSceneSnapshotInSlices, reorderSnapshotPieces, type SceneSnapshot } from '@ifc-lite/renderer';
+import { encodeSceneSnapshotInSlices, reorderSnapshotPieces, type SceneSnapshot } from '@ifc-lite/renderer/core';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
@@ -26,6 +26,7 @@ import { useViewerStore } from '../store/index.js';
 import { putSceneSnapshot, type SceneSnapshotWrite } from '../services/cacheService.js';
 import type { SnapshotCameraFit } from '../components/viewer/sceneSnapshotOwnership.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { yieldToTask } from '@ifc-lite/data';
 
 /** A finished scene as the finalize swap left it, with what a reopen needs to draw it. */
 export interface CapturedScene {
@@ -73,16 +74,6 @@ const ENTRY_WAIT_LIMIT_MS = 10 * 60 * 1000;
 
 const pageHidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
-/** A macrotask that background throttling does not clamp, unlike setTimeout in a hidden tab. */
-export function yieldToHost(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof MessageChannel === 'undefined') { setTimeout(resolve, 0); return; }
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
-    channel.port2.postMessage(null);
-  });
-}
-
 /** True once the load that owns the write is no longer current (or `until` overran its limit); false when `until` settles first. */
 function supersession(isStale: () => boolean, until: Promise<unknown>): Promise<boolean> {
   if (isStale()) return Promise.resolve(true);
@@ -99,7 +90,8 @@ function supersession(isStale: () => boolean, until: Promise<unknown>): Promise<
 
 /** One idle slice before each piece of work, unless the tab is hidden. */
 async function sliceGap(): Promise<void> {
-  if (pageHidden()) return yieldToHost();
+  // A hidden tab throttles timers to >= 1 s; a MessageChannel task is not throttled.
+  if (pageHidden()) return yieldToTask();
   return idlePeriod(SLICE_IDLE_TIMEOUT_MS);
 }
 

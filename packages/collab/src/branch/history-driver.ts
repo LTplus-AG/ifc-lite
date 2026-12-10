@@ -120,7 +120,6 @@ export function attachHistorySidecar(
     // A slow sidecar must not pile timer captures up behind each other.
     if (pending > 0) return;
     void capture().catch((err) => {
-      // eslint-disable-next-line no-console
       console.error('[collab] history capture failed:', err);
     });
   }, intervalMs);

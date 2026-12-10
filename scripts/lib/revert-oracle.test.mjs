@@ -451,6 +451,12 @@ test('classifyPath: Playwright e2e specs and helpers are test files, not ignored
   assert.equal(classifyPath('tests/api/handlers.ts'), 'test');
 });
 
+test('classifyPath excludes the generated viewer CI timings from production reverts (#10279)', () => {
+  assert.equal(classifyPath('apps/viewer/test-durations.json'), 'ignored');
+  assert.equal(classifyPath('scripts/viewer-test-shards.mjs'), 'production');
+  assert.equal(classifyPath('apps/viewer/package.json'), 'production');
+});
+
 test('classifyPath: production sources', () => {
   assert.equal(classifyPath('packages/renderer/src/device.ts'), 'production');
   assert.equal(classifyPath('apps/viewer/src/hooks/useSymbolicAnnotations.ts'), 'production');

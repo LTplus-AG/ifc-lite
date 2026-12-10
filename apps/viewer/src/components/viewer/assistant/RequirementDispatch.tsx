@@ -24,6 +24,8 @@ import type { Passage } from '@/lib/semantic/assist/spans';
 import { IdsDraftReview } from '../check-authoring/IdsDraftReview';
 import { RulesDraftReview } from '../check-authoring/RulesDraftReview';
 import { DocumentOutlineReview } from '../check-authoring/DocumentOutlineReview';
+import { modelSource } from '@/lib/model-source-format';
+import type { FederatedModel } from '@/store/types';
 
 const UNRESOLVED: Record<Exclude<UnresolvedReason, 'native'>, TranslationKey> = {
   span: 'semanticAssist.unresolvedSpan', 'source-missing': 'semanticAssist.unresolvedSourceMissing',
@@ -63,21 +65,27 @@ function citedSources(proposal: SemanticRequirementProposal, included: readonly 
 }
 
 /**
- * IDS versions of the loaded IFC models; IFC4 when none is loaded, none when only IFC5 models are (IDS has no IFC5 version).
+ * IDS versions of the loaded IFC models; IFC4 when none is loaded (or only ones still loading), none when only IFC5 models are (IDS has no IFC5 version).
  * `unchecked` counts the loaded models an IDS draft cannot target (IFC5, or no known version), so a mixed load says so.
  */
-function loadedIfcVersions(models: ReadonlyMap<string, { schemaVersion?: string; ifcDataStore?: { schemaVersion?: string } | null }>):
+function loadedIfcVersions(models: ReadonlyMap<string, Pick<FederatedModel, 'schemaVersion' | 'sourceSchema' | 'loadFormat' | 'loadState'> & { ifcDataStore?: { schemaVersion?: string } | null }>):
   { versions: IFCVersion[]; unchecked: number } {
-  if (models.size === 0) return { versions: ['IFC4'], unchecked: 0 };
   const versions = new Set<IFCVersion>();
-  let unchecked = 0;
+  let unchecked = 0, known = 0;
   for (const model of models.values()) {
-    const schemaVersion = model.schemaVersion ?? model.ifcDataStore?.schemaVersion;
+    // A GLB, .3dm or point cloud carries the placeholder schema IFC4: no IDS version can target it.
+    // A model whose format is not known yet (still loading) is neither a target nor unchecked.
+    const kind = modelSource(model).kind;
+    if (kind === 'unknown') continue;
+    known += 1;
+    const schemaVersion: string | undefined = kind === 'ifc' ? model.schemaVersion ?? model.ifcDataStore?.schemaVersion : undefined;
     if (schemaVersion === 'IFC2X3' || schemaVersion === 'IFC4') versions.add(schemaVersion);
     // A model record says IFC4X3; the IDS spelling is accepted too, so no IFC4X3 model is ever left untargeted.
     else if (schemaVersion === 'IFC4X3' || schemaVersion === 'IFC4X3_ADD2') versions.add('IFC4X3_ADD2');
     else unchecked += 1;
   }
+  // Nothing loaded yet (or only models still loading): the IFC4 default.
+  if (known === 0) return { versions: ['IFC4'], unchecked: 0 };
   // Sorted, so the same set of versions in another load order is the same target.
   return { versions: [...versions].sort(), unchecked };
 }
@@ -112,10 +120,8 @@ export function RequirementDispatch({ proposal, review, passages, loadSchema = l
   // So do models of other IFC versions: the drafts' types were chosen for the versions loaded when they were prepared.
   const stale = prepared !== null && (prepared.proposal !== proposal || prepared.versions !== ifcVersions.join()
     || citedSources(proposal, prepared.included, sources) !== prepared.cited);
-  useEffect(() => {
-    // Withdrawn drafts are gone for good: the reviewer prepares them again from the current classification.
-    if (stale) { setPrepared(null); setWithdrawn(true); }
-  }, [stale]);
+  // Withdrawn drafts are gone for good: the reviewer prepares them again from the current classification.
+  if (stale) { setPrepared(null); setWithdrawn(true); }
   const prepare = () => {
     const included = classified.filter(row => !excluded.has(row.requirement.id));
     const drafts = prepareNativeDrafts(proposal, classified, excluded,

@@ -14,9 +14,9 @@
  * - the load is the primary load the run was started for, and
  * - the bytes the load will parse are the picked file's own bytes (not an
  *   archive the loader unwrapped), and
- * - the load asks for no compact GPU records (`?compactGeom` or the
- *   `perf-compact-geom` ramp): the run meshes
- *   f32 meshes, so a compact load would end with no page.
+ * - the load asks for no compact GPU records (`compactCellSizeForLoad`: a
+ *   primary load past the small-file tier with a worker pool does): the run meshes f32 meshes,
+ *   so a compact load would end with no page.
  * Otherwise the claim returns `null` and the normal pipeline runs. A run that
  * fails before its first event falls back to the normal pipeline; after the
  * first event, a failure ends the stream like a failure of the worker pool.
@@ -86,6 +86,7 @@ export async function* fastGeometryEvents(
   run: FastGeometryRun,
   fallback: () => AsyncIterable<StreamingGeometryEvent>,
   signal?: AbortSignal,
+  onFallback?: () => void,
 ): AsyncGenerator<StreamingGeometryEvent> {
   const it = run.events[Symbol.asyncIterator]();
   let first: IteratorResult<StreamingGeometryEvent>;
@@ -96,6 +97,7 @@ export async function* fastGeometryEvents(
     run.cancel();
     if (signal?.aborted) throw err;
     console.warn('[fast-path] spare worker failed; meshing with the normal pipeline:', err);
+    onFallback?.();
     yield* fallback();
     return;
   }

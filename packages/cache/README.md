@@ -18,7 +18,9 @@ through the versioned cache key.
 Format v26 and v28 invalidate older relationship graphs through the versioned
 cache key (v26 changes no bytes; v28 adds the parser relationship-coverage
 trailer to the entity-index section). Format v27 adds the optional IfcSite
-world origin (`CoordinateInfo.siteOrigin`). The current version is the exported
+world origin (`CoordinateInfo.siteOrigin`). Format v29 stores compact GPU-record
+meshes (`MeshData.compact`) as their records, in chunks flagged `CompactRows`,
+and reads them back as compact meshes without decoding them. The current version is the exported
 `FORMAT_VERSION`; [`SPEC.md`](./SPEC.md) lists every version.
 
 ## Installation

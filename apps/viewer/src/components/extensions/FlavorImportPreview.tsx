@@ -71,7 +71,7 @@ export function FlavorImportPreview({
       </div>
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
-          {t('extensionsFlavors.flavorImportPreview.cancelButton')}
+          {t('common.cancel')}
         </Button>
         <Button variant="ghost" size="sm" onClick={onMerge} disabled={busy}>
           <GitMerge className="mr-1 h-3.5 w-3.5" />

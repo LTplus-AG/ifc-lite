@@ -24,13 +24,20 @@ import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent
 import type { ClashRunPinnedInputs } from './host-run-build';
 import { runDelivered, runPublished, runStarted } from './host-run-state';
 
+/** A rule's membership as a run document records it. */
+export type ClashRunPreset = ClashSetFilters & { id: string };
+
 export interface ModelLike { id: string; name: string }
 
 /** What the run was given, beyond the result itself, captured when it published. */
 export interface ClashRunHostContext {
   models: ReadonlyMap<string, ModelLike>;
-  /** The saved rules (presets) as the run started; explicit-member rules take their revision from these. */
-  presets: ReadonlyArray<ClashSetFilters & { id: string }>;
+  /**
+   * The saved rules (presets) as the run started; explicit-member rules take their revision from these.
+   * Every field outside `NON_MEMBERSHIP_FIELDS` (host-run-build.ts) describes membership, so a host
+   * rule passes its slots and selectors here (`hostRuleMemberships`).
+   */
+  presets: ReadonlyArray<ClashRunPreset>;
   /** The engine's exclusion set (voids/hosts, aggregates). */
   exclusions: ExclusionSet;
   /** The user's exclusion rules; enabled ones are recorded and their findings left out. */

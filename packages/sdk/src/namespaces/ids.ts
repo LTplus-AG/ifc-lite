@@ -10,6 +10,8 @@
  * multi-language translation (EN, DE, FR).
  */
 
+import type { IDSValidationReport } from '@ifc-lite/ids';
+import type { BimBackend } from '../types.js';
 import { IDSAuthoringNamespace } from './ids-authoring.js';
 
 export { IDSAuthoringNamespace, IDSAuthoringDocument, type IDSAuthoringApplyResult, type IDSAuthoringLintOptions } from './ids-authoring.js';
@@ -54,9 +56,7 @@ export interface IDSValidateOptions {
   /**
    * Model info for spec applicability checks. Mirrors the shape
    * `@ifc-lite/ids`'s `IDSModelInfo` expects (`modelId`, `schemaVersion`,
-   * `entityCount`) without importing that type, keeping this namespace
-   * decoupled from `@ifc-lite/ids` at compile time (see the summary type
-   * above). All fields are optional here — the validator is called with
+   * `entityCount`). All fields are optional here — the validator is called with
    * `options.modelInfo ?? {}`, so a caller may supply only what it knows.
    */
   modelInfo?: { modelId?: string; schemaVersion?: string; entityCount?: number };
@@ -91,6 +91,14 @@ type AnyFn = (...args: unknown[]) => unknown;
 export class IDSNamespace {
   /** IDS authoring: open, edit through grounded ops, lint and write IDS documents. */
   readonly authoring = new IDSAuthoringNamespace();
+
+  constructor(private readonly backend?: Pick<BimBackend, 'validateModelIds'>) {}
+
+  /** Validate XML against the active model on a supported local host. */
+  async validateModel(xml: string, signal?: AbortSignal): Promise<IDSValidationReport> {
+    if (!this.backend?.validateModelIds) throw new Error('IDS validation against the active model is unavailable on this host');
+    return this.backend.validateModelIds(xml, signal);
+  }
 
   // --------------------------------------------------------------------------
   // Parsing

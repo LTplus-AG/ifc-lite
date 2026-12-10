@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import type { AuthScope } from '../auth/scope.js';
+import { namesPrincipal, type AuthScope } from '../auth/scope.js';
 import { JsonRpcErrorCode, type JsonRpcId } from '../protocol/index.js';
 import { errorResponse } from '../protocol/jsonrpc.js';
 import { legacyOnly } from '../sdk/era.js';
@@ -89,7 +89,7 @@ export class SessionTable {
    * A blank string names nobody either.
    */
   buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
-    if (!names(scope.user) && !names(scope.session)) return Promise.resolve('unnamed');
+    if (!namesPrincipal(scope.user) && !namesPrincipal(scope.session)) return Promise.resolve('unnamed');
     const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
     if (pending) return pending.session;
     const entry = { scope, session: this.build(scope, true) };
@@ -179,15 +179,6 @@ export class SessionTable {
     for (const id of pickReclaimable(this.sessions, idleMs, need, draftCount)) this.end(id);
     return this.sessions.size + this.building < max;
   }
-}
-
-/**
- * Whether an identity field says who the caller is: a non-blank string, as
- * `AuthScope` types it. Anything else from an untyped authenticator (absent,
- * '' or whitespace, null, false, a number) names nobody and fails closed.
- */
-function names(value: unknown): boolean {
-  return typeof value === 'string' && value.trim() !== '';
 }
 
 /** Releases what a server opened; a failure is logged, never thrown at the caller. */

@@ -40,7 +40,6 @@ export function decodeDimensionPlane(value: string): unknown {
   try {
     return JSON.parse(value) as unknown;
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.warn('[dimension-markup-codec] Plane is not JSON; the dimension is skipped', error);
     return null;
   }

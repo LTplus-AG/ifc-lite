@@ -140,7 +140,7 @@ function leakingImports(caught, wasm, allowed = []) {
 // Reflect::set by path), and method-syntax calls. Test files, whose bundles
 // never ship, and the two modules that wrap them are exempt.
 const DIRECT = /\bReflect::(?:get\w*|apply|construct|\{|\*)|\bJSON::(?:parse|stringify\w*|\{|\*)|\btry_iter\b|\b(?:Reflect|JSON)\s+as\b|\.call[0-9]\(/;
-const SOURCES = ['rust/wasm-bindings/src', 'rust/diff-wasm/src', 'rust/rhino-wasm/src', 'rust/geometry/src', 'rust/processing/src'];
+const SOURCES = ['rust/wasm-bindings/src', 'rust/diff-wasm/src', 'rust/rhino-wasm/src', 'rust/geoparquet-wasm/src', 'rust/semantic-wasm/src', 'rust/geometry/src', 'rust/processing/src'];
 const EXEMPT = /(?:^|\/)(?:js_catch|js_sequence)\.rs$|_tests?\.rs$|(?:^|\/)tests?\.rs$|(?:^|\/)tests?\//;
 
 /** `line: text` of every direct js-sys catch call in one Rust source. */

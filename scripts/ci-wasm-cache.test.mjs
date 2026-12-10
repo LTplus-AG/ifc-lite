@@ -11,10 +11,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   normalizeMode,
   planDecision,
@@ -41,7 +42,7 @@ test('only the exact strings `shadow` and `on` leave the cache off', () => {
   }
 });
 
-test('plan: only an `on` ordinary PR run may skip the build; only main saves', () => {
+test('plan: only an `on` ordinary PR run or queue bot run may skip the build; only main saves', () => {
   const main = 'refs/heads/main';
   const pr = 'refs/pull/7/merge';
   const queue = 'refs/heads/gh-readonly-queue/main/pr-7-abc';
@@ -55,6 +56,14 @@ test('plan: only an `on` ordinary PR run may skip the build; only main saves', (
     ['on', 'pull_request', 'true', pr, true, true, false],
     ['on', 'push', 'false', main, true, true, true],
     ['on', 'merge_group', 'false', queue, true, true, false],
+    // The queue bot's batch refs reuse main's verified entries; nothing else under queue/ does.
+    ['on', 'push', 'true', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['shadow', 'push', 'true', 'refs/heads/queue/main/b-0042', true, true, false],
+    ['off', 'push', 'true', 'refs/heads/queue/main/b-0042', false, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/canary/exact-tree', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/queue-build/main/x', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', main, true, true, true],
     ['on', undefined, undefined, undefined, true, true, false],
@@ -412,6 +421,14 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       'runs `|`': KEYABLE_WORKFLOW.replace('run: bash scripts/ci-wasm-build.sh', 'run: |\n          export RUSTFLAGS=-Cx\n          bash scripts/ci-wasm-build.sh'),
       'runs `bash scripts/ci-wasm-build.sh && bash scripts/build-wasm.sh`': KEYABLE_WORKFLOW.replace('ci-wasm-build.sh', 'ci-wasm-build.sh && bash scripts/build-wasm.sh'),
       'no step runs': KEYABLE_WORKFLOW.replace('scripts/ci-wasm-build.sh', 'scripts/build-wasm.sh'),
+      // YAML folds a deeper line into the plain `run:` value: two commands.
+      'continues a value on line 7': `${KEYABLE_WORKFLOW}          - unused && DEBUG_GEOMETRY=1 bash scripts/ci-wasm-build.sh\n`,
+      'continues a value on line 6': KEYABLE_WORKFLOW.replace('        run: bash', '          always()\n        run: bash'),
+      // A `steps:` list inside a `run: |` script is text: the real step is checked.
+      'step at line 4 sets `env:`': KEYABLE_WORKFLOW.replace(
+        'run: bash scripts/ci-wasm-build.sh',
+        "env: {RUSTFLAGS: -Cx}\n        run: |\n          cat > s.yml <<'EOF'\n          steps:\n            - run: bash scripts/ci-wasm-build.sh\n          EOF",
+      ),
       'sets `"env": {RUSTFLAGS': KEYABLE_WORKFLOW.replace('        run: bash', '        "env": {RUSTFLAGS: "-C opt-level=1"}\n        run: bash'),
     };
     for (const [problem, workflow] of Object.entries(variants)) {
@@ -421,12 +438,40 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       assert.match(res.stdout, /::warning title=WASM build cache off for this run::the WASM build step is not keyable/);
       assert.ok(res.stdout.includes(problem), `${problem} not named in: ${res.stdout}`);
     }
+    // #13055: the script named in a trigger's `paths:` filter, or on a `- ` line
+    // of a `run: |` script, is not a step.
+    commit(root, '.github/workflows/test.yml', `on:\n  push:\n    paths:\n      - 'scripts/ci-wasm-build.sh'\n${KEYABLE_WORKFLOW}`);
+    const filtered = cli(root, ['plan'], env);
+    assert.equal(outputsOf(filtered.stdout).active, 'true', filtered.stdout);
+    // Keys line up with the first one, however far past the dash it sits.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^( {6}-) /m, '$1   ').replace(/^ {8}/gm, '          '));
+    const wideDash = cli(root, ['plan'], env);
+    assert.equal(outputsOf(wideDash.stdout).active, 'true', wideDash.stdout);
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace('run: bash', 'run: |\n          - bash'));
+    assert.match(cli(root, ['plan'], env).stdout, /step at line 4 runs `\|`/);
+    // A step shape the reader does not know (a sequence not indented under
+    // `steps:`) is still a problem, not skipped.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^ {6}/gm, '    '));
+    assert.match(cli(root, ['plan'], env).stdout, /line 6 names scripts\/ci-wasm-build\.sh outside any step/);
     // A branch name may contain `@`; the workflow path is cut at the first one.
     commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW);
     const atBranch = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: 'o/r/.github/workflows/test.yml@refs/heads/fix@cache' });
     assert.equal(outputsOf(atBranch.stdout).active, 'true', atBranch.stdout);
     const missing = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: '' });
     assert.equal(outputsOf(missing.stdout).active, 'false', 'no workflow ref: cannot check, so off');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('plan finds a keyable build step in both real workflows', () => {
+  const root = makeScriptRepo({ workflows: true });
+  const env = { ...BASE_ENV, CI_WASM_CACHE: 'on', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' };
+  try {
+    for (const file of ['test.yml', 'wasm-build-cache.yml']) {
+      const res = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: `o/r/.github/workflows/${file}@refs/heads/main` });
+      assert.equal(outputsOf(res.stdout).active, 'true', `${file}: ${res.stdout}`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -447,7 +492,7 @@ test('compare CLI: identical passes; drift fails only with --strict in mode on',
     recordOutputs(root, 'k');
     const shadow = cli(root, ['compare', '--strict'], { WASM_CACHE_MODE: 'shadow', RUNNER_TEMP: temp });
     assert.equal(shadow.status, 0);
-    assert.match(shadow.stdout, /::warning title=WASM build cache drift::11 file\(s\)/);
+    assert.match(shadow.stdout, new RegExp(`::warning title=WASM build cache drift::${REQUIRED_OUTPUTS.length} file\\(s\\)`));
     const lenient = cli(root, ['compare'], { WASM_CACHE_MODE: 'on', RUNNER_TEMP: temp });
     assert.equal(lenient.status, 0);
     assert.match(lenient.stdout, /::error title=WASM build cache drift::/);
@@ -464,6 +509,39 @@ test('every entry of the shipped input list names something tracked in this repo
   for (const entry of readInputList(repoRoot)) {
     const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', entry], { cwd: repoRoot, encoding: 'utf-8' });
     assert.ok(listed.trim().length > 0, `${INPUTS_FILE} entry '${entry}' matches no tracked file`);
+  }
+});
+
+// A cached build is only worth comparing if a rebuild gives the same bytes.
+// const-random (ahash's `compile-time-rng`, which arrow/parquet turn on for
+// wasm32) draws its constants from the OS RNG unless CONST_RANDOM_SEED is set,
+// so without a pinned seed every GeoParquet build differed and main's strict
+// compare failed on every push. Runs the real build-wasm.sh against a stub
+// toolchain and reads the seed its cargo child would see.
+test('build-wasm.sh hands its cargo build a fixed CONST_RANDOM_SEED, whatever the caller set', () => {
+  const root = mkdtempSync(join(tmpdir(), 'build-wasm-seed-'));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    copyFileSync(join(HERE, 'build-wasm.sh'), join(root, 'scripts/build-wasm.sh'));
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const log = join(root, 'seed.log');
+    // The first toolchain call records the env it got and fails, which ends the run under CI.
+    writeFileSync(join(bin, 'rustup'), `#!/bin/sh\nprintf '%s\\n' "\${CONST_RANDOM_SEED-<unset>}" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'wasm-pack'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const run = (extra) => spawnSync('bash', [join(root, 'scripts/build-wasm.sh')], {
+      cwd: root,
+      encoding: 'utf-8',
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, CI: '1', ...extra },
+    });
+    for (const extra of [{}, { CONST_RANDOM_SEED: 'caller-seed' }]) assert.equal(run(extra).status, 1);
+    const seeds = readFileSync(log, 'utf-8').trim().split('\n');
+    assert.equal(seeds.length, 2, 'the stub toolchain ran once per build');
+    assert.notEqual(seeds[0], '<unset>', 'the cargo build must see CONST_RANDOM_SEED');
+    assert.notEqual(seeds[0], '', 'the cargo build must see a non-empty CONST_RANDOM_SEED');
+    assert.equal(seeds[1], seeds[0], 'a caller-supplied seed must not change the bytes');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -513,4 +591,28 @@ test('with the shipped list, editing any known build input moves the key', () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('wasm-build-cache workflow coalesces main pushes, filters to build inputs, and schedules daily verification', () => {
+  const repoRoot = join(HERE, '..');
+  const wf = parse(readFileSync(join(repoRoot, '.github/workflows/wasm-build-cache.yml'), 'utf8'));
+  assert.match(String(wf.concurrency?.group ?? ''), /github\.ref/); // @source-text-assertion-ok parsed workflow configuration
+  assert.doesNotMatch(String(wf.concurrency?.group ?? ''), /github\.sha/);
+  assert.equal(wf.concurrency?.['cancel-in-progress'], true);
+
+  assert.deepEqual(wf.on?.push?.branches, ['main']);
+  const pushPaths = wf.on?.push?.paths;
+  assert.ok(Array.isArray(pushPaths) && pushPaths.length > 0, 'on.push.paths must list WASM build inputs');
+  for (const entry of readInputList(repoRoot)) {
+    const kind = execFileSync('git', ['cat-file', '-t', `HEAD:${entry}`], { cwd: repoRoot, encoding: 'utf-8' }).trim();
+    const expected = kind === 'tree' ? `${entry}/**` : entry;
+    assert.ok(pushPaths.includes(expected), `on.push.paths must include ${expected}`); // @source-text-assertion-ok parsed workflow on.push.paths list
+  }
+  assert.ok(pushPaths.includes('.github/workflows/wasm-build-cache.yml')); // @source-text-assertion-ok parsed workflow on.push.paths list
+
+  assert.ok(Array.isArray(wf.on?.schedule) && wf.on.schedule.length > 0, 'on.schedule must keep daily drift checks');
+  assert.deepEqual(
+    planDecision({ mode: 'on', event: 'schedule', batch: 'false', ref: 'refs/heads/main' }),
+    { active: true, verify: true, store: true },
+  );
 });

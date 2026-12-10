@@ -420,7 +420,6 @@ export async function startCollabServer(
         res.writeHead(404);
         res.end();
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.error('[collab-server] http handler error:', err);
         if (!res.headersSent) {
           res.writeHead(500);
@@ -458,7 +457,6 @@ export async function startCollabServer(
         keepaliveIntervalMs,
         reject: (reason) => rejectsCounter.inc(1, { reason }),
       }).catch((err) => {
-        // eslint-disable-next-line no-console
         console.error('[collab-server] connection setup failed:', err);
         try {
           if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {

@@ -27,6 +27,7 @@ import { createTouchLongPress, HOLD_MS } from './touchLongPress.js';
 import { withinTapSlop } from './tapSlop.js';
 import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
 import { isGeometryRestoreHeld } from '@/lib/pick-gating';
+import { tryPhotorealFocusPick } from '@/lib/photoreal/photoreal-focus-picker';
 /** Locked gesture mode for 2-finger interactions */
 type TwoFingerGesture = 'none' | 'pinch' | 'pan';
 
@@ -336,13 +337,12 @@ export function useTouchControls(params: UseTouchControlsParams): void {
               renderer.raycastScene(x, y, getPickOptions())?.intersection ?? null,
             ));
             if (message) toast.error(translate(message));
-          } else if (tool === 'select') {
+          } else if (routeToolTap(viewportHandlerContext(canvas), tool, x, y)) { /* Section face-pick (#9042), an Annotate pin (#9123), a walk start (#12224) */ }
+          else if (tool === 'select') {
             markTouchSelection(canvas, x, y);
-            await selectViewportTarget({ canvas, renderer, x, y, getTool: () => activeToolRef.current,
+            if (!tryPhotorealFocusPick(canvas, x, y)) await selectViewportTarget({ canvas, renderer, x, y, getTool: () => activeToolRef.current,
               getPickOptions, onIfc: handlePickForSelection });
-          } else if (!routeToolTap(viewportHandlerContext(canvas), tool, x, y)) { // Section face-pick (#9042), an Annotate pin (#9123)
-            handlePickForSelection(await renderer.pick(x, y, getPickOptions()));
-          }
+          } else handlePickForSelection(await renderer.pick(x, y, getPickOptions()));
         }
 
         // Reset multi-touch and gesture lock when all touches end

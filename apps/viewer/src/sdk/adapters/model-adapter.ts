@@ -6,6 +6,7 @@ import type { ModelInfo, ModelBackendMethods } from '@ifc-lite/sdk';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import type { StoreApi } from './types.js';
 import { getAllModelEntries, LEGACY_MODEL_ID } from './model-compat.js';
+import { readModelBounds } from './model-bounds.js';
 import { getMutationViewForModel } from './mutation-view.js';
 
 export function createModelAdapter(store: StoreApi): ModelBackendMethods {
@@ -46,6 +47,10 @@ export function createModelAdapter(store: StoreApi): ModelBackendMethods {
       const state = store.getState();
       // For legacy single-model, return the sentinel ID when no active model is set
       return state.activeModelId ?? (state.models.size === 0 && state.ifcDataStore ? LEGACY_MODEL_ID : null);
+    },
+
+    async bounds(ref) {
+      return readModelBounds(store, ref);
     },
 
     loadIfc(content: string, filename: string) {

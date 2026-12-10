@@ -123,7 +123,6 @@ export class Room {
         detail,
       }),
     ).catch((err) => {
-      // eslint-disable-next-line no-console
       console.error(`[collab-server] audit append error:`, err);
     });
   }
@@ -491,7 +490,6 @@ export class RoomManager {
         await room.loadFromDisk();
       } catch (err) {
         await room.disposeUnloaded().catch((disposeErr) => {
-          // eslint-disable-next-line no-console
           console.error(`[collab-server] disposeUnloaded error for ${roomId} (original error wins):`, disposeErr);
         });
         throw err;
@@ -504,7 +502,6 @@ export class RoomManager {
     pending.catch((err) => {
       // Surface the failure: a broken loadFromDisk() (corrupt persisted log or
       // a transient init error) must stay diagnosable, not vanish silently.
-      // eslint-disable-next-line no-console
       console.error(`[collab-server] room load failed (room=${roomId}):`, err);
       // Only delete if it is still the same poisoned promise (avoid clobbering
       // a successful re-create that may have replaced it concurrently).
@@ -580,7 +577,6 @@ export class RoomManager {
 
   private trackUnload(roomId: string, task: Promise<void>): Promise<void> {
     const settled = task.catch((err) => {
-      // eslint-disable-next-line no-console
       console.error(`[collab-server] unload failed for ${roomId}:`, err);
     });
     this.unloading.set(roomId, settled);

@@ -31,10 +31,13 @@
  *
  * WHICH VERDICT. Only one this module can prove, from the GitHub API and git:
  *   - recorded by a Test run (test.yml) of THIS repository, head repository
- *     included, on a `pull_request` from a mergify/merge-queue/ branch that
- *     mergify[bot] both started and triggered (MERGIFY_ACTOR), created no more
- *     than MAX_AGE_MS ago and EARLIER than this run (a lower run id), so two
- *     candidates never wait on each other;
+ *     included, that is a batch run of a merge queue: EITHER a `pull_request`
+ *     from a mergify/merge-queue/ branch that mergify[bot] both started and
+ *     triggered (MERGIFY_ACTOR), OR a `push` to a `queue/**` ref that the
+ *     queue-bot App, named by the repository variable QUEUE_BOT_LOGIN, both
+ *     started and triggered (unset: no queue push is ever trusted); created no
+ *     more than MAX_AGE_MS ago and EARLIER than this run (a lower run id), so
+ *     two candidates never wait on each other;
  *   - whose VERDICT_JOB completed with `success` in the run's latest attempt.
  *     That job runs only after the native adapter itself ran, and fails unless
  *     it passed, so a failed, cancelled or skipped (itself reused) adapter
@@ -54,6 +57,7 @@ import { BATCH_KEEP, scriptImports } from './native-adapter-batch.mjs';
 import { matchesAny } from './ci-path-coverage.mjs';
 import { jobBlock, WORKFLOW } from './native-adapter-nightly.mjs';
 import { jobCondition } from './workflow-job-condition.mjs';
+import { BATCH_REF_EXPRESSION, isMergifyBatchRef, isQueueBotPushRun, isQueueBotRef, queueBotLogin } from './queue-ref.mjs';
 
 export const TEST_WORKFLOW = '.github/workflows/test.yml';
 export const TRIGGERS_CLI = 'scripts/check-native-adapter-triggers.mjs';
@@ -74,7 +78,6 @@ export const TOOLCHAIN_PINS = ['rust-toolchain.toml', 'pnpm-lock.yaml', 'package
 export const HASH_VERSION = 'native-adapter-inputs v1';
 /** A queue candidate's run ahead is minutes old; a day-old verdict is not the one ahead of it. */
 export const MAX_AGE_MS = 12 * 60 * 60 * 1000;
-const BATCH_BRANCH_PREFIX = 'mergify/merge-queue/';
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -144,15 +147,27 @@ export function hashTree(root, rev, eventPaths) {
  * may still pass) or `reject`. `jobs` is the latest attempt's job list, or
  * undefined when not fetched (the identity checks reject first).
  */
-export function judgeRun({ run, jobs, repo, ownRunId, now, maxAgeMs = MAX_AGE_MS }) {
+export function judgeRun({ run, jobs, repo, ownRunId, now, maxAgeMs = MAX_AGE_MS, queueBotLogin: rawLogin }) {
   const reject = (reason) => ({ state: 'reject', reason });
   if (!run || !Number.isSafeInteger(run.id)) return reject('the run did not come back');
   if (!(run.id < ownRunId)) return reject('not earlier than this run');
   if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return reject(`not a run of ${repo} on its own branch`);
   if (run.path !== TEST_WORKFLOW) return reject(`a ${run.path} run, not ${TEST_WORKFLOW}`);
-  if (run.event !== 'pull_request' || !String(run.head_branch ?? '').startsWith(BATCH_BRANCH_PREFIX)) return reject('not a merge-queue batch run');
-  // No ruleset protects mergify/merge-queue/* branches: anyone with write access can push one.
-  if (run.actor?.login !== MERGIFY_ACTOR || run.triggering_actor?.login !== MERGIFY_ACTOR) return reject(`started by ${run.actor?.login ?? '?'} / ${run.triggering_actor?.login ?? '?'}, not ${MERGIFY_ACTOR}`);
+  const by = `started by ${run.actor?.login ?? '?'} / ${run.triggering_actor?.login ?? '?'}`;
+  if (run.event === 'pull_request' && isMergifyBatchRef(run.head_branch)) {
+    // No ruleset protects mergify/merge-queue/* branches: anyone with write access can push one.
+    if (run.actor?.login !== MERGIFY_ACTOR || run.triggering_actor?.login !== MERGIFY_ACTOR) return reject(`${by}, not ${MERGIFY_ACTOR}`);
+  } else if (run.event === 'push' && isQueueBotRef(run.head_branch)) {
+    // Once the queue.json ruleset is applied, queue/** is protected and the queue
+    // bot is its only bypass. The actor check is required regardless: before that
+    // ruleset (or if it is ever relaxed) anyone with write access can push one, and
+    // only the actor separates the bot's batch from a person's branch.
+    const login = queueBotLogin(rawLogin);
+    if (login === null) return reject('a queue/** push, but QUEUE_BOT_LOGIN names no queue-bot App, so no queue push is trusted');
+    if (!isQueueBotPushRun(run, login)) return reject(`${by}, not ${login}`);
+  } else {
+    return reject('not a merge-queue batch run');
+  }
   if (!/^[0-9a-f]{40}$/.test(String(run.head_sha))) return reject('no valid head sha');
   const created = Date.parse(run.created_at);
   if (!Number.isFinite(created) || now - created > maxAgeMs) return reject('older than the reuse window');
@@ -173,7 +188,7 @@ export function judgeRun({ run, jobs, repo, ownRunId, now, maxAgeMs = MAX_AGE_MS
  * `pollMs` while a candidate is pending, until `waitMs`. Returns
  * { reuse, runId?, reason, judged, waitedMs }.
  */
-export async function decideReuse({ hash, repo, ownRunId, api, verifySource, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 0, pollMs = 120_000, log = () => {} }) {
+export async function decideReuse({ hash, repo, ownRunId, api, verifySource, queueBotLogin: login, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 0, pollMs = 120_000, log = () => {} }) {
   if (typeof verifySource !== 'function') throw new Error('decideReuse needs verifySource: an artifact name alone proves nothing');
   if (!SHA256.test(String(hash))) return { reuse: false, reason: `no valid input hash (${JSON.stringify(hash)})`, judged: [] };
   if (!Number.isSafeInteger(ownRunId) || ownRunId <= 0) return { reuse: false, reason: 'no valid run id for this run', judged: [] };
@@ -194,13 +209,13 @@ export async function decideReuse({ hash, repo, ownRunId, api, verifySource, now
     for (const id of [...ids].sort((x, y) => y - x)) {
       if (rejected.has(id)) { judged.push({ runId: id, state: 'reject', reason: rejected.get(id) }); continue; }
       const run = api(`repos/${repo}/actions/runs/${id}`);
-      let verdict = judgeRun({ run, repo, ownRunId, now: now() });
+      let verdict = judgeRun({ run, repo, ownRunId, now: now(), queueBotLogin: login });
       if (verdict.state === 'identity') {
         const jobs = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`);
         if (!jobs || !Array.isArray(jobs.jobs)) throw new Error(`the jobs of run ${id} carried no job list`);
         // A verdict job past the first page would read as "not reported" and wait, never pass.
         if (Number.isSafeInteger(jobs.total_count) && jobs.total_count > jobs.jobs.length) throw new Error(`run ${id} has ${jobs.total_count} jobs, more than one page`);
-        verdict = judgeRun({ run, jobs: jobs.jobs, repo, ownRunId, now: now() });
+        verdict = judgeRun({ run, jobs: jobs.jobs, repo, ownRunId, now: now(), queueBotLogin: login });
       }
       if (verdict.state === 'pass') {
         const source = verifySource(run);
@@ -294,7 +309,7 @@ export const REUSE_CONDITIONS = {
   [VERDICT_JOB_ID]: "needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'",
 };
 /** The `changes` step that hashes the inputs; only a set switch runs it. */
-export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
+export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || ${BATCH_REF_EXPRESSION}) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
 /** A literal GitHub expression, built so no string holds a template-looking `${`. */
 const gh = (e) => '$' + '{{ ' + e + ' }}';
 /** Lines the aggregate must carry: reuse and verdict are evidence, the adapter is judged, a skip needs a numeric reused run. */
@@ -342,5 +357,13 @@ export function reuseWiringProblems(testText) {
   const needs = aggregate.match(/^ {4}needs: \[([^\]]*)\]/m)?.[1].split(',').map((x) => x.trim()) ?? [];
   for (const id of [REUSE_JOB_ID, VERDICT_JOB_ID]) if (!needs.includes(id)) bad(`the Build + WASM + Rust + Node aggregate must need ${id}, so a reuse is reported and checked`);
   for (const line of AGGREGATE_LINES) if (!has(aggregate, line)) bad(`the aggregate must carry: ${line.trim()}`);
+  // PR-time screen for the usual exemptions (a second `continue`, `break`, fall-through, a narrowed failure arm);
+  // the authority is the test's bash probe, which runs the real loop with each job failed.
+  const loopBody = aggregate.match(/^( +)for j in "\$\{!results\[@\]\}"; do\n([\s\S]*?)^\1done$/m)?.[2] ?? '';
+  const loop = loopBody.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const continues = loop.match(/\bcontinue\b/g)?.length ?? 0;
+  const evidenceArm = loop.includes(`${AGGREGATE_LINES[0]}\n                continue ;;\n`);
+  const judged = loop.includes('            case "$r" in\n              success|skipped) ;;\n              *) fail=1 ;;\n            esac\n');
+  if (continues !== 1 || !evidenceArm || !judged || /;;&|;&|\bbreak\b/.test(loop)) bad(`the aggregate may exempt exactly ${REUSE_JOB_ID} and ${VERDICT_JOB_ID} from judgement, in one arm and with the only continue of its results loop`);
   return out;
 }

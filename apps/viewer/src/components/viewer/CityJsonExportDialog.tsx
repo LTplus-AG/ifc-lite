@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,6 +18,7 @@ import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { cityJsonEngine, cityJsonFilename, produceNativeCityJson, type CityJsonEngine } from '@/lib/export/native-cityjson';
 import { hasGeorefEdits, isStepSourceModel, writesSessionGeoref } from './step-export-source';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
+import { ExportTriggerButton, useSelectedExportModel } from './export-dialog-controls';
 
 
 /** STEP-based export: preserve the producer's local-coordinate fallback (#10607); session georeferencing is written (#10602). */
@@ -27,13 +27,9 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const modelList = useMemo(() => [...models.values()].filter(isStepSourceModel), [models]);
-  const [selectedId, setSelectedId] = useState('');
+  const { selectedModelId: selectedId, setSelectedModelId: setSelectedId, selectedModel: model } = useSelectedExportModel(modelList);
   const [sequence, setSequence] = useState(false);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!modelList.some((m) => m.id === selectedId)) setSelectedId(modelList[0]?.id ?? '');
-  }, [modelList, selectedId]);
-  const model = modelList.find((m) => m.id === selectedId);
   // Session georeferencing edits are written into the STEP the exporter reads when the model can take them, so
   // the notices then follow the effective georeferencing: the file's own with this session's edits applied.
   // Edits the exporter still refuses (a partial position) come back as export warnings.
@@ -73,15 +69,15 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
   }
 
   return <ExportDialogShell
-    trigger={trigger ?? <Button variant="outline" size="sm"><Download className="h-4 w-4 mr-2" />{t('exportCommands.cityjson.menuLabel')}</Button>}
+    trigger={trigger ?? <ExportTriggerButton label={t('exportCommands.cityjson.menuLabel')} />}
     icon={<Download className="h-5 w-5" />}
     title={t('exportCommands.cityjson.menuLabel')}
     description={t('cityJsonExport.description')}
-    cancelLabel={t('geometryExport.kmz.cancelButton')}
+    cancelLabel={t('common.cancel')}
     exportLabel={t('geometryExport.kmz.exportButton')}
     exportingLabel={t('geometryExport.kmz.exportingButton')}
     successTitle={t('geometryExport.kmz.successTitle')}
-    errorTitle={t('geometryExport.kmz.errorTitle')}
+    errorTitle={t('common.error')}
     filenamePreview={model ? cityJsonFilename(model.name, sequence) : undefined}
     exportDisabled={!model} onExport={handleExport} onOpenStateChange={setOpen}
   >{({ isExporting }) => <>
@@ -89,7 +85,7 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
     {sessionCrs && <p className="text-sm text-muted-foreground">{t('cityJsonExport.sessionCrs', { crs: sessionCrs })}</p>}
     {!model && <Alert><AlertDescription>{t('cityJsonExport.noSource')}</AlertDescription></Alert>}
     {modelList.length > 1 && <div className="space-y-2">
-      <Label htmlFor="cityjson-model">{t('geometryExport.kmz.modelLabel')}</Label>
+      <Label htmlFor="cityjson-model">{t('common.model')}</Label>
       <Select value={selectedId} onValueChange={setSelectedId} disabled={isExporting}>
         <SelectTrigger id="cityjson-model"><SelectValue /></SelectTrigger>
         <SelectContent>{modelList.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}</SelectContent>

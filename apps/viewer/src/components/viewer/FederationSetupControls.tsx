@@ -66,6 +66,12 @@ export function FederationSetupControls() {
   const [pendingSetup, setPendingSetup] = useState<FederationSetupFile | null>(null);
   const [matches, setMatches] = useState<FederationSetupSlotMatch[] | null>(null);
   const [applying, setApplying] = useState(false);
+  // Each read answers for the pick that started it. A newer setup pick
+  // supersedes a setup read still in flight. Once the new setup is accepted, a
+  // match for the old one is dropped, shown or in flight.
+  // A refused file leaves the current setup and its match alone.
+  const setupPick = useRef(0);
+  const matchPick = useRef(0);
 
   const handleSave = useCallback(() => {
     void exportFederationSetup().then((result) => {
@@ -91,12 +97,16 @@ export function FederationSetupControls() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const pick = ++setupPick.current;
     void file.text().then((text) => {
+      if (pick !== setupPick.current) return;
       const result = parseFederationSetupFile(text);
       if (!result.ok) {
         toast.error(t('federationSetupControls.invalid', { reason: result.error }));
         return;
       }
+      matchPick.current++;
+      setMatches(null);
       setPendingSetup(result.setup);
       toast.info(
         t('federationSetupControls.pickSources', { count: result.setup.slots.length }),
@@ -109,7 +119,10 @@ export function FederationSetupControls() {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (!pendingSetup || files.length === 0) return;
-    void matchFederationSetup(pendingSetup, files).then(setMatches);
+    const pick = ++matchPick.current;
+    void matchFederationSetup(pendingSetup, files).then((found) => {
+      if (pick === matchPick.current) setMatches(found);
+    });
   }, [pendingSetup, matchFederationSetup]);
 
   const closeReview = useCallback(() => {
@@ -120,9 +133,11 @@ export function FederationSetupControls() {
   const handleApply = useCallback(() => {
     if (!matches || !pendingSetup) return;
     setApplying(true);
+    const pick = matchPick.current;
     void applyFederationSetup(pendingSetup, matches).then((result) => {
       setApplying(false);
-      closeReview();
+      // A setup accepted while this one was restoring is not this review's to close.
+      if (pick === matchPick.current) closeReview();
       // #8566: a found file can be refused by the canonical loader. Preserve
       // its reason even when no slot succeeds; missing sources are separate.
       const parts: string[] = [t('federationSetupControls.result.restored', {
@@ -186,7 +201,7 @@ export function FederationSetupControls() {
             })}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={closeReview} disabled={applying}>{t('federationSetupControls.cancel')}</Button>
+            <Button variant="outline" onClick={closeReview} disabled={applying}>{t('common.cancel')}</Button>
             <Button
               onClick={handleApply}
               disabled={applying || !matches?.some((m) => m.file !== null)}

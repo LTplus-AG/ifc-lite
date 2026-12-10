@@ -77,7 +77,6 @@ export function useWorldAnchor<T extends AnchorElement>(
       },
     );
     return unregister;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projector, id]);
 
   // Read the CURRENT world point (not through `latest.current`, which

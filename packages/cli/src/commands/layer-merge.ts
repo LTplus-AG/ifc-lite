@@ -27,7 +27,7 @@ import {
 } from '@ifc-lite/merge';
 import { getAllFlags, getFlag, hasFlag, printJson } from '../output.js';
 import {
-  defaultPrincipal,
+  defaultPrincipal, principalFlag,
   getRef,
   loadLayer,
   resolveLayerId,
@@ -113,7 +113,7 @@ export async function layerMergeCommand(args: string[]): Promise<void> {
   if (resolveFlag !== undefined) init.resolve = resolveFlag;
   const approvedBy = getFlag(args, '--approved-by');
   if (approvedBy !== undefined) init.approvedBy = approvedBy;
-  const principal = getFlag(args, '--principal');
+  const principal = principalFlag(args);
   if (principal !== undefined) init.principal = principal;
 
   await initDiff();

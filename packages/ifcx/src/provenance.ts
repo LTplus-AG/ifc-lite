@@ -129,9 +129,14 @@ export interface ProvenanceInit {
 }
 
 export function createProvenanceManifest(init: ProvenanceInit): ProvenanceManifest {
+  // A blank principal names nobody: record `unknown` rather than a blank
+  // name. Stored manifests are not rewritten.
+  const author = typeof init.author?.principal === 'string' && init.author.principal.trim().length === 0
+    ? { ...init.author, principal: 'unknown' }
+    : init.author;
   const manifest: ProvenanceManifest = {
     v: PROVENANCE_VERSION,
-    author: init.author,
+    author,
     intent: init.intent,
     created: init.created ?? new Date().toISOString(),
     base: init.base,
@@ -156,7 +161,13 @@ type HeaderWithProvenance = IfcxHeader & {
   [PROVENANCE_KEY]?: ProvenanceManifest;
 };
 
-/** Read the provenance manifest off a layer document, if present. */
+/**
+ * Read the provenance manifest off a layer document, if present.
+ *
+ * @deprecated Returns the stored manifest unchecked: a layer from another
+ * tool or older history can lack fields this type promises. Use
+ * `readProvenance()`.
+ */
 export function getProvenance(file: IfcxFile): ProvenanceManifest | undefined {
   return (file.header as HeaderWithProvenance)[PROVENANCE_KEY];
 }
@@ -171,7 +182,7 @@ export function setProvenance(file: IfcxFile, manifest: ProvenanceManifest): Ifc
   return { ...file, header };
 }
 
-const AUTHOR_KINDS: readonly string[] = ['agent', 'human', 'hybrid'];
+export const AUTHOR_KINDS: readonly AuthorKind[] = ['agent', 'human', 'hybrid'];
 
 /**
  * Structural validation of an untrusted manifest value.
@@ -191,7 +202,7 @@ export function validateProvenance(value: unknown): string[] {
     errors.push('author is required');
   } else {
     const a = author as Record<string, unknown>;
-    if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind)) {
+    if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind as AuthorKind)) {
       errors.push('author.kind must be agent | human | hybrid');
     }
     if (typeof a.principal !== 'string' || a.principal.length === 0) {

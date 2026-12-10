@@ -1,0 +1,17 @@
+{
+  "id": "140616435422",
+  "runId": 46029362902,
+  "date": "2026-11-27",
+  "queuePr": 11579,
+  "job": "Viewer E2E smoke (5/8)",
+  "failedStep": "Retry the failed E2E tests once",
+  "conclusion": "failure",
+  "logExcerpt": "[WebServer] Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.\nRunning 1 test using 1 worker\n  ✘  1 [viewer-e2e-ci] › tests/e2e/ortho-depth-nudge.e2e.spec.ts:477:3 › clip planes › orthographic: the nudge never moves a vertex across the near or far plane (#6729) (53.6s)\n  1) [viewer-e2e-ci] › tests/e2e/ortho-depth-nudge.e2e.spec.ts:477:3 › clip planes › orthographic: the nudge never moves a vertex across the near or far plane (#6729)\n    Error: a top-hash plate just inside the near plane stays drawn\n    expect(received).toBeGreaterThan(expected)\n    Expected: > 5000\n    Received:   0\n      513 |       expect(farRed, 'a top-hash plate just beyond the far plane stays clipped').toBe(0);\n      514 |       const [nearGreen] = count(ahead, ...face(1, yNear + sliver, 0), 0, isGreen);\n    > 515 |       expect(nearGreen, 'a top-hash plate just inside the near plane stays drawn').toBeGreaterThan(5000);\n          |                                                                                    ^\n      516 |       const lineBand = (x0: number, x1: number, y: number): [Point, Point] => [[x0 + 0.05, y, 0.9 - 0.03], [x1 - 0.05, y, 0.9 + 0.03]];\n      517 |       const farInk = lineColumns(ahead, ...lineBand(-1.2, -0.4, yFar + sliver));\n      518 |       expect(farInk, 'an annotation line just beyond the far plane stays clipped').toBe(0);\n        at <repo>/tests/e2e/ortho-depth-nudge.e2e.spec.ts:515:84\n        at Object.requireLiveGpu (<repo>/tests/e2e/gpu-device-loss.ts:172:16)\n        at <repo>/tests/e2e/ortho-depth-nudge.e2e.spec.ts:500:5\n    attachment #2: screenshot (image/png) ──────────────────────────────────────────────────────────\n…\n##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\nWith the provided path, there will be 1 file uploaded\nArtifact name is valid!\nRoot directory input is valid!\n##[warning]Retention days cannot be greater than the maximum allowed retention set within the repository. Using 7 instead.\nUploading artifact: shard-retry-e2e-5.zip\nBeginning upload of artifact content to blob storage\nUploaded bytes 436\nFinished uploading artifact content to blob storage!\nSHA256 digest of uploaded artifact is 9e89d90aba932e10aada7ef13b0cc452c811d59123f8d5f26310b9f4dc129f00\nFinalizing artifact upload\nArtifact shard-retry-e2e-5 successfully finalized. Artifact ID 15215880885\nArtifact shard-retry-e2e-5 has been successfully uploaded! Final size is 436 bytes. Artifact ID is 15215880885\nArtifact download URL: https://github.com/LTplus-AG/ifc-lite/actions/runs/46029362902/artifacts/15215880885\n##[group]Run echo \"::error::The first attempt failed and the retry did not pass (retry step: failure).\"\necho \"::error::The first attempt failed and the retry did not pass (retry step: failure).\"\nexit 1\nshell: /usr/bin/bash -e {0}\n##[error]The first attempt failed and the retry did not pass (retry step: failure).\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "E2E test failed in the first attempt and again in the retry; deterministic browser assertion.",
+  "evidence": "failed after retry"
+}

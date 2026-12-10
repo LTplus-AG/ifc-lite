@@ -1,0 +1,17 @@
+{
+  "id": "140984667671",
+  "runId": 46145980057,
+  "date": "2026-11-28",
+  "queuePr": 11421,
+  "job": "Node tests (shard 2/4)",
+  "failedStep": "Package tests (shard 2/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ refuses an unrepresentable-and-unrooted target type before writing any file (structural load configuration → IFC2X3) 15ms\n     ✓ reports a lossy structural rename in the --json output without blocking the export 24ms\n     × preserves per-record loss groups in JSON (#10597, #10670) 13ms\n ✓ src/commands/query-aggregation.test.ts (21 tests) 25ms\n ✓ src/commands/oci-push.test.ts (13 tests) 1657ms\n   ✓ oci push (5)\n     ✓ gives the same manifest digest for the same file under SOURCE_DATE_EPOCH, whatever the tag 1135ms\nstderr | src/commands/validate-structural.test.ts:23 > validate: structural consistency > lists the first 50 unlinked load-bearing elements, then one summary, then the other rules in full\n[UnitExtractor] No UnitsInContext reference, defaulting to meters (unconfirmed — see issue #2104)\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\nstderr | src/commands/validate-structural.test.ts:51 > validate: structural consistency > lists the first 50 unconnected members, then one summary (#9931)\n[UnitExtractor] No UnitsInContext reference, defaulting to meters (unconfirmed — see issue #2104)\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\nstderr | src/commands/validate-structural.test.ts:70 > validate: structural consistency > runs the axis-drift rule: a member 1 m off its beam is reported (#9931)\n[UnitExtractor] No UnitsInContext reference, defaulting to meters (unconfirmed — see issue #2104)\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\n…\n      \"expressIds\": [\n        71,\n      ],\n-     \"targetType\": \"IFCSTRUCTURALLINEARACTIONVARYING\",\n+     \"targetType\": \"IFCSTRUCTURALCURVEACTION\",\n    },\n  ]\n ❯ src/commands/convert.test.ts:241:36\n⎯⎯⎯⎯⎯⎯⎯ Mergify Test Engine ⎯⎯⎯⎯⎯⎯⎯\nTest run ID: 55f35ef24137e2de (use it when contacting Mergify support)\n ELIFECYCLE  Test failed. See above for more details.\n##[group]@ifc-lite/rules:test\ncache bypass, force executing 76cee0c1c962602e\n##[group]@ifc-lite/flow-nodes:test\ncache bypass, force executing b094bfe8355a53eb\n Tasks:    1 successful, 4 total\nCached:    0 cached, 4 total\n  Time:    3m14.256s\nFailed:    @ifc-lite/cli#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

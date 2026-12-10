@@ -8,7 +8,7 @@
  * payload shows why instead of rendering part of it.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { validateIfcMessages, type AgentToRendererMessage } from '@ifc-lite/a2ui/agent';
 import { useTranslation } from '@/i18n';
 import type { FollowUpHandler } from '@/lib/a2ui/actions';
@@ -35,17 +35,19 @@ export default function A2uiMessagesView({ messages, onFollowUp }: A2uiMessagesV
   const { t } = useTranslation();
   const host = useViewerHost();
   const problems = useMemo(() => validateIfcMessages(messages), [messages]);
-  // Built in an effect so each replayed processor is disposed when the payload changes or the view unmounts.
-  const [session, setSession] = useState<A2uiMessageSession | null>(null);
-  useEffect(() => {
-    if (!host || problems.length > 0) {
-      setSession(null);
-      return;
-    }
+  // A live replay can apply actions, so build and dispose the processor at subscription time.
+  const liveSession = useRef<{ host: typeof host; messages: typeof messages; session: A2uiMessageSession } | null>(null);
+  const subscribe = useCallback((_notify: () => void) => {
+    if (!host || problems.length > 0) return () => {};
     const replayed = A2uiMessageSession.replay(host, { v: 1, segments: [{ messages }] }, '', true, autoAppliedFor(messages));
-    setSession(replayed);
-    return () => replayed.dispose();
+    liveSession.current = { host, messages, session: replayed };
+    // React reads the snapshot after subscribing, so the replay is in the first paint.
+    return () => { liveSession.current = null; replayed.dispose(); };
   }, [host, problems, messages]);
+  const session = useSyncExternalStore(subscribe, () => {
+    const current = liveSession.current;
+    return current && current.host === host && current.messages === messages ? current.session : null;
+  }, () => null);
   if (problems.length > 0) {
     return <Note tone="warn"><div className="font-medium">{t('a2ui.error.title')}</div>{problems.join(' ')}</Note>;
   }

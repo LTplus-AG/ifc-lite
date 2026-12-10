@@ -13,18 +13,22 @@ import { snapshotPropertyOverlay, snapshotEntityVisibility } from '@/lib/ids/pro
 import { getWholeSourceForWorker } from '@/lib/overlay-parse';
 import { validationReportSnapshot, type ReportScopeModel } from './reports/history';
 
-export interface RunIdsCheckOptions {
+interface EvaluateIdsCheckOptions {
   document: IDSDocument;
   modelId: string;
   dataStore: IfcDataStore;
   mutationView?: MutablePropertyView | null;
   locale: SupportedLocale;
-  models: ReadonlyMap<string, ReportScopeModel>;
   signal?: AbortSignal;
   onProgress?: (progress: ValidationProgress) => void;
-  snapshotId?: string;
+  includePassingEntities?: boolean;
   /** Model-local candidate IDs captured for a filtered run; undefined is the whole model. */
   entityIds?: readonly number[];
+}
+
+export interface RunIdsCheckOptions extends EvaluateIdsCheckOptions {
+  models: ReadonlyMap<string, ReportScopeModel>;
+  snapshotId?: string;
 }
 
 export function throwIfCheckAborted(signal?: AbortSignal): void {
@@ -32,15 +36,23 @@ export function throwIfCheckAborted(signal?: AbortSignal): void {
 }
 
 /** Execute one native IDS check without publishing UI state or recoloring.
- * Cancellation never starts a fallback; non-abortable main-thread validation
- * must settle before this service releases its report and input resources. */
+ * Cancellation never starts a fallback. Main-thread validation checks the
+ * signal when the validator reports progress. */
 export async function runIdsCheck(options: RunIdsCheckOptions) {
-  const { document, modelId, dataStore, mutationView, locale, signal } = options;
+  const { modelId, dataStore, signal } = options;
   throwIfCheckAborted(signal);
   const entityIds = options.entityIds?.slice();
   const reportModels = new Map([...options.models].map(([id, model]) => [id, { ...model }]));
   const evaluatedModel = reportModels.get(modelId);
   if (evaluatedModel) reportModels.set(modelId, { ...evaluatedModel, ifcDataStore: dataStore });
+  const report = await evaluateIdsCheck({ ...options, entityIds });
+  return { report, snapshot: validationReportSnapshot(report, reportModels, options.snapshotId ?? 'run') };
+}
+
+/** Run the same evaluator without creating a report-history snapshot. */
+export async function evaluateIdsCheck(options: EvaluateIdsCheckOptions) {
+  const { document, modelId, dataStore, mutationView, locale, signal, entityIds, includePassingEntities = true } = options;
+  throwIfCheckAborted(signal);
   const schemaVersion = dataStore.schemaVersion || 'IFC4';
   const onProgress = (progress: ValidationProgress) => {
     if (!signal?.aborted) options.onProgress?.(progress);
@@ -51,7 +63,7 @@ export async function runIdsCheck(options: RunIdsCheckOptions) {
       const editedView = mutationView?.hasPendingChanges() ? mutationView : undefined;
       report = await runValidationInWorker({
         source: getWholeSourceForWorker(dataStore), document, schemaVersion, modelId, locale,
-        includePassingEntities: true, entityIds,
+        includePassingEntities, entityIds,
         propertyOverlay: editedView ? snapshotPropertyOverlay(editedView) : undefined,
         entityVisibility: editedView ? snapshotEntityVisibility(editedView) : undefined,
         signal, onProgress,
@@ -68,9 +80,16 @@ export async function runIdsCheck(options: RunIdsCheckOptions) {
     const accessor = scopedIdsAccessor(createDataAccessor(dataStore, modelId, mutationView), entityIds);
     report = await validateIDS(document, accessor, {
       modelId, schemaVersion, entityCount: entityIds === undefined ? dataStore.entityCount || accessor.getAllEntityIds().length : accessor.getAllEntityIds().length,
-    }, { translator: createTranslationService(locale), onProgress, includePassingEntities: true });
+    }, {
+      translator: createTranslationService(locale),
+      onProgress: (progress) => {
+        throwIfCheckAborted(signal);
+        onProgress(progress);
+      },
+      includePassingEntities,
+    });
   }
   throwIfCheckAborted(signal);
   if (entityIds !== undefined) report.targetScope = { kind: 'subset', entityCount: report.modelInfo.find(model => model.modelId === modelId)?.entityCount ?? 0 };
-  return { report, snapshot: validationReportSnapshot(report, reportModels, options.snapshotId ?? 'run') };
+  return report;
 }

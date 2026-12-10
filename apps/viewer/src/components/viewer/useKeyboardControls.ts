@@ -8,7 +8,7 @@
  */
 
 import { useEffect, type MutableRefObject } from 'react';
-import { isEntityVisible, type Renderer } from '@ifc-lite/renderer';
+import { isEntityVisible, type Renderer } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { useViewerStore, type SectionPlane } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
@@ -19,6 +19,7 @@ import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
 import { createWalkController, type WalkController } from './walk/walkController.js';
 import { viewerEntityType } from './walk/walkEntityType.js';
+import { takeWalkStart } from './walk/walkStart.js';
 
 export interface UseKeyboardControlsParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -86,6 +87,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
           (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
           () => useViewerStore.getState().mutationVersion,
           viewerEntityType,
+          takeWalkStart() ?? undefined,
         );
       } else if (tool !== 'walk' && walk) {
         walk.dispose();
@@ -94,10 +96,6 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     };
     syncWalk(useViewerStore.getState().activeTool);
     const unsubscribeTool = useViewerStore.subscribe((state) => syncWalk(state.activeTool));
-    const holdWalkKey = (key: string) => (event: KeyboardEvent) => {
-      if (!walk || event.repeat) return;
-      walk.setKey(key, true);
-    };
 
     const startMovement = (event: KeyboardEvent) => {
       const key = eventKey(event);
@@ -195,8 +193,9 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardCommand('camera.pan', startMovement, { active: () => !isWalkMode(), ignoreModifiers: true }),
       registerKeyboardBinding({ id: 'walk.sprint', when: 'tool.walk', layer: 'tool', keys: [{ key: 'shift', shift: true }], active: isWalkMode, run: startMovement }),
       // A tap can start and end between two physics ticks: queue it, as well as holding it.
-      registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); holdWalkKey(' ')(event); }, { active: isWalkMode, ignoreModifiers: true }),
-      registerKeyboardCommand('walk.crouch', holdWalkKey('z'), { active: isWalkMode, ignoreModifiers: true }),
+      registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); startMovement(event); }, { active: isWalkMode, ignoreModifiers: true }),
+      // Shift may be held (running), but Ctrl/Cmd+Z and +C stay undo and copy.
+      registerKeyboardCommand('walk.crouch', (event) => (event.ctrlKey || event.metaKey ? false : startMovement(event)), { active: isWalkMode, ignoreModifiers: true }),
       registerKeyboardCommand('walk.toggleCollision', (event) => { if (!event.repeat) walk?.togglePhysics(); }, { active: isWalkMode }),
       registerKeyboardCommand('camera.viewTop', () => { setViewAndRender('top'); }),
       registerKeyboardCommand('camera.viewBottom', () => { setViewAndRender('bottom'); }),

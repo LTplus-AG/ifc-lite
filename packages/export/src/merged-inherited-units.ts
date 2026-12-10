@@ -97,5 +97,19 @@ export function inheritedUnitLookup(model: IfcDataStore, included?: ReadonlySet<
       return scaled;
     };
   }
-  return { selectionHasExplicitUnit, tableCellNormalizer, sampleUnit };
+  /**
+   * `text` (record `id`, read from the source as `selection`) rescaled by `scale` unless its unit is
+   * explicit. Emission and merged content keys (#12720) decide through this, so they agree.
+   */
+  function rescale(type: string, id: number, selection: string, text: string, scale: (text: string, cells: ReturnType<typeof tableCellNormalizer>) => string): string {
+    if (selectionHasExplicitUnit(type, selection)) return text;
+    const unit = sampleUnit(type, id);
+    if (unit === 'explicit') return text;
+    const scaled = scale(text, tableCellNormalizer(type, id));
+    if (unit === 'mixed' && scaled !== text) throw new Error(`Cannot normalize shared time series sample #${id} with both project and explicit units`);
+    return scaled;
+  }
+  return { rescale };
 }
+
+export type InheritedUnits = ReturnType<typeof inheritedUnitLookup>;

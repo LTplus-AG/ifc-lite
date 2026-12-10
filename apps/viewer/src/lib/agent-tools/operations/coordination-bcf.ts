@@ -10,6 +10,8 @@ import { bcfArchiveRefusal } from './coordination-bcf-input';
 import { decodedInput, invalidInput, stale, unavailable } from './refusals';
 function project() { const p = useViewerStore.getState().bcfProject; if (!p) throw unavailable('Create or import a BCF project first.'); return p; }
 function topic(id: string) { const t = project().topics.get(id); if (!t) throw invalidInput('unknown-target', 'BCF topic does not exist.'); return t; }
+/** A blank author ('' or whitespace) names nobody, so the schema refuses it. */
+const authorSchema: typeof textSchema = { ...textSchema, properties: { value: { ...textSchema.properties.value, pattern: '\\S' } } };
 export const coordinationBcfOperations = [
   coordination<PageInput & { limit?: number; topic_id?: string }>('bcf.read', 'Read bounded native project/topic metadata. Defaults to 20 topics with a 192 KiB page budget; continue with next_offset and page_revision or select by topic_id, and bcf.comments/bcf.viewpoints for child pages. Screenshot/media bodies stay in native state for application and ZIP export. expected_modified is the exact native optimistic edit guard.', ['read'], {
     type: 'object', properties: { ...pageInput.properties, limit: { type: 'integer', nullable: true, minimum: 1, maximum: 20 }, topic_id: { type: 'string', nullable: true, minLength: 1, maxLength: 200 } }, required: [], additionalProperties: false,
@@ -38,7 +40,7 @@ export const coordinationBcfOperations = [
   coordination('bcf.deleteTopic', 'Delete one local topic using the native deletion contract.', ['configuration'], idSchema, (i, c) => c.commit(() => { topic(i.id); useViewerStore.getState().deleteTopic(i.id); return { deleted: i.id }; })),
   coordination('bcf.selectTopic', 'Select a known BCF topic for inspection.', ['view'], idSchema, (i, c) => c.commit(() => { const t = topic(i.id); useViewerStore.getState().setActiveTopic(i.id); return bcfTopicMetadata(t); })),
   coordination('bcf.overlay', 'Set native BCF viewpoint markers visibility.', ['view'], boolSchema, (i, c) => c.commit(() => { useViewerStore.getState().setBcfOverlayVisible(i.value); return { visible: i.value }; })),
-  coordination('bcf.author', 'Set the local author used for subsequent topics and comments.', ['configuration'], textSchema, (i, c) => c.commit(() => { useViewerStore.getState().setBcfAuthor(i.value); return { author: i.value }; })),
+  coordination('bcf.author', 'Set the local author used for subsequent topics and comments.', ['configuration'], authorSchema, (i, c) => c.commit(() => { useViewerStore.getState().setBcfAuthor(i.value); return { author: i.value }; })),
   coordination<{ id: string; expected_modified: string; title: string; description: string; status: string; priority: string; assigned_to: string }>('bcf.updateTopic', 'Update local topic fields with an optimistic modification-date guard.', ['configuration'], {
     type: 'object', properties: { id: { type: 'string', minLength: 1, maxLength: 200 }, expected_modified: { type: 'string', maxLength: 100 }, title: { type: 'string', minLength: 1, maxLength: 500 }, description: { type: 'string', maxLength: 10000 }, status: { type: 'string', minLength: 1, maxLength: 100 }, priority: { type: 'string', maxLength: 100 }, assigned_to: { type: 'string', maxLength: 500 } }, required: ['id', 'expected_modified', 'title', 'description', 'status', 'priority', 'assigned_to'], additionalProperties: false,
   }, (i, c) => c.commit(() => {

@@ -10,7 +10,7 @@
  */
 
 import type { IfcEntity } from './types.js';
-import { createLogger } from '@ifc-lite/data';
+import { createLogger, yieldForPaint } from '@ifc-lite/data';
 
 export interface QuantitySet {
   expressId: number;
@@ -75,7 +75,7 @@ export class QuantityExtractor {
       processed++;
       // Yield to event loop every 2000 entities to prevent blocking
       if (processed % 2000 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
     }
 

@@ -316,7 +316,6 @@ export async function createCollabSession(opts: CollabSessionOptions): Promise<C
           listener();
         } catch (err) {
           // One failing listener must not leave the others attached.
-          // eslint-disable-next-line no-console
           console.error('[collab] session dispose listener failed:', err);
         }
       }

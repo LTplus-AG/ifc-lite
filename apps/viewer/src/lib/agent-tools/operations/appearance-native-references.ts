@@ -1,9 +1,11 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { transientMutationDenialReason } from '@/store/mutation-permission';
+import { mutationRefusal } from './mutation-refusal';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
+import { viewerOperation, emptySchema, nativeJsonMeta, nativeJsonOut as out, type ViewerOperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
 import { decodeAppearanceSettings } from './appearance-native-common';
 import {
@@ -15,28 +17,14 @@ import {
 } from '@/lib/appearance/appearance-native-reference';
 import { ownReference, type RegisteredAppearanceReference } from '@/lib/appearance/references/types';
 import type { AppearanceAssetOwner } from '@/lib/appearance/assets';
-import type { ToolHost } from '../types';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import { restoreReferenceSource, referenceEditSettings } from '@/lib/appearance/references/edit';
 import { LockedAppearanceReferenceError, parseReferences } from '@/lib/appearance/references/persistence';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
+import { createHostState } from './host-handles';
 import { decodedInput, invalidInput, stale, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: write ? (['configuration', 'view'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('appearance', id, description, write ? ['configuration', 'view'] : ['read']);
 interface Candidate {
   prepared: NativeAppearanceReference;
   editing: RegisteredAppearanceReference | null;
@@ -47,36 +35,23 @@ interface Candidate {
   placing?: boolean;
   discard?: 'pending' | 'failed';
 }
-const hosts = new WeakMap<ToolHost, Map<string, Candidate>>();
 function release(value: Candidate) {
   value.renderer.getReferenceImages().remove(value.draftId);
   appearanceAssets.releaseOwner(value.owner);
 }
+const hostCandidates = createHostState(() => new Map<string, Candidate>(), (owned) => {
+  for (const value of owned.values())
+    try { release(value); }
+    catch (error) { console.warn('[Appearance] Reference preview cleanup failed', error); }
+  owned.clear();
+});
 /** Placed candidates hold no preview resources; only live previews count toward the cap. */
 function assertPreviewCapacity(c: ViewerOperationContext) {
   let live = 0;
   for (const row of candidates(c).values()) if (!row.placed) live++;
   if (live >= 32) throw unavailable('Reference preview capacity reached.');
 }
-function candidates(c: ViewerOperationContext) {
-  let map = hosts.get(c.host);
-  if (!map) {
-    map = new Map();
-    hosts.set(c.host, map);
-    const owned = map;
-    c.host.lifetimeSignal?.addEventListener(
-      'abort',
-      () => {
-        for (const value of owned.values())
-          try { release(value); }
-          catch (error) { console.warn('[Appearance] Reference preview cleanup failed', error); }
-        owned.clear();
-      },
-      { once: true },
-    );
-  }
-  return map;
-}
+const candidates = (c: ViewerOperationContext) => hostCandidates(c.host);
 function rethrowReferenceRefusal(error: unknown): never {
   if (error instanceof ReferenceAppearanceError) {
     if (error.translationKey === 'appearance.reference.calibrate') throw unavailable(error.message);
@@ -309,7 +284,11 @@ export const appearanceReferenceOperations = [
               throw error;
             }
           }
-          else s.replayAppearanceReference(i.action);
+          else {
+            const denial = transientMutationDenialReason();
+            if (denial) throw mutationRefusal(denial, undefined);
+            s.replayAppearanceReference(i.action);
+          }
           return { revision: useViewerStore.getState().referenceRevision };
         }),
       ),

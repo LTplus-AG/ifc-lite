@@ -22,9 +22,7 @@
 # default branch's head commit, not on the PR, and is no required context, so
 # it cannot turn anything green.
 #
-# PR-Agent review is not a trigger: it opens no review threads (one
-# conversation comment per lane, scripts/review/pr-agent-publish.mjs). A thread
-# someone unresolves by hand raises no event a workflow can subscribe to, so it
+# A thread someone unresolves by hand raises no event a workflow can subscribe to, so it
 # waits for the next review. Checks out no code.
 name: PR unresolved threads
 
@@ -47,7 +45,7 @@ jobs:
       (github.event_name == 'pull_request_review' &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event.workflow_run.event == 'pull_request' &&
-      !startsWith(github.event.workflow_run.head_branch, 'mergify/merge-queue/') &&
+      !(startsWith(github.event.workflow_run.head_branch, 'mergify/merge-queue/') || startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
       (github.event.workflow_run.name == 'Claude review' ||
       github.event.workflow_run.head_repository.full_name != github.repository))
     runs-on: ubuntu-latest

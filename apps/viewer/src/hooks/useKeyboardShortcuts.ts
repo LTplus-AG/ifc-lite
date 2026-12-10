@@ -9,6 +9,7 @@ import { replayWorkspaceHistory } from '@/lib/model-placement/history';
 import { registerKeyboardCommand, type CommandRun } from '@/lib/commands/dispatcher';
 import type { KeyCommandId } from '@/lib/commands/keyboard-commands';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { showAllFromStore } from '@/store/homeView';
 import { orderedSectionPlanes } from '@/lib/section/section-plane-set';
 import { hideSelectionFromStore } from '@/store/hideSelection';
@@ -19,6 +20,7 @@ import { bottomPanelFlags } from '@/lib/panels/bottom-panels';
 import { closeAllPanelWindows } from '@/services/panel-windows';
 import { WALK_MOVEMENT_KEYS, eventKey, isTextEditingElement } from '@/lib/keyboard-event';
 import { bindModelWorkspaceKeys } from '@/lib/commands/modeling/keys-workspace';
+import { disarmWalkStartPick, walkStartStore } from '@/components/viewer/walk/walkStart';
 import {
   executeBasketIsolate, executeBasketAdd,
   executeBasketRemove, executeBasketSaveView,
@@ -40,20 +42,25 @@ function escapeGlobal(closeAll: boolean): void {
     state.setRightPanelCollapsed(false);
   }
   if (state.activeTool !== 'select') state.setActiveTool('select', 'esc');
+  else if (walkStartStore.isArmed()) disarmWalkStartPick();
   else state.clearEntitySelection();
 }
 
 function rotateSelected(event: KeyboardEvent): boolean {
   const state = useViewerStore.getState();
   if (!state.editEnabled || !state.selectedEntity) return false;
-  const result = state.rotateEntity(
-    state.selectedEntity.modelId,
-    state.selectedEntity.expressId,
-    ((event.shiftKey ? -15 : 15) * Math.PI) / 180,
-  );
-  if (!result.ok) {
-    void import('@/components/ui/toast').then(({ toast }) => toast.error(`Couldn't rotate: ${result.reason}`));
-  }
+  const { modelId, expressId } = state.selectedEntity;
+  const angle = ((event.shiftKey ? -15 : 15) * Math.PI) / 180;
+  const run = () => {
+    const live = useViewerStore.getState();
+    if (!live.editEnabled || live.selectedEntity?.modelId !== modelId || live.selectedEntity?.expressId !== expressId) return;
+    const result = live.rotateEntity(modelId, expressId, angle);
+    if (!result.ok) {
+      void import('@/components/ui/toast').then(({ toast }) => toast.error(`Couldn't rotate: ${result.reason}`));
+    }
+  };
+  if (isMutationAuthoringRuntimeLoaded()) run();
+  else void ensureMutationAuthoringRuntime().then(run, (err) => console.error('[shortcuts] Failed to load authoring runtime for rotate:', err));
   return true;
 }
 

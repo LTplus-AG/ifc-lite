@@ -62,8 +62,7 @@ function runWorkerCode(text: string): WorkerScanMessage {
       result = data;
     },
   };
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- this
-  // template IS a worker script, evaluating it is the only way to exercise it.
+  // This template IS a worker script, evaluating it is the only way to exercise it.
   new Function('self', `${source}\nreturn self;`)(self);
   const buffer = new TextEncoder().encode(text);
   self.onmessage!({ data: buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) });

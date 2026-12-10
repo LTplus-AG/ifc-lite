@@ -262,7 +262,7 @@ export async function mapFilteredRectIds(
       }
       return copy;
     } finally {
-      buf.unmap();
+      if (!isDestroyed()) buf.unmap();
     }
   } catch (err) {
     if (isDestroyed()) return null;

@@ -44,6 +44,7 @@ export class UnboundedTilePicker {
   private uniformSlots = 0;
   private targets: { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
   private readbackBuf: GPUBuffer;
+  private readonly activeRectBufs = new Map<GPUBuffer, number>();
   private activeRectReadbackBytes = 0;
   private inFlight: Promise<void> | null = null;
   private destroyed = false;
@@ -64,6 +65,18 @@ export class UnboundedTilePicker {
     let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size) + this.activeRectReadbackBytes;
     if (this.targets) bytes += this.targets.width * this.targets.height * 12; // r32uint + r32float + depth32float
     return bytes;
+  }
+
+  private trackRectBuf(buf: GPUBuffer, bytes: number): void {
+    this.activeRectBufs.set(buf, bytes);
+    this.activeRectReadbackBytes += bytes;
+  }
+  private releaseRectBuf(buf: GPUBuffer | null): void {
+    const bytes = buf ? this.activeRectBufs.get(buf) : undefined;
+    if (!buf || bytes === undefined) return;
+    this.activeRectBufs.delete(buf);
+    this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - bytes);
+    buf.destroy();
   }
 
   private ensureTargets(
@@ -261,7 +274,7 @@ export class UnboundedTilePicker {
         size: rectBufBytes,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-      this.activeRectReadbackBytes += rectBufBytes;
+      this.trackRectBuf(rectBuf, rectBufBytes);
       encoder.copyTextureToBuffer(
         { texture: targets.color, origin: { x: lx, y: ly, z: 0 } },
         { buffer: rectBuf, offset: 0, bytesPerRow: rowStride, rowsPerImage: rh },
@@ -284,16 +297,13 @@ export class UnboundedTilePicker {
         }
         return ids;
       } finally {
-        rectBuf.unmap();
+        if (!this.destroyed) rectBuf.unmap();
       }
     } catch (err) {
       if (this.destroyed) return new Set();
       throw err;
     } finally {
-      if (rectBuf) {
-        this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);
-        rectBuf.destroy();
-      }
+      this.releaseRectBuf(rectBuf);
       this.inFlight = null;
       releaseFlight();
     }
@@ -325,13 +335,9 @@ export class UnboundedTilePicker {
     let released = false;
     this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
     let rectBuf: GPUBuffer | null = null;
-    let rectBufBytes = 0;
     const releaseAll = () => {
-      if (rectBuf) {
-        this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);
-        rectBuf.destroy();
-        rectBuf = null; rectBufBytes = 0;
-      }
+      this.releaseRectBuf(rectBuf);
+      rectBuf = null;
       if (!released) { released = true; this.inFlight = null; releaseFlight(); }
     };
     const state = { consumed: false, stale: false };
@@ -351,24 +357,23 @@ export class UnboundedTilePicker {
         );
         if (!encoded) return null;
         const rowStride = Math.ceil((rect.width * 4) / 256) * 256;
-        rectBufBytes = rowStride * rect.height;
+        const rectBufBytes = rowStride * rect.height;
         rectBuf = this.device.createBuffer({
           label: 'unbounded-pick-rect-shared-readback',
           size: rectBufBytes,
           usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
         });
-        this.activeRectReadbackBytes += rectBufBytes;
+        this.trackRectBuf(rectBuf, rectBufBytes);
         encoder.copyTextureToBuffer(
           { texture: targets.color, origin: { x: rect.x, y: rect.y, z: 0 } },
           { buffer: rectBuf, offset: 0, bytesPerRow: rowStride, rowsPerImage: rect.height },
           { width: rect.width, height: rect.height, depthOrArrayLayers: 1 },
         );
         const activeBuf = rectBuf;
-        const activeBytes = rectBufBytes;
         return {
           rowStride,
           mapIds: async () => {
-            const ids = await mapFilteredRectIds(activeBuf, activeBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds);
+            const ids = await mapFilteredRectIds(activeBuf, rectBufBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds);
             if (!ids) state.stale = true;
             return ids;
           },
@@ -382,12 +387,12 @@ export class UnboundedTilePicker {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.uniformBuf?.destroy();
-    this.targets?.color.destroy();
-    this.targets?.depthColor.destroy();
-    this.targets?.depth.destroy();
-    this.readbackBuf.destroy();
-    this.uniformBuf = null;
+    for (const buf of this.activeRectBufs.keys()) buf.destroy();
+    this.activeRectBufs.clear();
+    this.activeRectReadbackBytes = 0;
+    this.uniformBuf?.destroy(); this.uniformBuf = null;
+    this.targets?.color.destroy(); this.targets?.depthColor.destroy(); this.targets?.depth.destroy();
     this.targets = null;
+    this.readbackBuf.destroy();
   }
 }

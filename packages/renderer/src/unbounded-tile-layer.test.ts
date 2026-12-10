@@ -1539,4 +1539,71 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(forwardedPrePass, prePass, '!plan CPU route point-only pickRect must forward externalPrePass for shared depth');
     assert.ok(hits.has(777));
   });
+
+  it('destroys active pickRect readback buffers and zeroes getResidentGpuBytes() when destroyed mid-mapAsync (#13178)', async () => {
+    // 1. Standalone layer.pickRect() destroyed while mapAsync is still pending.
+    let resolvePendingMap!: () => void;
+    const createdRectBufs: FakeBuffer[] = [];
+    const makeDeferredDevice = () => {
+      const fake = createFakeGpuDevice();
+      const baseCreateBuffer = fake.device.createBuffer.bind(fake.device);
+      fake.device.createBuffer = (desc) => {
+        const buf = baseCreateBuffer(desc) as FakeBuffer;
+        if (desc.label === 'unbounded-pick-rect-readback' || desc.label === 'unbounded-pick-rect-shared-readback') {
+          createdRectBufs.push(buf);
+          buf.mapAsync = () => new Promise<undefined>((res) => { resolvePendingMap = () => res(undefined); });
+        }
+        return buf;
+      };
+      return fake;
+    };
+
+    const fake1 = makeDeferredDevice();
+    const layer1 = new UnboundedTileLayer(fake1.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    assert.equal(layer1.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [9001], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    const snap = makeCameraFrame([0, 0, 20]);
+
+    const pendingPick = layer1.pickRect({
+      device: fake1.device, x0: 10, y0: 10, x1: 40, y1: 30, width: 64, height: 48, snapshot: snap,
+    });
+    await Promise.resolve();
+    assert.equal(createdRectBufs.length, 1);
+    assert.equal(createdRectBufs[0]!.destroyed, false);
+    assert.ok(layer1.getResidentGpuBytes() > 0);
+
+    // Destroy WHILE mapAsync is still unresolved -> buffer must be destroyed & resident bytes 0 immediately.
+    layer1.destroy();
+    assert.equal(createdRectBufs[0]!.destroyed, true, 'destroy() must destroy in-flight pickRect readback buffer');
+    assert.equal(layer1.getResidentGpuBytes(), 0, 'destroy() must zero activeRectReadbackBytes immediately');
+
+    resolvePendingMap();
+    const res1 = await pendingPick;
+    assert.equal(res1.size, 0, 'destroyed pickRect settles cleanly to empty Set');
+    assert.equal(layer1.getResidentGpuBytes(), 0, 'settling after destroy must not underflow or leak bytes');
+
+    // 2. Shared-depth preparePickRectPass destroyed while mapIds() is pending.
+    const fake2 = makeDeferredDevice();
+    const layer2 = new UnboundedTileLayer(fake2.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    assert.equal(layer2.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [9001], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    const prePass = await layer2.preparePickRectPass({ device: fake2.device, snapshot: snap });
+    assert.ok(prePass);
+    const enc = fake2.device.createCommandEncoder();
+    const depthTex = fake2.device.createTexture({ label: 'd', size: { width: 64, height: 48 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const rb = prePass.encode(enc, depthTex.createView(), 64, 48, { x: 10, y: 10, width: 30, height: 20 });
+    assert.ok(rb);
+    fake2.device.queue.submit([enc.finish()]);
+    const pendingMapIds = rb.mapIds();
+    await Promise.resolve();
+    assert.equal(createdRectBufs.length, 2);
+    assert.equal(createdRectBufs[1]!.destroyed, false);
+
+    layer2.destroy();
+    assert.equal(createdRectBufs[1]!.destroyed, true, 'destroy() must destroy in-flight shared pickRect readback buffer');
+    assert.equal(layer2.getResidentGpuBytes(), 0, 'destroy() must zero shared activeRectReadbackBytes immediately');
+
+    resolvePendingMap();
+    assert.equal(await pendingMapIds, null);
+    rb.cleanup();
+    assert.equal(layer2.getResidentGpuBytes(), 0);
+  });
 });

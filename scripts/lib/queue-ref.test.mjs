@@ -51,7 +51,7 @@ test('every workflow that names the Mergify prefix names the queue/ prefix on th
     'pr-review-signal.yml': 1,
     'pr-risk-label.yml': 1,
     'pr-unresolved-threads.yml': 1,
-    'test.yml': 7,
+    'test.yml': 8,
   };
   const dir = join(ROOT, '.github', 'workflows');
   const seen = {};

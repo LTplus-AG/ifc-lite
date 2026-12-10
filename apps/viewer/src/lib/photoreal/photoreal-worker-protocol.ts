@@ -47,6 +47,7 @@ export type PhotorealWorkerCommand =
   | { type: 'display'; settings: PhotorealSettings }
   | { type: 'run'; view: PhotorealWorkerView }
   | { type: 'pause' }
+  | { type: 'capture'; requestId: number }
   | { type: 'export'; request: PhotorealExportRequest }
   | { type: 'export-cancel'; id: number };
 
@@ -59,7 +60,8 @@ export type PhotorealWorkerEvent =
   | PhotorealWorkerUpdate
   | PhotorealExportEvent
   | { type: 'ready'; limits: PhotorealExportLimits }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'captured'; requestId: number; blob: Blob | null; error?: string };
 
 /**
  * Queue a command while a still renders. Only the latest of each command
@@ -69,8 +71,8 @@ export type PhotorealWorkerEvent =
  * earlier queued scene is merged into the later one, not dropped.
  */
 export function queueBehindStill(queued: PhotorealWorkerCommand[], command: PhotorealWorkerCommand): void {
-  if (command.type !== 'export') {
-    const since = queued.map((entry) => entry.type).lastIndexOf('export') + 1;
+  if (command.type !== 'export' && command.type !== 'capture') {
+    const since = queued.map((entry) => entry.type === 'export' || entry.type === 'capture').lastIndexOf(true) + 1;
     // Every earlier one: cancelling a queued still merges two segments.
     for (let i = queued.length - 1; i >= since; i--) {
       const earlier = queued[i];

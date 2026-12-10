@@ -237,6 +237,7 @@ import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
+import { pickExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
 
 /**
  * Main renderer class
@@ -484,7 +485,7 @@ export class Renderer {
     /** Snapshot of the last completed render() — see getFrameStats(). */
     private _lastFrameStats: FrameStats | null = null;
     /** Flat-batch draw stream (draw-stream.ts): takes the plain opaque batches once the batch set settles. */
-    private readonly drawStream = new RendererDrawStream();
+    private readonly drawStream = new RendererDrawStream(); private externalTileLayer: ExternalTileLayer | null = null;
     private _renderErrorCount: number = 0;
     private _lastRenderError: string = '';
     // Dirty flag: set by requestRender(), consumed by the animation loop.
@@ -2121,7 +2122,7 @@ export class Renderer {
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
             const glass = splatFrame ? this.gaussianLayer.glassRecorder(this.pipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
-            const resolvesScene = useMSAA && !splatFrame;
+            const resolvesScene = useMSAA && !splatFrame && !this.externalTileLayer;
             const colorAttachments: GPURenderPassColorAttachment[] = [
                 { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
                 { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },
@@ -2858,6 +2859,7 @@ export class Renderer {
             pass.end();
             if (splatFrame) this.gaussianLayer.encode({ encoder, colorView: useMSAA ? msaaView : sceneColorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox },
                 recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: this.pipeline.visibility, initialBindGroups: [[1, this.pipeline.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
+            if (this.externalTileLayer) { const r = this.externalTileLayer.encode({ device, encoder, colorView: useMSAA ? msaaView : sceneColorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, fovYRadians: this.camera.getFOV(), ortho: this.camera.getProjectionMode() === 'orthographic', orthoHalfHeight: this.camera.getOrthoSize(), selectedExpressId: options.selectedId ?? null }); frameDrawCalls += r.drawCalls; }
 
             // Selection/hover outline input (#5390): built from the meshes the
             // highlight-draw loop above already prepared this frame.
@@ -2992,6 +2994,7 @@ export class Renderer {
      */
     async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
         if (!this.pickPathAlive()) return null;
+        if (this.externalTileLayer) return pickExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x, y);
         return this.pickingManager.pick(x, y, options, this.activePickClip());
     }
 
@@ -3196,10 +3199,10 @@ export class Renderer {
      * which rebuilds on the next settled frame.
      */
     setDrawStreamConfig(config: Readonly<DrawStreamConfig>): void {
-        this.drawStream.configure(config);
-        this.scene.setDrawStreamArena(config.arena);
-        this.requestRender();
+        this.drawStream.configure(config); this.scene.setDrawStreamArena(config.arena); this.requestRender();
     }
+    setExternalTileLayer(layer: ExternalTileLayer | null): void { this.externalTileLayer?.destroy(); this.externalTileLayer = layer; this.scene.setExternalGpuBytesProvider(layer ? () => layer.getResidentGpuBytes() : null); this.requestRender(); }
+    getExternalTileLayer(): ExternalTileLayer | null { return this.externalTileLayer; }
 
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
@@ -3547,7 +3550,7 @@ export class Renderer {
         this.skyPass = null;
         this.shadowPass?.destroy();
         this.shadowPass = null;
-        this.drawStream.destroy(); // its records, arenas, bundles and proxies belong to the old device
+        this.drawStream.destroy(); this.externalTileLayer?.destroy(); this.externalTileLayer = null; this.scene.setExternalGpuBytesProvider(null);
 
         // Section-plane gizmo, 2D section overlay and the symbolic annotation
         // pipelines — see RendererOverlays.destroy().

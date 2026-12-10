@@ -264,6 +264,21 @@ export class GuidTable {
     this.count++;
     return true;
   }
+
+  /** Check whether `(w0, w1, w2, w3)` is already present in this table without mutating it. */
+  hasWords(w0, w1, w2, w3) {
+    if ((w0 | w1 | w2 | w3) === 0) return this.hasZero;
+    const mask = this.capacity - 1;
+    const slots = this.slots;
+    let idx = hashGuidWords(w0, w1, w2, w3) & mask;
+    while (true) {
+      const off = idx * 4;
+      const s0 = slots[off], s1 = slots[off + 1], s2 = slots[off + 2], s3 = slots[off + 3];
+      if ((s0 | s1 | s2 | s3) === 0) return false;
+      if (s0 === w0 && s1 === w1 && s2 === w2 && s3 === w3) return true;
+      idx = (idx + 1) & mask;
+    }
+  }
 }
 
 /** Deterministically derive a valid 22-char IFC GlobalId from `(tile, original, attempt)`. */

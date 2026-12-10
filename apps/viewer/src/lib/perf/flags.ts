@@ -291,6 +291,15 @@ export const PERF_FLAGS = [
     bindings: { urlParam: 'perf.rasterHdr' },
   },
   {
+    id: 'unbounded',
+    kind: 'ramp',
+    owner: '@louistrue',
+    removalCondition: 'Phase 1 exploratory unbounded 100 GB IFC streaming engine; distill into default streaming pipeline in Phase 2 or remove with evidence.',
+    introducedAt: '2026-12-09',
+    default: false,
+    bindings: { urlParam: 'perf.unbounded' },
+  },
+  {
     id: 'perfTrace',
     kind: 'kill-switch',
     owner: '@louistrue',

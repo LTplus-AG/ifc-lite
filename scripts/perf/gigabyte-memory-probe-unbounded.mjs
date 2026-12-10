@@ -1,0 +1,289 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Helpers for >4 GiB / 100 GB unbounded probe runs:
+ *   - manifest loading (expected entity count + sampled entities at >4.5 GB & >50 GB)
+ *   - PNG non-blank pixel verification (pure Node `zlib.inflateSync`, no deps)
+ *   - multi-angle screenshot capture (home, 120-deg orbit, zoomed close-up)
+ *   - warm reopen from OPFS tile pyramid in a fresh page on the same profile
+ */
+
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
+import { openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
+
+/**
+ * Wait for the `?perf.unbounded=1` background full-file scan + OPFS index
+ * commit to finish (no-op on default non-unbounded loads).
+ */
+export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
+  const hasHook = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.whenIndexReady === 'function').catch(() => false);
+  if (!hasHook) return null;
+  const t0 = Date.now();
+  await page.waitForFunction(
+    () => globalThis.__ifc_lite_unbounded__?.isIndexReady?.() === true,
+    null,
+    { timeout: timeoutMs, polling: 500 },
+  );
+  const stats = await page.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
+  return { waitMs: Date.now() - t0, stats };
+}
+
+/**
+ * Focus the camera on a late-offset manifest sample entity via
+ * `focusEntityForPick`, perform a real canvas mouse click at its projected
+ * screen center, and verify a real GPU pick + hydrated properties.
+ */
+export async function runLateOffsetPickCheck(page, sampleIds) {
+  if (!Array.isArray(sampleIds) || sampleIds.length === 0) return null;
+  const hasFocus = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.focusEntityForPick === 'function').catch(() => false);
+  if (!hasFocus) return null;
+  const targetId = sampleIds[sampleIds.length - 1];
+  const focused = await page.evaluate((id) => globalThis.__ifc_lite_unbounded__.focusEntityForPick(id), targetId).catch(() => null);
+  if (!focused) return { ok: false, targetId, reason: 'focusEntityForPick returned null' };
+  const box = await page.locator('canvas').first().boundingBox({ timeout: 5000 }).catch(() => null);
+  if (!box) return { ok: false, targetId, reason: 'canvas not visible' };
+  const offsets = [[0, 0], [0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]];
+  for (const [dx, dy] of offsets) {
+    await page.evaluate(() => {
+      const s = globalThis.__ifc_lite_viewer_store__;
+      s?.getState().setSelectedEntityId?.(null);
+      s?.getState().setSelectedEntity?.(null);
+    });
+    await page.mouse.click(box.x + focused.screenX + box.width * dx, box.y + focused.screenY + box.height * dy);
+    await page.waitForTimeout(350);
+    const picked = await page.evaluate(async () => {
+      const st = globalThis.__ifc_lite_viewer_store__?.getState();
+      const id = st?.selectedEntity?.expressId ?? st?.selectedEntityId ?? null;
+      if (id == null) return null;
+      const ds = st?.ifcDataStore ?? [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore;
+      const ent = typeof ds?.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : null;
+      return { id, type: ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '', guid: ent?.guid ?? ds?.entities?.getGlobalId?.(id) ?? '' };
+    }).catch(() => null);
+    if (picked && picked.id > 0) {
+      return { ok: true, targetId, tileId: focused.tileId, pickedId: picked.id, pickedType: picked.type, pickedGuid: picked.guid };
+    }
+  }
+  return { ok: false, targetId, tileId: focused.tileId, reason: 'no canvas click hit entity in focused late tile' };
+}
+
+/**
+ * Load a tiler manifest JSON (`tile-real-ifc.mjs --manifest`) and select up to
+ * 6 probe entities spanning tile 0, >4.5 GiB, >50 GiB, and EOF.
+ */
+export function loadManifestSamples(manifestPath) {
+  const raw = JSON.parse(readFileSync(resolve(manifestPath), 'utf8'));
+  const all = Array.isArray(raw.samples)
+    ? raw.samples
+    : (Array.isArray(raw.models?.[0]?.samples) ? raw.models[0].samples : []);
+  const chosen = [];
+  const seen = new Set();
+  const pickFirst = (pred) => {
+    const hit = all.find((s) => !seen.has(s.expressId) && pred(s));
+    if (hit) { seen.add(hit.expressId); chosen.push(hit); }
+  };
+  const anyProps = all.some((s) => (s.propSetCount ?? 0) > 0);
+  const okProp = (s) => !anyProps || (s.propSetCount ?? 0) > 0;
+  pickFirst((s) => (s.tile === 0 || s.byteOffset < 1024 ** 2) && okProp(s));
+  pickFirst((s) => s.byteOffset >= 4.5 * 1024 ** 3 && okProp(s));
+  pickFirst((s) => s.byteOffset >= 10 * 1024 ** 3 && okProp(s));
+  pickFirst((s) => s.byteOffset >= 50 * 1024 ** 3 && okProp(s));
+  if (all.length > 0) pickFirst((s) => s === all[all.length - 1] && okProp(s));
+  if (chosen.length === 0 && all.length > 0) pickFirst(() => true);
+  const totalEntities = raw.totalEntities ?? raw.totals?.entities ?? null;
+  return {
+    expectedEntities: Number.isInteger(totalEntities) ? totalEntities : null,
+    samples: chosen,
+    sampleIds: chosen.map((s) => s.expressId),
+    sampleGuids: chosen.map((s) => s.guid).filter(Boolean),
+  };
+}
+
+function paeth(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+}
+
+/**
+ * Decode an 8-bit RGB/RGBA PNG and verify it is non-blank (contains substantial
+ * non-background geometry pixels and distinct shaded colors).
+ */
+export function analyzePngNonBlank(pngPath) {
+  const buf = readFileSync(pngPath);
+  if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) {
+    return { ok: false, reason: 'invalid PNG signature' };
+  }
+  let width = 0, height = 0, bitDepth = 0, colorType = 0;
+  const idat = [];
+  let off = 8;
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const dataStart = off + 8;
+    if (type === 'IHDR' && len >= 13) {
+      width = buf.readUInt32BE(dataStart);
+      height = buf.readUInt32BE(dataStart + 4);
+      bitDepth = buf[dataStart + 8];
+      colorType = buf[dataStart + 9];
+    } else if (type === 'IDAT') {
+      idat.push(buf.subarray(dataStart, dataStart + len));
+    } else if (type === 'IEND') {
+      break;
+    }
+    off = dataStart + len + 4;
+  }
+  if (!width || !height || bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    return { ok: false, width, height, reason: `unsupported PNG format depth=${bitDepth} type=${colorType}` };
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = inflateSync(Buffer.concat(idat));
+  const cur = new Uint8Array(stride);
+  const prev = new Uint8Array(stride);
+  const buckets = new Map();
+  let sampled = 0;
+
+  let src = 0;
+  for (let y = 0; y < height; y++) {
+    const filter = raw[src++];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[src++];
+      const a = x >= bpp ? cur[x - bpp] : 0;
+      const b = prev[x];
+      const c = x >= bpp ? prev[x - bpp] : 0;
+      let rec = v;
+      if (filter === 1) rec = (v + a) & 0xff;
+      else if (filter === 2) rec = (v + b) & 0xff;
+      else if (filter === 3) rec = (v + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) rec = (v + paeth(a, b, c)) & 0xff;
+      cur[x] = rec;
+    }
+    const inCenterY = y >= Math.floor(height * 0.2) && y < Math.floor(height * 0.8);
+    if (inCenterY && (y & 3) === 0) {
+      const xStart = Math.floor(width * 0.2);
+      const xEnd = Math.floor(width * 0.8);
+      for (let px = xStart; px < xEnd; px += 4) {
+        const i = px * bpp;
+        // Quantize RGB to 4-bit buckets so slight sky gradients group together while geometry stands out.
+        const key = ((cur[i] >> 4) << 8) | ((cur[i + 1] >> 4) << 4) | (cur[i + 2] >> 4);
+        buckets.set(key, (buckets.get(key) ?? 0) + 1);
+        sampled++;
+      }
+    }
+    prev.set(cur);
+  }
+  let topCount = 0;
+  for (const c of buckets.values()) if (c > topCount) topCount = c;
+  const nonBgPercent = sampled > 0 ? +(((sampled - topCount) / sampled) * 100).toFixed(2) : 0;
+  const uniqueColors = buckets.size;
+  const ok = width >= 64 && height >= 64 && nonBgPercent >= 1.0 && uniqueColors >= 6;
+  return { ok, width, height, nonBgPercent, uniqueColors };
+}
+
+const SET_CAMERA_ANGLE = async ({ azimuthDeg, zoomFactor }) => {
+  const s = globalThis.__ifc_lite_viewer_store__?.getState();
+  const cam = s?.cameraCallbacks;
+  if (!cam?.getViewpoint || !cam?.applyViewpoint) return false;
+  const home = globalThis.__probeHomeViewpoint ?? (globalThis.__probeHomeViewpoint = cam.getViewpoint());
+  const T = home.target, P = home.position;
+  const dx = P.x - T.x, dy = P.y - T.y, dz = P.z - T.z;
+  const zUp = Math.abs(home.up.z) >= Math.abs(home.up.y);
+  const rad = (azimuthDeg * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  let nx, ny, nz;
+  if (zUp) {
+    nx = (dx * cos - dy * sin) * zoomFactor;
+    ny = (dx * sin + dy * cos) * zoomFactor;
+    nz = dz * zoomFactor;
+  } else {
+    nx = (dx * cos - dz * sin) * zoomFactor;
+    ny = dy * zoomFactor;
+    nz = (dx * sin + dz * cos) * zoomFactor;
+  }
+  cam.applyViewpoint({ ...home, position: { x: T.x + nx, y: T.y + ny, z: T.z + nz } }, false);
+  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+  return true;
+};
+
+/** Capture home, orbited, and zoomed screenshots and verify each is non-blank. */
+export async function captureMultiAngleScreenshots(page, screenshotsDir) {
+  const dir = resolve(screenshotsDir);
+  mkdirSync(dir, { recursive: true });
+  const views = [
+    { name: 'home', azimuthDeg: 0, zoomFactor: 1.0 },
+    { name: 'orbit-120', azimuthDeg: 120, zoomFactor: 1.0 },
+    { name: 'closeup', azimuthDeg: 45, zoomFactor: 0.35 },
+  ];
+  const out = [];
+  for (const v of views) {
+    await page.evaluate(SET_CAMERA_ANGLE, v);
+    await page.waitForTimeout(350);
+    const shotPath = join(dir, `${v.name}.png`);
+    await page.locator('canvas').first().screenshot({ path: shotPath, timeout: 20_000 });
+    const stats = analyzePngNonBlank(shotPath);
+    out.push({ name: v.name, path: shotPath, ...stats });
+  }
+  await page.evaluate(SET_CAMERA_ANGLE, { azimuthDeg: 0, zoomFactor: 1.0 });
+  return { ok: out.every((s) => s.ok), shots: out };
+}
+
+/**
+ * Reopen the same file in a fresh page on the same browser context (shared OPFS)
+ * and measure warm-reopen latency, memory, and interactivity.
+ */
+export async function runWarmReopenCheck({
+  context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage,
+  timeoutSec, orbitFrames, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
+}) {
+  if (coldPage) {
+    await coldPage.evaluate(async () => {
+      await globalThis.__ifc_lite_unbounded__?.flushManifest?.();
+      globalThis.__ifc_lite_unbounded__?.dispose?.();
+    }).catch(() => { /* swallow-ok: cold page may not be unbounded */ });
+  }
+  const placeholder = await context.newPage();
+  if (coldPage) {
+    await coldPage.close().catch(() => { /* swallow-ok: cold page cleanup */ });
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
+  const warmPage = await openViewerPage(context, url);
+  await warmPage.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
+  if (placeholder !== warmPage && !placeholder.isClosed()) {
+    await placeholder.close().catch(() => { /* swallow-ok: placeholder cleanup */ });
+  }
+  try {
+    const targetPage = await makeTargetPage(warmPage);
+    const t0 = Date.now();
+    const timings = await openAndWaitInteractive(targetPage, [fixturePath], { timeoutMs: Math.min(timeoutSec, 120) * 1000 });
+    const wallMs = Date.now() - t0;
+    const checks = await runInteractivityChecks(warmPage, {
+      orbitFrames, guids, sampleIds, expectedEntities, allowNoPsets,
+    });
+    const shots = screenshotsDir
+      ? await captureMultiAngleScreenshots(warmPage, join(resolve(screenshotsDir), 'warm-reopen'))
+      : null;
+    const warmStats = await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
+    const warmPaintMs = warmStats?.firstPaintMs ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
+    return {
+      ok: Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok),
+      wallMs,
+      warmPaintMs,
+      warmHit: warmStats?.warmHit ?? null,
+      warmUnder1s: warmPaintMs < 1000,
+      firstFrameMs: timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : null,
+      interactiveMs: Math.round(timings.interactiveMs),
+      loadPaths: timings.loadPaths,
+      warmStats,
+      checks,
+      shots,
+    };
+  } finally {
+    await warmPage.close().catch(() => { /* swallow-ok: warm page cleanup */ });
+  }
+}

@@ -150,6 +150,9 @@ export function generateHugeModel(sink, s, m = 0) {
   const perPart = s.parts.map(() => ({ elements: 0, repeated: 0 }));
   let triangles = 0, trianglesExact = true, openings = 0;
   const partTriangles = s.parts.map(shapeTriangles);
+  const sampleMilestones = [0, 1024 ** 3, 4.5 * 1024 ** 3, 10 * 1024 ** 3, 25 * 1024 ** 3, 50 * 1024 ** 3, 75 * 1024 ** 3, 95 * 1024 ** 3];
+  let nextMilestone = 0;
+  const samples = [];
   for (let i = start; i < end; i++) {
     const k = partOf(s.parts, i), part = s.parts[k];
     const { x, y, storey } = layoutOf(s.layout, s.elements, i, s.seed);
@@ -164,7 +167,13 @@ export function generateHugeModel(sink, s, m = 0) {
       pds = writeProductShape(w, item, repType, k % PALETTE.length);
     }
     const tail = part.cls === 'IFCFURNISHINGELEMENT' ? '' : `,.${part.predefined}.`;
-    const el = rec(`${part.cls}('${gid()}',#${oh},'E${i}',$,$,#${epl},#${pds},$${tail})`);
+    const elGuid = gid();
+    const elOffset = bytes;
+    const el = rec(`${part.cls}('${elGuid}',#${oh},'E${i}',$,$,#${epl},#${pds},$${tail})`);
+    if (i === end - 1 || (nextMilestone < sampleMilestones.length && elOffset >= sampleMilestones[nextMilestone])) {
+      while (nextMilestone < sampleMilestones.length && elOffset >= sampleMilestones[nextMilestone]) nextMilestone++;
+      samples.push({ index: i, expressId: el, guid: elGuid, type: part.cls, byteOffset: elOffset, repeated, propSetCount: 0 });
+    }
     if (part.shape === 'voided' && part.openings > 0) {
       writeOpenings(w, el, epl, part.openings, rand, gid, oh);
       openings += part.openings;
@@ -181,7 +190,7 @@ export function generateHugeModel(sink, s, m = 0) {
   if (levels.length) rec(`IFCRELAGGREGATES('${gid()}',#${oh},$,$,#${bldg},(${levels.map((st) => `#${st.id}`).join(',')}))`);
   raw('ENDSEC;\nEND-ISO-10303-21;\n');
   return { model: m, elements: end - start, perPart, openings, storeys: levels.length, entities: id, bytes,
-    triangles: trianglesExact ? triangles : null, trianglesKnown: triangles };
+    samples, triangles: trianglesExact ? triangles : null, trianglesKnown: triangles };
 }
 
 /** Write one model to `out` through a 4 MiB buffer; rename into place when complete. */

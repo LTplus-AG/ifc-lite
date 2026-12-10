@@ -30,3 +30,12 @@ export { PointRenderPipeline } from './pointcloud/point-pipeline.js';
 export { computeDeviationStatistics, computeDeviationStatisticsAsync, countWithinToleranceAsync, deviationHistogramAsync, summarizeDeviationAssetsAsync } from './deviation/deviation-statistics.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export { UnboundedTileLayer, type UnboundedTileStats } from './unbounded/unbounded-tile-layer.js';
+export type { ExternalTileLayer } from './external-tile-layer.js';
+export type {
+  UnboundedHlodBoxRecord,
+  UnboundedInstancedGroupPayload,
+  UnboundedPrototypePayload,
+  UnboundedTilePagePayload,
+  UnboundedTilePayload,
+} from './unbounded/unbounded-tile-types.js';

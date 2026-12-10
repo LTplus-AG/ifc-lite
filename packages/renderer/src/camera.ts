@@ -129,8 +129,8 @@ export class Camera {
     // viewpoint's `orthoSize` but not its `fov`, so a malformed file-supplied
     // value reaches here unvalidated (#2441). Keep the current fov instead.
     if (!Number.isFinite(fov)) return;
-    this.state.camera.fov = Math.max(0.01, Math.min(Math.PI - 0.01, fov));
-    this.updateMatrices();
+    const next = Math.max(0.01, Math.min(Math.PI - 0.01, fov));
+    if (next !== this.state.camera.fov) { this.state.camera.fov = next; resetSurfaceZoomState(this.surfaceZoom); } this.updateMatrices();
   }
 
   /**
@@ -153,7 +153,7 @@ export class Camera {
     if (!isUsableLensShift(x) || !isUsableLensShift(y)) return;
     const shift = this.state.lensShift;
     if (shift.x === x && shift.y === y) return;
-    this.state.lensShift = { x, y };
+    this.state.lensShift = { x, y }; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 
@@ -178,8 +178,8 @@ export class Camera {
 
   /** Restrict interactive orbit/pan/zoom (embed `controls` param, #2934). */
   setInteractionMode(mode: InteractionMode): void {
-    this.interactionMode = mode;
-    this.controls.setInteractionMode(mode);
+    if (this.interactionMode !== mode) resetSurfaceZoomState(this.surfaceZoom);
+    this.interactionMode = mode; this.controls.setInteractionMode(mode);
   }
 
   /**
@@ -407,7 +407,7 @@ export class Camera {
    * Set first-person mode
    */
   enableFirstPersonMode(enabled: boolean): void {
-    this.firstPerson.setEnabled(enabled);
+    resetSurfaceZoomState(this.surfaceZoom); this.firstPerson.setEnabled(enabled);
   }
 
   /**
@@ -577,7 +577,7 @@ export class Camera {
       if (derived !== null) this.state.orthoSize = derived;
     }
 
-    this.state.projectionMode = mode;
+    this.state.projectionMode = mode; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 

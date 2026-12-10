@@ -148,16 +148,18 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     c.zoom(-100, false, undefined, undefined, undefined, undefined, false, innerFace);
     assert.ok(c.getPosition().z < innerFace.z, `same-wall exit face triggered a second detent (z=${c.getPosition().z})`);
 
-    // Distinct column behind exterior wall (different expressId, unidentified 0.3m behind, OR unidentified 0.10m ahead) must stop.
+    // Distinct surface behind an identified exterior wall (different expressId, unidentified
+    // 0.35 m behind with or without a back-facing normal, or unidentified 0.10 m ahead) must stop.
     const insideZ = crossOuter().getPosition().z;
     for (const column of [
       { x: 0, y: 0, z: 1.65, expressId: 20, normal: { x: 0, y: 0, z: 1 } },
       { x: 0, y: 0, z: 1.65 },
+      { x: 0, y: 0, z: 1.65, normal: { x: 0, y: 0, z: -1 } },
       { x: 0, y: 0, z: insideZ - 0.10 },
     ]) {
       const cc = crossOuter();
       cc.zoom(-100, false, undefined, undefined, undefined, undefined, false, column);
-      assert.ok(cc.getPosition().z > column.z, `distinct column behind wall must not be jumped past (z=${cc.getPosition().z}, col=${column.z})`);
+      assert.ok(cc.getPosition().z > column.z, `distinct surface behind wall must not be jumped past (z=${cc.getPosition().z}, col=${column.z})`);
     }
 
     // Zoom-out after crossing clears grace.
@@ -234,6 +236,7 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     for (const [label, otherFace] of [
       ['different expressId', { x: 0, y: 0, z: 2.005, expressId: 20, modelIndex: 0 }],
       ['different modelIndex', { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 1 }],
+      ['unidentified nearby face', { x: 0, y: 0, z: 2.005 }],
     ] as const) {
       const cOther = atIdentifiedDetent();
       cOther.zoom(-100, false, undefined, undefined, undefined, undefined, false, otherFace);
@@ -242,6 +245,21 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     const cSame = atIdentifiedDetent();
     cSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 0 });
     assert.ok(cSame.getPosition().z < 2.005, `same entity nearby face should still break detent (z=${cSame.getPosition().z})`);
+
+    // Switching projection mode (perspective -> orthographic -> perspective) or changing
+    // FOV / lens shift / interaction mode without moving pose must reset detent pressure (#13193).
+    for (const [label, mutate] of [
+      ['projection round-trip', (c: Camera) => { c.setProjectionMode('orthographic'); c.setProjectionMode('perspective'); }],
+      ['toggleProjectionMode round-trip', (c: Camera) => { c.toggleProjectionMode(); c.toggleProjectionMode(); }],
+      ['setFOV change', (c: Camera) => { c.setFOV(Math.PI / 3); }],
+      ['setLensShift change', (c: Camera) => { c.setLensShift(0.1, 0); }],
+      ['setInteractionMode round-trip', (c: Camera) => { c.setInteractionMode('orbit'); c.setInteractionMode('all'); }],
+    ] as const) {
+      const cm = atDetent();
+      mutate(cm);
+      cm.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+      assert.ok(cm.getPosition().z > wall.z, `${label} must reset detent pressure (z=${cm.getPosition().z})`);
+    }
 
     // Large-scale entry traversal stops right past the entry face for a fresh pick,
     // then exits the wall without skipping a distinct column behind it (#13193).

@@ -215,31 +215,27 @@ export function advanceSurfaceZoom(
   const active = poseUnchanged ? tracker : createSurfaceZoomState();
 
   // Check whether this hit is the confirmed exit face of the wall just crossed.
-  // Unidentified depth-only picks (no entity id and no normal) never receive
-  // exit grace so distinct interior columns/partitions right behind a wall stop cleanly.
+  // When the crossed wall carried entity identity, require an exact entity match
+  // (never allowing an unidentified back-facing surface to inherit grace).
   const pointKey = entityKeyOf(point);
   let isSameWallExit = false;
-  if (active.pushThroughGrace > 0) {
-    const idMatches = pointKey !== null && active.traversedEntityKey !== null
-      ? pointKey === active.traversedEntityKey
-      : null;
+  if (active.pushThroughGrace > 0 && depth0 <= active.pushThroughGrace) {
     const normalBackfacing = point.normal && isFiniteVec(point.normal)
       ? (point.normal.x * forward.x + point.normal.y * forward.y + point.normal.z * forward.z) > 1e-3
       : null;
-    if (idMatches !== null) {
-      isSameWallExit = idMatches && depth0 <= active.pushThroughGrace;
-    } else if (normalBackfacing !== null) {
-      isSameWallExit = normalBackfacing && depth0 <= active.pushThroughGrace;
+    if (active.traversedEntityKey !== null) {
+      isSameWallExit = pointKey === active.traversedEntityKey && normalBackfacing !== false;
+    } else if (pointKey === null) {
+      isSameWallExit = normalBackfacing === true;
     }
   }
 
-  // Match detent surface (both spatial anchor AND element identity when known)
+  // Match detent surface (both spatial anchor AND exact entity identity presence/value)
   // before bypassing the stray near-plane pixel guard; cap cutoff at `standoff`
   // so real visible walls never fall through to an unrestricted distant plain dolly.
   const anchorMatchRadius = Math.max(standoff * 3, 0.15);
-  const detentEntityMatches = active.detentEntityKey === null || pointKey === null || pointKey === active.detentEntityKey;
   const sameDetentAnchor = active.detentAnchor !== null
-    && detentEntityMatches
+    && pointKey === active.detentEntityKey
     && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= anchorMatchRadius;
   const inSameDetent = active.pushPressure > 0 && sameDetentAnchor;
   const strayNearCutoff = Math.min(Math.max(state.camera.near, 0.011), standoff);
@@ -328,7 +324,7 @@ export function advanceSurfaceZoom(
         ...createSurfaceZoomState(),
         pushPressure: nextPressure,
         detentAnchor: { x: point.x, y: point.y, z: point.z },
-        detentEntityKey: pointKey ?? (sameDetentAnchor ? active.detentEntityKey : null),
+        detentEntityKey: pointKey,
         lastEye: { ...eye },
         lastTarget: { ...target },
         lastUp: { ...u },

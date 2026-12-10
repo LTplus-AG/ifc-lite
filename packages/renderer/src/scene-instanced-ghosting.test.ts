@@ -270,7 +270,6 @@ describe('setInstancedGhosting with per-element alphas (#13179)', () => {
     scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
 
     const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data;
-    assert.notDeepEqual(last?.slice(0, 3), [0.6, 0.6, 0.6], 'the ghost-tier grey is not written');
-    assert.equal(last?.[3], 0.5);
+    assert.deepEqual(last, [F32(0.4), F32(0.5), F32(0.6), 0.5], 'the original colour at the fade, not the ghost-tier grey');
   });
 });

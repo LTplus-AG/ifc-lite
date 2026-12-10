@@ -262,6 +262,10 @@ export class Scene {
   private readonly tombstonedTemplates = new Set<number>();         // template slots holding a deleted entity's records (#10639)
   private instancedOverridden: Set<number> = new Set();            // currently colour-overridden instanced express_ids
   private instancedGhosted = new Map<number, number>();            // instanced express_ids faded by X-Ray or a per-element alpha (#13179) -> written alpha
+  private readonly occurrenceWriter: OccurrenceColorWriter = {   // the private writers, for writeOccurrenceColor
+    writeInstanceColor: (device, eid, color) => this.writeInstanceColor(device, eid, color),
+    writeOriginalInstanceColors: (device, eid, alpha) => this.writeOriginalInstanceColors(device, eid, alpha),
+  };
   // The colours the instanced channel was last overridden with. Ghosting reads
   // THIS rather than the flat path's `colorOverrides`: the two are set by
   // different calls and can diverge, and a fade must compose with whatever is
@@ -3074,7 +3078,7 @@ export class Scene {
     // Paint ids whose override predates their occurrences.
     for (const eid of lateOverriddenEids) {
       const rgba = this.instancedOverrideColors?.get(eid);
-      if (rgba) writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, rgba, this.instancedGhosted.get(eid));
+      if (rgba) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
     }
     // New occurrences default to flags=0 (visible). Force the next setInstancedVisibility
     // to recompute so an already-active isolate/hide also applies to geometry that
@@ -3286,7 +3290,7 @@ export class Scene {
     }
     let hasTransparent = false;
     for (const [eid, rgba] of next) {
-      writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, rgba, this.instancedGhosted.get(eid));
+      writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
       // Instanced occurrences are opaque by partition; only an override can drop alpha
       // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
       // the transparent instanced sub-pass only when something is actually translucent.
@@ -3366,13 +3370,13 @@ export class Scene {
       // Back to whatever owns the colour now: an override if one is active,
       // otherwise the occurrence's baked colour.
       const override = this.instancedOverrideColors?.get(eid);
-      if (override) this.writeInstanceColor(device, eid, override);
+      if (override) writeOccurrenceColor(this.occurrenceWriter, device, eid, override, undefined);
       else this.restoreInstanceColor(device, eid);
     }
 
     for (const eid of toFade) {
       const alpha = next.get(eid) ?? ghostAlpha;
-      writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, this.instancedOverrideColors?.get(eid), alpha);
+      writeOccurrenceColor(this.occurrenceWriter, device, eid, this.instancedOverrideColors?.get(eid), alpha);
     }
 
     this.instancedGhosted = next;

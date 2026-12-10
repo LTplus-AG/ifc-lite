@@ -746,9 +746,16 @@ fn shared_point_list_between_face_set_and_indexed_polycurve_is_omitted_until_a_t
     assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
     assert!(record(&out, 20).starts_with("#20=IFCPOLYLINE("), "{out}");
 
-    // A third unconverted consumer (an arc-indexed curve) keeps #10 and refuses the export.
+    // A third consumer with no refusal of its own keeps #10 so the export refuses #10 itself
+    // (wrongly omitting #10 would let this export succeed).
+    let kept_by_third = format!("{shared}\n#22=IFCGEOMETRICSET((#10));");
+    let kept_err = convert("IFC4", &kept_by_third).unwrap_err();
+    assert!(kept_err.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{kept_err}");
+
+    // A third unconverted consumer (an arc-indexed curve) also keeps #10 and refuses the export.
     let extra = format!("{shared}\n#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);");
-    assert!(convert("IFC4", &extra).is_err());
+    let arc_err = convert("IFC4", &extra).unwrap_err();
+    assert!(arc_err.contains("IfcArcIndex"), "{arc_err}");
 }
 
 #[test]
@@ -773,5 +780,20 @@ fn a_polygon_closing_vertex_with_equal_coordinates_is_dropped_12610() {
         .replace("(2.,2.,0.)))", "(2.,2.,0.),(-0.,0E0,0)))")
         .replace("(1,2,3,4)", "(1,2,3,4,8)");
     let (out, _) = convert("IFC4", &data).unwrap();
-    assert_eq!(refs(&of_type(&out, "IFCPOLYLOOP")[0]).len(), 4, "{out}");
+    let outer_bound = &of_type(&out, "IFCFACEOUTERBOUND")[0];
+    let outer_loop = record(&out, refs(outer_bound)[0]);
+    let outer_coords: Vec<String> = refs(&outer_loop)
+        .into_iter()
+        .map(|p| record(&out, p).split_once('=').unwrap().1.to_string())
+        .collect();
+    assert_eq!(
+        outer_coords,
+        [
+            "IFCCARTESIANPOINT((0.,0.,0.));",
+            "IFCCARTESIANPOINT((9.,0.,0.));",
+            "IFCCARTESIANPOINT((9.,9.,0.));",
+            "IFCCARTESIANPOINT((0.,9.,0.));",
+        ],
+        "{out}"
+    );
 }

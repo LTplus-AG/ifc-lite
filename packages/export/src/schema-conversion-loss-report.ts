@@ -229,7 +229,7 @@ export function analyzeConversionLoss(
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
-  let converted: readonly ConversionLossEntry[] = [];
+  const converted: ConversionLossEntry[] = [];
   const { entityIndex, deferredEntityIndex, source } = store;
   const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
@@ -338,9 +338,10 @@ export function analyzeConversionLoss(
     }
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
-    if (tessellated) entries.push(...tessellated.entries);
-    if (curves) { entries.push(...curves.entries); converted = curves.converted; }
+    if (tessellated) { entries.push(...tessellated.entries); converted.push(...tessellated.converted); }
+    if (curves) { entries.push(...curves.entries); converted.push(...curves.converted); }
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
+    converted.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {
     if (dependent?.has(entry.expressIds[0])) return describeEntry(entry, orphans?.has(entry.expressIds[0]) ? ORPHAN_DATE : `a required ${toSchema} attribute lost a reference`);
@@ -357,7 +358,9 @@ export function analyzeConversionLoss(
     hasLoss: entries.length > 0,
     hasBlocking: entries.some((e) => e.kind === 'blocked'),
     converted,
-    describe: () => [...entries.flatMap((entry) => entry.recordGroups
-      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]), ...converted.map((entry) => describeEntry(entry))],
+    describe: () => [
+      ...entries.flatMap((entry) => entry.recordGroups?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]),
+      ...converted.flatMap((entry) => entry.recordGroups?.map((group) => describeEntry({ ...entry, ...group })) ?? [describeEntry(entry)]),
+    ],
   };
 }

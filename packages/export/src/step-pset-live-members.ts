@@ -110,8 +110,14 @@ export function liveSetMembers(
       if (at < 0 || base.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
       base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record)) };
     }
-    // The Rust writer offers only source sets, so a created set reuses none of the members created with it.
-    live.set(setName, view.getNewEntity?.(setId) ? members.filter((m) => !view.getNewEntity?.(m.id)) : members);
+    // The Rust writer offers only source sets, so a created set stops reuse for created members and any source member sharing a created name.
+    // The Rust writer offers only source sets, so a created set stops reuse for created members and any source member sharing a created name.
+    if (view.getNewEntity?.(setId)) {
+      const createdNames = new Set(members.filter((m) => view.getNewEntity?.(m.id)).map((m) => m.name));
+      live.set(setName, members.filter((m) => !createdNames.has(m.name)));
+    } else {
+      live.set(setName, members);
+    }
   }
   return { base: base ?? sourceBase, live };
 }

@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 import { generatePropertySetEntities } from './step-property-set-generators.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
@@ -516,5 +516,41 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     view.setPositionalAttribute(21, 2, { typed: { type: 'IFC;BAD', value: 1 } });
     view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
     expect(() => exportOf(store, view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  });
+
+  it('keeps created member values distinct from colliding renamed source members while preserving non-colliding reuse in a created set', async () => {
+    const { store, view } = await setup();
+    new StoreEditor(store, view);
+    const createdProp = view.createEntity('IfcPropertySingleValue', ['X', null, { typed: { type: 'IFCLABEL', value: 'created' } }, null]).expressId;
+    view.setAttribute(22, 'Name', 'X');
+    const createdSet = view.createEntity('IfcPropertySet', ['0newSetGlobalId000001', null, 'Pset_New', null, [`#${createdProp}`, '#22', '#21']]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['0newRelGlobalId000001', null, null, null, ['#8'], `#${createdSet}`]);
+    view.setOnDemandExtractor((id: number) => id === 8
+      ? [...extractPropertiesOnDemand(store, id), { name: 'Pset_New', globalId: '0newSetGlobalId000001', properties: [] }]
+      : extractPropertiesOnDemand(store, id));
+    view.setProperty(8, 'Pset_New', 'Added', 'extra', PropertyValueType.String);
+
+    const out = exportOf(store, view);
+    const psetMatch = /IFCPROPERTYSET\('[^']+',\$,'Pset_New',\$,\(([^)]+)\)\);/.exec(out);
+    expect(psetMatch).not.toBeNull();
+    const memberIds = psetMatch![1].match(/#(\d+)/g) ?? [];
+    const memberLines = memberIds.map((ref) => new RegExp(`^${ref}=.*$`, 'm').exec(out)?.[0] ?? '');
+    expect(memberLines.some((line) => /IFCPROPERTYSINGLEVALUE\('X',\$,IFCLABEL\('created'\),\$\)/.test(line))).toBe(true);
+    expect(memberLines.some((line) => /IFCPROPERTYSINGLEVALUE\('X',\$,IFCLABEL\('hello'\),\$\)/.test(line))).toBe(true);
+    expect(memberLines).toContain("#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);");
+  });
+
+  it('preserves first occurrence and -1 fallback when rebuilding a touched set with duplicate complex refs and newly attached members', async () => {
+    const complexFixture = FIXTURE
+      .replace("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+        "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n#25=IFCPROPERTYSINGLEVALUE('Inner',$,IFCLABEL('nested'),$);\n#26=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#25));\n#27=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('late'),$);")
+      .replace('(#21,#22)', '(#21,#26,#22,#26)');
+    const { store, view } = await setup(complexFixture);
+    view.setPositionalAttribute(23, 4, ['#21', '#26', '#22', '#26', '#27']);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#\d+,#26,#22,#26,#27\)\);/);
+    expect(out).toContain("#26=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#25));");
+    expect(out).toContain("#27=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('late'),$);");
   });
 });

@@ -128,10 +128,14 @@ export function extractPsetMemberRows(
 ): ExtractedProperty[] {
     const pset = propertyRecord(store, psetId, undefined, extractor);
     const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' && Array.isArray(pset.attributes?.[4]) ? pset.attributes[4] : [];
-    return records.map((record) => {
-        const index = items.findIndex((item) => propertyReference(item) === record.expressId);
-        return propertyRow(store, extractor, psetId, index, record, String(record.attributes?.[0] ?? ''));
-    });
+    const firstIndex = new Map<number, number>();
+    for (let i = 0; i < items.length; i++) {
+        const ref = propertyReference(items[i]);
+        if (ref !== null && !firstIndex.has(ref)) firstIndex.set(ref, i);
+    }
+    return records.map((record) =>
+        propertyRow(store, extractor, psetId, firstIndex.get(record.expressId) ?? -1, record, String(record.attributes?.[0] ?? '')),
+    );
 }
 
 /** Extract property sets from IDs, shared by instance- and type-level extraction. */

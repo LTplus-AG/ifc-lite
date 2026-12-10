@@ -13,9 +13,9 @@
  * - Near-plane hit protection: in-front hits within standoff enter a fresh
  *   detent with target depth >= `d_floor` rather than falling back to plain dolly.
  * - Conserved-budget tactile detent (`SURFACE_PUSH_THROUGH_BUDGET`) followed
- *   by budget-charged interior push-through + identity/normal-scoped thick-wall
- *   exit grace so users enter buildings smoothly without skipping distinct
- *   interior columns or partitions.
+ *   by bounded entry-face clearance and identity-scoped thick-wall exit grace
+ *   (exit traversal clamps at `exitClear`, dropping any remainder in that step
+ *   so further inward motion requires a fresh pick and cannot skip obstacles).
  */
 
 import type { Vec3 } from './types.js';
@@ -62,7 +62,7 @@ export interface SurfaceZoomState {
   traversedEntityKey: string | null;
   /** Validated unit traversal direction locked when breaking detent. */
   travDir: Vec3 | null;
-  /** Budget-charged post-detent speed (metres per unit budget) for slice invariance. */
+  /** Post-detent wall-exit travel speed (metres per unit budget, before the `exitClear` clamp). */
   travSpeed: number;
   detentAnchor: Vec3 | null;
   /** Element key (`modelIndex:expressId`) owning the active detent, when known. */
@@ -89,8 +89,10 @@ function isFiniteVec(v: Vec3): boolean {
 }
 
 function entityKeyOf(point: SurfaceZoomPoint): string | null {
-  return typeof point.expressId === 'number' && Number.isFinite(point.expressId)
-    ? `${point.modelIndex ?? 0}:${point.expressId}`
+  if (typeof point.expressId !== 'number' || !Number.isFinite(point.expressId)) return null;
+  if (point.modelIndex === undefined) return `?:${point.expressId}`;
+  return typeof point.modelIndex === 'number' && Number.isFinite(point.modelIndex)
+    ? `${point.modelIndex}:${point.expressId}`
     : null;
 }
 
@@ -175,16 +177,17 @@ export function surfaceZoomStandoff(state: CameraInternalState): number {
   return radius !== null ? Math.max(SURFACE_ZOOM_MIN_STANDOFF, Math.min(0.25, radius * 0.004)) : SURFACE_ZOOM_MIN_STANDOFF;
 }
 
-/** Post-traversal wall-thickness grace (metres) when entity identity or back-facing normal confirms the exit face. */
+/** Post-traversal wall-thickness grace (metres) when a matching entity confirms the exit face. */
 function wallTraversalGrace(state: CameraInternalState): number {
   const radius = sceneScaleRadius(state) ?? 1.0;
   return Math.max(0.45, Math.min(0.9, radius * 0.03));
 }
 
 /**
- * Stateful, conserved-budget surface zoom-in step with near-plane protection,
- * tactile standoff detent, oblique ray push-through, and slice-invariant
- * wall-exit traversal.
+ * Stateful surface zoom-in step with near-plane protection, conserved-budget
+ * approach and tactile standoff detent, oblique ray push-through, and
+ * identity-scoped wall-exit traversal (clamped at `exitClear`, dropping any
+ * step remainder so further inward motion requires a fresh pick).
  *
  * Pure with respect to `state` and `tracker`: returns the candidate pose and
  * `nextState` so `Camera` can gate BOTH atomically behind `#7493` `canAdmitZoomPose`.
@@ -241,9 +244,10 @@ export function advanceSurfaceZoom(
   let curDepth = depth0;
   let remainingBudget = budget;
 
-  // Post-traversal grace: charge wall-exit advance strictly to delivered budget
-  // along the locked entry ray and stop right past the exit face so a fresh
-  // pick can see any interior obstacle before spending further travel.
+  // Post-traversal grace: charge wall-exit advance to delivered budget along
+  // the locked entry ray (slice-consistent while strictly inside the wall) and
+  // clamp at `exitClear`, dropping any surplus budget in that step so further
+  // inward travel requires a fresh pick and cannot skip obstacles behind the wall.
   if (isSameWallExit && active.travDir && active.travSpeed > 0) {
     const travCos = Math.max(
       active.travDir.x * forward.x + active.travDir.y * forward.y + active.travDir.z * forward.z,

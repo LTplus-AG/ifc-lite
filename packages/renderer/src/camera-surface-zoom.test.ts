@@ -249,12 +249,20 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
       ['different expressId (10 mm near hit)', { x: 0, y: 0, z: 2.01, expressId: 20, modelIndex: 0 }],
       ['different expressId (8 mm sub-near hit)', { x: 0, y: 0, z: 2.012, expressId: 20, modelIndex: 0 }],
       ['different modelIndex', { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 1 }],
+      ['omitted modelIndex vs modelIndex 0', { x: 0, y: 0, z: 2.005, expressId: 10 }],
       ['unidentified nearby face', { x: 0, y: 0, z: 2.005 }],
     ] as const) {
       const cOther = atIdentifiedDetent();
       cOther.zoom(-100, false, undefined, undefined, undefined, undefined, false, otherFace);
       assert.ok(cOther.getPosition().z > otherFace.z, `${label} nearby face must hold at fresh detent without crossing (z=${cOther.getPosition().z})`);
     }
+    // Symmetric check: pressure accumulated with omitted modelIndex must not transfer to modelIndex: 0 (#13193).
+    const cOmittedModel = camera();
+    cOmittedModel.setPosition(0, 0, WALL_Z + 0.02);
+    cOmittedModel.setTarget(0, 0, 0);
+    for (let i = 0; i < 3; i++) cOmittedModel.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: WALL_Z, expressId: 7 });
+    cOmittedModel.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 7, modelIndex: 0 });
+    assert.ok(cOmittedModel.getPosition().z > 2.005, `omitted modelIndex must not merge with modelIndex 0 (z=${cOmittedModel.getPosition().z})`);
     const cSame = atIdentifiedDetent();
     cSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 0 });
     assert.ok(cSame.getPosition().z < 2.005, `same entity nearby face should still break detent (z=${cSame.getPosition().z})`);

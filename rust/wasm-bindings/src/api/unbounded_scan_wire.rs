@@ -10,6 +10,7 @@ use wasm_bindgen::prelude::*;
 pub(super) struct ChunkOutput {
     pub entity_count: u32,
     pub oversized_id_count: u32,
+    pub truncated_record_count: u32,
     pub truncated_eof: bool,
     pub block_min_ids: Vec<u32>,
     pub block_max_ids: Vec<u32>,
@@ -59,6 +60,7 @@ pub(super) fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
     let u32a = |v: &[u32]| JsValue::from(js_sys::Uint32Array::from(v));
     set("entityCount", &JsValue::from(out.entity_count));
     set("oversizedIdCount", &JsValue::from(out.oversized_id_count));
+    set("truncatedRecordCount", &JsValue::from(out.truncated_record_count));
     set("truncatedEof", &JsValue::from(out.truncated_eof));
     set("blockMinIds", &u32a(&out.block_min_ids));
     set("blockMaxIds", &u32a(&out.block_max_ids));

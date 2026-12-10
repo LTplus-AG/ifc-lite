@@ -8,7 +8,8 @@
 //! comments, `DATA;`/`ENDSEC;` sections, and cross-chunk records) across fixed
 //! 4–8 MiB chunks without buffering giant geometry bodies.
 
-use super::unbounded_scan_parse::body_cap_for_type;
+use super::unbounded_scan_parse::{body_cap_for_type, stream_rel_kind};
+use super::unbounded_scan_section::SectionTracker;
 use super::unbounded_scan_wire::{chunk_output_to_js, ChunkOutput};
 use rustc_hash::FxHashMap;
 use wasm_bindgen::prelude::*;
@@ -18,6 +19,8 @@ pub(super) const MAX_SHARED_PLACEMENTS: usize = 65_536;
 pub(super) const MAX_SPATIAL_NODES: usize = 16_384;
 pub(super) const MAX_SPATIAL_NAME_BYTES: usize = 512 * 1024;
 pub(super) const MAX_PLACEMENT_HOPS: usize = 24;
+pub(super) const MAX_REC_STRING_BYTES: usize = 1536;
+pub(super) const MAX_REL_TARGETS: usize = 1_048_576;
 
 pub(super) struct PendingProduct {
     pub id: u32,
@@ -28,17 +31,23 @@ pub(super) struct PendingProduct {
     pub len: u32,
 }
 
+pub(super) struct TypeBuf(pub [u8; 64]);
+impl Default for TypeBuf {
+    fn default() -> Self { Self([0; 64]) }
+}
+
 /// Stateful streaming STEP lexer & index extractor for unbounded IFC files.
 #[wasm_bindgen]
+#[derive(Default)]
 pub struct UnboundedStreamScanner {
+    pub(super) started_in_data: bool,
     pub(super) in_data: bool,
     pub(super) in_quote: bool,
     pub(super) in_comment: bool,
     pub(super) pending_slash: bool,
     pub(super) pending_star: bool,
     pub(super) pending_quote_close: bool,
-    pub(super) tok_ring: [u8; 8],
-    pub(super) tok_len: usize,
+    pub(super) section: SectionTracker,
 
     pub(super) rec_active: bool,
     pub(super) rec_phase: u8,
@@ -46,17 +55,22 @@ pub struct UnboundedStreamScanner {
     pub(super) rec_id: u64,
     pub(super) rec_id_digits: u8,
     pub(super) rec_id_overflow: bool,
-    pub(super) rec_type: [u8; 64],
+    pub(super) rec_type: TypeBuf,
     pub(super) rec_type_len: usize,
     pub(super) rec_body: Vec<u8>,
     pub(super) rec_body_cap: usize,
-    pub(super) rec_is_contained: bool,
-    pub(super) contained_depth: u32,
-    pub(super) contained_slot: u8,
-    pub(super) contained_in_ref: bool,
-    pub(super) contained_elem_count: u32,
-    pub(super) contained_storey_id: u64,
-    pub(super) contained_storey_digits: u8,
+    pub(super) rec_body_truncated: bool,
+    pub(super) rec_str_len: usize,
+    pub(super) rec_stream_rel: u8,
+    pub(super) rel_depth: u32,
+    pub(super) rel_slot: u8,
+    pub(super) rel_in_ref: bool,
+    pub(super) rel_cur_id: u64,
+    pub(super) rel_cur_digits: u8,
+    pub(super) rel_elem_count: u32,
+    pub(super) rel_single_id: u32,
+    pub(super) rel_truncated: bool,
+    pub(super) rel_targets: Vec<u32>,
 
     pub(super) cur_block_active: bool,
     pub(super) cur_block_min_id: u32,
@@ -76,8 +90,10 @@ pub struct UnboundedStreamScanner {
     pub(super) chunk_placements: FxHashMap<u32, (u32, u32)>,
     pub(super) chunk_spatial_place_ids: Vec<u32>,
     pub(super) chunk_spatial_contains: FxHashMap<u32, u32>,
-    pub(super) chunk_prod_shapes: FxHashMap<u32, u32>,
-    pub(super) chunk_shape_reps: FxHashMap<u32, u32>,
+    pub(super) chunk_prod_shape_reps: Vec<u32>,
+    pub(super) chunk_prod_shapes: FxHashMap<u32, (u32, u32)>,
+    pub(super) chunk_shape_rep_items: Vec<u32>,
+    pub(super) chunk_shape_reps: FxHashMap<u32, (u32, u32)>,
     pub(super) chunk_mapped_items: FxHashMap<u32, u32>,
     pub(super) chunk_products: Vec<PendingProduct>,
     pub(super) scratch_refs: Vec<u32>,
@@ -88,52 +104,12 @@ impl UnboundedStreamScanner {
     #[wasm_bindgen(constructor)]
     pub fn new(start_in_data: bool) -> Self {
         Self {
+            started_in_data: start_in_data,
             in_data: start_in_data,
-            in_quote: false,
-            in_comment: false,
-            pending_slash: false,
-            pending_star: false,
-            pending_quote_close: false,
-            tok_ring: [0; 8],
-            tok_len: 0,
-            rec_active: false,
-            rec_phase: 0,
-            rec_start: 0,
-            rec_id: 0,
-            rec_id_digits: 0,
-            rec_id_overflow: false,
-            rec_type: [0; 64],
-            rec_type_len: 0,
             rec_body: Vec::with_capacity(1024),
-            rec_body_cap: 0,
-            rec_is_contained: false,
-            contained_depth: 0,
-            contained_slot: 0,
-            contained_in_ref: false,
-            contained_elem_count: 0,
-            contained_storey_id: 0,
-            contained_storey_digits: 0,
-            cur_block_active: false,
-            cur_block_min_id: 0,
-            cur_block_max_id: 0,
-            cur_block_start: 0,
-            cur_block_end: 0,
-            shared_placements: FxHashMap::default(),
-            spatial_nodes_emitted: 0,
-            spatial_name_bytes_emitted: 0,
             point_slab: Vec::with_capacity(64 * 1024),
-            point_spans: FxHashMap::default(),
             dir_slab: Vec::with_capacity(8 * 1024),
-            dir_spans: FxHashMap::default(),
-            chunk_axes: FxHashMap::default(),
-            chunk_placements: FxHashMap::default(),
-            chunk_spatial_place_ids: Vec::new(),
-            chunk_spatial_contains: FxHashMap::default(),
-            chunk_prod_shapes: FxHashMap::default(),
-            chunk_shape_reps: FxHashMap::default(),
-            chunk_mapped_items: FxHashMap::default(),
-            chunk_products: Vec::new(),
-            scratch_refs: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -197,19 +173,24 @@ impl UnboundedStreamScanner {
                 if self.pending_quote_close {
                     self.pending_quote_close = false;
                     if chunk[i] == b'\'' {
-                        if self.rec_active && self.rec_phase == 3 { self.append_body_byte(b'\''); }
+                        if self.rec_active && self.rec_phase == 3 && self.rec_str_len + 2 <= MAX_REC_STRING_BYTES {
+                            self.append_body_slice(b"''");
+                            self.rec_str_len += 2;
+                        }
                         i += 1; continue;
                     }
+                    if self.rec_active && self.rec_phase == 3 { self.append_body_byte(b'\''); }
                     self.in_quote = false;
                     continue;
                 }
                 let start = i;
                 if let Some(rel) = memchr::memchr(b'\'', &chunk[i..]) {
                     let hit = i + rel;
-                    self.append_body_slice(&chunk[start..=hit]);
+                    if self.rec_active && self.rec_phase == 3 { self.append_string_slice(&chunk[start..hit]); }
                     i = hit + 1; self.pending_quote_close = true;
                 } else {
-                    self.append_body_slice(&chunk[start..len]); break;
+                    if self.rec_active && self.rec_phase == 3 { self.append_string_slice(&chunk[start..len]); }
+                    break;
                 }
                 continue;
             }
@@ -217,11 +198,13 @@ impl UnboundedStreamScanner {
                 self.pending_slash = false;
                 if chunk[i] == b'*' {
                     self.in_comment = true;
-                    if !self.rec_active { self.tok_len = 0; }
+                    if !self.rec_active { self.section.finalize_token(); }
+                    else if self.rec_stream_rel != 0 { self.flush_rel_ref(&mut out); }
                     i += 1;
                     continue;
                 }
                 if self.rec_active && self.rec_phase == 3 { self.append_body_byte(b'/'); }
+                else if !self.rec_active { self.section.feed_byte(b'/', &mut self.in_data); }
             }
             if self.rec_active && self.rec_phase == 3 {
                 let start = i;
@@ -231,17 +214,26 @@ impl UnboundedStreamScanner {
                         match chunk[hit] {
                             b';' => {
                                 self.append_body_slice(&chunk[start..hit]);
-                                if self.rec_is_contained { self.feed_contained_slice(&chunk[start..hit]); }
+                                if self.rec_stream_rel != 0 {
+                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
+                                    self.flush_rel_ref(&mut out);
+                                }
                                 self.finish_record(base_off + (hit as u64) + 1, &mut out);
                             }
                             b'\'' => {
                                 self.append_body_slice(&chunk[start..=hit]);
-                                if self.rec_is_contained { self.feed_contained_slice(&chunk[start..hit]); }
+                                if self.rec_stream_rel != 0 {
+                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
+                                    self.flush_rel_ref(&mut out);
+                                }
                                 self.in_quote = true;
+                                self.rec_str_len = 0;
                             }
                             _ => {
                                 self.append_body_slice(&chunk[start..hit]);
-                                if self.rec_is_contained { self.feed_contained_slice(&chunk[start..hit]); }
+                                if self.rec_stream_rel != 0 {
+                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
+                                }
                                 self.pending_slash = true;
                             }
                         }
@@ -249,7 +241,9 @@ impl UnboundedStreamScanner {
                     }
                     None => {
                         self.append_body_slice(&chunk[start..len]);
-                        if self.rec_is_contained { self.feed_contained_slice(&chunk[start..len]); }
+                        if self.rec_stream_rel != 0 {
+                            self.feed_rel_stream_slice(&chunk[start..len], &mut out);
+                        }
                         break;
                     }
                 }
@@ -257,15 +251,19 @@ impl UnboundedStreamScanner {
             }
             let b = chunk[i];
             if b == b'/' { self.pending_slash = true; i += 1; continue; }
-            if b == b'\'' { self.in_quote = true; self.tok_len = 0; i += 1; continue; }
+            if b == b'\'' {
+                if !self.rec_active { self.section.on_quote_start(); }
+                self.in_quote = true; self.rec_str_len = 0; i += 1; continue;
+            }
             if !self.rec_active {
-                if !self.in_data { self.feed_section_byte(b); i += 1; continue; }
+                if !self.in_data { self.section.feed_byte(b, &mut self.in_data); i += 1; continue; }
                 if b == b'#' {
                     self.rec_active = true; self.rec_phase = 0; self.rec_start = base_off + (i as u64);
                     self.rec_id = 0; self.rec_id_digits = 0; self.rec_id_overflow = false;
                     self.rec_type_len = 0; self.rec_body.clear(); self.rec_body_cap = 0;
-                    self.rec_is_contained = false; self.tok_len = 0;
-                } else { self.feed_section_byte(b); }
+                    self.rec_body_truncated = false; self.rec_stream_rel = 0;
+                    self.rel_truncated = false; self.section.reset();
+                } else { self.section.feed_byte(b, &mut self.in_data); }
                 i += 1; continue;
             }
             match self.rec_phase {
@@ -287,18 +285,16 @@ impl UnboundedStreamScanner {
                 }
                 2 => {
                     if b.is_ascii_alphanumeric() || b == b'_' {
-                        if self.rec_type_len < self.rec_type.len() {
-                            self.rec_type[self.rec_type_len] = b.to_ascii_uppercase();
+                        if self.rec_type_len < self.rec_type.0.len() {
+                            self.rec_type.0[self.rec_type_len] = b.to_ascii_uppercase();
                             self.rec_type_len += 1;
                         }
                     } else if b == b'(' {
-                        let upper = std::str::from_utf8(&self.rec_type[..self.rec_type_len]).unwrap_or("");
+                        let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
                         self.rec_body_cap = body_cap_for_type(upper);
-                        self.rec_is_contained = upper == "IFCRELCONTAINEDINSPATIALSTRUCTURE";
-                        if self.rec_is_contained {
-                            self.contained_depth = 1; self.contained_slot = 0; self.contained_in_ref = false;
-                            self.contained_elem_count = 0; self.contained_storey_id = 0; self.contained_storey_digits = 0;
-                        }
+                        let valid_id = !self.rec_id_overflow && self.rec_id > 0 && self.rec_id <= u64::from(u32::MAX);
+                        self.rec_stream_rel = if valid_id { stream_rel_kind(upper) } else { 0 };
+                        if self.rec_stream_rel != 0 { self.reset_rel_stream(); }
                         self.rec_phase = 3;
                         self.append_body_byte(b'(');
                     } else if b == b';' {
@@ -314,7 +310,10 @@ impl UnboundedStreamScanner {
         self.resolve_chunk_products(&mut out);
         self.flush_spatial_contains(&mut out);
         if flush_eof {
-            out.truncated_eof = self.rec_active || self.in_quote || self.in_comment;
+            out.truncated_eof = self.rec_active
+                || self.in_quote
+                || self.in_comment
+                || (!self.started_in_data && self.in_data);
             self.flush_cur_block(&mut out);
         }
         out
@@ -322,55 +321,33 @@ impl UnboundedStreamScanner {
 
     #[inline]
     fn append_body_byte(&mut self, b: u8) {
-        if self.rec_body.len() < self.rec_body_cap { self.rec_body.push(b); }
+        if self.rec_body_cap == 0 { return; }
+        if self.rec_body.len() < self.rec_body_cap {
+            self.rec_body.push(b);
+        } else if self.rec_stream_rel == 0 {
+            self.rec_body_truncated = true;
+        }
     }
 
     #[inline]
     fn append_body_slice(&mut self, s: &[u8]) {
+        if self.rec_body_cap == 0 || s.is_empty() { return; }
         let rem = self.rec_body_cap.saturating_sub(self.rec_body.len());
-        if rem > 0 { self.rec_body.extend_from_slice(&s[..rem.min(s.len())]); }
-    }
-
-    fn feed_contained_slice(&mut self, s: &[u8]) {
-        for &b in s {
-            if b == b'(' { self.contained_depth = self.contained_depth.saturating_add(1); self.contained_in_ref = false; }
-            else if b == b')' { self.contained_depth = self.contained_depth.saturating_sub(1); self.contained_in_ref = false; }
-            else if b == b',' && self.contained_depth == 1 {
-                self.contained_slot = self.contained_slot.saturating_add(1);
-                self.contained_in_ref = false;
-            } else if self.contained_slot == 4 {
-                if b == b'#' { self.contained_in_ref = true; }
-                else if b.is_ascii_digit() && self.contained_in_ref {
-                    self.contained_elem_count = self.contained_elem_count.saturating_add(1);
-                    self.contained_in_ref = false;
-                } else { self.contained_in_ref = false; }
-            } else if self.contained_slot == 5 && self.contained_depth == 1 {
-                if b == b'#' { self.contained_in_ref = true; self.contained_storey_id = 0; self.contained_storey_digits = 0; }
-                else if b.is_ascii_digit() && self.contained_in_ref {
-                    if self.contained_storey_digits < 12 {
-                        self.contained_storey_id = self.contained_storey_id.saturating_mul(10).saturating_add(u64::from(b - b'0'));
-                    }
-                    self.contained_storey_digits = self.contained_storey_digits.saturating_add(1);
-                } else { self.contained_in_ref = false; }
-            }
+        if rem >= s.len() {
+            self.rec_body.extend_from_slice(s);
+        } else {
+            if rem > 0 { self.rec_body.extend_from_slice(&s[..rem]); }
+            if self.rec_stream_rel == 0 { self.rec_body_truncated = true; }
         }
     }
 
-    fn feed_section_byte(&mut self, b: u8) {
-        if b.is_ascii_alphabetic() || b == b';' || b == b'-' {
-            let up = b.to_ascii_uppercase();
-            if self.tok_len < self.tok_ring.len() {
-                self.tok_ring[self.tok_len] = up; self.tok_len += 1;
-            } else {
-                self.tok_ring.copy_within(1.., 0); self.tok_ring[7] = up;
-            }
-            if up == b';' {
-                let s = &self.tok_ring[..self.tok_len];
-                if s == b"DATA;" { self.in_data = true; }
-                else if s == b"ENDSEC;" && self.in_data { self.in_data = false; }
-                self.tok_len = 0;
-            }
-        } else if !b.is_ascii_whitespace() { self.tok_len = 0; }
+    #[inline]
+    fn append_string_slice(&mut self, s: &[u8]) {
+        let take = MAX_REC_STRING_BYTES.saturating_sub(self.rec_str_len).min(s.len());
+        if take > 0 {
+            self.append_body_slice(&s[..take]);
+            self.rec_str_len += take;
+        }
     }
 
     fn clear_chunk_scratch(&mut self) {
@@ -385,8 +362,12 @@ impl UnboundedStreamScanner {
         }
         if self.chunk_axes.len() > 16_384 { self.chunk_axes.clear(); }
         if self.chunk_placements.len() > 16_384 { self.chunk_placements.clear(); }
-        if self.chunk_prod_shapes.len() > 16_384 { self.chunk_prod_shapes.clear(); }
-        if self.chunk_shape_reps.len() > 16_384 { self.chunk_shape_reps.clear(); }
+        if self.chunk_prod_shapes.len() > 16_384 || self.chunk_prod_shape_reps.len() > 65_536 {
+            self.chunk_prod_shapes.clear(); self.chunk_prod_shape_reps.clear();
+        }
+        if self.chunk_shape_reps.len() > 16_384 || self.chunk_shape_rep_items.len() > 65_536 {
+            self.chunk_shape_reps.clear(); self.chunk_shape_rep_items.clear();
+        }
         if self.chunk_mapped_items.len() > 16_384 { self.chunk_mapped_items.clear(); }
     }
 }

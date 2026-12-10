@@ -60,6 +60,7 @@ mod symbolic;
 mod unbounded_scan;
 mod unbounded_scan_parse;
 mod unbounded_scan_records;
+mod unbounded_scan_section;
 mod unbounded_scan_wire;
 mod zone_split;
 

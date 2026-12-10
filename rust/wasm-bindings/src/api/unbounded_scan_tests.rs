@@ -236,3 +236,137 @@ fn handles_long_product_names_non_root_guids_multi_item_body_and_huge_spatial_co
     assert!(!guid_ids.contains(&31), "non-IfcRoot IFCPROPERTYENUMERATION must never emit a GUID entry");
     assert_eq!(storey40, 220_000, ">2 MiB IFCRELCONTAINEDINSPATIALSTRUCTURE must stream-count all 220,000 refs");
 }
+
+#[test]
+fn handles_section_markers_step_escapes_canonical_frames_and_unbounded_rels() {
+    // 1. Parameterized DATA headers and comment-separated DATA headers (core header vectors).
+    for marker in [
+        "DATA;",
+        "DATA ;",
+        "data;",
+        "DATA\n/* c */;",
+        "DATA/* c */;",
+        "DATA('model',('IFC4'));",
+        "Data ( 'm' , ( 'IFC4' ) ) ;",
+    ] {
+        let ifc = format!(
+            "ISO-10303-21;\nHEADER;\nMETADATA;\nFILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\nENDSEC;\n{marker}\n#1=IFCCARTESIANPOINT((0.,0.,0.));\nENDSEC;\n"
+        );
+        let mut s = UnboundedStreamScanner::new(false);
+        let mut count = 0;
+        for (idx, piece) in ifc.as_bytes().chunks(5).enumerate() {
+            count += s.process_chunk_internal(piece, (idx * 5) as u64, false).entity_count;
+        }
+        let tail = s.process_chunk_internal(&[], 0, true);
+        assert!(!tail.truncated_eof, "marker {marker:?} should finish cleanly");
+        assert_eq!(count, 1, "marker {marker:?} must enter DATA and count only #1");
+    }
+
+    // 2. Missing ENDSEC at EOF must flag truncated_eof in whole-file mode.
+    let mut s_unclosed = UnboundedStreamScanner::new(false);
+    let _ = s_unclosed.process_chunk_internal(b"DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n", 0, false);
+    assert!(s_unclosed.process_chunk_internal(&[], 0, true).truncated_eof, "missing ENDSEC must set truncated_eof");
+
+    // 3. STEP string escape decoding in spatial names (Br\X2\00FC\X0\cke -> Brücke)
+    //    and canonical Axis2Placement frame for tilted Axis=(4,0,1), RefDirection=$.
+    let ifc_frame = "\
+DATA;
+#1=IFCPROJECT('0123456789abcdefghijkl',$,'Br\\X2\\00FC\\X0\\cke',$,$,$,$,$,$);
+#2=IFCCARTESIANPOINT((0.,0.,0.));
+#3=IFCDIRECTION((4.,0.,1.));
+#4=IFCAXIS2PLACEMENT3D(#2,#3,$);
+#5=IFCLOCALPLACEMENT($,#4);
+#6=IFCCARTESIANPOINT((10.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,$,$);
+#8=IFCLOCALPLACEMENT(#5,#7);
+#9=IFCWALL('1123456789abcdefghijkl',$,'W',$,$,#8,#99,$);
+#10=IFCLOCALPLACEMENT($,$);
+#11=IFCWALL('2123456789abcdefghijkl',$,'BadPlace',$,$,#10,#99,$);
+#12=IFCCARTESIANPOINT((1.,2.,3.,4.));
+#13=IFCAXIS2PLACEMENT3D(#12,$,$);
+#14=IFCLOCALPLACEMENT($,#13);
+#15=IFCWALL('3123456789abcdefghijkl',$,'BadCoord4',$,$,#14,#99,$);
+#16=IFCCARTESIANPOINT((1e400,0.,0.));
+#17=IFCAXIS2PLACEMENT3D(#16,$,$);
+#18=IFCLOCALPLACEMENT($,#17);
+#19=IFCWALL('4123456789abcdefghijkl',$,'BadCoordInf',$,$,#18,#99,$);
+ENDSEC;
+";
+    let mut s_frame = UnboundedStreamScanner::new(false);
+    let out_f = s_frame.process_chunk_internal(ifc_frame.as_bytes(), 0, true);
+    assert_eq!(out_f.spatial_node_names, vec!["Br\u{FC}cke"]);
+    // Canonical Axis2Placement::matrix projects world X onto plane perp to (4,0,1):
+    // z = (4,0,1)/sqrt(17), x = (1,0,-4)/sqrt(17) -> local (10,0,0) maps to (10/sqrt(17), 0, -40/sqrt(17)).
+    let inv_s17 = 1.0f32 / 17.0f32.sqrt();
+    assert_eq!(out_f.prod_ids, vec![9, 11, 15, 19]);
+    assert_eq!(out_f.prod_unresolved_parent, vec![0, 10, 14, 18], "missing axis, 4D point, and inf point must all be unresolved");
+    assert!((out_f.prod_world_xyz[0] - 10.0 * inv_s17).abs() < 1e-3);
+    assert!(out_f.prod_world_xyz[1].abs() < 1e-3);
+    assert!((out_f.prod_world_xyz[2] - (-40.0 * inv_s17)).abs() < 1e-3);
+
+    // 4. Forward-referenced IFCMAPPEDITEM & IFCSHAPEREPRESENTATION + giant Description + huge streamed rels.
+    let huge_desc = "D".repeat(20_000);
+    let mut big_prop_refs = String::with_capacity(1_100_000);
+    for i in 100..100_100u32 {
+        if i > 100 { big_prop_refs.push(','); }
+        big_prop_refs.push('#');
+        big_prop_refs.push_str(&i.to_string());
+    }
+    let ifc_big = format!(
+        "DATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+         #3=IFCLOCALPLACEMENT($,#2);\n\
+         #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#28,#26));\n\
+         #28=IFCSHAPEREPRESENTATION($,'Axis','Curve2D',(#29));\n\
+         #26=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#99,#24));\n\
+         #24=IFCMAPPEDITEM(#20,#25);\n\
+         #20=IFCREPRESENTATIONMAP(#2,#21);\n\
+         #30=IFCWALL('0123456789abcdefghijkl',$,'W','{huge_desc}',$,#3,#27,$);\n\
+         #40=IFCRELDEFINESBYPROPERTIES('1123456789abcdefghijkl',$,$,$,({big_prop_refs}),#50);\n\
+         #41=IFCRELAGGREGATES('2123456789abcdefghijkl',$,$,$,#60,({big_prop_refs}));\n\
+         ENDSEC;\n"
+    );
+    let mut s_big = UnboundedStreamScanner::new(false);
+    let mut prop_count = 0usize;
+    let mut agg_count = 0usize;
+    let mut prod_ids = Vec::new();
+    let mut prod_maps = Vec::new();
+    let mut trunc_recs = 0u32;
+    for (idx, piece) in ifc_big.as_bytes().chunks(65_536).enumerate() {
+        let out = s_big.process_chunk_internal(piece, (idx * 65_536) as u64, false);
+        prop_count += out.prop_keys.len();
+        agg_count += out.agg_children.len();
+        prod_ids.extend_from_slice(&out.prod_ids);
+        prod_maps.extend_from_slice(&out.prod_rep_map_ids);
+        trunc_recs += out.truncated_record_count;
+    }
+    let tail_big = s_big.process_chunk_internal(&[], 0, true);
+    assert!(!tail_big.truncated_eof);
+    assert_eq!(trunc_recs, 0, "huge description and 100k-ref rels must stream without truncation");
+    assert_eq!(prod_ids, vec![30], "20KB Description must not drop product");
+    assert_eq!(prod_maps, vec![20], "forward-referenced #26/#24 must still resolve #20");
+    assert_eq!(prop_count, 100_000, "100,000-element IFCRELDEFINESBYPROPERTIES must emit all edges");
+    assert_eq!(agg_count, 100_000, "100,000-element IFCRELAGGREGATES must emit all edges");
+
+    // 5. Fallback to shared_placements when point_spans is evicted between chunks.
+    let mut s_evict = UnboundedStreamScanner::new(false);
+    let mut chunk1 = String::from("DATA;\n#1=IFCCARTESIANPOINT((7.,8.,9.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n");
+    for i in 10..33_000u32 {
+        chunk1.push_str(&format!("#{i}=IFCCARTESIANPOINT((0.,0.,0.));\n"));
+    }
+    let _ = s_evict.process_chunk_internal(chunk1.as_bytes(), 0, false);
+    let chunk2 = b"#50000=IFCWALL('5123456789abcdefghijkl',$,'AfterEvict',$,$,#3,#99,$);\nENDSEC;\n";
+    let out2 = s_evict.process_chunk_internal(chunk2, chunk1.len() as u64, true);
+    assert_eq!(out2.prod_ids, vec![50000]);
+    assert_eq!(out2.prod_unresolved_parent, vec![0], "shared placement must resolve after point_spans eviction");
+    assert!((out2.prod_world_xyz[0] - 7.0).abs() < 1e-3);
+    assert!((out2.prod_world_xyz[1] - 8.0).abs() < 1e-3);
+    assert!((out2.prod_world_xyz[2] - 9.0).abs() < 1e-3);
+
+    // 6. Explicitly report truncated_record_count when a non-skipped record exceeds its body cap.
+    let huge_non_string = format!("DATA;\n#1=IFCCARTESIANPOINT(({}));\nENDSEC;\n", "0.,".repeat(80));
+    let mut s_trunc = UnboundedStreamScanner::new(false);
+    let out_trunc = s_trunc.process_chunk_internal(huge_non_string.as_bytes(), 0, true);
+    assert_eq!(out_trunc.truncated_record_count, 1, "oversized non-skipped record must increment truncated_record_count");
+}

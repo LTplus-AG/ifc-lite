@@ -5,7 +5,9 @@
 //! Pure STEP attribute, placement-transform, and GUID helpers for
 //! [`super::unbounded_scan::UnboundedStreamScanner`].
 
-use ifc_lite_core::IfcType;
+use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
+use ifc_lite_core::{decode_ifc_string, IfcType};
+use ifc_lite_geometry::placement::Axis2Placement;
 use ifc_lite_processing::style::default_color_for_type;
 
 pub(super) const REL_PROPS: u8 = 1;
@@ -208,83 +210,88 @@ pub(super) fn is_ifc_root_type(upper: &str) -> bool {
     IfcType::from_str(upper).is_subtype_of(IfcType::IfcRoot)
 }
 
-/// Extract and unescape a single-quoted STEP string at `slot` (bounded to 256 bytes).
+/// Extract, apostrophe-unescape, and STEP-decode a single-quoted string at `slot`
+/// (bounded to 256 UTF-8 bytes on a valid character boundary).
 pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
     let tok = top_level_attr(body, slot)?;
     let inner = tok.strip_prefix(b"'")?.strip_suffix(b"'")?;
-    let mut out = Vec::with_capacity(inner.len().min(256));
+    let mut raw = Vec::with_capacity(inner.len().min(2048));
     let mut i = 0;
-    while i < inner.len() && out.len() < 256 {
+    while i < inner.len() && raw.len() < 2048 {
         let b = inner[i];
         if b == b'\'' && inner.get(i + 1) == Some(&b'\'') {
-            out.push(b'\'');
+            raw.push(b'\'');
             i += 2;
         } else {
-            out.push(b);
+            raw.push(b);
             i += 1;
         }
     }
-    Some(String::from_utf8_lossy(&out).into_owned())
+    let unescaped = String::from_utf8_lossy(&raw);
+    let decoded = decode_ifc_string(&unescaped);
+    let mut end = decoded.len().min(256);
+    while end > 0 && !decoded.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(decoded[..end].to_owned())
 }
 
-/// Parse an optional numeric `f64` attribute at `slot` (returns `None` for `$` or non-finite).
+#[inline(always)]
+fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
+    let start = skip_step_trivia(bytes, i)?;
+    let (number, len) = read_step_number(&bytes[start..])?;
+    let val = match number {
+        StepNumber::Integer(v) => v as f64,
+        StepNumber::Real(v) => v,
+        StepNumber::Unrepresentable(_) => return None,
+    };
+    val.is_finite().then_some((val, skip_step_trivia(bytes, start + len)?))
+}
+
+/// Parse an optional numeric `f64` attribute at `slot` using the canonical STEP
+/// number reader (returns `None` for `$`, malformed, or non-finite values).
 pub(super) fn parse_f64_at(body: &[u8], slot: usize) -> Option<f64> {
     let tok = top_level_attr(body, slot)?;
     if tok.is_empty() || tok == b"$" || tok == b"*" { return None; }
-    let v = std::str::from_utf8(tok).ok()?.parse::<f64>().ok()?;
-    v.is_finite().then_some(v)
+    let (val, end) = step_coord(tok, 0)?;
+    (end == tok.len()).then_some(val)
 }
 
-/// Parse 2 or 3 floats from `IFCCARTESIANPOINT((x,y,z))` or `IFCDIRECTION((x,y,z))`.
+/// Parse `((x,y[,z]))` under the canonical coordinate-leaf rule: exactly 2 or 3
+/// finite STEP numbers (2D promotes to `z = 0.0`), rejecting extra components,
+/// non-finite values, or trailing attributes.
 pub(super) fn parse_vec3_body(body: &[u8]) -> Option<[f64; 3]> {
-    let attr = top_level_attr(body, 0)?;
-    let inner = attr.strip_prefix(b"(")?.strip_suffix(b")")?;
-    let mut vals = [0.0f64; 3];
-    let mut count = 0usize;
-    for part in inner.split(|&b| b == b',') {
-        if count >= 3 { break; }
-        let s = std::str::from_utf8(trim_ascii(part)).ok()?;
-        vals[count] = s.parse::<f64>().ok()?;
-        count += 1;
-    }
-    if count >= 2 { Some(vals) } else { None }
+    let mut i = skip_step_trivia(body, 0)?;
+    if *body.get(i)? != b'(' { return None; }
+    i = skip_step_trivia(body, i + 1)?;
+    if *body.get(i)? != b'(' { return None; }
+    let (x, i) = step_coord(body, i + 1)?;
+    if *body.get(i)? != b',' { return None; }
+    let (y, i) = step_coord(body, i + 1)?;
+    let (z, i) = match *body.get(i)? {
+        b')' => (0.0, i),
+        b',' => step_coord(body, i + 1)?,
+        _ => return None,
+    };
+    if *body.get(i)? != b')' { return None; }
+    let i = skip_step_trivia(body, i + 1)?;
+    if *body.get(i)? != b')' { return None; }
+    let i = skip_step_trivia(body, i + 1)?;
+    matches!(body.get(i), None | Some(b';')).then_some([x, y, z])
 }
 
-fn normalize3(v: [f64; 3]) -> Option<[f64; 3]> {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len < 1e-12 { None } else { Some([v[0] / len, v[1] / len, v[2] / len]) }
-}
-
-fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// Build an orthonormal 3x4 affine matrix (row-major) for `IfcAxis2Placement3D`.
+/// Build an orthonormal 3x4 affine matrix (row-major) via the canonical
+/// [`Axis2Placement::matrix`] frame.
 pub(super) fn build_axis2_affine(
     origin: [f64; 3],
     axis: Option<[f64; 3]>,
     ref_dir: Option<[f64; 3]>,
 ) -> [f64; 12] {
-    let z = axis.and_then(normalize3).unwrap_or([0.0, 0.0, 1.0]);
-    let raw_x = ref_dir.and_then(normalize3).unwrap_or_else(|| {
-        if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }
-    });
-    let proj = dot3(raw_x, z);
-    let orth_x = [raw_x[0] - proj * z[0], raw_x[1] - proj * z[1], raw_x[2] - proj * z[2]];
-    let x = normalize3(orth_x).unwrap_or([1.0, 0.0, 0.0]);
-    let y = cross3(z, x);
+    let m = Axis2Placement { location: origin, axis, ref_direction: ref_dir, planar: false }.matrix();
     [
-        x[0], y[0], z[0], origin[0],
-        x[1], y[1], z[1], origin[1],
-        x[2], y[2], z[2], origin[2],
+        m[(0, 0)], m[(0, 1)], m[(0, 2)], m[(0, 3)],
+        m[(1, 0)], m[(1, 1)], m[(1, 2)], m[(1, 3)],
+        m[(2, 0)], m[(2, 1)], m[(2, 2)], m[(2, 3)],
     ]
 }
 
@@ -316,18 +323,34 @@ pub(super) fn rel_kind(upper: &str) -> u8 {
     }
 }
 
+/// Return the streaming relationship kind for list-bearing relationships whose
+/// member lists are parsed incrementally across chunk boundaries.
+#[inline]
+pub(super) fn stream_rel_kind(upper: &str) -> u8 {
+    match upper {
+        "IFCRELDEFINESBYPROPERTIES" => REL_PROPS,
+        "IFCRELDEFINESBYTYPE" => REL_TYPES,
+        "IFCRELASSOCIATESMATERIAL" => REL_MATERIALS,
+        "IFCRELAGGREGATES" => REL_AGGREGATES,
+        "IFCRELCONTAINEDINSPATIALSTRUCTURE" => REL_CONTAINED,
+        _ => 0,
+    }
+}
+
 /// Body capture cap by IFC entity type. Returns `0` for giant mesh-vertex/face
 /// records so the scanner blasts past multi-hundred-MB arrays without buffering.
 #[inline]
 pub(super) fn body_cap_for_type(upper: &str) -> usize {
     match upper {
-        "IFCRELCONTAINEDINSPATIALSTRUCTURE" => 128,
-        "IFCRELDEFINESBYPROPERTIES"
+        "IFCRELCONTAINEDINSPATIALSTRUCTURE"
+        | "IFCRELDEFINESBYPROPERTIES"
         | "IFCRELDEFINESBYTYPE"
-        | "IFCRELVOIDSELEMENT"
         | "IFCRELASSOCIATESMATERIAL"
-        | "IFCRELAGGREGATES" => 512 * 1024,
-        "IFCSTYLEDITEM" | "IFCINDEXEDCOLOURMAP" | "IFCINDEXEDTEXTUREMAP" => 4096,
+        | "IFCRELAGGREGATES" => 128,
+        "IFCRELVOIDSELEMENT"
+        | "IFCSTYLEDITEM"
+        | "IFCINDEXEDCOLOURMAP"
+        | "IFCINDEXEDTEXTUREMAP" => 4096,
         "IFCCARTESIANPOINTLIST3D"
         | "IFCCARTESIANPOINTLIST2D"
         | "IFCTRIANGULATEDFACESET"
@@ -345,7 +368,7 @@ pub(super) fn body_cap_for_type(upper: &str) -> usize {
         | "IFCBSPLINESURFACEWITHKNOTS"
         | "IFCBSPLINECURVEWITHKNOTS" => 0,
         "IFCCARTESIANPOINT" | "IFCDIRECTION" => 128,
-        _ => 8192,
+        _ => 16_384,
     }
 }
 

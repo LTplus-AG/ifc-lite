@@ -53,7 +53,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
   // writing to localStorage on every pointer move (#1208's rect debounce
   // does the same for floating panels, but a resize-end write is simpler here).
   // The Drawing keeps its own height, half the layout by default (#8802 R3b).
-  const { height: bottomHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
+  const { height: bottomHeight, maxHeight: bottomMaxHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
   // The tab-row slot a docked panel may portal its header into (#8802 R3b).
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<BottomPanelId[]>(() => loadBottomStripTabs());
@@ -189,6 +189,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
           aria-orientation="horizontal"
           aria-label={t('shellChrome.sidebarPanelHost.resizeSplitAriaLabel')}
           aria-valuemin={BOTTOM_STRIP_MIN_HEIGHT}
+          aria-valuemax={bottomMaxHeight}
           aria-valuenow={Math.round(bottomHeight)}
           tabIndex={0}
           className="shell-splitter-h absolute inset-x-0 top-0 z-10 cursor-row-resize"

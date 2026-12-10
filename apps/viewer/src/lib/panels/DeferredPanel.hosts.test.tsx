@@ -25,9 +25,21 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
     const ifcDataStore = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer);
     useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore }), ...bottomPanelFlags(id), loading: false, ...formFactorState(mobile), rightPanelCollapsed: false });
     let closed = 0;
+    const host = document.createElement('div');
+    Object.defineProperty(host, 'clientHeight', { value: 800, configurable: true });
     render(mobile ? <MobilePanelSheet analysisExtension={null} />
-      : <BottomStrip dockedPanel={id} analysisExtension={null} containerRef={{ current: null }} closePanel={() => { closed++; }} />);
+      : <BottomStrip dockedPanel={id} analysisExtension={null} containerRef={{ current: host }} closePanel={() => { closed++; }} />);
     assert.ok(document.querySelector('output[aria-live="polite"]'), 'real cold router still announces loading');
+    if (!mobile) {
+      const splitter = document.querySelector<HTMLElement>('[role="separator"]');
+      assert.ok(splitter, 'docked BottomStrip renders a keyboard splitter');
+      const min = Number(splitter.getAttribute('aria-valuemin'));
+      const now = Number(splitter.getAttribute('aria-valuenow'));
+      const max = Number(splitter.getAttribute('aria-valuemax'));
+      assert.ok(Number.isFinite(min) && Number.isFinite(now) && Number.isFinite(max), 'splitter range attributes are numeric');
+      assert.ok(min <= now && now <= max, `expected ${min} <= ${now} <= ${max}`);
+      assert.equal(max, 560, 'aria-valuemax reflects 70% of container height');
+    }
     const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');
     assert.deepEqual([...document.querySelectorAll('[data-panel-close]')], close, 'the host Close carries the hook every panel Close carries');

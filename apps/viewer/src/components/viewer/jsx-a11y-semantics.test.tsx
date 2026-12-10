@@ -17,6 +17,7 @@ import { render, cleanup, press } from '@/test/render';
 import { ComboInput } from '../ui/combo-input';
 import { AlertTitle } from '../ui/alert';
 import { EmptyState } from '../ui/empty-state';
+import { useBottomStripHeight } from './useBottomStripHeight';
 import { FloatingPanel } from './dock/FloatingPanel';
 import { LocationMapSearchBar } from './properties/location-map-search';
 import { HudHint } from '../viewport-ui/hud/HudHint';
@@ -119,7 +120,7 @@ it('FloatingPanel renders a named <section> landmark and AlertTitle renders head
         panel={{ id: 'properties', snap: 'free', x: 10, y: 10, w: 320, h: 240 }}
         title="Properties"
         zIndex={10}
-        bounds={{ left: 0, top: 0, right: 800, bottom: 600 }}
+        bounds={{ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }}
         area={{ width: 800, height: 600, top: 0 }}
         onRect={() => {}}
         onSnap={() => {}}
@@ -138,4 +139,27 @@ it('FloatingPanel renders a named <section> landmark and AlertTitle renders head
 
   const section = container.querySelector('section[aria-label="Properties"]');
   assert.ok(section, 'FloatingPanel renders as a named <section> landmark');
+});
+
+it('useBottomStripHeight computes finite maxHeight >= height for BottomStrip aria-valuemax', () => {
+  const host = document.createElement('div');
+  Object.defineProperty(host, 'clientHeight', { value: 800, configurable: true });
+  const captured: Array<{ height: number; maxHeight: number }> = [];
+  function Probe({ containerRef }: { containerRef: { current: HTMLDivElement | null } }) {
+    const { height, maxHeight } = useBottomStripHeight('gantt', containerRef);
+    captured.push({ height, maxHeight });
+    return <div data-height={height} data-max={maxHeight} />;
+  }
+  render(<Probe containerRef={{ current: host }} />);
+  const measured = captured[captured.length - 1];
+  assert.ok(measured, 'hook rendered');
+  assert.equal(measured.maxHeight, 560, 'maxHeight reflects 70% of 800px container clientHeight');
+  assert.ok(measured.height <= measured.maxHeight, `expected ${measured.height} <= ${measured.maxHeight}`);
+
+  cleanup();
+  captured.length = 0;
+  render(<Probe containerRef={{ current: null }} />);
+  const fallback = captured[captured.length - 1];
+  assert.ok(fallback, 'hook rendered without container');
+  assert.ok(fallback.maxHeight >= fallback.height && fallback.maxHeight >= 140, 'fallback maxHeight bounds current height');
 });

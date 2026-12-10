@@ -18,6 +18,8 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import type { BottomPanelId } from '@/lib/panels/bottom-panels';
 import {
   BOTTOM_STRIP_DEFAULT_HEIGHT,
+  BOTTOM_STRIP_MAX_RATIO,
+  BOTTOM_STRIP_MIN_HEIGHT,
   capDrawingStripHeight,
   drawingDefaultStripHeight,
   loadBottomStripDrawingHeight,
@@ -43,6 +45,8 @@ function useContainerHeight(containerRef: RefObject<HTMLDivElement | null>, enab
 export interface BottomStripHeight {
   /** The height the strip shows at now, for the docked panel. */
   height: number;
+  /** Upper bound for the splitter range (`aria-valuemax`), always `>= height` and `>= BOTTOM_STRIP_MIN_HEIGHT`. */
+  maxHeight: number;
   /** Live height while dragging (not persisted). */
   setHeight: (height: number) => void;
   /** Persist the height a drag ended at, for the docked panel. */
@@ -58,11 +62,14 @@ export function useBottomStripHeight(
   const isDrawing = dockedPanel === 'drawing';
   const [sharedHeight, setSharedHeight] = useState(() => loadBottomStripHeight());
   const [drawingHeight, setDrawingHeight] = useState<number | null>(() => loadBottomStripDrawingHeight());
-  const containerHeight = useContainerHeight(containerRef, isDrawing);
+  const containerHeight = useContainerHeight(containerRef, true);
 
   const height = !isDrawing ? sharedHeight
     : drawingHeight !== null ? capDrawingStripHeight(drawingHeight, containerHeight)
       : containerHeight > 0 ? drawingDefaultStripHeight(containerHeight) : sharedHeight;
+  const maxHeight = containerHeight > 0
+    ? Math.max(BOTTOM_STRIP_MIN_HEIGHT, Math.round(containerHeight * BOTTOM_STRIP_MAX_RATIO), Math.round(height))
+    : Math.max(BOTTOM_STRIP_MIN_HEIGHT, Math.round(height));
 
   const setHeight = useCallback((next: number) => {
     if (isDrawing) setDrawingHeight(next);
@@ -81,5 +88,5 @@ export function useBottomStripHeight(
     persistBottomStripDrawingHeight(null);
   }, []);
 
-  return { height, setHeight, commitHeight, resetHeights };
+  return { height, maxHeight, setHeight, commitHeight, resetHeights };
 }

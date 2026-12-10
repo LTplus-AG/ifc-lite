@@ -142,6 +142,12 @@ interface ViewerRuntimeExports {
   }>;
   boundsMin: [number, number, number];
   boundsMax: [number, number, number];
+  fitCamera(): void;
+  getCamPos(): [number, number, number];
+  handleCommand(cmd: Record<string, unknown>): void;
+  colorOverrides: Map<number, [number, number, number, number]>;
+  getSection(): { enabled: boolean; plane: [number, number, number, number] };
+  getCameraState(): { target: [number, number, number]; dist: number; theta: number; phi: number };
 }
 
 interface ViewerVmResult {
@@ -254,7 +260,19 @@ function runViewerScript(modelName: string): ViewerVmResult {
     TextDecoder,
   };
 
-  const epilogue = `\nglobalThis.__viewer = { mat4, addMeshBatch, entityMap, boundsMin, boundsMax };`;
+  const epilogue = `\nglobalThis.__viewer = {
+    mat4,
+    addMeshBatch,
+    entityMap,
+    boundsMin,
+    boundsMax,
+    fitCamera,
+    getCamPos,
+    handleCommand,
+    colorOverrides,
+    getSection: () => ({ enabled: sectionEnabled, plane: sectionPlane }),
+    getCameraState: () => ({ target: camTarget, dist: camDist, theta: camTheta, phi: camPhi }),
+  };`;
   const context = vm.createContext(sandbox);
   new vm.Script(`${match[1]}${epilogue}`, {
     // Reject browser-only dynamic `/wasm/ifc-lite.js` imports immediately so
@@ -320,5 +338,53 @@ describe('getViewerHtml — inline client script execution', () => {
     assert.deepEqual(Array.from(runtime.boundsMin), [0, 0, 0]);
     assert.deepEqual(Array.from(runtime.boundsMax), [4, 3, 2]);
     assert.ok(stats.bufferUploads > beforeUploads, 'scene upload must issue bufferData calls');
+  });
+
+  it('frames ingested bounds with fitCamera and handles color, section, and camera commands', () => {
+    const { runtime } = runViewerScript('house.ifc');
+
+    runtime.addMeshBatch([
+      {
+        expressId: 202,
+        ifcType: 'IfcSlab',
+        positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 4, 6]),
+        normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.7, 0.7, 0.7, 1],
+      },
+    ]);
+
+    runtime.fitCamera();
+    const fitted = runtime.getCameraState();
+    assert.deepEqual(Array.from(fitted.target), [5, 2, 3]);
+    assert.equal(fitted.dist, 15);
+    const camPos = runtime.getCamPos();
+    const dx = camPos[0] - fitted.target[0];
+    const dy = camPos[1] - fitted.target[1];
+    const dz = camPos[2] - fitted.target[2];
+    assert.ok(Math.abs(Math.hypot(dx, dy, dz) - fitted.dist) < 1e-6);
+
+    runtime.handleCommand({ action: 'colorizeEntities', ids: [202], color: [1, 0, 0, 1] });
+    assert.deepEqual(Array.from(runtime.colorOverrides.get(202) ?? []), [1, 0, 0, 1]);
+
+    runtime.handleCommand({ action: 'section', axis: 'y', position: 2.5 });
+    assert.equal(runtime.getSection().enabled, true);
+    assert.deepEqual(Array.from(runtime.getSection().plane), [0, 1, 0, 2.5]);
+
+    runtime.handleCommand({ action: 'clearSection' });
+    assert.equal(runtime.getSection().enabled, false);
+
+    runtime.handleCommand({
+      action: 'camera',
+      state: { target: [1, 2, 3], position: [1, 2, 13] },
+    });
+    const moved = runtime.getCameraState();
+    assert.deepEqual(Array.from(moved.target), [1, 2, 3]);
+    assert.ok(Math.abs(moved.dist - 10) < 1e-6);
+
+    runtime.handleCommand({ action: 'reset' });
+    assert.equal(runtime.colorOverrides.size, 0);
+    assert.equal(runtime.getSection().enabled, false);
+    assert.deepEqual(Array.from(runtime.getCameraState().target), [5, 2, 3]);
   });
 });

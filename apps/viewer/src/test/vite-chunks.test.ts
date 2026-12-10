@@ -226,12 +226,12 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   const imports: Record<string, string[]> = {
     '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],
     '/repo/apps/viewer/src/lib/features/host-start.ts': ['/repo/apps/viewer/src/lib/features/runtime-config.ts'],
-    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts', '/repo/apps/viewer/src/i18n/registry.ts'],
-    '/repo/apps/viewer/src/i18n/registry.ts': ['/repo/apps/viewer/src/i18n/locales/en.ts'],
+    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts', '/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/i18n/locales.boot.ts'],
+    '/repo/apps/viewer/src/i18n/registry.ts': ['/repo/apps/viewer/src/i18n/en.ts', '/repo/packages/export/src/step-exporter.ts'],
   };
   const loads: Record<string, string[]> = {
     // The error screen's translator, and the viewer itself.
-    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/bootstrap.tsx'],
+    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/i18n/locales.boot.ts', '/repo/apps/viewer/src/bootstrap.tsx'],
   };
   const ids = [...new Set([...Object.keys(imports), ...Object.values(imports).flat()])];
   plugin.buildEnd.call({
@@ -240,11 +240,13 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   });
   assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
   assert.equal(claims('apps/viewer/src/main-hosted.tsx'), false);
-  assert.equal(groups[1], translator, 'the translator group outranks every other');
-  for (const id of ['apps/viewer/src/i18n/registry.ts', 'apps/viewer/src/i18n/locales/en.ts']) {
+  assert.equal(groups[1], translator);
+  for (const other of groups.slice(2)) assert.ok(translator.priority > other.priority, `the translator group outranks ${String(other.name)}`);
+  for (const id of ['apps/viewer/src/i18n/registry.ts', 'apps/viewer/src/i18n/en.ts', 'apps/viewer/src/i18n/locales.boot.ts']) {
     assert.equal(claims(id), false, `${id}: the error screen must not run the boot chunk`);
     assert.ok(translator.test(`/repo/${id}`), id);
   }
   assert.equal(translator.test('/repo/apps/viewer/src/store/index.ts'), false);
+  assert.equal(translator.test('/repo/packages/export/src/step-exporter.ts'), false, 'a lazy group keeps its modules');
   assert.ok(claims('apps/viewer/src/store/index.ts'));
 });

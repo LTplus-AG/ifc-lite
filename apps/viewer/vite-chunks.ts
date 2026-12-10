@@ -328,22 +328,24 @@ export function viewerCodeSplitting() {
     buildEnd(this: ModuleGraph) {
       const entry = [...this.getModuleIds()].filter((id) => id.endsWith('/apps/viewer/src/main-hosted.tsx'));
       hostedEntry = staticClosure(this, entry);
-      // The error screen's translator, imported on demand, apart from the viewer itself.
-      const loads = [...hostedEntry].flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
+      // The error screen's translator, which the entry imports on demand next to the viewer.
+      const loads = entry.flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
         .filter((id) => !id.endsWith(`/apps/viewer/${HOSTED_VIEWER_INPUT}`));
       hostedLoads = new Set([...staticClosure(this, loads)].filter((id) => !hostedEntry.has(id)));
     },
+  };
+  /** Left to its entry, a vendor chunk or a lazy group, so not gathered for startup. */
+  const leftOutOfStartup = (id: string) => {
+    if (notBootCode.test(id) || vendorChunk(id)) return true;
+    const claimant = byPriority.find((group) => group.test.test(id));
+    return Boolean(claimant && lazyChunkGroups.has(claimant));
   };
   const boot = {
     name: 'boot',
     priority: 1000,
     includeDependenciesRecursively: false,
     tags: ['$initial' as const],
-    test(id: string) {
-      if (notBootCode.test(id) || hostedEntry.has(id) || hostedLoads.has(id) || vendorChunk(id)) return false;
-      const claimant = byPriority.find((group) => group.test.test(id));
-      return !claimant || !lazyChunkGroups.has(claimant);
-    },
+    test: (id: string) => !hostedEntry.has(id) && !hostedLoads.has(id) && !leftOutOfStartup(id),
   };
   /**
    * Hosted build: the startup modules the error screen's translator also needs,
@@ -356,7 +358,7 @@ export function viewerCodeSplitting() {
     priority: 999,
     includeDependenciesRecursively: false,
     tags: ['$initial' as const],
-    test: (id: string) => hostedLoads.has(id) && !vendorChunk(id),
+    test: (id: string) => hostedLoads.has(id) && !leftOutOfStartup(id),
   };
   const vendor = { name: vendorChunk, priority: 0, includeDependenciesRecursively: false };
   return { plugin, boot, hostedTranslator, groups: [boot, hostedTranslator, ...chunkGroups, vendor] };

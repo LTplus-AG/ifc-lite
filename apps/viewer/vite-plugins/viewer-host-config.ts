@@ -57,7 +57,7 @@ export function viewerHostConfig(): Plugin[] {
           return html;
         }
         const chunks = Object.values(context.bundle).filter((output) => output.type === 'chunk');
-        const viewer = chunks.find((chunk) => chunk.facadeModuleId?.endsWith(`/${HOSTED_VIEWER_INPUT}`));
+        const viewer = chunks.find((chunk) => chunk.facadeModuleId === `${root}/${HOSTED_VIEWER_INPUT}`);
         if (!viewer) throw new Error(`viewer-host-config: no chunk for ${HOSTED_VIEWER_INPUT} in the hosted build`);
         const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
         const files = new Set<string>();

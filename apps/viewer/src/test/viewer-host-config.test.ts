@@ -23,6 +23,6 @@ test('the hosted build adds the viewer as a build input so its startup graph is 
   assert.throws(() => options('/repo/apps/viewer/index.html'), /expected named build inputs/);
 });
 
-test('the stock build leaves the build inputs alone', () => {
+test('the stock build leaves the build inputs alone (#13220)', () => {
   assert.equal(setup({})({ main: '/repo/apps/viewer/index.html' }), null);
 });

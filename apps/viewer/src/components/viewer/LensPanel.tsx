@@ -19,7 +19,7 @@
 
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, EyeOff, Palette, Check, Plus, Trash2, Pencil, Copy, Download, Upload, Sparkles, ArrowUpDown } from 'lucide-react';
+import { X, EyeOff, Palette, Check, Plus, Trash2, Pencil, Copy, Download, Upload, ArrowUpDown, SwatchBook } from 'lucide-react';
 import { currentNativeLensRuleId, discoverNativeLensData, isolateNativeLensRule, releaseNativeLensRuleIsolation, switchNativeLens } from '@/lib/lens/native-controls';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -120,7 +120,7 @@ function LensCard({
           {isActive ? (
             <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
           ) : isAutoColor ? (
-            <Sparkles className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500 flex-shrink-0" />
+            <SwatchBook className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500 flex-shrink-0" />
           ) : (
             <Palette className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500 flex-shrink-0" />
           )}
@@ -157,7 +157,7 @@ function LensCard({
               label={t('lensPanel.card.deleteTooltip')}
               size="icon-xs"
               onClick={(e) => { e.stopPropagation(); onDelete(lens.id); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 hover:text-red-500 dark:text-zinc-500 dark:hover:text-red-400"
+              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 hover:text-foreground dark:text-zinc-500"
             >
               <Trash2 className="h-3 w-3" />
             </IconButton>
@@ -532,7 +532,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
               onClick={handleNewAutoColorLens}
               className="w-full border-2 border-dashed border-zinc-300 dark:border-zinc-600 hover:border-primary dark:hover:border-primary py-2.5 flex items-center justify-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-primary transition-colors rounded-sm"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <SwatchBook className="h-3.5 w-3.5" />
               {t('lensPanel.newAutoColorLensButton')}
             </button>
           </div>

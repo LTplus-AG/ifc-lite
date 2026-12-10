@@ -3,32 +3,36 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `wall.place`'s scene layer (charter #6232, WP2): the placed chain, the
- * rubber band anchor → end and the live length at its middle. The wall body
- * itself is the ghost mesh on the `command` overlay channel; this draws the
- * axis so the placement point stays readable through it.
+ * `wall.place`'s scene layer (charter #6232, WP2) and the shared linear-place
+ * scene primitive reused by `curtainwall.place`: draws the placed chain/base
+ * line, the rubber band anchor → end, and the live length at its middle so the
+ * axis stays readable through the ghost mesh.
  */
 
 import { useViewerStore } from '@/store';
 import type { Vec2 } from '@/lib/snap/types';
-import type { CommandHudProps } from '@/lib/commands/modeling/types';
+import type { CommandContext, CommandHudProps } from '@/lib/commands/modeling/types';
 import { anchorOf, endPoint, type WallPlaceGesture } from '@/lib/commands/modeling/commands/wall-place-geometry';
 import { formatDistance } from '../formatDistance';
 import { WorldLabel, useProjectorTick } from '../../../viewport-ui/scene';
 
-export function WallPlaceScene({ gesture, ctx }: CommandHudProps<WallPlaceGesture>) {
+export function LinearPlaceScene({ ctx, anchor, trail, end, baseOffset = 0 }: {
+  ctx: CommandContext;
+  anchor: Vec2 | null;
+  trail: readonly Vec2[];
+  end: Vec2 | null;
+  baseOffset?: number;
+}) {
   const projectToScreen = useViewerStore((s) => s.cameraCallbacks.projectToScreen);
   const overrides = useViewerStore((s) => s.unitDisplayOverrides);
   const plane = ctx.workplane;
-  const anchor = anchorOf(gesture);
-  const end = endPoint(gesture);
   void useProjectorTick(plane !== null && anchor !== null);
   if (!plane || !anchor || !projectToScreen) return null;
   const world = (p: Vec2) => {
-    const r = plane.localToRender([p[0], p[1], 0]);
+    const r = plane.localToRender([p[0], p[1], baseOffset]);
     return { x: r[0], y: r[1], z: r[2] };
   };
-  const points = [...gesture.chain, ...(end ? [end] : [])].map((p) => projectToScreen(world(p)));
+  const points = [...trail, ...(end ? [end] : [])].map((p) => projectToScreen(world(p)));
   if (points.some((p) => p === null)) return null;
   const screen = points as { x: number; y: number }[];
   const path = screen.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' ');
@@ -48,4 +52,8 @@ export function WallPlaceScene({ gesture, ctx }: CommandHudProps<WallPlaceGestur
       )}
     </>
   );
+}
+
+export function WallPlaceScene({ gesture, ctx }: CommandHudProps<WallPlaceGesture>) {
+  return <LinearPlaceScene ctx={ctx} anchor={anchorOf(gesture)} trail={gesture.chain} end={endPoint(gesture)} />;
 }

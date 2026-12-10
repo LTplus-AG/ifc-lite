@@ -15,7 +15,7 @@ impl IfcAPI {
     #[wasm_bindgen(js_name = scanEntityIndexShardFromSource)]
     pub fn scan_entity_index_shard_from_source(&self, start: u32, end: u32) -> JsValue {
         let source = self.source_bytes_arc();
-        self.scan_entity_index_shard(&source, start, end)
+        self.scan_entity_index_shard(&source, start, end, None)
     }
 
     /// Resolve styled-item spans against the installed source and entity index.

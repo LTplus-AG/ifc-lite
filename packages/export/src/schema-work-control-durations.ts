@@ -27,6 +27,11 @@ export class WorkControlDurations {
     this.pending.set(id, slots);
   }
 
+  /** Whether {@link finish} may rewrite a line. */
+  defers(): boolean {
+    return this.pending.size > 0;
+  }
+
   finish(lines: string[], bound = 0xffffffff): void {
     if (!this.pending.size) return;
     const downgrade = Array.from(this.pending.values()).some(slots => slots.some(slot => !slot.up));
@@ -50,9 +55,15 @@ export class WorkControlDurations {
         if (factor === 1) continue;
         const seconds = up ? durationToSeconds(slots[index]) : slots[index];
         if (seconds === null) continue;
-        const value = up ? Number(seconds) * factor : Number(seconds) / factor;
-        if (!Number.isFinite(value)) { slots[index] = '$'; this.overflow = true; continue; }
-        slots[index] = up ? durationFromSeconds(toStepReal(value))! : toStepReal(value);
+        let scaled: string | null;
+        if (up) {
+          scaled = durationFromSeconds(seconds, factor);
+        } else {
+          const value = Number(seconds) / factor;
+          scaled = Number.isFinite(value) ? toStepReal(value) : null;
+        }
+        if (scaled === null) { slots[index] = '$'; this.overflow = true; continue; }
+        slots[index] = scaled;
       }
       lines[i] = record.prefix + slots.join(',') + record.suffix;
     }

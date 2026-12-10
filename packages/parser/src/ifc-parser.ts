@@ -19,6 +19,7 @@ import { PropertyExtractor } from './property-extractor.js';
 import { RelationshipExtractor } from './relationship-extractor.js';
 import { parseColumnarInput, type IfcDataStore } from './columnar-parser.js';
 import { scanIfcEntities, scanColumnarEntities, type PreScannedEntityIndex, type WasmScanApi } from './entity-scanner.js';
+import type { IfcSourceBytes } from './source-bytes.js';
 
 export interface ParseOptions {
   onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -29,6 +30,14 @@ export interface ParseOptions {
   yieldIntervalMs?: number;
   /** Keep property-set containers in the primary index but defer indexing individual property/quantity atoms. */
   deferPropertyAtomIndex?: boolean;
+  /**
+   * Opt in to the out-of-core index shapes (default false: plain `Map`s, as
+   * before). With pre-pass columns, `byType` becomes a `LazyByTypeMap` and the
+   * SharedArrayBuffer pre-pass columns are borrowed instead of copied; through
+   * `WorkerParser` it also selects the `columns-by-type-v1` transport, whose
+   * on-demand relationship maps arrive as `LazyPackedIdListMap`s.
+   */
+  lazyIndexes?: boolean;
   /** Skip worker-based entity scanning and stay in-process. Useful for huge buffers already loaded on the main thread. */
   disableWorkerScan?: boolean;
   /** Called when spatial hierarchy is ready, BEFORE property/association parsing completes.
@@ -118,12 +127,13 @@ export class IfcParser {
    * Uses fast scan + on-demand property extraction for all files.
    * Properties are extracted lazily when accessed, not upfront.
    *
-   * Accepts both `ArrayBuffer` and `SharedArrayBuffer`. The
-   * cross-worker SAB path (parser worker) passes the latter; the
-   * in-process path passes a regular ArrayBuffer.
+   * Accepts `ArrayBuffer`, `SharedArrayBuffer`, or a block-compressed/resident
+   * `IfcSourceBytes`. The cross-worker SAB path passes `SharedArrayBuffer`,
+   * out-of-core loads pass a blocked `IfcSourceBytes`, and the in-process path
+   * passes a regular `ArrayBuffer`.
    */
   async parseColumnar(
-    buffer: ArrayBuffer | SharedArrayBuffer,
+    buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     options: ParseOptions = {},
   ): Promise<IfcDataStore> {
     const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntities(buffer, options);

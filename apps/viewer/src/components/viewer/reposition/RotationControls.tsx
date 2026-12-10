@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -47,18 +48,18 @@ export function RotationControls({ selected, onError }: { selected: readonly str
   // The pending move too: the shown pivot has to follow the previewed
   // position, not only a committed one.
   const previewDelta = primary && placement.preview?.before.has(primary) ? placement.preview.delta : null;
-  const [degrees, setDegrees] = useState('0');
-  const [pivot, setPivot] = useState<[string, string]>(['0', '0']);
-
-  useEffect(() => {
-    if (!primary) return;
-    const rotation = placementFor(useViewerStore.getState().modelPlacement, primary).rotation;
-    setDegrees(String(Number(radiansToDegrees(rotation.angle).toFixed(6))));
-    const point = defaultPivot(primary);
-    setPivot([String(Number(point[0].toFixed(4))), String(Number(point[1].toFixed(4)))]);
-    // The translation too: the stored pivot moves with the model, so the
-    // workspace point shown has to follow a move made after rotating.
-  }, [primary, current?.angle, current?.pivot, translation, previewDelta]);
+  const formatDegrees = () => String(Number(radiansToDegrees(current?.angle ?? 0).toFixed(6)));
+  const formatPivot = (): [string, string] => {
+    const point = primary ? defaultPivot(primary) : [0, 0];
+    return [String(Number(point[0].toFixed(4))), String(Number(point[1].toFixed(4)))];
+  };
+  const [degrees, setDegrees] = useState(formatDegrees);
+  const [pivot, setPivot] = useState(formatPivot);
+  // The workspace pivot follows both the committed placement and its preview.
+  if (useChanged([primary, current?.angle, current?.pivot, translation, previewDelta])) {
+    setDegrees(formatDegrees());
+    setPivot(formatPivot());
+  }
 
   const applyRotation = useCallback((text: string, fields: readonly [string, string]) => {
     try {

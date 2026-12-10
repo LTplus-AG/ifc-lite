@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { hasScheduleChangesForModel } from '@/sdk/adapters/export-schedule-splice';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { modelDisplayLabels } from '@/lib/model-labels.js';
 import { stepExportProgress } from '@/lib/export/step-progress.js';
@@ -41,7 +42,7 @@ import { hasGeorefEdits } from './step-export-source';
 import { useTranslation } from '@/i18n';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExportProgress } from '@ifc-lite/export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
@@ -211,15 +212,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       // The single-model STEP export also applies the selected model's
       // georeferencing edits, so count them (+1) when present.
       if (hasGeorefEdits(georefMutations.get(selectedModelId))) count += 1;
-      // ...and it splices the schedule when the selected model owns it (or it's
-      // unattributed with pending tasks) — the same gate spliceScheduleIntoExport
-      // uses — so count those tasks too, matching what actually gets written.
-      const ownsSchedule = scheduleSourceModelId === selectedModelId
-        || (scheduleSourceModelId === null && (scheduleData?.tasks.length ?? 0) > 0);
-      if (ownsSchedule) {
+      if (hasScheduleChangesForModel(selectedModelId, { scheduleData: scheduleData ?? null, scheduleIsEdited: scheduleIsEdited === true, scheduleSourceModelId: scheduleSourceModelId ?? null, loadedModelCount: models.size })) {
         const generated = countGeneratedTasks(scheduleData);
-        if (generated > 0) count += generated;
-        else if (scheduleIsEdited) count += 1;
+        count += generated > 0 ? generated : 1;
       }
       return count;
     }
@@ -450,9 +445,11 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         }
 
         const state = useViewerStore.getState();
+        const section = sectionExport.options(selectedModelId);
+        const preserveSource = includeGeometry && !visibleOnly && !section ? 'prefer' : false;
         const result = await exportModelStep({
           modelId: selectedModelId,
-          section: sectionExport.options(selectedModelId),
+          section,
           dataStore: exportDataStore,
           mutationView: mutationView ?? undefined,
           options: {
@@ -463,15 +460,12 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             hiddenEntityIds: visibleOnly ? getLocalHiddenIds(selectedModelId) : undefined,
             isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
             georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
-            description: `Exported from ifc-lite with ${modifiedCount} modifications`,
+            preserveSource,
+            description: `Exported from ifc-lite with ${applyMutations ? modifiedCount : 0} modifications`,
             application: 'ifc-lite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
-          scheduleState: {
-            scheduleData: state.scheduleData ?? null,
-            scheduleIsEdited: state.scheduleIsEdited === true,
-            scheduleSourceModelId: state.scheduleSourceModelId ?? null,
-          },
+          scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: state.scheduleSourceModelId ?? null, loadedModelCount: state.models.size },
         });
         setExportProgress(null);
 

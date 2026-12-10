@@ -1,0 +1,514 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const RAW_CDP_PATH = fileURLToPath(new URL('./raw-cdp-client.mjs', import.meta.url));
+const SAMPLER_PATH = fileURLToPath(new URL('./cdp-target-sampler.mjs', import.meta.url));
+const OS_MEM_PATH = fileURLToPath(new URL('./os-process-memory.mjs', import.meta.url));
+const PAGE_PATH = fileURLToPath(new URL('./gigabyte-memory-page.mjs', import.meta.url));
+const LIB_PATH = fileURLToPath(new URL('./gigabyte-memory-probe-lib.mjs', import.meta.url));
+const CLI_PATH = fileURLToPath(new URL('./gigabyte-memory-probe.mjs', import.meta.url));
+
+/** Minimal RFC 6455 text frame encoder/decoder for testing `startCdpTargetSampler` with zero external deps. */
+function encodeWsText(text) {
+  const payload = Buffer.from(text, 'utf8');
+  if (payload.length < 126) return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  const hdr = Buffer.alloc(4);
+  hdr[0] = 0x81; hdr[1] = 126; hdr.writeUInt16BE(payload.length, 2);
+  return Buffer.concat([hdr, payload]);
+}
+
+function createMockCdpServer(opts = {}) {
+  const detachedRequests = [];
+  const sockets = new Set();
+  const server = createHttpServer((req, res) => {
+    if (req.url === '/json/version') {
+      const port = server.address().port;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/mock`,
+        'User-Agent': opts.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0.0.0',
+      }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  let wsSend = null;
+  let activeSocket = null;
+  server.on('upgrade', (req, socket) => {
+    activeSocket = socket;
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    const key = req.headers['sec-websocket-key'];
+    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    wsSend = (obj) => { if (!socket.destroyed) socket.write(encodeWsText(JSON.stringify(obj))); };
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        const need = off + (masked ? 4 : 0) + len;
+        if (buf.length < need) return;
+        const mask = masked ? buf.subarray(off, off + 4) : null;
+        const payload = Buffer.from(buf.subarray(off + (masked ? 4 : 0), need));
+        buf = buf.subarray(need);
+        if (mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+        if (opcode === 8) { socket.end(); return; }
+        if (opcode !== 1) continue;
+        const msg = JSON.parse(payload.toString('utf8'));
+        if (msg.method === 'Target.getTargets') {
+          wsSend({ id: msg.id, result: { targetInfos: [{ targetId: 'page-1', type: 'page', url: 'http://127.0.0.1:5408/' }] } });
+        } else if (msg.method === 'Target.attachToTarget') {
+          wsSend({ method: 'Target.attachedToTarget', params: { sessionId: 'S-page', targetInfo: { targetId: 'page-1', type: 'page', url: 'http://127.0.0.1:5408/' } } });
+          wsSend({ id: msg.id, result: { sessionId: 'S-page' } });
+        } else if (msg.method === 'Target.detachFromTarget') {
+          detachedRequests.push(msg.params.sessionId);
+          wsSend({ id: msg.id, result: {} });
+        } else if (msg.method === 'Runtime.getHeapUsage') {
+          if (opts.failHeapFor?.has(msg.sessionId)) {
+            wsSend({ id: msg.id, error: { code: -32000, message: 'heap busy' } });
+            continue;
+          }
+          const isWorker = msg.sessionId === 'S-worker';
+          wsSend({ id: msg.id, result: { usedSize: isWorker ? 16 * 2 ** 20 : (opts.pageHeapBytes ?? 32 * 2 ** 20), totalSize: 64 * 2 ** 20, backingStorageSize: isWorker ? 8 * 2 ** 20 : 0 } });
+        } else if (msg.method === 'Runtime.evaluate') {
+          wsSend({ id: msg.id, result: { result: { value: { gpu: { total: 40 * 2 ** 20, renderTargets: { total: 10 * 2 ** 20 } }, cpuBytes: 4 * 2 ** 20 } } } });
+        } else {
+          wsSend({ id: msg.id, result: {} });
+        }
+      }
+    });
+  });
+  return {
+    server, sockets, detachedRequests, sendEvent: (ev) => wsSend?.(ev),
+    dropSocket: () => { try { activeSocket?.write(Buffer.from([0x88, 0x00])); } catch { /* swallow-ok: test mock socket */ } activeSocket?.destroy(); },
+  };
+}
+
+function rawGet(port, path) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ hostname: '127.0.0.1', port, path, method: 'GET' }, (res) => {
+      let body = '';
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('gigabyte-memory-probe helpers', () => {
+  it('enforces exact origin matching and rejects RawCdpClient connect timeouts / closed sockets cleanly', async () => {
+    assert.ok(existsSync(RAW_CDP_PATH), 'raw-cdp-client.mjs must exist');
+    const { classifyTargetRole, matchesTargetOrigin, RawCdpClient } = await import(pathToFileURL(RAW_CDP_PATH).href);
+
+    const origin = 'http://127.0.0.1:5408';
+    assert.equal(matchesTargetOrigin({ type: 'page', url: 'http://127.0.0.1:5408/?perfTrace=1' }, origin), true);
+    assert.equal(matchesTargetOrigin({ type: 'worker', url: 'http://127.0.0.1:5408/assets/geometry.worker.js' }, origin), true);
+    assert.equal(matchesTargetOrigin({ type: 'dedicated_worker', url: 'blob:http://127.0.0.1:5408/uuid-1' }, origin), true);
+    assert.equal(matchesTargetOrigin({ type: 'page', url: 'http://127.0.0.1:54080/' }, origin), false, 'must reject port-prefix collision');
+    assert.equal(matchesTargetOrigin({ type: 'worker', url: 'http://127.0.0.1:54080/w.js' }, origin), false, 'must reject worker port-prefix collision');
+    assert.equal(matchesTargetOrigin({ type: 'worker', url: '' }, origin, false), false, 'must reject unrelated blank-URL worker');
+    assert.equal(matchesTargetOrigin({ type: 'worker', url: '' }, origin, true), true, 'accepts blank-URL child worker attached to our page');
+    assert.equal(matchesTargetOrigin({ type: 'iframe', url: 'http://127.0.0.1:5408/' }, origin), false);
+    assert.equal(classifyTargetRole('page', 'http://127.0.0.1:5408/'), 'page');
+    assert.equal(classifyTargetRole('worker', 'http://127.0.0.1:5408/assets/geometry.worker-abc.js'), 'geometry-worker');
+
+    // Blackhole TCP socket tests RawCdpClient connect timeout cleanly without hanging.
+    const bhSockets = new Set();
+    const blackhole = createNetServer((sock) => { bhSockets.add(sock); sock.on('close', () => bhSockets.delete(sock)); });
+    await new Promise((r) => blackhole.listen(0, '127.0.0.1', r));
+    const bhPort = blackhole.address().port;
+    try {
+      const client = new RawCdpClient(`ws://127.0.0.1:${bhPort}/devtools/browser/test`);
+      await assert.rejects(() => client.connect(80), /timed out/);
+      await assert.rejects(() => client.send('Target.getTargets'), /not open/);
+    } finally {
+      for (const s of bhSockets) s.destroy();
+      await new Promise((r) => blackhole.close(r));
+    }
+
+    // Immediate TCP close tests non-blank error / closed-before-open rejection.
+    const refuser = createNetServer((sock) => sock.destroy());
+    await new Promise((r) => refuser.listen(0, '127.0.0.1', r));
+    const refPort = refuser.address().port;
+    try {
+      const client = new RawCdpClient(`ws://127.0.0.1:${refPort}/devtools/browser/test`);
+      await assert.rejects(() => client.connect(2000), (err) => {
+        assert.match(err.message, /CDP WebSocket (error: \S+|closed before open)/);
+        return true;
+      });
+    } finally {
+      await new Promise((r) => refuser.close(r));
+    }
+  });
+
+  it('collects transitive Chrome descendant PIDs, matches --user-data-dir/--remote-debugging-port, and parses smaps_rollup Private vs PSS vs RSS', async () => {
+    assert.ok(existsSync(OS_MEM_PATH), 'os-process-memory.mjs must exist');
+    const {
+      cmdlineMatchesChromeTarget,
+      collectDescendantPids,
+      parseSmapsRollupBytes,
+    } = await import(pathToFileURL(OS_MEM_PATH).href);
+
+    const parentMap = new Map([
+      [100, 1],   // browser root
+      [101, 100], // zygote
+      [102, 100], // gpu-process
+      [103, 101], // renderer (grandchild of browser)
+      [104, 100], // utility
+      [999, 1],   // unrelated process
+    ]);
+    const tree = collectDescendantPids([100], parentMap).sort((a, b) => a - b);
+    assert.deepEqual(tree, [100, 101, 102, 103, 104]);
+
+    // Exact argument-boundary matching for both --user-data-dir and --remote-debugging-port (Linux --cdp-url).
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--remote-debugging-port=9222\0--headless', { cdpPort: '9222' }), true);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--remote-debugging-port=92220\0--headless', { cdpPort: '9222' }), false);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--user-data-dir=/tmp/prof\0--headless', { profileDir: '/tmp/prof' }), true);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--user-data-dir=/tmp/prof2\0--headless', { profileDir: '/tmp/prof' }), false);
+
+    // Private bytes = Private_Clean + Private_Dirty (distinct from Pss and Rss).
+    const rollup = [
+      'Rss:                8000 kB',
+      'Pss:                3000 kB',
+      'Private_Clean:       200 kB',
+      'Private_Dirty:      1800 kB',
+    ].join('\n');
+    assert.deepEqual(parseSmapsRollupBytes(rollup), {
+      privateBytes: 2000 * 1024,
+      pssBytes: 3000 * 1024,
+      workingSetBytes: 8000 * 1024,
+    });
+  });
+
+  it('inspects VERIFY_PROPERTIES without triggering lazy cache map getters and falls back to getProperties', async () => {
+    assert.ok(existsSync(PAGE_PATH), 'gigabyte-memory-page.mjs must exist');
+    const { VERIFY_PROPERTIES } = await import(pathToFileURL(PAGE_PATH).href);
+
+    let lazyGetterCalls = 0;
+    const ds = {
+      entityCount: 1,
+      entities: {
+        count: 1,
+        expressId: new Uint32Array([42]),
+        getGlobalId: () => '30ZWCgJUDEBg2JHAwBEUZv',
+        getTypeName: () => 'IfcWall',
+        getName: () => 'Wall 1',
+      },
+      getEntity: (id) => (id === 42 ? { id: 42 } : null),
+      getProperties: (id) => (id === 42 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+      getQuantities: () => [],
+    };
+    for (const key of ['onDemandPropertyMap', 'onDemandQuantityMap', 'onDemandMaterialMap']) {
+      Object.defineProperty(ds, key, {
+        configurable: true,
+        enumerable: true,
+        get() { lazyGetterCalls++; return new Map(); },
+      });
+    }
+    const prevStore = globalThis.__ifc_lite_viewer_store__;
+    globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: ds }]]) }) };
+    try {
+      const res = VERIFY_PROPERTIES({ requestedGuids: [], selectedId: 42 });
+      assert.equal(lazyGetterCalls, 0, 'VERIFY_PROPERTIES must never invoke lazy cache getters');
+      assert.equal(res.ok, true);
+      assert.equal(res.samples.length, 1, 'fallback getProperties populates samples when onDemandPropertyMap is absent');
+    } finally {
+      globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+  });
+
+  it('validates probe options strictly and classifies failure precedence including WebGPU device loss', async () => {
+    assert.ok(existsSync(LIB_PATH), 'gigabyte-memory-probe-lib.mjs must exist');
+    assert.ok(existsSync(CLI_PATH), 'gigabyte-memory-probe.mjs must exist');
+    const { classifyProbeFailure, deviceLossLine, parseStrictNumber, validateProbeOptions } = await import(pathToFileURL(LIB_PATH).href);
+
+    const baseOpts = {
+      gl: 'swiftshader', onMemoryDialog: 'continue', port: 0,
+      timeoutSec: 60, sampleMs: 250, orbitFrames: 12, deviceMemory: 8, cores: 8, cdpUrl: null,
+    };
+    assert.doesNotThrow(() => validateProbeOptions(baseOpts));
+    assert.doesNotThrow(() => validateProbeOptions({ ...baseOpts, gl: 'vulkan', onMemoryDialog: 'fail', deviceMemory: null, cores: null, cdpUrl: 'http://127.0.0.1:9222' }));
+    assert.throws(() => validateProbeOptions({ ...baseOpts, gl: 'hardware' }), /--gl/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, onMemoryDialog: 'cancel' }), /--on-memory-dialog/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, port: parseStrictNumber('') }), /--port/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, cores: 2.5 }), /--cores/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, cdpUrl: 'ws://127.0.0.1:9222' }), /--cdp-url/);
+
+    const consoleLines = ['[error] [Memory] 120 MiB', '[error] RangeError: Invalid typed array length'];
+    const oom = classifyProbeFailure({ crashed: false, deviceLost: null, storeError: null, pageErrors: [], timedOut: null, console: consoleLines });
+    assert.equal(oom.kind, 'out-of-memory');
+    assert.match(oom.detail, /Invalid typed array length/, 'must extract the OOM line rather than an earlier [Memory] line');
+
+    const lost = deviceLossLine(['[info] ok', '[error] [WebGPU] Device lost: oops (reason: unknown)']);
+    assert.ok(lost);
+    assert.equal(classifyProbeFailure({ crashed: false, deviceLost: lost, storeError: 'x', pageErrors: [], timedOut: null, console: [] }).kind, 'device-lost');
+    assert.equal(classifyProbeFailure({ crashed: true, deviceLost: lost, storeError: null, pageErrors: [], timedOut: null, console: [] }).kind, 'renderer-crash');
+
+    const badCli = spawnSync(process.execPath, [CLI_PATH, '--dist', '.', '--fixture', 'x.ifc', '--port', ''], { encoding: 'utf8' });
+    assert.equal(badCli.status, 2, 'CLI must exit 2 on empty --port');
+  });
+
+  it('hardens strict viewer server against malformed URIs, null bytes, traversal, port conflicts, and missing index.html', async () => {
+    assert.ok(existsSync(LIB_PATH), 'gigabyte-memory-probe-lib.mjs must exist');
+    const { startStrictViewerServer } = await import(pathToFileURL(LIB_PATH).href);
+
+    const dir = mkdtempSync(join(tmpdir(), 'gigabyte-probe-srv-'));
+    let server = null;
+    try {
+      const started = await startStrictViewerServer(dir, 0);
+      server = started.server;
+      assert.ok(started.port > 0, 'ephemeral port must resolve to actual bound port');
+
+      // Port conflict fails strictly with EADDRINUSE instead of falling back silently.
+      await assert.rejects(() => startStrictViewerServer(dir, started.port), /EADDRINUSE/);
+
+      assert.equal((await rawGet(started.port, '/')).status, 404, 'missing index.html returns 404');
+
+      writeFileSync(join(dir, 'index.html'), '<!doctype html>ok');
+      const okRes = await rawGet(started.port, '/');
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.headers['cross-origin-opener-policy'], 'same-origin');
+      assert.equal(okRes.headers['cross-origin-embedder-policy'], 'credentialless');
+      assert.equal(okRes.body, '<!doctype html>ok');
+
+      assert.equal((await rawGet(started.port, '/%E0%A4%A')).status, 400);
+      assert.equal((await rawGet(started.port, '/index.html%00.js')).status, 400);
+      assert.equal((await rawGet(started.port, '/..%2fpackage.json')).status, 403);
+      assert.equal((await rawGet(started.port, '/missing.wasm')).status, 404);
+
+      if (process.getuid?.() !== 0) {
+        const unreadable = join(dir, 'secret.js');
+        writeFileSync(unreadable, 'secret');
+        chmodSync(unreadable, 0o000);
+        try {
+          assert.equal((await rawGet(started.port, '/secret.js')).status, 500, 'unreadable file returns 500 before sending 200');
+        } finally {
+          chmodSync(unreadable, 0o644);
+        }
+      }
+    } finally {
+      await new Promise((r) => { server?.closeAllConnections?.(); server?.close(r); });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks workers, updates targetInfoChanged roles, detaches duplicate sessions, and stops cleanly without post-stop writes', async () => {
+    assert.ok(existsSync(SAMPLER_PATH), 'cdp-target-sampler.mjs must exist');
+    const { startCdpTargetSampler } = await import(pathToFileURL(SAMPLER_PATH).href);
+    const mock = createMockCdpServer();
+    await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+    const port = mock.server.address().port;
+    const dir = mkdtempSync(join(tmpdir(), 'cdp-sampler-test-'));
+    const ndjsonPath = join(dir, 'samples.ndjson');
+    let sampler = null;
+    let stopped = false;
+    try {
+      sampler = await startCdpTargetSampler({
+        cdpHttpUrl: `http://127.0.0.1:${port}`,
+        originPrefix: 'http://127.0.0.1:5408',
+        intervalMs: 1000,
+        ndjsonPath,
+      });
+      // Blank-URL child worker attached to our page, later resolved via Target.targetInfoChanged.
+      mock.sendEvent({
+        method: 'Target.attachedToTarget',
+        sessionId: 'S-page',
+        params: { sessionId: 'S-worker', targetInfo: { targetId: 'worker-1', type: 'worker', url: '' } },
+      });
+      mock.sendEvent({
+        method: 'Target.targetInfoChanged',
+        params: { targetInfo: { targetId: 'worker-1', type: 'worker', url: 'http://127.0.0.1:5408/assets/geometry.worker-123.js' } },
+      });
+      // Racing duplicate session on already-attached page target must be detached, keeping S-page.
+      mock.sendEvent({
+        method: 'Target.attachedToTarget',
+        params: { sessionId: 'S-page-dup', targetInfo: { targetId: 'page-1', type: 'page', url: 'http://127.0.0.1:5408/' } },
+      });
+      const sample = await sampler.sampleNow();
+      assert.equal(sample.workerCount, 1);
+      assert.equal(sample.gpuMiB, 50);
+      assert.equal(sample.targets.find((t) => t.type === 'worker')?.role, 'geometry-worker');
+      assert.ok(mock.detachedRequests.includes('S-page-dup'), 'duplicate session must trigger Target.detachFromTarget');
+
+      stopped = true;
+      const summary = await sampler.stop();
+      const ndjsonLinesAfterStop = readFileSync(ndjsonPath, 'utf8').trim().split('\n').length;
+      assert.equal(ndjsonLinesAfterStop, summary.sampleCount);
+      assert.equal(summary.peaks.maxConcurrentWorkers, 1);
+      assert.equal(summary.peaks.gpuMiB, 50);
+      // Late event after stop must not write or mutate ndjson.
+      mock.sendEvent({
+        method: 'Target.attachedToTarget',
+        params: { sessionId: 'S-late', targetInfo: { targetId: 'worker-2', type: 'worker', url: 'http://127.0.0.1:5408/w.js' } },
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(readFileSync(ndjsonPath, 'utf8').trim().split('\n').length, ndjsonLinesAfterStop);
+    } finally {
+      if (sampler && !stopped) await sampler.stop();
+      for (const s of mock.sockets) s.destroy();
+      await new Promise((r) => { mock.server.closeAllConnections?.(); mock.server.close(r); });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('VERIFY_PROPERTIES fails when --guids matches an entity whose propertySets and quantitySets are empty', async () => {
+    assert.ok(existsSync(PAGE_PATH), 'gigabyte-memory-page.mjs must exist');
+    const { VERIFY_PROPERTIES } = await import(pathToFileURL(PAGE_PATH).href);
+    const prevStore = globalThis.__ifc_lite_viewer_store__;
+    try {
+      let propSets = [];
+      const mockDs = {
+        entityCount: 1,
+        entities: {
+          count: 1,
+          expressId: Uint32Array.of(42),
+          getGlobalId: (id) => (id === 42 ? '033Ij_6zrF1A$9VrCZJBVg' : ''),
+          getTypeName: (id) => (id === 42 ? 'IfcWall' : ''),
+          getName: () => 'W1',
+        },
+        getEntity: (id) => (id === 42 ? { id: 42 } : null),
+        getProperties: () => propSets,
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: mockDs }]]) }) };
+      const emptyRes = VERIFY_PROPERTIES({ requestedGuids: ['033Ij_6zrF1A$9VrCZJBVg'], selectedId: 42 });
+      assert.equal(emptyRes.samples.length, 1);
+      assert.equal(emptyRes.ok, false, 'empty properties/quantities must fail VERIFY_PROPERTIES even with --guids');
+
+      propSets = [{ name: 'Pset_WallCommon', properties: [] }];
+      const loadedRes = VERIFY_PROPERTIES({ requestedGuids: ['033Ij_6zrF1A$9VrCZJBVg'], selectedId: 42 });
+      assert.equal(loadedRes.ok, true);
+
+      // With multiple --guids or a picked entity having properties, EVERY requested GUID must have props or quantities.
+      const mockMulti = {
+        entityCount: 2,
+        entities: {
+          count: 2,
+          expressId: Uint32Array.of(42, 43),
+          getGlobalId: (id) => (id === 42 ? 'GUID_HAS_PROPS_0000001' : 'GUID_NO_PROPS_00000002'),
+          getTypeName: () => 'IfcWall',
+          getName: () => 'W',
+        },
+        getEntity: (id) => (id === 42 || id === 43 ? { id } : null),
+        getProperties: (id) => (id === 42 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: mockMulti }]]) }) };
+      assert.equal(
+        VERIFY_PROPERTIES({ requestedGuids: ['GUID_NO_PROPS_00000002'], selectedId: 42 }).ok,
+        false,
+        'canvas pick with props must not mask requested GUID without props',
+      );
+      assert.equal(
+        VERIFY_PROPERTIES({ requestedGuids: ['GUID_HAS_PROPS_0000001', 'GUID_NO_PROPS_00000002'], selectedId: 42 }).ok,
+        false,
+        'one GUID with props must not mask a second requested GUID without props',
+      );
+    } finally {
+      if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+      else globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+  });
+
+  it('handles worker heap failure without dropping workerCount, detaches off-origin navigation, detects CDP drops, and checks pageHeapSampleCount', async () => {
+    assert.ok(existsSync(SAMPLER_PATH), 'cdp-target-sampler.mjs must exist');
+    const { startCdpTargetSampler } = await import(pathToFileURL(SAMPLER_PATH).href);
+    const mock = createMockCdpServer({ failHeapFor: new Set(['S-worker']), pageHeapBytes: 0 });
+    await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+    const port = mock.server.address().port;
+    let sampler = null;
+    let stopped = false;
+    try {
+      sampler = await startCdpTargetSampler({
+        cdpHttpUrl: `http://127.0.0.1:${port}`,
+        originPrefix: 'http://127.0.0.1:5408',
+        intervalMs: 1000,
+      });
+      mock.sendEvent({
+        method: 'Target.attachedToTarget',
+        sessionId: 'S-page',
+        params: { sessionId: 'S-worker', targetInfo: { targetId: 'worker-1', type: 'worker', url: '' } },
+      });
+      const s1 = await sampler.sampleNow();
+      assert.equal(s1.workerCount, 1, 'attached worker whose heap read failed must still count in workerCount');
+      assert.equal(s1.targetCount, 2, 'attached worker + page must both appear in targetCount');
+
+      // Navigating page off-origin must detach its session.
+      mock.sendEvent({
+        method: 'Target.targetInfoChanged',
+        params: { targetInfo: { targetId: 'page-1', type: 'page', url: 'https://example.com/' } },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(mock.detachedRequests.includes('S-page'), 'cross-origin page navigation must trigger detach');
+
+      // Terminal CDP socket drop must stop publishing samples and set disconnectedError.
+      const beforeDrop = (await sampler.sampleNow()).tMs;
+      mock.dropSocket();
+      await new Promise((r) => setTimeout(r, 80));
+      const afterDrop = await sampler.sampleNow();
+      assert.equal(afterDrop.tMs, beforeDrop, 'post-drop sampleNow must not publish a new sample');
+      stopped = true;
+      const summary = await sampler.stop();
+      assert.ok(summary.pageHeapSampleCount >= 1, 'valid 0-byte page heap reading must count in pageHeapSampleCount');
+      assert.match(String(summary.disconnectedError), /closed unexpectedly/);
+    } finally {
+      if (sampler && !stopped) await sampler.stop();
+      for (const s of mock.sockets) s.destroy();
+      await new Promise((r) => { mock.server.closeAllConnections?.(); mock.server.close(r); });
+    }
+  });
+
+  it('selects windowsPaths from browser User-Agent and invalidates stale result.json on failed rerun', async () => {
+    assert.ok(existsSync(CLI_PATH), 'gigabyte-memory-probe.mjs must exist');
+    const { resolveWindowsPathsMode, runGigabyteProbe } = await import(pathToFileURL(CLI_PATH).href);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (X11; Linux x86_64)', isWsl: true }), false);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (Windows NT 10.0; Win64)', isWsl: true }), true);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (X11; Linux x86_64)', windowsPaths: true, isWsl: true }), true);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: null, browserUserAgent: 'Windows NT 10.0', isWsl: true }), false);
+
+    // Reusing --out with a failing --cdp-url must overwrite stale ok:true result.json with ok:false.
+    const badCdp = createHttpServer((_req, res) => { res.writeHead(500).end('unavailable'); });
+    await new Promise((r) => badCdp.listen(0, '127.0.0.1', r));
+    const badPort = badCdp.address().port;
+    const dir = mkdtempSync(join(tmpdir(), 'gigabyte-stale-out-'));
+    const dist = join(dir, 'dist');
+    const out = join(dir, 'out');
+    const fixture = join(dir, 'a.ifc');
+    try {
+      mkdirSync(dist, { recursive: true });
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(dist, 'index.html'), '<!doctype html>');
+      writeFileSync(fixture, 'ISO-10303-21;\n');
+      writeFileSync(join(out, 'result.json'), JSON.stringify({ ok: true, stale: true }));
+      await assert.rejects(() => runGigabyteProbe({
+        dist, fixture, port: 0, deviceMemory: 8, cores: 8, query: '', gl: 'swiftshader',
+        cdpUrl: `http://127.0.0.1:${badPort}`, timeoutSec: 5, sampleMs: 250, onMemoryDialog: 'continue',
+        orbitFrames: 1, guids: [], screenshot: null, cpuProfile: false, out,
+      }));
+      const written = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'));
+      assert.equal(written.ok, false, 'failed rerun must record ok:false in result.json');
+      assert.equal(written.stale, undefined, 'old stale result.json must be replaced');
+    } finally {
+      await new Promise((r) => { badCdp.closeAllConnections?.(); badCdp.close(r); });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

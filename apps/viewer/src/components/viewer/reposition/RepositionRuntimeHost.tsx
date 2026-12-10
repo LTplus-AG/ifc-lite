@@ -75,14 +75,17 @@ export function RepositionRuntimeHost() {
     setFields(typedFields(mode === 'absolute' && preview?.source ? addTranslation(preview.source.point, delta) : delta));
   }
 
-  useEffect(() => {
-    if (selected.some((id) => !models.has(id))) { useViewerStore.getState().closeReposition(); return; }
-    if (preview) setSelected(preview.modelIds);
+  const selectionRemoved = selected.some(id => !models.has(id));
+  if (!selectionRemoved) {
     const moving = preview?.modelIds ?? selected;
+    if (moving !== selected) setSelected(moving);
     if (moving.includes(reference) || (reference && !models.has(reference))) {
-      setReference([...models.keys()].find((id) => !moving.includes(id)) ?? '');
+      setReference([...models.keys()].find(id => !moving.includes(id)) ?? '');
     }
-  }, [preview?.modelIds, models, reference, selected]);
+  }
+  useEffect(() => {
+    if (selectionRemoved) useViewerStore.getState().closeReposition();
+  }, [selectionRemoved]);
 
   useEffect(() => {
     const removeCancel = registerKeyboardCommand('reposition.cancel', () => {

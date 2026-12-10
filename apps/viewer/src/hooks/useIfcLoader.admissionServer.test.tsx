@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import '@/test/setup-dom.js';
+import { withFileSizedSharedArrayBuffer } from '@/test/file-sized-shared-array-buffer.js';
 import 'fake-indexeddb/auto';
 (globalThis as unknown as { __VITE_ENV__?: Record<string, unknown> }).__VITE_ENV__ = {
   MODE: 'test', DEV: false, PROD: false, VITE_USE_SERVER: 'true', VITE_IFC_SERVER_URL: 'http://localhost:49159',
@@ -93,32 +94,30 @@ for (const kind of ['primary', 'federated'] as const) for (const archive of ['st
     const scene = { setColdGeometryProvider: providerWrites, drainColdTier: drains };
     setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer });
     const errors: string[] = [];
-    const realShared = globalThis.SharedArrayBuffer;
     const allocations: number[] = [];
-    Object.defineProperty(globalThis, 'SharedArrayBuffer', { configurable: true, writable: true,
-      value: function (size: number) { allocations.push(size); return new realShared(Math.min(size, bytes.byteLength)); } });
     try {
-      let pending: Promise<void> | undefined;
-      await act(async () => { pending = api.loadFile(file, kind === 'primary' ? { kind } : { kind, modelId: 'admission-candidate' }, { onLoadError: message => errors.push(message) }); });
-      if (memory === 8) {
-        await waitFor(() => !!document.querySelector('[role="alertdialog"]'), 'local memory warning after server failure');
-        assert.equal(useViewerStore.getState().models, models, 'opening the warning must not replace existing models');
-        click(document.querySelector('[role="alertdialog"] button')!);
-      }
-      await act(async () => { await pending; });
-      assert.equal(reads, 0, 'no whole-source acquisition, including a ZIP archive, before the decision');
-      assert.deepEqual(allocations.filter(size => size >= 1024 * 1024), [], 'no file-sized source allocation');
-      assert.equal(useViewerStore.getState().models, models, 'Cancel/refusal preserves existing model identities');
-      assert.equal(useViewerStore.getState().activeModelId, active);
-      assert.equal(getModelLoadedSnapshot(), snapshot, 'Cancel/refusal retains the displayed model telemetry');
-      assert.equal(providerWrites.mock.callCount(), 0, 'Cancel/refusal must not invalidate the displayed cold geometry');
-      assert.equal(drains.mock.callCount(), 0, 'Cancel/refusal must not drain the existing cold tier');
-      assert.equal(useViewerStore.getState().loading, false);
-      if (memory === 4) { assert.equal(errors.length, 1); assert.match(errors[0], /local processing memory budget/); }
-      else { assert.equal(errors.length, 0); assert.equal(useViewerStore.getState().error, null); }
-      assert.equal(healthCalls, kind === 'primary' ? 1 : 0, 'this case independently exercises its eligible server route');
+      await withFileSizedSharedArrayBuffer(allocations, bytes.byteLength, async () => {
+        let pending: Promise<void> | undefined;
+        await act(async () => { pending = api.loadFile(file, kind === 'primary' ? { kind } : { kind, modelId: 'admission-candidate' }, { onLoadError: message => errors.push(message) }); });
+        if (memory === 8) {
+          await waitFor(() => !!document.querySelector('[role="alertdialog"]'), 'local memory warning after server failure');
+          assert.equal(useViewerStore.getState().models, models, 'opening the warning must not replace existing models');
+          click(document.querySelector('[role="alertdialog"] button')!);
+        }
+        await act(async () => { await pending; });
+        assert.equal(reads, 0, 'no whole-source acquisition, including a ZIP archive, before the decision');
+        assert.deepEqual(allocations, [], 'no file-sized source allocation');
+        assert.equal(useViewerStore.getState().models, models, 'Cancel/refusal preserves existing model identities');
+        assert.equal(useViewerStore.getState().activeModelId, active);
+        assert.equal(getModelLoadedSnapshot(), snapshot, 'Cancel/refusal retains the displayed model telemetry');
+        assert.equal(providerWrites.mock.callCount(), 0, 'Cancel/refusal must not invalidate the displayed cold geometry');
+        assert.equal(drains.mock.callCount(), 0, 'Cancel/refusal must not drain the existing cold tier');
+        assert.equal(useViewerStore.getState().loading, false);
+        if (memory === 4) { assert.equal(errors.length, 1); assert.match(errors[0], /local processing memory budget/); }
+        else { assert.equal(errors.length, 0); assert.equal(useViewerStore.getState().error, null); }
+        assert.equal(healthCalls, kind === 'primary' ? 1 : 0, 'this case independently exercises its eligible server route');
+      });
     } finally {
-      Object.defineProperty(globalThis, 'SharedArrayBuffer', { configurable: true, writable: true, value: realShared });
       if (oldMemory) Object.defineProperty(navigator, 'deviceMemory', oldMemory); else Reflect.deleteProperty(navigator, 'deviceMemory');
     }
   });

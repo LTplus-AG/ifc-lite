@@ -50,7 +50,7 @@ export function SourceFileRow({
     <li>
       <div
         className={`flex w-full items-start gap-2 px-3 py-2 text-sm hover:bg-accent ${
-          isUpdateAvailable ? 'text-orange-600 dark:text-orange-400' : ''
+          isUpdateAvailable ? 'text-foreground' : ''
         }`}
       >
         <input
@@ -73,7 +73,7 @@ export function SourceFileRow({
         >
           <FileBox
             className={`mt-0.5 h-4 w-4 shrink-0 ${
-              isUpdateAvailable ? 'text-orange-500 dark:text-orange-400' : 'text-muted-foreground'
+              isUpdateAvailable ? 'text-foreground' : 'text-muted-foreground'
             }`}
           />
           <span className="min-w-0 flex-1">
@@ -81,14 +81,14 @@ export function SourceFileRow({
             {file.unavailableReason && <span className="block text-xs text-muted-foreground">{file.unavailableReason}</span>}
             <span
               className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${
-                isUpdateAvailable ? 'text-orange-500/90 dark:text-orange-300' : 'text-muted-foreground'
+                isUpdateAvailable ? 'text-foreground' : 'text-muted-foreground'
               }`}
             >
               {file.modifiedAt && <span>{formatModifiedAt(file.modifiedAt)}</span>}
               {file.modifiedBy && <span>{file.modifiedBy}</span>}
               {file.sizeBytes != null && <span>{formatBytes(file.sizeBytes)}</span>}
               {isUpdateAvailable && (
-                <span className="rounded border border-orange-300 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide text-orange-600 dark:border-orange-700 dark:text-orange-300">
+                <span className="rounded border border-line-strong px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide text-foreground">
                   {t('sources.sourceFileRow.updateAvailable')}
                 </span>
               )}
@@ -99,7 +99,7 @@ export function SourceFileRow({
         <button
           type="button"
           className={`mt-0.5 shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground ${
-            favourited ? 'text-amber-500' : 'text-muted-foreground'
+            favourited ? 'text-foreground' : 'text-muted-foreground'
           }`}
           aria-label={
             favourited

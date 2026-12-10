@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
@@ -21,16 +21,14 @@ import { totalChangeCount } from '@/lib/export/model-changes';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
-import { buildCommandPaletteJsonEntities } from '../commandPaletteJsonExport';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
-import { exportCsvFromBytes } from '@/lib/export/csv';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
 import { capturePhotorealPng, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { trackExportCompleted } from '@/lib/analytics';
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { EXPORT_COMMANDS, type CsvExportType, type RegisteredExportCommand } from './export-commands';
+import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type RegisteredExportCommand } from './export-commands';
 import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
 import {
@@ -82,7 +80,6 @@ export function useExportCommands(surface: ExportSurface) {
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const models = useViewerStore((s) => s.models);
   const hasIonModel = useMemo(() => listIonExportModels(models, ifcDataStore).length > 0, [models, ifcDataStore]);
-  const modelCount = useViewerStore(selectModelCount);
   // Same rule as `useFileCommands.hasModelsLoaded`: federated sessions fill
   // `models` and leave the legacy single-model `geometryResult` null.
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
@@ -108,8 +105,6 @@ export function useExportCommands(surface: ExportSurface) {
    * are unaffected — they go through their own dialogs, which handle the
    * federation themselves.
    */
-  const activeModelOnlyNote = activeModelExportNote(modelCount);
-
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
@@ -122,7 +117,10 @@ export function useExportCommands(surface: ExportSurface) {
       await recordActivity({ kind: 'export', title: CSV_ACTIVITY_TITLE[type],
         subject: `${sourceName}${activeModelOnlyNote}` }, async () => {
         // The model as edited, not the file as loaded (#5397).
-        const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
+        const [{ editedModelBytes }, { exportCsvFromBytes }] = await Promise.all([
+          import('@/lib/export/edited-model-bytes'),
+          import('@/lib/export/csv'),
+        ]);
         const bytes = editedModelBytes(sourceStore, mutationView);
         const csv = await exportCsvFromBytes(bytes, type, { includeProperties: type === 'entities' });
         downloadFile(csv, filename, 'text/csv');
@@ -135,22 +133,27 @@ export function useExportCommands(surface: ExportSurface) {
     }
   }, [surface]);
 
-  const handleExportJSON = useCallback(() => {
-    if (!ifcDataStore) return;
+  const handleExportJSON = useCallback(async () => {
+    const state = useViewerStore.getState();
+    const sourceStore = state.ifcDataStore;
+    if (!sourceStore) return;
     try {
+      const note = activeModelExportNote(selectModelCount(state));
+      const filename = modelExportFilename(activeModelName(state), 'json', '_data');
+      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
       // One row builder for both JSON exports; the model as edited (#5249).
-      const { activeModelId, getMutationView } = useViewerStore.getState();
-      const entities = buildCommandPaletteJsonEntities(ifcDataStore, activeModelId ? getMutationView(activeModelId) : null);
+      const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
+      const entities = buildCommandPaletteJsonEntities(sourceStore, mutationView);
 
       const json = JSON.stringify({ entities }, null, 2);
-      downloadFile(json, modelExportFilename(activeModelName(useViewerStore.getState()), 'json', '_data'), 'application/json');
+      downloadFile(json, filename, 'application/json');
       trackExportCompleted({ format: 'json', surface, row_count: entities.length });
-      toast.success(`Exported ${entities.length} entities as JSON${activeModelOnlyNote}`);
+      toast.success(`Exported ${entities.length} entities as JSON${note}`);
     } catch (err) {
       console.error('JSON export failed:', err);
       toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [ifcDataStore, activeModelOnlyNote, surface]);
+  }, [surface]);
 
   const handleScreenshot = useCallback(async () => {
     try {
@@ -181,12 +184,12 @@ export function useExportCommands(surface: ExportSurface) {
 
   /** Dispatch for the registry's one-click (`kind: 'action'`) commands. */
   const runExportAction = useCallback((action: 'json' | 'screenshot') => {
-    if (action === 'json') handleExportJSON();
+    if (action === 'json') void handleExportJSON();
     else void handleScreenshot();
   }, [handleExportJSON, handleScreenshot]);
 
   const commands = useMemo<ResolvedExportCommand[]>(
-    () => EXPORT_COMMANDS.map((command) => shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
+    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }

@@ -64,3 +64,41 @@ it('#8783 segment owners survive splitting and spatial regrouping', () => {
   assert.equal(payload[0].localVertices.length / 6, payload[0].ownerIds!.length);
   assert.equal(payload[1].localVertices.length / 6, payload[1].ownerIds!.length);
 });
+
+describe('large partition counts and spatial scaling (#13050)', () => {
+  it('groups 1,500 same-site segments into a single anchored partition with ownerIds intact', () => {
+    const vertices: number[] = [];
+    const owners: number[] = [];
+    for (let index = 0; index < 1_500; index++) {
+      const x = 5_000_000 + (index % 500);
+      const z = -200_000 + Math.floor(index / 500) * 10;
+      vertices.push(x, 0, z, x + 0.5, 1, z);
+      owners.push(index + 1);
+    }
+    const payload = anchorWorldLineVertices(vertices, owners);
+    assert.ok(!Array.isArray(payload) && 'localVertices' in payload, 'all 1,500 same-site segments share one anchor');
+    if (Array.isArray(payload) || !('localVertices' in payload)) return;
+    assert.equal(payload.localVertices.length, vertices.length);
+    assert.equal(payload.ownerIds?.length, 1_500);
+    assert.equal(payload.ownerIds?.[0], 1);
+    assert.equal(payload.ownerIds?.[1_499], 1_500);
+  });
+
+  it('partitions > 256 genuinely far-apart segments and long stray lines without exceeding ±MAX_ANCHORED_LINE_EXTENT_METRES', () => {
+    // A 5,200 km segment splits into 635 pieces; two parallel ones exceed 256 partitions cleanly.
+    const payload = anchorWorldLineVertices([
+      0, 0, 0, 5_200_000, 0, 0,
+      0, 10, 0, 5_200_000, 10, 0,
+    ], [11, 22]);
+    assert.ok(Array.isArray(payload));
+    if (!Array.isArray(payload)) return;
+    assert.ok(payload.length > 256, `expected > 256 spatial partitions, got ${payload.length}`);
+    let segCount = 0;
+    for (const partition of payload) {
+      assert.ok(partition.localVertices.every((c: number) => Number.isFinite(c) && Math.abs(c) <= MAX_ANCHORED_LINE_EXTENT_METRES));
+      assert.equal(partition.ownerIds?.length, partition.localVertices.length / 6);
+      segCount += partition.localVertices.length / 6;
+    }
+    assert.equal(segCount, Math.ceil(5_200_000 / MAX_ANCHORED_LINE_EXTENT_METRES) * 2);
+  });
+});

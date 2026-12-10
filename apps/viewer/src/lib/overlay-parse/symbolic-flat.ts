@@ -248,6 +248,7 @@ export function collectFlatSymbolic(
   const fillGeometryItem: number[] = [];
   const fillWorldY: number[] = [];
   const fillFlags: number[] = [];
+  const fillBackground: number[] = [];
   const fillType: number[] = [];
 
   for (let i = 0; i < collection.fillCount; i++) {
@@ -271,7 +272,8 @@ export function collectFlatSymbolic(
       fillOwner.push(fill.expressId);
       fillGeometryItem.push(fill.geometryItemId ?? 0);
       fillWorldY.push(fill.worldY);
-      fillFlags.push(fill.hasHatching ? 1 : 0);
+      fillFlags.push((fill.hasHatching ? 1 : 0) | (fill.hasSolid ? 2 : 0) | (fill.hasBackground ? 4 : 0));
+      fillBackground.push(fill.backgroundR, fill.backgroundG, fill.backgroundB, fill.backgroundA);
       fillType.push(intern(typeNames, typeIndex, ifcType));
     } finally {
       fill.free();
@@ -317,6 +319,7 @@ export function collectFlatSymbolic(
     fillGeometryItem: Uint32Array.from(fillGeometryItem),
     fillWorldY: Float32Array.from(fillWorldY),
     fillFlags: Uint8Array.from(fillFlags),
+    fillBackground: Float32Array.from(fillBackground),
     fillType: Uint16Array.from(fillType),
   };
 }

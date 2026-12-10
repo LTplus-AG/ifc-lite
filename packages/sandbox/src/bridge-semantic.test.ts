@@ -159,4 +159,13 @@ describe('bim.semantic bridge', () => {
       sandbox.dispose();
     }
   });
+
+  it('keeps internal-only semantic rule helpers off the package root entrypoint', async () => {
+    const entry = await import('./index.js');
+    expect('validateSemanticRuleRequest' in entry).toBe(true);
+    expect('SEMANTIC_RULE_DEFAULTS' in entry).toBe(true);
+    expect('hasSemanticEvaluateGrant' in entry).toBe(false);
+    expect('SemanticDeniedError' in entry).toBe(false);
+    expect('SEMANTIC_RULE_CEILINGS' in entry).toBe(false);
+  });
 });

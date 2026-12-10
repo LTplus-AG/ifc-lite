@@ -134,7 +134,7 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }
       ctx.patchPr(pr.number, (p) => ({ ...p, workflowApproval: { by: cmd.author, atHeadSha: cmd.prHeadSha ?? '', grokRun: null } }));
-      return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. A new push needs a new approval.`;
+      return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. This approval carries forward when the queue can verify that the workflow files are unchanged.`;
     }
     case 'train':
       ctx.mutate({ kind: 'startTrain', train: c.train });

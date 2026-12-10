@@ -103,7 +103,6 @@ export function SidebarDock() {
       {sidebarPaneDrawn(mode, foldedForStart) && (
         <>
           {/* Resize handle — focusable WAI-ARIA window splitter supporting keyboard & mouse resize */}
-          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
           <div
             onMouseDown={onResizeStart}
             onKeyDown={(e) => {

@@ -227,9 +227,9 @@ export function analyzeWorkspaceGraph(root) {
         path: `${group}/${entry.name}`,
         kind: group === 'apps' ? 'app' : 'package',
         runtimeDeps: Object.keys({
-          ...(pkg.dependencies ?? {}),
-          ...(pkg.peerDependencies ?? {}),
-          ...(pkg.optionalDependencies ?? {}),
+          ...pkg.dependencies,
+          ...pkg.peerDependencies,
+          ...pkg.optionalDependencies,
         }),
         devDeps: Object.keys(pkg.devDependencies ?? {}),
       });

@@ -4,6 +4,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { IfcAPI } from '@ifc-lite/wasm';
+import { scanFileShard } from './shard-file-scan.js';
+import { assembleBlockedSource } from './shard-stitch-index.js';
 import { runSparsePrepass, type GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
 
 const encoder = new TextEncoder();
@@ -170,6 +172,49 @@ describe('runSparsePrepass', () => {
     expect(fillMock.stageCalls[1]).toHaveLength(0);
     expect(fillEvents.map((e) => e.type)).toEqual(['sparse-facts']);
     expect(fillEvents[0].unsupported).toBe('annotation fill areas');
+  });
+
+  it.each([
+    { disabledTypes: [], expectedJobIds: [5] },
+    { disabledTypes: ['IFCWALLTYPE'], expectedJobIds: [] },
+  ])('#13010 filters uninstantiated File-backed wall types in Stage 3 with disabledTypes=$disabledTypes', async ({ disabledTypes, expectedJobIds }) => {
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n', [
+      { id: 1, text: '#1=IFCCARTESIANPOINT((0.,0.,0.));\n', cls: 0, type: 'IFCCARTESIANPOINT' },
+      { id: 2, text: '#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n', cls: 0, type: 'IFCAXIS2PLACEMENT3D' },
+      { id: 3, text: "#3=IFCSHAPEREPRESENTATION($,'Body','Point',(#1));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 4, text: '#4=IFCREPRESENTATIONMAP(#2,#3);\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 5, text: "#5=IFCWALLTYPE('0000000000000000000005',$,'Wall',$,$,$,(#4),$,$,.NOTDEFINED.);\n", cls: 0x40, type: 'IFCWALLTYPE' },
+    ]);
+    const file = new File([new Uint8Array(fixture.source).slice(), 'ENDSEC;\nEND-ISO-10303-21;\n'], 'wall-type.ifc');
+    const shard = await scanFileShard({
+      scanEntityIndexShard: () => ({
+        ids: fixture.fileIds, starts: fixture.fileStarts, lengths: fixture.fileLengths,
+        classes: fixture.fileClasses, typeIndices: fixture.fileTypeIndices, typeStrings: fixture.typeStrings,
+        oversizedIdStarts: new Uint32Array(0), handoff: -1,
+      }),
+    }, file, 0, file.size);
+    if (!shard) throw new Error('The wall type fixture did not produce a File shard');
+    const { blockedSource } = await assembleBlockedSource([shard], file.size);
+
+    const { api, stageCalls } = makeMockApi({
+      // With no instances or mapped items, the resolver emits each candidate.
+      stage3: ([candidates]) => ({
+        typeJobIds: candidates, omittedTypeRecords: 0, misses: new Uint32Array(0),
+      }),
+    });
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(api, {
+      type: 'prepass-streaming-sparse',
+      ...fixture,
+      source: blockedSource,
+      disabledTypes,
+    }, (event) => events.push(event));
+
+    const jobs = events.filter((event) => event.type === 'jobs').map((event) => [...(event.jobs as Uint32Array)]);
+    const [start, length] = [fixture.fileStarts[4], fixture.fileLengths[4]];
+    expect(jobs).toEqual(expectedJobIds.map((id) => [id, start, start + length]));
+    expect(stageCalls[3].flatMap(({ slices }) => [...slices[0]])).toEqual(expectedJobIds);
+    expect(events.at(-1)).toEqual({ type: 'complete', totalJobs: expectedJobIds.length, omittedTypeRecords: 0 });
   });
 
   it('retries Stage 1, 2, and 3 after marking dangling absent references and sets allowPlacementFallback when rtcSampleCount === 0', () => {

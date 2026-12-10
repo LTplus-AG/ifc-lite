@@ -174,8 +174,8 @@ export function runSparsePrepass(
       case CLASS_REL_DEFINES_BY_TYPE: definesByTypeIds.push(id); break;
       case CLASS_MATERIAL_LAYER_SET: hasLayerSet = true; break;
     }
-    if (code === 0) {
-      if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) geomJobRows.push(i);
+    if (code === 0 && !isDisabledType[ti]) {
+      if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0) geomJobRows.push(i);
       if (!skipTypeGeometry && (cls & CLASS_FLAG_TYPE_CANDIDATE) !== 0) typeCandidateIds.push(id);
     }
   }

@@ -13,6 +13,7 @@ pub(super) struct PackedTileMesh {
     pub trans_pages: Vec<PackedPage>,
     pub product_ids: Vec<u32>,
     pub product_colors: Vec<u32>,
+    pub missing_product_ids: Vec<u32>,
     pub new_protos: Vec<PackedPrototype>,
     pub inst_by_rep: FxHashMap<u32, Vec<u8>>,
     pub bounds: Bounds3,
@@ -59,6 +60,7 @@ pub(super) fn tile_mesh_to_js(mesh: &PackedTileMesh) -> JsValue {
     crate::api::set_js_prop(&root, "transparentPages", &pack_pages(&mesh.trans_pages));
     crate::api::set_js_prop(&root, "productIds", &js_sys::Uint32Array::from(mesh.product_ids.as_slice()));
     crate::api::set_js_prop(&root, "productColors", &js_sys::Uint32Array::from(mesh.product_colors.as_slice()));
+    crate::api::set_js_prop(&root, "missingProductIds", &js_sys::Uint32Array::from(mesh.missing_product_ids.as_slice()));
     crate::api::set_js_prop(&root, "prototypes", &protos_arr);
     crate::api::set_js_prop(&root, "instancedGroups", &inst_arr);
     let b = if mesh.bounds.valid {

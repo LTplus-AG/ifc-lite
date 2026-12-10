@@ -71,6 +71,15 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0);
 
     api.sparse_begin(Vec::new(), 65_536);
+    // Requesting an uninstalled product immediately after sparseBegin must report it missing.
+    let missing_res = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[18], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[],
+        )
+        .expect("missing-product call returns explicit missing list");
+    assert_eq!(missing_res.missing_product_ids, vec![18]);
+    assert!(api.sparse_take_misses().contains(&18));
+
     // Unsorted duplicate list must still install both #1 and #18.
     let installed = api.sparse_install_filtered(bytes, &[18, 1, 18, 99999]);
     assert_eq!(installed, 2);

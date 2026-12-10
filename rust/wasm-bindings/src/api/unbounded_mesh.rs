@@ -124,22 +124,26 @@ impl IfcAPI {
             .with_sparse(|session| {
                 let index = session.source.index();
                 let mut jobs = Vec::with_capacity(product_ids.len());
+                let mut missing_product_ids = Vec::new();
                 for &id in product_ids {
-                    if let Some((start, end)) = index.peek(id) {
+                    if let Some((start, end)) = index.lookup(id) {
                         jobs.push(JobSpan { id, start, end });
+                    } else {
+                        missing_product_ids.push(id);
                     }
                 }
                 session.active_index = Some(Arc::clone(&index));
-                (session.source.bytes(), index, jobs)
+                (session.source.bytes(), index, jobs, missing_product_ids)
             })
             .ok_or_else(|| "meshUnboundedTileSparse: no active sparse session".to_string())?;
-        let (bytes, sparse_index, jobs) = prepared;
+        let (bytes, sparse_index, jobs, missing_product_ids) = prepared;
 
-        let mesh = self.run_unbounded_tile_mesh(
+        let mut mesh = self.run_unbounded_tile_mesh(
             &bytes, sparse_index, &jobs, unit_scale, rtc_zup, needs_shift, tile_origin_yup,
             void_keys, void_counts, void_values, style_ids, style_colors,
             plane_angle_to_radians, known_rep_map_ids, built_rep_map_ids,
         );
+        mesh.missing_product_ids = missing_product_ids;
         self.with_sparse(|session| session.active_index = None);
         Ok(mesh)
     }
@@ -357,6 +361,7 @@ impl IfcAPI {
             trans_pages,
             product_ids,
             product_colors,
+            missing_product_ids: Vec::new(),
             new_protos,
             inst_by_rep,
             bounds,

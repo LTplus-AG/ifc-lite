@@ -140,18 +140,17 @@ impl ColumnarEntityIndex {
         Self::from_owned_columns(ids.to_vec(), starts.to_vec(), lengths.to_vec())
     }
 
+    /// Build from already-validated strictly ascending parallel columns.
+    fn from_sorted_parts(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Self {
+        Self { ids, starts, lengths, styled_item_index: std::sync::OnceLock::new(), grid_axis_index: Arc::default() }
+    }
+
     /// Consume binding-owned columns without another full allocation (#3989).
     /// Validation and last-in-input-order duplicate precedence match `from_columns`.
     pub fn from_owned_columns(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Result<Self, ColumnLengthMismatch> {
         check_lengths(ids.len(), starts.len(), lengths.len())?;
         if is_strictly_ascending(&ids) {
-            return Ok(Self {
-                ids,
-                starts,
-                lengths,
-                styled_item_index: std::sync::OnceLock::new(),
-                grid_axis_index: Arc::default(),
-            });
+            return Ok(Self::from_sorted_parts(ids, starts, lengths));
         }
         Ok(Self::from_unsorted(ids, starts, lengths))
     }
@@ -180,7 +179,9 @@ impl ColumnarEntityIndex {
             rows.push((id, start, len));
         }
         // `map` dropped with the loop; sort is in-place on `rows` alone.
-        rows.sort_unstable_by_key(|r| r.0);
+        if !rows.is_sorted_by_key(|r| r.0) {
+            rows.sort_unstable_by_key(|r| r.0);
+        }
         let mut ids = Vec::with_capacity(rows.len());
         let mut starts = Vec::with_capacity(rows.len());
         let mut lengths = Vec::with_capacity(rows.len());
@@ -189,13 +190,7 @@ impl ColumnarEntityIndex {
             starts.push(start);
             lengths.push(len);
         }
-        Ok(Self {
-            ids,
-            starts,
-            lengths,
-            styled_item_index: std::sync::OnceLock::new(),
-            grid_axis_index: Arc::default(),
-        })
+        Ok(Self::from_sorted_parts(ids, starts, lengths))
     }
 
     /// Build from an already-scanned [`EntityIndex`](crate::EntityIndex)
@@ -248,6 +243,9 @@ impl ColumnarEntityIndex {
             scanner.skipped_oversized_ids(),
             scanner.malformed_record_start().is_some(),
         );
+        if is_strictly_ascending(&ids) {
+            return Ok(Self::from_sorted_parts(ids, starts, lengths));
+        }
         Ok(Self::from_unsorted(ids, starts, lengths))
     }
 
@@ -257,59 +255,68 @@ impl ColumnarEntityIndex {
     /// order.
     fn from_unsorted(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Self {
         let n = ids.len();
-        // Argsort a permutation, ordering by (id, original_index). Ties break by
-        // original index ascending, so within an equal-id run the last element
-        // has the greatest original index == last-in-input-order.
-        let mut perm: Vec<u32> = (0..n as u32).collect();
-        perm.sort_unstable_by(|&a, &b| {
-            let ka = ids[a as usize];
-            let kb = ids[b as usize];
-            ka.cmp(&kb).then_with(|| a.cmp(&b))
-        });
-
-        let mut out_ids: Vec<u32> = Vec::with_capacity(n);
-        let mut out_starts: Vec<u32> = Vec::with_capacity(n);
-        let mut out_lengths: Vec<u32> = Vec::with_capacity(n);
-        for &p in &perm {
-            let p = p as usize;
-            let id = ids[p];
-            if out_ids.last() == Some(&id) {
-                // Duplicate id: overwrite the tail so the LAST occurrence wins.
-                let li = out_ids.len() - 1;
-                out_starts[li] = starts[p];
-                out_lengths[li] = lengths[p];
-            } else {
-                out_ids.push(id);
-                out_starts.push(starts[p]);
-                out_lengths.push(lengths[p]);
+        let max_id = ids.iter().copied().max().unwrap_or(0) as usize;
+        let (mut out_ids, mut out_starts, mut out_lengths) =
+            (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+        if n > 0 && max_id < n.saturating_mul(2).max(1024) && max_id < (1usize << 28) {
+            // O(n) direct scatter for dense id spaces; later index overwrites earlier (last-wins).
+            let mut slots = vec![u32::MAX; max_id + 1];
+            for (i, &id) in ids.iter().enumerate() { slots[id as usize] = i as u32; }
+            for (id, &p) in slots.iter().enumerate() {
+                if p != u32::MAX {
+                    let p = p as usize;
+                    out_ids.push(id as u32); out_starts.push(starts[p]); out_lengths.push(lengths[p]);
+                }
+            }
+        } else {
+            // Packed (id, original_index) avoids indirect lookups during sort; last-wins on ties.
+            let mut keys: Vec<u64> = ids.iter().enumerate()
+                .map(|(i, &id)| ((id as u64) << 32) | (i as u64)).collect();
+            keys.sort_unstable();
+            for key in keys {
+                let (id, p) = ((key >> 32) as u32, (key as u32) as usize);
+                if out_ids.last() == Some(&id) {
+                    let li = out_ids.len() - 1;
+                    out_starts[li] = starts[p]; out_lengths[li] = lengths[p];
+                } else {
+                    out_ids.push(id); out_starts.push(starts[p]); out_lengths.push(lengths[p]);
+                }
             }
         }
-        out_ids.shrink_to_fit();
-        out_starts.shrink_to_fit();
-        out_lengths.shrink_to_fit();
+        out_ids.shrink_to_fit(); out_starts.shrink_to_fit(); out_lengths.shrink_to_fit();
         Self {
-            ids: out_ids,
-            starts: out_starts,
-            lengths: out_lengths,
-            styled_item_index: std::sync::OnceLock::new(),
-            grid_axis_index: Arc::default(),
+            ids: out_ids, starts: out_starts, lengths: out_lengths,
+            styled_item_index: std::sync::OnceLock::new(), grid_axis_index: Arc::default(),
         }
     }
 
-    /// Binary-search the byte span of `id`. Returns `(start, end)` where
-    /// `end = start + length`, exactly matching [`EntityIndex`](crate::EntityIndex)'s
-    /// tuple, or `None` if the id is absent.
+    /// Look up the byte span of `id` in O(1) when ids are contiguous, or a
+    /// range-tightened binary search otherwise. Returns `(start, end)` matching
+    /// [`EntityIndex`](crate::EntityIndex), or `None` if absent.
     #[inline]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {
-        match self.ids.binary_search(&id) {
-            Ok(i) => {
-                let start = self.starts[i] as usize;
-                // A wasm32 overflow must not panic a build with overflow checks;
-                // the decoder refuses the span past the content either way (#4697).
-                Some((start, start.saturating_add(self.lengths[i] as usize)))
-            }
-            Err(_) => None,
+        let n = self.ids.len();
+        if n == 0 {
+            return None;
         }
+        let first = self.ids[0];
+        let last = self.ids[n - 1];
+        if id < first || id > last {
+            return None;
+        }
+        let offset = (id - first) as usize;
+        let idx = if (last - first) as usize == n - 1 || (offset < n && self.ids[offset] == id) {
+            offset
+        } else {
+            // Strictly ascending ids imply:
+            //   ids[i] >= first + i  =>  i <= id - first = offset
+            //   last - ids[i] >= (n - 1) - i  =>  i >= (n - 1) - (last - id)
+            let hi = offset.min(n);
+            let lo = (n - 1).saturating_sub((last - id) as usize);
+            lo + self.ids[lo..hi].binary_search(&id).ok()?
+        };
+        let start = self.starts[idx] as usize;
+        Some((start, start.saturating_add(self.lengths[idx] as usize)))
     }
 
     /// Sorted, unique id column (for re-emitting the entity-index event).

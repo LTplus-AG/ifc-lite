@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { FileSourceProvider, SourceIdentity } from '@ifc-lite/plugin-api';
 import type { SourceHost } from '@/services/sources/source-host';
 import { loadResolvedSourcePrefs } from '@/lib/sources/preferences';
@@ -43,6 +44,14 @@ export function useSourceAuth(provider: FileSourceProvider, sourceHost: SourceHo
   const generation = useRef(0);
   const [signingIn, setSigningIn] = useState(false);
   const [notice, setNotice] = useState<LiveTranslationMessage | null>(null);
+  if (useChanged([interactive, provider, sourceHost])) {
+    // Invalidate a restore that resolves before the new effect takes ownership.
+    generation.current += 1;
+    setStatus(interactive ? 'restoring' : 'not-interactive');
+    setIdentity(null);
+    setSigningIn(false);
+    setNotice(null);
+  }
 
   useEffect(() => {
     if (!interactive) return;
@@ -51,7 +60,6 @@ export function useSourceAuth(provider: FileSourceProvider, sourceHost: SourceHo
     let cancelled = false;
     const owner = ++generation.current;
 
-    setStatus('restoring');
     const ctx = sourceHost.createContext(provider.manifest, loadResolvedSourcePrefs(provider.manifest));
     void auth
       .restore(ctx)

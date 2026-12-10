@@ -34,7 +34,8 @@ impl BooleanClippingProcessor {
     /// downstream checks were sufficient — every wall's Z bounds agreed with
     /// IfcOpenShell within the test's 25 mm tolerance — but that is evidence
     /// for those walls, not a closure guarantee this function provides.
-    pub(super) fn build_cutter_union(&self, clipper: &ClippingProcessor, prisms: &[Mesh]) -> Option<Mesh> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn build_cutter_union(&self, clipper: &ClippingProcessor, prisms: &[&Mesh]) -> Option<Mesh> {
         if prisms.is_empty() {
             return None;
         }
@@ -49,9 +50,8 @@ impl BooleanClippingProcessor {
         // produces. Accepted whenever nonempty (see the measured-contract note
         // above); exact + platform-deterministic.
         {
-            let refs: Vec<&Mesh> = prisms.iter().collect();
             let u = clipper.consolidate(
-                crate::kernel::mesh_bridge::union_many_preserving_coordinates(&refs),
+                crate::kernel::mesh_bridge::union_many_preserving_coordinates(prisms),
             );
             if !u.is_empty() {
                 return Some(u);
@@ -60,7 +60,8 @@ impl BooleanClippingProcessor {
 
         // Fallback: the kernel's sequential multi-mesh union. Returns
         // `None` on empty/error so the caller defers to the per-cutter path.
-        match clipper.union_meshes(prisms) {
+        let owned: Vec<Mesh> = prisms.iter().map(|m| (*m).clone()).collect();
+        match clipper.union_meshes(&owned) {
             Ok(m) if !m.is_empty() => Some(m),
             _ => None,
         }

@@ -8,10 +8,10 @@
 //
 // Usage:
 //   node scripts/check-benchmark-regression.js                 # exit 1 on regression
-//   node scripts/check-benchmark-regression.js --advisory      # threshold regressions are
-//                                                              # reported but exit 0; hard
-//                                                              # errors (no results, missing
-//                                                              # baseline file) still exit 1
+//   node scripts/check-benchmark-regression.js --advisory      # threshold regressions and
+//                                                              # route mismatches are
+//                                                              # reported but exit 0; harness
+//                                                              # faults still exit 1
 //   node scripts/check-benchmark-regression.js --markdown out.md
 //                                                              # also write a GitHub-flavored
 //                                                              # markdown report (PR comment /
@@ -25,6 +25,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join, resolve } from 'path';
 import { requireTimingUploads } from './lib/benchmark-upload-mode.mjs';
+import { firstBatchComparable, firstBatchSource } from './lib/benchmark-first-batch.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -52,7 +53,9 @@ function parseMarkdownPath() {
 const baselinePath = process.env.BENCHMARK_BASELINE
   ? resolve(process.env.BENCHMARK_BASELINE)
   : join(rootDir, 'tests/benchmark/baseline.json');
-const resultsDir = join(rootDir, 'tests/benchmark/benchmark-results');
+const resultsDir = process.env.BENCHMARK_RESULTS_DIR
+  ? resolve(process.env.BENCHMARK_RESULTS_DIR)
+  : join(rootDir, 'tests/benchmark/benchmark-results');
 
 const thresholds = {
   firstBatchWaitMs: 50,
@@ -106,10 +109,11 @@ function gpuContamination(payload) {
 }
 
 /** Every reason a model was not compared, as headline phrases (#6993 review). */
-function notComparedReasons(gpuExcluded, missingBaseline, total) {
+function notComparedReasons(gpuExcluded, missingBaseline, routeUncompared, total) {
   const out = [];
   if (gpuExcluded > 0) out.push(`${gpuExcluded} of ${total} model(s) lost their GPU device mid-sample (#6993/#7164)`);
   if (missingBaseline > 0) out.push(`${missingBaseline} of ${total} model(s) had NO baseline entry`);
+  if (routeUncompared > 0) out.push(`${routeUncompared} first-batch timing(s) had a different route from the baseline`);
   return out;
 }
 
@@ -151,6 +155,8 @@ function compareResults() {
     const fileName = payload.file;
     const metrics = payload.metrics || {};
     const baselineEntry = baseline[fileName];
+    const currentFirstBatchSource = firstBatchSource(payload);
+    const baselineFirstBatchSource = firstBatchSource(baselineEntry);
 
     const model = {
       fileName,
@@ -171,6 +177,26 @@ function compareResults() {
         const threshold = thresholds[metricName];
         const currentValue = metrics[metricName];
         const baselineValue = baselineEntry.metrics[metricName];
+        const notApplicable = metricName === 'firstBatchWaitMs' && currentFirstBatchSource === 'not-applicable';
+        const notComparable = metricName === 'firstBatchWaitMs' && !notApplicable &&
+          !firstBatchComparable(currentFirstBatchSource, baselineFirstBatchSource);
+        if (notApplicable || notComparable) {
+          model.rows.push({
+            metricName,
+            currentValue,
+            baselineValue,
+            increasePct: null,
+            threshold,
+            regressed: false,
+            unmeasured: false,
+            lost: false,
+            notApplicable,
+            notComparable,
+            currentSource: currentFirstBatchSource,
+            baselineSource: baselineFirstBatchSource,
+          });
+          continue;
+        }
         const increasePct = percentIncrease(currentValue, baselineValue);
         model.rows.push({
           metricName,
@@ -193,6 +219,10 @@ function compareResults() {
           // moment either model entered VIEWER_BENCHMARK_FILES. Only `lost`
           // gates the exit; `unmeasured` still controls the ⚠ in the report.
           lost: typeof baselineValue === 'number' && typeof currentValue !== 'number',
+          notApplicable: false,
+          notComparable: false,
+          currentSource: metricName === 'firstBatchWaitMs' ? currentFirstBatchSource : null,
+          baselineSource: metricName === 'firstBatchWaitMs' ? baselineFirstBatchSource : null,
         });
       }
     }
@@ -235,6 +265,10 @@ function printConsoleReport(models) {
         console.log(`${line}  ❌ threshold +${row.threshold}%`);
       } else if (row.unmeasured) {
         console.log(`${line}  ⚠️  NOT MEASURED (no comparable number on one side)`);
+      } else if (row.notApplicable) {
+        console.log(`  - ${row.metricName}: N/A (this load used no worker pool)`);
+      } else if (row.notComparable) {
+        console.log(`  - ${row.metricName}: NOT COMPARED (${row.currentSource} vs ${row.baselineSource})`);
       } else {
         console.log(`${line}  ✅`);
       }
@@ -247,6 +281,10 @@ function unmeasuredCount(models) {
   return models.reduce((n, m) => n + m.rows.filter((r) => r.unmeasured).length, 0);
 }
 
+function routeUncomparedCount(models) {
+  return models.reduce((n, m) => n + m.rows.filter((r) => r.notComparable).length, 0);
+}
+
 /** Metrics the BASELINE had and this run does not — see `lost`. */
 function lostMetrics(models) {
   return models.flatMap((m) =>
@@ -256,9 +294,10 @@ function lostMetrics(models) {
 
 function buildMarkdownReport(models, regressions, harnessFaults = []) {
   const unmeasured = unmeasuredCount(models);
+  const routeUncompared = routeUncomparedCount(models);
   const uncompared = models.filter((m) => m.missingBaseline && !m.gpuContaminated).length;
   const gpuExcluded = models.filter((m) => m.gpuContaminated).length;
-  const notCompared = notComparedReasons(gpuExcluded, uncompared, models.length);
+  const notCompared = notComparedReasons(gpuExcluded, uncompared, routeUncompared, models.length);
   const lines = [];
   lines.push('<!-- viewer-benchmark-report -->');
   lines.push('## Viewer benchmark');
@@ -302,8 +341,8 @@ function buildMarkdownReport(models, regressions, harnessFaults = []) {
     // partial, non-blocking verdict, never a clean bill of health.
     const compared = models.length - gpuExcluded - uncompared;
     lines.push(
-      `⚠️ **Partial verdict: ${compared} of ${models.length} model(s) compared. NOT compared: ` +
-        `${notCompared.join('; ')}.** No threshold regressions among the ${compared} compared` +
+      `⚠️ **Partial verdict: ${compared} of ${models.length} model(s) had baseline entries. NOT compared: ` +
+        `${notCompared.join('; ')}.** No threshold regressions among the measurements that were compared` +
         (unmeasured > 0 ? `, but ${unmeasured} metric(s) were NOT MEASURED` : '') +
         '; the rest are not a pass.'
     );
@@ -356,13 +395,18 @@ function buildMarkdownReport(models, regressions, harnessFaults = []) {
       );
     }
     lines.push('');
-    lines.push('| Metric | Current | Baseline | Delta | Threshold | Status |');
-    lines.push('|---|---|---|---|---|---|');
+    lines.push('| Metric | Current | Baseline | Delta | Threshold | Source | Status |');
+    lines.push('|---|---|---|---|---|---|---|');
     for (const row of model.rows) {
-      const status = row.regressed ? '❌' : row.unmeasured ? '⚠️ not measured' : '✅';
+      const status = row.regressed ? '❌' : row.notApplicable ? 'N/A' : row.notComparable
+        ? `not compared (${row.currentSource} vs ${row.baselineSource})`
+        : row.unmeasured ? '⚠️ not measured' : '✅';
+      const source = row.metricName === 'firstBatchWaitMs'
+        ? `${row.currentSource ?? 'unknown'} / ${row.baselineSource ?? 'unknown'}`
+        : '—';
       lines.push(
-        `| ${row.metricName} | ${formatMs(row.currentValue)} | ${formatMs(row.baselineValue)} | ` +
-          `${formatPct(row.increasePct)} | +${row.threshold}% | ${status} |`
+        `| ${row.metricName} | ${row.notApplicable ? 'N/A' : formatMs(row.currentValue)} | ${formatMs(row.baselineValue)} | ` +
+          `${formatPct(row.increasePct)} | +${row.threshold}% | ${source} | ${status} |`
       );
     }
     lines.push('');
@@ -398,6 +442,7 @@ function main() {
   // `--advisory` exists so a NOISY benchmark cannot block a PR. A benchmark that
   // did not RUN is a different thing, and has no verdict to soften.
   const unmeasured = unmeasuredCount(models);
+  const routeUncompared = routeUncomparedCount(models);
   const lost = lostMetrics(models);
   const comparable = models.filter((m) => !m.missingBaseline && !m.gpuContaminated);
   const harnessFaults = [];
@@ -481,16 +526,23 @@ function main() {
     console.log('\nNo verdict: see the harness fault(s) below.');
   } else if (noVerdictGpu) {
     console.warn(`\n⚠ ${gpuNoVerdictText(gpuExcluded.length, models.length)}`);
-  } else if (gpuExcluded.length > 0 || missingBaseline.length > 0) {
+  } else if (gpuExcluded.length > 0 || missingBaseline.length > 0 || routeUncompared > 0) {
     // Same single headline as the markdown: a PARTIAL comparison is not a clean run.
     console.log(
-      `\nPartial verdict: ${comparable.length} of ${models.length} model(s) compared, no threshold regressions among them. ` +
-        `NOT compared (never compared): ${notComparedReasons(gpuExcluded.length, missingBaseline.length, models.length).join('; ')}.`
+      `\nPartial verdict: ${comparable.length} of ${models.length} model(s) had baseline entries; ` +
+        `NOT compared: ${notComparedReasons(gpuExcluded.length, missingBaseline.length, routeUncompared, models.length).join('; ')}.`
     );
   } else if (unmeasured > 0) {
     console.log('\nNo threshold regressions among the metrics that WERE measured.');
   } else {
     console.log('\nNo threshold regressions detected.');
+  }
+  if (routeUncompared > 0) {
+    console.log(`NOT compared: ${notComparedReasons(0, 0, routeUncompared, models.length).join('; ')}.`);
+    if (!advisory) {
+      console.error('No complete verdict: first-batch timings with route mismatches are not compared.');
+      process.exitCode = 1;
+    }
   }
 
   reportHarnessFaults();

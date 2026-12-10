@@ -1,12 +1,9 @@
 {
   "name": "@ifc-lite/mutations",
-  "version": "4.2.2",
+  "version": "4.2.3",
   "description": "Mutation tracking and property editing for IFC-Lite",
   "type": "module",
-  "sideEffects": [
-    "./src/change-set-to-ops.ts",
-    "./dist/change-set-to-ops.js"
-  ],
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

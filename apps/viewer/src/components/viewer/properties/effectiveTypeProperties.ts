@@ -78,9 +78,9 @@ export function effectiveTypeProperties(
     psets: psets.map(pset => ({
       ...pset,
       properties: pset.properties.map(property => ({ ...property,
-        isMutated: mutatedKeys.get(pset.name)?.has(property.name) ?? false,
+        isMutated: !pset.predefined && (mutatedKeys.get(pset.name)?.has(property.name) ?? false),
       })),
-      isNewPset: newPsetNames.has(pset.name),
+      isNewPset: !pset.predefined && newPsetNames.has(pset.name),
     })),
   };
 }

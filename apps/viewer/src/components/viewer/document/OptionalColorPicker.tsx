@@ -18,6 +18,6 @@ export function OptionalColorPicker({ label, resetLabel, value, defaultValue, on
         value={value ?? defaultValue} onChange={(event) => onChange(event.target.value)} />
     </label>
     <Button variant="ghost" size="sm" className="h-6 px-1" disabled={value === undefined}
-      aria-label={resetLabel} onClick={() => onChange(undefined)}>{t('document.block.colorReset')}</Button>
+      aria-label={resetLabel} onClick={() => onChange(undefined)}>{t('common.reset')}</Button>
   </div>;
 }

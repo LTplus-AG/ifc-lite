@@ -166,7 +166,7 @@ export function SourceSettingsDialog({
             </Button>
           )}
           <Button onClick={handleSave} disabled={requiredMissing}>
-            {t('sources.sourceSettingsDialog.save')}
+            {t('common.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -28,6 +28,8 @@ export interface PdfCutPolygon {
   style: CutPolygonStyle;
   /** Page-space rings that survived (outer first when drawn). */
   rings: Point[][];
+  /** Page-space runs stroked: the rings, or a joined polygon's outline runs (`DrawingPolygon.outline`). */
+  strokes: { points: Point[]; closed: boolean }[];
   /**
    * The outer ring is drawable and encloses area, and every hole of two or
    * more points is drawable (jsPDF cannot draw the others; any other hole
@@ -79,11 +81,15 @@ export function prepareCutPolygonsPdf(
   // Everything is checked on page coordinates: that is what jsPDF receives,
   // and a huge but finite model value can still overflow there.
   const page = (ring: Point[]) => ring.map((p) => mapPoint(p.x, p.y));
-  return styleCutPolygons(polygons, ctx, ({ polygon: { outer, holes } }) => {
+  return styleCutPolygons(polygons, ctx, ({ polygon: { outer, holes }, outline }) => {
     const pageOuter = page(outer);
     const pageHoles = holes.map(page);
+    const rings = [pageOuter, ...pageHoles].filter(drawableRing);
     return {
-      rings: [pageOuter, ...pageHoles].filter(drawableRing),
+      rings,
+      strokes: outline
+        ? outline.map((run) => ({ points: page(run.points), closed: run.closed })).filter((run) => drawableRing(run.points))
+        : rings.map((points) => ({ points, closed: true })),
       fillable: drawableRing(pageOuter) && enclosesArea(pageOuter)
         && pageHoles.every((ring) => ring.length < 2 || drawableRing(ring)),
     };
@@ -151,16 +157,20 @@ function drawCutPolygons(doc: jsPDF, polygons: readonly PdfCutPolygon[]): void {
     doc.fillEvenOdd();
   }
 
-  // Outlines cover every surviving ring, as before fills existed. Zero width
+  // Outlines cover every surviving ring (a joined polygon only its outline runs), as before fills existed. Zero width
   // hides the outline, as in the SVG; PDF would draw "0 w" as the thinnest
   // visible line.
-  for (const { rings, style } of polygons) {
-    if (rings.length === 0 || !(style.lineWeight > 0)) continue;
+  for (const { strokes, style } of polygons) {
+    if (strokes.length === 0 || !(style.lineWeight > 0)) continue;
     const opacity = roundOpacity(setColor(doc, 'draw', style.strokeColor, '#000000', colors));
     if (!(opacity > 0)) continue;
     doc.setGState(doc.GState({ 'stroke-opacity': opacity }));
     doc.setLineWidth(style.lineWeight);
-    tracePath(rings);
+    for (const { points, closed } of strokes) {
+      doc.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) doc.lineTo(points[i].x, points[i].y);
+      if (closed) doc.close();
+    }
     doc.stroke();
   }
 }

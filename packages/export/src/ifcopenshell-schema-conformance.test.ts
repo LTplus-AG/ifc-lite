@@ -45,6 +45,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { IfcParser } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
 import { mepOccurrences } from '../test/fixtures/mep-occurrences.js';
 
@@ -117,6 +118,17 @@ const IFC2X3_PREAMBLE = (projectGuid: string): string[] => [
   "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-009,#9,$);",
   `#11=IFCPROJECT('${projectGuid}',#5,'0001',$,$,$,$,(#10),#7);`,
 ];
+
+/**
+ * Duplex's record `id` as a later model's `#as` repeats it: the same content,
+ * which unifies by GlobalId (#12648) and so is never written. References in
+ * `keep` are renumbered (a property set's members are compared by content);
+ * every other one is unset.
+ */
+function repeatOf(duplexText: string, id: string, as: number, keep: Record<string, number> = {}): string {
+  const line = new RegExp(`^${id}=[^;]*;`, 'm').exec(duplexText)![0];
+  return `#${as}=${line.slice(line.indexOf('=') + 1).replace(/#\d+/g, ref => (keep[ref] === undefined ? '$' : `#${keep[ref]}`))}`;
+}
 
 /** Merge duplex (primary) with an IFC2X3 model of `lines`, as IFC2X3. */
 async function mergeWithDuplex(duplexText: string, name: string, lines: string[]): Promise<string> {
@@ -204,11 +216,13 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
       for (const stringer of [first, second]) expect(new RegExp(`^${stringer}=IFCMEMBER\\(`, 'm').test(text)).toBe(true);
       const detailing = [
         ...IFC2X3_PREAMBLE(guidOf(project)),
-        `#12=IFCMEMBER('${guidOf(first)}',#5,'Stringer 1',$,$,$,$,$);`,
-        `#13=IFCMEMBER('${guidOf(second)}',#5,'Stringer 2',$,$,$,$,$);`,
+        repeatOf(text, first, 12),
+        repeatOf(text, second, 13),
         "#14=IFCRELNESTS('3Nest5726Stringer00000',#5,$,$,#13,(#12));",
       ];
-      runValidateOrThrow([writeMerged(await mergeWithDuplex(text, 'detailing', detailing), '5726')]);
+      const merged = await mergeWithDuplex(text, 'detailing', detailing);
+      expect(merged.match(/=IFCMEMBER\(/g)?.length).toBe(text.match(/=IFCMEMBER\(/g)?.length); // both stringers unified
+      runValidateOrThrow([writeMerged(merged, '5726')]);
     },
     IFCOPENSHELL_TEST_TIMEOUT_MS,
   );
@@ -223,12 +237,13 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
       // unified property set two; its new object is folded into duplex's rel.
       const { text, guidOf, project } = readDuplex();
       const [, object, pset] = /^#\d+=IFCRELDEFINESBYPROPERTIES\([^;]*,\((#\d+)\),(#\d+)\);/m.exec(text)!;
+      const members = /\(([#\d,]+)\)\);$/.exec(new RegExp(`^${pset}=[^;]*;`, 'm').exec(text)![0])![1].split(',');
       const second = [
         ...IFC2X3_PREAMBLE(guidOf(project)),
-        `#12=IFCBUILDINGELEMENTPROXY('${guidOf(object)}',#5,'Repeated',$,$,$,$,$,$);`,
+        repeatOf(text, object, 12),
         "#13=IFCBUILDINGELEMENTPROXY('3New5774ProxyObject000',#5,'New',$,$,$,$,$,$);",
-        "#14=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('R'),$);",
-        `#15=IFCPROPERTYSET('${guidOf(pset)}',#5,'Pset_Repeated',$,(#14));`,
+        ...members.map((member, i) => repeatOf(text, member, 20 + i)),
+        repeatOf(text, pset, 15, Object.fromEntries(members.map((member, i) => [member, 20 + i]))),
         "#16=IFCRELDEFINESBYPROPERTIES('3Rel5774DefinesByProp0',#5,$,$,(#12,#13),#15);",
       ];
       const merged = await mergeWithDuplex(text, 'properties', second);
@@ -707,6 +722,52 @@ describe.skipIf(!ifcopenshellAvailable())('surviving IFC2X3 bounded properties s
       writeFileSync(path, new StepExporter(store).export({ schema: 'IFC2X3' }).content);
       paths.push(path);
     }
+    runValidateOrThrow(paths);
+  }, IFCOPENSHELL_TEST_TIMEOUT_MS);
+});
+
+describe.skipIf(!ifcopenshellAvailable())('native IFCX -> IFC4 STEP export conforms to IFC4 EXPRESS rules', () => {
+  it('validates in-tree hello-wall.ifcx and an authored edge-case IFCX control with express_rules=True', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-in-tree-'));
+    const helloWall = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifcx');
+    const authored = {
+      header: { id: 'ctrl', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a'.repeat(300), timestamp: '+099999-01-01T00:00:00Z' },
+      imports: [], schemas: {},
+      data: [
+        { path: 's1', children: { s2: 's2' }, attributes: { 'bsi::ifc::class': { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'Site' } },
+        { path: 's2', children: { s1: 's1', sp: 'sp', v: 'v', w: 'w', bar: 'bar' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'Bldg' } },
+        { path: 'bar', attributes: { 'bsi::ifc::class': { code: 'IfcReinforcingBar', uri: 'u' }, 'usd::xformop': { transform: [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0], [1, 2, 3, 1]] }, 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'proto', attributes: { 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 0, 1]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'inst', inherits: { m: 'proto' }, attributes: { 'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 0, 0, 1]] } } },
+        { path: 'sp', attributes: { 'bsi::ifc::class': { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::material': { code: 'Air', uri: 'u' } } },
+        { path: 'v', attributes: { 'bsi::ifc::class': { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::material': { code: 'Void', uri: 'u' } } },
+        {
+          path: 'w', attributes: {
+            'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'W'.repeat(270),
+            'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true, 'bsi::ifc::prop::BadInt': { type: 'IfcInteger', value: 3.14 },
+            'bsi::ifc::material': { code: 'Concrete', uri: 'u' },
+            'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] },
+            'ifclite::georeference::v1': { IfcProjectedCRS: { Name: 'EPSG:2056' }, IfcMapConversion: { Eastings: 1, Northings: 2, OrthogonalHeight: 3, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 } },
+          },
+        },
+      ],
+    };
+    const p1 = join(directory, 'hello-wall.ifc');
+    const p2 = join(directory, 'authored.ifc');
+    writeFileSync(p1, Buffer.from(exportIfcxToStep(new Uint8Array(readFileSync(helloWall))).content));
+    writeFileSync(p2, Buffer.from(exportIfcxToStep(JSON.stringify(authored)).content));
+    runValidateOrThrow([p1, p2]);
+  }, IFCOPENSHELL_TEST_TIMEOUT_MS);
+
+  const IFCX_FIXTURES = ['ifc5/Hello_Wall_hello-wall.ifcx', 'ifc5/ACCA_Building_esempio_01_edificius.ifcx', 'ifc5/Georeferencing_georeferenced-bridge-deck.ifcx', 'ifc5/Point_Cloud_point-cloud.ifcx'];
+  it.skipIf(!fixturesAvailable(IFCX_FIXTURES))('validates converted real IFCX corpus models with express_rules=True', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-to-ifc4-'));
+    const paths = IFCX_FIXTURES.map((fixture) => {
+      const converted = exportIfcxToStep(new Uint8Array(readFileSync(resolve(MODELS_DIR, fixture))));
+      const out = join(directory, fixture.replace(/\//g, '__').replace(/\.ifcx$/i, '.ifc'));
+      writeFileSync(out, Buffer.from(converted.content));
+      return out;
+    });
     runValidateOrThrow(paths);
   }, IFCOPENSHELL_TEST_TIMEOUT_MS);
 });

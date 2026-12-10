@@ -4,7 +4,7 @@
 
 /** Data Connector column → property mapping editor, split from `DataConnector.tsx` for its module-size budget. */
 
-import { ArrowRight, Plus, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { ArrowRight, Plus, Trash2, Wand2, Lightbulb } from 'lucide-react';
 import { PropertyValueType } from '@ifc-lite/data';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -42,7 +42,7 @@ export function DataConnectorMappings({ csvColumns, mappings, canAutoDetect, onA
         <div className="flex items-center gap-2">
           {onSuggest && (
             <Button variant="ghost" size="sm" onClick={onSuggest} disabled={suggesting}>
-              {suggesting ? <Spinner size="xs" className="mr-1" /> : <Sparkles className="h-3 w-3 mr-1" />}
+              {suggesting ? <Spinner size="xs" className="mr-1" /> : <Lightbulb className="h-3 w-3 mr-1" />}
               {t(suggesting ? 'tableChanges.suggesting' : 'tableChanges.suggestButton')}
             </Button>
           )}
@@ -54,7 +54,7 @@ export function DataConnectorMappings({ csvColumns, mappings, canAutoDetect, onA
           )}
           <Button variant="ghost" size="sm" onClick={onAdd}>
             <Plus className="h-3 w-3 mr-1" />
-            {t('dataConnector.addMappingButton')}
+            {t('common.add')}
           </Button>
         </div>
       </div>
@@ -113,7 +113,7 @@ export function DataConnectorMappings({ csvColumns, mappings, canAutoDetect, onA
               />
 
               <Input
-                placeholder={t('dataConnector.propertyPlaceholder')}
+                placeholder={t('common.property')}
                 aria-label={t('dataConnector.targetPropertyHeader')}
                 value={mapping.targetProperty}
                 onChange={(e) =>

@@ -4,7 +4,8 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, createSectionConfig, generateFloorPlan } from './drawing-generator.js';
+import { Drawing2DGenerator, generateFloorPlan } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';

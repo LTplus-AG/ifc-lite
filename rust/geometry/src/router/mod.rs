@@ -29,10 +29,10 @@ mod product_admission;
 mod rtc_offset;
 pub(crate) mod structural;
 pub(crate) mod textured;
+mod topology_bounds;
 mod unit_admission;
 pub(crate) mod transforms;
 pub(crate) mod voids;
-
 pub use crate::representation::meshed_representations;
 pub(super) use crate::representation::{effective_element_rep_type, effective_rep_type, is_body_representation};
 pub use brep_signatures::SharedBrepSignatureCache;
@@ -162,12 +162,15 @@ pub struct GeometryRouter {
     /// How this router meshes: scale, RTC, quality, local frame, small-cut
     /// skip and the batch-local template mode (see [`RouterConfig`]).
     config: RouterConfig,
+    /// See [`Self::set_reference_openings`].
+    reference_openings: bool,
     /// Material-layer buildup index. When set, `process_element_with_submeshes`
     /// and `process_element_with_submeshes_and_voids` first attempt to slice
     /// single-solid elements by their `IfcMaterialLayerSetUsage` buildup.
     material_layer_index: Option<Arc<MaterialLayerIndex>>,
     /// The frame a voided host is being cut in (`transforms::cut_frame`).
     cut_frame: transforms::cut_frame::CutFrameSlot,
+    #[cfg(not(target_arch = "wasm32"))] cut_cache: Option<voids::cut_cache::RouterCutCache>,
     /// Boolean / CSG failures attributed by IFC product express ID. Populated
     /// by the void-subtraction path (`apply_void_context`) when the BSP
     /// kernel falls back to the un-cut host. Drainable via
@@ -258,8 +261,10 @@ impl GeometryRouter {
             content_hash_oversized_ref_drops: RefCell::new(0),
             length_unit_refused: false,
             config: RouterConfig::default(),
+            reference_openings: false,
             material_layer_index: None,
             cut_frame: transforms::cut_frame::CutFrameSlot::default(),
+            #[cfg(not(target_arch = "wasm32"))] cut_cache: None,
             csg_failures: RefCell::new(FxHashMap::default()),
             stopped_csg_failures: RefCell::new(FxHashMap::default()),
             csg_scope: CsgScopeState::default(),
@@ -520,19 +525,17 @@ impl GeometryRouter {
 
     /// Create router with a specific tessellation quality level
     pub fn with_quality(quality: TessellationQuality) -> Self {
-        let tessellation_quality = quality;
         Self::from_config(RouterConfig {
-            tessellation_quality,
+            tessellation_quality: quality,
             ..RouterConfig::default()
         })
     }
 
     /// Create router with both unit scale and tessellation quality
     pub fn with_scale_and_quality(unit_scale: f64, quality: TessellationQuality) -> Self {
-        let tessellation_quality = quality;
         Self::from_config(RouterConfig {
             unit_scale,
-            tessellation_quality,
+            tessellation_quality: quality,
             ..RouterConfig::default()
         })
     }

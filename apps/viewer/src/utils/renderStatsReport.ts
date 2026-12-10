@@ -12,7 +12,7 @@
  * format in sync) and one PostHog event.
  */
 
-import { getGlobalRenderer } from '../hooks/useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { posthog } from '../lib/analytics.js';
 
 /** Max time to wait for the scene to settle before reporting anyway. */

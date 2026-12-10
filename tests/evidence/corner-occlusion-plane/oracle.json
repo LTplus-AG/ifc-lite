@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "#12130: drop the plane verdict so only main's depth rule decides; a corner behind a thin wall is offered and a floor corner at a flat angle is rejected.",
-  "key": "packages/renderer/src/snap-corner-occlusion.ts",
-  "mutation": "tests/evidence/corner-occlusion-plane/behaviour.oracle.patch",
-  "test": "packages/renderer/src/snap-corner-occlusion.test.ts"
-}

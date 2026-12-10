@@ -226,7 +226,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
               ) : (
                 <Play className="h-3 w-3" />
               )}
-              {isRunning ? t('chat.codeBlock.running') : t('chat.codeBlock.run')}
+              {isRunning ? t('chat.codeBlock.running') : t('common.run')}
             </Button>
           </TooltipTrigger>
           <TooltipContent>{t('chat.codeBlock.executeInSandbox')}</TooltipContent>
@@ -325,7 +325,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
               {result?.status === 'success' && (
                 <div className="flex items-center gap-1 text-ok border-t border-border mt-1 pt-1">
                   <CheckCircle2 className="h-3 w-3" />
-                  <span>{result.durationMs !== undefined ? t('chat.codeBlock.doneWithDuration', { ms: result.durationMs }) : t('chat.codeBlock.done')}</span>
+                  <span>{result.durationMs !== undefined ? t('chat.codeBlock.doneWithDuration', { ms: result.durationMs }) : t('common.done')}</span>
                 </div>
               )}
 

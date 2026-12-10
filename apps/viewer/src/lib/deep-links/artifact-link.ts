@@ -88,9 +88,3 @@ export function withoutDeepLink(search: string): string {
   const rest = params.toString();
   return rest ? `?${rest}` : '';
 }
-
-/** `assistant:<conversation id>:<turns>` receipt origins link back to their conversation. */
-export function conversationIdFromOrigin(origin: string): string | null {
-  const match = /^assistant:([^:]+):\d+$/.exec(origin);
-  return match && ID_PATTERN.test(match[1]) ? match[1] : null;
-}

@@ -55,6 +55,7 @@
  *   length/area/volume measure, so they are excluded automatically.
  */
 
+import { hasZeroMantissa } from './step-slot-grammar.js';
 import { getAllAttributesForEntity, getCanonicalEntityName, getSchemaRegistryForVersion, STEP_TRIVIA } from '@ifc-lite/parser';
 import { formatStepReal } from '@ifc-lite/data';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
@@ -200,20 +201,9 @@ function buildEntityLengthPlan(typeUpper: string, legacySchema?: 'IFC2X3'): Enti
   return empty ? EMPTY_PLAN : { listIdx, scalarIdx, areaIdx, volumeIdx, profileMeasures, unitGuardIdx, empty };
 }
 
-/**
- * Format a number as a valid ISO-10303-21 STEP REAL, after a unit multiply.
- *
- * Rounds to 12 significant digits first to erase floating-point noise from the
- * multiply (e.g. `0.3048 * 100 = 30.479999999999997` → `30.48`) — 12 digits keeps
- * sub-micron precision at building scale. Always emits a decimal point, and
- * rewrites JavaScript's lowercase exponent (`1.5e-7`) into STEP's uppercase form
- * with a mantissa dot (`1.5E-7`), so small/large magnitudes stay parseable.
- */
+/** Round a scaled STEP real to 12 significant digits to remove multiplication noise. */
 export function toStepRealScaled(v: number): string {
-  if (!Number.isFinite(v)) return '0.';
-  if (v === 0) return '0.'; // also normalizes -0
-  // Round to 12 significant digits to erase the multiply's FP noise, then reuse
-  // the shared mantissa/`E` rewrite so scaled and unscaled reals format alike.
+  if (!Number.isFinite(v) || v === 0) return '0.';
   return formatStepReal(parseFloat(v.toPrecision(12)));
 }
 
@@ -221,10 +211,20 @@ const NUMBER_SOURCE = /[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?/.source;
 const COMMENT_SOURCE = /\/\*[\s\S]*?(?:\*\/|$)/.source;
 const NUMBER_TOKEN_RE = new RegExp(String.raw`${COMMENT_SOURCE}|#\d+|${NUMBER_SOURCE}`, 'g');
 
+function scaleFiniteReal(value: number, factor: number, token: string): string {
+  const scaled = value * factor;
+  if (!Number.isFinite(scaled)) throw new Error('Cannot normalize IFC measure: scaled value is not finite');
+  if (scaled === 0 && (value === 0 ? !hasZeroMantissa(token) : factor !== 0)) {
+    throw new Error('Cannot normalize IFC measure: scaled value would underflow to zero');
+  }
+  return toStepRealScaled(scaled);
+}
 /** Scale coordinate literals and leave references, strings and comments intact. */
-export function scaleNumberLiterals(text: string, factor: number): string {
-  return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (tok) =>
-    tok.startsWith('#') || tok.startsWith('/') ? tok : toStepRealScaled(parseFloat(tok) * factor)));
+export function scaleNumberLiterals(text: string, factor: number, scaleReal = scaleFiniteReal): string {
+  return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (token) => {
+    if (token.startsWith('#') || token.startsWith('/')) return token;
+    return scaleReal(parseFloat(token), factor, token);
+  }));
 }
 
 const NUMERIC_SLOT = `(${STEP_TRIVIA})(${NUMBER_SOURCE})(${STEP_TRIVIA})`;
@@ -249,6 +249,7 @@ export function scaleTypedMeasures(
   volumeFactor: number,
   profileFactors?: ReadonlyMap<string, number>,
   preserveTrivia = false,
+  scaleReal = scaleFiniteReal,
 ): string {
   return mapOutsideStepStrings(text, (code) => code.replace(
     TYPED_MEASURE_RE,
@@ -259,25 +260,25 @@ export function scaleTypedMeasures(
         : kw === 'IFCVOLUMEMEASURE' ? volumeFactor
         : profileFactor(kw, profileFactors, lengthFactor);
       if (preserveTrivia && factor === 1) return full;
-      const scaled = scaleMeasureNumber(before, num, after, factor, preserveTrivia);
+      const scaled = scaleMeasureNumber(before, num, after, factor, preserveTrivia, scaleReal);
       return scaled === undefined ? full : `${keyword}${preserveTrivia ? separator : ''}(${scaled})`;
     },
   ));
 }
 
 /** Preserve surrounding comments, and whitespace when requested. */
-function scaleMeasureNumber(before: string, num: string, after: string, factor: number, preserveTrivia = false): string | undefined {
+function scaleMeasureNumber(before: string, num: string, after: string, factor: number, preserveTrivia: boolean, scaleReal: typeof scaleFiniteReal): string | undefined {
   const n = Number(num);
   if (!Number.isFinite(n)) return undefined;
   const value = n * factor;
-  const scaled = preserveTrivia && value === n ? num : toStepRealScaled(value);
+  const scaled = preserveTrivia && value === n && (n !== 0 || hasZeroMantissa(num)) ? num : scaleReal(n, factor, num);
   if (preserveTrivia) return `${before}${scaled}${after}`;
   return `${before.includes('/*') ? before : ''}${scaled}${after.includes('/*') ? after : ''}`;
 }
 
-function scaleScalarArg(arg: string, factor: number): string {
+function scaleScalarArg(arg: string, factor: number, scaleReal: typeof scaleFiniteReal): string {
   const match = BARE_MEASURE_RE.exec(arg);
-  return match ? scaleMeasureNumber(match[1], match[2], match[3], factor) ?? arg : arg;
+  return match ? scaleMeasureNumber(match[1], match[2], match[3], factor, false, scaleReal) ?? arg : arg;
 }
 
 /**
@@ -297,9 +298,10 @@ export function rescaleEntityLengths(
   profileFactors?: ReadonlyMap<string, number>,
   legacySchema?: 'IFC2X3',
   normalizeCell?: (cell: string, column: number, scale: (value: string) => string) => string,
+  scaleReal = scaleFiniteReal,
 ): string {
   if (lengthFactor === 1 && areaFactor === 1 && volumeFactor === 1 && !profileFactors?.size) return line;
-  if (!Number.isFinite(lengthFactor) || !Number.isFinite(areaFactor) || !Number.isFinite(volumeFactor)) return line;
+  if (!Number.isFinite(lengthFactor)) return line;
   if (isRescaleExcluded(typeUpper)) return line;
 
   const plan = getEntityLengthPlan(typeUpper, legacySchema);
@@ -336,7 +338,7 @@ export function rescaleEntityLengths(
       // DefiningValues / DefiningUnit and DefinedValues / DefinedUnit.
       for (const [values, unit] of [[2, 5], [3, 6]] as const) {
         if (args[values] !== undefined && !hasExplicitUnit(unit)) {
-          args[values] = scaleTypedMeasures(args[values], lengthFactor, areaFactor, volumeFactor, profileFactors, true);
+          args[values] = scaleTypedMeasures(args[values], lengthFactor, areaFactor, volumeFactor, profileFactors, true, scaleReal);
         }
       }
       return line.slice(0, bounds.open + 1) + args.join(',') + line.slice(bounds.close);
@@ -345,19 +347,19 @@ export function rescaleEntityLengths(
 
     if (!skipValues && hasStructural) {
       for (const idx of plan.listIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleNumberLiterals(args[idx], lengthFactor);
+        if (args[idx] !== undefined) args[idx] = scaleNumberLiterals(args[idx], lengthFactor, scaleReal);
       }
       for (const idx of plan.scalarIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], lengthFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], lengthFactor, scaleReal);
       }
       for (const idx of plan.areaIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], areaFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], areaFactor, scaleReal);
       }
       for (const idx of plan.volumeIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], volumeFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], volumeFactor, scaleReal);
       }
       for (const { index, measure } of plan.profileMeasures) {
-        if (args[index] !== undefined && BARE_MEASURE_RE.test(args[index])) args[index] = scaleScalarArg(args[index], profileFactor(measure, profileFactors, lengthFactor));
+        if (args[index] !== undefined && BARE_MEASURE_RE.test(args[index])) args[index] = scaleScalarArg(args[index], profileFactor(measure, profileFactors, lengthFactor), scaleReal);
       }
       inner = args.join(',');
     }
@@ -366,7 +368,7 @@ export function rescaleEntityLengths(
   // Typed measures live in property/quantity value slots (an IfcValue SELECT is
   // written with its explicit type). Skipped when the entity declares its own unit.
   if (!skipValues && /measure/i.test(inner)) {
-    const scale = (text: string) => scaleTypedMeasures(text, lengthFactor, areaFactor, volumeFactor, profileFactors, true);
+    const scale = (text: string) => scaleTypedMeasures(text, lengthFactor, areaFactor, volumeFactor, profileFactors, true, scaleReal);
     if (normalizeCell) {
       const args = splitTopLevelStepArguments(inner);
       // Frame RowCells as a record to preserve aggregate and cell trivia verbatim.

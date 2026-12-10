@@ -79,12 +79,8 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
   // A panel docked by any other path (sidebar rail, Alt+N, a tour) joins the
   // tab row too — the row is "every bottom panel opened", not just the ones
   // clicked from within it.
-  useEffect(() => {
-    if (!dockedPanel || tabs.includes(dockedPanel)) return;
-    const next = [...tabs, dockedPanel];
-    setTabs(next);
-    persistBottomStripTabs(next);
-  }, [dockedPanel, tabs]);
+  if (dockedPanel && !tabs.includes(dockedPanel)) setTabs([...tabs, dockedPanel]);
+  useEffect(() => { persistBottomStripTabs(tabs); }, [tabs]);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -145,6 +141,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
     const wasActive = id === dockedPanel;
     const next = tabs.filter((t) => t !== id);
     setTabs(next);
+    // Closing a side-by-side Drawing can unmount this strip in the same commit.
     persistBottomStripTabs(next);
     closePanel(id);
     if (wasActive && next.length > 0) {

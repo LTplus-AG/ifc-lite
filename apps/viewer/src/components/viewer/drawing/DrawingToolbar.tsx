@@ -25,7 +25,7 @@ import { DrawerToggle, IconAction, ToggleChip, ToolSegment, ToolbarDivider } fro
 export type DrawingWidthTier = 'wide' | 'compact' | 'narrow';
 
 const TOOLS: ReadonlyArray<{ tool: Annotation2DTool; icon: typeof Ruler; labelKey: TranslationKey }> = [
-  { tool: 'none', icon: MousePointer2, labelKey: 'section2d.tools.select' },
+  { tool: 'none', icon: MousePointer2, labelKey: 'common.select' },
   { tool: 'measure', icon: Ruler, labelKey: 'section2d.tools.distance' },
   { tool: 'dimension', icon: RulerDimensionLine, labelKey: 'section2d.tools.dimension' },
   { tool: 'polygon-area', icon: Hexagon, labelKey: 'section2d.tools.area' },
@@ -126,7 +126,7 @@ export function DrawingToolbar(p: DrawingToolbarProps) {
       {!narrow && (
         <>
           <ToolbarDivider />
-          <fieldset aria-label={t('section2d.drawers.group')} className="inline-flex items-center gap-0.5">
+          <fieldset aria-label={t('common.settings')} className="inline-flex items-center gap-0.5">
             {DRAWERS.map(({ id, icon, labelKey }) => (
               <DrawerToggle
                 key={id} icon={icon} label={t(labelKey)}

@@ -263,34 +263,6 @@ export function calculateStoreyHeights(storeyElevations: Map<number, number>): M
 }
 
 // ============================================================================
-// Progress Calculation
-// ============================================================================
-
-/**
- * Calculate progress percentage for geometry streaming
- *
- * @param currentMeshes - Number of meshes processed so far
- * @param estimatedTotal - Estimated total meshes (may be 0 or inaccurate)
- * @param basePercent - Base percentage (start of geometry phase)
- * @param maxPercent - Maximum percentage to reach
- * @returns Progress percentage
- */
-export function calculateStreamingProgress(
-  currentMeshes: number,
-  estimatedTotal: number,
-  basePercent: number = 50,
-  maxPercent: number = 95
-): number {
-  const denominator = Math.max(estimatedTotal / 10, currentMeshes);
-  // Guard against division by zero (both currentMeshes and estimatedTotal are 0)
-  if (denominator === 0) {
-    return basePercent;
-  }
-  const progressRange = maxPercent - basePercent;
-  return Math.min(maxPercent, basePercent + (currentMeshes / denominator) * progressRange);
-}
-
-// ============================================================================
 // Mesh Conversion
 // ============================================================================
 
@@ -311,14 +283,4 @@ export function normalizeColor(
     return color as [number, number, number, number];
   }
   return [color[0], color[1], color[2], 1.0];
-}
-
-/**
- * Convert server mesh colors from float [0-1] to byte [0-255]
- *
- * @param floatColors - Float color array [0-1]
- * @returns Uint8Array of byte colors [0-255]
- */
-export function convertFloatColorToBytes(floatColors: number[]): Uint8Array {
-  return new Uint8Array(floatColors.map((c: number) => Math.round(c * 255)));
 }

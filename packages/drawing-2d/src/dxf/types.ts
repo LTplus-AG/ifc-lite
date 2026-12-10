@@ -314,3 +314,27 @@ export const DEFAULT_DXF_PLACEMENT: DxfPlacement = {
   rotationDeg: 0,
   scale: 1,
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PLACEMENT (here, not in convert.ts, so the viewer's startup code can place
+// an underlay without loading the DXF parser)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Apply a user placement to an underlay point in DRAWING space — i.e.
+ * after the world → drawing mapping (`x_d = x - shiftX`,
+ * `y_d = -(y - shiftY)` for a plan view). Rotation is counter-clockwise
+ * as seen on the plan (drawing space renders with +y downward on screen,
+ * hence the transposed rotation matrix).
+ */
+export function applyDxfPlacement(p: Point2D, placement: DxfPlacement): Point2D {
+  const rad = (placement.rotationDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const x = p.x * placement.scale;
+  const y = p.y * placement.scale;
+  return {
+    x: x * c + y * s + placement.offsetX,
+    y: -x * s + y * c + placement.offsetY,
+  };
+}

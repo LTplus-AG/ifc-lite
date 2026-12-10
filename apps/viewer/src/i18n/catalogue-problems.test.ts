@@ -169,3 +169,38 @@ it('#9352 attachment notices cover each shipped locale plural category', async (
   assert.match(ru['storeyManager.notice.columnNotResized'].many, /\{count\} колонн:/);
   assert.match(ru['storeyManager.notice.memberNotResized'].few, /\{count\} стержня:/);
 });
+
+it('shared common.* UI labels exist across all shipped locales without retired duplicates', async () => {
+  const { en } = await import('./en');
+  const locales = [
+    ['en', en as Record<string, unknown>],
+    ['de', (await import('./locales/de')).default as Record<string, unknown>],
+    ['fr', (await import('./locales/fr')).default as Record<string, unknown>],
+    ['it', (await import('./locales/it')).default as Record<string, unknown>],
+    ['ru', (await import('./locales/ru')).default as Record<string, unknown>],
+  ] as const;
+  const requiredCommonKeys = [
+    'common.add', 'common.all', 'common.apply', 'common.cancel', 'common.clear',
+    'common.close', 'common.copy', 'common.delete', 'common.discard', 'common.done',
+    'common.edit', 'common.error', 'common.hide', 'common.loading', 'common.model',
+    'common.none', 'common.open', 'common.preview', 'common.remove', 'common.reset',
+    'common.retry', 'common.run', 'common.save', 'common.settings', 'common.show',
+    'common.undo', 'common.unknown',
+  ] as const;
+  for (const [locale, catalogue] of locales) {
+    for (const key of requiredCommonKeys) {
+      assert.equal(typeof catalogue[key], 'string', `${locale} missing ${key}`);
+      assert.ok((catalogue[key] as string).length > 0, `${locale} empty ${key}`);
+    }
+  }
+  const retiredDuplicates = [
+    'geometryExport.kmz.cancelButton',
+    'geometryExport.kmz.errorTitle',
+    'geometryExport.glb.cancelButton',
+    'lensPanel.editor.save',
+    'lensPanel.editor.cancel',
+  ] as const;
+  for (const key of retiredDuplicates) {
+    assert.equal(key in en, false, `retired duplicate key still present in en: ${key}`);
+  }
+});

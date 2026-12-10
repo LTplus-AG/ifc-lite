@@ -163,7 +163,7 @@ export function LoadReportPanel({ onClose }: LoadReportPanelProps) {
           <Download className="h-3.5 w-3.5" />
         </IconButton>
         {onClose && (
-          <IconButton label={t('loadReportPanel.closeTitle')} className="h-6 w-6" onClick={onClose}>
+          <IconButton label={t('common.close')} className="h-6 w-6" onClick={onClose}>
             <X className="h-3.5 w-3.5" />
           </IconButton>
         )}

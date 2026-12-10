@@ -83,7 +83,6 @@ export const assistantReuseEn = {
   'assistantReuse.prefsModel': 'Preferred AI model',
   'assistantReuse.prefsModelNone': 'None — keep the current choice',
   'assistantReuse.prefsUseCurrent': 'Use the current model',
-  'assistantReuse.prefsClearModel': 'Clear',
   'assistantReuse.prefsLanguage': 'Answer language',
   'assistantReuse.prefsLanguageAuto': 'Same as my question',
   'assistantReuse.prefsOutputTokens': 'Longest answer, in tokens (up to {max})',

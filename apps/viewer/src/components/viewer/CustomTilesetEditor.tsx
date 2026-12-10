@@ -78,7 +78,7 @@ export function CustomTilesetEditor() {
             onClick={onRemove}
             className="px-2 py-0.5 rounded text-2xs uppercase text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            {t('cesiumGeo.shared.removeButton')}
+            {t('common.remove')}
           </button>
         )}
       </div>

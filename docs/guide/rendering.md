@@ -92,7 +92,8 @@ animate();
 Renderer integrations can opt into the experimental floating-point scene target
 with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
 the SDR canvas before screen-space effects. The scene retains its current
-display-encoded shading, and the built-in viewer uses the direct canvas path.
+display-encoded shading, and the built-in viewer uses the direct canvas path
+unless it is opened with `?perf.rasterHdr=1`, a qualification flag.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.
@@ -728,6 +729,8 @@ canvas.addEventListener('click', async (e) => {
   renderer.render({ selectedIds });
 });
 ```
+
+When restoring a GPU-only scene snapshot, await `renderer.prepareDirectSnapshotPicking(withInstanced)` before committing the adoption. If preparation or `scene.commitDirectSnapshot(adoption)` returns `false`, hydrate the adoption with its source meshes or abandon it and load the geometry normally.
 
 ### Which representation item was picked
 
@@ -1723,3 +1726,9 @@ The viewer streams every camera change to the worker without pausing it. While t
 Visibility filters apply to triangle ownership inside merged batches. Sections, terrain clipping, and World context suspend Render because the worker cannot reproduce those views. The traced scene covers IFC mesh geometry and its basic material inputs. Raster inspection overlays, selection paint, and non-mesh content are outside that scene.
 
 Exposure and grading can update the completed frame without retracing. Lens, lighting, and quality changes restart accumulation and reuse the geometry. Settings persist per set of identified model sources or processed model hashes. Render uses transient settings for unidentified sources and clears them when the model set changes. HDRI files stay in browser storage.
+
+### Render stills
+
+**File → Export → Export rendered image (PNG)**, the command palette and the Render panel open one dialog. It renders the current view at the viewport size, 1080p, 4K or a custom size, and starts Render mode first if it is off. The still is a separate fixed-size MuTracer render with its own camera at the export aspect, so the viewport keeps its own image and samples, unless the still commits changes the viewport's image lacks, which restarts accumulation as above. It uses the current quality preset's sample count, lighting and grading, and the OIDN denoiser. With a Transparent background, the export’s alpha checkbox preserves transparency where no surface was hit. Turn it off to composite the PNG over the viewer colour while the viewport continues to show its checkerboard. The sky background is always opaque.
+
+The dialog refuses sizes the Render worker's GPU device cannot hold: a side above `maxTextureDimension2D`, or more pixels than one storage buffer allows for MuTracer's 48-byte-per-pixel shadow-catcher accumulation, with both dimensions padded to multiples of 16. WebGPU's default limits admit 1080p. 4K needs a storage binding of about 400 MB, so it depends on the limits the adapter reports. While a still renders, the worker queues viewer commands so the scene it converges on cannot change. Stopping the export cancels convergence in the worker, and the viewport's trace resumes.

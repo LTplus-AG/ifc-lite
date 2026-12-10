@@ -239,7 +239,7 @@ export function StatusBar() {
             className="inline-flex h-6 items-center px-2 rounded border border-destructive/40 text-destructive text-2xs uppercase tracking-wider hover:bg-destructive hover:text-destructive-foreground transition-colors"
             title={t('shellChrome.statusBar.cancelStreamTitle')}
           >
-            {t('shellChrome.statusBar.cancelButton')}
+            {t('common.cancel')}
           </button>
         )}
 
@@ -315,9 +315,9 @@ export function StatusBar() {
           {webgpu.checking ? (
             <Spinner size="sm" className="text-muted-foreground" />
           ) : webgpu.supported ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-status-ok" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-foreground" />
           ) : (
-            <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+            <AlertCircle className="h-3.5 w-3.5 text-foreground" />
           )}
           <span className={!webgpu.supported && !webgpu.checking ? 'text-destructive' : ''}>
             {t(

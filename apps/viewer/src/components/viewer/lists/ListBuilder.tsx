@@ -402,14 +402,14 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
       {/* Bottom actions */}
       <div className="flex items-center gap-2 px-3 py-2.5 border-t bg-muted/30">
         <Button size="sm" onClick={handleRun} disabled={!canRun} className="h-8 gap-1.5 text-xs font-medium">
-          <Play className="h-3.5 w-3.5" /> {t('lists.builder.run')}
+          <Play className="h-3.5 w-3.5" /> {t('common.run')}
         </Button>
         <Button variant="outline" size="sm" onClick={handleSave} disabled={!canRun} className="h-8 gap-1.5 text-xs">
-          <Save className="h-3.5 w-3.5" /> {t('lists.builder.save')}
+          <Save className="h-3.5 w-3.5" /> {t('common.save')}
         </Button>
         <div className="flex-1" />
         <Button variant="ghost" size="sm" onClick={onCancel} className="h-8 text-xs">
-          {t('lists.builder.cancel')}
+          {t('common.cancel')}
         </Button>
       </div>
     </div>
@@ -764,8 +764,8 @@ function ColumnEditorPanel({
   return (
     <div className="space-y-2 rounded-md border border-border/60 bg-card p-2.5">
       <div className="flex items-center gap-1.5">
-        <Chip selected={source === 'property'} onClick={() => setSource('property')}>{t('lists.builder.property')}</Chip>
-        <Chip selected={source === 'quantity'} onClick={() => setSource('quantity')}>{t('lists.builder.quantity')}</Chip>
+        <Chip selected={source === 'property'} onClick={() => setSource('property')}>{t('common.property')}</Chip>
+        <Chip selected={source === 'quantity'} onClick={() => setSource('quantity')}>{t('common.quantity')}</Chip>
         {preview.isPattern && (
           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium uppercase tracking-wide text-primary">
             {t('lists.builder.regexBadge')}

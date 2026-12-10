@@ -47,7 +47,7 @@ import { buildStepHeader } from './ifc-creator-header.js';
 import {
   type ElementEmitterContext, type GeometryContext, computeRefDirection,
   emitArbitraryProfile, emitAxis2Placement3D, emitCShapeProfile, emitCartesianPoint,
-  emitCartesianPoint2D, emitCircleHollowProfile, emitCircleProfile, emitDirection,
+  emitCircleHollowProfile, emitCircleProfile, emitDirection,
   emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile, emitLocalPlacement,
   emitProductDefinitionShape, emitProfileDef, emitRectangleHollowProfile,
   emitRectangleProfile, emitShapeRepresentation, emitTShapeProfile, emitUShapeProfile,
@@ -1889,7 +1889,6 @@ export class IfcCreator {
   }
 
   private addCartesianPoint(p: Point3D): number { return emitCartesianPoint(this.emitEntity, p); }
-  private addCartesianPoint2D(p: Point2D): number { return emitCartesianPoint2D(this.emitEntity, p); }
   private addDirection(d: Point3D): number { return emitDirection(this.emitEntity, d); }
   private addAxis2Placement3D(originId: number, axisId?: number, refDirId?: number): number { return emitAxis2Placement3D(this.emitEntity, originId, axisId, refDirId); }
   addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.emitEntity, relativeTo, placement); }

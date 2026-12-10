@@ -7,7 +7,11 @@ import type { ComposedNode } from '../types.js';
 export interface EvaluationMesh {
   /** Bake child name within the occurrence. */
   name: string;
-  /** Flat XYZ in the occurrence frame, in IFCX metres with Z up. */
+  /**
+   * Flat XYZ in IFCX metres with Z up, in the local frame of the bake edge it replaces:
+   * the occurrence frame unless that edge carries its own transform, which IFCX then
+   * applies as it did to the stored mesh.
+   */
   positions: Float64Array;
   /** Flat triplets of vertex indices. */
   indices: Uint32Array;

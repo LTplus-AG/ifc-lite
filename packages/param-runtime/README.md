@@ -20,8 +20,12 @@ try {
 ```
 
 Reuse the evaluator across parses to reuse its worker. A missed deadline
-terminates the worker and rejects outstanding requests. The parser retains
-the stored geometry in that case. Create a new evaluator for later retries.
+terminates the worker and rejects that request; the parser keeps the stored
+geometry. Requests queued behind it for other definitions retry once on a
+fresh worker. The timed-out definition, or a worker that failed to start,
+fails at once for `retryAfterMs` (default 30 seconds) and is retried by the
+same evaluator after that. A new evaluator skips the cooldown, so keep
+reusing the existing one.
 The M0.5 evaluator supports the `ifcx-param` 0.2.1 extrusion slice. A stale
 group with shared generated children keeps its stored bake and reports a
 pending diagnostic.

@@ -188,3 +188,51 @@ fn detects_truncated_eof_and_placement_cycles() {
     assert_eq!(out4.prod_ids, vec![4]);
     assert_eq!(out4.prod_unresolved_parent, vec![3]);
 }
+
+#[test]
+fn handles_long_product_names_non_root_guids_multi_item_body_and_huge_spatial_contain() {
+    let long_name = "W".repeat(1200);
+    // 220,000 elements (> 2.2 MiB single IFCRELCONTAINEDINSPATIALSTRUCTURE record!)
+    let mut huge_refs = String::with_capacity(2_400_000);
+    for i in 1000..221_000u32 {
+        if i > 1000 { huge_refs.push(','); }
+        huge_refs.push('#');
+        huge_refs.push_str(&i.to_string());
+    }
+    let ifc = format!(
+        "DATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+         #3=IFCLOCALPLACEMENT($,#2);\n\
+         #20=IFCREPRESENTATIONMAP(#2,#21);\n\
+         #24=IFCMAPPEDITEM(#20,#25);\n\
+         #26=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#24,#99));\n\
+         #28=IFCSHAPEREPRESENTATION($,'Axis','Curve2D',(#29));\n\
+         #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#28,#26));\n\
+         #30=IFCWALL('0123456789abcdefghijkl',$,'{long_name}',$,$,#3,#27,$);\n\
+         #31=IFCPROPERTYENUMERATION('1123456789abcdefghijkl',('A'),$);\n\
+         #32=IFCRELCONTAINEDINSPATIALSTRUCTURE('2123456789abcdefghijkl',$,$,$,({huge_refs}),#40);\n\
+         ENDSEC;\n"
+    );
+    let mut scanner = UnboundedStreamScanner::new(false);
+    let mut prod_ids = Vec::new();
+    let mut prod_rep_maps = Vec::new();
+    let mut guid_ids = Vec::new();
+    let mut storey40 = 0u32;
+    for (idx, piece) in ifc.as_bytes().chunks(65_536).enumerate() {
+        let out = scanner.process_chunk_internal(piece, (idx * 65_536) as u64, false);
+        prod_ids.extend_from_slice(&out.prod_ids);
+        prod_rep_maps.extend_from_slice(&out.prod_rep_map_ids);
+        guid_ids.extend_from_slice(&out.guid_ids);
+        for (&sid, &cnt) in out.spatial_contain_ids.iter().zip(&out.spatial_contain_counts) {
+            if sid == 40 { storey40 += cnt; }
+        }
+    }
+    let tail = scanner.process_chunk_internal(&[], 0, true);
+    assert!(!tail.truncated_eof);
+    assert_eq!(prod_ids, vec![30], "1200-byte Name wall must not be truncated before rep slot");
+    assert_eq!(prod_rep_maps, vec![20], "multi-item Body (#24,#99) must still resolve repMap #20 over Axis #28");
+    assert!(guid_ids.contains(&30) && guid_ids.contains(&32));
+    assert!(!guid_ids.contains(&31), "non-IfcRoot IFCPROPERTYENUMERATION must never emit a GUID entry");
+    assert_eq!(storey40, 220_000, ">2 MiB IFCRELCONTAINEDINSPATIALSTRUCTURE must stream-count all 220,000 refs");
+}

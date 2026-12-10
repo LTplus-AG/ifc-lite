@@ -10,11 +10,11 @@ use super::unbounded_scan::{
     MAX_SHARED_PLACEMENTS, MAX_SPATIAL_NAME_BYTES, MAX_SPATIAL_NODES,
 };
 use super::unbounded_scan_parse::{
-    build_axis2_affine, compose_affine, count_refs_in_slice, default_rgba8_for_type,
-    extract_guid_hash64, parse_f64_at, parse_ref_at, parse_ref_list_at, parse_step_string_at,
-    parse_vec3_body, rel_kind, spatial_node_kind, top_level_attr, IDENTITY_AFFINE,
-    REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM,
-    REL_TYPES, REL_VOIDS, SPATIAL_PROJECT, SPATIAL_STOREY,
+    build_axis2_affine, compose_affine, default_rgba8_for_type, extract_guid_hash64,
+    is_ifc_root_type, parse_f64_at, parse_ref_at, parse_ref_list_at, parse_step_string_at,
+    parse_vec3_body, rel_kind, spatial_node_kind, IDENTITY_AFFINE, REL_AGGREGATES, REL_CONTAINED,
+    REL_INDEXED_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
+    SPATIAL_PROJECT, SPATIAL_STOREY,
 };
 use super::unbounded_scan_wire::ChunkOutput;
 use ifc_lite_core::is_geometry_job;
@@ -63,10 +63,12 @@ impl UnboundedStreamScanner {
 
         let upper = std::str::from_utf8(&self.rec_type[..self.rec_type_len]).unwrap_or("");
         let body = self.rec_body.as_slice();
-        if let Some(h) = extract_guid_hash64(body) {
-            out.guid_hash_lo.push(h as u32);
-            out.guid_hash_hi.push((h >> 32) as u32);
-            out.guid_ids.push(id);
+        if is_ifc_root_type(upper) {
+            if let Some(h) = extract_guid_hash64(body) {
+                out.guid_hash_lo.push(h as u32);
+                out.guid_hash_hi.push((h >> 32) as u32);
+                out.guid_ids.push(id);
+            }
         }
         match upper {
             "IFCCARTESIANPOINT" => {
@@ -95,7 +97,10 @@ impl UnboundedStreamScanner {
             "IFCMAPPEDITEM" => { if let Some(rm) = parse_ref_at(body, 0) { self.chunk_mapped_items.insert(id, rm); } return; }
             "IFCSHAPEREPRESENTATION" => {
                 parse_ref_list_at(body, 3, &mut self.scratch_refs);
-                if self.scratch_refs.len() == 1 { self.chunk_shape_reps.insert(id, self.scratch_refs[0]); }
+                let mapped = self.scratch_refs.iter().copied()
+                    .find(|item| self.chunk_mapped_items.contains_key(item))
+                    .or_else(|| (self.scratch_refs.len() == 1).then(|| self.scratch_refs[0]));
+                if let Some(item) = mapped { self.chunk_shape_reps.insert(id, item); }
                 return;
             }
             "IFCPRODUCTDEFINITIONSHAPE" => {
@@ -112,12 +117,13 @@ impl UnboundedStreamScanner {
         let rk = rel_kind(upper);
         if rk != 0 {
             if rk == REL_CONTAINED {
-                if let Some(structure_id) = parse_ref_at(body, 5) {
-                    if let Some(elems_slice) = top_level_attr(body, 4) {
-                        let cnt = count_refs_in_slice(elems_slice);
-                        if cnt > 0 {
+                if self.rec_is_contained && self.contained_elem_count > 0
+                    && self.contained_storey_digits > 0 && self.contained_storey_digits <= 10
+                {
+                    if let Ok(structure_id) = u32::try_from(self.contained_storey_id) {
+                        if structure_id > 0 {
                             let entry = self.chunk_spatial_contains.entry(structure_id).or_insert(0);
-                            *entry = entry.saturating_add(cnt);
+                            *entry = entry.saturating_add(self.contained_elem_count);
                         }
                     }
                 }

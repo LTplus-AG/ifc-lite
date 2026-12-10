@@ -202,17 +202,10 @@ pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) {
     }
 }
 
-/// Count `#<digits>` references in a slice without allocating.
-pub(super) fn count_refs_in_slice(slice: &[u8]) -> u32 {
-    let (mut i, len, mut count) = (0usize, slice.len(), 0u32);
-    while i < len {
-        let Some(rel) = memchr::memchr(b'#', &slice[i..]) else { break };
-        i += rel + 1;
-        let start = i;
-        while i < len && slice[i].is_ascii_digit() { i += 1; }
-        if i > start { count = count.saturating_add(1); }
-    }
-    count
+/// Return true iff `upper` is a schema `IfcRoot` subtype (slot 0 is `GlobalId`).
+#[inline]
+pub(super) fn is_ifc_root_type(upper: &str) -> bool {
+    IfcType::from_str(upper).is_subtype_of(IfcType::IfcRoot)
 }
 
 /// Extract and unescape a single-quoted STEP string at `slot` (bounded to 256 bytes).
@@ -328,7 +321,7 @@ pub(super) fn rel_kind(upper: &str) -> u8 {
 #[inline]
 pub(super) fn body_cap_for_type(upper: &str) -> usize {
     match upper {
-        "IFCRELCONTAINEDINSPATIALSTRUCTURE" => 2 * 1024 * 1024,
+        "IFCRELCONTAINEDINSPATIALSTRUCTURE" => 128,
         "IFCRELDEFINESBYPROPERTIES"
         | "IFCRELDEFINESBYTYPE"
         | "IFCRELVOIDSELEMENT"
@@ -352,7 +345,7 @@ pub(super) fn body_cap_for_type(upper: &str) -> usize {
         | "IFCBSPLINESURFACEWITHKNOTS"
         | "IFCBSPLINECURVEWITHKNOTS" => 0,
         "IFCCARTESIANPOINT" | "IFCDIRECTION" => 128,
-        _ => 512,
+        _ => 8192,
     }
 }
 

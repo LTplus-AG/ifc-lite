@@ -35,10 +35,8 @@ import { UnboundedTilePicker, type PreparedPickState } from './unbounded-picker.
 import { createUnboundedPipelines, type UnboundedPipelines } from './unbounded-pipelines.js';
 import { UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
 import {
-  beginUnboundedRenderPass,
-  encodeUnboundedTileFrame,
-  isTileUploadComplete,
-  type UniformRingState,
+  beginUnboundedRenderPass, encodeUnboundedTileFrame, hasTransparentTileInRange,
+  isTileUploadComplete, type UniformRingState,
 } from './unbounded-tile-pass.js';
 import type {
   ResidentUnboundedTile,
@@ -73,6 +71,7 @@ export interface UnboundedTileStats {
 
 export class UnboundedTileLayer implements ExternalTileLayer {
   readonly supportsStageSplit = true;
+  readonly supportsTransparentDepthSplit = true;
   private readonly device: GPUDevice;
   private readonly tilePool: UnboundedGpuPagePool;
   private readonly protoPool: UnboundedGpuPagePool;
@@ -316,7 +315,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     const allowHlod = this.baseVis.isolatedIds === null && stage !== 'transparent';
     const hlodDrawn = allowHlod ? this.hlodBoxes.sync(readyIds) : 0;
     const hasStageWork = stage === 'transparent'
-      ? readyTiles.some((t) => t.transparentPages.length > 0 || t.instancedGroups.some((g) => g.transparent))
+      ? hasTransparentTileInRange(readyTiles, input.frame.getCameraWorld(), input.frame.getViewProjection().m, input.transparentDepthRange)
       : (readyTiles.length > 0 || hlodDrawn > 0);
     if (!hasStageWork) {
       if (input.resolveTarget) beginUnboundedRenderPass(input).end();

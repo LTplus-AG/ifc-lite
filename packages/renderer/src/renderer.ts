@@ -237,7 +237,7 @@ import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
-import { encodeExternalTileLayer, pickRectWithExternalTileLayer, pickWithExternalTileLayer, spliceExternalOpaqueBeforeTransparent, type ExternalTileLayer } from './external-tile-layer.js';
+import { computeNativeTransparentSplitDepth, encodeExternalTileLayer, pickRectWithExternalTileLayer, pickWithExternalTileLayer, spliceExternalOpaqueBeforeTransparent, type ExternalTileLayer } from './external-tile-layer.js';
 
 /**
  * Main renderer class
@@ -2194,8 +2194,8 @@ export class Renderer {
             pass.setPipeline(boundPipeline);
             const bindPipeline = (next: GPURenderPipeline): void => { if (next !== boundPipeline) { pass.setPipeline(next); boundPipeline = next; } };
             // #8564: a splat frame holds every draw from its first transparent one to the pass end for the nearest-glass split, in order.
-            let mainPass = pass, held = false, extOpaqueDone = false;
-            const holdGlass = (transparent: boolean): void => { if (this.externalTileLayer?.supportsStageSplit && transparent && !extOpaqueDone) { extOpaqueDone = true; const r = spliceExternalOpaqueBeforeTransparent(pass, this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, colorAttachments, boundPipeline, this.pipeline!, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options); pass = mainPass = r.pass; frameDrawCalls += r.drawCalls; } if (held || !glass) return; held = true; mainPass = pass; if (glass.begin(transparent)) { pass = glass.pass; pass.setPipeline(boundPipeline); } };
+            let mainPass = pass, held = false, extOpaqueDone = false, extSplitNdcZ: number | undefined;
+            const holdGlass = (transparent: boolean, splitDepth?: number): void => { if (this.externalTileLayer?.supportsStageSplit && transparent && !extOpaqueDone) { extOpaqueDone = true; extSplitNdcZ = splitDepth; const r = spliceExternalOpaqueBeforeTransparent(pass, this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, colorAttachments, boundPipeline, this.pipeline!, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options, splitDepth); pass = mainPass = r.pass; frameDrawCalls += r.drawCalls; } if (held || !glass) return; held = true; mainPass = pass; if (glass.begin(transparent)) { pass = glass.pass; pass.setPipeline(boundPipeline); } };
 
             // Bind the global lighting environment at group(1) AFTER any sky
             // draw. The sky pipeline's layout (its own group(0), no group(1))
@@ -2680,7 +2680,7 @@ export class Renderer {
                             renderBatch(subBatch, true); // one draw call for the whole subset
                         }
                     }
-                    if (transparentSubBatches.length > 0) holdGlass(true);
+                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? visibleInstanced : []));
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
                         renderBatch(subBatch);
@@ -2708,7 +2708,7 @@ export class Renderer {
                 // shader's opacity routing so only translucent occurrences draw here.
                 const instancedTransparentPipeline = this.pipeline.getInstancedTransparentPipeline();
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
-                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent);
+                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? visibleInstanced : []));
                 if (instancedTransparent) {
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
                     bindPipeline(instancedTransparentPipeline);
@@ -2793,7 +2793,7 @@ export class Renderer {
                 }
 
                 // Render transparent meshes with transparent pipeline (alpha blending)
-                holdGlass(transparentMeshes.length > 0);
+                holdGlass(transparentMeshes.length > 0, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentMeshes));
                 if (transparentMeshes.length > 0) {
                     pass.setPipeline(this.pipeline.getTransparentPipeline());
                     for (const mesh of transparentMeshes) {
@@ -2857,7 +2857,7 @@ export class Renderer {
 
             if (glass && pass !== mainPass) { pass = mainPass; glass.end(mainPass); }
             pass.end();
-            if (this.externalTileLayer) frameDrawCalls += encodeExternalTileLayer(this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, useMSAA && !splatFrame ? sceneColorView : undefined, this.pipeline, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options, extOpaqueDone ? 'transparent' : 'all').drawCalls;
+            if (this.externalTileLayer) frameDrawCalls += encodeExternalTileLayer(this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, useMSAA && !splatFrame ? sceneColorView : undefined, this.pipeline, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options, extOpaqueDone ? 'transparent' : 'all', extOpaqueDone && this.externalTileLayer.supportsTransparentDepthSplit && extSplitNdcZ !== undefined ? { minNdcZ: extSplitNdcZ } : undefined).drawCalls;
             if (splatFrame) this.gaussianLayer.encode({ encoder, colorView: useMSAA ? msaaView : sceneColorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox },
                 recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: this.pipeline.visibility, initialBindGroups: [[1, this.pipeline.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
 

@@ -127,6 +127,25 @@ function tileCameraDepthKey(
   return { ndcZ, distSq };
 }
 
+export function hasTransparentTileInRange(
+  tiles: readonly ResidentUnboundedTile[],
+  eye: readonly [number, number, number],
+  vp: Float32Array,
+  range?: { minNdcZ?: number; maxNdcZ?: number },
+): boolean {
+  for (const tile of tiles) {
+    const hasTrans = (Boolean(tile.productBuffer) && tile.transparentPages.length > 0)
+      || tile.instancedGroups.some((g) => g.transparent);
+    if (!hasTrans) continue;
+    if (!range) return true;
+    const { ndcZ } = tileCameraDepthKey(tile, eye, vp);
+    if (range.minNdcZ !== undefined && ndcZ < range.minNdcZ) continue;
+    if (range.maxNdcZ !== undefined && ndcZ >= range.maxNdcZ) continue;
+    return true;
+  }
+  return false;
+}
+
 export function recordUnboundedPassDraws(
   pass: GPURenderPassEncoder,
   pipes: UnboundedPipelines,
@@ -139,6 +158,7 @@ export function recordUnboundedPassDraws(
   stage: 'all' | 'opaque' | 'transparent' = 'all',
   eye?: readonly [number, number, number],
   vp?: Float32Array,
+  transparentDepthRange?: { minNdcZ?: number; maxNdcZ?: number },
 ): { drawCalls: number; triangles: number } {
   let drawCalls = 0;
   let triangles = 0;
@@ -185,7 +205,13 @@ export function recordUnboundedPassDraws(
     const transTiles = drawableTiles
       .filter(({ tile }) => (Boolean(tile.productBuffer) && tile.transparentPages.length > 0)
         || (Boolean(uniformOnlyBg) && tile.instancedGroups.some((g) => g.transparent)))
-      .map((entry) => ({ ...entry, depth: eye && vp ? tileCameraDepthKey(entry.tile, eye, vp) : { ndcZ: 0, distSq: 0 } }));
+      .map((entry) => ({ ...entry, depth: eye && vp ? tileCameraDepthKey(entry.tile, eye, vp) : { ndcZ: 0, distSq: 0 } }))
+      .filter(({ depth }) => {
+        if (!transparentDepthRange) return true;
+        if (transparentDepthRange.minNdcZ !== undefined && depth.ndcZ < transparentDepthRange.minNdcZ) return false;
+        if (transparentDepthRange.maxNdcZ !== undefined && depth.ndcZ >= transparentDepthRange.maxNdcZ) return false;
+        return true;
+      });
     if (eye && vp && transTiles.length > 1) {
       transTiles.sort((a, b) => (a.depth.ndcZ - b.depth.ndcZ) || (b.depth.distSq - a.depth.distSq) || (a.tile.tileId - b.tile.tileId));
     }
@@ -273,7 +299,7 @@ export function encodeUnboundedTileFrame(opts: {
   const drawn = recordUnboundedPassDraws(
     pass, pipes, drawableTiles, opts.prototypes, opts.hlodBoxes, hlodValid,
     uniforms.uniformOnlyBg, (tile) => getOrCreateTileFlatBg(device, tile, uBuf, pipes.flatLayout, uniforms.epoch),
-    stage, eye, vp,
+    stage, eye, vp, input.transparentDepthRange,
   );
   pass.end();
   return drawn;

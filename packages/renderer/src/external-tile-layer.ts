@@ -56,6 +56,8 @@ export interface ExternalTileEncodeInput {
   clip?: ExternalTileClipState;
   /** Optional stage split when native transparent geometry requires external opaques beforehand. */
   stage?: 'all' | 'opaque' | 'transparent';
+  /** Optional reverse-Z NDC depth window `[minNdcZ, maxNdcZ)` for interleaving transparent tiles before/after native glass. */
+  transparentDepthRange?: { minNdcZ?: number; maxNdcZ?: number };
 }
 
 export interface ExternalTilePickInput {
@@ -111,6 +113,8 @@ export interface ExternalPickRectPrePass {
 export interface ExternalTileLayer {
   /** Set to `true` when `encode()` honors `input.stage` (`'opaque'` vs `'transparent'`). */
   readonly supportsStageSplit?: boolean;
+  /** Set to `true` when `encode()` honors `input.transparentDepthRange` (`[minNdcZ, maxNdcZ)`) on `'transparent'` stages. */
+  readonly supportsTransparentDepthSplit?: boolean;
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
   /** Optional rectangle marquee pick returning globally unique federated IDs (`localId + idOffset`). */
@@ -129,11 +133,45 @@ export interface ExternalTileLayer {
 function toClipState(clip?: PickClipState, clearOmittedExclusions = false): ExternalTileClipState | undefined {
   if (!clip) return undefined;
   return {
-    sectionPlane: clip.sectionPlane ?? null,
-    extraPlanes: clip.extraPlanes ?? null,
-    clipBox: clip.clipBox ?? null,
+    sectionPlane: clip.sectionPlane ?? null, extraPlanes: clip.extraPlanes ?? null, clipBox: clip.clipBox ?? null,
     sectionExcludedIds: clearOmittedExclusions ? (clip.sectionExcludedIds ?? null) : clip.sectionExcludedIds,
   };
+}
+
+export interface NativeTransparentDepthSource {
+  bounds?: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null;
+  rteOrigin?: readonly [number, number, number];
+  transform?: { m: Float32Array };
+}
+
+/** Reverse-Z NDC midpoint of native transparent drawables so rear external transparent tiles draw before native glass. */
+export function computeNativeTransparentSplitDepth(
+  frame: RelativeToEyeFrame,
+  ...groups: ReadonlyArray<readonly NativeTransparentDepthSource[]>
+): number | undefined {
+  const eye = frame.getCameraWorld(), vp = frame.getViewProjection().m;
+  let minZ = Infinity, maxZ = -Infinity, count = 0;
+  for (const list of groups) {
+    for (const item of list) {
+      let wx: number, wy: number, wz: number;
+      if (item.bounds) {
+        wx = (item.bounds.min[0] + item.bounds.max[0]) * 0.5;
+        wy = (item.bounds.min[1] + item.bounds.max[1]) * 0.5;
+        wz = (item.bounds.min[2] + item.bounds.max[2]) * 0.5;
+      } else if (item.rteOrigin) { [wx, wy, wz] = item.rteOrigin; }
+      else if (item.transform) { wx = item.transform.m[12]!; wy = item.transform.m[13]!; wz = item.transform.m[14]!; }
+      else continue;
+      const cx = wx - eye[0], cy = wy - eye[1], cz = wz - eye[2];
+      const wClip = vp[3]! * cx + vp[7]! * cy + vp[11]! * cz + vp[15]!;
+      if (wClip <= 1e-6) continue;
+      const ndcZ = (vp[2]! * cx + vp[6]! * cy + vp[10]! * cz + vp[14]!) / wClip;
+      if (!Number.isFinite(ndcZ)) continue;
+      if (ndcZ < minZ) minZ = ndcZ;
+      if (ndcZ > maxZ) maxZ = ndcZ;
+      count++;
+    }
+  }
+  return count > 0 ? (minZ + maxZ) * 0.5 : undefined;
 }
 
 /** Shared `Renderer.render()` bridge keeping `renderer.ts` under its module-size budget. */
@@ -143,6 +181,7 @@ export function encodeExternalTileLayer(
   pipeline: RenderPipeline, colorFormat: GPUTextureFormat, canvas: HTMLCanvasElement,
   camera: Camera, frame: RelativeToEyeFrame, clip: PickClipState, options: RenderOptions,
   stage: 'all' | 'opaque' | 'transparent' = 'all',
+  transparentDepthRange?: { minNdcZ?: number; maxNdcZ?: number },
 ): { drawCalls: number; triangles: number; resolved?: boolean } {
   const res = layer.encode({
     device, encoder, colorView, resolveTarget,
@@ -152,7 +191,7 @@ export function encodeExternalTileLayer(
     selectedExpressId: options.selectedId ?? null,
     // Mirror the native pass: omitted RenderOptions sets mean cleared (null), not retained.
     selectedIds: options.selectedIds ?? null, hiddenIds: options.hiddenIds ?? null, isolatedIds: options.isolatedIds ?? null,
-    clip: toClipState(clip, true), stage,
+    clip: toClipState(clip, true), stage, ...(transparentDepthRange ? { transparentDepthRange } : {}),
   });
   // Guarantee MSAA scene resolve even when an installed ExternalTileLayer draws nothing and opens no pass.
   if (resolveTarget && res.resolved !== true) {
@@ -162,29 +201,33 @@ export function encodeExternalTileLayer(
 }
 
 /**
- * Splice external opaque tiles between native opaque and native transparent draws so
- * streamed opaque geometry behind native depth-write-disabled glass writes depth before
- * glass alpha-blends over it.
+ * Splice external opaque tiles (and any external transparent tiles farther than
+ * native transparent geometry) between native opaque and native transparent draws.
  */
 export function spliceExternalOpaqueBeforeTransparent(
   pass: GPURenderPassEncoder, layer: ExternalTileLayer, device: GPUDevice, encoder: GPUCommandEncoder,
   colorView: GPUTextureView, colorAttachments: readonly GPURenderPassColorAttachment[], boundPipeline: GPURenderPipeline,
   pipeline: RenderPipeline, colorFormat: GPUTextureFormat, canvas: HTMLCanvasElement,
   camera: Camera, frame: RelativeToEyeFrame, clip: PickClipState, options: RenderOptions,
+  nativeTransparentSplitNdcZ?: number,
 ): { pass: GPURenderPassEncoder; drawCalls: number; spliced: boolean } {
   if (!layer.supportsStageSplit) return { pass, drawCalls: 0, spliced: false };
   pass.end();
-  const drawCalls = encodeExternalTileLayer(
+  let drawCalls = encodeExternalTileLayer(
     layer, device, encoder, colorView, undefined, pipeline,
     colorFormat, canvas, camera, frame, clip, options, 'opaque',
   ).drawCalls;
+  if (layer.supportsTransparentDepthSplit && nativeTransparentSplitNdcZ !== undefined) {
+    drawCalls += encodeExternalTileLayer(
+      layer, device, encoder, colorView, undefined, pipeline,
+      colorFormat, canvas, camera, frame, clip, options, 'transparent', { maxNdcZ: nativeTransparentSplitNdcZ },
+    ).drawCalls;
+  }
   const hasStencil = pipeline.getDepthFormat().includes('stencil');
   const resumed = pipeline.visibility.resume(encoder, {
     colorAttachments: colorAttachments.map((att) => ({ ...att, loadOp: 'load' as const })),
     depthStencilAttachment: {
-      view: pipeline.getDepthTextureView(),
-      depthLoadOp: 'load',
-      depthStoreOp: 'store',
+      view: pipeline.getDepthTextureView(), depthLoadOp: 'load', depthStoreOp: 'store',
       ...(hasStencil ? { stencilLoadOp: 'load' as const, stencilStoreOp: 'discard' as const } : {}),
     },
   });
@@ -194,20 +237,10 @@ export function spliceExternalOpaqueBeforeTransparent(
   return { pass: resumed, drawCalls, spliced: true };
 }
 
-/**
- * Merge native and external rectangle pick buffers rendered against a shared
- * reverse-Z `depth32float` target (external pass first with `clear`, native pass
- * second with `load` + `greater`). Any non-zero native sample beat external depth
- * at that pixel; zero native sample yields to the visible external pixel.
- */
+/** Merge native and external rectangle pick buffers rendered against a shared reverse-Z depth target. */
 export function mergePickRectSamples(
-  nativeView: Uint32Array,
-  nativeStridePx: number,
-  extView: Uint32Array | null,
-  extStridePx: number,
-  rectW: number,
-  rectH: number,
-  resolveNative: (sample: number) => number | null,
+  nativeView: Uint32Array, nativeStridePx: number, extView: Uint32Array | null, extStridePx: number,
+  rectW: number, rectH: number, resolveNative: (sample: number) => number | null,
 ): Set<number> {
   const ids = new Set<number>();
   for (let y = 0; y < rectH; y++) {
@@ -228,24 +261,19 @@ export function mergePickRectSamples(
 }
 
 function finiteDepthMetric(
-  point: { x: number; y: number; z: number } | undefined,
-  eye: { x: number; y: number; z: number },
+  point: { x: number; y: number; z: number } | undefined, eye: { x: number; y: number; z: number },
   viewDir?: { x: number; y: number; z: number } | null,
 ): number | null {
   if (!point) return null;
   const dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
-  const d = viewDir
-    ? dx * viewDir.x + dy * viewDir.y + dz * viewDir.z
-    : dx * dx + dy * dy + dz * dz;
+  const d = viewDir ? dx * viewDir.x + dy * viewDir.y + dz * viewDir.z : dx * dx + dy * dy + dz * dz;
   return Number.isFinite(d) ? d : null;
 }
 
 /** Return whichever pick hit lies nearer along the camera view direction (or radially if no direction is supplied). */
 export function chooseCloserPick(
-  extHit: PickResult | null,
-  nativeHit: PickResult | null,
-  cameraPos: { x: number; y: number; z: number },
-  viewDir?: { x: number; y: number; z: number } | null,
+  extHit: PickResult | null, nativeHit: PickResult | null,
+  cameraPos: { x: number; y: number; z: number }, viewDir?: { x: number; y: number; z: number } | null,
 ): PickResult | null {
   if (!extHit) return nativeHit;
   if (!nativeHit) return extHit;
@@ -258,15 +286,8 @@ export function chooseCloserPick(
 
 /** Shared `Renderer.pick()` bridge capturing the RTE camera snapshot, active clip state, and pick visibility options. */
 export async function pickExternalTileLayer(
-  layer: ExternalTileLayer,
-  device: GPUDevice,
-  canvas: HTMLCanvasElement,
-  camera: Camera,
-  x: number,
-  y: number,
-  clip?: PickClipState,
-  options?: PickOptions,
-  isLayerActive?: () => boolean,
+  layer: ExternalTileLayer, device: GPUDevice, canvas: HTMLCanvasElement, camera: Camera,
+  x: number, y: number, clip?: PickClipState, options?: PickOptions, isLayerActive?: () => boolean,
 ): Promise<PickResult | null> {
   if (options?.isStreaming || (isLayerActive && !isLayerActive()) || !isPointRteFrameAvailable(camera)) return null;
   const rect = canvas.getBoundingClientRect();
@@ -288,16 +309,9 @@ export async function pickExternalTileLayer(
 
 /** Run external tile pick and native pick against the same camera frame and return whichever hit is nearer. */
 export async function pickWithExternalTileLayer(
-  layer: ExternalTileLayer,
-  device: GPUDevice,
-  canvas: HTMLCanvasElement,
-  camera: Camera,
-  x: number,
-  y: number,
-  clip: PickClipState,
-  options: PickOptions | undefined,
-  pickNative: () => Promise<PickResult | null>,
-  isLayerActive?: () => boolean,
+  layer: ExternalTileLayer, device: GPUDevice, canvas: HTMLCanvasElement, camera: Camera,
+  x: number, y: number, clip: PickClipState, options: PickOptions | undefined,
+  pickNative: () => Promise<PickResult | null>, isLayerActive?: () => boolean,
 ): Promise<PickResult | null> {
   if (options?.isStreaming) return null;
   const pos = camera.getPosition();
@@ -325,18 +339,9 @@ export async function pickWithExternalTileLayer(
  * contract where each loaded model owns a non-overlapping `idOffset` range).
  */
 export async function pickRectWithExternalTileLayer(
-  layer: ExternalTileLayer,
-  device: GPUDevice,
-  canvas: HTMLCanvasElement,
-  camera: Camera,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  clip: PickClipState,
-  options: PickOptions | undefined,
-  pickNativeRect: (prePass?: ExternalPickRectPrePass) => Promise<Set<number>>,
-  isLayerActive?: () => boolean,
+  layer: ExternalTileLayer, device: GPUDevice, canvas: HTMLCanvasElement, camera: Camera,
+  x0: number, y0: number, x1: number, y1: number, clip: PickClipState, options: PickOptions | undefined,
+  pickNativeRect: (prePass?: ExternalPickRectPrePass) => Promise<Set<number>>, isLayerActive?: () => boolean,
 ): Promise<Set<number>> {
   if (options?.isStreaming) return new Set();
   const active = () => !isLayerActive || isLayerActive();

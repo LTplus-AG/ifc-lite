@@ -2402,4 +2402,98 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(defHit?.modelIndex, 4);
     layerM4.destroy();
   });
+
+  it('orders rear external transparent tiles before native glass and near external transparent tiles after (#13178)', async () => {
+    const {
+      computeNativeTransparentSplitDepth,
+      encodeExternalTileLayer,
+      spliceExternalOpaqueBeforeTransparent,
+    } = await import('./external-tile-layer.js');
+    const { Camera } = await import('./camera.js');
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const makeTransTile = (tileId: number, z: number): UnboundedTilePayload => ({
+      tileId, originYup: [0, 0, z], boundsMin: [-2, -2, z - 1], boundsMax: [2, 2, z + 1],
+      opaquePages: [],
+      transparentPages: [{ vertices: makeFlatTriangleBytes(0, 0), indices: Uint16Array.from([0, 1, 2]), vertexCount: 3 }],
+      productIds: Uint32Array.from([tileId]), productColors: Uint32Array.from([0x803388ff]),
+      prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+    });
+    // Tile 1 = rear transparent (z=5, behind native glass at z=12); Tile 2 = near transparent (z=16, in front of native glass);
+    // Tile 3 = opaque wall (z=8).
+    assert.equal(layer.uploadTile(makeTransTile(1, 5)), true);
+    assert.equal(layer.uploadTile(makeTransTile(2, 16)), true);
+    assert.equal(layer.uploadTile(makeTilePayload(3, { originYup: [0, 0, 8], productIds: [3], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+
+    const snap = makeCameraFrame([0, 0, 20]);
+    const splitNdcZ = computeNativeTransparentSplitDepth(snap, [{ bounds: { min: [-2, -2, 11.5], max: [2, 2, 12.5] } }]);
+    assert.ok(splitNdcZ !== undefined && Number.isFinite(splitNdcZ), 'native glass bounds must yield a finite reverse-Z split depth');
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20); camera.setTarget(0, 0, 0); camera.setAspect(64 / 48);
+    const enc = fake.device.createCommandEncoder();
+    const order: string[] = [];
+    const mainPass = { end() { order.push('native-opaque-end'); } } as unknown as GPURenderPassEncoder;
+    const resumedPass = {
+      setPipeline() {}, setBindGroup() {},
+      end() { order.push('native-glass-end'); },
+    } as unknown as GPURenderPassEncoder;
+    const fakePipeline = {
+      getDepthTextureView: () => ({ label: 'd' }),
+      getDepthFormat: () => 'depth32float' as GPUTextureFormat,
+      getSampleCount: () => 1,
+      getEnvironmentBindGroup: () => ({ label: 'env' }),
+      visibility: { resume: () => { order.push('native-glass-resume'); return resumedPass; } },
+    } as unknown as Parameters<typeof spliceExternalOpaqueBeforeTransparent>[7];
+    const fakeCanvas = { width: 64, height: 48 } as unknown as HTMLCanvasElement;
+    const colorView = { label: 'c' } as unknown as GPUTextureView;
+
+    const passesBefore = fake.passes.length;
+    const spliced = spliceExternalOpaqueBeforeTransparent(
+      mainPass, layer, fake.device, enc, colorView,
+      [{ view: colorView, loadOp: 'clear', storeOp: 'store' }],
+      {} as GPURenderPipeline, fakePipeline, 'bgra8unorm', fakeCanvas, camera, snap, {}, {}, splitNdcZ,
+    );
+    assert.equal(spliced.spliced, true);
+    // Before native glass resumes: pass 0 draws opaque tile 3, pass 1 draws ONLY rear transparent tile 1 (1 draw call).
+    const prePasses = fake.passes.slice(passesBefore);
+    assert.equal(prePasses.length, 2, 'splice must run external opaque + rear external transparent before native glass');
+    assert.ok(prePasses[0]!.pipelines.includes('unbounded-flat-opaque') && !prePasses[0]!.pipelines.includes('unbounded-flat-transparent'));
+    assert.equal(prePasses[0]!.draws.length, 1);
+    assert.deepEqual(prePasses[1]!.pipelines, ['unbounded-flat-transparent']);
+    assert.equal(prePasses[1]!.draws.length, 1, 'only rear transparent tile 1 (behind native glass) draws before native glass');
+    const rearVbOffset = prePasses[1]!.vertexBuffers[0]!.offset;
+
+    spliced.pass.end();
+    const postPassesBefore = fake.passes.length;
+    const postRes = encodeExternalTileLayer(
+      layer, fake.device, enc, colorView, undefined, fakePipeline, 'bgra8unorm', fakeCanvas,
+      camera, snap, {}, {}, 'transparent', { minNdcZ: splitNdcZ },
+    );
+    assert.equal(postRes.drawCalls, 1, 'only near transparent tile 2 (in front of native glass) draws after native glass');
+    const postPass = fake.passes[postPassesBefore]!;
+    assert.deepEqual(postPass.pipelines, ['unbounded-flat-transparent']);
+    const nearVbOffset = postPass.vertexBuffers[0]!.offset;
+    assert.ok(nearVbOffset > rearVbOffset, 'near tile 2 (uploaded second) must draw after native glass while rear tile 1 drew before');
+    assert.deepEqual(order, ['native-opaque-end', 'native-glass-resume', 'native-glass-end']);
+    assert.equal(layer.getStats().visibleDrawCalls, 3, 'total frame draw calls sum opaque + rear transparent + near transparent once each');
+
+    // A custom ExternalTileLayer without supportsTransparentDepthSplit must NOT receive a pre-native transparent call.
+    const customStages: string[] = [];
+    const customLayer: ExternalTileLayer = {
+      supportsStageSplit: true,
+      encode(input) { customStages.push(input.stage ?? 'all'); return { drawCalls: 1, triangles: 1 }; },
+      async pick() { return null; },
+      getResidentGpuBytes() { return 0; },
+      getTriangleCount() { return 0; },
+      destroy() {},
+    };
+    spliceExternalOpaqueBeforeTransparent(
+      mainPass, customLayer, fake.device, enc, colorView,
+      [{ view: colorView, loadOp: 'clear', storeOp: 'store' }],
+      {} as GPURenderPipeline, fakePipeline, 'bgra8unorm', fakeCanvas, camera, snap, {}, {}, splitNdcZ,
+    );
+    assert.deepEqual(customStages, ['opaque'], 'layer without supportsTransparentDepthSplit must only receive opaque pre-splice');
+    layer.destroy();
+  });
 });

@@ -1,0 +1,12 @@
+diff --git a/rust/export/src/gltf/bounded_write.rs b/rust/export/src/gltf/bounded_write.rs
+--- a/rust/export/src/gltf/bounded_write.rs
++++ b/rust/export/src/gltf/bounded_write.rs
+@@ -189,7 +189,7 @@
+         let mut io = idx_base + w.idx_off as usize;
+         if *small {
+             for &i in indices {
+-                out[io..io + 2].copy_from_slice(&((i as u16) & 0x7fff).to_le_bytes());
++                out[io..io + 2].copy_from_slice(&(i as u16).to_le_bytes());
+                 io += 2;
+             }
+         } else {

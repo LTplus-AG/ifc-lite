@@ -4,7 +4,16 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
-import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
+import {
+  absorbCompactExactBounds,
+  adoptCompactMeshes,
+  boundsView,
+  decodeCompactMesh,
+  decodeCompactPositionsIndices,
+  decodeCompactPositionsIndicesInto,
+  processBatchBounds,
+  type CompactDecodeArena,
+} from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
 import { compactDecodedArrays, compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
 import { CoordinateHandler } from './coordinate-handler.js';
@@ -366,5 +375,62 @@ describe('the eager part before the decoder is loaded', () => {
     compactMesh.adoptCompactMeshes(meshes, [payload]);
     expect(meshes[0].compact).toMatchObject({ payload, row: 0 });
     expect(meshTriangleCount(meshes[0])).toBe(12);
+  });
+
+  it('decodeCompactPositionsIndices matches decodeCompactMesh + world origin bit-for-bit without hydrating cells', async () => {
+    await loadCompactGeometry();
+    for (const normalModes of [undefined, true as const]) {
+      const [mesh] = adopted([testCompactBox(7, [100.25, -42.5, 13.75], 2)]);
+      if (normalModes) mesh.compact!.payload.normalModes = true;
+      const before = compactHydrationStats().meshes;
+      const placedOrigin: [number, number, number] = [100.5, -42.25, 14.0];
+
+      const fast = decodeCompactPositionsIndices(mesh.compact!, mesh.compact!.origin, placedOrigin);
+      // Must NOT hydrate the shell cache!
+      expect(compactHydrationStats().meshes).toBe(before);
+      expect(compactDecodedArrays(mesh)).toEqual([]);
+
+      // Compare bit-for-bit against decodeCompactMesh + worldFramePositions (f32 store)
+      const full = decodeCompactMesh(mesh.compact!, mesh.compact!.origin);
+      const expectedPos = new Float32Array(full.positions.length);
+      for (let i = 0; i < full.positions.length; i += 3) {
+        expectedPos[i] = full.positions[i] + placedOrigin[0];
+        expectedPos[i + 1] = full.positions[i + 1] + placedOrigin[1];
+        expectedPos[i + 2] = full.positions[i + 2] + placedOrigin[2];
+      }
+      expect(Array.from(fast.indices)).toEqual(Array.from(full.indices));
+      expect(Array.from(fast.positions)).toEqual(Array.from(expectedPos));
+    }
+  });
+
+  it('absorbCompactExactBounds and decodeCompactPositionsIndicesInto match exact decoded f32 bounds without hydrating', async () => {
+    await loadCompactGeometry();
+    const [m1, m2] = adopted([testCompactBox(11, [10.25, -3.5, 2], 1.5), testCompactBox(12, [20, 4, -1], 2)]);
+    const before = compactHydrationStats().meshes;
+    const placed: [number, number, number] = [0.125, -0.375, 0.25];
+    const acc = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    absorbCompactExactBounds(m1.compact!, m1.compact!.origin ?? [0, 0, 0], placed, acc);
+    absorbCompactExactBounds(m2.compact!, m2.compact!.origin ?? [0, 0, 0], placed, acc);
+    expect(compactHydrationStats().meshes).toBe(before);
+    expect(compactDecodedArrays(m1)).toEqual([]);
+    expect(compactDecodedArrays(m2)).toEqual([]);
+
+    const arena: CompactDecodeArena = { positions: new Float32Array(0), posLen: 0, indices: new Uint32Array(0), idxLen: 0 };
+    const v1 = decodeCompactPositionsIndicesInto(m1.compact!, m1.compact!.origin ?? [0, 0, 0], placed, arena, 0);
+    const v2 = decodeCompactPositionsIndicesInto(m2.compact!, m2.compact!.origin ?? [0, 0, 0], placed, arena, v1);
+    expect(v1).toBeGreaterThan(0);
+    expect(v2).toBeGreaterThan(0);
+    expect(arena.posLen).toBe((v1 + v2) * 3);
+    expect(arena.idxLen).toBe(72);
+    expect(compactHydrationStats().meshes).toBe(before);
+
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < arena.posLen; i += 3) {
+      const x = arena.positions[i], y = arena.positions[i + 1], z = arena.positions[i + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    expect(Array.from(acc)).toEqual([minX, minY, minZ, maxX, maxY, maxZ]);
   });
 });

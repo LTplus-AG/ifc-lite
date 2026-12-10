@@ -114,4 +114,24 @@ describe('materializeShardOccurrences', () => {
     // f64 canonical anchor precision survives on the rotated far-translated occurrence.
     for (const v of first[0].origin.slice(0, 2)) assert.notEqual(v, Math.fround(v));
   });
+
+  it('getInstancedClashSnapshot exposes live templates/entityMap without copying and empties after releaseGeometryData', () => {
+    const scene = new Scene();
+    scene.addInstancedShard(device(), shard(), 3);
+    const snap = scene.getInstancedClashSnapshot();
+    assert.equal(snap.entityMap.size, 2);
+    assert.equal(snap.isSuppressed(11), false);
+    const occ11 = snap.entityMap.get(11);
+    assert.ok(occ11 && occ11.length === 1);
+    const tpl = snap.templates[occ11[0].templateIndex];
+    assert.ok(tpl && tpl.positions.length === 9 && tpl.indices.length === 3);
+    assert.equal(tpl.modelIndex, 3);
+    // Repeated reads share the exact template buffer references (zero copies).
+    assert.equal(scene.getInstancedClashSnapshot().templates[occ11[0].templateIndex]?.positions, tpl.positions);
+
+    scene.releaseGeometryData();
+    const afterRelease = scene.getInstancedClashSnapshot();
+    assert.equal(afterRelease.templates.length, 0);
+    assert.equal(afterRelease.entityMap.size, 0);
+  });
 });

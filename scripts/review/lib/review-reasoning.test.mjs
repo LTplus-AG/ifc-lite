@@ -18,6 +18,10 @@ test('cheap and balanced profiles use supported settings and preserve high reaso
   assert.deepEqual(reviewReasoning('anthropic/claude-opus-5.5', 'cheap-defaults'), { effort: 'high' });
   assert.deepEqual(reviewReasoning('anthropic/claude-opus-5.5', 'balanced'), { effort: 'medium' });
   assert.deepEqual(reviewReasoning('gpt-6.2-sol', 'balanced'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('openai/gpt-6-luna', 'judge'), { effort: 'low' });
+  assert.deepEqual(reviewReasoning('anthropic/claude-haiku-5.5', 'judge'), { effort: 'low' });
+  assert.deepEqual(reviewReasoning('deepseek/deepseek-v4-flash', 'judge'), { enabled: false });
+  assert.deepEqual(reviewReasoning('google/gemini-3.5-flash-lite', 'judge'), { effort: 'minimal' });
   assert.deepEqual(reviewReasoning('openai/gpt-6-luna'), { effort: 'high' });
   assert.throws(() => reviewReasoning('openai/gpt-6-luna', 'low'), /Unknown review reasoning profile/);
 });

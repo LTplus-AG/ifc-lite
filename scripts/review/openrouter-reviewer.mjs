@@ -5,6 +5,7 @@
 
 import { appendTelemetry, costRecord } from './lib/review-telemetry.mjs';
 import { buildOpenRouterMessages, MAX_CLI_SYSTEM_PROMPT_BYTES } from './lib/prompt-parts.mjs';
+import { reviewReasoning } from './lib/review-reasoning.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
@@ -18,9 +19,10 @@ import { redactSecrets } from './lib/redact-secrets.mjs';
  * model in the list is tried before giving up. All three are verified present
  * on OpenRouter's /models list at the time this was written.
  */
+// Kept at 3 models (3 * 300s + 30s = 930s < 1200s job timeout) so a stalled
+// OpenRouter chain still leaves headroom for direct OpenAI fallback.
 export const OPENROUTER_REVIEW_MODELS_DEFAULT = [
   'openai/gpt-6.1-terra',
-  'openai/gpt-6.2-sol',
   'anthropic/claude-sonnet-5.5',
   'openai/gpt-6-luna',
 ];
@@ -161,14 +163,15 @@ export function resolveModelChain({ modelsRaw, modelRaw, defaults }) {
  * reports it in the posted envelope rather than leaving "which model" a
  * mystery on a run that used the third choice.
  */
-export async function requestOpenRouterReviewChain({ prompt, systemPrompt = null, apiKey, models, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoning = { effort: 'high' }, onTelemetry = () => {} }) {
+export async function requestOpenRouterReviewChain({ prompt, systemPrompt = null, apiKey, models, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoning = null, reasoningProfile = null, onTelemetry = () => {} }) {
   if (!Array.isArray(models) || models.length === 0) throw new Error('No OpenRouter model configured.');
   const failures = [];
   for (const [i, model] of models.entries()) {
     const startedAt = Date.now();
+    const modelReasoning = reasoningProfile ? reviewReasoning(model, reasoningProfile) : (reasoning ?? { effort: 'high' });
     let answer;
     try {
-      answer = await requestOpenRouterReviewWithUsage({ prompt, systemPrompt, apiKey, model, fetchImpl, timeoutMs, reasoning });
+      answer = await requestOpenRouterReviewWithUsage({ prompt, systemPrompt, apiKey, model, fetchImpl, timeoutMs, reasoning: modelReasoning });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onTelemetry({ model, answered: false, elapsedMs: Date.now() - startedAt,
@@ -203,7 +206,7 @@ export async function requestOpenRouterReviewChain({ prompt, systemPrompt = null
  * partial chain success is diagnosable from the parent job log alone.
  */
 export function runOpenRouterFallback({
-  prompt, systemPrompt = null, apiKey, models = OPENROUTER_REVIEW_MODELS_DEFAULT, spawn = spawnSync, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoning = null,
+  prompt, systemPrompt = null, apiKey, models = OPENROUTER_REVIEW_MODELS_DEFAULT, spawn = spawnSync, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoningProfile = null,
 }) {
   const childTimeoutMs = timeoutMs * Math.max(models.length, 1) + 30_000;
   const passSys = typeof systemPrompt === 'string' && systemPrompt.length > 0 && Buffer.byteLength(systemPrompt, 'utf8') <= MAX_CLI_SYSTEM_PROMPT_BYTES;
@@ -214,10 +217,10 @@ export function runOpenRouterFallback({
     OPENROUTER_REVIEW_MODELS: models.join(','),
     OPENROUTER_TIMEOUT_MS: String(timeoutMs),
     ...(passSys ? { REVIEW_SYSTEM_PROMPT: systemPrompt } : {}),
-    ...(reasoning ? { OPENROUTER_REASONING_JSON: JSON.stringify(reasoning) } : {}),
+    ...(reasoningProfile ? { OPENROUTER_REASONING_PROFILE: reasoningProfile } : {}),
   };
   if (!passSys) delete childEnv.REVIEW_SYSTEM_PROMPT;
-  if (!reasoning) delete childEnv.OPENROUTER_REASONING_JSON;
+  if (!reasoningProfile) delete childEnv.OPENROUTER_REASONING_PROFILE;
   const result = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     input: stdinPrompt,
     encoding: 'utf8',
@@ -253,8 +256,8 @@ if (isMainEntry(import.meta.url)) {
     });
     const timeoutMs = resolveTimeoutMs(process.env.OPENROUTER_TIMEOUT_MS);
     const systemPrompt = process.env.REVIEW_SYSTEM_PROMPT || null;
-    const reasoning = process.env.OPENROUTER_REASONING_JSON ? JSON.parse(process.env.OPENROUTER_REASONING_JSON) : { effort: 'high' };
-    const { text, model } = await requestOpenRouterReviewChain({ prompt: readStdinUtf8(), systemPrompt, apiKey, models, timeoutMs, reasoning,
+    const reasoningProfile = String(process.env.OPENROUTER_REASONING_PROFILE ?? '').trim() || null;
+    const { text, model } = await requestOpenRouterReviewChain({ prompt: readStdinUtf8(), systemPrompt, apiKey, models, timeoutMs, reasoningProfile,
       onTelemetry: (call) => {
         if (process.env.OPENROUTER_TELEMETRY_PATH) appendTelemetry(process.env.OPENROUTER_TELEMETRY_PATH, { provider: 'openrouter-fallback', calls: [call] });
       },

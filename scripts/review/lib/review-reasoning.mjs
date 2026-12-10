@@ -17,8 +17,13 @@ export function normalizeClaudeEffort(raw, fallback = 'high') {
 }
 
 export function reviewReasoning(model, profile = 'high') {
-  if (!['high', 'cheap-defaults', 'balanced'].includes(profile)) {
+  if (!['high', 'cheap-defaults', 'balanced', 'judge'].includes(profile)) {
     throw new Error(`Unknown review reasoning profile: ${profile}`);
+  }
+  if (profile === 'judge') {
+    if (model === 'deepseek/deepseek-v4-flash') return { enabled: false };
+    if (model === 'google/gemini-3.5-flash-lite') return { effort: 'minimal' };
+    return { effort: 'low' };
   }
   if (profile === 'cheap-defaults' || profile === 'balanced') {
     if (model === 'openai/gpt-6-luna' || model === 'gpt-6-luna') return { effort: 'medium' };

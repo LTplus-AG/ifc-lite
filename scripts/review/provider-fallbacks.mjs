@@ -23,7 +23,7 @@ export function resolveProviderFallbacks(env, {
   openRouterModelEnvVar = 'OPENROUTER_REVIEW_MODEL',
   openRouterDefaultModels = OPENROUTER_REVIEW_MODELS_DEFAULT,
   openRouterTimeoutMsDefault = OPENROUTER_TIMEOUT_MS_DEFAULT,
-  openRouterReasoning = null,
+  openRouterReasoningProfile = null,
   openAiModelEnvVar = 'OPENAI_REVIEW_MODEL',
   openAiDefaultModel = OPENAI_REVIEW_MODEL,
   openAiReasoning = { effort: 'high' },
@@ -47,7 +47,7 @@ export function resolveProviderFallbacks(env, {
         apiKey: openRouterKey,
         models,
         timeoutMs,
-        reasoning: openRouterReasoning,
+        reasoningProfile: openRouterReasoningProfile,
         ...(spawn ? { spawn } : {}),
       }),
     });

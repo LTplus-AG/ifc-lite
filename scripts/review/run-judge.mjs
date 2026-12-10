@@ -231,7 +231,7 @@ export function main(argv, {
     openRouterModelEnvVar: 'OPENROUTER_JUDGE_MODEL',
     openRouterDefaultModels: OPENROUTER_JUDGE_MODELS_DEFAULT,
     openRouterTimeoutMsDefault: 120_000,
-    openRouterReasoning: { effort: 'low' },
+    openRouterReasoningProfile: 'judge',
     openAiModelEnvVar: 'OPENAI_JUDGE_MODEL',
     openAiDefaultModel: OPENAI_JUDGE_MODEL,
     openAiReasoning: { effort: 'low' },

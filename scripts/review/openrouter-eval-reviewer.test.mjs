@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reserveCost } from './openrouter-eval-reviewer.mjs';
-import { requestOpenRouterReviewWithUsage, OPENROUTER_JUDGE_MODELS_DEFAULT, OPENROUTER_REVIEW_MODELS_DEFAULT } from './openrouter-reviewer.mjs';
+import { requestOpenRouterReviewWithUsage, requestOpenRouterReviewChain, OPENROUTER_JUDGE_MODELS_DEFAULT, OPENROUTER_REVIEW_MODELS_DEFAULT } from './openrouter-reviewer.mjs';
 import { requestOpenAiReview, OPENAI_REVIEW_MODEL } from './openai-reviewer.mjs';
 import { resolveProviderFallbacks } from './provider-fallbacks.mjs';
 
@@ -51,11 +51,11 @@ test('OpenAI Responses API places static systemPrompt in leading developer input
   ]);
 });
 
-test('default model chains use upgraded Terra / GPT-6.2 Sol / Sonnet 5.5 / Haiku 5.5 and judge OpenAI fallback uses cheap model', () => {
+test('default model chains use upgraded Terra / Sonnet 5.5 / Haiku 5.5 within 3-model timeout budget and judge OpenAI fallback uses cheap model', () => {
   assert.equal(OPENAI_REVIEW_MODEL, 'gpt-6.1-terra');
   assert.ok(OPENROUTER_JUDGE_MODELS_DEFAULT.includes('anthropic/claude-haiku-5.5'));
+  assert.equal(OPENROUTER_REVIEW_MODELS_DEFAULT.length, 3, '3 * 300s + 30s must stay under the 20-minute workflow timeout');
   assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('openai/gpt-6.1-terra'));
-  assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('openai/gpt-6.2-sol'));
   assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('anthropic/claude-sonnet-5.5'));
   let seenEnv = null;
   const providers = resolveProviderFallbacks({ OPENAI_API_KEY: 'sk-test' }, {
@@ -73,4 +73,28 @@ test('default model chains use upgraded Terra / GPT-6.2 Sol / Sonnet 5.5 / Haiku
   assert.equal(seenEnv.OPENAI_PROMPT_CACHE_KEY, 'ifc-lite-judge-v1');
   assert.equal(seenEnv.REVIEW_SYSTEM_PROMPT, 'judge rubric');
   assert.deepEqual(JSON.parse(seenEnv.OPENAI_REASONING_JSON), { effort: 'low' });
+});
+
+test('OpenRouter judge chain resolves per-model reasoning (never sends unsupported low to deepseek-v4-flash)', async () => {
+  const sent = [];
+  const res = await requestOpenRouterReviewChain({
+    prompt: 'findings',
+    systemPrompt: 'judge rubric',
+    apiKey: 'k',
+    models: ['deepseek/deepseek-v4-flash', 'openai/gpt-6-luna'],
+    reasoningProfile: 'judge',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      sent.push({ model: body.model, reasoning: body.reasoning });
+      if (body.model === 'deepseek/deepseek-v4-flash') {
+        return { ok: false, status: 503, text: async () => 'upstream busy' };
+      }
+      return { ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: '{"verdicts":[],"end":"ifc-lite-judge-v1"}' } }] }) };
+    },
+  });
+  assert.equal(res.model, 'openai/gpt-6-luna');
+  assert.deepEqual(sent, [
+    { model: 'deepseek/deepseek-v4-flash', reasoning: { enabled: false } },
+    { model: 'openai/gpt-6-luna', reasoning: { effort: 'low' } },
+  ]);
 });

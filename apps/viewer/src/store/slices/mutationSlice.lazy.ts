@@ -133,6 +133,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
         const mutationViews = new Map(initial.mutationViews);
         const storeEditors = new Map(initial.storeEditors);
         const dirtyModels = new Set(initial.dirtyModels);
+        const retainGeoref = options?.keepGeoref === true;
+        const georefMutations = retainGeoref ? initial.georefMutations : new Map(initial.georefMutations);
         let removedNewEntities = initial.removedNewEntities;
         let removedMeshes = initial.removedMeshes;
         let history = {
@@ -148,10 +150,11 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
         for (const modelId of clearedIds) {
           const undo = history.undoStacks.get(modelId) ?? [];
           const redo = history.redoStacks.get(modelId) ?? [];
-          const keepGeoref = options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation);
+          const keepGeoref = retainGeoref && [...undo, ...redo].some(isGeorefMutation);
           const stillUnsaved = hasPendingScheduleEdits(initial, modelId)
-            || (options?.keepGeoref === true && initial.georefMutations.has(modelId));
+            || (retainGeoref && initial.georefMutations.has(modelId));
           mutationViews.delete(modelId);
+          if (!retainGeoref) georefMutations.delete(modelId);
           storeEditors.delete(modelId);
           if (!stillUnsaved) dirtyModels.delete(modelId);
           removedNewEntities = pruneModelKeys(removedNewEntities, modelId);
@@ -168,7 +171,7 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
           }
         }
         return {
-          mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
+          mutationViews, storeEditors, dirtyModels, georefMutations, removedNewEntities, removedMeshes, ...history,
           ...dropChangeSetIds(initial.changeSets, discarded),
         };
       });

@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
-import { copySelectionToClipboard, readCopyClipboard } from './copy-clipboard.js';
+import { copySelectionToClipboard, readCopyClipboard, subscribeCopyClipboard } from './copy-clipboard.js';
 import { loadEditCommand } from './lazy-edit-commands.js';
 import { getModelingCommand } from './registry.js';
 import { commitCommand, updateCommandGesture } from './runtime.js';
@@ -36,47 +36,66 @@ export function copyShortcut(options: { hasTextSelection?: () => boolean } = {})
   return true;
 }
 
-let pasteInPlaceGeneration = 0;
+type LaunchCommand = (id: string) => boolean;
+let pendingPasteInPlace: { launches: LaunchCommand[]; cancel: () => void } | null = null;
 
-/** Start a paste; `inPlace` commits it at once. */
-export function pasteShortcut(launch: (id: string) => boolean, inPlace: boolean): boolean {
+function commitPasteInPlace(launch: LaunchCommand): void {
+  if (!launch('element.paste')) return;
+  updateCommandGesture((gesture) => ({ ...(gesture as PasteGesture), inPlace: true }));
+  commitCommand();
+}
+
+function queuePasteInPlace(launch: LaunchCommand): void {
+  if (pendingPasteInPlace) {
+    pendingPasteInPlace.launches.push(launch);
+    return;
+  }
+
+  const { session, activeTool } = useViewerStore.getState();
+  const pending = { launches: [launch], cancel };
+  pendingPasteInPlace = pending;
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    if (state.session !== session || state.activeTool !== activeTool) cancel();
+  });
+  const unsubscribeClipboard = subscribeCopyClipboard(cancel);
+  globalThis.addEventListener?.('keydown', onKeyDown, true);
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') cancel();
+  }
+
+  function cancel(): void {
+    if (pendingPasteInPlace !== pending) return;
+    pendingPasteInPlace = null;
+    unsubscribe();
+    unsubscribeClipboard();
+    globalThis.removeEventListener?.('keydown', onKeyDown, true);
+  }
+
+  void loadEditCommand('element.paste').then(() => {
+    if (pendingPasteInPlace !== pending) return;
+    // Release the wait listeners before replay: each paste changes the session itself.
+    cancel();
+    for (const queuedLaunch of pending.launches) commitPasteInPlace(queuedLaunch);
+  }).catch((error: unknown) => {
+    cancel();
+    console.error('[modeling] Could not complete paste in place:', error);
+  });
+}
+
+/** Start a paste; `inPlace` commits it as soon as its command is ready. */
+export function pasteShortcut(launch: LaunchCommand, inPlace: boolean): boolean {
   if (!readCopyClipboard()) {
     toast.info(translate('copyArray.paste.empty'));
     return true;
   }
-  const commitInPlace = () => {
-    updateCommandGesture((g) => ({ ...(g as PasteGesture), inPlace: true }));
-    commitCommand();
-  };
-  if (inPlace && (!getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded())) {
-    const initial = useViewerStore.getState();
-    const session = initial.session;
-    const activeTool = initial.activeTool;
-    const generation = ++pasteInPlaceGeneration;
-    let cancelled = false;
-    const unsubscribe = useViewerStore.subscribe((next) => {
-      if (next.session !== session || next.activeTool !== activeTool) cancelled = true;
-    });
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelled = true; };
-    globalThis.addEventListener?.('keydown', onKeyDown, true);
-    const cleanup = () => {
-      unsubscribe();
-      globalThis.removeEventListener?.('keydown', onKeyDown, true);
-    };
-    void loadEditCommand('element.paste').then(() => {
-      cleanup();
-      if (cancelled || generation !== pasteInPlaceGeneration) return;
-      if ((session !== null && useViewerStore.getState().session !== session) || !readCopyClipboard()) return;
-      if (!launch('element.paste')) return;
-      commitInPlace();
-    }, (error: unknown) => {
-      cleanup();
-      console.error('[modeling] Could not load element.paste', error);
-    });
-    return true;
+  if (!inPlace) {
+    pendingPasteInPlace?.cancel();
+    launch('element.paste');
+  } else if (pendingPasteInPlace || !getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded()) {
+    queuePasteInPlace(launch);
+  } else {
+    commitPasteInPlace(launch);
   }
-  ++pasteInPlaceGeneration;
-  if (!launch('element.paste') || !inPlace) return true;
-  commitInPlace();
   return true;
 }

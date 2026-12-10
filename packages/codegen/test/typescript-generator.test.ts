@@ -270,6 +270,33 @@ describe('TypeScript Generator', () => {
       expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
     });
 
+    it('ignores attribute names that happen to match an unreferenced declared type', () => {
+      const schema = parseExpressSchema(`
+        SCHEMA TEST;
+
+        TYPE IfcLabel = STRING;
+        END_TYPE;
+
+        ENTITY IfcCustom;
+          IfcLabel : STRING;
+        END_ENTITY;
+
+        END_SCHEMA;
+      `);
+
+      const code = generateTypeScript(schema);
+      expect(code.entities).not.toContain("from './types.js'");
+      expect(code.entities).toContain('IfcLabel: string;');
+
+      const diagnostics = compileGeneratedWithNoUnusedLocals({
+        'types.ts': code.types,
+        'enums.ts': code.enums,
+        'selects.ts': code.selects,
+        'entities.ts': code.entities,
+      });
+      expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
+    });
+
     it('omits empty import blocks when entities reference no types, enums, or selects', () => {
       const schema = parseExpressSchema(`
         SCHEMA TEST;

@@ -49,12 +49,8 @@ function generateEntityInterfaces(schema: ExpressSchema): string {
   // body first so only types/enums/selects referenced by entity interfaces are
   // imported (keeps generated entities.ts clean under --noUnusedLocals).
   const sortedEntities = topologicalSort(schema.entities);
-  let body = '';
-  for (const entity of sortedEntities) {
-    body += generateEntityInterface(entity);
-    body += '\n\n';
-  }
-  const referenced = new Set(body.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? []);
+  const referenced = new Set<string>();
+  const body = sortedEntities.map(e => generateEntityInterface(e, referenced)).join('\n\n') + (sortedEntities.length > 0 ? '\n\n' : '');
 
   // Types to import from types.ts (exclude those that are enums or selects)
   const typeNames = schema.types
@@ -93,7 +89,7 @@ function generateEntityInterfaces(schema: ExpressSchema): string {
 /**
  * Generate a single entity interface
  */
-function generateEntityInterface(entity: EntityDefinition): string {
+function generateEntityInterface(entity: EntityDefinition, referenced: Set<string>): string {
   let code = '';
 
   // Add JSDoc comment
@@ -118,7 +114,7 @@ function generateEntityInterface(entity: EntityDefinition): string {
 
   // Add attributes (only this level, not inherited)
   for (const attr of entity.attributes) {
-    code += generateAttribute(attr);
+    code += generateAttribute(attr, referenced);
   }
 
   code += `}`;
@@ -129,7 +125,7 @@ function generateEntityInterface(entity: EntityDefinition): string {
 /**
  * Generate an attribute declaration
  */
-function generateAttribute(attr: AttributeDefinition): string {
+function generateAttribute(attr: AttributeDefinition, referenced: Set<string>): string {
   let code = `  ${attr.name}`;
 
   // Add optional marker
@@ -141,6 +137,7 @@ function generateAttribute(attr: AttributeDefinition): string {
 
   // Map EXPRESS type to TypeScript type
   let tsType = mapExpressTypeToTypeScript(attr.type);
+  for (const ident of tsType.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? []) referenced.add(ident);
 
   // Wrap in array if needed
   // Note: attr.type may already contain [] for nested collections from the parser

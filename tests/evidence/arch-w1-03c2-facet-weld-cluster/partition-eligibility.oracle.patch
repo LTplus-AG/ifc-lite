@@ -1,0 +1,18 @@
+--- a/rust/geometry/src/facet_weld/cluster.rs
++++ b/rust/geometry/src/facet_weld/cluster.rs
+@@ -173,7 +173,14 @@ pub(super) fn project_normal_buckets(
+             components::for_each(
+                 &members,
+                 |fi| facets[fi].tri,
+-                |_groups| false,
++                |groups| {
++                    *partition_eligible.get_or_insert_with(|| {
++                        eligibility::source_is_conforming(mesh, canon_of, canon_pos)
++                    }) && !eligibility::patch_is_planar(facets, &members, canon_pos, anchor)
++                        && groups
++                            .iter()
++                            .all(|group| eligibility::patch_is_planar(facets, group, canon_pos, anchor))
++                },
+                 |component| {
+                     fit::project_component(facets, component, ref_n, canon_pos, anchor, &mut vertex_moves);
+                 },

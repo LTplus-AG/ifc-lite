@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The drawing panel's markups for the direct (non-sheet) SVG export: polygon
- * areas, text boxes and revision clouds, in drawing space with the export's
- * axis flips applied. `mmToModel` sizes paper millimetres in model units.
+ * The drawing panel's markups for the SVG exports: polygon areas, text boxes
+ * and revision clouds. `axes` maps drawing space to the output's space (the
+ * direct export's axis flips, or the sheet's flip, scale and offset into paper
+ * millimetres, #13208); `mm` sizes paper millimetres in output units.
  */
 
 import { escapeXml, svgNum } from '@ifc-lite/drawing-2d';
@@ -14,12 +15,18 @@ import { computePolygonCentroid, formatArea } from '@/components/viewer/tools/co
 import { cloudArcRadius, generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
 import type { DrawingMarkups } from './drawing-markups-dxf';
 
+/** Drawing-to-output mapping, per axis: every export map is a flip, scale and offset per axis. */
+export interface MarkupAxes {
+  x: (x: number) => number;
+  y: (y: number) => number;
+}
+
 export function markupsSvg(
   { areas, texts, clouds }: DrawingMarkups,
-  flipX: boolean,
-  flipY: boolean,
+  axes: MarkupAxes,
   mmToModel: (mm: number) => number,
 ): string {
+  const map = (p: { x: number; y: number }) => ({ x: axes.x(p.x), y: axes.y(p.y) });
   let svg = '';
 
   // Polygon area measurements
@@ -28,7 +35,7 @@ export function markupsSvg(
     for (const result of areas) {
       if (result.points.length < 3) continue;
       const pointsStr = result.points.map(p => {
-        const pt = { x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y };
+        const pt = map(p);
         return `${svgNum(pt.x, 4)},${svgNum(pt.y, 4)}`;
       }).join(' ');
 
@@ -39,7 +46,7 @@ export function markupsSvg(
 
       // Label at centroid
       const centroid = computePolygonCentroid(result.points);
-      const ct = { x: flipX ? -centroid.x : centroid.x, y: flipY ? -centroid.y : centroid.y };
+      const ct = map(centroid);
       const areaText = formatArea(result.area);
       const fontSize = mmToModel(3);
 
@@ -53,7 +60,7 @@ export function markupsSvg(
     svg += '  <g id="text-annotations">\n';
     for (const annotation of texts) {
       if (!annotation.text.trim()) continue;
-      const pt = { x: flipX ? -annotation.position.x : annotation.position.x, y: flipY ? -annotation.position.y : annotation.position.y };
+      const pt = map(annotation.position);
       const fontSize = mmToModel(2.5);
       const padding = mmToModel(1);
       const lines = annotation.text.split('\n');
@@ -63,7 +70,7 @@ export function markupsSvg(
 
       svg += `    <rect x="${svgNum(pt.x, 4)}" y="${svgNum(pt.y, 4)}" width="${svgNum(approxWidth, 4)}" height="${svgNum(height, 4)}" fill="${escapeXml(annotation.backgroundColor)}" stroke="${escapeXml(annotation.borderColor)}" stroke-width="${svgStrokeWidth(mmToModel(0.15))}"/>\n`;
       for (let i = 0; i < lines.length; i++) {
-        svg += `    <text x="${svgNum((pt.x + padding), 4)}" y="${svgNum((pt.y + padding + fontSize * 0.8 + i * lineHeight), 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(annotation.color)}">${escapeXml(lines[i])}</text>\n`;
+        svg += `    <text x="${svgNum((pt.x + padding), 4)}" y="${svgNum((pt.y + padding + fontSize * 0.8 + i * lineHeight), 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(annotation.color)}" xml:space="preserve">${escapeXml(lines[i])}</text>\n`;
       }
     }
     svg += '  </g>\n';
@@ -75,19 +82,16 @@ export function markupsSvg(
     for (const cloud of clouds) {
       if (cloud.points.length < 2) continue;
       const arcRadius = cloudArcRadius(cloud.points[0], cloud.points[1]);
-
-      const transformX = (x: number) => flipX ? -x : x;
-      const transformY = (y: number) => flipY ? -y : y;
-      const pathData = generateCloudSVGPath(cloud.points[0], cloud.points[1], arcRadius, transformX, transformY);
+      const pathData = generateCloudSVGPath(cloud.points[0], cloud.points[1], arcRadius, axes.x, axes.y);
       const lineWidth = mmToModel(0.4);
 
-      svg += `    <path d="${pathData}" fill="rgba(229,57,53,0.05)" stroke="${escapeXml(cloud.color)}" stroke-width="${svgStrokeWidth(lineWidth)}"/>\n`;
+      svg += `    <path d="${pathData}" fill="${escapeXml(cloud.color)}" fill-opacity="0.05" stroke="${escapeXml(cloud.color)}" stroke-width="${svgStrokeWidth(lineWidth)}"/>\n`;
 
       if (cloud.label) {
-        const cx = transformX((cloud.points[0].x + cloud.points[1].x) / 2);
-        const cy = transformY((cloud.points[0].y + cloud.points[1].y) / 2);
+        const cx = axes.x((cloud.points[0].x + cloud.points[1].x) / 2);
+        const cy = axes.y((cloud.points[0].y + cloud.points[1].y) / 2);
         const fontSize = mmToModel(3);
-        svg += `    <text x="${svgNum(cx, 4)}" y="${svgNum(cy, 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(cloud.color)}" text-anchor="middle" dominant-baseline="middle" font-weight="bold">${escapeXml(cloud.label)}</text>\n`;
+        svg += `    <text x="${svgNum(cx, 4)}" y="${svgNum(cy, 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(cloud.color)}" text-anchor="middle" dominant-baseline="middle" font-weight="bold" xml:space="preserve">${escapeXml(cloud.label)}</text>\n`;
       }
     }
     svg += '  </g>\n';

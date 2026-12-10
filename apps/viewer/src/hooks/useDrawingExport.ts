@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { resolvedElementTags, elementTagsSvg } from '@/lib/drawing/element-tags';
 import { elementTagsDxf, drawElementTagsPdf } from '@/lib/drawing/element-tag-export';
-import { markupsDxf } from '@/lib/export/drawing-markups-dxf';
+import { markupsDxf, type DrawingMarkups } from '@/lib/export/drawing-markups-dxf';
 import { markupsSvg } from '@/lib/export/drawing-markups-svg';
 import { buildDxfUnderlaySvg, drawDxfUnderlaysPdf, mappedDxfUnderlayOptions } from '@/lib/export/drawing-vector-underlays';
 import { drawingReferenceSvg, snapshotDrawingReferences, rasterizeReferenceLayer } from '@/lib/export/drawing-raster-references';
@@ -196,6 +196,9 @@ export function createDrawingExport({
   const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt,
     dimensionLabelStore(storeModels.size, ifcDataStore), drawing?.lines ?? [], displayOptions.showHiddenLines, dimensionLabelMutationView(state));
 
+  // The user's markups, drawn by the direct SVG, the sheet SVG (and so the sheet PDF) and the DXF.
+  const userMarkups: DrawingMarkups = { areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D };
+
   // One properties cache per export, shared by every cut polygon it styles.
   const cutPolygonStyleContext = (): CutPolygonStyleContext => {
     const { models, mutationViews } = useViewerStore.getState();
@@ -336,7 +339,7 @@ export function createDrawingExport({
     svg += '  </g>\n';
     svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25), planSymbolStyleFor(styleContext));
 
-    svg += markupsSvg({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, flipX, flipY, mmToModel);
+    svg += markupsSvg(userMarkups, { x: (x) => flipX ? -x : x, y: (y) => flipY ? -y : y }, mmToModel);
 
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, same drawing-space
     // content as cutPolygons/lines, so it needs the same flipX/flipY the
@@ -395,14 +398,11 @@ export function createDrawingExport({
     const { translateX, translateY, scaleFactor } = resolved.transform;
 
     // Helper: convert model coordinates to paper mm (matching canvas rendering exactly)
-    const modelToPaper = (x: number, y: number): { x: number; y: number } => {
-      const adjustedX = flipX ? -x : x;
-      const adjustedY = flipY ? -y : y;
-      return {
-        x: adjustedX * scaleFactor + translateX,
-        y: adjustedY * scaleFactor + translateY,
-      };
+    const paperAxes = {
+      x: (x: number) => (flipX ? -x : x) * scaleFactor + translateX,
+      y: (y: number) => (flipY ? -y : y) * scaleFactor + translateY,
     };
+    const modelToPaper = (x: number, y: number): { x: number; y: number } => ({ x: paperAxes.x(x), y: paperAxes.y(y) });
 
     // Start building SVG (paper coordinates in mm)
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
@@ -497,6 +497,7 @@ export function createDrawingExport({
     }
     svg += '    </g>\n';
     svg += planSymbolsSvg(drawing, modelToPaper, 0.25, planSymbolStyleFor(styleContext)); // as projection lines
+    svg += markupsSvg(userMarkups, paperAxes, (mm) => mm); // inside the viewport clip, sized in paper mm (#13208)
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.
@@ -599,7 +600,7 @@ export function createDrawingExport({
     const metadataComment = isGeoreferenced
       ? `ifc-lite section export - units: metres, CRS: ${georeference!.projectedCRS.name || 'unknown'}`
       : undefined;
-    const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
+    const markups = markupsDxf(userMarkups, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
       plotPenColors: true,
       showHiddenLines: displayOptions.showHiddenLines,

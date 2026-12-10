@@ -15,24 +15,35 @@ import { toast } from '../../components/ui/toast.js';
 
 type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>>;
 type SessionEvaluator = ParamOptions['evaluator'] & { dispose(): void };
+type EvaluatorOptions = Parameters<typeof import('@ifc-lite/param-runtime').createIfcxEvaluator>[0];
 
 let session: Promise<SessionEvaluator> | undefined;
+let evaluatorOptions: EvaluatorOptions;
+
+/** Options for the page's evaluator, such as a host's own worker transport. Replaces the current evaluator. */
+export function configureIfcxParamEvaluator(options: EvaluatorOptions): void {
+  void session?.then((evaluator) => evaluator.dispose(), () => { /* swallow-ok: a failed start has nothing to dispose */ });
+  session = undefined;
+  evaluatorOptions = options;
+}
 
 function sessionEvaluator(): Promise<SessionEvaluator> {
-  session ??= import('@ifc-lite/param-runtime').then(({ createIfcxEvaluator }) => {
-    const evaluator = createIfcxEvaluator();
+  if (session) return session;
+  const current: Promise<SessionEvaluator> = import('@ifc-lite/param-runtime').then(({ createIfcxEvaluator }) => {
+    const evaluator = createIfcxEvaluator(evaluatorOptions);
     // Teardown: a page restored from the back-forward cache starts a new evaluator.
     globalThis.addEventListener?.('pagehide', () => {
       evaluator.dispose();
-      session = undefined;
+      if (session === current) session = undefined;
     }, { once: true });
     return evaluator;
   }, (error: unknown) => {
     // A failed chunk load is retried by the next parse.
-    session = undefined;
+    if (session === current) session = undefined;
     throw error;
   });
-  return session;
+  session = current;
+  return current;
 }
 
 /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */

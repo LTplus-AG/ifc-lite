@@ -6,8 +6,8 @@
  * #13035: the viewer re-evaluates a stale parametric IFCX occurrence on load.
  * Real loader, the committed `param-slice.ifcx` sample and its one-value layer,
  * the real `@ifc-lite/param-runtime` client and the real `@ifc-lite/wasm/ifcx-param`
- * payload. Node has no module Worker, so the worker's body runs in process behind
- * the same message protocol. Checked at `models.size` 1 (a composed stack) and 2
+ * payload. Node has no module Worker, so the evaluator worker's body runs in process
+ * behind the same message protocol. Checked at `models.size` 1 (a composed stack) and 2
  * (a stale file added after another model, so its ids carry an offset).
  */
 
@@ -24,6 +24,7 @@ import { resolveEntityRef, useViewerStore } from '@/store';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
+import { configureIfcxParamEvaluator } from './ingest/ifcxParamEvaluation.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SAMPLES = resolve(REPO_ROOT, 'apps/viewer/public/samples');
@@ -40,6 +41,9 @@ const STALE = BASE.replace(`"${LEVER}":0.12`, `"${LEVER}":0.2`);
 /** The evaluator worker's body in process: init loads the payload, evaluate maps the result. */
 class InProcessWorker extends EventTarget {
   static evaluations = 0;
+  constructor(private readonly options: { fail?: string } = {}) {
+    super();
+  }
   postMessage(message: { type: 'init' } | { type: 'evaluate'; id: number; input: { definitionJson: string; valuesJson: string; profile: string[] } }) {
     void this.answer(message).then((data) => this.dispatchEvent(new MessageEvent('message', { data })));
   }
@@ -50,6 +54,7 @@ class InProcessWorker extends EventTarget {
       return { type: 'ready' };
     }
     InProcessWorker.evaluations++;
+    if (this.options.fail) return { type: 'result', id: message.id, result: { status: 'failed', message: this.options.fail } };
     const { definitionJson, valuesJson, profile } = message.input;
     const result = wasm.evaluateIfcxParamSlice(definitionJson, valuesJson, profile);
     if (result.status !== 'ok') return { type: 'result', id: message.id, result: { status: 'failed', message: result.message } };
@@ -58,7 +63,7 @@ class InProcessWorker extends EventTarget {
   }
   terminate() { /* nothing to stop in process */ }
 }
-Object.assign(globalThis, { Worker: InProcessWorker });
+configureIfcxParamEvaluator({ createWorker: () => new InProcessWorker() });
 
 let federation: ReturnType<typeof useIfcFederation> | null = null;
 let loader: ReturnType<typeof useIfcLoader> | null = null;
@@ -150,5 +155,25 @@ describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT 
     const [base] = [...useViewerStore.getState().models.values()];
     const grown = evaluated.map((v, i) => v - handleExtent(base.id)[i]);
     assert.ok(grown.some((d) => Math.abs(d - 0.08) < 1e-6), `the lever grew by 0.08 m: ${grown.join(', ')}`);
+  });
+
+  it('an evaluation that fails keeps the stored bake and reports the occurrence', async () => {
+    await act(async () => loader!.loadFile(ifcx(BASE, 'param-slice.ifcx')));
+    const [base] = [...useViewerStore.getState().models.values()];
+    const stored = handleExtent(base.id);
+    useViewerStore.getState().clearAllModels();
+
+    configureIfcxParamEvaluator({ createWorker: () => new InProcessWorker({ fail: 'Bad input' }) });
+    const warn = mock.method(console, 'warn');
+    try {
+      await act(async () => loader!.loadFile(ifcx(STALE, 'param-slice-stale.ifcx')));
+      const [model] = [...useViewerStore.getState().models.values()];
+      assert.deepEqual(handleExtent(model.id), stored, 'the stored handle renders');
+      const reports = warn.mock.calls.map((c) => String(c.arguments[0])).filter((m) => m.startsWith('[ifcx-param]'));
+      assert.deepEqual(reports, ['[ifcx-param] failed dc58ae99-8394-5794-8306-a2579fbe2abb: Bad input']);
+    } finally {
+      warn.mock.restore();
+      configureIfcxParamEvaluator({ createWorker: () => new InProcessWorker() });
+    }
   });
 });

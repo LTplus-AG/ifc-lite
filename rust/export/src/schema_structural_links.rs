@@ -21,7 +21,7 @@ pub(crate) struct StructuralLinks {
 }
 
 /// Whether IFC4 `entity` (uppercase) converts to an IFC2X3 subtype of `parent`.
-fn becomes(entity: &str, parent: &str) -> bool {
+pub(crate) fn becomes(entity: &str, parent: &str) -> bool {
     let target = crate::schema_convert::rename_type(entity, "IFC4", "IFC2X3").unwrap_or(entity);
     ifc_lite_core::SchemaVersion::Ifc2x3.is_subtype_of(target, parent)
 }

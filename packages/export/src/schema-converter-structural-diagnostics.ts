@@ -5,6 +5,7 @@ import { convertEntityType } from './schema-converter.js';
 import { destabilizingUnknown, isConstantActionConversion, isStructuralAssignmentConversion } from './schema-converter-structural.js';
 import { StructuralAxes } from './schema-converter-structural-axes.js';
 import { CAUSED_BY, StructuralCarriers } from './schema-converter-structural-carriers.js';
+import { PortLinks } from './schema-converter-port-links.js';
 import { conversionMode, namesWithheld, SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { PortNesting } from './schema-converter-port-nesting.js';
@@ -43,6 +44,7 @@ export class StructuralDiagnostics {
   readonly varying = new StructuralVarying();
   deferredVarying?: { includeRelationships: boolean };
   readonly carriers = new StructuralCarriers();
+  readonly ports = new PortLinks();
   readonly thickness = new StructuralThickness();
   readonly nesting = new PortNesting();
   private readonly losses = new Map<string, number>();
@@ -63,20 +65,21 @@ export class StructuralDiagnostics {
    * The source prepasses for an IFC2X3 <-> IFC4 export; the caller arms them
    * only for an unedited full export.
    */
-  fromStore(store: SourceStore, from: string, to: string, source = new SourceRecords(store)): void {
+  fromStore(store: SourceStore, from: string, to: string, source = new SourceRecords(store), withheld?: ReadonlySet<number>): void {
     if (from !== 'IFC2X3') this.links.fromStore(store);
     this.varying.fromSource(source, from, to);
     this.axes.fromStore(source, from, to);
     this.carriers.fromStore(source, from, to);
+    this.ports.fromStore(source, from, to, withheld);
     this.thickness.fromStore(source, from, to);
     this.nesting.fromStore(source, from, to);
   }
 
   /** The exporter's express-id allocator, for the records the prepasses add. */
-  set ids(next: () => number) { this.varying.ids = next; this.carriers.ids = next; this.thickness.ids = next; this.axes.ids = next; }
+  set ids(next: () => number) { this.varying.ids = next; this.carriers.ids = next; this.ports.ids = next; this.thickness.ids = next; this.axes.ids = next; }
 
   /** Records the prepasses added, to append after the source records. */
-  added(): string[] { return [...this.varying.added(), ...this.carriers.added(), ...this.thickness.added(), ...this.axes.added()]; }
+  added(): string[] { return [...this.varying.added(), ...this.carriers.added(), ...this.ports.added(), ...this.thickness.added(), ...this.axes.added()]; }
 
   /** An already converted IFC2X3 <-> IFC4 line with the values carriers fill in place (`StructuralCarriers.after`). */
   after(line: string, withheld: ReadonlySet<number> | undefined): string {
@@ -173,7 +176,8 @@ export class StructuralDiagnostics {
     }
     const attrs = this.links.link(entity, args);
     const rewrite = attrs ? { body: `IFCRELCONNECTSSTRUCTURALELEMENT(${attrs})`, losses: [LINK] }
-      : this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
+      : this.ports.rewrite(id, entity, args, withheld)
+        ?? this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
         ?? this.thickness.rewrite(id, entity, args) ?? this.axes.rewrite(id, args, withheld) ?? this.nesting.rewrite(id, entity);
     if (rewrite?.unusableAppliedLoad) {
       if (!this.roundTrip) throw unusableAppliedLoad(id, entity);
@@ -235,11 +239,11 @@ export function structuralRoundTrip(store: SourceStore, from: string, to: string
     const records = ids.filter((id) => source.type(id)?.startsWith('IFCSTRUCTURAL'));
     if (!records.length) return NO_ROUND_TRIP;
     const run = new StructuralDiagnostics(true);
-    run.fromStore(store, from, to, source);
-    // Nothing is written, so every added record may take the same id.
-    run.ids = () => 0;
     // Only an IFC2X3 target withholds ids.
     const withheld = to === 'IFC2X3' ? computeWithheldRefIds(store, to) : undefined;
+    run.fromStore(store, from, to, source, withheld);
+    // Nothing is written, so every added record may take the same id.
+    run.ids = () => 0;
     for (const id of records) {
       const slots = source.slots(id);
       if (slots) run.rewrite(id, source.type(id)!, slots, withheld);

@@ -7,7 +7,7 @@ import { useFederatedGeometry } from './useFederatedGeometry';
 import { useFilteredGeometry } from './useFilteredGeometry';
 import { withTypeHidden } from './type-hidden-index.js';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { Suspense, useMemo, useRef, useState, useCallback, useEffect, useSyncExternalStore } from 'react';
+import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
@@ -139,18 +139,10 @@ function ViewportContainerLive() {
   const { t } = useTranslation();
 
   const viewerStoreApi = getViewerStoreApi();
-  const viewportStoreState = useSyncExternalStore(
-    viewerStoreApi.subscribe,
-    viewerStoreApi.getState,
-    viewerStoreApi.getState,
-  );
-
-  const {
-    geometryResult,
-    ifcDataStore,
-    models,
-    geometryContentVersion,
-  } = viewportStoreState;
+  const geometryResult = useViewerStore((s) => s.geometryResult);
+  const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const models = useViewerStore((s) => s.models);
+  const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const storeModels = models;
 
   // Multi-model: create mapping from modelId to modelIndex (stable order)

@@ -286,9 +286,9 @@ describe('MergedExporter dropEmptyContainers after the one-parent pass (#5725)',
     expectSingleParents(content);
   });
 
-  it('never drops the parent of a full storey the emit pass does not unify (assume-shared, 3 models)', async () => {
-    // B and C share a storey GlobalId, but under assume-shared C only unifies
-    // against an emitter in the primary unit, and B declares another one.
+  it('keeps the unified storey and its contents when dropping empty containers under assume-shared (#12720)', async () => {
+    // Both later models write into the primary unit space. Their shared storey
+    // keeps its first parent and both models’ contents survive.
     const later = (tag: string) => async () => {
       const lines = [
         `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'${tag}',$,$,$,$,$,$);`,
@@ -301,7 +301,10 @@ describe('MergedExporter dropEmptyContainers after the one-parent pass (#5725)',
       [{ ...(await model('a', siteOnly)), lengthUnitScale: 1 }, await later('b')(), await later('c')()],
       { ...byName, unitReconciliation: 'assume-shared' },
     );
-    expect(content).toContain(guid('bc'));
+    expect(content).toContain(guid('bb'));
+    expect(content).toContain(guid('xbb'));
+    expect(content).toContain(guid('xbc'));
+    expect(content).not.toContain(guid('bc'));
     expectNoOrphanedContainers(content);
     expectSingleParents(content);
   });

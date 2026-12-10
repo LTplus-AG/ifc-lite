@@ -11,7 +11,9 @@ import {
   GraphicOverrideEngine,
   type Drawing2D,
   type ElementData,
+  type PlanSymbol,
   isPolygonCutLine,
+  cutOutlineRuns,
   resolveDrawingPen,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
@@ -34,6 +36,8 @@ import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
+import { overrideLineWeight } from '@/lib/drawing/override-line-weight';
+import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
@@ -284,6 +288,21 @@ export function Drawing2DCanvas({
     // print preview always white).
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
+
+    const planSymbolWeight = 0.25;
+    const planSymbolStyle = (
+      fallback: string,
+      widthForWeight: (weight: number) => number,
+    ): string | ((symbol: PlanSymbol) => { color: string; lineWidth: number }) =>
+      overridesEnabled
+        ? (symbol) => {
+            const { style } = overrideEngine.applyOverrides(
+              { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
+              { strokeColor: fallback, lineWeight: planSymbolWeight },
+            );
+            return { color: style.strokeColor, lineWidth: widthForWeight(overrideLineWeight(style.lineWeight, planSymbolWeight)) };
+          }
+        : fallback;
 
     // ═══════════════════════════════════════════════════════════════════════
     // SHEET MODE: Render paper, frame, title block, then drawing in viewport
@@ -665,7 +684,10 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines using the shared cut pen (#12697)
+        // Stroke polygon outlines using the shared cut pen (#12697). Round caps close the
+        // corners where a joined outline's open runs meet (`cutOutlineRuns`).
+        const screenLineCap = ctx.lineCap;
+        ctx.lineCap = 'round';
         for (const polygon of drawing.cutPolygons) {
           const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
           let strokeColor = pen.color;
@@ -678,36 +700,23 @@ export function Drawing2DCanvas({
             };
             const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+            lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
           }
 
           ctx.strokeStyle = strokeColor;
           ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
           ctx.beginPath();
-
-          if (polygon.polygon.outer.length > 0) {
-            const first = modelToScreen(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-            ctx.moveTo(first.x, first.y);
-            for (let i = 1; i < polygon.polygon.outer.length; i++) {
-              const pt = modelToScreen(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-              ctx.lineTo(pt.x, pt.y);
-            }
-            ctx.closePath();
-
-            for (const hole of polygon.polygon.holes) {
-              if (hole.length > 0) {
-                const holeFirst = modelToScreen(hole[0].x, hole[0].y);
-                ctx.moveTo(holeFirst.x, holeFirst.y);
-                for (let i = 1; i < hole.length; i++) {
-                  const pt = modelToScreen(hole[i].x, hole[i].y);
-                  ctx.lineTo(pt.x, pt.y);
-                }
-                ctx.closePath();
-              }
-            }
+          // Joined with a like cut, a polygon strokes only the joined region's outline (`cutOutlineRuns`).
+          for (const { points, closed } of cutOutlineRuns(polygon)) {
+            points.forEach((p, i) => {
+              const pt = modelToScreen(p.x, p.y);
+              if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+            });
+            if (closed) ctx.closePath();
           }
           ctx.stroke();
         }
+        ctx.lineCap = screenLineCap;
 
         // Draw lines (projection, silhouette, etc.)
         const lineBox = lineCullBox(drawing.bounds);
@@ -736,6 +745,10 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
+        drawPlanSymbols2D(
+          ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
+          planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
+        );
 
         drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
 
@@ -1014,6 +1027,9 @@ export function Drawing2DCanvas({
       // ═══════════════════════════════════════════════════════════════════════
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
+      // Round caps close the corners where a joined outline's open runs meet (`cutOutlineRuns`).
+      const sheetLineCap = ctx.lineCap;
+      ctx.lineCap = 'round';
       for (const polygon of drawing.cutPolygons) {
         const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
@@ -1026,32 +1042,20 @@ export function Drawing2DCanvas({
           };
           const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+          lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
         }
 
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineWeight / transform.scale;
         ctx.beginPath();
-        if (polygon.polygon.outer.length > 0) {
-          ctx.moveTo(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-          for (let i = 1; i < polygon.polygon.outer.length; i++) {
-            ctx.lineTo(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-          }
-          ctx.closePath();
-
-          // Stroke holes too
-          for (const hole of polygon.polygon.holes) {
-            if (hole.length > 0) {
-              ctx.moveTo(hole[0].x, hole[0].y);
-              for (let i = 1; i < hole.length; i++) {
-                ctx.lineTo(hole[i].x, hole[i].y);
-              }
-              ctx.closePath();
-            }
-          }
+        // Rings and holes, or only the joined region's outline for a polygon joined with a like cut.
+        for (const { points, closed } of cutOutlineRuns(polygon)) {
+          points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          if (closed) ctx.closePath();
         }
         ctx.stroke();
       }
+      ctx.lineCap = sheetLineCap;
 
       // ═══════════════════════════════════════════════════════════════════════
       // 3. DRAW PROJECTION/SILHOUETTE LINES (skip 'cut' - already in polygons)
@@ -1087,6 +1091,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolStyle(paperTheme.ink, (w) => w / transform.scale));
 
       ctx.restore();
 

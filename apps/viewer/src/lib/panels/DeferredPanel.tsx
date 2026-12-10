@@ -7,6 +7,7 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
+import { useViewerRuntimeReady } from '@/sdk/lazy-viewer-runtime';
 import { panelTitleKey } from './registry';
 import type { DeferredPanelLoader, PanelModule } from './deferred-panel-modules';
 export type { DeferredPanelLoader } from './deferred-panel-modules';
@@ -36,7 +37,10 @@ function resourceFor(load: DeferredPanelLoader): PanelResource {
   return resource;
 }
 
-function LoadedBody({ load, onClose, fallback }: { load: DeferredPanelLoader; onClose: () => void; fallback: ReactNode }) {
+function LoadedBody({ load, onClose, fallback, requiresRuntime }: {
+  load: DeferredPanelLoader; onClose: () => void; fallback: ReactNode; requiresRuntime: boolean;
+}) {
+  const runtimeReady = useViewerRuntimeReady(requiresRuntime);
   const resource = useMemo(() => resourceFor(load), [load]);
   const [, refresh] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
@@ -45,7 +49,7 @@ function LoadedBody({ load, onClose, fallback }: { load: DeferredPanelLoader; on
     return () => { mounted = false; };
   }, [resource]);
   if (resource.outcome.state === 'failed') throw resource.outcome.error;
-  if (resource.outcome.state === 'pending') return fallback;
+  if (!runtimeReady || resource.outcome.state === 'pending') return fallback;
   const Panel = resource.outcome.module.default;
   return <Panel onClose={onClose} />;
 }
@@ -66,6 +70,6 @@ export function DeferredPanel({ id, onClose, load }: {
   return <ChunkErrorBoundary key={id} label={labels[id]} renderFallback={shell}>
     {/* #9742: ordinary state updates avoid React's 300 ms Suspense retry
         throttle, which otherwise misses the gap before welcome WebGL work. */}
-    <LoadedBody load={load} onClose={onClose} fallback={loading} />
+    <LoadedBody load={load} onClose={onClose} fallback={loading} requiresRuntime={id === 'extensions'} />
   </ChunkErrorBoundary>;
 }

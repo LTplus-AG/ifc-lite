@@ -5,9 +5,10 @@ import { useViewerStore } from '@/store';
 import type { MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
+import { peekShardHandoffScoutFit, takeAuthoritativeScoutReplacement } from '@/hooks/ingest/earlyScoutSlot';
 import { robustFitBoundsFull } from './robustFitBoundsAccumulator.js';
 import type { MeshData } from '@ifc-lite/geometry';
-import { computeBounds, unionBounds, userMovedCamera, type Bounds } from './streamingBounds.js';
+import { captureCameraFit, computeBounds, unionBounds, userMovedCamera, type Bounds } from './streamingBounds.js';
 
 interface FitParams {
   renderer: Renderer;
@@ -70,13 +71,18 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
   if (!bounds) return;
   const fit = bounds.robust ?? bounds.full;
   const started = performance.now(), camera = p.renderer.getCamera();
-  if (!useViewerStore.getState().session && (!p.complete || !userMovedCamera(p.renderer, p.cameraSnapshotRef.current))) {
+  const scoutFit = peekShardHandoffScoutFit();
+  const scoutMoved = scoutFit && userMovedCamera(p.renderer, scoutFit.cameraSnapshot);
+  if (scoutMoved) p.cameraSnapshotRef.current = scoutFit.cameraSnapshot;
+  if (scoutFit && p.complete) takeAuthoritativeScoutReplacement();
+  if (!scoutMoved && !useViewerStore.getState().session && (!p.complete || !userMovedCamera(p.renderer, p.cameraSnapshotRef.current))) {
+    // An authoritative shard fit supersedes the scout pose, including before its store mirror commits.
+    if (scoutFit && !p.complete) takeAuthoritativeScoutReplacement();
     const canvas = p.renderer.getCanvas();
     const short = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
     const policy = camera.fitBoundsAdaptive(fit, { viewportShortPx: short > 0 ? short : undefined });
     p.lastFitPolicyKindRef.current = policy.kind;
-    const pos = camera.getPosition(), target = camera.getTarget();
-    p.cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z };
+    p.cameraSnapshotRef.current = captureCameraFit(camera);
   }
   camera.setSceneBounds(bounds.full);
   camera.setOrbitAnchorBounds(bounds.robust);

@@ -8,12 +8,54 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
+
+**Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on
+FZK-Haus (`3ec162733d0ae915`), Snowdon Towers (`0ff4ce64d6c75240`), and Holter Tower
+(`3fa071fb673b9d83`) produced identical mesh counts and output fingerprints while
+cutting click-to-first-visible-geometry and first-presented-GPU-frame latency across
+cold small, cold medium, cold large, and cached reopen loads.
+
+What won:
+- **Boot overlap:** an inline HTML boot script (`wasm-boot-prewarm.ts`) begins
+  `WebAssembly.compileStreaming` during HTML parse (subject to the existing SIMD,
+  `saveData`, `2g`/`slow-2g`, and route gates), `prewarmAdapterWithTimeout` overlaps
+  WebGPU adapter/device acquisition with boot, and `prewarmGeometryWorkers` keeps a
+  lightweight standby worker ready for `t=0` dispatch.
+- **Bounded STEP prefix scout with direct GPU upload:** a lazy `@ifc-lite/geometry/scout`
+  worker meshes an early bounded prefix slice on primary local `.ifc` opens and uploads
+  provisional batches directly to WebGPU ahead of React state commit, then hands off
+  atomically to authoritative Batch #1 or cache restore while preserving instanced
+  templates and cancel cleanup.
+- **Load-time GPU pipeline deferral:** non-critical overlays, post passes, draw-stream
+  engagement, and the initial quantized pipeline probe defer until after the first
+  geometry frame presents; `StreamPipelines` hoist across model reloads and
+  `OpaqueDrawVariants` serialize async compiles one at a time.
+
+Dead ends and lessons:
+- **Never gate `enableQuantizedBatches` until post-finalize settle:** delaying the
+  quantized probe until after finalize caused compact-page models (Holter) to decode
+  into f32 buckets during finalize and caused non-compact cold loads to abort W2 cold
+  scene snapshot capture with `policy-changed`. Holding compact pages in probe-wait
+  from tick 0 and flushing immediately after frame 1 (or from the hidden-tab queue pump)
+  keeps first-pixel latency free of shader compiles without breaking compact pages or
+  W2 snapshot capture.
+- **Never eagerly trigger the full fast-path spare suite inside `boot.promise`:**
+  spawning a warmed spare parser worker and fast-geometry worker ahead of idle added
+  boot contention and memory pressure on large cold loads; limit boot prewarm to one
+  lightweight standby geometry worker and let `scheduleFastPath` own the idle spares.
+- **Watch Vite `__vite__mapDeps` tables:** every dynamic `import(...)` call site into
+  `@/*` store-transitive modules duplicates a multi-kilobyte dependency array in eager
+  chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
+  imports kept `viewer-eager-js-bytes` below the bundle ceiling.
+
 ## Out-of-core streaming for 1 GB+ browser loads
 
 Streaming large uncached STEP files straight from `File` slices across the
 parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
 eliminates the main-thread contiguous file allocation while keeping every
-worker inside a bounded sparse arena. Real-WASM contract checks and live RTX
+worker inside a budget-managed sparse arena (reset once it crosses its budget, so
+one batch's closure can overshoot it; not a hard cap). Real-WASM contract checks and live RTX
 GPU probes confirmed identical entity, row, product, and streamed mesh counts
 against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
 `O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
@@ -99,6 +141,39 @@ Lessons:
 - Keep `Scan::visit_non_boring` as the single native call site for `ScanClass::classify`, `is_geometry_job`, and `type_product_ifc_type` (and avoid duplicate `FxHashMap::insert` call sites in `scan_parallel.rs`) so LLVM LTO preserves single-use inlining on small-file serial scans.
 - Never include `IFCPROPERTYSET` in `is_boring_leaf`: IFC2x3 `ePSet_MapConversion` / `ePSet_ProjectedCRS` georeferencing depends on scanning `IfcPropertySet` candidates.
 - Keep WASM sharding gated above IPC break-even and preserve `SerialIndex`'s `Arc<EntityIndex>` ownership.
+
+## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
+
+Compacting generated `IfcType` dispatch tables (replacing per-variant match
+arms with `#[repr(C, u16)]` tag-indexed static tables, sorted CRC32 lookup, and
+a boxed `UnknownIfcType` payload so `IfcType` shrinks to two pointer words),
+embedding per-schema entity declaration masks directly in `SchemaSlot` (keeping
+full-schema `attribute_names` tables out of hot paths), collapsing repeated
+fixed-width exact-kernel instantiations into generic `fixed_ops`, gating
+`rayon` in `FacetedBrepPlan` behind `wasm-threads` on `wasm32`, skipping redundant
+sorts in `SourceIndexBuilder` and `ColumnarEntityIndex::from_hashmap_consuming`, and moving single-threaded WASM builds onto a
+scoped `[profile.wasm-core]` (inheriting `release`'s `-O3`, Fat LTO,
+`strip = true` and `panic = "abort"`, preserving the cold crate overrides
+from #12982 and #12990, and size-optimizing additional external leaf crates)
+shrinks the single-thread engine WASM with zero JS/TS API changes while
+preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`).
+
+Dead ends refuted during this work (do not re-spike without a new mechanism):
+- Setting `opt-level = "z"` on `ifc-lite-{geometry,processing,wasm}` (even with
+  per-function `#[optimize(speed)]` overrides on hot kernels) breaks cross-crate
+  Fat LTO inlining, inflates function count, and regresses CSG/geometry
+  throughput on heavy models.
+- Enabling `-C panic=immediate-abort` bypasses `std::panic::set_hook`, and
+  `-Z location-detail=none` redacts file/line/column metadata — both break
+  `globalThis.__ifclite_wasm_panic` source-location attribution (#1196/#2527).
+- Enabling `CARGO_UNSTABLE_BUILD_STD_FEATURES="optimize_for_size"` switches
+  `std::slice::sort_unstable*` from `ipnsort` to heapsort at every length (and
+  drops run detection from stable sort), introducing tie-order divergence vs
+  native builds and O(N log N) presorted risk in exchange for minimal savings.
+- Using a custom `--profile` with `wasm-pack` without `--no-opt` silently
+  re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
+  and `strip = "none"` leaves the `name` custom section intact. Always pair
+  `--profile wasm-core` with `--no-opt` and `strip = true`.
 
 ## Indexed curves in IFC2X3 export (#12611)
 

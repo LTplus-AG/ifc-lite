@@ -302,4 +302,11 @@ describe('out-of-core perf flags', () => {
     g.__IFC_LITE_OOC = 1;
     expect(perfFlags.readOutOfCoreFlag()).toBe(true);
   });
+
+  it('readOutOfCoreOptOut is true only for an explicit off, never for an unset flag', () => {
+    expect(perfFlags.readOutOfCoreOptOut()).toBe(false);
+    for (const off of [0, '0', false, 'false']) { g.__IFC_LITE_OOC = off; expect(perfFlags.readOutOfCoreOptOut()).toBe(true); }
+    g.__IFC_LITE_OOC = 1;
+    expect(perfFlags.readOutOfCoreOptOut()).toBe(false);
+  });
 });

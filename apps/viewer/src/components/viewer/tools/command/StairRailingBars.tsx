@@ -13,7 +13,7 @@ import { Check } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
-import { commitCommand } from '@/lib/commands/modeling/runtime';
+import { commitCommand, updateCommandGesture } from '@/lib/commands/modeling/runtime';
 import type { CommandHudProps } from '@/lib/commands/modeling/types';
 import { stairRise, type StairPlaceGesture } from '@/lib/commands/modeling/commands/stair-place-geometry';
 import { pathLength, pathOf, type RailingPlaceGesture } from '@/lib/commands/modeling/commands/railing-place-geometry';
@@ -54,8 +54,15 @@ export function RailingPlaceBar({ gesture }: CommandHudProps<RailingPlaceGesture
       )}
       <button
         type="button"
-        onClick={() => { commitCommand(); }}
-        disabled={path.length < 2}
+        onClick={() => {
+          // A typed length is a real end. A free one is the cursor, and Finish leaves it off.
+          if (gesture.length === null) {
+            const last = gesture.chain[gesture.chain.length - 1];
+            if (last) updateCommandGesture((g) => ({ ...(g as RailingPlaceGesture), cursor: last }));
+          }
+          commitCommand();
+        }}
+        disabled={(gesture.length === null ? gesture.chain.length : path.length) < 2}
         title={t('stairRailing.railing.finishTitle')}
         className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >

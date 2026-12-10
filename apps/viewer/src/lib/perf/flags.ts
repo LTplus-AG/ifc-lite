@@ -100,10 +100,11 @@ export const PERF_FLAGS = [
   },
   {
     id: 'globalInstancing',
-    kind: 'kill-switch',
+    kind: 'ramp',
     owner: '@louistrue',
-    removalCondition: 'Huge-geometry phase 2 (adaptive instancing): ramp perf-global-instancing once first-frame cost is removed; promote to default and delete by 2026-01-31, or delete with evidence.',
-    introducedAt: '2026-11-23',
+    removalCondition: 'Huge-geometry phase 2: ramping perf-global-instancing via PostHog now that the plan job cap (#13138) removed the 1M first-frame cost; promote to the default and delete the flag, or delete the plan with evidence.',
+    // Re-armed as a ramp on 2026-12-09 (was a dated kill-switch since #13103); the 28-day ramp clock starts here.
+    introducedAt: '2026-12-09',
     default: false,
     // The geometry host reads the global and URL param itself; the viewer opts its load processor in via `configureGlobalInstancing`.
     bindings: { ...GEOMETRY_PERF_FLAG_BINDINGS.globalInstancing, posthogKey: 'perf-global-instancing' },

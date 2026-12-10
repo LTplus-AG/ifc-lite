@@ -131,12 +131,12 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
       title={t('geometryExport.energy.dialogTitle')}
       description={t('geometryExport.energy.dialogDescription')}
       contentClassName="sm:max-w-md overflow-hidden"
-      cancelLabel={t('geometryExport.energy.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.energy.exportButton', { formatLabel: spec.label })}
       exportingLabel={t('geometryExport.energy.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.energy.successTitle')}
-      errorTitle={t('geometryExport.energy.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel}
       onExport={handleExport}
@@ -159,7 +159,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
             models={modelList}
             value={selectedModelId}
             onValueChange={setSelectedModelId}
-            label={t('geometryExport.energy.modelLabel')}
+            label={t('common.model')}
             placeholder={t('geometryExport.energy.selectModelPlaceholder')}
             disabled={state.isExporting}
             maxLength={24}

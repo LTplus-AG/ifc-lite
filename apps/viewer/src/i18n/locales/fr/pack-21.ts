@@ -42,7 +42,6 @@ export const pack21Fr = {
   "influx.error.storage": "La configuration n'a pas pu être enregistrée. Vérifiez l'accès au stockage du navigateur.",
   "ionUpload.title": "Téléverser vers Cesium ion",
   "ionUpload.description": "Téléversez un modèle IFC avec ses modifications en attente vers votre compte Cesium ion. Toutes les propriétés du modèle sont incluses.",
-  "ionUpload.close": "Fermer",
   "ionUpload.upload": "Téléverser",
   "ionUpload.uploading": "Téléversement…",
   "ionUpload.abort": "Annuler le téléversement",
@@ -62,7 +61,6 @@ export const pack21Fr = {
   "ionUpload.texturesUnsupported": "Ce modèle contient des ressources d'image. Exportez un IFCZIP localement pour conserver ses images. Le téléversement direct des textures n'est pas encore pris en charge.",
   "ionUpload.noModel": "Chargez un modèle IFC STEP à téléverser. IFCX et LandXML ne sont pas pris en charge.",
   "ionUpload.openAsset": "Voir {name} dans Cesium ion",
-  "ionUpload.model": "Modèle",
   "ionUpload.token": "Jeton Cesium ion (assets:write)",
   "ionUpload.tokenHelp": "Utilisez un jeton distinct disposant de l'autorisation assets:write. Il est conservé en mémoire jusqu'à la fermeture de cette boîte de dialogue, et n'est jamais enregistré ni envoyé aux outils d'analyse.",
   "ionUpload.createToken": "Créer un jeton",
@@ -127,7 +125,6 @@ export const pack21Fr = {
   'landXmlTerrainExport.dialogTitle': 'Exporter en LandXML (terrain)',
   'landXmlTerrainExport.dialogDescription':
     'Écrit le terrain sélectionné sous forme de surface LandXML 1.2 (points et triangles) dans les coordonnées cartographiques du projet.',
-  'landXmlTerrainExport.cancelButton': 'Annuler',
   'landXmlTerrainExport.exportButton': 'Exporter',
   'landXmlTerrainExport.exportingButton': 'Export en cours…',
   'landXmlTerrainExport.successTitle': 'Exporté',
@@ -176,7 +173,6 @@ export const pack21Fr = {
   'rhinoExport.dialogTitle': 'Exporter en Rhino (.3dm)',
   'rhinoExport.dialogDescription':
     'Écrit le modèle sous forme de maillages Rhino répartis sur des calques, avec les propriétés IFC en texte utilisateur d’attribut.',
-  'rhinoExport.modelLabel': 'Modèle',
   'rhinoExport.selectModelPlaceholder': 'Choisir un modèle',
   'rhinoExport.unitsLabel': 'Unités',
   'rhinoExport.units.source': 'Unité de la source',
@@ -189,7 +185,6 @@ export const pack21Fr = {
   'rhinoExport.layerScheme.spatial-class': 'Étage, puis classe',
   'rhinoExport.layerScheme.class': 'Classe',
   'rhinoExport.layerScheme.presentation': 'Calque de présentation',
-  'rhinoExport.propertiesLabel': 'Propriétés',
   'rhinoExport.properties.all': 'Attributs, jeux de propriétés et quantités',
   'rhinoExport.properties.attributes': 'Attributs seulement',
   'rhinoExport.properties.none': 'Aucune',
@@ -215,13 +210,11 @@ export const pack21Fr = {
   'rhinoExport.noSourceDescription':
     'L’export Rhino a besoin du fichier .ifc ou .ifczip d’origine. Rouvrez le modèle depuis le disque pour l’activer.',
   'rhinoExport.successTitle': 'Réussite',
-  'rhinoExport.errorTitle': 'Erreur',
   'rhinoExport.exportedMessage': 'Rhino .3dm exporté ({sizeKb} Ko)',
   'rhinoExport.cancelledMessage': 'Export Rhino arrêté',
   'rhinoExport.noRenderGeometryError':
     'L’export Rhino n’a rien à écrire : le modèle n’a pas de géométrie de rendu, ou les filtres de visibilité l’ont entièrement retirée.',
   'rhinoExport.failedMessage': 'Échec de l’export Rhino : {reason}',
-  'rhinoExport.cancelButton': 'Annuler',
   'rhinoExport.exportingButton': 'Export en cours...',
   'rhinoExport.exportButton': 'Exporter',
   "properties.modelMetadata.sourceStatisticsHeading": "Statistiques de la source",

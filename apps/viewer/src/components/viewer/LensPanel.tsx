@@ -440,13 +440,13 @@ export function LensPanel({ onClose }: LensPanelProps) {
               {...tourAnchor(TOUR_ANCHORS.lensClear)}
             >
               <EyeOff className="h-3 w-3 mr-1" />
-              {t('lensPanel.clearButton')}
+              {t('common.clear')}
             </Button>
           )}
           <AssistantAction />
           {onClose && (
             <IconButton
-              label={t('lensPanel.closeAriaLabel')}
+              label={t('common.close')}
               size="icon-xs"
               className="h-7 w-7 p-0 rounded-sm"
               onClick={onClose}

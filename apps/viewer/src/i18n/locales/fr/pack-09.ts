@@ -56,8 +56,6 @@ export const pack09Fr = {
   'clashTools.bcfExport.snapshotsHint':
     'Rendre le point de vue de chaque sujet et intégrer un PNG. Plus lent avec de nombreux sujets.',
   'clashTools.bcfExport.capturingSnapshotsProgress': 'Capture des instantanés {done}/{total}…',
-  'clashTools.bcfExport.cancelButton': 'Annuler',
-  'clashTools.bcfExport.exportingLabel': 'Export en cours…',
   'clashTools.bcfExport.exportButton': { one: 'Exporter {count} sujet', many: 'Exporter {count} de sujets', other: 'Exporter {count} sujets' },
   'clashTools.bcfExport.exportSuccessToast': { one: '{count} sujet BCF exporté', many: '{count} de sujets BCF exportés', other: '{count} sujets BCF exportés' },
   'clashTools.bcfExport.exportFailedToast': 'Échec de l’export BCF : {reason}',
@@ -74,8 +72,6 @@ export const pack09Fr = {
   'clashTools.savedReports.empty': 'Aucun rapport de collisions enregistré pour l’instant.',
   'clashTools.savedReports.entrySummary': '{clashes} · enregistré {when} · {models}',
   'clashTools.savedReports.renameLabel': 'Nom de « {name} »',
-  'clashTools.savedReports.renameButton': 'Renommer',
-  'clashTools.savedReports.deleteButton': 'Supprimer',
   'clashTools.savedReports.deleteWarning': 'Les graphiques qui lisent « {name} » l’afficheront comme indisponible.',
   'clashTools.savedReports.confirmDeleteButton': 'Supprimer le rapport',
   'clashTools.savedReports.cancelDeleteButton': 'Conserver',
@@ -115,15 +111,12 @@ export const pack09Fr = {
   // ClashRuleDraftEditor.tsx
   'clashTools.ruleEditor.editTitle': 'Modifier la règle',
   'clashTools.ruleEditor.newTitle': 'Nouvelle règle',
-  'clashTools.ruleEditor.cancelTooltip': 'Annuler',
   'clashTools.ruleEditor.namePlaceholder': 'Nom de la règle (p. ex. Gaines contre poutres)',
   'clashTools.ruleEditor.nameLabel': 'Nom de la règle',
   'clashTools.ruleEditor.selectorAPlaceholder': 'IfcDuct*|IfcPipe*',
   'clashTools.ruleEditor.selectorALabel': 'Sélecteur de type IFC de l’ensemble A',
   'clashTools.ruleEditor.selectorBPlaceholder': 'IfcWall*|IfcSlab',
   'clashTools.ruleEditor.selectorBLabel': 'Sélecteur de type IFC de l’ensemble B',
-  'clashTools.ruleEditor.saveButton': 'Enregistrer',
-  'clashTools.ruleEditor.addButton': 'Ajouter',
   'clashTools.ruleEditor.selectorsIntro': 'Sélecteurs :',
   'clashTools.ruleEditor.selectorExamplePipe': 'IfcPipe*',
   'clashTools.ruleEditor.selectorExampleWallSlab': 'IfcWall|IfcSlab',
@@ -135,7 +128,6 @@ export const pack09Fr = {
   'clashTools.ruleEditor.noMatches': 'ne correspond à aucune classe',
   // ClashSetFilterEditor.tsx
   'clashTools.setFilter.clearTooltip': 'Supprimer toutes les règles et revenir au sélecteur de type',
-  'clashTools.setFilter.clearLabel': 'Effacer',
   'clashTools.setFilter.unreadableWarning': {
     one:
       '{count} entrée de ce filtre ne peut pas être lue par cette version (enregistrée par une version plus récente, ou mal formée). Les exécutions qui l’utilisent sont refusées ; toute modification ici supprime cette entrée.',
@@ -185,8 +177,6 @@ export const pack09Fr = {
   'clashTools.settings.exportRulesTooltip': 'Exporter les règles',
   'clashTools.settings.importRulesTooltip': 'Importer les règles',
   'clashTools.settings.customBadge': 'personnalisée',
-  'clashTools.settings.editTooltip': 'Modifier',
-  'clashTools.settings.deleteTooltip': 'Supprimer',
   'clashTools.settings.noValidRulesToast': 'Aucune règle valide trouvée dans ce fichier.',
   'clashTools.settings.importedRulesToast': { one: '{count} règle importée', many: '{count} de règles importées', other: '{count} règles importées' },
   'clashTools.settings.importReadErrorToast': 'Impossible de lire ce fichier comme règles de collision.',

@@ -65,7 +65,6 @@ export const pack31De = {
   "remesh.failed": "Die 3D-Form des bearbeiteten Bauteils konnte nicht wiederhergestellt werden: {message}. Die Bearbeitung bleibt erhalten.",
   "repositionPanel.title": "Modelle neu positionieren",
   "repositionPanel.cancelAriaLabel": "Neupositionierung abbrechen",
-  "repositionPanel.cancelButton": "Abbrechen",
   "repositionPanel.subtitle": "Lokale Platzierung im Arbeitsbereich · Meter · Z ist die Höhe",
   "repositionPanel.movingModelsLegend": "Zu verschiebende Modelle",
   "repositionPanel.lockAction": "Sperren",
@@ -241,7 +240,6 @@ export const pack31De = {
     "other": "Alle {countDisplay} passenden Ergebnisse sind ausgewählt."
   },
   "resultSelection.failed": "Die passenden Ergebnisse konnten nicht abgerufen werden.",
-  "resultSelection.retry": "Erneut versuchen",
   "resultSelection.clear": "Auswahl leeren",
   "resultSelection.highlighted": "1 im Fokus",
   "resultSelection.selected": {

@@ -218,7 +218,7 @@ export function PrivacyPanel() {
                 </Button>
                 <Button size="sm" variant="outline" onClick={handleClearLog} disabled={logSize.events === 0}>
                   <Eraser className="mr-1 h-3.5 w-3.5" />
-                  {t('extensionsPanels.privacyPanel.clearButton')}
+                  {t('common.clear')}
                 </Button>
               </div>
             </div>
@@ -299,7 +299,7 @@ export function PrivacyPanel() {
                     </ul>
                     <div className="flex items-center justify-end gap-1">
                       <Button size="sm" variant="ghost" onClick={() => setProposals([])}>
-                        {t('extensionsPanels.privacyPanel.discardButton')}
+                        {t('common.discard')}
                       </Button>
                       <Button size="sm" onClick={handleAcceptProposals}>
                         {t('extensionsPanels.privacyPanel.addToOverlayButton')}

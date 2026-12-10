@@ -114,12 +114,12 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.usd.dialogTitle')}
       description={t('geometryExport.usd.dialogDescription', { usdaExt: '.usda' })}
-      cancelLabel={t('geometryExport.usd.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.usd.exportButton')}
       exportingLabel={t('geometryExport.usd.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.usd.successTitle')}
-      errorTitle={t('geometryExport.usd.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel}
       onExport={handleExport}
@@ -128,7 +128,7 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
         models={modelList}
         value={selectedModelId}
         onValueChange={setSelectedModelId}
-        label={t('geometryExport.usd.modelLabel')}
+        label={t('common.model')}
         placeholder={t('geometryExport.usd.selectModelPlaceholder')}
       />
 

@@ -127,7 +127,6 @@ export const pack24Ru = {
   "landXmlTerrainExport.triggerButton": "Экспортировать LandXML (рельеф)",
   "landXmlTerrainExport.dialogTitle": "Экспорт LandXML (рельеф)",
   "landXmlTerrainExport.dialogDescription": "Записывает выбранный рельеф как поверхность LandXML 1.2 (точки и треугольники) в картографических координатах проекта.",
-  "landXmlTerrainExport.cancelButton": "Отменить",
   "landXmlTerrainExport.exportButton": "Экспортировать",
   "landXmlTerrainExport.exportingButton": "Экспорт...",
   "landXmlTerrainExport.successTitle": "Экспортировано",

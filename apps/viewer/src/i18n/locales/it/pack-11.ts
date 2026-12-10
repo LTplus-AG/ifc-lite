@@ -85,8 +85,6 @@ export const pack11It = {
   'clashTools.bcfExport.snapshotsHint':
     'Genera il punto di vista di ogni topic e incorpora un PNG. Più lento con molti topic.',
   'clashTools.bcfExport.capturingSnapshotsProgress': 'Acquisizione delle istantanee {done}/{total}…',
-  'clashTools.bcfExport.cancelButton': 'Annulla',
-  'clashTools.bcfExport.exportingLabel': 'Esportazione in corso…',
   'clashTools.bcfExport.exportButton': { one: 'Esporta {count} topic', many: 'Esporta {count} topic', other: 'Esporta {count} topic' },
   'clashTools.bcfExport.exportSuccessToast': {
     one: 'Esportato {count} topic BCF',
@@ -106,8 +104,6 @@ export const pack11It = {
   'clashTools.savedReports.empty': 'Ancora nessun rapporto delle interferenze salvato.',
   'clashTools.savedReports.entrySummary': '{clashes} · salvato {when} · {models}',
   'clashTools.savedReports.renameLabel': 'Nome di «{name}»',
-  'clashTools.savedReports.renameButton': 'Rinomina',
-  'clashTools.savedReports.deleteButton': 'Elimina',
   'clashTools.savedReports.deleteWarning': 'I grafici che leggono «{name}» lo mostreranno come non disponibile.',
   'clashTools.savedReports.confirmDeleteButton': 'Elimina il rapporto',
   'clashTools.savedReports.cancelDeleteButton': 'Mantieni',
@@ -146,15 +142,12 @@ export const pack11It = {
     'Uno o più elementi da cui dipendeva un’interferenza non sono stati trovati dalla stessa regola in questa esecuzione (selettore ristretto o appartenenza cambiata): non è più possibile confermarla come risolta.',
   'clashTools.ruleEditor.editTitle': 'Modifica la regola',
   'clashTools.ruleEditor.newTitle': 'Nuova regola',
-  'clashTools.ruleEditor.cancelTooltip': 'Annulla',
   'clashTools.ruleEditor.namePlaceholder': 'Nome della regola (ad es. Condotte vs Travi)',
   'clashTools.ruleEditor.nameLabel': 'Nome della regola',
   'clashTools.ruleEditor.selectorAPlaceholder': 'IfcDuct*|IfcPipe*',
   'clashTools.ruleEditor.selectorALabel': 'Selettore di tipo IFC dell’insieme A',
   'clashTools.ruleEditor.selectorBPlaceholder': 'IfcWall*|IfcSlab',
   'clashTools.ruleEditor.selectorBLabel': 'Selettore di tipo IFC dell’insieme B',
-  'clashTools.ruleEditor.saveButton': 'Salva',
-  'clashTools.ruleEditor.addButton': 'Aggiungi',
   'clashTools.ruleEditor.selectorsIntro': 'Selettori:',
   'clashTools.ruleEditor.selectorExamplePipe': 'IfcPipe*',
   'clashTools.ruleEditor.selectorExampleWallSlab': 'IfcWall|IfcSlab',
@@ -169,7 +162,6 @@ export const pack11It = {
   },
   'clashTools.ruleEditor.noMatches': 'non corrisponde ad alcuna classe',
   'clashTools.setFilter.clearTooltip': 'Rimuovi tutte le regole e torna al selettore di tipo',
-  'clashTools.setFilter.clearLabel': 'Cancella',
   'clashTools.setFilter.unreadableWarning': {
     one:
       'Una voce di questo filtro non può essere letta da questa versione (salvata da una versione più recente, o malformata). Le esecuzioni che la usano vengono rifiutate; qualsiasi modifica qui elimina quella voce.',
@@ -218,8 +210,6 @@ export const pack11It = {
   'clashTools.settings.exportRulesTooltip': 'Esporta le regole',
   'clashTools.settings.importRulesTooltip': 'Importa regole',
   'clashTools.settings.customBadge': 'personalizzata',
-  'clashTools.settings.editTooltip': 'Modifica',
-  'clashTools.settings.deleteTooltip': 'Elimina',
   'clashTools.settings.noValidRulesToast': 'Nessuna regola valida trovata in quel file.',
   'clashTools.settings.importedRulesToast': {
     one: 'Importata {count} regola',

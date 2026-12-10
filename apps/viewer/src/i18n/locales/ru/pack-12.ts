@@ -285,7 +285,6 @@ export const pack12Ru = {
   "commands.script.redo": "Повторить действие в редакторе скриптов",
   "commands.selection.escape": "Отменить текущий шаг, выйти из инструмента, затем очистить выделение (сохраняет видимость)",
   "commands.visibility.hideSelection": "Скрыть выделенное",
-  "commands.visibility.showAll": "Показать всё",
   "commands.basket.isolate": "Изолировать текущий контекст (задать коллекцию)",
   "commands.basket.add": "Добавить текущий контекст в коллекцию",
   "commands.basket.remove": "Удалить текущий контекст из коллекции",

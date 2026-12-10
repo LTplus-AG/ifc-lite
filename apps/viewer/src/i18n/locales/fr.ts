@@ -45,6 +45,7 @@ import { pack36Fr } from './fr/pack-36';
 import { pack37Fr } from './fr/pack-37';
 import { pack38Fr } from './fr/pack-38';
 import { pack39Fr } from './fr/pack-39';
+import { viewportLightingFr } from './fr/viewport-lighting';
 import { pack40Fr } from './fr/pack-40';
 import { pack41Fr } from './fr/pack-41';
 import { storeyManagerFr } from './fr/storey-manager';
@@ -92,6 +93,7 @@ export default {
   ...pack37Fr,
   ...pack38Fr,
   ...pack39Fr,
+  ...viewportLightingFr,
   ...pack40Fr,
   ...pack41Fr,
   ...storeyManagerFr,

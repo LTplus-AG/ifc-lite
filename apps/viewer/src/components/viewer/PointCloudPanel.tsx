@@ -32,7 +32,7 @@ const COLOR_MODES: Array<{ value: PointColorModeUi; labelKey: TranslationKey; hi
   { value: 'rgb',            labelKey: 'pointCloudPanel.colorMode.rgb.label',            hintKey: 'pointCloudPanel.colorMode.rgb.hint' },
   { value: 'classification', labelKey: 'pointCloudPanel.colorMode.classification.label', hintKey: 'pointCloudPanel.colorMode.classification.hint' },
   { value: 'intensity',      labelKey: 'pointCloudPanel.colorMode.intensity.label',      hintKey: 'pointCloudPanel.colorMode.intensity.hint' },
-  { value: 'height',         labelKey: 'pointCloudPanel.colorMode.height.label',         hintKey: 'pointCloudPanel.colorMode.height.hint' },
+  { value: 'height',         labelKey: 'common.height',         hintKey: 'pointCloudPanel.colorMode.height.hint' },
   { value: 'fixed',          labelKey: 'pointCloudPanel.colorMode.fixed.label',          hintKey: 'pointCloudPanel.colorMode.fixed.hint' },
   { value: 'deviation',      labelKey: 'pointCloudPanel.colorMode.deviation.label',      hintKey: 'pointCloudPanel.colorMode.deviation.hint' },
 ];

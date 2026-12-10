@@ -14,7 +14,6 @@ export const pack23En = {
   'extensionsFlavors.flavorListView.newFlavorLabel': 'New profile',
   'extensionsFlavors.flavorListView.importButton': 'Import',
   'extensionsFlavors.flavorListView.resetTitle': 'Recreate the Default baseline profile',
-  'extensionsFlavors.flavorListView.resetButton': 'Reset',
   'extensionsFlavors.flavorListView.nameSnapshotLabel': {
     one: 'Name this profile (will snapshot {countDisplay} lens)',
     other: 'Name this profile (will snapshot {countDisplay} lenses)',
@@ -26,8 +25,6 @@ export const pack23En = {
   'extensionsFlavors.flavorListView.switchToSnapshotTitle': 'Switch to snapshot of current state',
   'extensionsFlavors.flavorListView.modeLabelSnapshot': 'snapshot',
   'extensionsFlavors.flavorListView.modeLabelEmpty': 'empty',
-  'extensionsFlavors.flavorListView.createButton': 'Create',
-  'extensionsFlavors.flavorListView.cancelButton': 'Cancel',
   'extensionsFlavors.flavorListView.emptyState':
     'No profiles yet. Click {newFlavor} above, {reset} for the baseline, or {import} a .iflv.',
   'extensionsFlavors.flavorListView.saveNameAriaLabel': 'Save name',
@@ -47,13 +44,10 @@ export const pack23En = {
   'extensionsFlavors.flavorListView.captureTitleUncaptured':
     'Save current viewer state into {name} ({count} new)',
   'extensionsFlavors.flavorListView.captureTitleSnapshot': 'Snapshot current viewer state into {name}',
-  'extensionsFlavors.flavorListView.renameTitle': 'Rename',
   'extensionsFlavors.flavorListView.duplicateAriaLabel': 'Duplicate {name}',
-  'extensionsFlavors.flavorListView.duplicateTitle': 'Duplicate',
   'extensionsFlavors.flavorListView.exportAriaLabel': 'Export {name}',
   'extensionsFlavors.flavorListView.exportTitle': 'Export as .iflv',
   'extensionsFlavors.flavorListView.deleteAriaLabel': 'Delete {name}',
-  'extensionsFlavors.flavorListView.deleteTitle': 'Delete',
   // ── ExtensionsPanel ──
   'extensionsFlavors.extensionsPanel.heading': 'Extensions',
   'extensionsFlavors.extensionsPanel.activeFlavorTitle': 'Active profile: {name}. Click to manage.',
@@ -147,7 +141,6 @@ export const pack23En = {
   'extensionsFlavors.flavorDialog.operation.rename': 'Rename',
   'extensionsFlavors.flavorDialog.operation.duplicate': 'Duplicate',
   'extensionsFlavors.flavorDialog.operation.reset': 'Reset',
-  'extensionsFlavors.flavorDialog.operation.preview': 'Preview',
   'extensionsFlavors.flavorDialog.operation.import': 'Import',
   'extensionsFlavors.flavorDialog.toast.failure': '{operation} failed — {cause}',
   'extensionsFlavors.flavorDialog.toast.exported': 'Exported {filename}',
@@ -189,7 +182,6 @@ export const pack23En = {
     'No active profile — switch to a profile first, then retry the merge.',
   'extensionsFlavors.flavorMergeDialog.computing': 'Computing merge…',
   'extensionsFlavors.flavorMergeDialog.cleanMerge': 'Clean merge — no conflicts between {theirs} and {ours}.',
-  'extensionsFlavors.flavorMergeDialog.cancelButton': 'Cancel',
   'extensionsFlavors.flavorMergeDialog.saveButton': 'Save merged profile',
   'extensionsFlavors.flavorMergeDialog.conflictSummary': {
     one: '{countDisplay} conflict between {theirs} (theirs) and {ours} (ours).',
@@ -214,7 +206,6 @@ export const pack23En = {
   'extensionsFlavors.flavorImportPreview.nameLabel': 'Name:',
   'extensionsFlavors.flavorImportPreview.idLabel': 'ID:',
   'extensionsFlavors.flavorImportPreview.statsLine': '{extensions} extensions · {lenses} lenses · {queries} queries',
-  'extensionsFlavors.flavorImportPreview.cancelButton': 'Cancel',
   'extensionsFlavors.flavorImportPreview.mergeButton': 'Merge…',
   'extensionsFlavors.flavorImportPreview.saveAsNewButton': 'Save as new',
   'extensionsFlavors.flavorImportPreview.replaceButton': 'Replace existing',
@@ -227,7 +218,6 @@ export const pack23En = {
     'Profiles bundle your extensions, lenses, queries, and overlay.\nActive: {name}\n{description}\nClick to switch / export / import / merge.',
   'extensionsFlavors.flavorIndicator.inactiveTitle':
     'Profiles bundle your extensions, lenses, and settings.\nClick to manage.',
-  'extensionsFlavors.flavorIndicator.defaultLabel': 'Default',
   'extensionsFlavors.flavorIndicator.defaultDescription':
     'Baseline profile — no extensions, no overrides.',
   // ── HelpHint ──
@@ -237,7 +227,6 @@ export const pack23En = {
   'extensionsFlavors.bundlePreview.bundleFilesAriaLabel': 'Bundle files',
   'extensionsFlavors.bundlePreview.viewFileAriaLabel': 'View {path}',
   'extensionsFlavors.bundlePreview.copyAriaLabel': 'Copy file contents',
-  'extensionsFlavors.bundlePreview.copyButton': 'Copy',
   'extensionsFlavors.bundlePreview.copySuccessToast': 'Copied {path} to clipboard',
   'extensionsFlavors.bundlePreview.copyFailedToast': 'Copy failed: {error}',
   // ── ExtensionDockHost ──

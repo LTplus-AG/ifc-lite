@@ -14,7 +14,6 @@ export const pack38It = {
   "scanToBim.whole": "Viene usato l'intero campione conservato della scansione. Attiva un riquadro di sezione per rilevare una regione.",
   "scanToBim.detect": "Rileva elementi",
   "scanToBim.detectAgain": "Rileva di nuovo",
-  "scanToBim.cancel": "Annulla",
   "scanToBim.stage.starting": "Avvio del rilevamento…",
   "scanToBim.stage.segmenting": "Ricerca di piani e cilindri…",
   "scanToBim.stage.proposing": "Proposta di elementi…",

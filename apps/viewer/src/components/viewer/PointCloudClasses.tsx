@@ -97,7 +97,7 @@ export function PointCloudClasses() {
               onClick={() => setMask([...ALL_POINT_CLOUD_CLASSES_VISIBLE])}
               className="text-2xs text-muted-foreground hover:text-foreground hover:bg-muted px-1 py-0.5 rounded text-left"
             >
-              {t('pointCloudClasses.showAll')}
+              {t('common.showAll')}
             </button>
           )}
           {present.map(({ classId, count }) => {

@@ -187,9 +187,7 @@ export const pack28En = {
   'chatByok.credentialForm.workspacePlaceholder': 'wrkspc_...',
   'chatByok.credentialForm.workspaceHelp': 'Only needed if your key reaches more than one workspace — Anthropic then rejects every request until one is named. A key created for a single workspace needs nothing here.',
   'chatByok.credentialForm.workspaceInvalidHelp': "That contains a character that doesn't belong in a workspace ID — usually an invisible one picked up while copying. Retype it, or paste it again.",
-  'chatByok.credentialForm.saveButton': 'Save',
   'chatByok.credentialForm.configuredLabel': 'Configured:',
-  'chatByok.credentialForm.removeButton': 'Remove',
   // ── ByokKeyModal.tsx ──
   'chatByok.keyModal.title': 'Use your own API key',
   'chatByok.keyModal.description': 'Unlocks frontier models. Your key stays in this browser and goes straight to the provider — never through our servers.',

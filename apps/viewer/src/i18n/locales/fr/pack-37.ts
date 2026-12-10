@@ -314,7 +314,6 @@ export const pack37Fr = {
   'tours.tourHost.prereqLayerStack': 'Cette visite guidée nécessite une pile de couches composée. Chargez la pile de démonstration (trois petites couches) pour la suivre.',
   'tours.tourHost.prereqSecondModel': 'Cette visite guidée nécessite deux révisions chargées d’un modèle. Chargez le projet de démonstration pour la suivre.',
   'tours.tourHost.prereqModel': 'Cette visite guidée nécessite un modèle chargé. Chargez le projet de démonstration pour la suivre, ou ouvrez d’abord votre propre fichier IFC.',
-  'tours.tourHost.cancel': 'Annuler',
   'tours.tourHost.loadDemoStack': 'Charger la pile de démonstration',
   'tours.tourHost.loadDemoProject': 'Charger le projet de démonstration',
   'tours.tourInvite.start': 'Suivre la visite guidée de deux minutes',

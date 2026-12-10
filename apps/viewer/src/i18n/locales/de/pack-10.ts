@@ -286,7 +286,6 @@ export const pack10De = {
   "commands.script.redo": "Im Skripteditor wiederholen",
   "commands.selection.escape": "Aktuellen Schritt abbrechen, Werkzeug verlassen, dann Auswahl leeren (Sichtbarkeit bleibt erhalten)",
   "commands.visibility.hideSelection": "Auswahl ausblenden",
-  "commands.visibility.showAll": "Alle anzeigen",
   "commands.basket.isolate": "Aktuellen Kontext isolieren (Sammlung festlegen)",
   "commands.basket.add": "Aktuellen Kontext zur Sammlung hinzufügen",
   "commands.basket.remove": "Aktuellen Kontext aus Sammlung entfernen",

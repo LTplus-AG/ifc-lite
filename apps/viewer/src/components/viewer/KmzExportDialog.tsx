@@ -177,12 +177,12 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       title={t('geometryExport.kmz.dialogTitle')}
       description={t('geometryExport.kmz.dialogDescription')}
       contentClassName="sm:max-w-md overflow-hidden"
-      cancelLabel={t('geometryExport.kmz.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.kmz.exportButton')}
       exportingLabel={t('geometryExport.kmz.exportingButton')}
       exportIcon={<Globe2 className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.kmz.successTitle')}
-      errorTitle={t('geometryExport.kmz.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       open={open}
       exportDisabled={!selectedModel || missingGeoref}
@@ -190,7 +190,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       onOpenStateChange={setOpenMirror}
     >
       {({ isExporting }) => <>
-        {missingGeoref && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
+        {missingGeoref && selectedModel && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
         {/* Google Earth Web does not support KML <Model>, so it cannot render a KMZ 3D
             model — only Earth Pro (desktop) can. Web users should export GLB instead. */}
         <Alert>
@@ -205,7 +205,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
           models={modelList}
           value={selectedModelId}
           onValueChange={setSelectedModelId}
-          label={t('geometryExport.kmz.modelLabel')}
+          label={t('common.model')}
           placeholder={t('geometryExport.kmz.selectModelPlaceholder')}
           maxLength={24}
         />

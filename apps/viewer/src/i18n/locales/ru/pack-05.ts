@@ -5,9 +5,6 @@
 import type { Catalogue } from '../../registry';
 
 export const pack05Ru = {
-  "bcf.shared.close": "Закрыть",
-  "bcf.shared.cancel": "Отменить",
-  "bcf.shared.save": "Сохранить",
   "bcf.shared.emailPlaceholder": "your@email.com",
   "bcf.helpers.statusOpen": "Открыто",
   "bcf.serverControl.title": "BCF-сервер",
@@ -135,7 +132,6 @@ export const pack05Ru = {
   "bcf.topicDetail.sendCommentAria": "Отправить комментарий",
   "bcf.topicDetail.deleteConfirmTitle": "Удалить тему?",
   "bcf.topicDetail.deleteConfirmBody": "Это безвозвратно удалит эту тему и все её комментарии и точки обзора.",
-  "bcf.topicDetail.deleteConfirmButton": "Удалить",
   "bcf.topicList.allStatuses": "Все статусы",
   "bcf.resultChrome.region": "Рабочее пространство тем BCF",
   "bcf.resultChrome.source": "Темы BCF · {name}",

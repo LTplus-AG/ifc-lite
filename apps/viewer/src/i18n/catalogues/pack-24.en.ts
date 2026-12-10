@@ -19,10 +19,8 @@ export const pack24En = {
   'extensionsPanels.auditLogPanel.helpExport': '{export} downloads a JSON snapshot.',
   'extensionsPanels.auditLogPanel.exportButton': 'Export',
   'extensionsPanels.auditLogPanel.exportAriaLabel': 'Export audit log',
-  'extensionsPanels.auditLogPanel.clearButton': 'Clear',
   'extensionsPanels.auditLogPanel.clearAriaLabel': 'Clear audit log',
   'extensionsPanels.auditLogPanel.closeAriaLabel': 'Close audit log',
-  'extensionsPanels.auditLogPanel.filterAll': 'All',
   'extensionsPanels.auditLogPanel.extensionFilterLabel': 'Extension:',
   'extensionsPanels.auditLogPanel.emptyState':
     'No events yet. Audit entries appear here when extensions are installed, updated, enabled, disabled, or uninstalled.',
@@ -129,7 +127,6 @@ export const pack24En = {
   'extensionsPanels.capabilityReview.highRiskTitle': 'High-risk capability requested',
   'extensionsPanels.capabilityReview.confirmInstruction': 'Type {phrase} below to confirm.',
   'extensionsPanels.capabilityReview.confirmAriaLabel': 'Type {phrase} to confirm',
-  'extensionsPanels.capabilityReview.cancelButton': 'Cancel',
   'extensionsPanels.capabilityReview.installButton': 'Install',
   // ── IdeasPanel ──
   'extensionsPanels.ideasPanel.title': 'Ideas',
@@ -180,7 +177,6 @@ export const pack24En = {
   'extensionsPanels.planCard.triggersLabel': 'Triggers',
   'extensionsPanels.planCard.testsLabel': 'Tests',
   'extensionsPanels.planCard.fixtureLabel': 'Fixture:',
-  'extensionsPanels.planCard.cancelButton': 'Cancel',
   'extensionsPanels.planCard.authorItButton': 'Author it',
   // ── PrivacyPanel ──
   'extensionsPanels.privacyPanel.title': 'Privacy',
@@ -198,7 +194,6 @@ export const pack24En = {
   'extensionsPanels.privacyPanel.actionLogHeading': 'Action log',
   'extensionsPanels.privacyPanel.actionLogStats': '{events} events · {kib} KiB',
   'extensionsPanels.privacyPanel.exportJsonButton': 'Export JSON',
-  'extensionsPanels.privacyPanel.clearButton': 'Clear',
   'extensionsPanels.privacyPanel.overlayHeading': 'Prompt overlay',
   'extensionsPanels.privacyPanel.overlayIntro':
     'Notes appended to the AI assistant’s system prompt for the active profile. Use it for stable preferences ("write CSV exports with semicolons", "default to red color for IfcWall"). Capped at ~4000 tokens.',
@@ -216,7 +211,6 @@ export const pack24En = {
   },
   'extensionsPanels.privacyPanel.ruleBasedWarning':
     'Rule-based scan — review each line before saving. The extractor uses a heuristic blocklist; it is not a guarantee that no content slips through.',
-  'extensionsPanels.privacyPanel.discardButton': 'Discard',
   'extensionsPanels.privacyPanel.addToOverlayButton': 'Add to overlay',
   'extensionsPanels.privacyPanel.exportLogToast': 'Action log exported.',
   'extensionsPanels.privacyPanel.clearLogConfirm':
@@ -252,7 +246,6 @@ export const pack24En = {
   'extensionsPanels.promoteToolDialog.unknownCallsWarning':
     'Unknown `bim.*` calls detected — review the source before approving.',
   'extensionsPanels.promoteToolDialog.parseErrorWarning': 'Script does not parse cleanly — promotion may fail.',
-  'extensionsPanels.promoteToolDialog.cancelButton': 'Cancel',
   'extensionsPanels.promoteToolDialog.reviewInstallButton': 'Review & install',
   'extensionsPanels.promoteToolDialog.packageFailedToast': 'Failed to package tool: {error}',
   'extensionsPanels.promoteToolDialog.installedWithHotkey':
@@ -276,7 +269,6 @@ export const pack24En = {
     '{runCheck} spins up a sandbox for each outdated extension and runs its manifest tests against the new SDK. Failing tests get a {repair} button that seeds chat with a fix prompt — the AI authoring loop produces the patched bundle.',
   'extensionsPanels.repairQueuePanel.helpNoAuto': "Doesn't run automatically (each check spawns sandboxes).",
   'extensionsPanels.repairQueuePanel.rerunButton': 'Re-run',
-  'extensionsPanels.repairQueuePanel.closeAriaLabel': 'Close',
   'extensionsPanels.repairQueuePanel.sdkUnknown': 'SDK version unknown — cannot revalidate. Set {appVersion} via Vite define.',
   'extensionsPanels.repairQueuePanel.noCheckRun': 'No compatibility check has run for this session.',
   'extensionsPanels.repairQueuePanel.noInstalledExtensions': 'No installed extensions',
@@ -305,7 +297,6 @@ export const pack24En = {
   'extensionsPanels.widgetRenderer.chartVariant.bar': 'Bar',
   'extensionsPanels.widgetRenderer.chartVariant.line': 'Line',
   'extensionsPanels.widgetRenderer.chartVariant.pie': 'Pie',
-  'extensionsPanels.widgetRenderer.retryButton': 'Retry',
   'extensionsPanels.widgetRenderer.noEntities': 'No entities',
   'extensionsPanels.widgetRenderer.unknownNodeLabel': 'Unknown widget node: {type}',
 } as const satisfies Record<string, TranslationValue>;

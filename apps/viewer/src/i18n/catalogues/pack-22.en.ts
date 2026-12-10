@@ -38,7 +38,6 @@ export const pack22En = {
   'comparePanel.saved.pick': 'Saved comparison',
   'comparePanel.saved.placeholder': 'Choose a saved comparison ({count})',
   'comparePanel.saved.renameName': 'Rename saved comparison',
-  'comparePanel.saved.rename': 'Rename',
   'comparePanel.saved.delete': 'Delete saved comparison',
   'comparePanel.saved.storageFailed': 'Comparison changes are in memory, but browser storage is unavailable or full. Download the report before closing this tab.',
   'comparePanel.saved.hint': '{count} report rows saved. Preview shows the first 100; downloads and Documentation use the saved report. Historical rows do not select current 3D elements.',
@@ -94,7 +93,6 @@ export const pack22En = {
   'comparePanel.blacklist.pickerPlaceholder': 'a class...',
   'comparePanel.blacklist.chipTitle': '{type} - ignored',
   'comparePanel.blacklist.removeTitle': 'Stop ignoring {type}',
-  'comparePanel.blacklist.clearLabel': 'Clear',
   'comparePanel.blacklist.clearTitle': 'Clear ignored classes',
   // CompareExportBar
   'comparePanel.exportBar.downloadReportLabel': 'Download report',

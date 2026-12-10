@@ -45,7 +45,6 @@ export const pack17It = {
   "dataConnector.propertyNamePlaceholder": "es. Reference",
   "dataConnector.propertyMappingsLabel": "Associazioni delle proprietà",
   "dataConnector.autoDetectButton": "Rileva automaticamente",
-  "dataConnector.addMappingButton": "Aggiungi",
   "dataConnector.noMappingsText": "Nessuna associazione di proprietà configurata",
   "dataConnector.noMappingsHint": "Fai clic su \"Rileva automaticamente\" o \"Aggiungi\" per associare colonne CSV a proprietà IFC",
   "dataConnector.sourceColumnHeader": "Colonna di origine",
@@ -54,7 +53,6 @@ export const pack17It = {
   "dataConnector.typeHeader": "Tipo",
   "dataConnector.columnPlaceholder": "Colonna",
   "dataConnector.psetNamePlaceholder": "Nome Pset",
-  "dataConnector.propertyPlaceholder": "Proprietà",
   "dataConnector.valueTypeString": "Stringa",
   "dataConnector.valueTypeReal": "Reale",
   "dataConnector.valueTypeInteger": "Intero",
@@ -89,7 +87,6 @@ export const pack17It = {
     "other": "{countDisplay} avvisi",
     "many": "{countDisplay} avvisi"
   },
-  "dataConnector.errorTitle": "Errore",
   "dataConnector.previewMatchesButton": "Anteprima delle associazioni",
   "dataConnector.importButton": "Importa",
   "dataConnector.importRowsButton": {
@@ -158,9 +155,6 @@ export const pack17It = {
   "documentMenu.importFailedWithReason": "Importazione del documento non riuscita: {reason}",
   "documentMenu.actions": "Azioni del documento",
   "documentMenu.actionsTitle": "Rinomina, duplica, elimina, esporta o importa un documento",
-  "documentMenu.rename": "Rinomina",
-  "documentMenu.duplicate": "Duplica",
-  "documentMenu.delete": "Elimina",
   "documentMenu.exportTemplate": "Esporta modello…",
   "documentMenu.importTemplate": "Importa modello…",
 } satisfies Catalogue;

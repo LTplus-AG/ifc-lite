@@ -31,7 +31,6 @@ export const pack37En = {
   'geometryExport.glb.dialogTitle': 'Export GLB File',
   'geometryExport.glb.dialogDescription':
     'Export model geometry as binary glTF, including its current workspace placement',
-  'geometryExport.glb.modelLabel': 'Model',
   'geometryExport.glb.selectModelPlaceholder': 'Select model',
   'geometryExport.glb.colorSourceLabel': 'Colour Source',
   'geometryExport.glb.colorSourceRendering': 'Rendering (apparent colour)',
@@ -50,12 +49,10 @@ export const pack37En = {
   'geometryExport.glb.litLabel': 'Lit Materials',
   'geometryExport.glb.litHint': 'Shade from normals in other viewers. Off = flat apparent colour (unlit)',
   'geometryExport.glb.successTitle': 'Success',
-  'geometryExport.glb.errorTitle': 'Error',
   'geometryExport.glb.exportedMessage': 'Exported GLB ({sizeKb} KB)',
   'geometryExport.glb.noRenderGeometryError':
     'GLB export produced 0 meshes — nothing visible to export with the current filters.',
   'geometryExport.glb.failedMessage': 'GLB export failed: {reason}',
-  'geometryExport.glb.cancelButton': 'Cancel',
   'geometryExport.glb.exportingButton': 'Exporting...',
   'geometryExport.glb.exportButton': 'Export',
   // --- KmzExportDialog.tsx ---
@@ -71,7 +68,6 @@ export const pack37En = {
   'geometryExport.kmz.webNoticeTitle': 'Opens in Google Earth Pro (desktop)',
   'geometryExport.kmz.webNoticeDescription':
     "Google Earth on the web cannot show 3D models from a KMZ. For Earth on the web, use Export GLB and import it via the web app's Import 3D model option.",
-  'geometryExport.kmz.modelLabel': 'Model',
   'geometryExport.kmz.selectModelPlaceholder': 'Select model',
   'geometryExport.kmz.outputLabel': 'Output',
   'geometryExport.kmz.outputFormat': 'Google Earth',
@@ -85,11 +81,9 @@ export const pack37En = {
   'geometryExport.kmz.suggestTrueElevationHint':
     'This model appears to carry absolute elevations in its geometry, so True elevation (MSL) will place it correctly here.',
   'geometryExport.kmz.successTitle': 'Success',
-  'geometryExport.kmz.errorTitle': 'Error',
   'geometryExport.kmz.exportedMessage': 'Exported KMZ ({sizeKb} KB)',
   'geometryExport.kmz.exportFailedToast': 'KMZ export failed',
   'geometryExport.kmz.failedMessage': 'KMZ export failed: {reason}',
-  'geometryExport.kmz.cancelButton': 'Cancel',
   'geometryExport.kmz.exportingButton': 'Exporting...',
   'geometryExport.kmz.exportButton': 'Export',
   // --- UsdExportDialog.tsx ---
@@ -97,7 +91,6 @@ export const pack37En = {
   'geometryExport.usd.dialogTitle': 'Export USD (OpenUSD)',
   'geometryExport.usd.dialogDescription':
     'A real Z-up OpenUSD ASCII ({usdaExt}) stage for usdview / Blender / Omniverse',
-  'geometryExport.usd.modelLabel': 'Model',
   'geometryExport.usd.selectModelPlaceholder': 'Select model',
   'geometryExport.usd.outputLabel': 'Output',
   'geometryExport.usd.outputFormat': 'OpenUSD Stage',
@@ -107,12 +100,10 @@ export const pack37En = {
   'geometryExport.usd.noSourceTitle': 'No source available',
   'geometryExport.usd.noSourceDescription': 'USD export needs the original IFC file. Re-open the model from disk to enable it.',
   'geometryExport.usd.successTitle': 'Success',
-  'geometryExport.usd.errorTitle': 'Error',
   'geometryExport.usd.exportedMessage': 'Exported USD ({sizeKb} KB)',
   'geometryExport.usd.noRenderGeometryError':
     'USD export produced 0 meshes — the model has no render geometry to export.',
   'geometryExport.usd.failedMessage': 'USD export failed: {reason}',
-  'geometryExport.usd.cancelButton': 'Cancel',
   'geometryExport.usd.exportingButton': 'Exporting...',
   'geometryExport.usd.exportButton': 'Export',
   // --- EnergyModelExportDialog.tsx ---
@@ -124,21 +115,18 @@ export const pack37En = {
   'geometryExport.energy.dfjsonBlurb':
     'Extruded Room2D floor plates plus floor-to-ceiling heights, grouped into stories. The simpler target for models with mostly vertical walls (recommended by Ladybug Tools for that case).',
   'geometryExport.energy.formatLabel': 'Format',
-  'geometryExport.energy.modelLabel': 'Model',
   'geometryExport.energy.selectModelPlaceholder': 'Select model',
   'geometryExport.energy.outputLabel': 'Output',
   'geometryExport.energy.outputModel': '{tool} model',
   'geometryExport.energy.noModelTitle': 'No model loaded',
   'geometryExport.energy.noModelDescription': 'Load an IFC model to export an energy model.',
   'geometryExport.energy.successTitle': 'Success',
-  'geometryExport.energy.errorTitle': 'Error',
   'geometryExport.energy.modelDataUnavailableError': 'Model data is unavailable for export',
   'geometryExport.energy.noIfcSpaceError': 'No IfcSpace volumes found in the model to export',
   'geometryExport.energy.sourceBytesMissingError': '{formatLabel} export needs the source IFC bytes, which this model did not retain.',
   'geometryExport.energy.exportedMessage': 'Exported {formatLabel} ({sizeKb} KB){skipNote}',
   'geometryExport.energy.skipNote': ' — {skipped} of {total} IfcSpace skipped as degenerate',
   'geometryExport.energy.failedMessage': '{formatLabel} export failed: {reason}',
-  'geometryExport.energy.cancelButton': 'Cancel',
   'geometryExport.energy.exportingButton': 'Exporting...',
   'geometryExport.energy.exportButton': 'Export {formatLabel}',
   // --- GeometryEditCard.tsx ---
@@ -166,11 +154,9 @@ export const pack37En = {
   'geometryExport.editCard.rotateFailedError': "Couldn't rotate: {reason}",
   'geometryExport.editCard.splitButton': 'Split',
   'geometryExport.editCard.splitTooltip': 'Point at this element to place the cut, then click (K)',
-  'geometryExport.editCard.duplicateButton': 'Duplicate',
   'geometryExport.editCard.duplicateTooltip': 'Clone the entity along its first axis',
   'geometryExport.editCard.duplicateFailedError': "Couldn't duplicate: {reason}",
   'geometryExport.editCard.duplicatedSuccess': 'Duplicated to #{expressId}',
-  'geometryExport.editCard.deleteButton': 'Delete',
   'geometryExport.editCard.deleteTooltip': 'Tombstone the entity — undo to restore',
   'geometryExport.editCard.deleteFailedError': "Couldn't delete entity",
   'geometryExport.editCard.deletedSuccess': '{entityLabel} deleted — undo to restore',
@@ -178,7 +164,6 @@ export const pack37En = {
   'rhinoExport.dialogTitle': 'Export Rhino (.3dm)',
   'rhinoExport.dialogDescription':
     'Writes the model as Rhino meshes on layers, with IFC properties as attribute user text.',
-  'rhinoExport.modelLabel': 'Model',
   'rhinoExport.selectModelPlaceholder': 'Select model',
   'rhinoExport.unitsLabel': 'Units',
   'rhinoExport.units.source': 'Source unit',
@@ -191,7 +176,6 @@ export const pack37En = {
   'rhinoExport.layerScheme.spatial-class': 'Storey, then class',
   'rhinoExport.layerScheme.class': 'Class',
   'rhinoExport.layerScheme.presentation': 'Presentation layer',
-  'rhinoExport.propertiesLabel': 'Properties',
   'rhinoExport.properties.all': 'Attributes, property sets and quantities',
   'rhinoExport.properties.attributes': 'Attributes only',
   'rhinoExport.properties.none': 'None',
@@ -217,13 +201,11 @@ export const pack37En = {
   'rhinoExport.noSourceDescription':
     'Rhino export needs the original .ifc or .ifczip file. Re-open the model from disk to enable it.',
   'rhinoExport.successTitle': 'Success',
-  'rhinoExport.errorTitle': 'Error',
   'rhinoExport.exportedMessage': 'Exported Rhino .3dm ({sizeKb} KB)',
   'rhinoExport.cancelledMessage': 'Rhino export stopped',
   'rhinoExport.noRenderGeometryError':
     'The Rhino export has nothing to write: the model has no render geometry, or the visibility filters removed all of it.',
   'rhinoExport.failedMessage': 'Rhino export failed: {reason}',
-  'rhinoExport.cancelButton': 'Cancel',
   'rhinoExport.exportingButton': 'Exporting...',
   'rhinoExport.exportButton': 'Export',
 } as const satisfies Record<string, TranslationValue>;

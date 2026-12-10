@@ -277,7 +277,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
           variant="ghost"
           size="sm"
           className="h-7 w-7 p-0 rounded-sm"
-          aria-label={t('sources.sourcesPanel.closeAria')}
+          aria-label={t('common.close')}
           onClick={onClose}
         >
           <X className="h-4 w-4" aria-hidden />

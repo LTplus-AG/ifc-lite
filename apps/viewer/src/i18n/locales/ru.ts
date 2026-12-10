@@ -54,6 +54,7 @@ import { pack44Ru } from './ru/pack-44';
 import { pack45Ru } from './ru/pack-45';
 import { pack46Ru } from './ru/pack-46';
 import { pack47Ru } from './ru/pack-47';
+import { viewportLightingRu } from './ru/viewport-lighting';
 import { pack48Ru } from './ru/pack-48';
 
 export default {
@@ -108,5 +109,6 @@ export default {
   ...pack45Ru,
   ...pack46Ru,
   ...pack47Ru,
+  ...viewportLightingRu,
   ...pack48Ru,
 } satisfies Catalogue;

@@ -286,7 +286,6 @@ export const pack12It = {
   "commands.script.redo": "Ripristina nell'editor degli script",
   "commands.selection.escape": "Annulla il passaggio attuale, esci dallo strumento, poi cancella la selezione (mantiene la visibilità)",
   "commands.visibility.hideSelection": "Nascondi selezione",
-  "commands.visibility.showAll": "Mostra tutto",
   "commands.basket.isolate": "Isola il contesto attuale (imposta raccolta)",
   "commands.basket.add": "Aggiungi il contesto attuale alla raccolta",
   "commands.basket.remove": "Rimuovi il contesto attuale dalla raccolta",

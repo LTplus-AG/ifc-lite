@@ -126,7 +126,7 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
         disabled={!canRun || !validated.ok}
         onClick={onRun}
       >
-        <Play className="h-3 w-3" aria-hidden="true" />{t('flowPanel.run')}
+        <Play className="h-3 w-3" aria-hidden="true" />{t('common.run')}
       </button>
 
       {running && <button type="button" className={button} onClick={cancel}>{t('automationEditor.cancel')}</button>}

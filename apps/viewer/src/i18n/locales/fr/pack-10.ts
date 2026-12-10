@@ -297,7 +297,6 @@ export const pack10Fr = {
   "commands.script.redo": "Rétablir dans l’éditeur de scripts",
   "commands.selection.escape": "Annuler l’étape en cours, quitter l’outil, puis effacer la sélection (conserve la visibilité)",
   "commands.visibility.hideSelection": "Masquer la sélection",
-  "commands.visibility.showAll": "Tout afficher",
   "commands.basket.isolate": "Isoler le contexte actuel (définir la collection)",
   "commands.basket.add": "Ajouter le contexte actuel à la collection",
   "commands.basket.remove": "Retirer le contexte actuel de la collection",

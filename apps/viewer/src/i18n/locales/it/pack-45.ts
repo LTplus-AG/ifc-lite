@@ -337,7 +337,6 @@ export const pack45It = {
   'tours.tourHost.prereqLayerStack': 'Questa guida richiede uno stack di layer composto. Carica lo stack dimostrativo (tre piccoli layer) per seguirla.',
   'tours.tourHost.prereqSecondModel': 'Questa guida richiede due revisioni caricate di un modello. Carica il progetto dimostrativo per seguirla.',
   'tours.tourHost.prereqModel': 'Questa guida richiede un modello caricato. Carica il progetto dimostrativo per seguirla, oppure apri prima un tuo file IFC.',
-  'tours.tourHost.cancel': 'Annulla',
   'tours.tourHost.loadDemoStack': 'Carica lo stack dimostrativo',
   'tours.tourHost.loadDemoProject': 'Carica il progetto dimostrativo',
   'tours.tourInvite.start': 'Segui la guida di due minuti',

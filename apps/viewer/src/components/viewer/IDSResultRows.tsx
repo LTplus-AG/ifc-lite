@@ -253,7 +253,7 @@ export function SetResultRow({ result, onIsolate }: SetResultRowProps) {
             className="shrink-0 text-xs text-primary hover:underline px-1 py-1"
             onClick={() => onIsolate(result.members)}
           >
-            {t('validationPanel.setResult.isolate')}
+            {t('common.isolate')}
           </button>
         )}
       </div>

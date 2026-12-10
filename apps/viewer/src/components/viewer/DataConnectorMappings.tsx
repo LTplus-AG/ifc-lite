@@ -54,7 +54,7 @@ export function DataConnectorMappings({ csvColumns, mappings, canAutoDetect, onA
           )}
           <Button variant="ghost" size="sm" onClick={onAdd}>
             <Plus className="h-3 w-3 mr-1" />
-            {t('dataConnector.addMappingButton')}
+            {t('common.add')}
           </Button>
         </div>
       </div>
@@ -113,7 +113,7 @@ export function DataConnectorMappings({ csvColumns, mappings, canAutoDetect, onA
               />
 
               <Input
-                placeholder={t('dataConnector.propertyPlaceholder')}
+                placeholder={t('common.property')}
                 aria-label={t('dataConnector.targetPropertyHeader')}
                 value={mapping.targetProperty}
                 onChange={(e) =>

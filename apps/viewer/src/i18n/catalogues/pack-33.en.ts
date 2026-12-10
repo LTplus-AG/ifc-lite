@@ -38,9 +38,6 @@ export const pack33En = {
   'clashQuality.revision': 'Model edit revision: {revision}',
   'clashQuality.unknown': 'Unknown',
   // Shared across more than one BCF component.
-  'bcf.shared.close': 'Close',
-  'bcf.shared.cancel': 'Cancel',
-  'bcf.shared.save': 'Save',
   'bcf.shared.emailPlaceholder': 'your@email.com',
   // bcfHelpers.tsx
   'bcf.helpers.statusOpen': 'Open',
@@ -173,7 +170,6 @@ export const pack33En = {
   'bcf.topicDetail.deleteConfirmTitle': 'Delete Topic?',
   'bcf.topicDetail.deleteConfirmBody':
     'This will permanently delete this topic and all its comments and viewpoints.',
-  'bcf.topicDetail.deleteConfirmButton': 'Delete',
   // BCFTopicList.tsx
   'bcf.topicList.allStatuses': 'All statuses',
   'bcf.resultChrome.region': 'BCF topic workspace',

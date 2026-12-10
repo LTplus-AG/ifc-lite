@@ -72,7 +72,6 @@ export const pack07En = {
   'commands.selection.escape': 'Cancel the current step, leave the tool, then clear the selection (keeps visibility)',
   // Visibility
   'commands.visibility.hideSelection': 'Hide selection',
-  'commands.visibility.showAll': 'Show all',
   'commands.basket.isolate': 'Isolate current context (set collection)',
   'commands.basket.add': 'Add current context to collection',
   'commands.basket.remove': 'Remove current context from collection',

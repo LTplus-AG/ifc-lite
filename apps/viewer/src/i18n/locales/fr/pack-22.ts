@@ -176,7 +176,6 @@ export const pack22Fr = {
   'layersPanel.panel.provenanceAriaLabel': 'Provenance de {name}',
   'layersPanel.panel.mergeLayerLabel': 'Couche de fusion',
   'layersPanel.panel.checksBadge': '{passed}/{total} contrôles',
-  'layersPanel.panel.hideButton': 'Masquer',
   'layersPanel.panel.changesButton': 'Modifications',
   'layersPanel.panel.heroTitle': 'Couches : versionnez votre modèle comme du code',
   'layersPanel.panel.heroDescription': 'Un modèle IFC5 se compose de couches immuables. Examinez qui a modifié quoi, publiez vos modifications sous forme de nouvelles couches et fusionnez-les avec revues, contrôles et résolution des conflits.',
@@ -189,8 +188,6 @@ export const pack22Fr = {
   'lensPanel.title': 'Lentille',
   'lensPanel.exportTooltip': 'Exporter les lentilles en JSON',
   'lensPanel.importTooltip': 'Importer des lentilles depuis un JSON',
-  'lensPanel.clearButton': 'Effacer',
-  'lensPanel.closeAriaLabel': 'Fermer',
   'lensPanel.newRuleLensButton': 'Nouvelle lentille à règles',
   'lensPanel.newAutoColorLensButton': 'Nouvelle lentille à coloration automatique',
   'lensPanel.emptyTitle': 'Aucune lentille pour l’instant',
@@ -202,12 +199,8 @@ export const pack22Fr = {
   'lensPanel.footer.clickToActivate': 'Cliquez sur une lentille pour l’activer',
   // Shared type labels
   'lensPanel.type.ifcType': 'Classe IFC',
-  'lensPanel.type.attribute': 'Attribut',
-  'lensPanel.type.property': 'Propriété',
-  'lensPanel.type.quantity': 'Quantité',
   'lensPanel.type.classification': 'Classification',
   'lensPanel.type.material': 'Matériau',
-  'lensPanel.type.model': 'Modèle',
   'lensPanel.type.group': 'Zone / groupe',
   // Rule row
   'lensPanel.ruleRow.isolateTooltip': 'Cliquez pour isoler / afficher uniquement ce groupe',
@@ -246,12 +239,9 @@ export const pack22Fr = {
   // Rule action
   'lensPanel.action.colorize': 'Colorer',
   'lensPanel.action.transparent': 'Transp.',
-  'lensPanel.action.hide': 'Masquer',
   // Rule-based lens editor
   'lensPanel.editor.namePlaceholder': 'Nom de la lentille…',
   'lensPanel.editor.addRule': 'Ajouter une règle',
-  'lensPanel.editor.save': 'Enregistrer',
-  'lensPanel.editor.cancel': 'Annuler',
   // Auto-color lens editor
   'lensPanel.autoColor.namePlaceholder': 'Nom de la lentille à coloration automatique…',
   'lensPanel.autoColor.byDistinctValues': 'Coloration automatique par valeurs distinctes',

@@ -112,7 +112,6 @@ export const pack33De = {
   "scanToBim.whole": "Die gesamte gespeicherte Scanstichprobe wird verwendet. Aktivieren Sie eine Schnittbox, um einen Bereich zu erkennen.",
   "scanToBim.detect": "Bauteile erkennen",
   "scanToBim.detectAgain": "Erneut erkennen",
-  "scanToBim.cancel": "Abbrechen",
   "scanToBim.stage.starting": "Erkennung wird gestartet…",
   "scanToBim.stage.segmenting": "Ebenen und Zylinder werden gesucht…",
   "scanToBim.stage.proposing": "Bauteile vorschlagen…",

@@ -118,12 +118,12 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
       icon={<Download className="h-5 w-5" />}
       title={t('rhinoExport.dialogTitle')}
       description={t('rhinoExport.dialogDescription')}
-      cancelLabel={t('rhinoExport.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('rhinoExport.exportButton')}
       exportingLabel={t('rhinoExport.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('rhinoExport.successTitle')}
-      errorTitle={t('rhinoExport.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel}
       onExport={handleExport}
@@ -134,7 +134,7 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
             models={modelList}
             value={selectedModelId}
             onValueChange={setSelectedModelId}
-            label={t('rhinoExport.modelLabel')}
+            label={t('common.model')}
             placeholder={t('rhinoExport.selectModelPlaceholder')}
             disabled={isExporting}
           />

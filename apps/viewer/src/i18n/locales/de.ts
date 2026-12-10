@@ -49,6 +49,7 @@ import { storeyManagerDe } from './de/storey-manager';
 import { pack40De } from './de/pack-40';
 import { pack41De } from './de/pack-41';
 import { pack42De } from './de/pack-42';
+import { viewportLightingDe } from './de/viewport-lighting';
 import { pack43De } from './de/pack-43';
 
 export default {
@@ -98,5 +99,6 @@ export default {
   ...pack40De,
   ...pack41De,
   ...pack42De,
+  ...viewportLightingDe,
   ...pack43De,
 } satisfies Catalogue;

@@ -308,7 +308,7 @@ export function GanttPanel() {
             {t('schedule.panel.replace')}
           </Button>
           <Button variant="ghost" size="sm" onClick={cancelPendingImport} className="h-5 px-2 text-xs">
-            {t('schedule.panel.cancel')}
+            {t('common.cancel')}
           </Button>
         </div>
       )}

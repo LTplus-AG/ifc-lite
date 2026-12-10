@@ -114,7 +114,6 @@ export const pack29It = {
   "mcp.mcpLanding.dropInRestart": "Inseriscilo. Riavvia.",
   "mcp.mcpLanding.openInClient": "Apri in {name}",
   "mcp.mcpLanding.copied": "Copiato",
-  "mcp.mcpLanding.copy": "Copia",
   "mcp.mcpLanding.copyJsonRpc": "Copia JSON-RPC",
   "mcp.mcpLanding.recipesTitle": "Otto cose da chiedere, una volta installato.",
   "mcp.mcpLanding.userLabel": "utente",

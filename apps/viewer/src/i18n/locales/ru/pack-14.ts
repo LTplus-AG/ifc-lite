@@ -46,7 +46,6 @@ export const pack14Ru = {
   "dataConnector.propertyNamePlaceholder": "напр., Reference",
   "dataConnector.propertyMappingsLabel": "Сопоставления свойств",
   "dataConnector.autoDetectButton": "Определить автоматически",
-  "dataConnector.addMappingButton": "Добавить",
   "dataConnector.noMappingsText": "Сопоставления свойств не настроены",
   "dataConnector.noMappingsHint": "Нажмите \"Определить автоматически\" или \"Добавить\", чтобы сопоставить столбцы CSV со свойствами IFC",
   "dataConnector.sourceColumnHeader": "Исходный столбец",
@@ -55,7 +54,6 @@ export const pack14Ru = {
   "dataConnector.typeHeader": "Тип",
   "dataConnector.columnPlaceholder": "Столбец",
   "dataConnector.psetNamePlaceholder": "Название набора свойств",
-  "dataConnector.propertyPlaceholder": "Свойство",
   "dataConnector.valueTypeString": "String",
   "dataConnector.valueTypeReal": "Real",
   "dataConnector.valueTypeInteger": "Integer",
@@ -93,7 +91,6 @@ export const pack14Ru = {
     many: "{countDisplay} предупреждений",
     other: "{countDisplay} предупреждения",
   },
-  "dataConnector.errorTitle": "Ошибка",
   "dataConnector.previewMatchesButton": "Предварительный просмотр совпадений",
   "dataConnector.importButton": "Импортировать",
   "dataConnector.importRowsButton": {

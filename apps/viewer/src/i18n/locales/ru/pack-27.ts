@@ -63,7 +63,6 @@ export const pack27Ru = {
   "mcp.mcpLanding.dropInRestart": "Вставьте. Перезапустите.",
   "mcp.mcpLanding.openInClient": "Открыть в {name}",
   "mcp.mcpLanding.copied": "Скопировано",
-  "mcp.mcpLanding.copy": "Скопировать",
   "mcp.mcpLanding.copyJsonRpc": "Копировать JSON-RPC",
   "mcp.mcpLanding.recipesTitle": "Восемь вопросов, которые следует задать после установки.",
   "mcp.mcpLanding.userLabel": "пользователь",

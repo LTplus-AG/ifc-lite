@@ -90,7 +90,7 @@ const CHUNK_LABEL_KEYS = {
   'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',
   'Hierarchy panel': 'hierarchy.panel.title',
-  'Settings': 'settings.title',
+  'Settings': 'common.settings',
   'Libraries': 'searchModal.library.title',
 } as const satisfies Record<string, TranslationKey>;
 

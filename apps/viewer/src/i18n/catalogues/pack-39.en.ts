@@ -50,7 +50,6 @@ export const pack39En = {
   'scanToBim.whole': 'The whole retained scan sample is used. Turn on a section box to detect a region.',
   'scanToBim.detect': 'Detect elements',
   'scanToBim.detectAgain': 'Detect again',
-  'scanToBim.cancel': 'Cancel',
   'scanToBim.stage.starting': 'Starting detection…',
   'scanToBim.stage.segmenting': 'Finding planes and cylinders…',
   'scanToBim.stage.proposing': 'Proposing elements…',
@@ -124,12 +123,9 @@ export const pack39En = {
   'sheetsPdf.titleBlock.customFieldsHeading': 'Custom Fields',
   'sheetsPdf.titleBlock.addFieldButton': 'Add Field',
   'sheetsPdf.titleBlock.fieldLabelPlaceholder': 'Field label...',
-  'sheetsPdf.titleBlock.addButton': 'Add',
-  'sheetsPdf.titleBlock.cancel': 'Cancel',
   'sheetsPdf.titleBlock.noCustomFields': 'No custom fields yet',
   'sheetsPdf.titleBlock.companyLogoHeading': 'Company Logo',
   'sheetsPdf.titleBlock.logoAlt': 'Logo',
-  'sheetsPdf.titleBlock.removeLogo': 'Remove',
   'sheetsPdf.titleBlock.uploadLogo': 'Upload Logo',
   'sheetsPdf.titleBlock.logoFormats': 'PNG, JPG, or SVG',
   'sheetsPdf.titleBlock.revisionHistoryHeading': 'Revision History',
@@ -144,7 +140,6 @@ export const pack39En = {
   'sheetsPdf.titleBlock.authorPlaceholder': 'Initials...',
   'sheetsPdf.titleBlock.noRevisions': 'No revisions yet',
   'sheetsPdf.titleBlock.byAuthor': 'by {author}',
-  'sheetsPdf.titleBlock.done': 'Done',
   // SheetSetupPanel
   'sheetsPdf.sheetSetup.enabledToggleLabel': 'Sheet enabled',
   'sheetsPdf.sheetSetup.enablePrompt': 'Enable drawing sheet to configure paper size, frame, and title block.',
@@ -204,7 +199,6 @@ export const pack39En = {
   'sheetsPdf.pdfView.customOption': 'Custom',
   'sheetsPdf.pdfView.customScaleError': 'Enter a whole number greater than zero, for example 75.',
   'sheetsPdf.pdfView.sectionCutNote': 'The active section cut is applied. Cut edges print with a heavy line weight.',
-  'sheetsPdf.pdfView.cancelButton': 'Cancel',
   'sheetsPdf.pdfView.exportingLabel': 'Exporting...',
   'sheetsPdf.pdfView.exportButton': 'Export',
   'sheetsPdf.pdfView.exportPhasePreparing': 'Preparing',
@@ -215,7 +209,6 @@ export const pack39En = {
   // so `successTitle` is passed for prop-completeness but never actually
   // renders; `errorTitle` does, alongside the existing toast.
   'sheetsPdf.pdfView.successTitle': 'Success',
-  'sheetsPdf.pdfView.errorTitle': 'Error',
   // PdfViewPageNotices
   'sheetsPdf.pdfView.pageReadoutFits': 'Estimated page: {width} x {height} mm (fits {paperName}). The exported page is sized to the drawing itself and will never be larger.',
   'sheetsPdf.pdfView.pageReadoutOversizeIso': 'Estimated page: {width} x {height} mm (larger than any ISO sheet). The exported page is sized to the drawing itself and will never be larger.',

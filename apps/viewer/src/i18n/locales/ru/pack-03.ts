@@ -102,7 +102,6 @@ export const pack03Ru = {
   "assistantArtifacts.bucketsLens": "Легенда схемы отображения",
   "assistantArtifacts.bucket": "Категория",
   "assistantArtifacts.elements": "Элементы",
-  "assistantArtifacts.value": "Значение",
   "assistantArtifacts.valueIn": "Значение ({unit})",
   "assistantArtifacts.moreBuckets": {
     one: "Ещё {count} категория",
@@ -113,7 +112,6 @@ export const pack03Ru = {
     one: "Пример строки ({count})",
     other: "Примеры строк ({count})",
   },
-  "assistantArtifacts.sampleModel": "Модель",
   "assistantArtifacts.sampleClass": "Класс",
   "assistantArtifacts.sampleName": "Имя",
   "assistantArtifacts.ambiguityTitle": "Выберите поля, которые имеются в виду",

@@ -73,11 +73,11 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
     icon={<Download className="h-5 w-5" />}
     title={t('exportCommands.cityjson.menuLabel')}
     description={t('cityJsonExport.description')}
-    cancelLabel={t('geometryExport.kmz.cancelButton')}
+    cancelLabel={t('common.cancel')}
     exportLabel={t('geometryExport.kmz.exportButton')}
     exportingLabel={t('geometryExport.kmz.exportingButton')}
     successTitle={t('geometryExport.kmz.successTitle')}
-    errorTitle={t('geometryExport.kmz.errorTitle')}
+    errorTitle={t('common.error')}
     filenamePreview={model ? cityJsonFilename(model.name, sequence) : undefined}
     exportDisabled={!model} onExport={handleExport} onOpenStateChange={setOpen}
   >{({ isExporting }) => <>
@@ -85,7 +85,7 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
     {sessionCrs && <p className="text-sm text-muted-foreground">{t('cityJsonExport.sessionCrs', { crs: sessionCrs })}</p>}
     {!model && <Alert><AlertDescription>{t('cityJsonExport.noSource')}</AlertDescription></Alert>}
     {modelList.length > 1 && <div className="space-y-2">
-      <Label htmlFor="cityjson-model">{t('geometryExport.kmz.modelLabel')}</Label>
+      <Label htmlFor="cityjson-model">{t('common.model')}</Label>
       <Select value={selectedId} onValueChange={setSelectedId} disabled={isExporting}>
         <SelectTrigger id="cityjson-model"><SelectValue /></SelectTrigger>
         <SelectContent>{modelList.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}</SelectContent>

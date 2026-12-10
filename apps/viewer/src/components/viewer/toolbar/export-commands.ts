@@ -261,7 +261,7 @@ export const EXPORT_COMMANDS = [
     emphasis: 'small',
     items: [
       { type: 'entities', labelKey: 'exportCommands.csv.item.entities', separatorBefore: false },
-      { type: 'properties', labelKey: 'exportCommands.csv.item.properties', separatorBefore: false },
+      { type: 'properties', labelKey: 'common.properties', separatorBefore: false },
       { type: 'quantities', labelKey: 'exportCommands.csv.item.quantities', separatorBefore: false },
       { type: 'spatial', labelKey: 'exportCommands.csv.item.spatial', separatorBefore: true },
     ],

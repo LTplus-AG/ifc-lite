@@ -273,7 +273,6 @@ export const pack38En = {
   'exportChangesReviewDialog.kindEntityAdded': 'Entity created',
   'exportChangesReviewDialog.kindEntityDeleted': 'Entity deleted',
   'exportChangesReviewDialog.entityFallback': 'entity',
-  'exportChangesReviewDialog.unknownTypeFallback': 'Unknown',
   'exportChangesReviewDialog.newEntityLabel': 'New {type} #{id}',
   'exportChangesReviewDialog.entityIdLabel': '#{id}',
   'exportChangesReviewDialog.entityTypeIdLabel': '{type} #{id}',
@@ -296,7 +295,6 @@ export const pack38En = {
     one: '+ {count} georeferencing / schedule change (not itemized above)',
     other: '+ {count} georeferencing / schedule changes (not itemized above)',
   },
-  'exportChangesReviewDialog.cancelButton': 'Cancel',
   'exportChangesReviewDialog.exportingLabel': 'Exporting...',
   'exportChangesReviewDialog.exportButton': 'Export',
   // ScanSectionPanel

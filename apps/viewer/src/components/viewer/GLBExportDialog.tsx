@@ -178,12 +178,12 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.glb.dialogTitle')}
       description={t('geometryExport.glb.dialogDescription')}
-      cancelLabel={t('geometryExport.glb.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.glb.exportButton')}
       exportingLabel={t('geometryExport.glb.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.glb.successTitle')}
-      errorTitle={t('geometryExport.glb.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel?.geometryResult}
       onExport={handleExport}
@@ -192,7 +192,7 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
         models={modelList}
         value={selectedModelId}
         onValueChange={setSelectedModelId}
-        label={t('geometryExport.glb.modelLabel')}
+        label={t('common.model')}
         placeholder={t('geometryExport.glb.selectModelPlaceholder')}
       />
 

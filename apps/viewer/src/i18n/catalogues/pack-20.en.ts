@@ -117,7 +117,6 @@ export const pack20En = {
   'landXmlTerrainExport.dialogTitle': 'Export LandXML (terrain)',
   'landXmlTerrainExport.dialogDescription':
     'Writes the selected terrain as a LandXML 1.2 surface (points and triangles) in the project map coordinates.',
-  'landXmlTerrainExport.cancelButton': 'Cancel',
   'landXmlTerrainExport.exportButton': 'Export',
   'landXmlTerrainExport.exportingButton': 'Exporting...',
   'landXmlTerrainExport.successTitle': 'Exported',

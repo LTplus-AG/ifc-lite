@@ -133,7 +133,6 @@ export const pack11En = {
   'sources.resourceDetails.current': 'Version {version} (current)',
   'sources.resourceDetails.selected': 'Selected',
   'sources.resourceDetails.more': 'Load more versions',
-  'sources.resourceDetails.retry': 'Retry',
   // ── SourceBrowserHeader ──
   'sources.sourceBrowserHeader.cancelDownload': 'Cancel download',
   'sources.sourceBrowserHeader.backAria': 'Back',
@@ -143,7 +142,6 @@ export const pack11En = {
   'sources.sourceBrowserHeader.syncedMinutesAgo': { one: '{count}m ago', other: '{count}m ago' },
   'sources.sourceBrowserHeader.syncedHoursAgo': { one: '{count}h ago', other: '{count}h ago' },
   // ── SourceEntityList / LoadMoreRow ──
-  'sources.sourceEntityList.loading': 'Loading…',
   // ── SourceFavouritesList ──
   'sources.sourceFavouritesList.heading': 'Favourites',
   'sources.sourceFavouritesList.removeFavouriteAria': 'Remove favourite: {name}',
@@ -180,7 +178,6 @@ export const pack11En = {
   'sources.sourceFolderStep.noSearchResults': 'No files match this search',
   'sources.sourceFolderStep.noFilesFound': 'No IFC files found in this folder',
   'sources.sourceFolderStep.loadMoreFiles': 'Load more files',
-  'sources.sourceFolderStep.loadButtonBusy': 'Loading…',
   'sources.sourceFolderStep.loadButton': {
     one: 'Load {count} file as federated model',
     other: 'Load {count} files as federated model',
@@ -219,11 +216,9 @@ export const pack11En = {
     "Saved values are stored in this browser's local storage, unencrypted. Treat them as revocable, not secret.",
   'sources.sourceSettingsDialog.forgetSavedValues': 'Forget saved values',
   'sources.sourceSettingsDialog.testConnection': 'Test connection',
-  'sources.sourceSettingsDialog.save': 'Save',
   'sources.sourceSettingsDialog.selectPlaceholder': 'Select…',
   // ── SourcesPanel ──
   'sources.sourcesPanel.title': 'Cloud storage',
-  'sources.sourcesPanel.closeAria': 'Close',
   'sources.sourcesPanel.noProviders': 'No source providers configured',
   'sources.sourcesPanel.unavailableProviders': 'Unavailable providers',
   'sources.sourcesPanel.failedToRegister': '{provider} failed to register: {reason}',
@@ -265,10 +260,8 @@ export const pack11En = {
   'sources.writeBack.confirm': 'I confirm sending the current edits. A remote revision or file will be created, and this model will follow the saved file. The source is checked for a newer revision or a taken name just before the upload, not atomically with it: a change made in the source while the upload runs can go undetected.',
   'sources.writeBack.save': 'Confirm and save',
   'sources.writeBack.saving': 'Saving…',
-  'sources.writeBack.close': 'Close',
   'sources.writeBack.cancel': 'Cancel upload',
   'sources.writeBack.cancelled': 'the upload was cancelled',
-  'sources.writeBack.loading': 'Loading…',
   'sources.writeBack.saved': 'Saved to source. Your local edits have been kept.',
   'sources.writeBack.savedRevisionUnknown': 'The file was saved, but its revision could not be verified. Reload the saved file from the source before uploading again.',
   'sources.writeBack.savedUnlinked': 'The file was saved, but the loaded model changed during the upload. Its source link was left unchanged. Do not repeat the upload to recover the link.',
@@ -306,7 +299,6 @@ export const pack11En = {
   'tours.tourHost.prereqLayerStack': 'This tour needs a composed layer stack. Load the demo stack (three tiny layers) to follow along.',
   'tours.tourHost.prereqSecondModel': 'This tour needs two loaded revisions of a model. Load the demo project to follow along.',
   'tours.tourHost.prereqModel': 'This tour needs a loaded model. Load the demo project to follow along, or open your own IFC file first.',
-  'tours.tourHost.cancel': 'Cancel',
   'tours.tourHost.loadDemoStack': 'Load demo stack',
   'tours.tourHost.loadDemoProject': 'Load demo project',
   'tours.tourInvite.start': 'Take the two minute tour',

@@ -15,7 +15,6 @@ export const pack13En = {
   'measure.panel.startMeasuring': 'Start measuring',
   'measure.clearAll': 'Clear all',
   'measure.clearAllConfirm': 'Clear every measurement? This cannot be undone.',
-  'measure.close': 'Close',
   // Angle-mode click hints (`angleHint`), one key per kind/pick-count
   // combination — see MeasurePanel.tsx's own doc comment on why a single
   // "n/3 picks" wording doesn't fit every kind.
@@ -131,7 +130,6 @@ export const pack13En = {
   'measure.point.live': 'Live point',
   'measure.point.last': 'Last point',
   'measure.point.rowAnchor': 'Anchor',
-  'measure.point.rowModel': 'Model',
   'measure.point.rowRender': 'Render',
   'measure.point.rowDatum': 'Datum',
   'measure.point.rowRelative': 'Relative',
@@ -141,7 +139,6 @@ export const pack13En = {
     "Federation alignment re-based one or more models into {name}'s frame, so these are anchor coordinates, not necessarily the picked file's own.",
   'measure.point.anchorModelFallback': 'the anchor model',
   // MeasureQuantities.tsx
-  'measure.qty.length': 'Length',
   'measure.qty.area': 'Area',
   'measure.qty.volume': 'Volume',
   'measure.qty.weight': 'Weight',

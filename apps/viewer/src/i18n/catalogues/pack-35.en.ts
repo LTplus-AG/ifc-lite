@@ -7,7 +7,6 @@ import type { TranslationValue } from '../types';
 export const pack35En = {
   'repositionPanel.title': 'Reposition models',
   'repositionPanel.cancelAriaLabel': 'Cancel repositioning',
-  'repositionPanel.cancelButton': 'Cancel',
   'repositionPanel.subtitle': 'Local workspace placement · metres · Z is elevation',
   'repositionPanel.movingModelsLegend': 'Moving models',
   'repositionPanel.lockAction': 'Lock',
@@ -231,7 +230,6 @@ export const pack35En = {
   // Header
   'scriptPanel.header.defaultTitle': 'Script Editor',
   'scriptPanel.header.selectScriptAriaLabel': 'Select saved script',
-  'scriptPanel.header.deleteMenuItem': 'Delete',
   'scriptPanel.header.hideAiChat': 'Hide AI Chat',
   'scriptPanel.header.showAiChat': 'Show AI Chat',
   'scriptPanel.chat.resizeAriaLabel': 'Resize AI Chat',
@@ -241,7 +239,6 @@ export const pack35En = {
   'scriptPanel.toolReady.installButton': 'Install as tool',
   'scriptPanel.toolReady.dismissAriaLabel': 'Dismiss',
   // Toolbar
-  'scriptPanel.toolbar.runButton': 'Run',
   'scriptPanel.toolbar.runTooltip': 'Run script ({keys})',
   'scriptPanel.toolbar.saveAriaLabel': 'Save script',
   'scriptPanel.toolbar.saveTooltip': 'Save ({keys})',
@@ -249,7 +246,6 @@ export const pack35En = {
   'scriptPanel.toolbar.saveAsToolButton': 'Save as tool',
   'scriptPanel.toolbar.saveAsToolTooltip':
     'Turn this script into a permanent one-click button in your toolbar',
-  'scriptPanel.toolbar.undoAriaLabel': 'Undo',
   'scriptPanel.toolbar.undoTooltip': 'Undo ({keys})',
   'scriptPanel.toolbar.redoAriaLabel': 'Redo',
   'scriptPanel.toolbar.redoTooltip': 'Redo ({keys})',
@@ -258,7 +254,6 @@ export const pack35En = {
   'scriptPanel.toolbar.resetSandbox': 'Reset sandbox',
   // Execution status
   'scriptPanel.status.running': 'Running...',
-  'scriptPanel.status.error': 'Error',
   // Output console
   'scriptPanel.output.header': 'Output',
   'scriptPanel.output.sandboxHintPrefix': 'Scripts run in a QuickJS sandbox — no DOM, no',
@@ -275,6 +270,4 @@ export const pack35En = {
   'scriptPanel.deleteDialog.confirmPrefix': 'Are you sure you want to delete “',
   'scriptPanel.deleteDialog.fallbackScriptName': 'this script',
   'scriptPanel.deleteDialog.confirmSuffix': '”? This action cannot be undone.',
-  'scriptPanel.deleteDialog.cancelButton': 'Cancel',
-  'scriptPanel.deleteDialog.deleteButton': 'Delete',
 } as const satisfies Record<string, TranslationValue>;

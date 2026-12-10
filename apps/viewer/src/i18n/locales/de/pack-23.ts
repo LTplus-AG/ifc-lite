@@ -42,7 +42,6 @@ export const pack23De = {
   "influx.error.storage": "Konfiguration konnte nicht gespeichert werden. Prüfen Sie den Zugriff auf den Browserspeicher.",
   "ionUpload.title": "Zu Cesium ion hochladen",
   "ionUpload.description": "Ein IFC-Modell mit seinen ausstehenden Änderungen in Ihr Cesium-ion-Konto hochladen. Alle Modelleigenschaften werden eingeschlossen.",
-  "ionUpload.close": "Schließen",
   "ionUpload.upload": "Hochladen",
   "ionUpload.uploading": "Wird hochgeladen…",
   "ionUpload.abort": "Hochladen abbrechen",
@@ -65,7 +64,6 @@ export const pack23De = {
   "ionUpload.texturesUnsupported": "Dieses Modell enthält Bildressourcen. Exportieren Sie IFCZIP lokal, um die Bilder zu erhalten. Direktes Hochladen von Texturen wird noch nicht unterstützt.",
   "ionUpload.noModel": "Laden Sie ein STEP-IFC-Modell zum Hochladen. IFCX und LandXML werden nicht unterstützt.",
   "ionUpload.openAsset": "{name} in Cesium ion ansehen",
-  "ionUpload.model": "Modell",
   "ionUpload.token": "Cesium-ion-Token (assets:write)",
   "ionUpload.tokenHelp": "Verwenden Sie ein eigenes Token mit assets:write-Berechtigung. Es bleibt bis zum Schließen dieses Dialogs im Arbeitsspeicher und wird nie gespeichert oder an Analysedienste gesendet.",
   "ionUpload.createToken": "Token erstellen",
@@ -130,7 +128,6 @@ export const pack23De = {
   'landXmlTerrainExport.dialogTitle': 'LandXML exportieren (Gelände)',
   'landXmlTerrainExport.dialogDescription':
     'Schreibt das ausgewählte Gelände als LandXML-1.2-Oberfläche (Punkte und Dreiecke) in den Kartenkoordinaten des Projekts.',
-  'landXmlTerrainExport.cancelButton': 'Abbrechen',
   'landXmlTerrainExport.exportButton': 'Exportieren',
   'landXmlTerrainExport.exportingButton': 'Wird exportiert …',
   'landXmlTerrainExport.successTitle': 'Exportiert',
@@ -177,7 +174,6 @@ export const pack23De = {
   'rhinoExport.dialogTitle': 'Rhino (.3dm) exportieren',
   'rhinoExport.dialogDescription':
     'Schreibt das Modell als Rhino-Netze auf Ebenen, mit den IFC-Eigenschaften als Attribut-Benutzertext.',
-  'rhinoExport.modelLabel': 'Modell',
   'rhinoExport.selectModelPlaceholder': 'Modell wählen',
   'rhinoExport.unitsLabel': 'Einheiten',
   'rhinoExport.units.source': 'Einheit der Quelle',
@@ -190,7 +186,6 @@ export const pack23De = {
   'rhinoExport.layerScheme.spatial-class': 'Geschoss, dann Klasse',
   'rhinoExport.layerScheme.class': 'Klasse',
   'rhinoExport.layerScheme.presentation': 'Darstellungsebene',
-  'rhinoExport.propertiesLabel': 'Eigenschaften',
   'rhinoExport.properties.all': 'Attribute, Eigenschaftssätze und Mengen',
   'rhinoExport.properties.attributes': 'Nur Attribute',
   'rhinoExport.properties.none': 'Keine',
@@ -216,13 +211,11 @@ export const pack23De = {
   'rhinoExport.noSourceDescription':
     'Der Rhino-Export braucht die ursprüngliche .ifc- oder .ifczip-Datei. Öffnen Sie das Modell erneut vom Datenträger.',
   'rhinoExport.successTitle': 'Erfolg',
-  'rhinoExport.errorTitle': 'Fehler',
   'rhinoExport.exportedMessage': 'Rhino .3dm exportiert ({sizeKb} KB)',
   'rhinoExport.cancelledMessage': 'Rhino-Export gestoppt',
   'rhinoExport.noRenderGeometryError':
     'Der Rhino-Export hat nichts zu schreiben: Das Modell hat keine Render-Geometrie, oder die Sichtbarkeitsfilter haben alles entfernt.',
   'rhinoExport.failedMessage': 'Rhino-Export fehlgeschlagen: {reason}',
-  'rhinoExport.cancelButton': 'Abbrechen',
   'rhinoExport.exportingButton': 'Wird exportiert...',
   'rhinoExport.exportButton': 'Exportieren',
   "properties.modelMetadata.sourceStatisticsHeading": "Quellenstatistik",

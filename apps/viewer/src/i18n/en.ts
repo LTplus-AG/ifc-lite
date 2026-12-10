@@ -20,6 +20,7 @@ import { commandPaletteEn } from './catalogues/command-palette.en';
 import { pack07En } from './catalogues/pack-07.en';
 import { filterGroupsEn } from './catalogues/filter-groups.en';
 import { pack08En } from './catalogues/pack-08.en';
+import { chartsEn } from './catalogues/charts.en';
 import { pack09En } from './catalogues/pack-09.en';
 import { clashGroupsEn } from './catalogues/clash-groups.en';
 import { pack10En } from './catalogues/pack-10.en';
@@ -81,6 +82,7 @@ export const en = {
   ...pack07En,
   ...filterGroupsEn,
   ...pack08En,
+  ...chartsEn,
   ...pack09En,
   ...clashGroupsEn,
   ...pack10En,

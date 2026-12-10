@@ -51,7 +51,6 @@ export const pack15It = {
   "copyArray.fit.spacingTitle": "La distanza è il passo da una copia alla successiva",
   "copyArray.fit.fitTitle": "La distanza copre l'intera serie",
   "costPanel.title": "Costi",
-  "costPanel.close": "Chiudi",
   "costPanel.exportCsv": "Esporta CSV",
   "costPanel.noModelsLoaded": "Nessun modello caricato.",
   "costPanel.dataUnavailable": "Dati di costo non disponibili: carica l'origine IFC per esaminare i costi.",

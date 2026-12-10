@@ -7,7 +7,6 @@ import type { Catalogue } from '../../registry';
 export const pack33Ru = {
   "repositionPanel.title": "Изменить положение моделей",
   "repositionPanel.cancelAriaLabel": "Отменить изменение местоположения",
-  "repositionPanel.cancelButton": "Отменить",
   "repositionPanel.subtitle": "Локальное размещение в рабочей области · метры · Z задаёт высотную отметку",
   "repositionPanel.movingModelsLegend": "Перемещаемые модели",
   "repositionPanel.lockAction": "Заблокировать",
@@ -195,7 +194,6 @@ export const pack33Ru = {
     other: "Выбраны все {countDisplay} соответствующего результата.",
   },
   "resultSelection.failed": "Не удалось получить соответствующие результаты.",
-  "resultSelection.retry": "Повторить",
   "resultSelection.clear": "Снять выделение",
   "resultSelection.highlighted": "1 в фокусе",
   "resultSelection.selected": "{countDisplay} выбрано",

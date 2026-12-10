@@ -86,7 +86,6 @@ export const pack10En = {
   'schedule.heightStrategy.description':
     'Elements whose geometry centroid Z falls inside the same band share a task. Typical storey heights are 3–4 m.',
   'schedule.heightStrategy.subdivideLabel': 'Subdivide each slice',
-  'schedule.heightStrategy.optionNone': 'None',
   'schedule.heightStrategy.optionClass': 'Class',
   'schedule.heightStrategy.optionType': 'Type',
   'schedule.heightStrategy.optionName': 'Name',
@@ -118,11 +117,9 @@ export const pack10En = {
   'schedule.generateDialog.nothingToGroupByDescription':
     'The loaded model has neither a spatial hierarchy nor visible geometry. Load an IFC with IfcBuildingStorey/IfcBuilding containers or meshed elements and try again.',
   'schedule.generateDialog.groupByLabel': 'Group by',
-  'schedule.generateDialog.strategyStorey': 'Storey',
   'schedule.generateDialog.strategyStoreyDescription': 'Per IfcBuildingStorey',
   'schedule.generateDialog.strategyBuilding': 'Building',
   'schedule.generateDialog.strategyBuildingDescription': 'Per IfcBuilding',
-  'schedule.generateDialog.strategyHeight': 'Height',
   'schedule.generateDialog.strategyHeightDescription': 'Slice by element Z',
   'schedule.generateDialog.spatialHierarchyMissing': 'Spatial hierarchy missing — only Height is available for this model.',
   'schedule.generateDialog.startDateLabel': 'Start date',
@@ -146,7 +143,6 @@ export const pack10En = {
     'No groups match the current options — tweak the strategy or disable "Skip empty groups".',
   'schedule.generateDialog.datesOutOfRange':
     'These dates can\'t be scheduled. Check the start year, or lower the days per group or lag days.',
-  'schedule.generateDialog.cancel': 'Cancel',
   'schedule.generateDialog.notAvailableForModel': 'Not available for this model',
   // ── Empty state (GanttEmptyState.tsx) ───────────────────────────────
   'schedule.emptyState.loadModelTitle': 'Load a model with IfcTasks',
@@ -235,7 +231,6 @@ export const pack10En = {
   'schedule.panel.importReplaceWarning':
     'Importing "{fileName}" will replace the current schedule and its undo history.',
   'schedule.panel.replace': 'Replace',
-  'schedule.panel.cancel': 'Cancel',
   // ── McpLanding: top bar ──
   'mcp.mcpLanding.documentTitle': '@ifc-lite/mcp — drive an IFC from any LLM',
   'mcp.mcpLanding.brand': 'ifc-lite',
@@ -277,7 +272,6 @@ export const pack10En = {
   'mcp.mcpLanding.dropInRestart': 'Drop in. Restart.',
   'mcp.mcpLanding.openInClient': 'Open in {name}',
   'mcp.mcpLanding.copied': 'Copied',
-  'mcp.mcpLanding.copy': 'Copy',
   'mcp.mcpLanding.copyJsonRpc': 'Copy JSON-RPC',
   // ── McpLanding: recipes carousel ──
   'mcp.mcpLanding.recipesTitle': 'Eight things to ask, once it’s installed.',

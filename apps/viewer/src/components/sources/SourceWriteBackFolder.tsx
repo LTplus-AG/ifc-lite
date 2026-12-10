@@ -34,7 +34,7 @@ export function SourceWriteBackFolder({ provider, ctx, projectId, onChoose }: {
       {parent.acceptsUploads !== false && <Button type="button" size="sm" onClick={() => onChoose(parent)}>{t('sources.writeBack.useFolder')}</Button>}
     </div>}
     {error && <p role="alert">{error}</p>}
-    {folders.loading && <output>{t('sources.writeBack.loading')}</output>}
+    {folders.loading && <output>{t('common.loading')}</output>}
     {!folders.loading && <ul className="max-h-36 overflow-auto">{visible.filter(folder => !trail.some(ancestor => ancestor.id === folder.id)).map(folder =>
       <li key={folder.id}><Button type="button" size="sm" variant="ghost" onClick={() => setTrail([...trail, folder])}>{folder.name}</Button></li>)}</ul>}
     {folders.hasMore && <Button type="button" size="sm" variant="outline" disabled={folders.loadingMore} onClick={folders.loadMore}>{t('sources.writeBack.moreFolders')}</Button>}

@@ -320,7 +320,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
               spellCheck={false}
             />
             <DialogClose className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={t('viewerShell.dialog.close')}>
+              aria-label={t('common.close')}>
               <X className="h-4 w-4" />
             </DialogClose>
           </div>

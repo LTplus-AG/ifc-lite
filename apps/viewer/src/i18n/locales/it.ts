@@ -53,6 +53,7 @@ import { pack44It } from './it/pack-44';
 import { pack45It } from './it/pack-45';
 import { pack46It } from './it/pack-46';
 import { pack47It } from './it/pack-47';
+import { viewportLightingIt } from './it/viewport-lighting';
 import { pack48It } from './it/pack-48';
 import { pack49It } from './it/pack-49';
 import { storeyManagerIt } from './it/storey-manager';
@@ -108,6 +109,7 @@ export default {
   ...pack45It,
   ...pack46It,
   ...pack47It,
+  ...viewportLightingIt,
   ...pack48It,
   ...pack49It,
   ...storeyManagerIt,

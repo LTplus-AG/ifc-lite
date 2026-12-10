@@ -167,7 +167,6 @@ export const pack34En = {
   'layersPanel.panel.provenanceAriaLabel': 'Provenance of {name}',
   'layersPanel.panel.mergeLayerLabel': 'Merge layer',
   'layersPanel.panel.checksBadge': '{passed}/{total} checks',
-  'layersPanel.panel.hideButton': 'Hide',
   'layersPanel.panel.changesButton': 'Changes',
   'layersPanel.panel.heroTitle': 'Layers: version your model like code',
   'layersPanel.panel.heroDescription': 'An IFC5 model composes from immutable layers. Inspect who changed what, publish your edits as new layers, and merge them with reviews, checks, and conflict resolution.',
@@ -180,8 +179,6 @@ export const pack34En = {
   'lensPanel.title': 'Lens',
   'lensPanel.exportTooltip': 'Export lenses as JSON',
   'lensPanel.importTooltip': 'Import lenses from JSON',
-  'lensPanel.clearButton': 'Clear',
-  'lensPanel.closeAriaLabel': 'Close',
   'lensPanel.newRuleLensButton': 'New Rule Lens',
   'lensPanel.newAutoColorLensButton': 'New Auto-Color Lens',
   'lensPanel.emptyTitle': 'No lenses yet',
@@ -193,12 +190,8 @@ export const pack34En = {
   'lensPanel.footer.clickToActivate': 'Click a lens to activate',
   // Shared type labels (rule criteria types / auto-color sources)
   'lensPanel.type.ifcType': 'IFC Class',
-  'lensPanel.type.attribute': 'Attribute',
-  'lensPanel.type.property': 'Property',
-  'lensPanel.type.quantity': 'Quantity',
   'lensPanel.type.classification': 'Classification',
   'lensPanel.type.material': 'Material',
-  'lensPanel.type.model': 'Model',
   'lensPanel.type.group': 'Zone / Group',
   // Rule row (read-only, clickable for isolation)
   'lensPanel.ruleRow.isolateTooltip': 'Click to isolate / show only this group',
@@ -237,12 +230,9 @@ export const pack34En = {
   // Rule action (`LensRule['action']`)
   'lensPanel.action.colorize': 'Color',
   'lensPanel.action.transparent': 'Transp',
-  'lensPanel.action.hide': 'Hide',
   // Rule-based lens editor
   'lensPanel.editor.namePlaceholder': 'Lens name...',
   'lensPanel.editor.addRule': 'Add Rule',
-  'lensPanel.editor.save': 'Save',
-  'lensPanel.editor.cancel': 'Cancel',
   // Auto-color lens editor
   'lensPanel.autoColor.namePlaceholder': 'Auto-color lens name...',
   'lensPanel.autoColor.byDistinctValues': 'Auto-color by distinct values',

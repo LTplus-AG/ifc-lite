@@ -249,7 +249,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
             <X className="mr-1 h-4 w-4" />
-            {t('extensionsPanels.promoteToolDialog.cancelButton')}
+            {t('common.cancel')}
           </Button>
           <Button onClick={handlePromote} disabled={busy || name.trim().length === 0}>
             <Check className="mr-1 h-4 w-4" />

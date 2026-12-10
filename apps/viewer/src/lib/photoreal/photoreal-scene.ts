@@ -15,10 +15,13 @@
 
 import { isPhotorealExcludedType, visibleMergedMeshes } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
 import { clipGroupByPlanes, type PhotorealClipPlane } from './photoreal-clip.js';
+import { instancedAnchorSample } from './photoreal-instanced-copy.js';
+import { copyPhotorealGroup } from './photoreal-group-copy.js';
 import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
@@ -61,6 +64,8 @@ export interface PhotorealSceneData {
 
 export interface PhotorealSceneSource {
   iterateMeshData(): Iterable<MeshData>;
+  iterateFlatMeshData?(): Iterable<MeshData>;
+  iterateInstancedPieces?(): Iterable<SceneInstancedPiece>;
 }
 
 export interface PhotorealVisibility {
@@ -69,13 +74,19 @@ export interface PhotorealVisibility {
   ownerType?: (id: number) => string | undefined;
   colorOverrides?: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   clipPlanes?: readonly PhotorealClipPlane[];
-  materialPreset?: (md: MeshData) => PhotorealPresetId | undefined;
+  /**
+   * The name-based preset for one piece (#12436). Never asked about a
+   * colour-merged batch: it has many owners and no single material.
+   */
+  materialPreset?: (md: Pick<MeshData, 'expressId' | 'materialId'>) => PhotorealPresetId | undefined;
 }
+
+type CollectedPiece = MeshData | SceneInstancedPiece;
 
 interface PendingGroup {
   material: PhotorealMaterialInput;
   key: string;
-  pieces: MeshData[];
+  pieces: CollectedPiece[];
   /** Hash over the pieces' own hashes, in order. */
   hash: number;
   vertices: number;
@@ -109,10 +120,11 @@ interface MaterialEntry {
 class MaterialTable {
   private readonly entries = new Map<number, MaterialEntry[]>();
 
-  get(md: MeshData, preset?: PhotorealPresetId): MaterialEntry {
+  get(md: CollectedPiece, preset?: PhotorealPresetId): MaterialEntry {
     const color = md.color;
     const r = color[0], g = color[1], b = color[2], a = color[3];
-    const metallic = md.material?.metallic, roughness = md.material?.roughness;
+    const metallic = 'linear' in md ? undefined : md.material?.metallic;
+    const roughness = 'linear' in md ? undefined : md.material?.roughness;
     const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
     let bucket = this.entries.get(hash);
     if (bucket) for (const e of bucket) {
@@ -136,7 +148,12 @@ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): bool
   return true;
 }
 
-function hasUsableGeometry(md: MeshData): boolean {
+// Decoded instance shards contain product occurrences. Synthetic type-only jobs
+// arrive as flat meshes, where the geometryClass filter above handles them.
+const isInstancedPieceVisible = (piece: SceneInstancedPiece, v: PhotorealVisibility): boolean =>
+  !isPhotorealExcludedType(v.ownerType?.(piece.expressId)) && !v.hiddenIds?.has(piece.expressId) && (!v.isolatedIds || v.isolatedIds.has(piece.expressId));
+
+function hasUsableGeometry(md: Pick<MeshData, 'positions' | 'normals' | 'indices'>): boolean {
   const vertexCount = md.positions.length / 3;
   return vertexCount > 0 && Number.isInteger(vertexCount) && md.indices.length >= 3 && md.indices.length % 3 === 0 && md.normals.length === md.positions.length;
 }
@@ -221,7 +238,7 @@ function* collectSteps(
   visibility: PhotorealVisibility,
   reuse: PhotorealSceneData | undefined,
 ): Generator<string | void, PhotorealSceneData> {
-  const pieces: MeshData[] = [];
+  const pieces: CollectedPiece[] = [];
   const piecePresets: Array<PhotorealPresetId | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
@@ -230,7 +247,9 @@ function* collectSteps(
   const fingerprint = new PhotorealSignature();
 
   let work = 0;
-  for (const piece of source.iterateMeshData()) {
+  const useDirectInstancedWalk = Boolean(source.iterateFlatMeshData && source.iterateInstancedPieces);
+  const flatSource = useDirectInstancedWalk ? source.iterateFlatMeshData!() : source.iterateMeshData();
+  for (const piece of flatSource) {
     work += PIECE_WORK + pieceWords(piece);
     if (work >= WORK_PER_STEP) { work = 0; yield; }
     if (!isPhotorealVisible(piece, visibility)) continue;
@@ -251,6 +270,22 @@ function* collectSteps(
       minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
       minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
       minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+    }
+  }
+
+  if (useDirectInstancedWalk) {
+    for (const occurrence of source.iterateInstancedPieces!()) {
+      const override = visibility.colorOverrides?.get(occurrence.expressId);
+      const piece = override ? { ...occurrence, color: override } : occurrence;
+      yield;
+      if (!isInstancedPieceVisible(piece, visibility)) continue;
+      if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
+      const preset = visibility.materialPreset?.(piece);
+      pieces.push(piece);
+      piecePresets.push(preset);
+      pieceHashes.push(yield* fingerprint.addInstanced(piece, preset));
+      const [wx, wy, wz] = instancedAnchorSample(piece);
+      minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minY = Math.min(minY, wy); maxY = Math.max(maxY, wy); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
     }
   }
 
@@ -324,53 +359,7 @@ function* collectSteps(
         include(kept.bounds);
         continue;
       }
-      let gx0 = Infinity, gy0 = Infinity, gz0 = Infinity;
-      let gx1 = -Infinity, gy1 = -Infinity, gz1 = -Infinity;
-      const vertexWords = chunk.vertices * 3;
-      const vertexBytes = vertexWords * Float32Array.BYTES_PER_ELEMENT;
-      // One backing allocation per group, transferred with all three views.
-      const buffer = new ArrayBuffer(2 * vertexBytes + chunk.indices * Uint32Array.BYTES_PER_ELEMENT);
-      const positions = new Float32Array(buffer, 0, vertexWords);
-      const normals = new Float32Array(buffer, vertexBytes, vertexWords);
-      const indices = new Uint32Array(buffer, 2 * vertexBytes, chunk.indices);
-      let v = 0;
-      let i = 0;
-      for (const md of chunk.pieces) {
-        // f64 subtraction before the f32 store: origin and anchor may be km-scale.
-        const dx = (md.origin?.[0] ?? 0) - anchor[0];
-        const dy = (md.origin?.[1] ?? 0) - anchor[1];
-        const dz = (md.origin?.[2] ?? 0) - anchor[2];
-        const src = md.positions;
-        for (let start = 0; start < src.length; start += COPY_WORDS_PER_STEP) {
-          const end = Math.min(start + COPY_WORDS_PER_STEP, src.length);
-          for (let k = start; k < end; k += 3) {
-            const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
-            positions[v * 3 + k] = x;
-            positions[v * 3 + k + 1] = y;
-            positions[v * 3 + k + 2] = z;
-            if (!hasClip) {
-              if (x < gx0) gx0 = x; if (x > gx1) gx1 = x;
-              if (y < gy0) gy0 = y; if (y > gy1) gy1 = y;
-              if (z < gz0) gz0 = z; if (z > gz1) gz1 = z;
-            }
-          }
-          normals.set(md.normals.subarray(start, end), v * 3 + start);
-          if (end < src.length) yield;
-        }
-        const base = v;
-        const idx = md.indices;
-        for (let start = 0; start < idx.length; start += COPY_WORDS_PER_STEP) {
-          const end = Math.min(start + COPY_WORDS_PER_STEP, idx.length);
-          for (let k = start; k < end; k++) indices[i + k] = idx[k] + base;
-          if (end < idx.length) yield;
-        }
-        v += src.length / 3;
-        i += idx.length;
-        work += PIECE_WORK + src.length + idx.length;
-        if (work >= WORK_PER_STEP) { work = 0; yield; }
-      }
-      const groupBounds: Bounds | null = gx0 <= gx1 ? { min: [gx0, gy0, gz0], max: [gx1, gy1, gz1] } : null;
-      const rawGroup: PhotorealGroup = { id, triangles: indices.length / 3, bounds: groupBounds, material: chunk.material, positions, normals, indices };
+      const rawGroup = yield* copyPhotorealGroup(chunk, id, anchor, COPY_WORDS_PER_STEP, WORK_PER_STEP, PIECE_WORK);
       if (hasClip) {
         const clipped = clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!);
         if (!clipped) continue;
@@ -378,7 +367,7 @@ function* collectSteps(
         triangles += clipped.group.triangles;
         groups.push(clipped.group);
       } else {
-        include(groupBounds);
+        include(rawGroup.bounds);
         triangles += rawGroup.triangles;
         groups.push(rawGroup);
       }

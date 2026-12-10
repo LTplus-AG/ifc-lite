@@ -53,7 +53,7 @@ export function SelectAllControl({ selection, pageKeys, populationTotal }: Selec
     <div className="flex flex-wrap items-center gap-1.5 text-2xs">
       <output aria-live="polite" className={status ? 'inline-flex items-center gap-1.5' : 'sr-only'}>{status}</output>
       {all?.scope === 'population' && all.state === 'failed' && (
-        <Button variant="outline" size="sm" className="h-6 px-2 text-2xs" onClick={selectPopulation}>{t('resultSelection.retry')}</Button>
+        <Button variant="outline" size="sm" className="h-6 px-2 text-2xs" onClick={selectPopulation}>{t('common.retry')}</Button>
       )}
       {all?.scope === 'page' && (
         <Button variant="outline" size="sm" className="h-6 px-2 text-2xs" onClick={selectPopulation}>

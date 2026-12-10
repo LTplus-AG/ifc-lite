@@ -201,7 +201,7 @@ export function ByokCredentialForm({
       )}
 
       <Button size="sm" onClick={handleSave} disabled={!canSave}>
-        {t('chatByok.credentialForm.saveButton')}
+        {t('common.save')}
       </Button>
 
       {savedKey && (
@@ -213,7 +213,7 @@ export function ByokCredentialForm({
           </div>
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={handleClear}>
             <Trash2 className="mr-1 h-3 w-3" />
-            {t('chatByok.credentialForm.removeButton')}
+            {t('common.remove')}
           </Button>
         </div>
       )}

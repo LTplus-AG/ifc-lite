@@ -63,8 +63,8 @@ function ReportRow({ report, confirming, onConfirm, onCancel, onDeleted, onDocum
         <input className="min-w-32 flex-1 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs" value={name}
           maxLength={CLASH_REPORT_LIMITS.name} onChange={(event) => setName(event.target.value)} aria-label={t('clashTools.savedReports.renameLabel', { name: report.name })} />
         <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={!name.trim() || name.trim() === report.name}
-          onClick={() => void state().renameSavedClashReport(report.id, name).then(persisted)}>{t('clashTools.savedReports.renameButton')}</Button>
-        {!confirming && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onConfirm(report)}>{t('clashTools.savedReports.deleteButton')}</Button>}
+          onClick={() => void state().renameSavedClashReport(report.id, name).then(persisted)}>{t('common.rename')}</Button>
+        {!confirming && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onConfirm(report)}>{t('common.delete')}</Button>}
       </div>
       <div className="text-xs text-muted-foreground">
         {t('clashTools.savedReports.entrySummary', { clashes: t('clashTools.revisionCompare.clashCount', { count: report.clashes.length }), when: new Date(report.savedAt).toLocaleString(), models: report.models.map((model) => model.name).join(', ') })}

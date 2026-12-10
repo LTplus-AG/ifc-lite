@@ -174,7 +174,7 @@ export function LandXmlTerrainExportDialog({
       icon={<Download className="h-5 w-5" />}
       title={t('landXmlTerrainExport.dialogTitle')}
       description={t('landXmlTerrainExport.dialogDescription')}
-      cancelLabel={t('landXmlTerrainExport.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('landXmlTerrainExport.exportButton')}
       exportingLabel={t('landXmlTerrainExport.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}

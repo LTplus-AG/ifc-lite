@@ -300,7 +300,7 @@ export function MaterialTotalsPanel({ materialId, modelId }: { materialId: numbe
   const psetCount = psetGroups.reduce((sum, g) => sum + g.psets.length, 0);
 
   if (!materialsReady) {
-    return <output aria-busy="true">{t('sources.sourceEntityList.loading')}</output>;
+    return <output aria-busy="true">{t('common.loading')}</output>;
   }
 
   return (

@@ -13,11 +13,14 @@
 //!   unset `Closed` is written as the surface model: a solid is a claim the
 //!   source did not make, and a closed surface model is no weaker file. So is
 //!   a closed set that loses a face or hole naming three or more distinct
-//!   points (a dropped face takes its holes), or has kept
-//!   faces that do not meet every edge exactly twice: its shell is open. So
-//!   is a closed set whose faces fall into patches that share no point: an
+//!   points (a dropped face takes its holes), or has kept faces that do not
+//!   meet every edge once each way, as written (a hole winding with its outer
+//!   loop is reversed): its shell is open or inconsistently oriented. So is a
+//!   closed set whose faces fall into patches that share no point: an
 //!   `IfcClosedShell` is one connected shell, so each patch is a face set of
-//!   the surface model;
+//!   the surface model. A closed set whose parts touch at a point without
+//!   sharing an edge there is refused: an `IfcClosedShell` is a 2-manifold, and
+//!   no split is guessed;
 //! - one `IfcCartesianPoint` per point actually used, shared by every face (and
 //!   every face set over the same list) that indexes it; `CoordIndex` is
 //!   1-based and, when `PnIndex` is set, indexes it first;
@@ -55,12 +58,18 @@ pub(crate) enum Applied {
     Done(String),
     /// The record with its RepresentationType changed; it converts on from there.
     Retyped(String),
-    Refused,
+    /// Refused, with the source type and why.
+    Refused { entity_type: &'static str, reason: &'static str },
 }
+
+/// Why a closed set whose parts touch at a point is refused.
+const TOUCHING: &str = "its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold";
 
 #[derive(Default)]
 pub(crate) struct Tessellation {
     written: HashMap<u32, String>,
+    /// Sets refused at their own record: source type and why.
+    refused: HashMap<u32, (&'static str, &'static str)>,
     omitted: HashSet<u32>,
     retyped: HashMap<u32, Option<&'static str>>,
     added: Vec<String>,
@@ -102,24 +111,26 @@ impl Tessellation {
             return Self::default();
         }
         let index = Index::read(content, kept);
-        // 1. The sets the pre-pass can read and write, their faces planned.
-        let sets = index.sets();
-        if sets.is_empty() {
+        // 1. The sets the pre-pass can read and write, their faces planned, and those it refuses.
+        let (sets, refused) = index.sets();
+        if sets.is_empty() && refused.is_empty() {
             return Self::default();
         }
-        let mut out = Self { retyped: index.representations(&sets), ..Self::default() };
+        let mut out = Self {
+            retyped: index.representations(&sets, &refused),
+            refused: refused.iter().map(|r| (r.id, (r.entity_type, TOUCHING))).collect(),
+            ..Self::default()
+        };
         // 3. Write every set, ids from the allocator in file order.
         if out.write_sets(&sets, allocate).is_none() {
             return Self::default();
         }
-        // 4. The records only the converted sets name.
+        // 4. The records only the converted sets name; a refused set stops what it names, so its own refusal is the one raised.
         let converted: Vec<Converted> = sets
             .iter()
-            .map(|s| Converted {
-                id: s.id,
-                points: s.points,
-                faces: &s.face_records,
-            })
+            .map(|s| (s.id, s.points, &s.face_records))
+            .chain(refused.iter().map(|r| (r.id, r.points, &r.face_records)))
+            .map(|(id, points, faces)| Converted { id, points, faces })
             .collect();
         let omitted = omit_resources(content, &index.kinds, &index.spans, &converted, kept, extra_list_claims);
         out.omitted = omitted.ids;
@@ -139,9 +150,9 @@ impl Tessellation {
             let mut lines: Vec<String> = Vec::new();
             let mut face_ids: Vec<u32> = Vec::new();
             for (outer, voids) in &set.plan.faces {
-                let mut bounds = Vec::new();
-                let normal = (!voids.is_empty())
+                let outer_area = (!voids.is_empty())
                     .then(|| crate::schema_tessellation_plan::loop_area(outer, &set.list));
+                let mut bounds = Vec::new();
                 for (k, indices) in std::iter::once(outer).chain(voids).enumerate() {
                     let mut refs = Vec::new();
                     for &at in indices {
@@ -166,11 +177,9 @@ impl Tessellation {
                     } else {
                         "IFCFACEBOUND"
                     };
-                    // A hole's effective winding must oppose the outer loop.
                     let reverse = k > 0
-                        && normal.is_some_and(|normal| {
-                            let area = crate::schema_tessellation_plan::loop_area(indices, &set.list);
-                            normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0.0
+                        && outer_area.is_some_and(|area| {
+                            crate::schema_tessellation_plan::same_winding(area, indices, &set.list)
                         });
                     let orientation = if reverse { 'F' } else { 'T' };
                     lines.push(format!("#{b}={bound}(#{l},.{orientation}.);"));
@@ -230,8 +239,14 @@ impl Tessellation {
         if let Some(text) = self.written.get(&id) {
             return Some(Applied::Done(text.clone()));
         }
+        if let Some(&(entity_type, reason)) = self.refused.get(&id) {
+            return Some(Applied::Refused { entity_type, reason });
+        }
         let Some(retyped) = self.retyped.get(&id)? else {
-            return Some(Applied::Refused);
+            return Some(Applied::Refused {
+                entity_type: "IfcShapeRepresentation",
+                reason: "no IFC2X3 representation type accepts all converted items",
+            });
         };
         crate::step_log::replace_argument(line, REPRESENTATION_TYPE, &format!("'{retyped}'"))
             .map(Applied::Retyped)
@@ -256,7 +271,7 @@ impl Tessellation {
             out.push(format!("{} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.unset));
         }
         if self.opened > 0 {
-            out.push(format!("{} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
+            out.push(format!("{} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
         }
         if self.split > 0 {
             out.push(format!("{} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).", self.split));
@@ -281,22 +296,6 @@ impl Tessellation {
         }
         out
     }
-}
-
-/// Whether every edge of the loops of `faces` is met exactly twice, as an `IfcClosedShell`'s edges are.
-pub(crate) fn sealed(faces: &[crate::schema_tessellation_plan::Face]) -> bool {
-    let mut edges: Vec<(usize, usize)> = faces
-        .iter()
-        .flat_map(|(outer, voids)| std::iter::once(outer).chain(voids))
-        .flat_map(|lp| {
-            (0..lp.len()).map(move |i| {
-                let (p, q) = (lp[i], lp[(i + 1) % lp.len()]);
-                (p.min(q), p.max(q))
-            })
-        })
-        .collect();
-    edges.sort_unstable();
-    edges.chunk_by(|a, b| a == b).all(|run| run.len() == 2)
 }
 
 /// The faces of an open set grouped into patches that share a point, as the face numbers of each, in order of first face: an `IfcConnectedFaceSet`'s faces are arcwise connected, so each patch becomes its own set.

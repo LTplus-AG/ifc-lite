@@ -69,7 +69,7 @@ export function AppearanceAnnotationFields({ referenceId, name, disabled }: {
           onChange={event => setRepresentation(event.target.value === 'fills' ? 'fills' : 'image')}>
           <option value="image">{t('appearance.annotationFields.representationImage')}</option><option value="fills" disabled={!pdf}>{t('appearance.annotationFields.representationPdfVectors')}</option>
         </select></label>
-        <label className="block text-2xs">{t('appearance.annotationFields.modelLabel')}<select aria-label={t('appearance.annotationFields.modelAriaLabel')} className={appearanceSelectClass} value={modelId}
+        <label className="block text-2xs">{t('common.model')}<select aria-label={t('appearance.annotationFields.modelAriaLabel')} className={appearanceSelectClass} value={modelId}
           onChange={event => { setChosenModel(event.target.value); setChosenContainer(undefined); setMessage(null); }}>
           {!eligible.length && <option value="">{t('appearance.annotationFields.noEligibleModel')}</option>}
           {eligible.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}

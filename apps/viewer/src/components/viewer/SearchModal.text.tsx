@@ -388,7 +388,7 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
             className="h-7 gap-1 text-xs"
           >
             <SquareX className="h-3 w-3" />
-            {t('searchModal.text.clearSelectionLabel')}
+            {t('common.clear')}
           </Button>
         </div>
       </div>

@@ -210,8 +210,8 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
           <Button variant="destructive" disabled={deleteState === 'deleting'} onClick={() => { void deletePrivateReport(); }}>{t(deleteState === 'deleting' ? 'errorReport.deleting' : 'errorReport.confirmDelete')}</Button>
           <Button variant="outline" disabled={deleteState === 'deleting'} onClick={() => setDeleteState('idle')}>{t('errorReport.keepReport')}</Button>
         </div>)}
-        <Button disabled={deleteState === 'deleting'} onClick={onClose}>{t('errorReport.close')}</Button>
-      </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('errorReport.close')}</Button>}</div> : <>
+        <Button disabled={deleteState === 'deleting'} onClick={onClose}>{t('common.close')}</Button>
+      </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('common.close')}</Button>}</div> : <>
         {!review ? <div className="space-y-3 text-sm">
           <p>{t('errorReport.publicText')}</p>
           <label className="block">{t('errorReport.title')}<input className="block w-full rounded border bg-background p-2" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>

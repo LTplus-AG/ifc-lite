@@ -13,7 +13,7 @@ type Translate = UseTranslationResult['t'];
 
 export function localizedFlavorName(flavor: Flavor, t: Translate): string {
   return flavor.id === DEFAULT_FLAVOR_ID && flavor.name === DEFAULT_FLAVOR_NAME
-    ? t('extensionsFlavors.flavorIndicator.defaultLabel')
+    ? t('common.default')
     : flavor.name;
 }
 

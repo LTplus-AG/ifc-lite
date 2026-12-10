@@ -59,6 +59,36 @@ export function photorealBackdrop(background: 'viewer' | 'sky' | 'transparent', 
 }
 
 /**
+ * Composite a captured Render PNG over the viewer background colour when the
+ * user selected the `'viewer'` background (whose pixels are transparent on the
+ * MuTracer canvas and rely on CSS background). Transparent and sky backgrounds
+ * return `blob` unchanged.
+ */
+export async function compositePhotorealBackdrop(
+  blob: Blob,
+  background: 'viewer' | 'sky' | 'transparent',
+  clear: readonly number[] | undefined,
+): Promise<Blob> {
+  if (background !== 'viewer' || !clear || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') {
+    return blob;
+  }
+  const fill = photorealBackdrop('viewer', clear);
+  if (!fill) return blob;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, bitmap.width, bitmap.height);
+    ctx.drawImage(bitmap, 0, 0);
+    return await canvas.convertToBlob({ type: 'image/png' });
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
  * The overlay canvas and which finished image it holds. Only a denoised,
  * complete image is ever shown (no progressive grain); the raster canvas is
  * covered while it shows so in-canvas annotations never bleed through.

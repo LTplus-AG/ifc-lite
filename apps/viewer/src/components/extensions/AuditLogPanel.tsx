@@ -171,7 +171,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
           </Button>
           <Button size="sm" variant="ghost" onClick={handleClear} aria-label={t('extensionsPanels.auditLogPanel.clearAriaLabel')}>
             <Trash2 className="mr-1 h-3.5 w-3.5" />
-            {t('extensionsPanels.auditLogPanel.clearButton')}
+            {t('common.clear')}
           </Button>
           {onClose && (
             <IconButton label={t('extensionsPanels.auditLogPanel.closeAriaLabel')} onClick={onClose}>
@@ -183,7 +183,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
 
       <div className="flex items-center gap-1 border-b px-4 py-2 overflow-x-auto">
         <Filter className="h-3 w-3 text-muted-foreground shrink-0" />
-        <FilterChip label={t('extensionsPanels.auditLogPanel.filterAll')} active={filter === 'all'} onClick={() => setFilter('all')} />
+        <FilterChip label={t('common.all')} active={filter === 'all'} onClick={() => setFilter('all')} />
         {(Object.keys(KIND_LABEL_KEYS) as AuditEventKind[]).map((k) => (
           <FilterChip
             key={k}
@@ -201,7 +201,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
         <div className="flex items-center gap-1 border-b px-4 py-2 overflow-x-auto">
           <span className="text-2xs text-muted-foreground shrink-0">{t('extensionsPanels.auditLogPanel.extensionFilterLabel')}</span>
           <FilterChip
-            label={t('extensionsPanels.auditLogPanel.filterAll')}
+            label={t('common.all')}
             active={extensionFilter === undefined}
             onClick={() => setExtensionFilter(undefined)}
           />

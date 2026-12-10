@@ -180,7 +180,7 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={() => { reset(); setOpen(false); }}>{t('propertyEditor.shared.cancel')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => { reset(); setOpen(false); }}>{t('common.cancel')}</Button>
           <Button size="sm" onClick={handleApply} disabled={!canApply}>
             <Check className="mr-1 h-3.5 w-3.5" /> {t('propertyEditor.reassign.action')}
           </Button>

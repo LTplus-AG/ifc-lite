@@ -137,7 +137,7 @@ export function PanelHeader({
         ))}
         {overflow.length > 0 && <PanelHeaderOverflow actions={overflow} label={t('panelHeader.moreActions')} />}
         {closable && (
-          <IconButton label={closeLabel ?? t('panelHeader.close')} size="icon-xs" onClick={onClose} data-panel-close="">
+          <IconButton label={closeLabel ?? t('common.close')} size="icon-xs" onClick={onClose} data-panel-close="">
             <X />
           </IconButton>
         )}

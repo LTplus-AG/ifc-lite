@@ -141,7 +141,7 @@ export function PdfAnnotationFields({ referenceId, modelId, containerId, Name, d
         canvasLabel={t('appearance.pdfAnnotation.canvasLabel')} instruction={t('appearance.pdfAnnotation.previewInstruction')} />
       <Button type="button" size="sm" disabled={!ready || busy || disabled || !!room} onClick={() => { void create(); }}>{t('appearance.pdfAnnotation.createAnnotation')}</Button>
     </>}
-    {busy && <Button type="button" size="sm" variant="ghost" onClick={() => { cancel(); dropAll(); setError(false); setMessage({ key: 'appearance.pdfAnnotation.cancelled' }); }}>{t('appearance.pdfAnnotation.cancel')}</Button>}
+    {busy && <Button type="button" size="sm" variant="ghost" onClick={() => { cancel(); dropAll(); setError(false); setMessage({ key: 'appearance.pdfAnnotation.cancelled' }); }}>{t('common.cancel')}</Button>}
     {message && <p role={error ? 'alert' : 'status'} className={`text-2xs ${error ? 'text-destructive' : 'text-muted-foreground'}`}>{'key' in message ? t(message.key, message.params) : message.text}</p>}
   </div>;
 }

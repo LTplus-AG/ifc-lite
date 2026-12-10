@@ -10,7 +10,6 @@ export const clashGroupApplyEn = {
   'clashApply.rename': 'Rename {name}',
   'clashApply.groupName': 'Group name',
   'clashApply.saveName': 'Save name',
-  'clashApply.cancelRename': 'Cancel',
   'clashApply.selectFinding': 'Select {citation} to move',
   'clashApply.selected': { one: '{count} finding selected', other: '{count} findings selected' },
   'clashApply.moveTo': 'Move selected to',

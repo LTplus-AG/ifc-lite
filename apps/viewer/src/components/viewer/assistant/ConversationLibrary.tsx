@@ -65,7 +65,7 @@ export function ConversationLibrary() {
           openConversation(entry);
         })()}>{entry.name}</Button>
         <Button size="sm" variant="ghost" aria-label={t('workspaceMigration.deepLink.copyNamed', { name: entry.name })} onClick={() => void copyLink(entry.id)}>{t('workspaceMigration.deepLink.copy')}</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void assistantLibrary.put(entry.id, null)}>{t('assistant.deleteConversation')}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void assistantLibrary.put(entry.id, null)}>{t('common.delete')}</Button>
       </div>)}
     </div>
     <ContentStorageNotice status={status} retry={assistantLibrary.retry} restore={assistantLibrary.restore} />

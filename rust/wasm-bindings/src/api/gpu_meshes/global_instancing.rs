@@ -121,6 +121,7 @@ pub(super) fn partitioned_global(
     csg_diag: GeometryDiagnostics,
     plan: &SharedGlobalPlan,
     wire: &BatchWire<'_>,
+    gpu_parametric: Vec<u8>,
 ) -> PartitionedBatch {
     let plan = plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut collection = MeshCollection::with_capacity(wire.jobs_flat.len() / 3);
@@ -159,6 +160,7 @@ pub(super) fn partitioned_global(
         meshes: Some(collection),
         shard: encode_keyed_batch(keyed, rtc),
         instanced_occurrences,
+        gpu_parametric,
     }
 }
 

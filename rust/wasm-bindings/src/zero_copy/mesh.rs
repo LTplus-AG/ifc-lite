@@ -519,6 +519,7 @@ pub struct MeshCollection {
     /// object on the streaming `complete` event. Both the flat and partitioned
     /// batch paths set it; `None` when no diagnostics were recorded.
     diagnostics: Option<ifc_lite_geometry::GeometryDiagnostics>,
+    gpu_parametric: Vec<u8>,
 }
 
 #[wasm_bindgen]
@@ -618,36 +619,12 @@ impl MeshCollection {
 impl MeshCollection {
     /// Create new empty collection
     pub fn new() -> Self {
-        Self {
-            meshes: Vec::new(),
-            rtc_offset_x: 0.0,
-            rtc_offset_y: 0.0,
-            rtc_offset_z: 0.0,
-            building_rotation: None,
-            geometry_hash_ids: Vec::new(),
-            geometry_hash_values: Vec::new(),
-            geometry_aabb_values: Vec::new(),
-            geometry_volume_values: Vec::new(),
-            geometry_closure_flags: Vec::new(),
-            diagnostics: None,
-        }
+        Self::from_vec(Vec::new())
     }
 
     /// Create new collection with capacity hint
     pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            meshes: Vec::with_capacity(capacity),
-            rtc_offset_x: 0.0,
-            rtc_offset_y: 0.0,
-            rtc_offset_z: 0.0,
-            building_rotation: None,
-            geometry_hash_ids: Vec::new(),
-            geometry_hash_values: Vec::new(),
-            geometry_aabb_values: Vec::new(),
-            geometry_volume_values: Vec::new(),
-            geometry_closure_flags: Vec::new(),
-            diagnostics: None,
-        }
+        Self::from_vec(Vec::with_capacity(capacity))
     }
 
     /// Add a mesh to the collection
@@ -682,6 +659,7 @@ impl MeshCollection {
             geometry_volume_values: Vec::new(),
             geometry_closure_flags: Vec::new(),
             diagnostics: None,
+            gpu_parametric: Vec::new(),
         }
     }
 
@@ -722,6 +700,7 @@ impl Clone for MeshCollection {
             geometry_volume_values: self.geometry_volume_values.clone(),
             geometry_closure_flags: self.geometry_closure_flags.clone(),
             diagnostics: self.diagnostics.clone(),
+            gpu_parametric: self.gpu_parametric.clone(),
         }
     }
 }
@@ -733,9 +712,11 @@ impl Default for MeshCollection {
 }
 
 /// Child modules, so they can touch this module's private fields: the per-entity
-/// geometry-fingerprint arrays with their push API, and the compact GPU-record encoder.
+/// geometry-fingerprint arrays with their push API, the compact GPU-record encoder,
+/// and opt-in `IFGP` GPU parametric descriptor transport.
 #[path = "mesh_fingerprint.rs"] mod fingerprint;
 #[path = "mesh_compact.rs"] mod compact;
+#[path = "mesh_gpu_parametric.rs"] mod gpu_parametric;
 pub use fingerprint::GeometryFingerprint;
 
 #[cfg(test)]

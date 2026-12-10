@@ -126,6 +126,8 @@ pub struct IfcAPI {
     skip_voids: std::sync::atomic::AtomicBool,
     /// Content-key planning in the streaming pre-pass (`setGlobalKeyPlanning`).
     global_key_planning: std::sync::atomic::AtomicBool,
+    /// Opt-in GPU parametric descriptor emission (`setGpuParametricEnabled`, default off).
+    gpu_parametric: std::sync::atomic::AtomicBool,
 
     /// Distinct refused record identities for the current load; repeated reads
     /// and batches are unioned before publishing the diagnostics counter.
@@ -167,6 +169,7 @@ impl IfcAPI {
             skip_small_cuts: std::sync::atomic::AtomicBool::new(false),
             skip_voids: std::sync::atomic::AtomicBool::new(false),
             global_key_planning: std::sync::atomic::AtomicBool::new(false),
+            gpu_parametric: std::sync::atomic::AtomicBool::new(false),
             pipeline_refusals: std::sync::Mutex::default(),
             pipeline_omitted_type_records: std::sync::Mutex::default(),
             pipeline_diagnostics: std::sync::Mutex::new(

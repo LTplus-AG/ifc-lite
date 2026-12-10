@@ -27,8 +27,8 @@ pub(crate) enum SectionRoll {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SurfaceCurveSweepPlan {
-    pub(super) regions: Vec<Profile2D>,
-    pub(super) points: Vec<Point3<f64>>,
+    pub(crate) regions: Vec<Profile2D>,
+    pub(crate) points: Vec<Point3<f64>>,
     /// The directrix's own unit tangent at each point, when it was evaluated
     /// (an `IfcGradientCurve`); `None` derives tangents from the chords.
     /// Sweeps that meet at a point then share its tangent, so their section
@@ -139,7 +139,10 @@ fn reference_frames(
 }
 
 impl SurfaceCurveSweepPlan {
-    pub(crate) fn evaluate(&self) -> Result<Mesh> {
+    /// Compute exact per-station sweep frames `(stations, closed, perp1s, perp2s)`
+    /// matching CPU `evaluate()` (including corner mitres, curve tangents, reference
+    /// surface roll, closing seam detection, and `check_sweep_vertices` budget).
+    pub(crate) fn compute_frames(&self) -> Result<(usize, bool, Vec<Vector3<f64>>, Vec<Vector3<f64>>)> {
         // --- Sweep the profile along the placed directrix --------------------------
         // The curve's own tangents when it has them, for the reference roll
         // and for the fallback frame (a round profile has no roll), which is
@@ -217,6 +220,11 @@ impl SurfaceCurveSweepPlan {
             * self.points.len();
         // Base already swept holes here; only further composite areas are new.
         crate::profiles::check_sweep_vertices(placed, self.regions.len() > 1, self.entity_id)?;
+        Ok((stations, closed, perp1s, perp2s))
+    }
+
+    pub(crate) fn evaluate(&self) -> Result<Mesh> {
+        let (stations, closed, perp1s, perp2s) = self.compute_frames()?;
         let (points, perp1s, perp2s) = (&self.points[..stations], &perp1s[..stations], &perp2s[..stations]);
         if let [region] = self.regions.as_slice() {
             return sweep_profile_along_frames(region, points, perp1s, perp2s, closed);

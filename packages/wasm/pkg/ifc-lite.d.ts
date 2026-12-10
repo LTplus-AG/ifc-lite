@@ -1444,6 +1444,13 @@ export class IfcAPI {
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
+     * Enable or disable opt-in `IFGP` binary GPU parametric descriptor emission
+     * for standalone extrusions and sweeps (`IfcExtrudedAreaSolid`,
+     * `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, `IfcSurfaceCurveSweptAreaSolid`).
+     * Default is `false` (CPU meshing byte-identical to prior releases).
+     */
+    setGpuParametricEnabled(enabled: boolean): void;
+    /**
      * Install the pre-computed set of type ids that an `IfcRelDefinesByType`
      * instantiates (#957 follow-up), so the worker's first type-product batch
      * skips the full-file walk once both precomputed sets are installed. Same injection contract as [`Self::set_referenced_repmaps`].
@@ -1738,6 +1745,10 @@ export class MeshCollection {
      * re-bases on the bbox centre when a corner is past 10 km (#4643).
      */
     hasRtcOffset(): boolean;
+    /**
+     * Take the batch's compact `IFGP` binary GPU parametric descriptor blob (empty when disabled).
+     */
+    takeGpuParametric(): Uint8Array;
     /**
      * #1097 perf: MOVE the mesh at `index` out of the collection (the Vec
      * buffers are `std::mem::take`-n, leaving an empty stub). The streaming
@@ -2051,6 +2062,10 @@ export class PartitionedBatch {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Compact `IFGP` binary GPU parametric descriptors emitted this batch. Moves out.
+     */
+    takeGpuParametric(): Uint8Array;
     /**
      * The flat MeshCollection (transparent glass + type-product geometry).
      * Moves out — call once.
@@ -3005,6 +3020,7 @@ export interface InitOutput {
     readonly ifcapi_setEntityIndex: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_setGlobalInstancePlan: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_setGlobalKeyPlanning: (a: number, b: number) => void;
+    readonly ifcapi_setGpuParametricEnabled: (a: number, b: number) => void;
     readonly ifcapi_setInstantiatedTypeIds: (a: number, b: number, c: number) => void;
     readonly ifcapi_setMappedInstancePlan: (a: number, b: number, c: number) => void;
     readonly ifcapi_setMaterialLayerIndex: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => void;
@@ -3057,6 +3073,7 @@ export interface InitOutput {
     readonly meshcollection_rtcOffsetX: (a: number) => number;
     readonly meshcollection_rtcOffsetY: (a: number) => number;
     readonly meshcollection_rtcOffsetZ: (a: number) => number;
+    readonly meshcollection_takeGpuParametric: (a: number, b: number) => void;
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
@@ -3091,6 +3108,7 @@ export interface InitOutput {
     readonly meshoutlinejs_contour: (a: number, b: number) => any;
     readonly meshoutlinejs_contourCount: (a: number) => number;
     readonly partitionedbatch_instancedOccurrences: (a: number) => number;
+    readonly partitionedbatch_takeGpuParametric: (a: number, b: number) => void;
     readonly partitionedbatch_takeMeshes: (a: number) => number;
     readonly partitionedbatch_takeShard: (a: number, b: number) => void;
     readonly profilecollection_get: (a: number, b: number) => number;

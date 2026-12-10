@@ -16,6 +16,7 @@ pub struct PartitionedBatch {
     pub(super) meshes: Option<MeshCollection>,
     pub(super) shard: Vec<u8>,
     pub(super) instanced_occurrences: usize,
+    pub(super) gpu_parametric: Vec<u8>,
 }
 
 #[wasm_bindgen]
@@ -39,5 +40,11 @@ impl PartitionedBatch {
     #[wasm_bindgen(getter, js_name = instancedOccurrences)]
     pub fn instanced_occurrences(&self) -> usize {
         self.instanced_occurrences
+    }
+
+    /// Compact `IFGP` binary GPU parametric descriptors emitted this batch. Moves out.
+    #[wasm_bindgen(js_name = takeGpuParametric)]
+    pub fn take_gpu_parametric(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.gpu_parametric)
     }
 }

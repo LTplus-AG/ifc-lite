@@ -248,7 +248,12 @@ test('#13035 the worker answers binding failures but rethrows engine faults', ()
     answerEvaluation(throwing('Invalid mesh in ifcx-param bake output'), 7, input),
     { message: { type: 'error', id: 7, message: 'Invalid mesh in ifcx-param bake output' }, transfer: [] },
   );
-  for (const fault of [new WebAssembly.RuntimeError('unreachable'), new RangeError('Maximum call stack size exceeded')]) {
+  assert.deepEqual(
+    answerEvaluation(throwing(new SyntaxError('Unexpected token')), 7, input).message,
+    { type: 'error', id: 7, message: 'Unexpected token' },
+  );
+  const internal = Object.assign(new Error('too much recursion'), { name: 'InternalError' });
+  for (const fault of [new WebAssembly.RuntimeError('unreachable'), new RangeError('Maximum call stack size exceeded'), internal]) {
     assert.throws(() => answerEvaluation(throwing(fault), 7, input), fault);
   }
 });

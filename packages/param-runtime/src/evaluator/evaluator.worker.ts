@@ -40,5 +40,9 @@ self.onmessage = ({ data }: MessageEvent<EvaluatorWorkerInbound>) => {
     return;
   }
   const { message, transfer } = answerEvaluation(evaluate, id, input);
-  post(message, transfer);
+  try {
+    post(message, transfer);
+  } catch (error) {
+    post({ type: 'error', id, message: errorMessage(error) });
+  }
 };

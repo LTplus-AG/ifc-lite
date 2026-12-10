@@ -32,11 +32,16 @@ export function meshTransferables(result: WorkerResult): ArrayBuffer[] {
   return [...buffers];
 }
 
+/** A fault that leaves the WASM instance unusable: a trap, a stack overflow or out of memory. */
+function isEngineFault(error: unknown): boolean {
+  return error instanceof WebAssembly.RuntimeError || error instanceof RangeError
+    || (error instanceof Error && error.name === 'InternalError');
+}
+
 /**
- * Answer one evaluation. The binding raises its deliberate failures as strings, which
- * become an error reply. An `Error` is an engine fault (a WASM trap, a stack overflow)
- * that leaves the instance unusable, so it is rethrown: the worker's error event then
- * kills the worker, and the client replaces it and cools down that definition.
+ * Answer one evaluation. An engine fault is rethrown: the worker's error event then kills
+ * the worker, and the client replaces it and cools down that definition. Any other
+ * failure (a binding error, a bad argument) becomes an error reply on a healthy worker.
  */
 export function answerEvaluation(
   evaluate: typeof evaluateIfcxParamSlice,
@@ -47,7 +52,8 @@ export function answerEvaluation(
     const result = evaluateOnApi(evaluate, input);
     return { message: { type: 'result', id, result }, transfer: meshTransferables(result) };
   } catch (error) {
-    if (error instanceof Error) throw error;
-    return { message: { type: 'error', id, message: String(error) }, transfer: [] };
+    if (isEngineFault(error)) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    return { message: { type: 'error', id, message }, transfer: [] };
   }
 }

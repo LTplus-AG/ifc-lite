@@ -167,7 +167,10 @@ pub(crate) fn is_placed_parametric_non_degenerate_in_f32(
     kind: GpuParametricKind,
     p: &[f32; 8],
 ) -> bool {
-    if transform_aabb_finite(m, -hx, -hy, 0.0, hx, hy, depth).is_none()
+    let Some((bmin, bmax)) = transform_aabb_finite(m, -hx, -hy, 0.0, hx, hy, depth) else {
+        return false;
+    };
+    if far_world_exceeds_f32_tolerance(bmin, bmax)
         || !is_placed_box_non_degenerate_in_f32(m, -hx, hx, -hy, hy, depth)
     {
         return false;

@@ -29,6 +29,7 @@ import { drawGridSymbols } from './drawing/gridSymbolsCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
 import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
+import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
@@ -270,6 +271,7 @@ export function Drawing2DCanvas({
     // SHEET MODE: Render paper, frame, title block, then drawing in viewport
     // ═══════════════════════════════════════════════════════════════════════
     let sheetViewportClip: ScreenClipRect | null = null; // dimensions are clipped with the drawing (sheet mode)
+    let sheetPlacement: SheetPlacement | null = null; // markup goes through the cut's own placement (#13212)
     if (sheetEnabled && activeSheet) {
       const paper = activeSheet.paper;
       const frame = activeSheet.frame;
@@ -300,6 +302,7 @@ export function Drawing2DCanvas({
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
+      sheetPlacement = drawingTransform;
 
       // The PREVIEW owns the cache: it is the only path that writes. Export reads through
       // the same resolver but never writes, so printing can never perturb the placement on screen.
@@ -1095,15 +1098,15 @@ export function Drawing2DCanvas({
     // ═══════════════════════════════════════════════════════════════════════
     // 4. RENDER MEASUREMENTS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    drawMeasurements2D(ctx, { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sectionAxis, transform, unitDisplayOverrides });
+    // Markup is stored in drawing metres; in sheet mode it is placed on paper exactly as the cut is.
+    const markup = drawingViewMapping(transform, sectionAxis, sheetPlacement);
+    drawMeasurements2D(ctx, { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, toScreen: markup.toScreen, unitDisplayOverrides });
 
     // ═══════════════════════════════════════════════════════════════════════
     // 5. RENDER POLYGON AREA MEASUREMENTS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    const annotScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-    const annotScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-    const drawingToScreenX = (x: number) => x * annotScaleX + transform.x;
-    const drawingToScreenY = (y: number) => y * annotScaleY + transform.y;
+    const drawingToScreenX = (x: number) => markup.toScreen({ x, y: 0 }).x;
+    const drawingToScreenY = (y: number) => markup.toScreen({ x: 0, y }).y;
 
     // Draw completed polygon areas
     for (const result of polygonAreaResults) {
@@ -1271,7 +1274,7 @@ export function Drawing2DCanvas({
     // ═══════════════════════════════════════════════════════════════════════
     // 7. RENDER CLOUD ANNOTATIONS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    const screenScale = Math.abs(transform.scale);
+    const screenScale = markup.pxPerMetre;
 
     // Draw completed clouds
     for (const cloud of cloudAnnotations) {

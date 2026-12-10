@@ -35,6 +35,9 @@ async function main() {
     retryNote: args['--retry-note'] ? readFileSync(args['--retry-note'], 'utf8') : null,
     retryReason: args['--retry-reason'] ?? 'PROOF_OF_WORK_FAILED',
   });
+  const combined = `${rubric}\n\n${userPrompt}`;
+  const promptMode = String(process.env.EVAL_PROMPT_MODE ?? 'split').trim().toLowerCase();
+  const useSplit = promptMode !== 'combined';
   const ledger = process.env.EVAL_COST_LEDGER;
   if (!ledger) throw new Error('EVAL_COST_LEDGER is required for the spending limit.');
   const spent = existsSync(ledger) ? Number(readFileSync(ledger, 'utf8')) : 0;
@@ -43,19 +46,26 @@ async function main() {
   const maxTokens = 32768;
   const model = args['--model'];
   const reasoning = reviewReasoning(model, process.env.EVAL_REASONING_PROFILE || 'high');
-  const reserve = reserveCost(model, `${rubric}\n\n${userPrompt}`, maxTokens, spent, budget);
+  const reserve = reserveCost(model, combined, maxTokens, spent, budget);
   // Reserve before requesting: an interrupted/failed call may still be billed.
   writeFileSync(ledger, String(spent + reserve));
   const startedAt = Date.now();
   let result;
   try {
-    result = await requestOpenRouterReviewWithUsage({ prompt: userPrompt, systemPrompt: rubric, apiKey, model, maxTokens, reasoning });
+    result = await requestOpenRouterReviewWithUsage({
+      prompt: useSplit ? userPrompt : combined,
+      systemPrompt: useSplit ? rubric : null,
+      apiKey,
+      model,
+      maxTokens,
+      reasoning,
+    });
   } catch (error) {
     const cost = costRecord(model, error?.usage);
     writeFileSync(ledger, String(spent + (cost.costUsd ?? reserve)));
     appendTelemetry(`${args['--out']}.telemetry.jsonl`, {
       model, pr: input.pr, answered: false, elapsedMs: Date.now() - startedAt,
-      maxTokens, reasoning, usage: error?.usage ?? null, finishReason: error?.finishReason ?? null, ...cost,
+      maxTokens, reasoning, promptMode, usage: error?.usage ?? null, finishReason: error?.finishReason ?? null, ...cost,
     });
     throw error;
   }
@@ -66,7 +76,7 @@ async function main() {
   writeFileSync(ledger, String(spent + charged));
   appendTelemetry(`${args['--out']}.telemetry.jsonl`, {
     model, pr: input.pr, answered: true, finishReason: result.finishReason, elapsedMs: Date.now() - startedAt,
-    maxTokens, reasoning, usage: result.usage, costUsd: charged,
+    maxTokens, reasoning, promptMode, usage: result.usage, costUsd: charged,
     costSource: costUsd === null ? 'reserved' : cost.costSource,
   });
   writeFileSync(args['--out'], result.text);

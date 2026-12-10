@@ -32,7 +32,7 @@ on:
         options: [high, cheap-defaults, balanced]
         default: high
       prompt_mode:
-        description: 'Direct OpenAI prompt framing (split developer+cache vs combined)'
+        description: 'Prompt framing for OpenRouter and OpenAI comparisons (split system/developer+cache vs combined)'
         type: choice
         options: [split, combined]
         default: split
@@ -170,6 +170,7 @@ jobs:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           EVAL_MODEL: ${{ matrix.model }}
           EVAL_REASONING_PROFILE: ${{ inputs.reasoning_profile }}
+          EVAL_PROMPT_MODE: ${{ inputs.prompt_mode }}
           EVAL_RUBRIC: ${{ inputs.rubric }}
           EVAL_COST_LEDGER: ${{ runner.temp }}/eval-cost.txt
           EVAL_BUDGET_USD: '10'

@@ -15,9 +15,11 @@ import assert from 'node:assert/strict';
 import { emptyFilterGroup } from '@ifc-lite/rules';
 import { cleanup, click, render } from '@/test/render';
 import { setLocale } from '@/i18n';
+import type { ManualReportBlock } from '@/lib/document/manual-report-types';
 import type { IdsReportBlock } from '@/lib/document/types';
 import { AutoColorRow, RuleRow } from './LensLegendRows';
 import { IdsReportPreview } from './document/IdsReportPreview';
+import { ManualReportPreview } from './document/ManualReportPreview';
 
 const RAW_PALETTE_OR_BW_CLASS = /\b(?:bg|text|border|ring|hover:bg|hover:text|dark:text|dark:bg|dark:border|dark:hover:bg|dark:ring)-(?:zinc|neutral|emerald|rose|sky|amber|cyan|green|yellow|red|violet|white|black)(?:-\d{2,3})?(?:\/\d{1,3})?\b/;
 
@@ -153,27 +155,54 @@ describe('viewer ui-drift semantic tokens & primitives (W1-16b)', () => {
       sourceKind: 'ids',
       sourceName: 'Empty Spec',
       generatedAt: '2026-07-11T10:00:00.000Z',
+      reportModels: [{ name: 'Model A' }],
       summary: { checked: 0, passed: 0, failed: 0, passRate: 100 },
       checks: [],
+    };
+    const manualBlock: ManualReportBlock = {
+      kind: 'manual-report',
+      id: 'blk-manual',
+      variant: 'compact',
+      checklistId: 'chk-1',
+      checklistName: 'Quality Gate',
+      modelFingerprint: 'fp-1',
+      generatedAt: '2026-07-11T10:00:00.000Z',
+      reportModels: [{ name: 'Model A' }],
+      summary: { total: 0, pass: 0, fail: 0, warning: 0, unanswered: 0 },
+      groups: [],
     };
 
     const ui = render(
       <>
         <IdsReportPreview block={compactBlock} />
         <IdsReportPreview block={emptyBlock} />
+        <ManualReportPreview block={manualBlock} />
       </>,
     );
-    const joined = collectClassNames(ui).join(' ');
+    const idsRoots = [...ui.querySelectorAll<HTMLElement>('[data-block-ids-report]')];
+    const idsJoined = idsRoots.flatMap(collectClassNames).join(' ');
 
-    assert.ok(joined.includes('bg-ok-solid'), '100% pass bar uses semantic bg-ok-solid');
-    assert.ok(joined.includes('bg-warn-solid'), '60% pass bar uses semantic bg-warn-solid');
-    assert.ok(joined.includes('bg-danger-solid'), '0% pass bar uses semantic bg-danger-solid');
-    assert.ok(joined.includes('bg-warn-surface'), 'warning badge uses semantic bg-warn-surface');
-    assert.ok(joined.includes('bg-border'), 'rate bar track uses semantic bg-border');
-    assert.ok(joined.includes('bg-muted'), 'summary box uses semantic bg-muted');
-    assert.ok(joined.includes('border-border'), 'summary box and nested rules use semantic border-border');
-    assert.ok(joined.includes('border-input'), 'empty report placeholder uses semantic border-input');
-    assert.ok(joined.includes('document-preview-muted'), 'secondary counters use DOCUMENT_PREVIEW_MUTED_TEXT_CLASS');
-    assert.equal(RAW_PALETTE_OR_BW_CLASS.test(joined), false, `unexpected raw palette/bw class in IdsReportPreview: ${joined}`);
+    assert.ok(idsJoined.includes('bg-ok-solid'), '100% pass bar uses semantic bg-ok-solid');
+    assert.ok(idsJoined.includes('bg-warn-solid'), '60% pass bar uses semantic bg-warn-solid');
+    assert.ok(idsJoined.includes('bg-danger-solid'), '0% pass bar uses semantic bg-danger-solid');
+    assert.ok(idsJoined.includes('bg-warn-surface'), 'warning badge uses semantic bg-warn-surface');
+    assert.ok(idsJoined.includes('bg-border'), 'rate bar track uses semantic bg-border');
+    assert.ok(idsJoined.includes('bg-muted'), 'summary box uses semantic bg-muted');
+    assert.ok(idsJoined.includes('border-border'), 'summary box and nested rules use semantic border-border');
+    assert.ok(idsJoined.includes('border-input'), 'empty report placeholder uses semantic border-input');
+    const rowCounters = [...ui.querySelectorAll<HTMLElement>('[data-ids-report-row] > span.w-24')];
+    assert.ok(rowCounters.length > 0, 'compact check secondary counters rendered');
+    for (const counter of rowCounters) {
+      assert.ok(counter.className.includes('document-preview-muted'), `secondary counter must use document-preview-muted: ${counter.className}`);
+    }
+    const scopeRows = [...ui.querySelectorAll<HTMLElement>('[data-report-model-scope]')];
+    assert.equal(scopeRows.length, 2, 'both IDS and Manual reports render model-scope row');
+    for (const row of scopeRows) {
+      assert.ok(row.className.includes('document-preview-muted'), `model-scope row must use document-preview-muted: ${row.className}`);
+      assert.equal(RAW_PALETTE_OR_BW_CLASS.test(row.className), false, `unexpected raw palette class on scope row: ${row.className}`);
+    }
+    const emptyNotice = ui.querySelector<HTMLElement>('[data-block-ids-report] .border-dashed');
+    assert.ok(emptyNotice?.className.includes('document-preview-muted'), 'empty IDS placeholder uses document-preview-muted');
+    assert.equal(RAW_PALETTE_OR_BW_CLASS.test(idsJoined), false, `unexpected raw palette/bw class in IdsReportPreview: ${idsJoined}`);
   });
 });

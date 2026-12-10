@@ -191,8 +191,10 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
   for (const root of raw) {
     try {
       roots.add(await realpath(root));
-    } catch {
-      /* root does not yet exist on disk; the configured form stays in. */
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+      // The root is absent. Keep its configured path for future writes.
     }
   }
   return [...roots];

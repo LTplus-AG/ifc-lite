@@ -304,12 +304,11 @@ export class ExtensionRuntime {
         const wrapped = wrapEntrySource(source, { entryFnName: 'deactivate', filename: entryPath });
         if (wrapped.ok) {
           const ctx: ExtensionContextV1 = { bim: this.sdk };
-          await record.sandbox.setGlobal('__ifclite_ctx__', ctx);
           try {
+            await record.sandbox.setGlobal('__ifclite_ctx__', ctx);
             await record.sandbox.run(wrapped.value, { filename: entryPath });
-          } catch {
-            // We swallow deactivate errors so a misbehaving deactivate
-            // cannot block unload. The sandbox dispose still runs.
+          } catch (error) {
+            console.warn(`[extension-runtime] Deactivate entry failed for ${extensionId}:`, error);
           }
         }
       }
@@ -332,7 +331,7 @@ export class ExtensionRuntime {
       try {
         await pending;
       } catch {
-        // Activation failed — no record was registered, nothing to dispose.
+        // swallow-ok: activation failure already reported to caller; nothing registered to dispose
       }
     }
     const record = this.active.get(extensionId);

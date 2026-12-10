@@ -100,6 +100,60 @@ describe('blob store', () => {
     expect(await remote.has(meta.hash)).toBe(true);
   });
 
+  it('reports a remote upload failure and keeps the blob available locally (#13260)', async () => {
+    const local = new MemoryBlobStore();
+    const failure = new Error('remote write denied');
+    const remote = new MemoryBlobStore();
+    vi.spyOn(remote, 'put').mockRejectedValue(failure);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const layered = new LayeredBlobStore(local, remote);
+      const data = new Uint8Array([0x01, 0x02]);
+      const meta = await layered.put(data);
+      expect(await local.get(meta.hash)).toEqual(data);
+      expect(await remote.get(meta.hash)).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Remote write failed'), failure);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('serves a remote hit even when the local cache write fails and reports the error (#13260)', async () => {
+    const local = new MemoryBlobStore();
+    const failure = new Error('local quota exceeded');
+    vi.spyOn(local, 'put').mockRejectedValue(failure);
+    const remote = new MemoryBlobStore();
+    const data = new Uint8Array([0x01, 0x02]);
+    const meta = await remote.put(data);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const layered = new LayeredBlobStore(local, remote);
+      expect(await layered.get(meta.hash)).toEqual(data);
+      expect(await local.get(meta.hash)).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Local cache write failed'), failure);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('propagates cancellation of the remote upload despite a completed local write (#13260)', async () => {
+    const controller = new AbortController();
+    const reason = new Error('upload cancelled');
+    const local = new MemoryBlobStore();
+    const remote = new HttpBlobStore({
+      baseUrl: 'https://example.test',
+      fetch: async (_url, init) => {
+        controller.abort(reason);
+        init?.signal?.throwIfAborted();
+        throw new Error('the upload did not receive its abort signal');
+      },
+    });
+    const layered = new LayeredBlobStore(local, remote);
+    const bytes = new Uint8Array([1, 2, 3]);
+    await expect(layered.put(bytes, undefined, { signal: controller.signal })).rejects.toBe(reason);
+    expect(await local.get(fnv128(bytes))).toEqual(bytes);
+  });
+
   it('HttpBlobStore PUT/GET/HEAD/DELETE/list against an in-memory fetch', async () => {
     const inner = new MemoryBlobStore();
     const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {

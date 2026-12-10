@@ -148,10 +148,18 @@ function normalRoot(p: string): string {
  * cannot be resolved stays as written, so it admits nothing it did not before.
  */
 async function realRoot(root: string): Promise<string> {
-  const real = await realpath(root).catch(() => root);
+  const real = (await realpath(root).catch(ignoreMissingRoot)) ?? root;
   if (real === root) return root;
-  if ((await stat(real).catch(() => null))?.isDirectory()) return real;
-  return join(await realpath(dirname(root)).catch(() => dirname(root)), basename(root));
+  if ((await stat(real).catch(ignoreMissingRoot))?.isDirectory()) return real;
+  const parent = dirname(root);
+  return join((await realpath(parent).catch(ignoreMissingRoot)) ?? parent, basename(root));
+}
+
+function ignoreMissingRoot(error: unknown): undefined {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+  // Keep the configured path when there is no filesystem object to resolve.
+  return undefined;
 }
 
 function inRoots(path: string, roots: readonly string[]): boolean {

@@ -20,7 +20,9 @@
  * the furniture inside a room are framed. A detached object farther away than
  * a quarter of the building's size is not. Nothing is removed from the
  * drawing: an element outside the frame is still drawn and reachable by
- * zooming out.
+ * zooming out. A design-grid axis is one such element, judged with its
+ * bubbles, so an axis near the building is framed bubbles and all and a far
+ * site axis is not.
  *
  * Visible references (raster and DXF underlays) always join, as the drawing
  * guide documents ("Visible compatible references expand Fit"). A drawing
@@ -91,6 +93,16 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
   (drawing.projectionPolygons ?? []).forEach((p, i) => {
     const box = boxFor(p.modelIndex, p.entityId, `projection:${i}`);
     for (const pt of p.polygon.outer) grow(box, pt.x, pt.y);
+  });
+  // A design-grid axis (#12776) is one object: its line and its bubbles (#13210).
+  (drawing.gridSymbols ?? []).forEach(({ line, bubbles }, i) => {
+    const box = boxFor(undefined, undefined, `grid:${i}`);
+    grow(box, line.start.x, line.start.y);
+    grow(box, line.end.x, line.end.y);
+    for (const { center, radius } of bubbles) {
+      grow(box, center.x - radius, center.y - radius);
+      grow(box, center.x + radius, center.y + radius);
+    }
   });
 
   let pending = [...elements.values()].filter((box) => !isEmpty(box));

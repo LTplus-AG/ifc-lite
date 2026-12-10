@@ -22,7 +22,25 @@ const line = (entityId: number, x0: number, y0: number, x1: number, y1: number) 
 function drawingOf(parts: Partial<Drawing2D>, bounds: Drawing2D['bounds']): Drawing2D {
   return { cutPolygons: [], lines: [], projectionPolygons: [], ...parts, bounds } as unknown as Drawing2D;
 }
+const gridAxis = (entityId: number, x0: number, y0: number, x1: number, y1: number, radius = 0.4) => {
+  const length = Math.hypot(x1 - x0, y1 - y0);
+  const dx = (x1 - x0) / length;
+  const dy = (y1 - y0) / length;
+  return {
+    entityId, tag: String(entityId), tagHeight: 0.3,
+    line: { start: { x: x0, y: y0 }, end: { x: x1, y: y1 } },
+    bubbles: [
+      { center: { x: x0 - dx * radius, y: y0 - dy * radius }, radius },
+      { center: { x: x1 + dx * radius, y: y1 + dy * radius }, radius },
+    ],
+  };
+};
 const box = (minX: number, minY: number, maxX: number, maxY: number) => ({ min: { x: minX, y: minY }, max: { x: maxX, y: maxY } });
+/** Bubble extents are `center ± radius`, so compare to the micrometre. */
+const rounded = ({ min, max }: Drawing2D['bounds']) => {
+  const r = (n: number) => Math.round(n * 1e6) / 1e6;
+  return box(r(min.x), r(min.y), r(max.x), r(max.y));
+};
 
 describe('drawingFitBounds', () => {
   it('frames all content when nothing is cut (a projection-only plan above the model top)', () => {
@@ -80,5 +98,31 @@ describe('drawingFitBounds', () => {
     assert.ok(fitted.min.y <= -0.125, `expected Fit bounds min.y (${fitted.min.y}) to include label bottom`);
     assert.equal(fitted.max.x, 10, 'distant detached object at x=100 must remain excluded from Fit');
     assert.equal(fitted.max.y, 5);
+  });
+
+  it('frames the grid bubbles past the cut, so Fit does not clip them (#13210)', () => {
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
+      // Axis A runs 1 m past the building on both ends; its bubbles reach y = -1.8 and y = 9.8.
+      gridSymbols: [gridAxis(10, 0, -1, 0, 9), gridAxis(11, -1, 4, 11, 4)],
+    }, box(-1.8, -1.8, 11.8, 9.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(-1.8, -1.8, 11.8, 9.8));
+  });
+
+  it('leaves a far site axis out of Fit like any detached object (#13210)', () => {
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
+      gridSymbols: [gridAxis(10, 0, -1, 0, 9), gridAxis(12, -80, -1, -80, 9)],
+    }, box(-80.4, -1.8, 10, 9.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(-0.4, -1.8, 10, 9.8));
+  });
+
+  it('brings in an axis that only reaches the frame through a nearby one (#13210)', () => {
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
+      // x = 12 is within a quarter of the 10 m cut; x = 14.5 is only within a quarter of the frame grown by it.
+      gridSymbols: [gridAxis(10, 12, 0, 12, 8), gridAxis(11, 14.5, 0, 14.5, 8)],
+    }, box(0, -0.8, 14.9, 8.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(0, -0.8, 14.9, 8.8));
   });
 });

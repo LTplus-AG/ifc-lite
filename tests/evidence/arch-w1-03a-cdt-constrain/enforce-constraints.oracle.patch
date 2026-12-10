@@ -1,0 +1,11 @@
+--- a/rust/geometry/src/cdt/constrain.rs
++++ b/rust/geometry/src/cdt/constrain.rs
+@@ -26,7 +26,7 @@ impl Cdt {
+         let segs: Vec<(usize, usize)> = self.constraints.iter().copied().collect();
+         for (a, b) in segs {
+             progress()?;
+-            if self.recover_segment_with_progress(a, b, &mut edges, progress)? {
++            if !self.recover_segment_with_progress(a, b, &mut edges, progress)? {
+                 return Ok(false);
+             }
+         }

@@ -106,8 +106,8 @@ export function liveSetMembers(
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       base ??= [...current];
-      const at = base.findIndex((set) => set.name === setName);
-      if (at < 0 || base.some((set, i) => i > at && set.name === setName)) continue;
+      const at = base.findIndex((set) => !set.predefined && set.name === setName);
+      if (at < 0 || base.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
       base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record)) };
     }
     // The Rust writer offers only source sets, so a created set reuses none of the members created with it.

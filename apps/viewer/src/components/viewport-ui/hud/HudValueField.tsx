@@ -132,13 +132,14 @@ export function HudValueField({
   );
 
   const controlRef = useRef<HTMLDivElement>(null);
+  if (disabled && editing) setEditing(false);
   useEffect(() => {
     if (!disabled) return;
     const drag = dragRef.current;
     if (drag && controlRef.current) releasePointer(controlRef.current, drag.pointerId);
     dragRef.current = null;
     if (drag?.moved) onScrubEnd?.();
-    typed.current = false; setEditing(false);
+    typed.current = false;
   }, [disabled, onScrubEnd]);
 
   const clamp = (next: number): number => Math.min(max, Math.max(min, next));

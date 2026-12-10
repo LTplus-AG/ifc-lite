@@ -223,10 +223,12 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('lets the first of several candidates win, and warns about the one it does not use', async () => {
+  it('keeps apart a third copy whose shape differs from the one adopted onto the first (#13132)', async () => {
     const { content, warnings } = await merge([{ height: null }, { height: 3 }, { height: 5 }]);
     expect(wall(content).height).toBe(3);
-    expect(warnings).toHaveLength(1);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCEXTRUDEDAREASOLID\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
   });
 
   it('skips a refused candidate and lets a later one adopt', async () => {

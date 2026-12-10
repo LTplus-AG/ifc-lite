@@ -274,13 +274,14 @@ export async function generateFloorPlan(
 }
 
 /**
- * Quick helper to generate a section
+ * Quick helper to generate a section or elevation. With `openingSymbols`, a door or window facing the view gets
+ * its dashed opening lines (`planSymbols` of kind `opening-lines`, #13064); see {@link PlanSymbolOptions}.
  */
 export async function generateSection(
   meshes: MeshData[],
   axis: 'x' | 'z',
   position: number,
-  options?: Partial<GeneratorOptions>
+  options?: Partial<GeneratorOptions> & PlanSymbolOptions
 ): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   try {
@@ -291,7 +292,7 @@ export async function generateSection(
       scale: 100,
     });
 
-    return await generator.generate(meshes, config, options);
+    return await generateWithPlanSymbols(meshes, config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

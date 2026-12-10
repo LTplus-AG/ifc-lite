@@ -11,24 +11,13 @@
  * applicability and `groupBy.universe` blocks render through
  * `FilterGroupEditor` directly, where two independent bounds on the same
  * subject are not a "between" the operator table offers.
- *
- * `RuleRow` / `AddRuleMenu` / `CombinatorToggle` are reused
- * unchanged; only the rule-list loop differs from `FilterGroupEditor`.
  */
 
-import { useCallback } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import type { FilterRule } from '@ifc-lite/rules';
-import type { FilterGroup } from '@ifc-lite/rules';
-import { useFilterRuleOptions } from '@/hooks/useFilterRuleOptions';
-import { AddRuleMenu, CombinatorToggle, blankRuleOfKind } from '../FilterRuleControls';
+import { foldBetweenPairs, unfoldBetweenChips, isBetweenChip, type FilterGroup, type FilterRule, type FoldedRule } from '@ifc-lite/rules';
+import { FilterGroupEditor, type FilterGroupEditorModel, type FilterGroupEditorState } from '../FilterGroupEditor';
 import { RuleRow } from '../SearchModal.filter.editors';
-import { GroupTabsPanel } from '../SearchModal.filter.groupTabs';
-import { clampGroupIndex } from '@/store/slices/searchSlice.filterGroups';
-import { foldBetweenPairs, unfoldBetweenChips, isBetweenChip, type FoldedRule } from '@ifc-lite/rules';
-import type { FilterGroupEditorModel, FilterGroupEditorState } from '../FilterGroupEditor';
 import { useTranslation } from '@/i18n';
 
 export interface FoldedGroupEditorProps {
@@ -39,95 +28,14 @@ export interface FoldedGroupEditorProps {
   models: ReadonlyArray<FilterGroupEditorModel>;
 }
 
-function updateActiveGroup(
-  state: FilterGroupEditorState,
-  update: (group: FilterGroup) => FilterGroup,
-): FilterGroup[] {
-  const index = clampGroupIndex(state.activeGroup, state.groups.length);
-  const active = state.groups[index];
-  if (!active) return state.groups;
-  return state.groups.map((g, i) => (i === index ? update(g) : g));
-}
-
-export function FoldedGroupEditor({ groups, activeGroup, onChange, allowedKinds, models }: FoldedGroupEditorProps) {
-  const { t } = useTranslation();
-  const activeIndex = clampGroupIndex(activeGroup, groups.length);
-  const active = groups[activeIndex];
-  const activeRules = active?.rules ?? [];
-  const folded = foldBetweenPairs(activeRules);
-  const ruleOptions = useFilterRuleOptions(activeRules);
-  const modelOptions = models
-    .filter((m) => m.sourceFingerprint !== undefined)
-    .map((m) => ({ label: m.name, value: m.sourceFingerprint as string }));
-
-  const replaceFolded = useCallback(
-    (next: FoldedRule[]) => {
-      onChange((prev) => ({
-        groups: updateActiveGroup(prev, (g) => ({ ...g, rules: unfoldBetweenChips(next) })),
-        activeGroup: prev.activeGroup,
-      }));
-    },
-    [onChange],
-  );
-
-  const addGroup = useCallback(() => {
-    onChange((prev) => {
-      const next = [...prev.groups, { rules: [], combinator: 'AND' as const }];
-      return { groups: next, activeGroup: next.length - 1 };
-    });
-  }, [onChange]);
-
-  const removeGroup = useCallback(
-    (index: number) => {
-      onChange((prev) => {
-        if (prev.groups.length <= 1 || index < 0 || index >= prev.groups.length) return prev;
-        const next = prev.groups.filter((_, i) => i !== index);
-        const nextActive = index < prev.activeGroup ? prev.activeGroup - 1 : prev.activeGroup;
-        return { groups: next, activeGroup: clampGroupIndex(nextActive, next.length) };
-      });
-    },
-    [onChange],
-  );
-
-  const setActiveGroup = useCallback(
-    (index: number) => {
-      onChange((prev) => ({ groups: prev.groups, activeGroup: clampGroupIndex(index, prev.groups.length) }));
-    },
-    [onChange],
-  );
-
-  const setCombinator = useCallback(
-    (combinator: FilterGroup['combinator']) => {
-      onChange((prev) => ({
-        groups: updateActiveGroup(prev, (g) => ({ ...g, combinator })),
-        activeGroup: prev.activeGroup,
-      }));
-    },
-    [onChange],
-  );
-
-  const addRuleOfKind = useCallback(
-    (kind: FilterRule['kind']) => replaceFolded([...folded, blankRuleOfKind(kind)]),
-    [folded, replaceFolded],
-  );
-
+export function FoldedGroupEditor(props: FoldedGroupEditorProps) {
   return (
-    <GroupTabsPanel groups={groups} activeIndex={activeIndex} onSelect={setActiveGroup} onRemove={removeGroup}>
-
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <CombinatorToggle value={active?.combinator ?? 'AND'} onChange={setCombinator} />
-        <Button type="button" variant="ghost" size="sm" onClick={addGroup} className="h-7 gap-1 text-2xs">
-          <Plus className="h-3 w-3" /> {t('filterGroups.addGroup')}
-        </Button>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        {folded.length === 0 && (
-          <p className="rounded border border-dashed border-border bg-zinc-50 px-3 py-3 text-center text-xs italic text-muted-foreground dark:bg-zinc-900/30">
-            {t('searchModal.filterBuilder.emptyRulesHint')}
-          </p>
-        )}
-        {folded.map((row, i) =>
+    <FilterGroupEditor
+      {...props}
+      renderRules={({ activeRules, ruleOptions, modelOptions, setActiveRules }) => {
+        const folded = foldBetweenPairs(activeRules);
+        const replaceFolded = (next: FoldedRule[]) => setActiveRules(unfoldBetweenChips(next));
+        return folded.map((row, i) =>
           isBetweenChip(row) ? (
             <BetweenChipRow
               key={i}
@@ -145,10 +53,9 @@ export function FoldedGroupEditor({ groups, activeGroup, onChange, allowedKinds,
               onRemove={() => replaceFolded(folded.filter((_, j) => j !== i))}
             />
           ),
-        )}
-        <AddRuleMenu onAdd={addRuleOfKind} allowedKinds={allowedKinds} />
-      </div>
-    </GroupTabsPanel>
+        );
+      }}
+    />
   );
 }
 

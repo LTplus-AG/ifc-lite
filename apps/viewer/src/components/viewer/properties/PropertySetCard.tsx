@@ -8,7 +8,7 @@ import { useViewerStore } from '@/store';
  * Property set display component with edit support.
  */
 
-import { PenLine, Building2, Plus } from 'lucide-react';
+import { PenLine, Building2, Plus, Lock } from 'lucide-react';
 import { PropertyEditor, type PropertyEditScope } from '../PropertyEditor';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -72,11 +72,15 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
     ? 'border-l-2 border-l-overlay-accent'
     : '';
 
+  const predefinedStatus = pset.predefined ? t('properties.propertySetCard.predefinedTooltip') : undefined;
+
   return (
     <Collapsible open={open || !!searchQuery || containsFocused} onOpenChange={searchQuery || containsFocused ? undefined : setOpen} className={cn(INSPECTOR_SECTION, accentClass, 'group')}>
       <InspectorSectionTrigger
         title={<PropertySearchHighlight text={setDisplayName(pset.name, t('properties.propertySet.unnamed'))} query={searchQuery} />}
         count={pset.properties.length}
+        accessibleStatus={predefinedStatus}
+        tooltip={predefinedStatus}
         icon={<>
           {isNewPset && (
             <Tooltip>
@@ -93,6 +97,9 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
               </TooltipTrigger>
               <TooltipContent>{t('properties.propertySetCard.hasMutationsTooltip')}</TooltipContent>
             </Tooltip>
+          )}
+          {pset.predefined && (
+            <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
           )}
           {isTypeProperty && !isNewPset && !hasMutations && (
             <Tooltip>
@@ -118,7 +125,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
             const isMutated = prop.isMutated;
             const propKey = keyFor(prop.name);
             const isFocused = focusedPropKey != null && focusedPropKey === propKey;
-            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery);
+            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery && !pset.predefined);
             const nameClass = cn('min-w-0 truncate', isMutated ? 'text-foreground' : 'text-muted-foreground');
             const nameText = <PropertySearchHighlight text={prop.name} query={searchQuery} />;
             const nameTrigger = parsed.ifcType ? (

@@ -183,7 +183,8 @@ export function collectPropertyAndQuantitySetMutations(
     const { base, live } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
     // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
-    const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name));
+    // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
+    const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     // Keyed by set NAME, which is what the regenerated sets carry; a name two

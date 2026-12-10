@@ -40,6 +40,10 @@
     "pkg-geoparquet/ifc-lite-geoparquet_bg.wasm",
     "pkg-geoparquet/ifc-lite-geoparquet.d.ts",
     "pkg-geoparquet/snippets/**",
+    "pkg-ifcx-param/ifc-lite-ifcx-param.js",
+    "pkg-ifcx-param/ifc-lite-ifcx-param_bg.wasm",
+    "pkg-ifcx-param/ifc-lite-ifcx-param.d.ts",
+    "pkg-ifcx-param/snippets/**",
     "pkg-semantic/ifc-lite-semantic.js",
     "pkg-semantic/ifc-lite-semantic_bg.wasm",
     "pkg-semantic/ifc-lite-semantic.d.ts",
@@ -59,6 +63,12 @@
       "default": "./pkg/ifc-lite.js"
     },
     "./ifc-lite_bg.wasm": "./pkg/ifc-lite_bg.wasm",
+    "./ifcx-param": {
+      "types": "./pkg-ifcx-param/ifc-lite-ifcx-param.d.ts",
+      "import": "./pkg-ifcx-param/ifc-lite-ifcx-param.js",
+      "default": "./pkg-ifcx-param/ifc-lite-ifcx-param.js"
+    },
+    "./ifcx-param_bg.wasm": "./pkg-ifcx-param/ifc-lite-ifcx-param_bg.wasm",
     "./core": {
       "types": "./core.d.ts",
       "import": "./core.js",

@@ -16039,6 +16039,16 @@
     "exportGeoParquet: function",
     "initSync: function"
   ],
+  "@ifc-lite/wasm/ifcx-param": [
+    "IfcxParamBakedChild: interface",
+    "IfcxParamSliceResult: type",
+    "InitInput: type",
+    "InitOutput: interface",
+    "SyncInitInput: type",
+    "default: function",
+    "evaluateIfcxParamSlice: function",
+    "initSync: function"
+  ],
   "@ifc-lite/wasm/render-optics": [
     "InitInput: type",
     "InitOutput: interface",

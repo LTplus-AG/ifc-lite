@@ -48,6 +48,7 @@ on:
       - 'rust/export/**'
       - 'rust/geometry/**'
       - 'rust/geometry-runtime/**'
+      - 'rust/ifcx-kernel/**'
       - 'rust/landxml/**'
       - 'rust/processing/**'
       - 'rust/retained-native/**'
@@ -698,6 +699,7 @@ jobs:
           for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
             packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
             packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
+            packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js \
             packages/wasm/pkg-render-optics/ifc-lite-render-optics.js; do
             test -s "$f"
           done

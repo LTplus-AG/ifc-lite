@@ -193,3 +193,39 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
     }
   }
 });
+
+// #13220: the boot group gathers what startup loads (Rolldown's `$initial` tag)
+// into one chunk, but leaves code a lazy group keeps off startup, entry modules,
+// and, in the hosted build, the hosted entry's own graph.
+test('the boot group claims startup modules and leaves lazy groups, entries and the hosted entry alone', () => {
+  const { plugin, group } = chunks.bootChunk();
+  assert.deepEqual(group.tags, ['$initial']);
+  assert.equal(group.includeDependenciesRecursively, false);
+  for (const other of [chunks.drawing2dCoreChunkGroup, chunks.drawingSharedChunkGroup, chunks.tslibChunkGroup, chunks.stepExportChunkGroup]) {
+    assert.ok(group.priority > other.priority, `outranks ${other.name}, so no startup chunk imports the boot chunk back`);
+  }
+  const claims = (id: string) => group.test(`/repo/${id}`);
+  for (const id of [
+    'apps/viewer/src/store/index.ts', 'apps/viewer/src/bootstrap.tsx', 'packages/drawing-2d/src/math.ts',
+    'node_modules/.pnpm/tslib@2.8.1/node_modules/tslib/tslib.es6.mjs', 'packages/ids/src/bridge/materials.ts',
+  ]) assert.ok(claims(id), id);
+  for (const id of [
+    // Lazy groups: the drawing generator, STEP export, the CodeMirror state.
+    'packages/drawing-2d/src/drawing-generator.ts', 'packages/export/src/step-exporter.ts',
+    'node_modules/@codemirror/state/dist/index.js',
+    // Entries and what index.html runs before them.
+    'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'apps/viewer/src/main-hosted.tsx', 'vite/modulepreload-polyfill.js',
+    // Reached only through a side-effect-free barrel.
+    'packages/ids/src/validation/validator.ts',
+  ]) assert.equal(claims(id), false, id);
+
+  const imports: Record<string, string[]> = {
+    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],
+    '/repo/apps/viewer/src/lib/features/host-start.ts': ['/repo/apps/viewer/src/lib/features/runtime-config.ts'],
+    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts'],
+  };
+  const ids = [...new Set([...Object.keys(imports), ...Object.values(imports).flat()])];
+  plugin.buildEnd.call({ getModuleIds: () => ids.values(), getModuleInfo: (id: string) => ({ importedIds: imports[id] ?? [] }) });
+  assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
+  assert.ok(claims('apps/viewer/src/store/index.ts'));
+});

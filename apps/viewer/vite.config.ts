@@ -8,11 +8,11 @@ import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
 import {
-  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup,
+  appearanceWorkflowsChunkGroup, bootChunk, cacheIoChunkGroup, codemirrorStateChunkGroup,
   drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
-  drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
+  drawingLeavesChunkGroup, drawingSharedChunkGroup, ifcxParserChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
   processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
-  stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
+  stepExportChunkGroup, tslibChunkGroup, vendorChunk,
 } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
@@ -214,8 +214,10 @@ export default defineConfig(({ mode }) => {
     directory: env.IFCLITE_RETAINED_ENGINE,
     vercel: env.VERCEL,
   } as const;
+  const boot = bootChunk();
   return {
   plugins: [
+    boot.plugin,
     ...(process.env.VITE_BUNDLE_ANALYSIS === '1' ? [bundleAnalysis()] : []),
     a2uiNodeBuiltins(),
     retainedEngine(retained),
@@ -337,20 +339,14 @@ export default defineConfig(({ mode }) => {
         // Package-wide groups pull optional payloads into the boot graph.
         codeSplitting: {
           groups: [
-            {
-              name: 'ifcx-parser',
-              priority: 100,
-              includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
-            },
+            boot.group,
+            ifcxParserChunkGroup,
             cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
             quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
             stepExportChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
-            wasmPrewarmChunkGroup,
-            ...bootPackageLeavesChunkGroups,
             drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,

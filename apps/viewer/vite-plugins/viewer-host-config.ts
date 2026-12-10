@@ -30,6 +30,7 @@ const HOSTED_ENTRY = 'src="/src/main-hosted.tsx"';
 export function viewerHostConfig(): Plugin[] {
   const body = () => `${JSON.stringify(featureCatalogueDocument(), null, 2)}\n`;
   let base = '/';
+  let root = '';
   let hosted = false;
   let logger: Logger | undefined;
   const preload: Plugin = {
@@ -77,6 +78,7 @@ export function viewerHostConfig(): Plugin[] {
     name: 'ifc-lite-viewer-host-config',
     configResolved(config) {
       base = config.base;
+      root = config.root;
       logger = config.logger;
       hosted = Boolean(config.env.VITE_VIEWER_CONFIG_URL);
     },
@@ -88,6 +90,14 @@ export function viewerHostConfig(): Plugin[] {
         if (!html.includes(STOCK_ENTRY)) throw new Error(`index.html no longer loads ${STOCK_ENTRY}; update viewer-host-config.ts`);
         return html.replace(STOCK_ENTRY, HOSTED_ENTRY);
       },
+    },
+    // The viewer is an entry too, so Rolldown tags its startup graph `$initial`
+    // and the boot chunk gathers it (vite-chunks.ts, #13220).
+    options(options) {
+      if (!hosted) return null;
+      const { input } = options;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('viewer-host-config: expected named build inputs');
+      return { ...options, input: { ...input, viewer: `${root}/src/bootstrap.tsx` } };
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: FEATURES_FILE, source: body() });

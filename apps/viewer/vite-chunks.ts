@@ -2,6 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** IFCX parsing, loaded when an IFCX file is opened. */
+export const ifcxParserChunkGroup = {
+  name: 'ifcx-parser',
+  priority: 100,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
+};
+
 /** Group large third-party payloads without claiming their shared dependencies. */
 export function vendorChunk(id: string): string | undefined {
   // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
@@ -113,14 +121,6 @@ export const processedModelRefChunkGroup = {
   priority: 50,
   includeDependenciesRecursively: false,
   test: /\/packages\/server-client\/src\/processed-model\.ts$/,
-};
-
-/** Keep idle scheduling in a small static chunk to stay within the stock entry byte ceiling. */
-export const wasmPrewarmChunkGroup = {
-  name: 'wasm-prewarm',
-  priority: 50,
-  includeDependenciesRecursively: false,
-  test: /\/apps\/viewer\/src\/lib\/wasm-prewarm\.ts$/,
 };
 
 /**
@@ -245,28 +245,77 @@ export const appearanceWorkflowsModules = [
 export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
 
 /**
- * Pure tiny boot leaves shared between store slices and lazy feature packages.
- * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
- * modules in the same workspace package (`proj4`, the
- * `@ifc-lite/rules` evaluator, and the `@ifc-lite/parser` STEP parser).
+ * Groups that exist to keep code off startup. The boot group leaves a module
+ * alone when the first of these, by priority, would claim it.
  */
-export const bootPackageLeavesChunkGroups = [
-  {
-    name: 'geo-crs-aliases',
-    priority: 50,
+const lazyChunkGroups = new Set([
+  ifcxParserChunkGroup, cacheIoChunkGroup, codemirrorStateChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup,
+  semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup,
+  drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup,
+]);
+// `drawing-2d-core` outranks the lazy `drawing-2d` group for its startup modules.
+const claimingGroups = [...lazyChunkGroups, drawing2dCoreChunkGroup].sort((a, b) => b.priority - a.priority);
+
+/**
+ * Tagged `$initial` but not startup code: entry modules and the preload
+ * polyfill index.html runs first, which stay in their entry chunk, the E2E-only laz probe entry's graph, and modules reached only
+ * through a side-effect-free barrel (`@ifc-lite/ids`, `@ifc-lite/export`,
+ * `@ifc-lite/plugin-api`). `audit-viewer-eager.mjs --expect-lazy` and the eager
+ * byte ceiling catch one this list misses.
+ */
+const notBootCode = new RegExp([
+  '\\.html', 'vite/modulepreload-polyfill', '/src/main(?:-hosted)?\\.tsx$', '/src/e2e/', '/packages/ids/src/(?!bridge/)', '/packages/pointcloud/src/streaming/(?:laz-perf-loader|memo)\\.ts$',
+  '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
+].join('|'));
+
+type ModuleGraph = { getModuleIds(): IterableIterator<string>; getModuleInfo(id: string): { importedIds: readonly string[] } | null };
+
+/** `roots` and every module their static imports reach, barrels' unused re-exports included. */
+function staticClosure(graph: ModuleGraph, roots: string[]): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...roots];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(graph.getModuleInfo(id)?.importedIds ?? []));
+  }
+  return seen;
+}
+
+/**
+ * Every module the viewer loads at startup, in one chunk (#13220). Without it
+ * Rolldown gives each module shared between startup and a lazy chunk its own
+ * chunk, which put ~670 `modulepreload` files in index.html. Startup loads all
+ * of them anyway, so merging them costs nothing, and a lazy chunk that imports
+ * one imports an already-loaded chunk.
+ *
+ * Startup is what Rolldown tags `$initial`: what an entry's static imports
+ * reach, after tree-shaking. The hosted build makes `src/bootstrap.tsx` an
+ * entry for this (viewer-host-config.ts), and the hosted entry's own graph
+ * stays out so that entry does not wait for the viewer. The group outranks the
+ * groups that only gather startup code, so no startup chunk imports this one
+ * back, and defers to the groups that keep code lazy.
+ */
+export function bootChunk() {
+  let hostedEntryGraph = new Set<string>();
+  const plugin = {
+    name: 'ifc-lite-boot-chunk',
+    apply: 'build' as const,
+    buildEnd(this: ModuleGraph) {
+      hostedEntryGraph = staticClosure(this, [...this.getModuleIds()].filter((id) => id.endsWith('/src/main-hosted.tsx')));
+    },
+  };
+  const group = {
+    name: 'boot',
+    priority: 1000,
     includeDependenciesRecursively: false,
-    test: /\/packages\/geo\/(?:src|dist)\/(?:well-known-crs|map-unit)\.(?:ts|js)$/,
-  },
-  {
-    name: 'rules-boot-leaves',
-    priority: 50,
-    includeDependenciesRecursively: false,
-    test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
-  },
-  {
-    name: 'parser-schedule-leaves',
-    priority: 50,
-    includeDependenciesRecursively: false,
-    test: /\/packages\/parser\/(?:src|dist)\/(?:deterministic-global-id|schedule-task-products|schedule-types)\.(?:ts|js)$/,
-  },
-];
+    tags: ['$initial' as const],
+    test(id: string) {
+      if (notBootCode.test(id) || hostedEntryGraph.has(id)) return false;
+      const claimant = claimingGroups.find((candidate) => candidate.test.test(id));
+      return !claimant || !lazyChunkGroups.has(claimant);
+    },
+  };
+  return { plugin, group };
+}

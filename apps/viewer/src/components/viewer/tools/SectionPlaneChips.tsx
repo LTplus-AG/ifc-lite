@@ -51,7 +51,7 @@ function offerUndo(t: ReturnType<typeof useTranslation>['t']): void {
   if (!record) return;
   toast.info(
     t(record.label === 'cleared' ? 'sectionPlanes.undo.cleared' : 'sectionPlanes.undo.removed', { name: record.name }),
-    { label: t('sectionPlanes.undo.action'), onClick: () => useViewerStore.getState().undoSectionChange() },
+    { label: t('common.undo'), onClick: () => useViewerStore.getState().undoSectionChange() },
   );
 }
 
@@ -110,14 +110,14 @@ export function SectionPlaneMenu({ plane, onRename }: { plane: SectionPlane; onR
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" data-testid={contentTestId}>
-        <DropdownMenuItem onSelect={onRename}>{t('sectionPlanes.menu.rename')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onRename}>{t('common.rename')}</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={plane.enabled} onCheckedChange={(on) => store.getState().setSectionPlaneCutting(plane.id, on)}>
           {t('sectionPlanes.menu.cut')}
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem checked={plane.showGizmo} onCheckedChange={(on) => store.getState().setSectionPlaneShowGizmo(plane.id, on)}>
           {t('sectionPlanes.menu.show')}
         </DropdownMenuCheckboxItem>
-        <DropdownMenuItem onSelect={() => store.getState().duplicateSectionPlane(plane.id)}>{t('sectionPlanes.menu.duplicate')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => store.getState().duplicateSectionPlane(plane.id)}>{t('common.duplicate')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* What this plane IS: a direction, or a picked face. Changing it keeps the plane's name and place in the set. */}
         <DropdownMenuLabel className="text-2xs">{t('sectionPlanes.menu.direction')}</DropdownMenuLabel>
@@ -133,7 +133,7 @@ export function SectionPlaneMenu({ plane, onRename }: { plane: SectionPlane; onR
         ))}
         <DropdownMenuItem title={t('sectionPlanes.addFaceTitle')} onSelect={() => { leaveAlignmentMode(); store.getState().setSectionPickMode(true); }}>{t('sectionPlanes.addFace')}</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => { store.getState().removeSectionPlane(plane.id); offerUndo(t); }}>{t('sectionPlanes.menu.remove')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { store.getState().removeSectionPlane(plane.id); offerUndo(t); }}>{t('common.remove')}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => { store.getState().clearSectionPlanes(); offerUndo(t); }}>{t('sectionPlanes.menu.clearAll')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

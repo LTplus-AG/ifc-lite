@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
 import { useShallow } from 'zustand/react/shallow';
 import { type FederatedModel, useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { resolveLoadTessellationTier, isMeshOnlyCacheEnabled } from '../store/constants.js';
 import { createModelLoadActivity, handOffToRetry, installModelLoadCanceller, LOAD_COMPLETE, settleOwnedLoadUi, watchLoadSupersession } from './modelLoadCanceller.js';
@@ -121,6 +122,10 @@ import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
 import { whenSceneSettled } from '@/lib/scene-settled';
+
+function hydrateMutations(): void {
+  void ensureMutationAuthoringRuntime().catch((error: unknown) => console.warn('[useIfcLoader] mutation runtime:', error));
+}
 /**
  * The skip-tiny-cuts flag is no longer a hard constant: it is derived per-load
  * from the user's geometry-fidelity mode (`fast` vs `exact`, see
@@ -2149,19 +2154,13 @@ export function useIfcLoader() {
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 
-  const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) =>
-    loadModel({ file }, target, options), [loadModel]);
-  const loadProcessedModel = useCallback((
-    { name, ...processedModel }: FiledProcessedModelRequest,
-    target?: LoadTarget,
-    options?: ModelLoadOptions,
-  ) => loadModel({ name, processedModel }, target, options), [loadModel]);
+  const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => { hydrateMutations(); return loadModel({ file }, target, options); }, [loadModel]);
+  const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => {
+    hydrateMutations();
+    return loadModel({ name, processedModel }, target, options);
+  }, [loadModel]);
 
-  // Cache revalidation always uses the current file loader.
-  useEffect(() => {
-    loadFileRef.current = loadFile;
-  }, [loadFile]);
-
+  useEffect(() => { loadFileRef.current = loadFile; }, [loadFile]);
   return { loadFile, loadProcessedModel };
 }
 

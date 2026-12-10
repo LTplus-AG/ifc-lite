@@ -100,12 +100,13 @@ const CHUNK_LABEL_KEYS = {
   'Change sets panel': 'changeSets.panel.title',
   'Placement panel': 'placementPanel.title',
   'Model panel': 'modelInspector.panel.title',
+  'Plan view': 'modelWorkspace.plan.title',
   'Hierarchy panel': 'hierarchy.panel.title',
   'Properties panel': 'properties.panel.title',
   'Zones panel': 'zonesPanel.header.title',
   'Cost panel': 'costPanel.title',
   'Measurements panel': 'measure.panel.title',
-  'Settings': 'settings.title',
+  'Settings': 'common.settings',
   'Libraries': 'searchModal.library.title',
 } as const satisfies Record<string, TranslationKey>;
 

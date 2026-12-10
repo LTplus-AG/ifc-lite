@@ -288,7 +288,7 @@ function AuthoringState({ info, models }: AuthoringStateProps) {
       {info.idsSummary && <IdsSummary summary={info.idsSummary} onDismiss={info.dismissIdsSummary} />}
       <div className="flex items-center gap-2 p-3 border-t">
         <Button type="button" size="sm" variant="outline" className="h-8" onClick={info.save}>
-          {t('validationPanel.save')}
+          {t('common.save')}
         </Button>
         <Button
           type="button"
@@ -302,7 +302,7 @@ function AuthoringState({ info, models }: AuthoringStateProps) {
         </Button>
         <div className="flex-1" />
         <Button type="button" size="sm" className="h-8" onClick={() => { void info.run(); }} disabled={info.file.rules.length === 0}>
-          {t('validationPanel.run')}
+          {t('common.run')}
         </Button>
       </div>
     </div>
@@ -333,7 +333,7 @@ export function RunningState({ progress, totalRules, onCancel }: RunningStatePro
       </div>
       <Progress value={percent} className="h-2" />
       <Button type="button" size="sm" variant="outline" className="h-8 w-fit" onClick={onCancel}>
-        {t('validationPanel.cancel')}
+        {t('common.cancel')}
       </Button>
     </div>
   );

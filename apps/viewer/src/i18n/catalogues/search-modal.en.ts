@@ -61,7 +61,6 @@ export const searchModalEn = {
 
   // ── SearchModal.text.tsx (Search tab) ────────────────────────────────
   'searchModal.text.fieldLabel': 'Field:',
-  'searchModal.text.fieldAll': 'All',
   'searchModal.text.fieldName': 'Name',
   'searchModal.text.fieldType': 'Type',
   'searchModal.text.fieldGuid': 'GUID',
@@ -82,7 +81,6 @@ export const searchModalEn = {
   'searchModal.text.selectAllTitle': 'Add all {count} results to multi-selection',
   'searchModal.text.selectAllLabel': 'Select all',
   'searchModal.text.clearSelectionTitle': 'Clear multi-selection',
-  'searchModal.text.clearSelectionLabel': 'Clear',
 
   // ── SearchModal.filter.tsx (Filter tab run bar / result table) ───────
   'searchModal.filterRun.noRulesError': 'Add at least one rule before running.',
@@ -102,10 +100,8 @@ export const searchModalEn = {
   'searchModal.filterRun.exportLabel': 'Export',
   'searchModal.filterRun.downloadCsv': 'Download CSV',
   'searchModal.filterRun.downloadJson': 'Download JSON',
-  'searchModal.filterRun.cancel': 'Cancel',
   'searchModal.filterRun.runTitleReady': 'Run the filter against every loaded model',
   'searchModal.filterRun.runTitleDisabled': 'Add a rule first',
-  'searchModal.filterRun.run': 'Run',
   'searchModal.filterRun.multiModelNote':
     'Filtering across all {count} loaded models. Click any row to select that element in the right model.',
   'searchModal.filterRun.filterFailed': 'Filter failed',
@@ -125,7 +121,6 @@ export const searchModalEn = {
   'searchModal.inline.cyclePrevKey': 'N',
   'searchModal.inline.exitCycleAriaLabel': 'Exit cycle',
   'searchModal.inline.recentSearches': 'Recent searches',
-  'searchModal.inline.clearRecents': 'Clear',
   'searchModal.inline.indexingHint': {
     one: 'Indexing {count} model… results appear as rows become searchable.',
     other: 'Indexing {count} models… results appear as rows become searchable.',

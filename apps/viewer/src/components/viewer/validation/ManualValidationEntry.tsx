@@ -6,10 +6,9 @@
  *  Manual validation tab's body before a checklist is loaded, and the third
  *  card on the Data validation panel's empty state. */
 
-import { useRef } from 'react';
-import { ClipboardList, FileJson, Plus } from 'lucide-react';
+import { ClipboardList, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, ENTRY_LINK } from './ValidationEntryHeading';
+import { EntryFileLink, EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, RecentEntryList } from './ValidationEntryHeading';
 import { useTranslation } from '@/i18n';
 import type { RecentChecklist } from '@/lib/validation/manual/recent-checklists';
 
@@ -23,14 +22,6 @@ export interface ManualValidationEntryProps {
 
 export function ManualValidationEntry({ onNew, onOpenFile, onLoadRecent, recent, error = null }: ManualValidationEntryProps) {
   const { t } = useTranslation();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) await onOpenFile(file);
-  };
-
   return (
     <div>
       <EntryHeading icon={<ClipboardList />} title={t('manualValidation.entry.title')} description={t('manualValidation.entry.description')} />
@@ -39,40 +30,15 @@ export function ManualValidationEntry({ onNew, onOpenFile, onLoadRecent, recent,
           <Plus className="h-3.5 w-3.5" />
           {t('manualValidation.entry.new')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => fileInputRef.current?.click()}>
-          {t('manualValidation.entry.open')}
-        </Button>
-        <input
-          ref={fileInputRef}
-          type="file"
+        <EntryFileLink
+          label={t('manualValidation.entry.open')}
           accept=".checklist.json,.json"
-          className="hidden"
-          data-testid="manual-checklist-input"
-          onChange={(e) => { void handleFileSelect(e); }}
+          testId="manual-checklist-input"
+          onSelect={onOpenFile}
         />
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
-      {recent.length > 0 && (
-        <div className="mt-3">
-          <h4 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
-            {t('manualValidation.entry.recent')}
-          </h4>
-          <ul className="flex flex-col gap-1">
-            {recent.map((entry) => (
-              <li key={entry.name}>
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-muted/60 truncate"
-                  onClick={() => onLoadRecent(entry)}
-                >
-                  <FileJson className="h-3 w-3 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{entry.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <RecentEntryList heading={t('manualValidation.entry.recent')} entries={recent} onLoad={onLoadRecent} />
     </div>
   );
 }

@@ -9,7 +9,6 @@
  * W for itself. Each tool PR adds its row here beside its rail entry.
  */
 
-import { isLazyEditCommand } from './lazy-edit-commands';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useViewerStore } from '@/store';
 import type { CommandId } from './types.js';
@@ -27,7 +26,7 @@ export function launchModelCommand(id: CommandId, opts: { drawsOnWorkplane?: boo
   const now = useViewerStore.getState();
   if ((opts.drawsOnWorkplane ?? true) && sessionWorkplaneBlock(now)) return false;
   const started = now.startCommand(id);
-  if (started instanceof Promise && isLazyEditCommand(id)) return true;
+  if (started instanceof Promise) return true;
   return useViewerStore.getState().session?.activeCommandId === id;
 }
 

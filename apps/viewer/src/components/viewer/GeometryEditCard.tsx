@@ -353,7 +353,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
                   className="h-7 flex-1 text-xs"
                   onClick={onDuplicate}
                 >
-                  <Copy className="h-3 w-3 mr-1" /> {t('geometryExport.editCard.duplicateButton')}
+                  <Copy className="h-3 w-3 mr-1" /> {t('common.duplicate')}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('geometryExport.editCard.duplicateTooltip')}</TooltipContent>
@@ -366,7 +366,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
                   className="h-7 flex-1 text-xs text-danger hover:bg-danger-surface"
                   onClick={onDelete}
                 >
-                  <Trash2 className="h-3 w-3 mr-1" /> {t('geometryExport.editCard.deleteButton')}
+                  <Trash2 className="h-3 w-3 mr-1" /> {t('common.delete')}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('geometryExport.editCard.deleteTooltip')}</TooltipContent>

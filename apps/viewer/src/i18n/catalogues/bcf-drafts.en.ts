@@ -69,7 +69,6 @@ export const bcfDraftsEn = {
   'bcfDrafts.reconcile.noChanges': 'Every member is still present; no changes to apply.',
   'bcfDrafts.reconcile.changes': { one: '{count} topic has changes to review.', other: '{count} topics have changes to review.' },
   'bcfDrafts.reconcile.topicSummary': '{title}: {unchanged} unchanged, {gone} gone, {added} new, {elsewhere} held by another topic',
-  'bcfDrafts.reconcile.apply': 'Apply',
   'bcfDrafts.reconcile.applyTo': 'Apply the proposal to {title}',
   'bcfDrafts.reconcile.stale': 'The batch changed since the comparison; compare again.',
   'bcfDrafts.reconcile.failed': 'The change could not be applied; the batch is unchanged. {message}',

@@ -204,7 +204,7 @@ export function AutoColorEditor({
           disabled={!canSave}
         >
           <Save className="h-3 w-3 mr-1" />
-          {t('lensPanel.editor.save')}
+          {t('common.save')}
         </Button>
         <Button
           variant="ghost"
@@ -212,7 +212,7 @@ export function AutoColorEditor({
           className="h-7 text-2xs uppercase tracking-wider rounded-sm"
           onClick={onCancel}
         >
-          {t('lensPanel.editor.cancel')}
+          {t('common.cancel')}
         </Button>
       </div>
     </div>

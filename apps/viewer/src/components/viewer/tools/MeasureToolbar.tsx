@@ -132,7 +132,7 @@ export function MeasureToolbar() {
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         )}
-        <Button variant="ghost" size="icon-sm" className="h-6 w-6" onClick={() => setActiveTool('select')} title={t('measure.close')} aria-label={t('measure.close')}>
+        <Button variant="ghost" size="icon-sm" className="h-6 w-6" onClick={() => setActiveTool('select')} title={t('common.close')} aria-label={t('common.close')}>
           <X className="h-3.5 w-3.5" />
         </Button>
       </HudToolbar>

@@ -67,7 +67,7 @@ export function HeightStrategyPanel({
         <Label className="text-xs">{t('schedule.heightStrategy.subdivideLabel')}</Label>
         <div className="grid grid-cols-4 gap-1.5">
           {([
-            { k: 'none',  label: t('schedule.heightStrategy.optionNone')  },
+            { k: 'none',  label: t('common.none')  },
             { k: 'class', label: t('schedule.heightStrategy.optionClass') },
             { k: 'type',  label: t('schedule.heightStrategy.optionType')  },
             { k: 'name',  label: t('schedule.heightStrategy.optionName')  },

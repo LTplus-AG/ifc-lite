@@ -113,12 +113,12 @@ function linearFaces(shape: Extract<Shape, { kind: 'linear' }>): PushPullFace[] 
   const [sx, sy, sz] = shape.start, [ax, ay, az] = shape.axis;
   return [
     {
-      id: 'linear.end', labelKey: 'pushPull.face.length', gain: 1, size: shape.depth,
+      id: 'linear.end', labelKey: 'common.length', gain: 1, size: shape.depth,
       origin: [sx + ax * shape.depth, sy + ay * shape.depth, sz + az * shape.depth], normal: [ax, ay, az],
       patch: (length) => ({ kind: 'linear', length, fixed: 'start' }),
     },
     {
-      id: 'linear.start', labelKey: 'pushPull.face.length', gain: 1, size: shape.depth,
+      id: 'linear.start', labelKey: 'common.length', gain: 1, size: shape.depth,
       origin: [sx, sy, sz], normal: [-ax, -ay, -az],
       patch: (length) => ({ kind: 'linear', length, fixed: 'end' }),
     },

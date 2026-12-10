@@ -32,7 +32,7 @@ export function StatusBarWorkspaceChip() {
 
   const label = active && storeyName
     ? t('shellChrome.statusBar.modelWorkspaceStorey', { storey: storeyName })
-    : t('shellChrome.statusBar.modelWorkspace');
+    : t('common.model');
   const title = active ? t('shellChrome.statusBar.leaveModelWorkspace') : t('shellChrome.statusBar.enterModelWorkspace');
   return (
     <>

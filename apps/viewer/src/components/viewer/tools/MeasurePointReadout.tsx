@@ -146,7 +146,7 @@ export function MeasurePointReadout() {
 
       <div className="overflow-x-auto">
         <CoordRow
-          label={frame.rebased ? t('measure.point.rowAnchor') : t('measure.point.rowModel')}
+          label={frame.rebased ? t('measure.point.rowAnchor') : t('common.model')}
           value={formatCoordinateTriple(coords.world)}
           hint="m"
         />

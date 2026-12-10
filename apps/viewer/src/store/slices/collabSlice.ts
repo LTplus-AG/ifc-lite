@@ -34,6 +34,7 @@ import type {
 } from '@ifc-lite/collab';
 import type { PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '../index.js';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
 import {
   applyIdentityPatch,
@@ -551,6 +552,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const [rawCollab, loadedRuntime] = await Promise.all([
         import('@ifc-lite/collab'),
         import('@/lib/collab/collab-session-runtime'),
+        ensureMutationAuthoringRuntime(),
       ]);
       collabSessionRuntime = loadedRuntime;
       rt = loadedRuntime;

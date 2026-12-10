@@ -83,8 +83,8 @@ export function AppearancePanelView(props: AppearancePanelViewProps) {
         <Eye aria-hidden="true" />{props.showingOriginal ? t('appearance.panelView.showPreview') : t('appearance.panelView.compareOriginal')}
       </Button>}
       <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={!props.canDiscard} onClick={() => { setInputReset(value => value + 1); setInvalidFields(new Set()); props.onDiscard(); }}>{t('appearance.panelView.discard')}</Button>
-        <Button type="button" size="sm" disabled={!!applyDisabled} title={denialMessage} onClick={props.onApply}><Check aria-hidden="true" />{reference ? (props.editingReference ? t('appearance.panelView.saveRegistration') : t('appearance.panelView.placeReference')) : t('appearance.panelView.apply')}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={!props.canDiscard} onClick={() => { setInputReset(value => value + 1); setInvalidFields(new Set()); props.onDiscard(); }}>{t('common.discard')}</Button>
+        <Button type="button" size="sm" disabled={!!applyDisabled} title={denialMessage} onClick={props.onApply}><Check aria-hidden="true" />{reference ? (props.editingReference ? t('appearance.panelView.saveRegistration') : t('appearance.panelView.placeReference')) : t('common.apply')}</Button>
       </div>
     </footer>
   </div>;

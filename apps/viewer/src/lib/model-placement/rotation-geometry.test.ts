@@ -286,6 +286,69 @@ describe('applyModelRotation', () => {
   });
 });
 
+/** A 4 x 3 x 0.3 m wall stored WITHOUT an origin at render-frame x = 500 km,
+ * one quad per face (24 vertices), as an absolute-coordinate load leaves it.
+ * At that magnitude one f32 step is 3.125 cm. */
+function farWall(): MeshData {
+  const cx = 500_000.25, cz = -1_234.5;
+  const at = (sx: number, sy: number, sz: number) => [cx + sx * 2, 1.5 + sy * 1.5, cz + sz * 0.15];
+  const quads = [
+    [at(1, -1, -1), at(1, 1, -1), at(1, 1, 1), at(1, -1, 1)], [at(-1, -1, 1), at(-1, 1, 1), at(-1, 1, -1), at(-1, -1, -1)],
+    [at(-1, 1, -1), at(-1, 1, 1), at(1, 1, 1), at(1, 1, -1)], [at(-1, -1, 1), at(-1, -1, -1), at(1, -1, -1), at(1, -1, 1)],
+    [at(-1, -1, 1), at(1, -1, 1), at(1, 1, 1), at(-1, 1, 1)], [at(1, -1, -1), at(-1, -1, -1), at(-1, 1, -1), at(1, 1, -1)],
+  ];
+  const positions: number[] = [], indices: number[] = [];
+  for (const quad of quads) {
+    const base = positions.length / 3;
+    for (const corner of quad) positions.push(...corner);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return { expressId: 7, positions: new Float32Array(positions), normals: new Float32Array(positions.length),
+    indices: new Uint32Array(indices), color: [1, 1, 1, 1] } as MeshData;
+}
+
+describe('applyModelRotation far from the render-frame zero', () => {
+  function turnedFarWall(withOrigin: boolean) {
+    const wall = farWall();
+    if (withOrigin) wall.origin = [-499_000, 0, 1_000]; // e.g. an RTC convergence moved only the origin
+    const value = { ...geometry(), meshes: [wall], instancedGeometryAabbs: undefined } as Geometry;
+    const before = worldPoints(value);
+    const centre = before.reduce((sum, p) => [sum[0] + p[0] / before.length, sum[1] + p[1] / before.length, 0], [0, 0, 0]);
+    const rotation: ModelRotation = { angle: ANGLE, pivot: [centre[0], centre[1], 0] };
+    const baseline = captureRotationBaseline(value);
+    applyModelRotation(value, baseline, rotation);
+    return { value, wall, before, rotation, baseline };
+  }
+
+  for (const withOrigin of [false, true]) {
+    it(`keeps a turned far wall's corners where they belong (${withOrigin ? 'far positions under an origin' : 'no origin'})`, () => {
+      const { value, wall, before, rotation } = turnedFarWall(withOrigin);
+      const after = worldPoints(value);
+      let worstMove = 0;
+      for (let i = 0; i < before.length; i += 1) {
+        const expected = rotateWorkspacePoint(before[i], rotation);
+        worstMove = Math.max(worstMove, Math.abs(after[i][0] - expected[0]), Math.abs(after[i][1] - expected[1]));
+      }
+      // Rounding each turned vertex to f32 at 500 km put corners about 5 mm
+      // (no origin) and 14 mm (far positions under an origin) off.
+      assert.ok(worstMove < 1e-3, `a corner landed ${worstMove} m from its exact rotated position`);
+      for (let i = 0; i < wall.positions.length; i += 3) {
+        assert.ok(Math.abs(wall.positions[i]) < 10 && Math.abs(wall.positions[i + 2]) < 10,
+          `stored vertex ${i / 3} kept a far coordinate`);
+      }
+    });
+  }
+
+  it('still restores the original bytes, and no origin, at a zero angle', () => {
+    const { value, wall, baseline } = turnedFarWall(false);
+    const pristine = new Float32Array(farWall().positions);
+    assert.ok(wall.origin, 'the far wall gains an origin while turned');
+    applyModelRotation(value, baseline, { angle: 0, pivot: [0, 0, 0] });
+    assert.equal(wall.origin, undefined);
+    assert.deepEqual(Array.from(wall.positions), Array.from(pristine));
+  });
+});
+
 describe('baselineIsForeign', () => {
   it('is foreign only when the baseline describes none of the meshes', () => {
     const value = geometry();

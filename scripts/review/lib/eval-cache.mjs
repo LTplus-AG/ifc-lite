@@ -6,7 +6,7 @@ import { REVIEWER_FAULT } from '../eval-validation.mjs';
 
 // Only completed model attempts are reusable. A transport failure during a
 // corrective retry is not a completed case, even if its first raw answer exists.
-export function readEvalCache(dir, name, input, model, profile = 'high') {
+export function readEvalCache(dir, name, input, model, profile = 'high', promptMode = null) {
   const path = (suffix) => join(dir, `${name}.${suffix}`);
   if (!['input.json', 'out.txt', 'validation.json', 'out.txt.telemetry.jsonl'].every((suffix) => existsSync(path(suffix)))) return null;
   const saved = JSON.parse(readFileSync(path('input.json'), 'utf8'));
@@ -16,6 +16,7 @@ export function readEvalCache(dir, name, input, model, profile = 'high') {
   const calls = readFileSync(path('out.txt.telemetry.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   if (calls.some((call) => call.model !== model)) throw new Error(`Cached case ${name} belongs to a different model.`);
   if (calls.some((call) => JSON.stringify(call.reasoning ?? { effort: 'high' }) !== JSON.stringify(reviewReasoning(model, profile)))) throw new Error(`Cached case ${name} belongs to a different reasoning profile.`);
+  if (promptMode && calls.some((call) => String(call.promptMode ?? '') !== promptMode)) throw new Error(`Cached case ${name} belongs to a different prompt mode.`);
   if (![1, 2].includes(validation.attempts) || calls.length < validation.attempts) return null;
   // Receipts are cumulative; only the latest generation belongs to validation.
   if (calls.slice(-validation.attempts).some((call) => call.answered === false)) return null;

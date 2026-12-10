@@ -100,6 +100,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN_2: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           EVAL_MODEL: ${{ inputs.model }}
+          EVAL_REASONING_PROFILE: ${{ inputs.reasoning_profile }}
           EVAL_RUBRIC: ${{ inputs.rubric }}
           REVIEW_CLAUDE_EFFORT: ${{ inputs.reasoning_profile == 'balanced' && 'medium' || 'high' }}
         run: node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base "${EVAL_CONTEXT_BASE:-HEAD}" --output-dir "$RUNNER_TEMP/eval"

@@ -39,6 +39,13 @@ test('changing reasoning cannot reuse model answers from another profile', (t) =
   assert.throws(() => readEvalCache(dir, 'case', input, 'openai/gpt-6-luna', 'cheap-defaults'), /different reasoning profile/);
 });
 
+test('changing promptMode cannot reuse cached OpenAI answers from another framing', (t) => {
+  const { dir, input } = evidence(t);
+  writeFileSync(join(dir, 'case.out.txt.telemetry.jsonl'), '{"model":"gpt-6.1-terra","promptMode":"split"}\n');
+  assert.equal(readEvalCache(dir, 'case', input, 'gpt-6.1-terra', 'high', 'split').attempts, 1);
+  assert.throws(() => readEvalCache(dir, 'case', input, 'gpt-6.1-terra', 'high', 'combined'), /different prompt mode/);
+});
+
 test('resume uses the recorded context tree and refuses missing or symbolic refs (#6706)', (t) => {
   const { dir } = evidence(t);
   assert.throws(() => readEvalContext(dir), /no pinned context/);

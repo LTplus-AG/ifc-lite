@@ -505,4 +505,27 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS)[0], 1);
     assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS)[199], 200);
     assert!(out_desc.col(COL_SPATIAL_CONTAIN_COUNTS).iter().all(|&c| c == 1));
+
+    // 9. Indexed colour maps read MappedTo at slot 0, while indexed texture maps (including triangle/polygonal subtypes) read MappedTo at slot 1.
+    let ifc_tex = "DATA;\n\
+        #710=IFCINDEXEDCOLOURMAP(#700,$,#10,(1));\n\
+        #711=IFCINDEXEDTEXTUREMAP((#11),#701,#21);\n\
+        #712=IFCINDEXEDTRIANGLETEXTUREMAP((#12),#702,#22,((1,2,3)));\n\
+        #713=IFCINDEXEDPOLYGONALTEXTUREMAP((#13),#703,#23,(#33));\n\
+        ENDSEC;\n";
+    let mut s_tex = UnboundedStreamScanner::new(false);
+    let out_tex = s_tex.process_chunk_internal(ifc_tex.as_bytes(), 0, true);
+    let style_pairs: Vec<(u32, u32)> = out_tex.col(COL_STYLE_KEYS).iter().copied().zip(out_tex.col(COL_STYLE_VALS).iter().copied()).collect();
+    assert_eq!(style_pairs, vec![(700, 710), (701, 711), (702, 712), (703, 713)]);
+
+    // 10. Valid spatial nodes past MAX_SPATIAL_NODES (16,384) must increment truncated_record_count instead of dropping silently.
+    let mut many_storeys = String::from("DATA;\n");
+    for i in 1..=16_386u32 {
+        many_storeys.push_str(&format!("#{i}=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'S',$,$,$,$,$,.ELEMENT.,0.);\n"));
+    }
+    many_storeys.push_str("ENDSEC;\n");
+    let mut s_cap = UnboundedStreamScanner::new(false);
+    let out_cap = s_cap.process_chunk_internal(many_storeys.as_bytes(), 0, true);
+    assert_eq!(out_cap.col(COL_SPATIAL_NODE_IDS).len(), 16_384);
+    assert_eq!(out_cap.truncated_record_count, 2, "two spatial nodes omitted past MAX_SPATIAL_NODES must report truncation");
 }

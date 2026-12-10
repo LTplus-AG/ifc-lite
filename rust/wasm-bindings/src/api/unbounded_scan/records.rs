@@ -15,8 +15,8 @@ use super::core::{
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
     parse_ref_list_at, parse_step_string_at, rel_kind, spatial_node_kind, RefAttr, REL_AGGREGATES,
-    REL_CONTAINED, REL_INDEXED_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES,
-    REL_VOIDS, SPATIAL_PROJECT, SPATIAL_STOREY,
+    REL_CONTAINED, REL_INDEXED_MAP, REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS,
+    REL_STYLED_ITEM, REL_TYPES, REL_VOIDS, SPATIAL_PROJECT, SPATIAL_STOREY,
 };
 use super::placement::is_body_shape_rep;
 use super::wire::*;
@@ -122,7 +122,8 @@ impl UnboundedStreamScannerCore {
         if self.rec_id_overflow || self.rec_id == 0 || self.rec_id > u64::from(u32::MAX) {
             out.oversized_id_count += 1; return;
         }
-        if self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX) {
+        let record_truncated = self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX);
+        if record_truncated {
             out.truncated_record_count += 1;
         }
         let id = self.rec_id as u32;
@@ -205,6 +206,8 @@ impl UnboundedStreamScannerCore {
                 out.spatial_node_kinds.push(sk);
                 out.spatial_node_elevations.push(elevation);
                 out.spatial_node_names.push(name);
+            } else if !record_truncated {
+                out.truncated_record_count += 1;
             }
             if sk == SPATIAL_PROJECT { return; }
         }
@@ -311,6 +314,9 @@ fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], out: &mut ChunkOutput) 
             out.push(COL_VOID_KEYS, h); out.push(COL_VOID_VALS, o);
         },
         REL_STYLED_ITEM | REL_INDEXED_MAP => if let Some(t) = parse_ref_at(body, 0) {
+            out.push(COL_STYLE_KEYS, t); out.push(COL_STYLE_VALS, id);
+        },
+        REL_INDEXED_TEXTURE_MAP => if let Some(t) = parse_ref_at(body, 1) {
             out.push(COL_STYLE_KEYS, t); out.push(COL_STYLE_VALS, id);
         },
         _ => {}

@@ -17,6 +17,7 @@ pub(super) const REL_STYLED_ITEM: u8 = 5;
 pub(super) const REL_INDEXED_MAP: u8 = 6;
 pub(super) const REL_AGGREGATES: u8 = 7;
 pub(super) const REL_CONTAINED: u8 = 8;
+pub(super) const REL_INDEXED_TEXTURE_MAP: u8 = 9;
 
 pub const SPATIAL_PROJECT: u8 = 1;
 pub const SPATIAL_SITE: u8 = 2;
@@ -314,7 +315,10 @@ pub(super) fn rel_kind(ty: &IfcType) -> u8 {
         IfcType::IfcRelVoidsElement => REL_VOIDS,
         IfcType::IfcRelAssociatesMaterial => REL_MATERIALS,
         IfcType::IfcStyledItem => REL_STYLED_ITEM,
-        IfcType::IfcIndexedColourMap | IfcType::IfcIndexedTextureMap => REL_INDEXED_MAP,
+        IfcType::IfcIndexedColourMap => REL_INDEXED_MAP,
+        IfcType::IfcIndexedTextureMap
+        | IfcType::IfcIndexedTriangleTextureMap
+        | IfcType::IfcIndexedPolygonalTextureMap => REL_INDEXED_TEXTURE_MAP,
         IfcType::IfcRelAggregates => REL_AGGREGATES,
         IfcType::IfcRelContainedInSpatialStructure => REL_CONTAINED,
         _ => 0,
@@ -333,7 +337,7 @@ pub(super) fn stream_rel_kind(ty: &IfcType) -> u8 {
 pub(super) fn body_cap_for_type(ty: &IfcType) -> usize {
     match rel_kind(ty) {
         REL_PROPS | REL_TYPES | REL_MATERIALS | REL_AGGREGATES | REL_CONTAINED => return 128,
-        REL_VOIDS | REL_STYLED_ITEM | REL_INDEXED_MAP => return 4096,
+        REL_VOIDS | REL_STYLED_ITEM | REL_INDEXED_MAP | REL_INDEXED_TEXTURE_MAP => return 4096,
         _ => {}
     }
     match ty {

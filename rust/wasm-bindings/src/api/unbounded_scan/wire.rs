@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Columnar chunk output buffer for [`crate::UnboundedStreamScannerCore`].
+//! Columnar chunk output buffer for [`super::UnboundedStreamScanner`].
 
 pub const COL_BLOCK_MIN_IDS: usize = 0;
 pub const COL_BLOCK_MAX_IDS: usize = 1;
@@ -85,16 +85,17 @@ impl Default for ChunkOutput {
 }
 
 impl Drop for ChunkOutput {
-    #[inline(never)]
+        #[inline(never)]
     fn drop(&mut self) {}
 }
 
 impl ChunkOutput {
-    #[inline(never)]
-    pub(crate) fn push(&mut self, col: usize, val: u32) {
+        #[inline(never)]
+    pub(super) fn push(&mut self, col: usize, val: u32) {
         self.u32s[col].push(val);
     }
 
+    #[cfg(test)]
     pub fn col(&self, col: usize) -> &[u32] {
         &self.u32s[col]
     }

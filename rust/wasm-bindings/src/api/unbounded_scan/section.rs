@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Streaming ISO 10303-21 section marker (`DATA;` / `DATA(...);` / `ENDSEC;`)
-//! state machine for [`super::unbounded_scan::UnboundedStreamScanner`].
+//! state machine for [`super::UnboundedStreamScanner`].
+
+use ifc_lite_core::parser::is_step_space;
 
 #[derive(Default)]
 pub(super) struct SectionTracker {
@@ -21,6 +23,13 @@ impl SectionTracker {
         self.overflow = false;
         self.keyword = 0;
         self.paren_depth = 0;
+    }
+
+    /// True if EOF arrived mid-`DATA` / `DATA(...)` header before `;`.
+    pub fn has_pending_data(&self) -> bool {
+        self.paren_depth > 0
+            || self.keyword == 1
+            || (self.keyword == 0 && !self.overflow && self.tok_len == 4 && &self.tok[..4] == b"DATA")
     }
 
     pub fn on_quote_start(&mut self) {
@@ -51,6 +60,7 @@ impl SectionTracker {
         self.overflow = false;
     }
 
+        #[inline(never)]
     pub fn feed_byte(&mut self, b: u8, in_data: &mut bool) {
         if b == b';' {
             if self.paren_depth == 0 {
@@ -84,7 +94,7 @@ impl SectionTracker {
             } else {
                 self.overflow = true;
             }
-        } else if b.is_ascii_whitespace() {
+        } else if is_step_space(b) {
             self.finalize_token();
         } else {
             self.keyword = 3;

@@ -2,10 +2,21 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Thin `wasm-bindgen` facade over [`ifc_lite_unbounded_scan`].
+//! Streaming 64-bit STEP lexer and index extractor for multi-100 GiB IFC files.
 
-use ifc_lite_unbounded_scan::{ChunkOutput, UnboundedStreamScannerCore, U32_KEYS};
+mod core;
+mod parse;
+mod placement;
+mod records;
+mod section;
+pub(crate) mod wire;
+
+use self::core::UnboundedStreamScannerCore;
+use self::wire::{ChunkOutput, U32_KEYS};
 use wasm_bindgen::prelude::*;
+
+#[cfg(test)]
+pub(super) use self::parse::{SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
 /// Stateful streaming STEP lexer & index extractor for unbounded IFC files.
 #[wasm_bindgen]
@@ -47,6 +58,11 @@ impl UnboundedStreamScanner {
     ) -> ChunkOutput {
         self.inner.process_chunk(chunk, base_off, flush_eof)
     }
+
+    #[cfg(test)]
+    pub(super) fn scratch_slot_counts(&self) -> (usize, usize) {
+        self.inner.scratch_slot_counts()
+    }
 }
 
 #[inline(never)]
@@ -73,5 +89,5 @@ fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
 }
 
 #[cfg(test)]
-#[path = "unbounded_scan_tests.rs"]
+#[path = "../unbounded_scan_tests.rs"]
 mod tests;

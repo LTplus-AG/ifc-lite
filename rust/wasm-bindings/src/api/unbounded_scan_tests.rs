@@ -2,15 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::UnboundedStreamScanner;
-use ifc_lite_unbounded_scan::wire::{
+use super::wire::{
     COL_AGG_CHILDREN, COL_AGG_PARENTS, COL_BLOCK_LENS, COL_BLOCK_MAX_IDS, COL_BLOCK_MIN_IDS,
     COL_BLOCK_START_HI, COL_BLOCK_START_LO, COL_GUID_IDS, COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
     COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SPATIAL_CONTAIN_COUNTS,
     COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS, COL_STYLE_VALS, COL_VOID_KEYS,
     COL_VOID_VALS,
 };
-use ifc_lite_unbounded_scan::{SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
+use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
 const SAMPLE_IFC: &str = "\
 ISO-10303-21;
@@ -365,11 +364,11 @@ ENDSEC;
     }
     let tail_big = s_big.process_chunk_internal(&[], 0, true);
     assert!(!tail_big.truncated_eof);
-    assert_eq!(trunc_recs, 0, "huge description and 100k-ref rels must stream without truncation");
+    assert_eq!(trunc_recs, 1, "only the 100k-child IFCRELAGGREGATES should hit the 65,536 spatial edge cap");
     assert_eq!(prod_ids, vec![30], "20KB Description must not drop product");
     assert_eq!(prod_maps, vec![20], "forward-referenced #26/#24 must still resolve #20");
     assert_eq!(prop_count, 100_000, "100,000-element IFCRELDEFINESBYPROPERTIES must emit all edges");
-    assert_eq!(agg_count, 100_000, "100,000-element IFCRELAGGREGATES must emit all edges");
+    assert_eq!(agg_count, 65_536, "IFCRELAGGREGATES edges must stay strictly capped at 65,536 (<1 MiB spatial summary)");
 
     // 5. Fallback to shared_placements when point_spans is evicted between chunks.
     let mut s_evict = UnboundedStreamScanner::new(false);
@@ -397,4 +396,113 @@ ENDSEC;
     let _ = s_4g.process_chunk_internal(b"DATA;\n#1=IFCFACETEDBREP(", 0, false);
     let out_4g = s_4g.process_chunk_internal(b"#2);\nENDSEC;\n", 5_000_000_000, true);
     assert_eq!(out_4g.truncated_record_count, 1, ">4 GiB single record saturating u32 block length must set truncated_record_count");
+}
+
+#[test]
+fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_cases() {
+    // 1. Leading/trailing comments in attributes (#1 name & #5 ref), vertical-tab STEP space
+    //    in DATA\x0B; and #1\x0B=..., IfcAxis2Placement2D, Body over FootPrint repMap, and IFC4 IFCPROPERTYSETDEFINITIONSET.
+    let ifc = "DATA\x0B;\n\
+        #1\x0B=IFCPROJECT('0123456789abcdefghijkl',$,/*x*/'Tower'/*y*/,$,$,$,$,$,$);\n\
+        #2=IFCCARTESIANPOINT((7.,8.));\n\
+        #3=IFCAXIS2PLACEMENT2D(#2,$);\n\
+        #4=IFCLOCALPLACEMENT(/*p*/$,/*r*/#3);\n\
+        #20=IFCREPRESENTATIONMAP(#3,#21);\n\
+        #40=IFCREPRESENTATIONMAP(#3,#41);\n\
+        #22=IFCMAPPEDITEM(#20,#25);\n\
+        #42=IFCMAPPEDITEM(#40,#25);\n\
+        #23=IFCSHAPEREPRESENTATION($,'FootPrint','MappedRepresentation',(#42));\n\
+        #24=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#99,#22));\n\
+        #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#23,#24));\n\
+        #52=IFCWALL('1123456789abcdefghijkl',$,'W2D',$,$,/*pl*/#4,#27,$);\n\
+        #60=IFCRELDEFINESBYPROPERTIES('2123456789abcdefghijkl',$,$,$,(#52),IFCPROPERTYSETDEFINITIONSET((#82,#83)));\n\
+        ENDSEC;\n";
+    let mut s = UnboundedStreamScanner::new(false);
+    let out = s.process_chunk_internal(ifc.as_bytes(), 0, true);
+    assert!(!out.truncated_eof);
+    assert_eq!(out.spatial_node_names, vec!["Tower"]);
+    assert_eq!(out.col(COL_PROD_IDS), &[52]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0], "IfcAxis2Placement2D must resolve locally");
+    assert!((out.prod_world_xyz[0] - 7.0).abs() < 1e-4 && (out.prod_world_xyz[1] - 8.0).abs() < 1e-4 && out.prod_world_xyz[2].abs() < 1e-4);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[20], "Body mapped item #20 must beat earlier FootPrint mapped item #40");
+    let prop_pairs: Vec<(u32, u32)> = out.col(COL_PROP_KEYS).iter().copied().zip(out.col(COL_PROP_VALS).iter().copied()).collect();
+    assert_eq!(prop_pairs, vec![(52, 82), (52, 83)], "IFC4 IFCPROPERTYSETDEFINITIONSET must emit edges for every member");
+
+    // 2. Unfinished second DATA( header after closed DATA must set truncated_eof = true.
+    let mut s_pend = UnboundedStreamScanner::new(false);
+    let out_pend = s_pend.process_chunk_internal(b"DATA;ENDSEC;DATA(", 0, true);
+    assert!(out_pend.truncated_eof, "unfinished DATA( after closed DATA must report truncated_eof");
+
+    // 3. Truncated IFCRELAGGREGATES without terminating ';' must NOT emit provisional edges.
+    let mut s_agg = UnboundedStreamScanner::new(false);
+    let out_a1 = s_agg.process_chunk_internal(b"DATA;\n#1=IFCRELAGGREGATES('0123456789abcdefghijkl',$,$,$,#2,(#3,", 0, false);
+    assert!(out_a1.col(COL_AGG_PARENTS).is_empty(), "incomplete IFCRELAGGREGATES must not emit edges before ';'");
+    let out_a2 = s_agg.process_chunk_internal(&[], 0, true);
+    assert!(out_a2.truncated_eof);
+    assert!(out_a2.col(COL_AGG_PARENTS).is_empty());
+
+    // 4. Long \X4\ spatial name (>1536 bytes and >2048 bytes) must decode cleanly without leaking raw \X4\ text.
+    let emojis_192 = "0001F600".repeat(192);
+    let emojis_300 = "0001F600".repeat(300);
+    let ifc_esc = format!(
+        "DATA;\n\
+         #1=IFCPROJECT('0123456789abcdefghijkl',$,'\\X4\\{emojis_192}\\X0\\',$,$,$,$,$,$);\n\
+         #2=IFCSITE('1123456789abcdefghijkl',$,'\\X4\\{emojis_300}\\X0\\',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);\n\
+         ENDSEC;\n"
+    );
+    let mut s_esc = UnboundedStreamScanner::new(false);
+    let out_esc = s_esc.process_chunk_internal(ifc_esc.as_bytes(), 0, true);
+    assert_eq!(out_esc.spatial_node_names.len(), 2);
+    for name in &out_esc.spatial_node_names {
+        assert!(!name.contains("\\X4\\"), "decoded spatial name must not leak raw \\X4\\ escape: {name}");
+        assert!(name.starts_with('\u{1F600}'), "expected decoded emoji prefix, got {name}");
+    }
+
+    // 5. Refused placement references (#4294967296) on LocalPlacement parent, Axis direction, and Product placement must stay unresolved.
+    let ifc_refused = "DATA;\n\
+        #1=IFCCARTESIANPOINT((5.,6.,7.));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT(#4294967296,#2);\n\
+        #4=IFCAXIS2PLACEMENT3D(#1,#4294967296,$);\n\
+        #5=IFCLOCALPLACEMENT($,#4);\n\
+        #10=IFCWALL('0123456789abcdefghijkl',$,'BadParent',$,$,#3,#99,$);\n\
+        #11=IFCWALL('1123456789abcdefghijkl',$,'BadDir',$,$,#5,#99,$);\n\
+        #12=IFCWALL('2123456789abcdefghijkl',$,'BadProdPlace',$,$,#4294967296,#99,$);\n\
+        ENDSEC;\n";
+    let mut s_ref = UnboundedStreamScanner::new(false);
+    let out_ref = s_ref.process_chunk_internal(ifc_refused.as_bytes(), 0, true);
+    assert_eq!(out_ref.col(COL_PROD_IDS), &[10, 11, 12]);
+    assert_eq!(out_ref.col(COL_PROD_UNRESOLVED_PARENT), &[3, 5, 12], "refused placement refs must never silently fall back to $ / identity");
+
+    // 6. Repeated axis & placement IDs across chunks must reuse slots rather than growing backing vectors unboundedly.
+    let mut s_dup = UnboundedStreamScanner::new(false);
+    let dup_chunk = b"DATA;\n#1=IFCCARTESIANPOINT((1.,2.,3.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n";
+    let _ = s_dup.process_chunk_internal(dup_chunk, 0, false);
+    for k in 1..20u64 {
+        let _ = s_dup.process_chunk_internal(b"#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n", k * 100, false);
+    }
+    assert_eq!(s_dup.scratch_slot_counts(), (1, 1), "duplicate axis/placement IDs must reuse slots without unbounded vector growth");
+
+    // 7. Two short monotonic records separated by >4 GiB gap must split into two blocks (never clamp blockLens).
+    let mut s_gap = UnboundedStreamScanner::new(false);
+    let b1 = s_gap.process_chunk_internal(b"DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n", 0, false);
+    let b2 = s_gap.process_chunk_internal(b"#2=IFCCARTESIANPOINT((1.,0.,0.));\nENDSEC;\n", 5_000_000_000, true);
+    let total_blocks = b1.col(COL_BLOCK_MIN_IDS).len() + b2.col(COL_BLOCK_MIN_IDS).len();
+    assert_eq!(total_blocks, 2, ">4 GiB gap between #1 and #2 must split into two separate blocks");
+    assert_eq!(b2.truncated_record_count, 0);
+    assert_eq!(b2.col(COL_BLOCK_MIN_IDS), &[1, 2]);
+    assert_eq!(b2.col(COL_BLOCK_LENS)[1], 33);
+
+    // 8. Descending IFCRELCONTAINEDINSPATIALSTRUCTURE storey IDs must aggregate cleanly in sorted order.
+    let mut desc_ifc = String::from("DATA;\n");
+    for i in (1..=200u32).rev() {
+        desc_ifc.push_str(&format!("#{}=IFCRELCONTAINEDINSPATIALSTRUCTURE('0123456789abcdefghijkl',$,$,$,(#999),#{});\n", 1000 + i, i));
+    }
+    desc_ifc.push_str("ENDSEC;\n");
+    let mut s_desc = UnboundedStreamScanner::new(false);
+    let out_desc = s_desc.process_chunk_internal(desc_ifc.as_bytes(), 0, true);
+    assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS).len(), 200);
+    assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS)[0], 1);
+    assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS)[199], 200);
+    assert!(out_desc.col(COL_SPATIAL_CONTAIN_COUNTS).iter().all(|&c| c == 1));
 }

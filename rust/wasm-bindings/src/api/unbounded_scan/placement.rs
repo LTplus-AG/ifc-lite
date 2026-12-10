@@ -287,8 +287,7 @@ impl UnboundedStreamScannerCore {
             if tier == 0 || tier > best_tier { continue; }
             let is = (raw_s & REP_OFFSET_MASK) as usize;
             let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize) else { continue; };
-            if items.is_empty() { continue; }
-            if items.len() <= 16 && items.iter().all(|&item| self.is_known_non_drawable(item)) { continue; }
+            if items.is_empty() || items.iter().all(|&item| self.is_known_non_drawable(item)) { continue; }
             if tier < best_tier { best_tier = tier; best_map = 0; }
             if best_map != 0 { continue; }
             for &item in items {

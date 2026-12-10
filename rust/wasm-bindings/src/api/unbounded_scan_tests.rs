@@ -821,7 +821,7 @@ fn guards_pending_place_caps_eviction_surrogates_facility_part_body_eligibility_
     assert_eq!(o_fac.spatial_node_kinds, vec![6]);
     assert_eq!(o_fac.spatial_node_names, vec!["DeckCommon"]);
 
-    // 27. (#13169) Non-drawable direct Body (IfcCartesianPoint, IfcPolyline, or non-body RepType 'Point')
+    // 27. (#13169) Non-drawable direct Body (1 or 17 IfcCartesianPoints, IfcPolyline, or non-body RepType 'Point')
     //     must not suppress Body-FallBack's mapped item, while an eligible direct Body preserves 0.
     let elig_ifc = "DATA;\n\
         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
@@ -836,22 +836,25 @@ fn guards_pending_place_caps_eviction_surrogates_facility_part_body_eligibility_
         #102=IFCSHAPEREPRESENTATION($,'Body','Body',(#10));\n\
         #103=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));\n\
         #104=IFCSHAPEREPRESENTATION($,'Body','Point',(#11));\n\
+        #105=IFCSHAPEREPRESENTATION($,'Body','Body',(#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1,#1));\n\
         #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));\n\
         #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#102,#100));\n\
         #203=IFCPRODUCTDEFINITIONSHAPE($,$,(#103,#100));\n\
         #204=IFCPRODUCTDEFINITIONSHAPE($,$,(#104,#100));\n\
+        #205=IFCPRODUCTDEFINITIONSHAPE($,$,(#105,#100));\n\
         #301=IFCWALL('0123456789abcdefghijk1',$,'PointBody',$,$,#3,#201,$);\n\
         #302=IFCWALL('0123456789abcdefghijk2',$,'PolyBody',$,$,#3,#202,$);\n\
         #303=IFCWALL('0123456789abcdefghijk3',$,'SolidBody',$,$,#3,#203,$);\n\
         #304=IFCWALL('0123456789abcdefghijk4',$,'PointTypeBody',$,$,#3,#204,$);\n\
+        #305=IFCWALL('0123456789abcdefghijk5',$,'SeventeenPointsBody',$,$,#3,#205,$);\n\
         ENDSEC;\n";
     let mut s_elig = UnboundedStreamScanner::new(false);
     let o_elig = s_elig.process_chunk_internal(elig_ifc.as_bytes(), 0, true);
-    assert_eq!(o_elig.col(COL_PROD_IDS), &[301, 302, 303, 304]);
+    assert_eq!(o_elig.col(COL_PROD_IDS), &[301, 302, 303, 304, 305]);
     assert_eq!(
         o_elig.col(COL_PROD_REP_MAP_IDS),
-        &[500, 500, 0, 500],
-        "non-drawable Body (#301/#302/#304) must fall back to #500; eligible solid Body (#303) must keep 0"
+        &[500, 500, 0, 500, 500],
+        "non-drawable Body (#301/#302/#304/#305) must fall back to #500; eligible solid Body (#303) must keep 0"
     );
 
     // 28. (#13169) Truncated IFCAXIS2PLACEMENT3D/2D (past 16 KiB body cap) must be refused rather than

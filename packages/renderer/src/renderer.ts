@@ -2880,7 +2880,7 @@ export class Renderer {
                     encoder, targetView: canvasView, width: this.canvas.width, height: this.canvas.height,
                     depthView: this.pipeline.getDepthOnlyTextureView(), maskDepthView: this.pipeline.getDepthTextureView(),
                     objectIdView, projection: this.camera.getProjMatrix(), enhancement: visualEnhancement, effectsLive,
-                    pixelRatio: this.pixelRatio, edl: postEdl, selectionOutline,
+                    pixelRatio: this.pixelRatio, edl: postEdl, selectionOutline, outlineTheme: this.overlayTheme,
                     geometricVisibility: this.pipeline.visibility.getBinding(), entityColorTable: this.scene.getEntityColorTable().getBuffer(),
                 });
             }

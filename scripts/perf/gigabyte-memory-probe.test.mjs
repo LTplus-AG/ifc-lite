@@ -592,6 +592,7 @@ describe('gigabyte-memory-probe helpers', () => {
       evaluateWarmReopenResult,
       loadManifestSamples,
       runLateOffsetPickCheck,
+      waitForUnboundedIndexReady,
     } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
     const dir = mkdtempSync(join(tmpdir(), 'manifest-samples-'));
     try {
@@ -634,8 +635,14 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, false);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, true);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: true }).ok, true);
+      // Without a manifest byte offset (--sample-ids only), a pick at targetId/2 with byteOffset=1 outside focused range must fail.
+      assert.equal(evaluateLateOffsetPick({ id: 160000005, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null, focused: { minExpressId: 320000000, maxExpressId: 320000050 } }).ok, false, 'out-of-range targetId/2 pick must fail without manifest byte offset');
+      assert.equal(evaluateLateOffsetPick({ id: 160000005, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, false, 'targetId/2 pick without focused range must fail');
+      assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, true, 'exact targetId match passes without manifest byte offset');
       const mockNoHookPage = { evaluate: async () => false };
       assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'manifest late-offset pick check must fail when focusEntityForPick hook is absent');
+      assert.equal(await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: false }), null, 'non-unbounded load allows absent index hook');
+      assert.equal((await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: true }))?.ok, false, 'perf.unbounded load must fail when index hook is absent');
       const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));
       assert.equal(noCamShots.ok, false, 'multi-angle capture must fail when camera callbacks are unavailable');
 

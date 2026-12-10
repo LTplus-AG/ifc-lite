@@ -20,9 +20,13 @@ import { openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs'
  * Wait for the `?perf.unbounded=1` background full-file scan + OPFS index
  * commit to finish (no-op on default non-unbounded loads).
  */
-export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
+export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000, { required = false } = {}) {
   const hasHook = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.whenIndexReady === 'function').catch(() => false);
-  if (!hasHook) return null;
+  if (!hasHook) {
+    return required
+      ? { ok: false, reason: 'perf.unbounded requested but __ifc_lite_unbounded__ index hook is unavailable' }
+      : null;
+  }
   const t0 = Date.now();
   await page.waitForFunction(
     () => globalThis.__ifc_lite_unbounded__?.isIndexReady?.() === true,
@@ -30,7 +34,7 @@ export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
     { timeout: timeoutMs, polling: 500 },
   );
   const stats = await page.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
-  return { waitMs: Date.now() - t0, stats };
+  return { ok: true, waitMs: Date.now() - t0, stats };
 }
 
 /**
@@ -54,13 +58,10 @@ export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = nu
       && picked.byteOffset >= minLateByteOffset
       && picked.byteOffset <= maxLateByteOffset
       && (!hasFocusedRange || idInTargetRange))
-    : (idInTargetRange || (Number.isFinite(picked.byteOffset) && picked.byteOffset > 0 && picked.id >= Math.floor(targetId * 0.5)));
+    : idInTargetRange;
   const hasHydratedMeta = Boolean(picked.type);
   const hasHydratedProps = allowNoPsets || (picked.propSetCount ?? 0) > 0 || (picked.quantitySetCount ?? 0) > 0;
-  const locationOk = targetByteOffset !== null
-    ? offsetMatchesLate
-    : (picked.id === targetId || offsetMatchesLate);
-  const ok = locationOk && hasHydratedMeta && hasHydratedProps;
+  const ok = offsetMatchesLate && hasHydratedMeta && hasHydratedProps;
   return { ok, offsetMatchesLate, hasHydratedMeta, hasHydratedProps, minLateByteOffset, maxLateByteOffset };
 }
 

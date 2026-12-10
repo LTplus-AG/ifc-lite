@@ -31,22 +31,12 @@ import { startCdpTargetSampler } from './cdp-target-sampler.mjs';
 import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
 import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
 import {
-  analyzePngNonBlank,
-  captureMultiAngleScreenshots,
-  loadManifestSamples,
-  runLateOffsetPickCheck,
-  runWarmReopenCheck,
-  waitForUnboundedIndexReady,
+  analyzePngNonBlank, captureMultiAngleScreenshots, loadManifestSamples,
+  runLateOffsetPickCheck, runWarmReopenCheck, waitForUnboundedIndexReady,
 } from './gigabyte-memory-probe-unbounded.mjs';
 import {
-  classifyProbeFailure,
-  deviceLossLine,
-  findFreePort,
-  formatProbeSummary,
-  parseProbeCliArgs,
-  startStrictViewerServer,
-  summarizeCpuProfile,
-  validateProbeOptions,
+  classifyProbeFailure, deviceLossLine, findFreePort, formatProbeSummary,
+  parseProbeCliArgs, startStrictViewerServer, summarizeCpuProfile, validateProbeOptions,
 } from './gigabyte-memory-probe-lib.mjs';
 import { DIALOG_BUTTONS, MEMORY_WARNING, runCleanup, withTimeout } from './oom-load-probe-lib.mjs';
 import { DIALOG_MARKS, NOTICES, PAGE_PROBE } from './oom-load-probe-page.mjs';
@@ -290,8 +280,9 @@ export async function runGigabyteProbe(opts) {
         console.warn(`[gigabyte-probe] SCENE_STATS evaluation failed: ${err?.message ?? err}`);
         return null;
       });
-      result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000);
-      if (result.unboundedIndex) {
+      const requireUnbounded = /(?:^|&)perf\.unbounded=(?:1|true)(?:&|$)/i.test(cleanQuery);
+      result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000, { required: requireUnbounded });
+      if (result.unboundedIndex?.ok) {
         await new Promise((r) => setTimeout(r, 800));
         await sampler.sampleNow();
       }
@@ -336,6 +327,7 @@ export async function runGigabyteProbe(opts) {
       const lost = events.deviceLost ?? deviceLossLine(events.console);
       if (lost) result.deviceLost = lost;
       result.ok = !events.crashed && !coldClosed && !lost && !result.screenshotError
+        && (!result.unboundedIndex || result.unboundedIndex.ok !== false)
         && (!result.screenshotStats || result.screenshotStats.ok)
         && (!result.multiAngle || result.multiAngle.ok)
         && (!result.warmReopen || result.warmReopen.ok)

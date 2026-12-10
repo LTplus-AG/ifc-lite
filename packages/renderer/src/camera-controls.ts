@@ -23,11 +23,11 @@ import {
 import { computeOrbitStep } from './camera-orbit-frame.js';
 import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { CameraInternalState } from './camera-state.js';
+import { viewBasis } from './math.js';
 import {
   areFiniteNumbers,
   isUsableCursorAnchor,
   isUsableDistance,
-  isUsableUp,
   usableOrthoSize,
 } from './camera-guards.js';
 
@@ -41,20 +41,6 @@ function length(v: Vec3): number {
 
 function scale(v: Vec3, s: number): Vec3 {
   return { x: v.x * s, y: v.y * s, z: v.z * s };
-}
-
-/** Total finite normalization degrading to the zero vector (#2479). */
-function normalize(v: Vec3): Vec3 {
-  const len = length(v);
-  return Number.isFinite(len) && len > 1e-10 ? scale(v, 1 / len) : { x: 0, y: 0, z: 0 };
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return {
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  };
 }
 
 function addInPlace(v: Vec3, offset: Vec3): void {
@@ -118,6 +104,7 @@ export class CameraControls {
    * and zero frame-1 snap out of top/bottom presets.
    */
   orbit(deltaX: number, deltaY: number): boolean {
+    this.lastOrbitPitchClamped = false;
     if (!areFiniteNumbers(deltaX, deltaY)) return false;
     if (this.interactionMode === 'pan' || this.interactionMode === 'none') return false;
 
@@ -156,25 +143,14 @@ export class CameraControls {
     const dist = length(dir);
     if (!isUsableDistance(dist, 0)) return false;
 
-    const horizSq = dir.x * dir.x + dir.z * dir.z;
-    let upRef: Vec3;
-    if (horizSq > 1e-12) {
-      upRef = { x: 0, y: 1, z: 0 };
-    } else {
-      const u = this.state.camera.up;
-      const uHoriz = Math.sqrt(u.x * u.x + u.z * u.z);
-      upRef = isUsableUp(u) && uHoriz > 1e-6
-        ? { x: u.x / uHoriz, y: 0, z: u.z / uHoriz }
-        : { x: 0, y: 0, z: 1 };
-    }
-    const right = normalize(cross(dir, upRef));
-    const up = normalize(cross(right, dir));
-
+    // Derive pan axes from the rendered camera basis so rolled, upright, and
+    // exact-pole views all track screen horizontal/vertical motion identically.
+    const basis = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up);
     const speed = dist * CC.PAN_SPEED_MULTIPLIER;
     const offset = {
-      x: (right.x * deltaX + up.x * deltaY) * speed,
-      y: (right.y * deltaX + up.y * deltaY) * speed,
-      z: (right.z * deltaX + up.z * deltaY) * speed,
+      x: (-basis.right.x * deltaX + basis.up.x * deltaY) * speed,
+      y: (-basis.right.y * deltaX + basis.up.y * deltaY) * speed,
+      z: (-basis.right.z * deltaX + basis.up.z * deltaY) * speed,
     };
 
     this.translateAll(offset);

@@ -195,15 +195,27 @@ describe('CameraControls – external pivot orbit', () => {
   });
 
   it('keeps an upright horizon-locked orthonormal basis even at exact ±90° zenith/nadir', () => {
-    for (let i = 0; i < 100; i++) {
-      controls.orbit(i % 3 === 0 ? 30 : -30, i % 2 === 0 ? 80 : -80);
-      const look = sub(state.camera.target, state.camera.position);
-      const lookLen = len(look);
-      const upLen = len(state.camera.up);
-      const dotFU = (look.x * state.camera.up.x + look.y * state.camera.up.y + look.z * state.camera.up.z) / (lookLen * upLen);
-      assert.ok(lookLen > 0 && upLen > 0.999 && upLen < 1.001, `non-unit up at step ${i}: ${upLen}`);
-      assert.ok(Math.abs(dotFU) < 1e-6, `up not orthogonal to look at step ${i}: dot=${dotFU}`);
-      assert.ok(state.camera.up.y >= -1e-6, `camera flipped upside-down at step ${i}: up.y=${state.camera.up.y}`);
+    for (const dirY of [80, -80] as const) {
+      const s = makeState(makeCamera(vec3(0, 10, 20), vec3(0, 5, 15)));
+      const c = new CameraControls(s, () => {});
+      c.setOrbitCenter(vec3(5, 5, 15));
+      for (let i = 0; i < 40; i++) {
+        c.orbit(i % 3 === 0 ? 30 : -30, dirY);
+        const look = sub(s.camera.target, s.camera.position);
+        const lookLen = len(look);
+        const upLen = len(s.camera.up);
+        const dotFU = (look.x * s.camera.up.x + look.y * s.camera.up.y + look.z * s.camera.up.z) / (lookLen * upLen);
+        assert.ok(lookLen > 0 && upLen > 0.999 && upLen < 1.001, `dirY=${dirY} step ${i}: non-unit up=${upLen}`);
+        assert.ok(Math.abs(dotFU) < 1e-6, `dirY=${dirY} step ${i}: up not orthogonal to look (dot=${dotFU})`);
+        assert.ok(s.camera.up.y >= -1e-6, `dirY=${dirY} step ${i}: flipped upside-down (up.y=${s.camera.up.y})`);
+      }
+      const look = sub(s.camera.target, s.camera.position);
+      const lookY = look.y / len(look);
+      if (dirY > 0) assert.ok(lookY < -0.999999, `expected zenith (lookY=${lookY})`);
+      else assert.ok(lookY > 0.999999, `expected nadir (lookY=${lookY})`);
+      // A subsequent rejected orbit call must clear the stale pitch-clamped flag.
+      assert.strictEqual(c.orbit(Number.NaN, 0), false);
+      assert.strictEqual(c.consumePitchClamped(), false);
     }
   });
 
@@ -308,6 +320,19 @@ describe('CameraControls – pan', () => {
     approxEqual(state.camera.target.y - targetBefore.y, dy, 1e-6);
     approxEqual(state.camera.target.z - targetBefore.z, dz, 1e-6);
   });
+
+  it('pans along the rendered screen axes after a rolled orbit', () => {
+    const state = makeState(makeCamera(vec3(0, 0, 20), vec3(0, 0, 0)));
+    state.camera.up = vec3(1, 0, 0);
+    const controls = new CameraControls(state, () => {});
+    controls.orbit(20, 0); // retains 90° roll
+    const posBefore = { ...state.camera.position };
+    controls.pan(10, 0);
+    const delta = sub(state.camera.position, posBefore);
+    // Horizontal drag must move along screen-right (world +Y here), not world X.
+    assert.ok(Math.abs(delta.y) > 0.1, `expected motion along rolled screen-right (+Y), got ${JSON.stringify(delta)}`);
+    assert.ok(Math.abs(delta.x) < 1e-6, `rolled horizontal pan leaked into rolled screen-up: ${delta.x}`);
+  });
 });
 
 describe('CameraControls – orbit from preset top view', () => {
@@ -340,7 +365,11 @@ describe('CameraControls – orbit from preset top view', () => {
     controls.orbit(50, -50);
     const forward = sub(state.camera.target, state.camera.position);
     const fLen = len(forward);
+    const upLen = len(state.camera.up);
+    const dotFU = (forward.x * state.camera.up.x + forward.y * state.camera.up.y + forward.z * state.camera.up.z) / (fLen * upLen);
     const screenRightY = (forward.z * state.camera.up.x - forward.x * state.camera.up.z) / fLen;
+    approxEqual(upLen, 1, 1e-6);
+    approxEqual(dotFU, 0, 1e-6);
     approxEqual(screenRightY, 0, 1e-6);
     assert.ok(state.camera.up.y > 0, `screen up must remain upright (up.y=${state.camera.up.y})`);
   });

@@ -75,14 +75,21 @@ describe('Camera preset orbit behavior', () => {
     assert.ok(Math.abs(camera.getUp().x) > 0.1, 'horizontal drag at top must spin the plan heading');
   });
 
-  it('top preset ignores off-axis click pivot while near pole to prevent sideways drift', () => {
+  it('top preset honors off-axis click pivot without screen-space drift on vertical tilt', () => {
     const camera = new Camera();
+    camera.setAspect(16 / 9);
     finishPreset(camera, 'top');
-    camera.setOrbitCenter({ x: 25, y: 0, z: -15 });
+    const pivot = { x: 25, y: 0, z: -15 };
+    camera.setOrbitCenter(pivot);
+    const before = camera.projectToScreen(pivot, 1280, 720);
+    assert.ok(before, 'clicked pivot must project on screen from top preset');
 
     camera.orbit(0, -50);
 
-    approxEqual(camera.getPosition().x, 0, 1e-6);
+    const after = camera.projectToScreen(pivot, 1280, 720);
+    assert.ok(after, 'clicked pivot must remain on screen after vertical tilt');
+    assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 0.5, 'clicked pivot drifted on screen');
+    assert.ok(Math.hypot(camera.getTarget().y, camera.getTarget().z) > 0.1, 'target must orbit rigidly around clicked pivot');
   });
 
   it('bottom preset sits exactly on the pole and its first horizontal orbit spins smoothly in plan at -90.0° (#9501)', () => {

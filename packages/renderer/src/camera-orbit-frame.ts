@@ -56,8 +56,9 @@ function cross(a: Vec3, b: Vec3): Vec3 {
   };
 }
 
+/** Squared-norm length matching `viewBasis`'s overflow boundary (`zLenSq < Infinity`). */
 function len(v: Vec3): number {
-  return Math.hypot(v.x, v.y, v.z);
+  return Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 }
 
 function normalize(v: Vec3, fallback: Vec3): Vec3 {

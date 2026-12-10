@@ -46,34 +46,29 @@ export class CameraOrientation {
     const horizontal = Math.hypot(dir.x, dir.z);
     const elevation = (Math.atan2(dir.y, horizontal) * 180) / Math.PI;
 
-    // Two readings of the heading, blended continuously within POLE_BLEND of ±90°.
-    // For upright horizon-locked frames both vectors share the exact horizontal
-    // azimuth direction; if an externally authored inverted pose cancels the two
-    // terms, fall back cleanly to the dominant non-zero vector.
+    // Blend radial and screen-up headings on S¹ within POLE_BLEND of ±90° so
+    // opposing headings (e.g. inverted pitch) rotate smoothly without passing
+    // through a zero vector or flipping 180°, while agreeing headings stay exact.
     const screenUp = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up).up;
     const screenUpHorizontal = Math.hypot(screenUp.x, screenUp.z);
     const weight = Math.min(1, horizontal / distance / Math.sin(POLE_BLEND));
     const side = dir.y < 0 ? -1 : 1;
-    let hx = 0;
-    let hz = 0;
-    if (horizontal > 0) {
-      hx += (weight * dir.x) / horizontal;
-      hz += (weight * dir.z) / horizontal;
+    let azimuthRad = 0;
+    if (horizontal > 0 && (weight >= 1 || screenUpHorizontal <= 1e-9)) {
+      azimuthRad = Math.atan2(dir.x, dir.z);
+    } else if (horizontal <= 0) {
+      azimuthRad = screenUpHorizontal > 1e-9 ? Math.atan2(-side * screenUp.x, -side * screenUp.z) : 0;
+    } else {
+      const dx = dir.x / horizontal;
+      const dz = dir.z / horizontal;
+      const ux = (-side * screenUp.x) / screenUpHorizontal;
+      const uz = (-side * screenUp.z) / screenUpHorizontal;
+      const align = dx * ux + dz * uz;
+      const det = dz * ux - dx * uz;
+      const delta = align < -1 + 1e-6 ? Math.PI : Math.atan2(det, align);
+      azimuthRad = Math.atan2(dx, dz) + (1 - weight) * delta;
     }
-    if (screenUpHorizontal > 1e-9 && weight < 1) {
-      hx += ((1 - weight) * -side * screenUp.x) / screenUpHorizontal;
-      hz += ((1 - weight) * -side * screenUp.z) / screenUpHorizontal;
-    }
-    if (Math.hypot(hx, hz) < 1e-9) {
-      if (horizontal > 1e-9) {
-        hx = dir.x / horizontal;
-        hz = dir.z / horizontal;
-      } else if (screenUpHorizontal > 1e-9) {
-        hx = (-side * screenUp.x) / screenUpHorizontal;
-        hz = (-side * screenUp.z) / screenUpHorizontal;
-      }
-    }
-    const azimuth = ((Math.atan2(hx, hz) * 180) / Math.PI + 360) % 360;
+    const azimuth = (((azimuthRad * 180) / Math.PI) % 360 + 360) % 360;
 
     return { azimuth, elevation };
   }

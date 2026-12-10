@@ -4,6 +4,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { documentLinksApply } from './schema-converter-document-links.js';
+import { tessellationApplies } from './schema-converter-tessellation.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import type { ExportPass, StepExportOptions } from './step-export-types.js';
 
@@ -30,5 +31,8 @@ export function prepareSourceConversion(
     enums.georef.fromSource(source, sourceSchema, schema); // #12564
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
     enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
+  }
+  if (tessellationApplies(sourceSchema, schema) && uneditedFull()) {
+    enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema, enums.curves.listClaims()); // #12565: face sets written as faceted breps or surface models
   }
 }

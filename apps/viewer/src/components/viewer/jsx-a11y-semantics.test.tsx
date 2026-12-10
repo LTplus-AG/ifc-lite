@@ -17,7 +17,7 @@ import { render, cleanup, press } from '@/test/render';
 import { ComboInput } from '../ui/combo-input';
 import { AlertTitle } from '../ui/alert';
 import { EmptyState } from '../ui/empty-state';
-import { useBottomStripHeight } from './useBottomStripHeight';
+import { clampBottomStripKeyHeight, useBottomStripHeight } from './useBottomStripHeight';
 import { FloatingPanel } from './dock/FloatingPanel';
 import { LocationMapSearchBar } from './properties/location-map-search';
 import { HudHint } from '../viewport-ui/hud/HudHint';
@@ -162,4 +162,11 @@ it('useBottomStripHeight computes finite maxHeight >= height for BottomStrip ari
   const fallback = captured[captured.length - 1];
   assert.ok(fallback, 'hook rendered without container');
   assert.ok(fallback.maxHeight >= fallback.height && fallback.maxHeight >= 140, 'fallback maxHeight bounds current height');
+
+  // Keyboard resize stays within the advertised [BOTTOM_STRIP_MIN_HEIGHT, maxHeight] range:
+  // a persisted 600px strip in a 500px host does not shrink on ArrowUp, and a 150px host never drops below 120px.
+  assert.equal(clampBottomStripKeyHeight(600, 600, 24), 600);
+  assert.equal(clampBottomStripKeyHeight(600, 600, -24), 576);
+  assert.equal(clampBottomStripKeyHeight(140, 140, -24), 120);
+  assert.equal(clampBottomStripKeyHeight(120, 105, -24), 120);
 });

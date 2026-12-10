@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { IfcParser } from '@ifc-lite/parser';
-import { cleanup, click, render } from '@/test/render';
+import { cleanup, click, press, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { formFactorState } from '@/test/form-factor-state';
@@ -39,6 +39,10 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
       assert.ok(Number.isFinite(min) && Number.isFinite(now) && Number.isFinite(max), 'splitter range attributes are numeric');
       assert.ok(min <= now && now <= max, `expected ${min} <= ${now} <= ${max}`);
       assert.equal(max, 560, 'aria-valuemax reflects 70% of container height');
+      press(splitter, 'ArrowUp');
+      assert.equal(Number(splitter.getAttribute('aria-valuenow')), now + 24, 'ArrowUp grows within advertised range');
+      press(splitter, 'ArrowDown');
+      assert.equal(Number(splitter.getAttribute('aria-valuenow')), now, 'ArrowDown shrinks back within advertised range');
     }
     const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');

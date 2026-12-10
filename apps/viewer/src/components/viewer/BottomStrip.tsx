@@ -20,7 +20,7 @@ import { useTranslation } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { BottomStripHeader } from './BottomStripHeader';
 import { BottomStripHeaderSlotContext } from './bottom-strip-header-slot';
-import { useBottomStripHeight } from './useBottomStripHeight';
+import { clampBottomStripKeyHeight, useBottomStripHeight } from './useBottomStripHeight';
 import {
   BOTTOM_STRIP_MIN_HEIGHT,
   BOTTOM_STRIP_MAX_RATIO,
@@ -132,13 +132,11 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     const step = e.shiftKey ? 48 : 24;
-    const containerHeight = containerRef.current?.clientHeight ?? 0;
-    const maxHeight = containerHeight > 0 ? containerHeight * BOTTOM_STRIP_MAX_RATIO : Infinity;
     const delta = e.key === 'ArrowUp' ? step : -step;
-    const next = Math.min(maxHeight, Math.max(BOTTOM_STRIP_MIN_HEIGHT, bottomHeight + delta));
+    const next = clampBottomStripKeyHeight(bottomHeight, bottomMaxHeight, delta);
     setBottomHeight(next);
     commitHeight(next);
-  }, [bottomHeight, containerRef, setBottomHeight, commitHeight]);
+  }, [bottomHeight, bottomMaxHeight, setBottomHeight, commitHeight]);
 
   // Switching tabs re-docks (undoing a float / pop-out) and flips the
   // exclusive flag — the same `openInHome` the sidebar rail / Alt+N use.

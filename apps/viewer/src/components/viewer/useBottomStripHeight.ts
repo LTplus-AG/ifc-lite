@@ -55,6 +55,11 @@ export interface BottomStripHeight {
   resetHeights: () => void;
 }
 
+export function clampBottomStripKeyHeight(currentHeight: number, maxHeight: number, delta: number): number {
+  const upper = Math.max(BOTTOM_STRIP_MIN_HEIGHT, maxHeight);
+  return Math.min(upper, Math.max(BOTTOM_STRIP_MIN_HEIGHT, currentHeight + delta));
+}
+
 export function useBottomStripHeight(
   dockedPanel: BottomPanelId | null,
   containerRef: RefObject<HTMLDivElement | null>,

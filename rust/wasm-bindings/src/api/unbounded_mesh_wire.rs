@@ -5,8 +5,14 @@
 //! JS marshalling for [`super::unbounded_mesh`].
 
 use super::unbounded_mesh_pack::{Bounds3, PackedPage, PackedPrototype};
-use rustc_hash::FxHashMap;
 use wasm_bindgen::prelude::*;
+
+pub(super) struct PackedInstancedGroup {
+    pub rep_map_id: u32,
+    pub content_hash_lo: u32,
+    pub content_hash_hi: u32,
+    pub instances: Vec<u8>,
+}
 
 pub(super) struct PackedTileMesh {
     pub opaque_pages: Vec<PackedPage>,
@@ -16,7 +22,7 @@ pub(super) struct PackedTileMesh {
     pub missing_product_ids: Vec<u32>,
     pub failed_product_ids: Vec<u32>,
     pub new_protos: Vec<PackedPrototype>,
-    pub inst_by_rep: FxHashMap<u32, Vec<u8>>,
+    pub inst_groups: Vec<PackedInstancedGroup>,
     pub bounds: Bounds3,
     pub flat_triangles: u32,
     pub instance_count: u32,
@@ -49,11 +55,13 @@ pub(super) fn tile_mesh_to_js(mesh: &PackedTileMesh) -> JsValue {
         crate::api::set_js_prop(&o, "localBounds", &js_sys::Float32Array::from(lb.as_slice()));
         protos_arr.set(i as u32, o.into());
     }
-    let inst_arr = js_sys::Array::new_with_length(mesh.inst_by_rep.len() as u32);
-    for (i, (&rep_id, bytes)) in mesh.inst_by_rep.iter().enumerate() {
+    let inst_arr = js_sys::Array::new_with_length(mesh.inst_groups.len() as u32);
+    for (i, grp) in mesh.inst_groups.iter().enumerate() {
         let o = js_sys::Object::new();
-        crate::api::set_js_prop(&o, "repMapId", &JsValue::from(rep_id));
-        crate::api::set_js_prop(&o, "instances", &js_sys::Uint8Array::from(bytes.as_slice()));
+        crate::api::set_js_prop(&o, "repMapId", &JsValue::from(grp.rep_map_id));
+        crate::api::set_js_prop(&o, "hashLo", &JsValue::from(grp.content_hash_lo));
+        crate::api::set_js_prop(&o, "hashHi", &JsValue::from(grp.content_hash_hi));
+        crate::api::set_js_prop(&o, "instances", &js_sys::Uint8Array::from(grp.instances.as_slice()));
         inst_arr.set(i as u32, o.into());
     }
     let root = js_sys::Object::new();

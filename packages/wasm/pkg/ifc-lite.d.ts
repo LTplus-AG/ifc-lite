@@ -1031,7 +1031,7 @@ export class IfcAPI {
      * Mesh one leaf tile (or sub-batch of `<= 256` products) from the active
      * `SparseSource` arena into compact WebGPU-ready pages + instanced records.
      */
-    meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_rep_map_ids: Uint32Array | number[]): any;
+    meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_proto_hashes: Uint32Array | number[]): any;
     /**
      * Create and initialize the IFC API
      */

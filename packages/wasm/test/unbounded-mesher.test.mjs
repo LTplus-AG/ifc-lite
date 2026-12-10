@@ -83,6 +83,8 @@ describe('@ifc-lite/wasm meshUnboundedTileSparse', () => {
       assert.equal(res.prototypes.length, 1);
       assert.equal(res.prototypes[0].repMapId, 47);
       assert.equal(res.instancedGroups.length, 1);
+      assert.equal(res.instancedGroups[0].hashLo, res.prototypes[0].hashLo);
+      assert.equal(res.instancedGroups[0].hashHi, res.prototypes[0].hashHi);
       assert.equal(res.instancedGroups[0].instances.byteLength, 56);
       assert.equal(res.hasBounds, true);
 

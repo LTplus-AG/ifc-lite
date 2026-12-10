@@ -15,7 +15,7 @@ use super::unbounded_mesh_pack::{
     append_flat_mesh_paged, append_instance_record, pack_canonical_prototype, pack_rgba8,
     zup_world_to_yup_tile_rows, Bounds3, PackedPage, PackedPrototype,
 };
-use super::unbounded_mesh_wire::{tile_mesh_to_js, PackedTileMesh};
+use super::unbounded_mesh_wire::{tile_mesh_to_js, PackedInstancedGroup, PackedTileMesh};
 use super::IfcAPI;
 use ifc_lite_core::{EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{
@@ -104,14 +104,14 @@ impl IfcAPI {
         void_keys: &[u32], void_counts: &[u32], void_values: &[u32],
         style_ids: &[u32], style_colors: &[u8],
         plane_angle_to_radians: Option<f64>,
-        known_rep_map_ids: &[u32], built_rep_map_ids: &[u32],
+        known_rep_map_ids: &[u32], built_proto_hashes: &[u32],
     ) -> Result<JsValue, JsValue> {
         let mesh = self
             .mesh_unbounded_tile_sparse_raw(
                 product_ids, unit_scale, [rtc_x, rtc_y, rtc_z], needs_shift,
                 [tile_origin_yup_x, tile_origin_yup_y, tile_origin_yup_z],
                 void_keys, void_counts, void_values, style_ids, style_colors,
-                plane_angle_to_radians, known_rep_map_ids, built_rep_map_ids,
+                plane_angle_to_radians, known_rep_map_ids, built_proto_hashes,
             )
             .map_err(|msg| JsValue::from_str(&msg))?;
         Ok(tile_mesh_to_js(&mesh))
@@ -127,7 +127,7 @@ impl IfcAPI {
         void_keys: &[u32], void_counts: &[u32], void_values: &[u32],
         style_ids: &[u32], style_colors: &[u8],
         plane_angle_to_radians: Option<f64>,
-        known_rep_map_ids: &[u32], built_rep_map_ids: &[u32],
+        known_rep_map_ids: &[u32], built_proto_hashes: &[u32],
     ) -> Result<PackedTileMesh, String> {
         let prepared = self
             .with_sparse(|session| {
@@ -150,7 +150,7 @@ impl IfcAPI {
         let mut mesh = self.run_unbounded_tile_mesh(
             &bytes, sparse_index, &jobs, unit_scale, rtc_zup, needs_shift, tile_origin_yup,
             void_keys, void_counts, void_values, style_ids, style_colors,
-            plane_angle_to_radians, known_rep_map_ids, built_rep_map_ids,
+            plane_angle_to_radians, known_rep_map_ids, built_proto_hashes,
         );
         mesh.missing_product_ids = missing_product_ids;
         self.with_sparse(|session| session.active_index = None);
@@ -255,7 +255,7 @@ impl IfcAPI {
         void_keys: &[u32], void_counts: &[u32], void_values: &[u32],
         style_ids: &[u32], style_colors: &[u8],
         plane_angle_to_radians: Option<f64>,
-        known_rep_map_ids: &[u32], built_rep_map_ids: &[u32],
+        known_rep_map_ids: &[u32], built_proto_hashes: &[u32],
     ) -> PackedTileMesh {
         let mut decoder = EntityDecoder::with_sparse_index(content, sparse_index).with_strict_reals();
         decoder.seed_unit_scales(unit_scale, plane_angle_to_radians.unwrap_or(std::f64::consts::PI / 180.0));
@@ -327,30 +327,33 @@ impl IfcAPI {
             }
         }
 
-        let (new_protos, inst_by_rep, instance_count) = pack_tile_instances(
-            &mapped_cache, &raw_occurrences, built_rep_map_ids, eff_rtc, tile_origin_yup, &mut bounds,
+        let (new_protos, inst_groups, instance_count) = pack_tile_instances(
+            &mapped_cache, &raw_occurrences, built_proto_hashes, eff_rtc, tile_origin_yup, &mut bounds,
         );
         PackedTileMesh {
             opaque_pages, trans_pages, product_ids, product_colors,
-            missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_by_rep,
+            missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_groups,
             bounds, flat_triangles, instance_count,
         }
     }
 }
 
+/// Pack instanced occurrences, deduplicating prototypes by 64-bit content hash
+/// (`built_proto_hashes` interleaved `[lo, hi]` pairs) rather than file-local ID.
 fn pack_tile_instances(
     mapped_cache: &SharedMappedItemCache,
     raw_occurrences: &[RawInstanceOccurrence],
-    built_rep_map_ids: &[u32],
+    built_proto_hashes: &[u32],
     eff_rtc: [f64; 3],
     tile_origin_yup: [f64; 3],
     bounds: &mut Bounds3,
-) -> (Vec<PackedPrototype>, FxHashMap<u32, Vec<u8>>, u32) {
-    let built_set: FxHashSet<u32> = built_rep_map_ids.iter().copied().collect();
-    let mut new_protos: Vec<PackedPrototype> = Vec::new();
-    let mut proto_bounds: FxHashMap<u32, ([f32; 3], [f32; 3])> = FxHashMap::default();
-    let mut inst_by_rep: FxHashMap<u32, Vec<u8>> = FxHashMap::default();
-    let mut emitted_proto_ids: FxHashSet<u32> = FxHashSet::default();
+) -> (Vec<PackedPrototype>, Vec<PackedInstancedGroup>, u32) {
+    let mut seen_hashes: FxHashSet<u64> = built_proto_hashes
+        .chunks_exact(2)
+        .map(|p| u64::from(p[0]) | (u64::from(p[1]) << 32))
+        .collect();
+    let (mut new_protos, mut group_bounds, mut inst_groups) = (Vec::new(), Vec::new(), Vec::new());
+    let mut rep_to_group: FxHashMap<u32, u32> = FxHashMap::default();
     let mut instance_count: u32 = 0;
 
     let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -358,26 +361,29 @@ fn pack_tile_instances(
         let rep_id = occ.rep_identity as u32;
         let Some(src_mesh) = guard.get(&rep_id) else { continue; };
         if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() { continue; }
-        if let std::collections::hash_map::Entry::Vacant(e) = proto_bounds.entry(rep_id) {
-            let packed = pack_canonical_prototype(
-                rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices,
-            );
-            e.insert((packed.local_min, packed.local_max));
-            if !built_set.contains(&rep_id) && emitted_proto_ids.insert(rep_id) {
-                new_protos.push(packed);
+        let grp_idx = match rep_to_group.get(&rep_id) {
+            Some(&idx) => idx as usize,
+            None => {
+                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices);
+                let hash64 = u64::from(packed.content_hash_lo) | (u64::from(packed.content_hash_hi) << 32);
+                let idx = inst_groups.len();
+                group_bounds.push((packed.local_min, packed.local_max));
+                inst_groups.push(PackedInstancedGroup {
+                    rep_map_id: rep_id, content_hash_lo: packed.content_hash_lo,
+                    content_hash_hi: packed.content_hash_hi, instances: Vec::new(),
+                });
+                rep_to_group.insert(rep_id, idx as u32);
+                if seen_hashes.insert(hash64) { new_protos.push(packed); }
+                idx
             }
-        }
-        let rows = zup_world_to_yup_tile_rows(
-            &occ.world_transform, src_mesh.origin, eff_rtc, tile_origin_yup,
-        );
-        if let Some(&(lmin, lmax)) = proto_bounds.get(&rep_id) {
-            bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
-        }
-        let buf = inst_by_rep.entry(rep_id).or_default();
-        append_instance_record(buf, &rows, pack_rgba8(occ.color), occ.express_id);
+        };
+        let rows = zup_world_to_yup_tile_rows(&occ.world_transform, src_mesh.origin, eff_rtc, tile_origin_yup);
+        let (lmin, lmax) = group_bounds[grp_idx];
+        bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
+        append_instance_record(&mut inst_groups[grp_idx].instances, &rows, pack_rgba8(occ.color), occ.express_id);
         instance_count += 1;
     }
-    (new_protos, inst_by_rep, instance_count)
+    (new_protos, inst_groups, instance_count)
 }
 
 #[cfg(test)]

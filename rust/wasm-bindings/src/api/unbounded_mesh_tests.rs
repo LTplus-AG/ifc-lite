@@ -136,15 +136,18 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     // 3. Single-occurrence IfcRepresentationMap #47 under RTC shift must still instance (count == 1).
     assert_eq!(res.instance_count, 1);
     assert_eq!(res.new_protos.len(), 1);
+    let proto_a_hash = [res.new_protos[0].content_hash_lo, res.new_protos[0].content_hash_hi];
     assert_eq!(res.new_protos[0].rep_map_id, 47);
-    let inst_bytes = res.inst_by_rep.get(&47).expect("instance group for repMap #47");
+    let grp = res.inst_groups.iter().find(|g| g.rep_map_id == 47).expect("instance group for repMap #47");
+    assert_eq!([grp.content_hash_lo, grp.content_hash_hi], proto_a_hash);
+    let inst_bytes = &grp.instances;
     assert_eq!(inst_bytes.len(), 56);
     let inst_rgba = u32::from_le_bytes(inst_bytes[48..52].try_into().unwrap());
     let inst_id = u32::from_le_bytes(inst_bytes[52..56].try_into().unwrap());
     assert_eq!(inst_id, 52);
     assert_eq!(inst_rgba, u32::from_le_bytes([26, 204, 51, 255]));
 
-    // 4. Re-meshing when repMap #47 is already in `built_rep_map_ids` must omit prototype bytes.
+    // 4. Re-meshing identical geometry with its content hash in `built_proto_hashes` omits prototype bytes.
     let res2 = api
         .mesh_unbounded_tile_sparse_raw(
             &[52],
@@ -155,11 +158,36 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
             &[], &[],
             None,
             &[47],
-            &[47],
+            &proto_a_hash,
         )
         .expect("second tile mesh must succeed");
     assert_eq!(res2.instance_count, 1);
-    assert!(res2.new_protos.is_empty(), "already-built repMap must not resend prototype bytes");
+    assert!(res2.new_protos.is_empty(), "already-built content hash must not resend prototype bytes");
+    assert_eq!([res2.inst_groups[0].content_hash_lo, res2.inst_groups[0].content_hash_hi], proto_a_hash);
+    api.sparse_end_tile();
+
+    // 5. File B reusing the same file-local repMapId #47 with DIFFERENT geometry must NOT be
+    //    suppressed by File A's `built_proto_hashes`; it must emit B's prototype with its own hash.
+    let file_b = STYLED_AND_INSTANCED_IFC.replace("0.5,0.5", "1.7,0.9");
+    assert!(api.sparse_install_filtered(file_b.as_bytes(), &all_ids) >= 35);
+    let res_b = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[52],
+            1.0,
+            [0.0, 0.0, 0.0], false,
+            [0.0, 0.0, 0.0],
+            &[], &[], &[],
+            &[], &[],
+            None,
+            &[47],
+            &proto_a_hash,
+        )
+        .expect("file B mesh with colliding repMapId #47 must succeed");
+    assert_eq!(res_b.instance_count, 1);
+    assert_eq!(res_b.new_protos.len(), 1, "different geometry sharing repMapId #47 must still emit its prototype");
+    let proto_b_hash = [res_b.new_protos[0].content_hash_lo, res_b.new_protos[0].content_hash_hi];
+    assert_ne!(proto_b_hash, proto_a_hash);
+    assert_eq!([res_b.inst_groups[0].content_hash_lo, res_b.inst_groups[0].content_hash_hi], proto_b_hash);
 
     api.sparse_end_tile();
 }
@@ -278,12 +306,12 @@ fn instanced_source_with_nonzero_origin_matches_baked_world_geometry_and_bounds(
     };
 
     let mut bounds = Bounds3::empty();
-    let (protos, inst_by_rep, count) = pack_tile_instances(
+    let (protos, inst_groups, count) = pack_tile_instances(
         &cache, &[occ], &[], eff_rtc, tile_origin_yup, &mut bounds,
     );
     assert_eq!(count, 1);
     assert_eq!(protos.len(), 1);
-    let inst_bytes = inst_by_rep.get(&77).expect("instance record for rep 77");
+    let inst_bytes = &inst_groups.iter().find(|g| g.rep_map_id == 77).expect("instance group for rep 77").instances;
     assert_eq!(inst_bytes.len(), 56);
     let mut rows = [0.0f32; 12];
     for (i, slot) in rows.iter_mut().enumerate() {

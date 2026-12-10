@@ -53,7 +53,7 @@ import { ResultAction, SelectionSummary } from '@/components/viewer/result/Resul
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
 import { duplicateSetSections } from '@/lib/clash/duplicate-set-sections';
-import { clashDisplayRows, type ClashDisplaySection } from '@/lib/clash/display-rows';
+import { clashDisplayRows, type ClashDisplayRow, type ClashDisplaySection } from '@/lib/clash/display-rows';
 import {
   isTouching,
   sortClashes,
@@ -80,6 +80,9 @@ interface ClashPanelProps {
   onClose?: () => void;
 }
 type ClashSection = ClashDisplaySection;
+
+const clashRowKey = (r: ClashDisplayRow): string => (r.kind === 'group' ? `g:${r.key}` : r.kind === 'detail' ? `d:${r.clash.id}` : `c:${r.clash.id}`);
+const clashRowEstimateSize = (r: ClashDisplayRow): number => (r.kind === 'group' ? 32 : r.kind === 'detail' ? 214 : 52);
 
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
@@ -278,6 +281,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     invalidateSolidCompute,
   } = useClash();
   const rawResult = useViewerStore((s) => s.clashRawResult);
+  const hasReviews = useViewerStore((s) => s.clashReviews.size > 0);
   // Clash runs on meshes; a retained model's are shape-only (#7955 M2), so no run control starts one.
   const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const shapeOnlyReason = shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
@@ -371,13 +375,13 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     [result],
   );
 
-  /** Count of clashes in each review status (over the whole result), for the
-   *  filter chips. Recomputes when a review changes. (#1468) */
   const reviewCounts = useMemo(() => {
     const counts: Record<ClashReviewStatus, number> = { open: 0, resolved: 0, accepted: 0 };
-    if (result) for (const c of result.clashes) counts[reviewOf(c)] += 1;
+    if (!result) return counts;
+    if (!hasReviews) { counts.open = result.clashes.length; return counts; }
+    for (const c of result.clashes) counts[reviewOf(c)] += 1;
     return counts;
-  }, [result, reviewOf]);
+  }, [result, hasReviews, reviewOf]);
 
   /** The clashes actually shown: touching + status filters applied, then ordered by `sortBy`. */
   const visibleClashes = useMemo(() => {
@@ -428,7 +432,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
           ? c.severity
           : groupBy === 'rule'
             ? c.rule
-            : [c.a.tag, c.b.tag].sort().join(' × ');
+            : c.a.tag <= c.b.tag ? `${c.a.tag} × ${c.b.tag}` : `${c.b.tag} × ${c.a.tag}`;
       const list = buckets.get(key);
       if (list) list.push(c);
       else buckets.set(key, [c]);
@@ -464,20 +468,22 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
    * only its VISIBLE members are shown and empty groups are dropped; the pairs
    * inside are never removed, only re-organized (issue #groupClashes-ui).
    */
-  const visibleIdSet = useMemo(() => new Set(visibleClashes.map((c) => c.id)), [visibleClashes]);
+  const isFiltered = hideTouching || statusFilter.size < CLASH_REVIEW_STATUSES.length;
+  const visibleIdSet = useMemo(() => (!groups || (!isFiltered && effectiveResultView !== 'issues') ? null : new Set(visibleClashes.map((c) => c.id))), [groups, isFiltered, effectiveResultView, visibleClashes]);
   const issueCount = useMemo(() => {
     if (!groups) return 0;
+    if (!isFiltered) return groups.length;
     let n = 0;
-    for (const g of groups) if (g.members.some((m) => visibleIdSet.has(m.id))) n += 1;
+    for (const g of groups) if (g.members.some((m) => visibleIdSet!.has(m.id))) n += 1;
     return n;
-  }, [groups, visibleIdSet]);
+  }, [groups, isFiltered, visibleIdSet]);
   const issueSections = useMemo<ClashSection[]>(() => {
     if (!groups || effectiveResultView !== 'issues') return [] as ClashSection[];
     return groups.map((g) => ({
       key: g.id, label: g.title, color: SEVERITY[g.severity].color,
-      items: sortClashes(g.members.filter((m) => visibleIdSet.has(m.id)), sortBy),
+      items: sortClashes(isFiltered ? g.members.filter((m) => visibleIdSet!.has(m.id)) : g.members, sortBy),
     })).filter((s) => s.items.length > 0);
-  }, [groups, effectiveResultView, visibleIdSet, sortBy]);
+  }, [groups, effectiveResultView, isFiltered, visibleIdSet, sortBy]);
 
   const showManualGroups = useCallback(() => setResultView('groups'), []);
   const {
@@ -595,20 +601,16 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     [result],
   );
 
-  /**
-   * How many clashes of the CURRENT result touch a given IFC class on EITHER
-   * side — the reach of a one-sided rule. Counted off the clash list rather
-   * than summed out of `byTypePair`, whose keys are a joined string and would
-   * have to be parsed back apart.
-   */
+  const hasExpanded = expanded.size > 0;
   const typeAnyCounts = useMemo(() => {
     const counts = new Map<string, number>();
+    if (!hasExpanded) return counts;
     for (const c of result?.clashes ?? []) {
-      const tags = c.a.tag === c.b.tag ? [c.a.tag] : [c.a.tag, c.b.tag];
-      for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      counts.set(c.a.tag, (counts.get(c.a.tag) ?? 0) + 1);
+      if (c.b.tag !== c.a.tag) counts.set(c.b.tag, (counts.get(c.b.tag) ?? 0) + 1);
     }
     return counts;
-  }, [result]);
+  }, [result, hasExpanded]);
 
   /** One side (A or B) of a clash inside the expanded row (#1276). */
   const ElementRow = ({ el, side }: { el: ClashElementRef; side: 0 | 1 }) => (
@@ -1012,9 +1014,8 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
           className="flex-1 min-h-0"
           {...tourAnchor(TOUR_ANCHORS.clashResults)}
           items={displayRows}
-          getKey={(r) => (r.kind === 'group' ? `g:${r.key}` : r.kind === 'detail' ? `d:${r.clash.id}` : `c:${r.clash.id}`)}
-          // Detail rows carry the two element rows plus the review controls (#1468).
-          estimateSize={(r) => (r.kind === 'group' ? 32 : r.kind === 'detail' ? 214 : 52)}
+          getKey={clashRowKey}
+          estimateSize={clashRowEstimateSize}
           overscan={16}
           renderRow={(row) => (
             row.kind === 'group' ? (

@@ -108,8 +108,9 @@ const captureContext = (context: ClashRunHostContext): ClashRunHostContext => {
   // Capture ONLY `{ id, name }` per model (never full FederatedModel records with geometry & stores!).
   const lightModels = new Map<string, ModelLike>();
   for (const [id, m] of context.models) lightModels.set(id, { id: m.id, name: m.name });
-  // Preserve lazy `exclusions` getter if supplied by CompactStepExclusions (avoids eager O(K^2) expansion).
+  // Preserve lazy `exclusions` and `elementTypes` getters if supplied by the worker runner.
   const exclDesc = Object.getOwnPropertyDescriptor(context, 'exclusions');
+  const typesDesc = Object.getOwnPropertyDescriptor(context, 'elementTypes');
   const captured: ClashRunHostContext = {
     models: lightModels,
     presets: [...context.presets],
@@ -117,11 +118,14 @@ const captureContext = (context: ClashRunHostContext): ClashRunHostContext => {
     exclusionRules: [...context.exclusionRules],
     tagInputs: context.tagInputs,
     rules: context.rules,
-    elementTypes: context.elementTypes,
+    elementTypes: typesDesc?.get ? [] : context.elementTypes,
     ...(context.reviews ? { reviews: new Map(context.reviews) } : {}),
   };
   if (exclDesc?.get) {
     Object.defineProperty(captured, 'exclusions', { enumerable: true, configurable: true, get: exclDesc.get });
+  }
+  if (typesDesc?.get) {
+    Object.defineProperty(captured, 'elementTypes', { enumerable: true, configurable: true, get: typesDesc.get });
   }
   return captured;
 };

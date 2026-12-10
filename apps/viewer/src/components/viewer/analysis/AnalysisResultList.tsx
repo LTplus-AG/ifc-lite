@@ -19,7 +19,7 @@
  * panel, not re-implemented here.
  */
 
-import { useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useCallback, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 
@@ -38,11 +38,22 @@ export function AnalysisResultList<T>({
   items, getKey, estimateSize, renderRow, overscan = 8, rowClassName, className, children, ...rest
 }: AnalysisResultListProps<T>) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Stable callbacks prevent `@tanstack/react-virtual` from invalidating its
+  // measurement cache across every scroll render (critical at 10k-50k+ rows).
+  const getScrollElement = useCallback(() => scrollRef.current, []);
+  const estimateRowSize = useCallback(
+    (index: number) => estimateSize(items[index], index),
+    [items, estimateSize],
+  );
+  const getItemKey = useCallback(
+    (index: number) => getKey(items[index], index),
+    [items, getKey],
+  );
   const virtualizer = useVirtualizer({
     count: items.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => estimateSize(items[index], index),
-    getItemKey: (index) => getKey(items[index], index),
+    getScrollElement,
+    estimateSize: estimateRowSize,
+    getItemKey,
     overscan,
   });
 

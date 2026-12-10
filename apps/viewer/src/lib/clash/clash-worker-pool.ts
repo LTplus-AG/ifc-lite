@@ -19,8 +19,8 @@ import { compileSharedWasmModule } from '@ifc-lite/geometry';
 import type { ClashWorkerRequest, ClashWorkerResponse } from '@/workers/clash.worker';
 
 const MiB = 1024 * 1024;
-export const POOL_BUDGET_BYTES = 256 * MiB;
-export const WORKER_RECYCLE_BYTES = 128 * MiB;
+export const POOL_BUDGET_BYTES = 160 * MiB;
+export const WORKER_RECYCLE_BYTES = 96 * MiB;
 export const WORKER_BASE_OVERHEAD_BYTES = 16 * MiB;
 export const OVERSIZED_PAIR_THRESHOLD_BYTES = 64 * MiB;
 export const MAX_SINGLE_PAIR_BYTES = 384 * MiB;
@@ -168,7 +168,7 @@ export function pickClashWorkerCount(): number {
   const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency
     ? navigator.hardwareConcurrency
     : 4;
-  return Math.max(2, Math.min(6, cores - 1));
+  return Math.max(2, Math.min(4, cores - 1));
 }
 
 /**
@@ -186,7 +186,7 @@ export class ClashWorkerPool {
   constructor(workerCount = pickClashWorkerCount()) {
     this.workerCount = workerCount;
     const perWorkerShare = Math.floor((POOL_BUDGET_BYTES - workerCount * WORKER_BASE_OVERHEAD_BYTES) / workerCount);
-    this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(24 * MiB, perWorkerShare));
+    this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
   }
 
   async init(signal?: AbortSignal): Promise<void> {

@@ -35,7 +35,8 @@ import {
   writeInstancedOutwardBounds,
   type TemplateLike,
 } from './clash-interval-bounds';
-import type { ClashCatalog, FlatPartRef, InstancedOccurrenceRef, PrototypeEntry } from './clash-catalog-geom';
+import { yieldSlice, type ClashCatalog, type FlatPartRef, type InstancedOccurrenceRef, type PrototypeEntry } from './clash-catalog-geom';
+export { yieldSlice };
 
 const SLICE_BUDGET_MS = 3;
 const NON_CLASHABLE_TAGS: ReadonlySet<string> = new Set([
@@ -60,10 +61,6 @@ function isNonClashableTag(tag: string): boolean {
 
 function syntheticKey(modelId: string, expressId: number): string {
   return `expressid:${encodeURIComponent(modelId)}:${expressId}`;
-}
-
-export function yieldSlice(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 interface PendingCatalogElement {

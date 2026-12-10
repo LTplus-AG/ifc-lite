@@ -42,7 +42,7 @@ async function runOneMode(page, mode, timeoutSec) {
   const btn = page.getByRole('button', { name: SCENARIO_BUTTONS[mode] }).first();
   if ((await btn.count()) === 0) throw new Error(`Button for mode ${mode} not found`);
   const t0 = Date.now();
-  await btn.click({ timeout: 10_000 });
+  await btn.click({ timeout: 30_000 });
   const deadline = t0 + timeoutSec * 1000;
   let started = false;
   while (Date.now() < deadline) {

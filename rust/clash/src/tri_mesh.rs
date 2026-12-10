@@ -126,8 +126,10 @@ impl TriMesh {
         }
     }
 
-    /// Build a zero-clone `TriMesh` over a shared `f32` prototype with exact two-step
-    /// quantization and compact `TriBvh`.
+    /// Build a `TriMesh` for an instanced occurrence by applying the exact two-step
+    /// `f32` quantization once per unique prototype vertex (`vertex_count` ops instead
+    /// of per-triangle-vertex re-evaluation in the narrow phase), sharing the prototype's
+    /// `Rc<Vec<u32>>` index buffer and counting the transient `Vec<f32>` in `mem_bytes()`.
     pub(crate) fn from_instanced_f32(
         positions: Rc<Vec<f32>>,
         indices: Rc<Vec<u32>>,
@@ -137,37 +139,17 @@ impl TriMesh {
     ) -> Self {
         let vertex_count = positions.len() / 3;
         let origin_is_zero = origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0;
-        let (clean_indices, count) = sanitize_indices(&indices, vertex_count);
-        let active_idx = clean_indices.as_deref().unwrap_or(&indices);
-
-        scratch.tri_boxes.clear();
-        scratch.tri_boxes.reserve(count);
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for t in 0..count {
-            let o = t * 3;
-            let i0 = (active_idx[o] as usize) * 3;
-            let i1 = (active_idx[o + 1] as usize) * 3;
-            let i2 = (active_idx[o + 2] as usize) * 3;
-            let va = instanced_world_vertex_f32(positions[i0], positions[i0 + 1], positions[i0 + 2], &mat3, &origin, origin_is_zero);
-            let vb = instanced_world_vertex_f32(positions[i1], positions[i1 + 1], positions[i1 + 2], &mat3, &origin, origin_is_zero);
-            let vc = instanced_world_vertex_f32(positions[i2], positions[i2 + 1], positions[i2 + 2], &mat3, &origin, origin_is_zero);
-            let tb = tri_bounds_f32(va, vb, vc);
-            for a in 0..3 {
-                if (tb[a] as f64) < lo[a] { lo[a] = tb[a] as f64; }
-                if (tb[a + 3] as f64) > hi[a] { hi[a] = tb[a + 3] as f64; }
-            }
-            scratch.tri_boxes.push(tb);
+        let mut world = Vec::with_capacity(vertex_count * 3);
+        for v in 0..vertex_count {
+            let o = v * 3;
+            let p = instanced_world_vertex_f32(
+                positions[o], positions[o + 1], positions[o + 2], &mat3, &origin, origin_is_zero,
+            );
+            world.extend_from_slice(&p);
         }
-        let probe_seed = compute_probe_seed(lo, hi, count);
-        let bvh = MeshBvh::Compact(TriBvh::build_with_scratch(&scratch.tri_boxes, &mut scratch.bvh_indices));
-        Self {
-            geom: MeshGeom::InstancedTwoStep { positions, indices, clean_indices, mat3, origin, origin_is_zero },
-            count,
-            bvh,
-            probe_seed,
-            obb_cache: RefCell::new(None),
-        }
+        let world_len = world.len();
+        let idx_len = indices.len();
+        Self::from_flat_f32(Rc::new(world), 0, world_len, indices, 0, idx_len, scratch)
     }
 
     pub(crate) fn empty() -> Self {
@@ -185,8 +167,9 @@ impl TriMesh {
         let extra = match &self.geom {
             #[cfg(test)]
             MeshGeom::OwnedF64 { positions, indices } => positions.capacity() * 8 + indices.capacity() * 4,
-            MeshGeom::FlatF32 { clean_indices, .. } | MeshGeom::InstancedTwoStep { clean_indices, .. } => {
-                clean_indices.as_ref().map_or(0, |v| v.capacity() * 4)
+            MeshGeom::FlatF32 { positions, clean_indices, .. } => {
+                let owned_pos = if Rc::strong_count(positions) == 1 { positions.capacity() * 4 } else { 0 };
+                owned_pos + clean_indices.as_ref().map_or(0, |v| v.capacity() * 4)
             }
         };
         bvh_bytes + extra + std::mem::size_of::<Self>()
@@ -210,12 +193,6 @@ impl TriMesh {
             MeshGeom::FlatF32 { positions, pos_off, .. } => {
                 let p = *pos_off + o;
                 [positions[p] as f64, positions[p + 1] as f64, positions[p + 2] as f64]
-            }
-            MeshGeom::InstancedTwoStep { positions, mat3, origin, origin_is_zero, .. } => {
-                let v = instanced_world_vertex_f32(
-                    positions[o], positions[o + 1], positions[o + 2], mat3, origin, *origin_is_zero,
-                );
-                [v[0] as f64, v[1] as f64, v[2] as f64]
             }
         }
     }
@@ -337,7 +314,6 @@ impl TriMesh {
             #[cfg(test)]
             MeshGeom::OwnedF64 { positions, .. } => positions.len() / 3,
             MeshGeom::FlatF32 { vertex_count, .. } => *vertex_count,
-            MeshGeom::InstancedTwoStep { positions, .. } => positions.len() / 3,
         }
     }
 
@@ -354,10 +330,6 @@ impl TriMesh {
                     let p = *idx_off + o;
                     [indices[p], indices[p + 1], indices[p + 2]]
                 }
-            }
-            MeshGeom::InstancedTwoStep { indices, clean_indices, .. } => {
-                let s = clean_indices.as_deref().unwrap_or(indices);
-                [s[o], s[o + 1], s[o + 2]]
             }
         }
     }

@@ -70,28 +70,30 @@ export function generateClashBenchIfc(sink, options = {}) {
 
   // 9 GPU-instanced MEP/Structural prototypes (IfcRepresentationMap) — each occurs 10,000x!
   // Carefully designed in bay-local coordinates [0..6]x[0..6]x[0..4] so:
-  // - Diagonal tubes have wide overlapping AABBs (~30 candidate pairs/bay = ~300k pairs for 10k bays)
-  // - ~2-3 genuine hard clashes per bay across MEPxSTR, HVACxSTR, HVACxMEP, ELECxMEP, HVACxARCH
-  // - ~27-28 broad-phase AABB overlaps per bay whose triangles do NOT intersect (true narrow-phase work)
+  // - Parallel sloped diagonal MEP corridor in Z=[2.64..2.96] crossed underneath by P3 at Z=2.56
+  //   produces ~36 broad-phase AABB overlaps/bay (~360k pairs for 10k bays)
+  // - ~3 genuine hard clashes/bay (~31k total, right in the 10k-50k coordination UX range)
+  //   spanning HVACxSTR, MEPxSTR, ELECxSTR, HVACxMEP, ELECxMEP, ELECxHVAC
+  // - ~330k genuine narrow-phase near-miss BVH checks where AABBs overlap but triangles clear
   const protoSpecs = [
-    // P0: Hot water pipe (IFCPIPESEGMENT), diagonal parallel-offset (-1, +1) -> crosses beam at (2.0, 3.0, 3.06) [MEPxSTR clash]
-    { type: 'IFCPIPESEGMENT', name: 'HW_Pipe', mesh: tubeMesh([0.4, 1.4, 2.98], [4.6, 5.6, 2.98], 0.09, 12, 4) },
-    // P1: Chilled water pipe (IFCPIPESEGMENT), diagonal offset (+1, -1) -> clears beam in Z, overlaps many AABBs [near-miss]
-    { type: 'IFCPIPESEGMENT', name: 'CW_Pipe', mesh: tubeMesh([1.4, 0.4, 2.74], [5.6, 4.6, 2.74], 0.09, 12, 4) },
-    // P2: Pipe fitting / branch loop (IFCPIPEFITTING), offset diagonal near middle -> AABB overlaps pipes/ducts/trays [near-miss]
-    { type: 'IFCPIPEFITTING', name: 'Pipe_Elbow', mesh: tubeMesh([1.2, 4.8, 2.68], [4.8, 1.2, 2.68], 0.08, 14, 4) },
-    // P3: Branch supply duct (IFCDUCTSEGMENT), anti-diagonal -> crosses main duct around (2.95, 2.95, 2.78) [HVACxHVAC / HVACxMEP]
-    { type: 'IFCDUCTSEGMENT', name: 'Branch_Duct', mesh: tubeMesh([0.5, 5.4, 2.74], [5.4, 0.5, 2.74], 0.14, 12, 4) },
-    // P4: Duct fitting (IFCDUCTFITTING), diagonal under beam -> overlaps duct, pipes, trays [near-miss]
-    { type: 'IFCDUCTFITTING', name: 'Duct_Transition', mesh: tubeMesh([0.8, 2.0, 2.66], [4.4, 5.6, 2.66], 0.12, 12, 4) },
-    // P5: Primary cable tray (IFCCABLECARRIERSEGMENT), diagonal -> overlaps pipes, ducts, trays [ELECxMEP clash when shifted]
-    { type: 'IFCCABLECARRIERSEGMENT', name: 'Cable_Tray_A', mesh: tubeMesh([0.6, 0.8, 2.62], [5.2, 5.4, 2.62], 0.10, 10, 4) },
-    // P6: Secondary cable tray (IFCCABLECARRIERSEGMENT), anti-diagonal shifted -> overlaps trays, pipes, sprinkler [near-miss]
-    { type: 'IFCCABLECARRIERSEGMENT', name: 'Cable_Tray_B', mesh: tubeMesh([1.0, 5.4, 2.58], [5.4, 1.0, 2.58], 0.09, 10, 4) },
-    // P7: Sprinkler / diffuser rail (IFCFLOWTERMINAL), diagonal lower plenum -> overlaps trays, pipes, ducts [near-miss + duplicates]
-    { type: 'IFCFLOWTERMINAL', name: 'Sprinkler_Rail', mesh: tubeMesh([0.7, 4.5, 2.55], [5.1, 0.7, 2.55], 0.08, 12, 4) },
-    // P8: Structural column (IFCCOLUMN), vertical at bay corner (0.35, 0.35, 0.18..3.45) -> overlaps slab/wall/beam
-    { type: 'IFCCOLUMN', name: 'Column', mesh: tubeMesh([0.35, 0.35, 0.18], [0.35, 0.35, 3.45], 0.15, 10, 4) },
+    // P0: Hot water pipe (IFCPIPESEGMENT), diagonal y-x=+0.30 -> penetrates Beam on 25% of bays (dz=+0.22)
+    { type: 'IFCPIPESEGMENT', name: 'HW_Pipe', mesh: tubeMesh([0.58, 0.88, 2.72], [5.25, 5.55, 2.88], 0.08, 12, 4) },
+    // P1: Chilled water pipe (IFCPIPESEGMENT), diagonal y-x=-0.90 -> clears neighbors, overlaps AABBs
+    { type: 'IFCPIPESEGMENT', name: 'CW_Pipe', mesh: tubeMesh([1.45, 0.55, 2.72], [5.55, 4.65, 2.88], 0.08, 12, 4) },
+    // P2: Pipe fitting / branch loop (IFCPIPEFITTING), diagonal y-x=+0.90 -> hit by shifted P5 (ELECxMEP)
+    { type: 'IFCPIPEFITTING', name: 'Pipe_Elbow', mesh: tubeMesh([0.58, 1.48, 2.72], [4.65, 5.55, 2.88], 0.08, 14, 4) },
+    // P3: Branch supply duct (IFCDUCTSEGMENT), anti-diagonal below corridor -> rises on 25% of bays (HVACxMEP/ELEC)
+    { type: 'IFCDUCTSEGMENT', name: 'Branch_Duct', mesh: tubeMesh([0.60, 5.40, 2.56], [5.40, 0.60, 2.56], 0.10, 12, 4) },
+    // P4: Duct fitting (IFCDUCTFITTING), diagonal y-x=-1.50 -> overlaps corridor AABBs
+    { type: 'IFCDUCTFITTING', name: 'Duct_Transition', mesh: tubeMesh([2.05, 0.55, 2.72], [5.55, 4.05, 2.88], 0.09, 12, 4) },
+    // P5: Primary cable tray (IFCCABLECARRIERSEGMENT), diagonal y-x=+1.50 -> shifts +X on 25% of bays (ELECxMEP)
+    { type: 'IFCCABLECARRIERSEGMENT', name: 'Cable_Tray_A', mesh: tubeMesh([0.58, 2.08, 2.72], [4.05, 5.55, 2.88], 0.08, 10, 4) },
+    // P6: Secondary cable tray (IFCCABLECARRIERSEGMENT), diagonal y-x=-2.10 -> rises on 20% of bays (ELECxSTR)
+    { type: 'IFCCABLECARRIERSEGMENT', name: 'Cable_Tray_B', mesh: tubeMesh([2.65, 0.55, 2.72], [5.55, 3.45, 2.88], 0.08, 10, 4) },
+    // P7: Sprinkler / diffuser rail (IFCFLOWTERMINAL), diagonal y-x=+2.10 -> shifts +X on 20% + duplicates
+    { type: 'IFCFLOWTERMINAL', name: 'Sprinkler_Rail', mesh: tubeMesh([0.58, 2.68, 2.72], [3.45, 5.55, 2.88], 0.07, 12, 4) },
+    // P8: Structural column (IFCCOLUMN), vertical at bay corner clearing slab & wall
+    { type: 'IFCCOLUMN', name: 'Column', mesh: tubeMesh([0.35, 0.35, 0.36], [0.35, 0.35, 3.45], 0.14, 10, 4) },
   ];
 
   const protos = protoSpecs.map((spec) => {
@@ -183,15 +185,15 @@ export function generateClashBenchIfc(sink, options = {}) {
     };
 
     // 4 flat unique elements per bay (slight seeded jitter keeps them genuinely unique, non-instanced)
-    const beamMesh = subdividedBox(0.2, 2.85, 3.00, 5.8, 3.15, 3.45, 28, 0.002, rand);
+    const beamMesh = subdividedBox(0.55, 2.85, 3.00, 5.80, 3.15, 3.45, 28, 0.002, rand);
     emitFlat('IFCBEAM', 'Beam', beamMesh, 0, 0, 0);
 
-    const wallMesh = subdividedBox(0.20, 0.20, 0.25, 0.42, 5.75, 3.35, 28, 0.002, rand);
+    const wallMesh = subdividedBox(0.18, 0.75, 0.25, 0.38, 5.75, 2.95, 28, 0.002, rand);
     emitFlat('IFCWALL', 'Wall', wallMesh, 0, 0, 0);
 
-    // Main supply duct: on 25% of bays raises to genuinely penetrate Beam (HVACxSTR); else clears Beam below while overlapping AABB
-    const ductZ = (bay % 4 === 0) ? 2.98 : 2.82;
-    const ductMesh = tubeMesh([0.35, 0.35, ductZ], [5.55, 5.55, ductZ], 0.16, 16, 6, 0.004, rand);
+    // Main supply duct: on 25% of bays raises to genuinely penetrate Beam (HVACxSTR); else clears Beam below while overlapping AABBs
+    const ductZ = (bay % 4 === 0) ? 2.98 : 2.80;
+    const ductMesh = tubeMesh([0.85, 0.55, ductZ - 0.06], [5.55, 5.25, ductZ + 0.06], 0.12, 16, 6, 0.004, rand);
     emitFlat('IFCDUCTSEGMENT', 'MainDuct', ductMesh, 0, 0, 0);
 
     const slabMesh = subdividedBox(0.15, 0.15, 0.00, 5.85, 5.85, 0.20, 26, 0.002, rand);
@@ -199,13 +201,15 @@ export function generateClashBenchIfc(sink, options = {}) {
 
     // 9 GPU-instanced elements per bay (shared IfcRepresentationMap prototypes!)
     for (let pi = 0; pi < protos.length; pi++) {
-      // Vary Z slightly on selected bays so we get realistic mix of hard clashes & near-misses across disciplines:
-      // - P0 (HW_Pipe) penetrates Beam on 25% of bays (dz=+0.06 -> z=3.04..3.12 hits Beam z=3.00..3.45)
-      // - P5 (Cable_Tray_A) penetrates P1 (CW_Pipe) on 20% of bays (dz=+0.12 -> ELECxMEP)
+      // Realistic cross-discipline clash mix across bays (~31k hard clashes / ~360k broad pairs):
+      let dx = 0;
       let dz = 0;
-      if (pi === 0) dz = (bay % 4 === 1) ? 0.06 : -0.10;
-      else if (pi === 5) dz = (bay % 5 === 0) ? 0.12 : 0.0;
-      emitInstanced(protos[pi], '', 0, 0, dz);
+      if (pi === 0 && bay % 4 === 1) dz = 0.22;      // HW_Pipe x Beam (MEPxSTR)
+      else if (pi === 3 && bay % 4 === 2) dz = 0.24; // Branch_Duct x corridor (HVACxMEP/ELEC)
+      else if (pi === 5 && bay % 4 === 3) dx = 0.58; // Cable_Tray_A x Pipe_Elbow (ELECxMEP)
+      else if (pi === 6 && bay % 5 === 0) dz = 0.22; // Cable_Tray_B x Beam (ELECxSTR)
+      else if (pi === 7 && bay % 5 === 1) dx = 0.56; // Sprinkler_Rail x Cable_Tray_A (MEPxELEC)
+      emitInstanced(protos[pi], '', dx, 0, dz);
     }
 
     // 5% of bays get an exact or near duplicate sprinkler rail (500 duplicates across 10k bays)

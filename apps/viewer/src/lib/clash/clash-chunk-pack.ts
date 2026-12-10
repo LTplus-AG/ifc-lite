@@ -23,9 +23,9 @@ import {
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const INST_BIT = 0x8000_0000;
-export const CHUNK_MAX_PAIRS = 2_048;
-export const CHUNK_MAX_FLAT_BYTES = 6 * 1024 * 1024;
-const PACK_SLICE_MS = 3;
+export const CHUNK_MAX_PAIRS = 4_096;
+export const CHUNK_MAX_FLAT_BYTES = 8 * 1024 * 1024;
+const PACK_SLICE_MS = 2;
 
 export interface ChunkSpec {
   readonly pairsA: number[];
@@ -115,7 +115,7 @@ function exactPairPassesGate(
  * still counting exact asymmetric AABB hits into `excludedExactExamined` so
  * `ruleCoverage.candidatesExamined` matches TS `orchestrator.ts` identically.
  */
-export function partitionPageIntoChunks(
+export async function partitionPageIntoChunks(
   catalog: ClashCatalog,
   pairs: Uint32Array,
   startOrdinal: number,
@@ -123,13 +123,20 @@ export function partitionPageIntoChunks(
   exclusions: CompactStepExclusions,
   isSelfRule: boolean,
   margin: number,
-): PartitionedPage {
+  signal?: AbortSignal,
+): Promise<PartitionedPage> {
   const pairCount = pairs.length >>> 1;
   const filtered: Array<{ a: number; b: number; ord: number; lo: number; hi: number }> = [];
   const exactBoxCache = new Map<number, Float64Array | null>();
   let excludedExactExamined = 0;
+  let sliceStart = performance.now();
 
   for (let k = 0; k < pairCount; k += 1) {
+    if ((k & 1023) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
+      await yieldSlice();
+      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      sliceStart = performance.now();
+    }
     const a = pairs[k * 2];
     const b = pairs[k * 2 + 1];
     if (
@@ -149,6 +156,11 @@ export function partitionPageIntoChunks(
     filtered.push({ a, b, ord: startOrdinal + k, lo, hi });
   }
 
+  if (performance.now() - sliceStart >= PACK_SLICE_MS) {
+    await yieldSlice();
+    if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+    sliceStart = performance.now();
+  }
   filtered.sort((x, y) => (x.lo - y.lo) || (x.hi - y.hi));
 
   const chunks: ChunkSpec[] = [];
@@ -173,6 +185,11 @@ export function partitionPageIntoChunks(
   };
 
   for (let i = 0; i < filtered.length; i += 1) {
+    if ((i & 2047) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
+      await yieldSlice();
+      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      sliceStart = performance.now();
+    }
     const item = filtered[i];
     const pairBytes = estimatePairBytes(catalog, item.a, item.b);
     if (pairBytes > MAX_SINGLE_PAIR_BYTES) {

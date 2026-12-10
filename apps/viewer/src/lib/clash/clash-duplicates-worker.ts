@@ -36,6 +36,7 @@ import {
   type ClashCatalog,
   type SharedCoverageTable,
 } from './clash-catalog-geom';
+import { createLazyElementTypesBuilder } from './clash-page-reduce';
 import { ClashWorkerPool } from './clash-worker-pool';
 import type { WorkerClashRunOutput } from './clash-worker-runner';
 
@@ -294,13 +295,6 @@ export async function runDuplicatesWithWorkers(opts: {
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };
 
-  const elementTypes = new Array<{ model: string; key: string; tag: string }>(catalog.count);
-  for (let i = 0; i < catalog.count; i += 1) {
-    elementTypes[i] = {
-      model: catalog.modelIds[catalog.modelIdx[i]],
-      key: catalog.keys[i],
-      tag: catalog.tags[i],
-    };
-  }
-  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], elementTypes };
+  const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
+  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
 }

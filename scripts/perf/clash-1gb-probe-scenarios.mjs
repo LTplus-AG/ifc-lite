@@ -299,6 +299,13 @@ export async function measurePostClashUx(page, outDir) {
     await page.waitForTimeout(400);
     result.focusMs = Date.now() - focusT0;
   }
+  const hlBtn = page.getByRole('button', { name: /Highlight all/i }).first();
+  if ((await hlBtn.count()) > 0) {
+    const hlT0 = Date.now();
+    await hlBtn.click({ timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    result.highlightAllMs = Date.now() - hlT0;
+  }
   try {
     await page.screenshot({ path: join(outDir, 'screenshot-post-clash.png') });
   } catch { /* swallow-ok: screenshot failure is non-fatal */ }

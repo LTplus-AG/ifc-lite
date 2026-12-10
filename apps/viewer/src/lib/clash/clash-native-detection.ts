@@ -37,6 +37,31 @@ function canUseClashWorkerPool(): boolean {
   return typeof scene?.getInstancedClashSnapshot === 'function';
 }
 
+function buildWorkerHostInputs(
+  workerOut: { exclusions: { toLegacyExclusionSet: () => Set<string> }; rules: readonly ClashRule[]; buildElementTypes: () => Array<{ model: string; key: string; tag: string }> },
+  tagInputs: ClashModelTagInputs | null,
+  presets: ClashRunHostContext['presets'],
+): Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> {
+  const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
+    exclusions: new Set<string>(),
+    tagInputs,
+    presets,
+    rules: workerOut.rules,
+    elementTypes: [],
+  };
+  Object.defineProperty(hostInputs, 'exclusions', {
+    enumerable: true,
+    configurable: true,
+    get: () => workerOut.exclusions.toLegacyExclusionSet(),
+  });
+  Object.defineProperty(hostInputs, 'elementTypes', {
+    enumerable: true,
+    configurable: true,
+    get: () => workerOut.buildElementTypes(),
+  });
+  return hostInputs;
+}
+
 /** Run refusals this module reports through clashError, each with its clashErrorKind (#10871). */
 const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.';
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
@@ -92,6 +117,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       // Presets as they were when the run STARTED: an edit during the run must not relabel its findings.
       // The user's exclusion rules as they apply to this result now. Built off this tick (see the module).
       const exclDesc = Object.getOwnPropertyDescriptor(hostInputs, 'exclusions');
+      const typesDesc = Object.getOwnPropertyDescriptor(hostInputs, 'elementTypes');
       const ctx: ClashRunHostContext = {
         models: current.models,
         exclusionRules: current.clashExclusions,
@@ -100,10 +126,13 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         tagInputs: hostInputs.tagInputs,
         presets: hostInputs.presets,
         rules: hostInputs.rules,
-        elementTypes: hostInputs.elementTypes,
+        elementTypes: typesDesc?.get ? [] : hostInputs.elementTypes,
       };
       if (exclDesc?.get) {
         Object.defineProperty(ctx, 'exclusions', { enumerable: true, configurable: true, get: exclDesc.get });
+      }
+      if (typesDesc?.get) {
+        Object.defineProperty(ctx, 'elementTypes', { enumerable: true, configurable: true, get: typesDesc.get });
       }
       void notifyClashRunComplete(res, ctx);
     }
@@ -152,18 +181,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
         guard.track(workerOut.federationIdentity);
         elementsByIdentity.current = new Map();
-        const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
-          exclusions: new Set<string>(),
-          tagInputs,
-          presets,
-          rules: workerOut.rules,
-          elementTypes: workerOut.elementTypes,
-        };
-        Object.defineProperty(hostInputs, 'exclusions', {
-          enumerable: true,
-          configurable: true,
-          get: () => workerOut.exclusions.toLegacyExclusionSet(),
-        });
+        const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
         if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs)) return;
         rememberModelTagInputs(workerOut.result, tagInputs);
         state.setClashSelectedId(null);
@@ -313,18 +331,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
         guard.track(workerOut.federationIdentity);
         elementsByIdentity.current = new Map();
-        const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
-          exclusions: new Set<string>(),
-          tagInputs: null,
-          presets: [],
-          rules: [],
-          elementTypes: workerOut.elementTypes,
-        };
-        Object.defineProperty(hostInputs, 'exclusions', {
-          enumerable: true,
-          configurable: true,
-          get: () => workerOut.exclusions.toLegacyExclusionSet(),
-        });
+        const hostInputs = buildWorkerHostInputs(workerOut, null, []);
         if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs)) return;
         const sets = groupDuplicateSets(workerOut.result);
         state.setClashGroups(sets);

@@ -8,11 +8,11 @@ import type { Clash } from './types.js';
 /**
  * Exact connected-components clustering under `distSq(p, q) <= epsilonSq`.
  *
- * Uses a 3D spatial hash with outward-rounded neighbor cell bounds
- * `[floor((p - eps)/eps) - 1 .. floor((p + eps)/eps) + 1]` so boundary pairs
+ * Uses an incremental-insert 3D spatial hash with scale-safe outward-rounded
+ * neighbor bounds `epsilon + 1e-13 * max(epsilon, |p_k|)` so boundary pairs
  * separated by floating-point rounding (e.g. `-1e-17` vs `1` at `eps = 1`
- * where `distSq === 1`) are never missed, skips already-united pairs for O(K)
- * dense cells, and falls back to exact direct scan on degenerate numeric ranges.
+ * where `distSq === 1`) are never missed, checks each pair at most once,
+ * skips already-united pairs, and falls back to direct scan on degenerate ranges.
  */
 export function clusterBucketPoints(
   bucket: readonly Clash[],
@@ -50,12 +50,45 @@ export function clusterBucketPoints(
       const grid = new Map<number, Map<number, Map<number, number[]>>>();
       for (let i = 0; i < n; i += 1) {
         const p = bucket[i].point;
-        if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+        const px = p[0];
+        const py = p[1];
+        const pz = p[2];
+        if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
           continue;
         }
-        const cx = Math.floor(p[0] / epsilon);
-        const cy = Math.floor(p[1] / epsilon);
-        const cz = Math.floor(p[2] / epsilon);
+        const padX = epsilon + 1e-13 * Math.max(epsilon, Math.abs(px));
+        const padY = epsilon + 1e-13 * Math.max(epsilon, Math.abs(py));
+        const padZ = epsilon + 1e-13 * Math.max(epsilon, Math.abs(pz));
+        const xLo = Math.floor((px - padX) / epsilon);
+        const xHi = Math.floor((px + padX) / epsilon);
+        const yLo = Math.floor((py - padY) / epsilon);
+        const yHi = Math.floor((py + padY) / epsilon);
+        const zLo = Math.floor((pz - padZ) / epsilon);
+        const zHi = Math.floor((pz + padZ) / epsilon);
+
+        for (let cx = xLo; cx <= xHi; cx += 1) {
+          const yMap = grid.get(cx);
+          if (!yMap) continue;
+          for (let cy = yLo; cy <= yHi; cy += 1) {
+            const zMap = yMap.get(cy);
+            if (!zMap) continue;
+            for (let cz = zLo; cz <= zHi; cz += 1) {
+              const cell = zMap.get(cz);
+              if (!cell) continue;
+              for (let k = 0; k < cell.length; k += 1) {
+                const j = cell[k];
+                if (find(i) === find(j)) continue;
+                if (distSq(p, bucket[j].point) <= epsilonSq) {
+                  union(i, j);
+                }
+              }
+            }
+          }
+        }
+
+        const cx = Math.floor(px / epsilon);
+        const cy = Math.floor(py / epsilon);
+        const cz = Math.floor(pz / epsilon);
         let yMap = grid.get(cx);
         if (!yMap) {
           yMap = new Map();
@@ -72,40 +105,6 @@ export function clusterBucketPoints(
           zMap.set(cz, cell);
         }
         cell.push(i);
-      }
-
-      for (let i = 0; i < n; i += 1) {
-        const p = bucket[i].point;
-        if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
-          continue;
-        }
-        const xLo = Math.floor((p[0] - epsilon) / epsilon) - 1;
-        const xHi = Math.floor((p[0] + epsilon) / epsilon) + 1;
-        const yLo = Math.floor((p[1] - epsilon) / epsilon) - 1;
-        const yHi = Math.floor((p[1] + epsilon) / epsilon) + 1;
-        const zLo = Math.floor((p[2] - epsilon) / epsilon) - 1;
-        const zHi = Math.floor((p[2] + epsilon) / epsilon) + 1;
-
-        for (let cx = xLo; cx <= xHi; cx += 1) {
-          const yMap = grid.get(cx);
-          if (!yMap) continue;
-          for (let cy = yLo; cy <= yHi; cy += 1) {
-            const zMap = yMap.get(cy);
-            if (!zMap) continue;
-            for (let cz = zLo; cz <= zHi; cz += 1) {
-              const cell = zMap.get(cz);
-              if (!cell) continue;
-              for (let k = 0; k < cell.length; k += 1) {
-                const j = cell[k];
-                if (j <= i) continue;
-                if (find(i) === find(j)) continue;
-                if (distSq(p, bucket[j].point) <= epsilonSq) {
-                  union(i, j);
-                }
-              }
-            }
-          }
-        }
       }
       return;
     }

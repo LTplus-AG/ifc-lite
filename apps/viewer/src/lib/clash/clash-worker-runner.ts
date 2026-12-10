@@ -5,25 +5,24 @@
 /**
  * Multi-worker chunked WASM clash runner for 1 GB+ models.
  *
- * - Runs paged broad phase (`ClashBroadCursor`, 32k pairs/page) off-thread.
- * - Partitions and packs chunks time-sliced (<= 3 ms/slice) via `clash-chunk-pack`.
- * - Enforces pool-wide pre-dispatch byte admission (`POOL_BUDGET_BYTES = 256 MiB`),
- *   serializing oversized pairs (> 64 MiB) at concurrency 1 and recycling workers
- *   above 128 MiB WASM linear memory.
- * - Reduces worker findings in exact canonical ordinal order with strict `<`
- *   `mostSevere` tie-breaking and O(1) `CompactStepExclusions`.
- * - Synchronous `< 100 ms` cancel via AbortSignal -> `pool.dispose()`.
+ * - Runs paged broad phase (`ClashChunkWorker.broadInit/broadNextPage`) off-thread.
+ * - Partitions, packs, and reduces findings time-sliced (<= 2 ms/slice via
+ *   zero-clamp MessageChannel yields) so the viewport stays locked at 60 FPS
+ *   and mid-run Cancel settles in < 100 ms.
+ * - Interns `ClashElementRef` per catalog index, uses direct O(1) page-pair
+ *   lookups, numeric `seen` keys when pairKeys are unique, and lazy `elementTypes`
+ *   to keep peak OS RAM delta strictly under 512 MiB on 1 GB+ models.
  */
 
 import {
   clashMemberSet,
   DEFAULT_CLASH_SETTINGS,
   inClashSet,
-  inferClashSeverity,
   NonFiniteToleranceError,
   summarizeClashes,
   type Clash,
   type ClashDistanceKind,
+  type ClashElementRef,
   type ClashProgress,
   type ClashResult,
   type ClashRule,
@@ -32,11 +31,7 @@ import {
 } from '@ifc-lite/clash';
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import {
-  catalogClashPairId,
-  catalogElementRef,
   createCompactRuleCoverage,
-  pairKeyForCatalog,
-  type ClashCatalog,
   type SharedCoverageTable,
 } from './clash-catalog-geom';
 import {
@@ -44,15 +39,22 @@ import {
   packPrototypes,
   partitionPageIntoChunks,
 } from './clash-chunk-pack';
-import { ClashWorkerPool } from './clash-worker-pool';
+import {
+  catalogPairKeysUnique,
+  createLazyElementTypesBuilder,
+  reducePageFindings,
+  withoutMembership,
+  type RawFinding,
+} from './clash-page-reduce';
+import { ClashWorkerPool, WORKER_RECYCLE_BYTES } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
 const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
 const U32_MAX = 0xffff_ffff;
-const BROAD_PAGE_PAIRS = 32_768;
-const PACK_SLICE_MS = 3;
+const BROAD_PAGE_PAIRS = 65_536;
+const SLICE_MS = 2;
 const PROGRESS_MIN_INTERVAL_MS = 60;
 
 export interface WorkerClashRunOutput {
@@ -60,57 +62,7 @@ export interface WorkerClashRunOutput {
   readonly federationIdentity: ClashFederationIdentity;
   readonly exclusions: CompactStepExclusions;
   readonly rules: readonly ClashRule[];
-  readonly elementTypes: ReadonlyArray<{ model: string; key: string; tag: string }>;
-}
-
-interface RawFinding {
-  origIdx: number;
-  a: number;
-  b: number;
-  status: ClashStatus;
-  distance: number;
-  distanceKind: ClashDistanceKind;
-  depthFloor: number | undefined;
-  point: [number, number, number];
-  bounds: { min: [number, number, number]; max: [number, number, number] };
-}
-
-function mostSevere(candStatus: ClashStatus, candDist: number, cur: Clash): boolean {
-  const rank: Record<ClashStatus, number> = { hard: 0, clearance: 0, touch: 1 };
-  const diff = rank[candStatus] - rank[cur.status];
-  return diff !== 0 ? diff < 0 : candDist < cur.distance;
-}
-
-function withoutMembership(rule: ClashRule): ClashRule {
-  if (!rule.membersA && !rule.membersB) return rule;
-  const { membersA: _a, membersB: _b, ...config } = rule;
-  return config;
-}
-
-function reducePageFindings(
-  catalog: ClashCatalog,
-  rule: ClashRule,
-  pageFindings: RawFinding[],
-  seen: Map<string, number>,
-  clashes: Clash[],
-): void {
-  pageFindings.sort((x, y) => x.origIdx - y.origIdx);
-  for (const f of pageFindings) {
-    const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
-    const existing = seen.get(id);
-    if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
-    const refA = catalogElementRef(catalog, f.a);
-    const refB = catalogElementRef(catalog, f.b);
-    const record: Clash = {
-      id, a: refA, b: refB, rule: rule.id, status: f.status, distance: f.distance,
-      distanceKind: f.distanceKind,
-      ...(f.depthFloor !== undefined ? { depthFloor: f.depthFloor } : {}),
-      point: f.point, bounds: f.bounds,
-      severity: rule.severity ?? inferClashSeverity(refA.tag, refB.tag),
-    };
-    if (existing !== undefined) clashes[existing] = record;
-    else { seen.set(id, clashes.length); clashes.push(record); }
-  }
+  readonly buildElementTypes: () => Array<{ model: string; key: string; tag: string }>;
 }
 
 /**
@@ -135,11 +87,45 @@ export async function runClashWithWorkers(opts: {
   const catalog = await buildClashCatalog(signal);
   if (catalog.count === 0) return null;
 
-  const stubs = new Array<{ model: string; key: string; ref: number; tag: string }>(catalog.count);
+  let stubs: Array<{ model: string; key: string; ref: number; tag: string }> | null = new Array(catalog.count);
+  let sliceStart = performance.now();
   for (let i = 0; i < catalog.count; i += 1) {
+    if ((i & 4095) === 0 && performance.now() - sliceStart >= SLICE_MS) {
+      await yieldSlice();
+      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      sliceStart = performance.now();
+    }
     stubs[i] = { model: catalog.modelIds[catalog.modelIdx[i]], key: catalog.keys[i], ref: catalog.refs[i], tag: catalog.tags[i] };
   }
   const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(stubs) : rulesOrBuild;
+
+  // Resolve per-rule index groups up front so `stubs` can be GC'd before workers run.
+  const ruleGroups: Array<{ groupA: Uint32Array; groupB: Uint32Array | null; fromA: boolean; fromB: boolean }> = [];
+  for (const rule of rules) {
+    const membersA = clashMemberSet(rule.membersA);
+    const membersB = clashMemberSet(rule.membersB);
+    const hasB = rule.b !== undefined || rule.membersB !== undefined;
+    const gA: number[] = [];
+    const gB: number[] | null = hasB ? [] : null;
+    sliceStart = performance.now();
+    for (let i = 0; i < catalog.count; i += 1) {
+      if ((i & 4095) === 0 && performance.now() - sliceStart >= SLICE_MS) {
+        await yieldSlice();
+        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+        sliceStart = performance.now();
+      }
+      const stub = stubs[i];
+      if (inClashSet(stub, rule.a, membersA)) gA.push(i);
+      if (gB && inClashSet(stub, rule.b ?? '', membersB)) gB.push(i);
+    }
+    ruleGroups.push({
+      groupA: Uint32Array.from(gA),
+      groupB: gB ? Uint32Array.from(gB) : null,
+      fromA: Boolean(membersA),
+      fromB: Boolean(membersB),
+    });
+  }
+  stubs = null;
 
   const pool = new ClashWorkerPool();
   const onAbort = () => pool.dispose();
@@ -151,9 +137,13 @@ export async function runClashWithWorkers(opts: {
     keys: catalog.keys,
     refs: catalog.refs,
   };
+  const tagsSnapshot = catalog.tags;
+  const countSnapshot = catalog.count;
+  const useNumericDedup = rules.length <= 64 && catalogPairKeysUnique(catalog);
 
   const clashes: Clash[] = [];
-  const seen = new Map<string, number>();
+  const seen = new Map<string | number, number>();
+  const refCache = new Array<ClashElementRef | undefined>(catalog.count);
   const ruleCoverage: ClashRuleCoverage[] = [];
   let remainingGlobal = maxPairsGlobal;
   let droppedPairs = 0;
@@ -165,36 +155,16 @@ export async function runClashWithWorkers(opts: {
       Array.from({ length: pool.workerCount }, (_, i) => pool.getWorker(i).ensurePrototypes(packedProtos)),
     );
 
-    for (const rule of rules) {
+    for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      const rule = rules[ruleIdx];
       const ruleTolerance = rule.tolerance ?? tolerance;
       if (!Number.isFinite(ruleTolerance)) {
         throw new NonFiniteToleranceError(`rule "${rule.id}".tolerance`, ruleTolerance);
       }
 
-      const membersA = clashMemberSet(rule.membersA);
-      const membersB = clashMemberSet(rule.membersB);
-      const hasB = rule.b !== undefined || rule.membersB !== undefined;
-      const gA: number[] = [];
-      const gB: number[] | null = hasB ? [] : null;
-      let sliceStart = performance.now();
-
-      for (let i = 0; i < catalog.count; i += 1) {
-        if ((i & 4095) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
-          await yieldSlice();
-          if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-          sliceStart = performance.now();
-        }
-        const stub = stubs[i];
-        if (inClashSet(stub, rule.a, membersA)) gA.push(i);
-        if (gB && inClashSet(stub, rule.b ?? '', membersB)) gB.push(i);
-      }
-
-      const groupA = Uint32Array.from(gA);
-      const groupB = gB ? Uint32Array.from(gB) : null;
-      const coverageEntry = createCompactRuleCoverage(
-        rule.id, sharedTable, groupA, groupB, Boolean(membersA), Boolean(membersB), 0,
-      );
+      const { groupA, groupB, fromA, fromB } = ruleGroups[ruleIdx];
+      const coverageEntry = createCompactRuleCoverage(rule.id, sharedTable, groupA, groupB, fromA, fromB, 0);
       ruleCoverage.push(coverageEntry);
 
       onProgress?.({ phase: 'broad', rule: rule.id, done: 0, total: 0 });
@@ -229,6 +199,7 @@ export async function runClashWithWorkers(opts: {
       let lastProgressAt = 0;
       let cursorDone = false;
       let broadWorkerDeferredRecycle = false;
+      const ruleStride = ruleIdx * catalog.count * catalog.count;
 
       while (!cursorDone) {
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
@@ -238,20 +209,15 @@ export async function runClashWithWorkers(opts: {
         droppedPairs += pageRes.dropped;
         totalSeenBroad += pageRes.accepted;
 
-        const { chunks, excludedExactExamined } = partitionPageIntoChunks(
-          catalog, pageRes.pairs, pageRes.startOrdinal, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin,
+        const { chunks, excludedExactExamined } = await partitionPageIntoChunks(
+          catalog, pageRes.pairs, pageRes.startOrdinal, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal,
         );
         ruleExamined += excludedExactExamined;
         if (chunks.length === 0) continue;
 
+        const pagePairs = pageRes.pairs;
+        const pageStartOrd = pageRes.startOrdinal;
         const pageFindings: RawFinding[] = [];
-        const pairLookup = new Map<number, [number, number]>();
-        for (const ch of chunks) {
-          for (let k = 0; k < ch.origIdxs.length; k += 1) {
-            pairLookup.set(ch.origIdxs[k], [ch.pairsA[k], ch.pairsB[k]]);
-          }
-        }
-
         let nextChunkIdx = 0;
         let inFlight = 0;
         const idleWorkers: number[] = Array.from({ length: pool.workerCount }, (_, i) => i);
@@ -274,7 +240,6 @@ export async function runClashWithWorkers(opts: {
               if (spec.oversized && inFlight > 0) break;
               if (!pool.canAdmit(spec.estimatedBytes)) break;
 
-              // Prefer non-0 worker for oversized chunks while worker 0 holds an open broad cursor.
               let pickPos = 0;
               if (spec.oversized && !cursorDone && idleWorkers.length > 1) {
                 const nonZero = idleWorkers.findIndex((idx) => idx !== 0);
@@ -314,13 +279,13 @@ export async function runClashWithWorkers(opts: {
                   const count = meta[2] ?? 0;
                   for (let r = 0; r < count; r += 1) {
                     const ord = meta[3 + r * 2];
-                    const pair = pairLookup.get(ord);
-                    if (!pair) continue;
+                    const localPair = ord - pageStartOrd;
+                    if (localPair < 0 || localPair * 2 + 1 >= pagePairs.length) continue;
                     const fl = meta[3 + r * 2 + 1];
                     const fb = r * 11;
                     const df = floats[fb + 1];
                     pageFindings.push({
-                      origIdx: ord, a: pair[0], b: pair[1],
+                      origIdx: ord, a: pagePairs[localPair * 2], b: pagePairs[localPair * 2 + 1],
                       status: STATUS_MAP[fl & 0xff] ?? 'hard',
                       distance: floats[fb],
                       distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate',
@@ -331,7 +296,7 @@ export async function runClashWithWorkers(opts: {
                   }
 
                   if (wIdx === 0 && !cursorDone) {
-                    if (spec.oversized || w.wasmMemoryBytes > 128 * 1024 * 1024) broadWorkerDeferredRecycle = true;
+                    if (spec.oversized || w.wasmMemoryBytes > WORKER_RECYCLE_BYTES) broadWorkerDeferredRecycle = true;
                   } else {
                     await pool.maybeRecycle(wIdx, spec.oversized);
                   }
@@ -365,7 +330,9 @@ export async function runClashWithWorkers(opts: {
           void pump();
         });
 
-        reducePageFindings(catalog, rule, pageFindings, seen, clashes);
+        await reducePageFindings(
+          catalog, rule, pageFindings, refCache, seen, useNumericDedup, ruleStride, clashes, signal,
+        );
       }
 
       if (broadWorkerDeferredRecycle) {
@@ -381,6 +348,10 @@ export async function runClashWithWorkers(opts: {
     pool.dispose();
   }
 
+  seen.clear();
+  await yieldSlice();
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+
   clashes.sort((x, y) =>
     (x.a.key < y.a.key ? -1 : x.a.key > y.a.key ? 1 : 0) ||
     (x.b.key < y.b.key ? -1 : x.b.key > y.b.key ? 1 : 0) ||
@@ -393,6 +364,6 @@ export async function runClashWithWorkers(opts: {
     ...(droppedPairs > 0 ? { truncated: { reason: 'maxCandidatePairs', droppedPairs } } : {}),
   };
 
-  const elementTypes = stubs.map(({ model, key, tag }) => ({ model, key, tag }));
-  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules, elementTypes };
+  const buildElementTypes = createLazyElementTypesBuilder(sharedTable, tagsSnapshot, countSnapshot);
+  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules, buildElementTypes };
 }

@@ -52,7 +52,7 @@ pub(crate) enum MeshGeom {
         positions: Vec<f64>,
         indices: Vec<u32>,
     },
-    /// Zero-clone slice into a shared flat `f32` arena.
+    /// Zero-clone slice into a shared flat `f32` arena (or per-instance transformed `f32` buffer).
     FlatF32 {
         positions: Rc<Vec<f32>>,
         pos_off: usize,
@@ -60,15 +60,6 @@ pub(crate) enum MeshGeom {
         indices: Rc<Vec<u32>>,
         idx_off: usize,
         clean_indices: Option<Vec<u32>>,
-    },
-    /// Zero-clone reference to a shared `f32` prototype + 68 B occurrence transform.
-    InstancedTwoStep {
-        positions: Rc<Vec<f32>>,
-        indices: Rc<Vec<u32>>,
-        clean_indices: Option<Vec<u32>>,
-        mat3: [f32; 9],
-        origin: [f64; 3],
-        origin_is_zero: bool,
     },
 }
 

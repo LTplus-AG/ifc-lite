@@ -296,3 +296,27 @@ export function catalogClashPairId(rule: string, a: string, b: string): string {
     ? `@${JSON.stringify([rule, lo, hi])}`
     : `${rule} ${lo} ${hi}`;
 }
+
+let yieldChannel: MessageChannel | null = null;
+const yieldQueue: Array<() => void> = [];
+
+/**
+ * Yield to the browser event loop (paint, rAF, Cancel click) without hitting
+ * Chromium/Firefox's 4 ms nested `setTimeout(0)` timer clamp.
+ */
+export function yieldSlice(): Promise<void> {
+  if (typeof window !== 'undefined' && typeof MessageChannel !== 'undefined') {
+    if (!yieldChannel) {
+      yieldChannel = new MessageChannel();
+      yieldChannel.port1.onmessage = () => {
+        const next = yieldQueue.shift();
+        next?.();
+      };
+    }
+    return new Promise((resolve) => {
+      yieldQueue.push(resolve);
+      yieldChannel!.port2.postMessage(0);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}

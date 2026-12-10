@@ -640,13 +640,17 @@ export async function runClashProbe(opts) {
       windowsPaths = true;
       memMonitor = startOsMemoryMonitor({ cdpHttpUrl: winChrome.cdpHttpUrl, intervalMs: 200 });
       cleanups.push({ name: 'mem-monitor', fn: () => memMonitor.stop() });
-    } else if (opts.browser === 'chromium') {
+    } else if (opts.browser === 'chromium' || opts.browser === 'chromium-hw') {
       const profileDir = mkdtempSync(join(tmpdir(), 'clash-probe-ch-'));
       cleanups.push({ name: 'profile', fn: () => rmSync(profileDir, { recursive: true, force: true }) });
+      const hw = opts.browser === 'chromium-hw';
+      const args = hw
+        ? ['--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan', '--use-angle=vulkan', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-gpu', '--use-webgpu-power-preference=default-high-performance', '--no-first-run']
+        : ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--no-first-run'];
       context = await chromium.launchPersistentContext(profileDir, {
-        headless: true,
+        headless: !hw,
         viewport: { width: 1600, height: 960 },
-        args: ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--no-first-run'],
+        args,
       });
       cleanups.push({ name: 'context', fn: () => withTimeout(context.close(), 8000, () => {}) });
       result.browserVersion = context.browser()?.version() ?? null;

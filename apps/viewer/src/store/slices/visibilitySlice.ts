@@ -318,8 +318,8 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
 
   setElementOpacity: (ids, opacity) => set((state) => {
     const elementOpacity = new Map(state.elementOpacity);
-    // At or above the renderer's opaque cutoff an entry is a no-op that still keeps X-Ray machinery on.
-    const alpha = opacity === null || opacity >= 0.99 ? null : Math.max(0.05, opacity);
+    // At or above the renderer's opaque cutoff an entry is a no-op that still keeps X-Ray machinery on; NaN means solid.
+    const alpha = opacity === null || !(opacity < 0.99) ? null : Math.max(0.05, opacity);
     for (const id of ids) {
       if (alpha === null) elementOpacity.delete(id);
       else elementOpacity.set(id, alpha);

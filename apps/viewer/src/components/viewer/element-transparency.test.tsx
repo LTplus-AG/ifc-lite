@@ -23,6 +23,7 @@ import { TooltipProvider } from '@/components/ui/tooltip.js';
 import { surfaceCommand } from './surface-commands.js';
 import { runSurfaceCommand } from './surface-command-run.js';
 import { viewportRenderOptions } from './viewport-render-options.js';
+import { palettePrerequisites } from './palette-availability.js';
 import type { UseAnimationLoopParams } from './useAnimationLoop.js';
 import { parseFixtureModel, FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C } from './anonymized-export/anonymized-export-fixture.test-support.js';
 
@@ -135,6 +136,20 @@ describe('per-element transparency (#13179)', () => {
     assert.deepEqual(rendererOverrides(), new Map([[B, 0.3]]));
     runSurfaceCommand(surfaceCommand('vis:reset-colors', 'palette'), { surface: 'palette', execute: () => {} });
     assert.equal(rendererOverrides(), null);
+  });
+
+  it('an open palette re-reads availability when opacity changes (Reset transparency enables)', () => {
+    const before = palettePrerequisites(useViewerStore.getState());
+    useViewerStore.getState().setElementOpacity([B], 0.3);
+    const after = palettePrerequisites(useViewerStore.getState());
+    assert.ok(Object.keys(after).some((key) => !Object.is(before[key as keyof typeof before], after[key as keyof typeof after])),
+      'the shallow snapshot the palette subscribes to must change');
+  });
+
+  it('a non-finite opacity makes the element solid instead of storing NaN', () => {
+    useViewerStore.getState().setElementOpacity([B], 0.3);
+    useViewerStore.getState().setElementOpacity([A, B], Number.NaN);
+    assert.equal(useViewerStore.getState().elementOpacity.size, 0);
   });
 
   it('removing a model drops only its entities from the override map', () => {

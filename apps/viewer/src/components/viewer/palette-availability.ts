@@ -280,5 +280,5 @@ export function palettePrerequisites(s: ViewerState) {
     session: s.session, mutationViews: s.mutationViews, schedule: s.scheduleData,
     projection: s.projectionMode, theme: s.theme, levels: s.levelDisplayMode,
     edit: s.editEnabled, tips: s.hoverTooltipsEnabled, animation: s.animationEnabled,
-    cesium: s.cesiumEnabled, visibility: s.typeVisibility, structuralViewMode: s.structuralViewMode };
+    cesium: s.cesiumEnabled, visibility: s.typeVisibility, structuralViewMode: s.structuralViewMode, opacity: s.elementOpacity };
 }

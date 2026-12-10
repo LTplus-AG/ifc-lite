@@ -4,7 +4,7 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { registerHooks, type ResolveHookSync } from 'node:module';
 import { it } from 'node:test';
 import { useViewerStore } from '@/store';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
@@ -12,12 +12,14 @@ import { waitFor } from '@/test/render.js';
 
 it('#13041 keeps both paste-in-place requests while the cold clipboard runner loads', async () => {
   // Give the production shortcut its browser entry while using the real viewer store and IFC editor.
-  const alias = registerHooks({ resolve(specifier, context, nextResolve) {
-    if (context.parentURL?.endsWith('/copy-keys.ts') && specifier === '@/lib/commands/modeling/copy-clipboard-runner.entry') {
+  function resolve(specifier: string, context: Parameters<ResolveHookSync>[1], nextResolve: Parameters<ResolveHookSync>[2]) {
+    const resolved = nextResolve(specifier, context);
+    if (context.parentURL?.endsWith('/copy-keys.ts') && resolved.url.endsWith('/copy-clipboard-runner.entry.ts')) {
       return nextResolve('./copy-clipboard-runner.lazy.js', context);
     }
-    return nextResolve(specifier, context);
-  } });
+    return resolved;
+  }
+  const alias = registerHooks({ resolve });
   const [{ copyShortcut, pasteShortcut }, { launchModelCommand }] = await Promise.all([
     import('./copy-keys.js'), import('./keys-workspace.js'),
   ]).finally(() => alias.deregister());

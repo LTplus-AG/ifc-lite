@@ -14,7 +14,12 @@ export interface DefinitionLibrary {
   entries: ValidationDefinition[];
   active: Record<DefinitionKind, string | null>;
 }
-export interface DefinitionLibraryRead { library: DefinitionLibrary; error: string | null; writable: boolean }
+export interface DefinitionLibraryRead {
+  library: DefinitionLibrary;
+  error: string | null;
+  writable: boolean;
+  hydrating?: true;
+}
 export const MAX_DEFINITIONS = 100;
 export const MAX_DEFINITION_BYTES = 8 * 1024 * 1024;
 export const DEFINITION_LIBRARY_KEY = 'ifc-lite:validation:definition-library';

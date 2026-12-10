@@ -42,7 +42,8 @@ export interface ValidationDraftSlice {
 export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDSSlice, [], [], ValidationDraftSlice> = (set, get) => {
   const loaded = loadDefinitionLibrary();
   const first = activeDefinition(loaded.library, 'rules');
-  const needsInitialHydration = !isDefinitionLibraryRuntimeLoaded() && hasStoredDefinitionLibrary();
+  const needsInitialHydration = loaded.hydrating === true;
+  let initialHydrationPending = needsInitialHydration;
   const touchedActive: Record<DefinitionKind, boolean> = { rules: false, ids: false };
   let deferredPersistScheduled = false;
 
@@ -51,6 +52,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
       () => {
         const s = get();
         const hydrated = loadDefinitionLibrary();
+        initialHydrationPending = false;
         if (s.validationDefinitionRevision === 0 && s.validationDefinitions.entries.length === 0 && !touchedActive.rules && !touchedActive.ids) {
           const rules = activeDefinition(hydrated.library, 'rules');
           set({
@@ -83,11 +85,12 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
             ? s.validationRuleSetDraft
             : (mergedRules?.kind === 'rules' ? mergedRules.file : null),
           validationDefinitionsError: hydrated.writable
-            ? saveDefinitionLibrary(merged, true)
+            ? saveDefinitionLibrary(merged, true) ?? hydrated.error
             : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.'),
         });
       },
       (error: unknown) => {
+        initialHydrationPending = false;
         console.warn('[validation] Failed to hydrate saved definitions:', error);
         set({
           validationDefinitionsHydrating: false,
@@ -100,7 +103,8 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
   function commit(library: DefinitionLibrary): boolean {
     const error = checkDefinitionLibrary(library);
     if (error) { set({ validationDefinitionsError: error }); return false; }
-    const saveError = saveDefinitionLibrary(library, get().validationDefinitionsWritable);
+    // Codec registration can finish before the saved definitions are merged.
+    const saveError = initialHydrationPending ? null : saveDefinitionLibrary(library, get().validationDefinitionsWritable);
     set({ validationDefinitions: library, validationDefinitionsError: saveError });
     if (saveError && !isDefinitionLibraryRuntimeLoaded() && !needsInitialHydration && !deferredPersistScheduled) {
       deferredPersistScheduled = true;
@@ -135,6 +139,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
   validationDefinitionsHydrating: needsInitialHydration,
   validationDefinitionRevision: 0,
   refreshValidationDefinitions: () => {
+    if (initialHydrationPending) return; // The pending read will merge the latest stored definitions.
     if (!isDefinitionLibraryRuntimeLoaded() && hasStoredDefinitionLibrary()) {
       set({ validationDefinitionsHydrating: true });
       void ensureDefinitionLibraryRuntime().then(
@@ -213,7 +218,10 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
     const active = activeDefinition(library, 'rules');
     if (!active) { get().addValidationDefinition({ kind: 'rules', file }); return; }
     const entries = library.entries.map(entry => entry.id === active.id ? { id: entry.id, kind: 'rules' as const, file } : entry);
-    if (commit({ ...library, entries })) set({ validationRuleSetDraft: file, validationDefinitionRevision: get().validationDefinitionRevision + 1 });
+    if (commit({ ...library, entries })) {
+      touchedActive.rules = true;
+      set({ validationRuleSetDraft: file, validationDefinitionRevision: get().validationDefinitionRevision + 1 });
+    }
   },
   setValidationRuleSetEditing: (editing) => set({ validationRuleSetEditing: editing }),
   clearValidationRuleSetDraft: () => {

@@ -196,7 +196,7 @@ function LayerStratum({
         disabled={busy}
         onClick={onInspect}
       >
-        {t(active ? 'layersPanel.panel.hideButton' : 'layersPanel.panel.changesButton')}
+        {t(active ? 'common.hide' : 'layersPanel.panel.changesButton')}
       </Button>
     </div>
   );

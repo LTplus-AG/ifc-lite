@@ -138,7 +138,7 @@ export function AnnotationPopover({
           </span>
         </div>
         <IconButton
-          label={t('annotations.popover.closeButtonTitle')}
+          label={t('common.close')}
           className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
           onClick={onClose}
         >
@@ -162,7 +162,7 @@ export function AnnotationPopover({
             />
             <div className="mt-2 flex items-center justify-end gap-1">
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={handleCancel}>
-                {t('annotations.popover.cancelButton')}
+                {t('common.cancel')}
               </Button>
               <Button
                 size="sm"
@@ -171,7 +171,7 @@ export function AnnotationPopover({
                 disabled={overHardLimit}
               >
                 <Check className="h-3 w-3 mr-1" />
-                {t('annotations.popover.saveButton')}
+                {t('common.save')}
               </Button>
             </div>
           </>

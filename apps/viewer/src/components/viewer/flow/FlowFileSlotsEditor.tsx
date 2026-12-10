@@ -20,7 +20,7 @@ export function FlowFileSlotsEditor({ doc, nodeId, onChange, defaultAccept = '.j
       <input className={automationInput} aria-label={t('automationEditor.slotAccept')} value={slot.accept} onChange={(event) => patch(index, { accept: event.target.value })} />
       <label><input type="checkbox" checked={slot.multiple} onChange={(event) => patch(index, { multiple: event.target.checked })} />{t('automationEditor.slotMultiple')}</label>
       <label><input type="checkbox" checked={slot.required} onChange={(event) => patch(index, { required: event.target.checked })} />{t('automationEditor.slotRequired')}</label>
-      <button className={automationButton} type="button" onClick={() => change(slots.filter((_, i) => i !== index))}>{t('automationEditor.remove')}</button>
+      <button className={automationButton} type="button" onClick={() => change(slots.filter((_, i) => i !== index))}>{t('common.remove')}</button>
     </fieldset>)}
     <button className={automationButton} type="button" onClick={() => change([...slots, { id: `slot-${slots.length + 1}`, label: `Files ${slots.length + 1}`, accept: defaultAccept, multiple: false, required: true }])}>{t('automationEditor.addSlot')}</button>
   </div>;

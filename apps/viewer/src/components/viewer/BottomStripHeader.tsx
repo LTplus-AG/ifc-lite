@@ -141,7 +141,7 @@ export function BottomStripHeader({
         <button
           type="button"
           onClick={() => onCloseTab(activePanel)}
-          aria-label={t('bottomStrip.close')}
+          aria-label={t('common.close')}
           className={ICON_BUTTON_CLASS}
           data-panel-close=""
         >

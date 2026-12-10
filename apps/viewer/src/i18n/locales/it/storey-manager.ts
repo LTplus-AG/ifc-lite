@@ -175,7 +175,6 @@ export const storeyManagerIt = {
   "storeyManager.binding.fixed": "Altezza fissa",
   "storeyManager.insert.summary": "Nuovo piano {storey} a {elevation} m. L’altezza interpiano resta {height} m. Piani spostati: {count}.",
   "storeyManager.insert.confirm": "Inserisci piano",
-  "storeyManager.copy.show": "Mostra",
   "storeyManager.copy.walls": {"one": "{count} muro", "many": "{count} muri", "other": "{count} muri"},
   "storeyManager.copy.targets": {"one": "{count} piano", "many": "{count} piani", "other": "{count} piani"},
   "storeyManager.copy.newElements": {"one": "{count} nuovo elemento", "many": "{count} nuovi elementi", "other": "{count} nuovi elementi"},

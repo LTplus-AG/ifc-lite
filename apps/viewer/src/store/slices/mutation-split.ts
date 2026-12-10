@@ -13,18 +13,17 @@
  * refusal returns before the source is touched.
  */
 
-import type { IfcAttributeValue, MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { mutationDenial } from '../mutation-permission.js';
-import { mutationsSince, newMutationBatchId, undoStackLengths } from './mutation-batch-tags.js';
+import { undoStackLengths } from './mutation-batch-tags.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveSplitTarget, splitChainOfKind } from '@/lib/split-target.js';
 import { effectiveStoreyId } from '@/lib/effective-storey.js';
 import { deriveSplitGlobalId, globalIdTakenIn } from '@/lib/split-guid.js';
 import { readAttributes } from '@/lib/placement-core.js';
-import { cloneElementMetadata } from '@/lib/metadata-clone.js';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
 import { resolve as translate } from '@/i18n/registry';
 
@@ -82,26 +81,6 @@ export function openSplit<K extends SplitKind>(
     stackLengths: undoStackLengths(state.undoStacks),
   };
   return { ok: true as const, env, chain: gate.chain };
-}
-
-/**
- * Reshape the source in place: positional writes (native units). Its mesh is
- * rebuilt by the wasm re-mesh service when the split's transaction commits
- * (`element.split` returns it in `remesh`, and undo / redo re-mesh the batch
- * again); the re-mesh also sends that mesh to the room (#6391).
- */
-export function reshapeSource(
-  get: Get,
-  modelId: string,
-  writes: Array<{ entityId: number; index: number; value: IfcAttributeValue }>,
-): void {
-  for (const w of writes) get().setPositionalAttribute(modelId, w.entityId, w.index, w.value);
-}
-
-/** Close the split: clone the source's metadata onto the new piece, make it all one undo step. */
-export function closeSplit(get: Get, modelId: string, env: SplitEnv, sourceId: number, newId: number): void {
-  cloneElementMetadata(env.dataStore, env.view, env.editor, sourceId, [newId]);
-  get().tagMutationBatch(mutationsSince(get().undoStacks, env.stackLengths), newMutationBatchId());
 }
 
 export function piece(get: Get, modelId: string, expressId: number): Piece {

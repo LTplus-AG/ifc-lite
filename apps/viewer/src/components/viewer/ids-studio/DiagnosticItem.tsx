@@ -22,7 +22,7 @@ const ICON = { error: OctagonX, warning: AlertTriangle, info: Info } as const;
 /** Ink for all three: the icon shape and the word carry the severity (IFClite). */
 const TONE: Record<LintSeverity, string> = { error: 'text-foreground', warning: 'text-foreground', info: 'text-muted-foreground' };
 export const SEVERITY_LABEL: Record<LintSeverity, TranslationKey> = {
-  error: 'idsStudio.diagnostics.severity.error', warning: 'idsStudio.diagnostics.severity.warning', info: 'idsStudio.diagnostics.severity.info',
+  error: 'common.error', warning: 'idsStudio.diagnostics.severity.warning', info: 'idsStudio.diagnostics.severity.info',
 };
 
 export function SeverityIcon({ severity, className }: { severity: LintSeverity; className?: string }) {
@@ -82,7 +82,7 @@ export function DiagnosticItem({ diagnostic, focusable = false }: { diagnostic: 
       <div className="flex gap-1">
         <Button size="sm" className="h-6 px-2 text-2xs" disabled={!changes.ok}
           onClick={() => { if (dispatch(fix.ops, { label: fix.label }).ok) setPreview(null); }}>{t('idsStudio.diagnostics.applyFix')}</Button>
-        <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={() => setPreview(null)}>{t('idsStudio.diagnostics.cancelFix')}</Button>
+        <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={() => setPreview(null)}>{t('common.cancel')}</Button>
       </div>
     </section>}
   </li>;

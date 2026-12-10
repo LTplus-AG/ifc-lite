@@ -31,19 +31,19 @@ export interface ProfileField {
 
 const f = (name: string, labelKey: TranslationKey): ProfileField => ({ name, labelKey });
 
-const WIDTH = f('OverallWidth', 'profileSection.field.overallWidth');
+const WIDTH = f('OverallWidth', 'common.width');
 const DEPTH = f('OverallDepth', 'profileSection.field.overallDepth');
 
 /** The dimensions each kind asks for (the mandatory ones; fillet radii stay out of the picker). */
 export const PROFILE_FIELDS: Readonly<Record<ProfileSectionType, readonly ProfileField[]>> = {
-  Rectangle: [f('XDim', 'profileSection.field.width'), f('YDim', 'profileSection.field.height')],
+  Rectangle: [f('XDim', 'common.width'), f('YDim', 'common.height')],
   I: [WIDTH, DEPTH, f('WebThickness', 'profileSection.field.web'), f('FlangeThickness', 'profileSection.field.flange')],
-  L: [f('Width', 'profileSection.field.width'), f('Depth', 'profileSection.field.depth'), f('Thickness', 'profileSection.field.thickness')],
+  L: [f('Width', 'common.width'), f('Depth', 'profileSection.field.depth'), f('Thickness', 'profileSection.field.thickness')],
   T: [f('FlangeWidth', 'profileSection.field.flangeWidth'), f('Depth', 'profileSection.field.depth'), f('WebThickness', 'profileSection.field.web'), f('FlangeThickness', 'profileSection.field.flange')],
   U: [f('FlangeWidth', 'profileSection.field.flangeWidth'), f('Depth', 'profileSection.field.depth'), f('WebThickness', 'profileSection.field.web'), f('FlangeThickness', 'profileSection.field.flange')],
-  C: [f('Width', 'profileSection.field.width'), f('Depth', 'profileSection.field.depth'), f('WallThickness', 'profileSection.field.wall'), f('Girth', 'profileSection.field.girth')],
+  C: [f('Width', 'common.width'), f('Depth', 'profileSection.field.depth'), f('WallThickness', 'profileSection.field.wall'), f('Girth', 'profileSection.field.girth')],
   Circle: [f('Radius', 'profileSection.field.radius')],
-  RectangleHollow: [f('XDim', 'profileSection.field.width'), f('YDim', 'profileSection.field.height'), f('WallThickness', 'profileSection.field.wall')],
+  RectangleHollow: [f('XDim', 'common.width'), f('YDim', 'common.height'), f('WallThickness', 'profileSection.field.wall')],
   CircleHollow: [f('Radius', 'profileSection.field.radius'), f('WallThickness', 'profileSection.field.wall')],
 };
 

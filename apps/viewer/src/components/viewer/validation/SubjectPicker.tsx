@@ -144,7 +144,7 @@ export function SubjectPicker({ subject, onChange, singleValuedOnly, onlyKinds, 
           />
           <span className="text-muted-foreground">.</span>
           <ComboInput
-            placeholder={t('validationEditor.subjectPicker.propertyNamePlaceholder')}
+            placeholder={t('common.property')}
             aria-label={t('validationEditor.subjectPicker.propertyNameInputLabel')}
             value={subject.propertyName}
             options={propNames}
@@ -168,7 +168,7 @@ export function SubjectPicker({ subject, onChange, singleValuedOnly, onlyKinds, 
           />
           <span className="text-muted-foreground">.</span>
           <ComboInput
-            placeholder={t('validationEditor.subjectPicker.quantityNamePlaceholder')}
+            placeholder={t('common.quantity')}
             aria-label={t('validationEditor.subjectPicker.quantityNameInputLabel')}
             value={subject.quantityName}
             options={qtyNames}

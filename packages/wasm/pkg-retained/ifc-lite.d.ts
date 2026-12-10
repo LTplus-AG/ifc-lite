@@ -1105,8 +1105,10 @@ export class IfcAPI {
      */
     inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
     /**
-     * Mesh one leaf tile (or sub-batch of `<= 256` products) from the active
-     * `SparseSource` arena into compact WebGPU-ready pages + instanced records.
+     * Mesh one leaf tile (`<= 256` products) from the active `SparseSource` arena.
+     * When `plane_angle_to_radians` is omitted, resolves from installed
+     * `IfcProject`/`IfcUnitAssignment` records (defaulting to `1.0` rad if absent,
+     * so degree models without installed unit records must pass it explicitly).
      */
     meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_proto_hashes: Uint32Array | number[]): any;
     /**
@@ -1732,8 +1734,10 @@ export class IfcAPI {
     /**
      * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
      * records whose `expressId` appears in `wanted_ids` directly into the
-     * active `SparseSource` arena. Returns the actual newly installed record
-     * count, or throws if no sparse session is active (`sparseBegin` not called).
+     * active `SparseSource` arena. Precondition: `chunk` must begin at a STEP
+     * record boundary (not mid-comment or mid-record); whole-file input and
+     * record-boundary slices are valid. Returns newly installed record count,
+     * or throws if `sparseBegin` was not called.
      */
     sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
     /**

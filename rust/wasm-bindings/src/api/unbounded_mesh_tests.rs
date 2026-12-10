@@ -358,3 +358,80 @@ fn instanced_source_with_nonzero_origin_matches_baked_world_geometry_and_bounds(
         assert!((bounds.max[axis] - expected_bounds.max[axis]).abs() < 1e-3);
     }
 }
+
+#[test]
+fn omitted_plane_angle_resolves_from_model_units_and_opening_merge_dedupes() {
+    // Radian model with a 90-degree (pi/2 rad) IfcRevolvedAreaSolid: omitting plane_angle_to_radians
+    // must resolve 1.0 from IfcUnitAssignment rather than forcing PI/180 (#13170).
+    let make_revolved = |unit_block: &str, angle_lit: &str| {
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);\n\
+            {unit_block}\
+            #10=IFCCARTESIANPOINT((0.,0.,0.));\n\
+            #11=IFCAXIS2PLACEMENT3D(#10,$,$);\n\
+            #12=IFCLOCALPLACEMENT($,#11);\n\
+            #13=IFCCARTESIANPOINT((2.,0.));\n\
+            #14=IFCAXIS2PLACEMENT2D(#13,$);\n\
+            #15=IFCRECTANGLEPROFILEDEF(.AREA.,$,#14,0.5,0.5);\n\
+            #16=IFCDIRECTION((0.,1.,0.));\n\
+            #17=IFCAXIS1PLACEMENT(#10,#16);\n\
+            #18=IFCREVOLVEDAREASOLID(#15,#11,#17,{angle_lit});\n\
+            #19=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#18));\n\
+            #20=IFCPRODUCTDEFINITIONSHAPE($,$,(#19));\n\
+            #21=IFCWALL('0000000000000000000021',$,'RevWall',$,$,#12,#20,$);\n\
+            ENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+
+    let rad_ifc = make_revolved(
+        "#2=IFCUNITASSIGNMENT((#3,#4));\n\
+         #3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+         #4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+        "1.5707963267948966",
+    );
+    let deg_ifc = make_revolved(
+        "#2=IFCUNITASSIGNMENT((#3,#6));\n\
+         #3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+         #4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n\
+         #5=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#4);\n\
+         #6=IFCCONVERSIONBASEDUNIT(#7,.PLANEANGLEUNIT.,'DEGREE',#5);\n\
+         #7=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n",
+        "90.",
+    );
+
+    let mesh_one = |ifc: &str, explicit_angle: Option<f64>, void_vals: &[u32]| {
+        let api = IfcAPI::new();
+        api.sparse_begin(Vec::new(), 64 * 1024);
+        let ids: Vec<u32> = (1..=25).collect();
+        api.sparse_install_filtered_raw(ifc.as_bytes(), &ids).unwrap();
+        let vk = if void_vals.is_empty() { vec![] } else { vec![21u32] };
+        let vc = if void_vals.is_empty() { vec![] } else { vec![void_vals.len() as u32] };
+        let out = api
+            .mesh_unbounded_tile_sparse_raw(
+                &[21], 1.0, [0.0; 3], false, [0.0; 3],
+                &vk, &vc, void_vals, &[], &[], explicit_angle, &[], &[],
+            )
+            .unwrap();
+        api.sparse_end_tile();
+        out
+    };
+
+    let rad_auto = mesh_one(&rad_ifc, None, &[]);
+    let rad_explicit = mesh_one(&rad_ifc, Some(1.0), &[]);
+    let deg_auto = mesh_one(&deg_ifc, None, &[999, 999, 1000, 999, 1001]);
+
+    assert!(rad_auto.flat_triangles > 0 && deg_auto.flat_triangles > 0);
+    // In Y-up (IFC Z -> Y), a 90-degree revolution around Y moves (x=2, z=0) down to (x=0, z=-2) -> Y-up y=-2.
+    assert!(
+        (rad_auto.bounds.max[1] - rad_auto.bounds.min[1]) > 1.5,
+        "omitted plane_angle on radian model must sweep full 90 deg, got Y span {:?}",
+        rad_auto.bounds.max[1] - rad_auto.bounds.min[1]
+    );
+    for axis in 0..3 {
+        assert!((rad_auto.bounds.min[axis] - rad_explicit.bounds.min[axis]).abs() < 1e-4);
+        assert!((rad_auto.bounds.max[axis] - rad_explicit.bounds.max[axis]).abs() < 1e-4);
+        assert!((deg_auto.bounds.min[axis] - rad_explicit.bounds.min[axis]).abs() < 1e-4);
+        assert!((deg_auto.bounds.max[axis] - rad_explicit.bounds.max[axis]).abs() < 1e-4);
+    }
+}

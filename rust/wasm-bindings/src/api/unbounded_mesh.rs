@@ -59,16 +59,20 @@ impl IfcAPI {
 
     /// Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
     /// records whose `expressId` appears in `wanted_ids` directly into the
-    /// active `SparseSource` arena. Returns the actual newly installed record
-    /// count, or throws if no sparse session is active (`sparseBegin` not called).
+    /// active `SparseSource` arena. Precondition: `chunk` must begin at a STEP
+    /// record boundary (not mid-comment or mid-record); whole-file input and
+    /// record-boundary slices are valid. Returns newly installed record count,
+    /// or throws if `sparseBegin` was not called.
     #[wasm_bindgen(js_name = sparseInstallFiltered)]
     pub fn sparse_install_filtered(&self, chunk: &[u8], wanted_ids: &[u32]) -> Result<u32, JsValue> {
         self.sparse_install_filtered_raw(chunk, wanted_ids)
             .map_err(JsValue::from_str)
     }
 
-    /// Mesh one leaf tile (or sub-batch of `<= 256` products) from the active
-    /// `SparseSource` arena into compact WebGPU-ready pages + instanced records.
+    /// Mesh one leaf tile (`<= 256` products) from the active `SparseSource` arena.
+    /// When `plane_angle_to_radians` is omitted, resolves from installed
+    /// `IfcProject`/`IfcUnitAssignment` records (defaulting to `1.0` rad if absent,
+    /// so degree models without installed unit records must pass it explicitly).
     #[wasm_bindgen(js_name = meshUnboundedTileSparse)]
     #[allow(clippy::too_many_arguments)]
     pub fn mesh_unbounded_tile_sparse(
@@ -100,9 +104,7 @@ impl IfcAPI {
         wanted_ids: &[u32],
     ) -> Result<u32, &'static str> {
         self.with_sparse(|session| {
-            if wanted_ids.is_empty() || chunk.is_empty() {
-                return 0;
-            }
+            if wanted_ids.is_empty() || chunk.is_empty() { return 0; }
             let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
                 Cow::Borrowed(wanted_ids)
             } else {
@@ -118,9 +120,7 @@ impl IfcAPI {
                     triples.push((id, start, end.saturating_sub(start)));
                 }
             }
-            if triples.is_empty() {
-                return 0;
-            }
+            if triples.is_empty() { return 0; }
             let before = session.source.stats().installed_records_total;
             session.source.install(&triples, chunk);
             (session.source.stats().installed_records_total - before) as u32
@@ -186,8 +186,9 @@ impl IfcAPI {
         );
         for (host, openings) in ifc_lite_processing::prepass::voids_from_flat(void_keys, void_counts, void_values) {
             let dst = resolved.void_index.entry(host).or_default();
+            let mut seen: FxHashSet<u32> = dst.iter().copied().collect();
             for op in openings {
-                if !dst.contains(&op) { dst.push(op); }
+                if seen.insert(op) { dst.push(op); }
             }
         }
         for (gid, color) in ifc_lite_processing::prepass::style_colors_from_flat(style_ids, style_colors) {
@@ -223,11 +224,7 @@ impl IfcAPI {
             None
         } else {
             let mut plan = FxHashMap::default();
-            for &rm_id in known_rep_map_ids {
-                // Template item id `0` never matches a real IfcMappedItem, so every
-                // occurrence uses the canonical shared mesh in `mapped_cache`.
-                plan.insert(rm_id, (1000u32, 0u32));
-            }
+            for &rm_id in known_rep_map_ids { plan.insert(rm_id, (1000u32, 0u32)); }
             Some(Arc::new(plan))
         };
         let mapped_cache: SharedMappedItemCache = GeometryRouter::new_mapped_item_cache();
@@ -267,7 +264,8 @@ impl IfcAPI {
         known_rep_map_ids: &[u32], built_proto_hashes: &[u32],
     ) -> PackedTileMesh {
         let mut decoder = EntityDecoder::with_sparse_index(content, sparse_index).with_strict_reals();
-        decoder.seed_unit_scales(unit_scale, plane_angle_to_radians.unwrap_or(std::f64::consts::PI / 180.0));
+        let plane_angle = plane_angle_to_radians.unwrap_or_else(|| self.get_or_resolve_plane_angle(&mut decoder));
+        decoder.seed_unit_scales(unit_scale, plane_angle);
         decoder.reserve_cache(jobs.len() * 2);
 
         let style = self.resolve_tile_prepass(

@@ -19,6 +19,7 @@ import {
   SURFACE_SWEEP_STRIDE_WORDS,
 } from './types.js';
 import { buildWgslSweepEarClip, wgslCommonPrelude } from './wgsl-common.js';
+import { buildWgslHoleBridge } from './wgsl-hole-bridge.js';
 
 export const surfaceCurveSweepWgsl = /* wgsl */ `
 ${wgslCommonPrelude}
@@ -49,6 +50,7 @@ const STRIDE: u32 = ${SURFACE_SWEEP_STRIDE_WORDS}u;
 const MAX_SWEEP_POLY: u32 = ${MAX_SWEEP_POLY_VERTS}u;
 const MAX_HOLES: u32 = ${MAX_SWEEP_HOLES}u;
 
+${buildWgslHoleBridge(MAX_SWEEP_POLY_VERTS, MAX_SWEEP_HOLES, false)}
 ${buildWgslSweepEarClip(MAX_SWEEP_POLY_VERTS)}
 
 fn evalStation(frameOff: u32, st: u32, p2: vec2<f32>) -> vec3<f32> {
@@ -125,7 +127,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
   let m = loadAffine(b + 16u);
   let flip = affineDet(m) < 0.0;
 
-  var invalid = outerCount < 3u || outerCount > MAX_SWEEP_POLY || holeCount > MAX_HOLES || frameCount < 2u || (!closed && holeCount > 0u);
+  var invalid = outerCount < 3u || outerCount > MAX_SWEEP_POLY || holeCount > MAX_HOLES || frameCount < 2u || (closed && frameCount < 3u);
   var pts: array<vec2<f32>, ${MAX_SWEEP_POLY_VERTS}>;
   var totalPts: u32 = 0u;
   if (!invalid) {
@@ -152,7 +154,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
   }
 
   let strips = select(frameCount - 1u, frameCount, closed);
-  let needTris = strips * totalPts * 2u + select(2u * (outerCount - 2u), 0u, closed);
+  let bridgedPts = totalPts + select(2u * hc, 0u, closed);
+  if (!invalid && !closed && bridgedPts > MAX_SWEEP_POLY) { invalid = true; }
+  let capTriPair = select(0u, 2u * (bridgedPts - 2u), !closed && bridgedPts >= 3u);
+  let needTris = strips * totalPts * 2u + capTriPair;
   if (invalid || needTris * 3u > vBudget || needTris * 3u > iBudget) { invalid = true; }
 
   var vCur = vStart;
@@ -189,9 +194,15 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     if (!closed) {
       var ring: array<u32, ${MAX_SWEEP_POLY_VERTS}>;
       for (var i: u32 = 0u; i < outerCount; i = i + 1u) { ring[i] = i; }
+      var ringLen = outerCount;
       var capTris: array<u32, ${MAX_SWEEP_POLY_VERTS * 3}>;
-      let triCnt = earClipCcw(&pts, &ring, outerCount, &capTris);
-      if (triCnt + 2u != outerCount) {
+      var capOk = bridgeHolesIntoRing(&pts, &ring, &ringLen, &hStarts, &hCounts, hc);
+      var triCnt: u32 = 0u;
+      if (capOk) {
+        triCnt = earClipCcw(&pts, &ring, ringLen, &capTris);
+        capOk = (triCnt + 2u == ringLen);
+      }
+      if (!capOk) {
         fallbackFlags[idx] = 1u;
         vCur = vStart;
         iCur = iStart;

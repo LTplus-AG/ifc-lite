@@ -48,6 +48,7 @@ on:
       - 'rust/export/**'
       - 'rust/geometry/**'
       - 'rust/geometry-runtime/**'
+      - 'rust/ifcx-kernel/**'
       - 'rust/landxml/**'
       - 'rust/processing/**'
       - 'rust/retained-native/**'

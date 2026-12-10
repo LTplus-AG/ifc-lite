@@ -19,6 +19,8 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
   const killers = new Map<string, { error: unknown; at: number }>();
 
   async function attempt(input: WorkerInput, retry: boolean): Promise<WorkerResult> {
+    // Also checked on retry, so a request queued at dispose() starts no new worker.
+    if (disposed) throw new Error('IFCX evaluator is disposed');
     // A dead worker is replaced, except a failed start while it is cooling down.
     const diedAt = client?.diedAt;
     if (!client || (diedAt !== undefined && (client.started || !cooling(diedAt)))) {
@@ -28,10 +30,17 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
     try {
       return await current.evaluate(input);
     } catch (error) {
-      if (current.killedBy === input) killers.set(input.definitionDigest, { error, at: Date.now() });
-      // Queued behind the request that killed the worker: it never ran, so try a fresh one.
-      else if (retry && current.started && error instanceof EvaluatorUnavailableError
-        && !killers.has(input.definitionDigest)) return attempt(input, false);
+      if (current.killedBy === input) {
+        for (const [digest, { at }] of killers) if (!cooling(at)) killers.delete(digest);
+        killers.set(input.definitionDigest, { error, at: Date.now() });
+        throw error;
+      }
+      if (!(error instanceof EvaluatorUnavailableError) || !current.started) throw error;
+      // Queued behind the request that killed the worker: same definition, same cause.
+      const killer = killers.get(input.definitionDigest);
+      if (killer) throw killer.error;
+      // Otherwise it never ran, so try once on a fresh worker.
+      if (retry) return attempt(input, false);
       throw error;
     }
   }

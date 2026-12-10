@@ -144,3 +144,20 @@ test('#13035 a failed start cools down instead of starting a worker per occurren
     mock.restoreAll();
   }
 });
+
+test('#13035 dispose() with queued work starts no new worker', async () => {
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ createWorker: () => {
+    starts++;
+    return new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
+  } });
+  const running = evaluator.evaluate(request(1));
+  const queued = evaluator.evaluate({ ...request(2), definitionDigest: 'sha256-other' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  evaluator.dispose();
+  for (const result of await Promise.allSettled([running, queued])) {
+    assert.equal(result.status, 'rejected');
+    assert.match(String(result.reason), /disposed/);
+  }
+  assert.equal(starts, 1);
+});

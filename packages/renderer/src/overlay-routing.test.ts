@@ -137,6 +137,12 @@ describe('user-faded entities stay transparent (#13179)', () => {
     assert.strictEqual(shouldRouteBatchTransparent(0.3, [7], red, faded), true);
     assert.strictEqual(shouldRouteBatchTransparent(1.0, [7], red, faded), false, 'an opaque alpha wins');
   });
+  it('the promotion split leaves a user-faded id out of the promoted half', () => {
+    const both: Overrides = new Map([[7, [1, 0, 0, 1]], [8, [0, 1, 0, 1]]]);
+    const split = splitVisibleIdsByPromotion([7, 8], both, faded);
+    assert.deepStrictEqual([...split!.promoted], [8]);
+    assert.deepStrictEqual([...split!.remaining], [7]);
+  });
 });
 
 describe('splitVisibleIdsByPromotion', () => {

@@ -137,13 +137,14 @@ export function shouldRouteBatchTransparent(
 export function splitVisibleIdsByPromotion(
   visibleIds: Iterable<number>,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): { promoted: Set<number>; remaining: Set<number> } | null {
   if (colorOverrides == null || colorOverrides.size === 0) return null;
   const promoted = new Set<number>();
   const remaining = new Set<number>();
   for (const id of visibleIds) {
     const o = colorOverrides.get(id);
-    if (o != null && o[3] >= OVERRIDE_PROMOTION_MIN_ALPHA) promoted.add(id);
+    if (o != null && o[3] >= OVERRIDE_PROMOTION_MIN_ALPHA && !userFaded?.(id)) promoted.add(id);
     else remaining.add(id);
   }
   if (promoted.size === 0) return null;

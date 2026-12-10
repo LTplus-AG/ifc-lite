@@ -100,6 +100,9 @@ export class XRayAlpha {
   private readonly ghostExcept: ReadonlySet<number> | null;
   private readonly ghostAlpha: number;
   private readonly selected: ReadonlySet<number>;
+  /** Whether a `transparencyOverrides` entry fades this unselected entity (#13179);
+   *  undefined when there are no overrides, so callers skip the per-id test. */
+  readonly fades: ((expressId: number) => boolean) | undefined;
   // Resolved-per-batch results. Classification and the uniform write both need
   // them each frame, and recomputing would walk every id twice per batch.
   // Each answer carries the id count it was computed for: a compact page (compact-store.ts) is one
@@ -114,6 +117,12 @@ export class XRayAlpha {
     this.ghostAlpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
     this.selected = new Set(selectedExpressIds);
     this.active = this.overrides != null || this.ghostExcept != null;
+    const overrides = this.overrides;
+    const selected = this.selected;
+    this.fades = overrides == null ? undefined : (id) => {
+      const a = overrides.get(id);
+      return a !== undefined && a < OPAQUE_ALPHA_CUTOFF && !selected.has(id);
+    };
   }
 
   /**
@@ -129,12 +138,6 @@ export class XRayAlpha {
     if (this.ghostExcept != null && !this.ghostExcept.has(expressId)) return this.ghostAlpha;
     return fallback;
   }
-
-  /** Whether a `transparencyOverrides` entry fades this unselected entity (#13179). */
-  readonly fades = (expressId: number): boolean => {
-    const a = this.overrides?.get(expressId);
-    return a !== undefined && a < OPAQUE_ALPHA_CUTOFF && !this.selected.has(expressId);
-  };
 
   /**
    * Alpha for a batch drawn WHOLE: the minimum override alpha across its

@@ -30,8 +30,8 @@ function groupAlphas(groups: { alpha: number; ids: Set<number> }[] | null): [num
 describe('XRayAlpha.fades (#13179)', () => {
   it('is true only for an unselected id the overrides fade', () => {
     const xray = new XRayAlpha({ transparencyOverrides: new Map([[1, 0.3], [2, 0.3], [3, 1]]) }, new Set([2]));
-    assert.deepEqual([1, 2, 3, 4].map(xray.fades), [true, false, false, false]);
-    assert.equal(new XRayAlpha({ ghostExceptIds: new Set([1]) }, NONE).fades(5), false, 'an X-Ray ghost is not a user fade');
+    assert.deepEqual([1, 2, 3, 4].map(xray.fades!), [true, false, false, false]);
+    assert.equal(new XRayAlpha({ ghostExceptIds: new Set([1]) }, NONE).fades, undefined, 'an X-Ray ghost is not a user fade');
   });
 });
 

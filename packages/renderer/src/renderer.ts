@@ -2402,8 +2402,8 @@ export class Renderer {
                 // `paint` = a depth-writing opaque draw: colour overrides shade it from the
                 // entity colour table (#6076); transparent draws keep their own colour.
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                // 'faded': a transparent draw, painted only when the user faded an id in it (#13179).
-                const renderBatch = (batch: typeof allBatchedMeshes[0], paint: boolean | 'faded' = false) => {
+                // A transparent draw is painted only when the user faded an id in it, keeping its alpha (#13179).
+                const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 
                     // Patch the per-batch colour, and the material its AUTHORED
@@ -2433,10 +2433,10 @@ export class Renderer {
                     tpl[58] = qz ? qz.min[2] : 0;
                     tpl[59] = qz ? qz.step : 0;
 
-                    const keepAlpha = paint === 'faded';
-                    const painted = paint !== false && batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!keepAlpha || batchEntities(drawnPart(batch)).some(xray.fades));
-                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, keepAlpha);
+                    const fades = xray.fades;
+                    const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
+                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).some(fades)));
+                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit
                     this.uniformOverrideU32.fill(0);
@@ -2470,7 +2470,7 @@ export class Renderer {
                 sortOpaqueFrontToBack(opaqueBatches, this.camera.getPosition());
                 for (const batch of opaqueBatches) {
                     bindPipeline(pipeFor(batch, 'opaque'));
-                    renderBatch(batch, true);
+                    renderBatch(batch, false);
                 }
                 if (this.drawStream.engaged) {
                     tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY;
@@ -2679,13 +2679,13 @@ export class Renderer {
                             // so culling punched holes (wall read hollow). See the
                             // full-batch path above.
                             bindPipeline(pipeFor(subBatch, 'opaque'));
-                            renderBatch(subBatch, true); // one draw call for the whole subset
+                            renderBatch(subBatch, false); // one draw call for the whole subset
                         }
                     }
                     if (transparentSubBatches.length > 0) holdGlass(true);
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
-                        renderBatch(subBatch, 'faded');
+                        renderBatch(subBatch, true);
                     }
                 }
 
@@ -2731,7 +2731,7 @@ export class Renderer {
                 if (transparentBatches.length > 0) {
                     for (const batch of transparentBatches) {
                         bindPipeline(pipeFor(batch, 'transparent'));
-                        renderBatch(batch, 'faded');
+                        renderBatch(batch, true);
                     }
                 }
 

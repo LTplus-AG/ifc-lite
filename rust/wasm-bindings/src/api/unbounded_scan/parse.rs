@@ -11,19 +11,33 @@ use ifc_lite_processing::style::default_color_for_type;
 
 pub(super) const REL_PROPS: u8 = 1;
 pub(super) const REL_TYPES: u8 = 2;
-pub(super) const REL_VOIDS: u8 = 3;
-pub(super) const REL_MATERIALS: u8 = 4;
-pub(super) const REL_STYLED_ITEM: u8 = 5;
-pub(super) const REL_INDEXED_MAP: u8 = 6;
-pub(super) const REL_AGGREGATES: u8 = 7;
-pub(super) const REL_CONTAINED: u8 = 8;
+pub(super) const REL_MATERIALS: u8 = 3;
+pub(super) const REL_AGGREGATES: u8 = 4;
+pub(super) const REL_CONTAINED: u8 = 5;
+pub(super) const REL_VOIDS: u8 = 6;
+pub(super) const REL_STYLED_ITEM: u8 = 7;
+pub(super) const REL_INDEXED_MAP: u8 = 8;
 pub(super) const REL_INDEXED_TEXTURE_MAP: u8 = 9;
 pub const SPATIAL_PROJECT: u8 = 1;
+#[cfg(test)]
 pub const SPATIAL_SITE: u8 = 2;
+#[cfg(test)]
 pub const SPATIAL_BUILDING: u8 = 3;
 pub const SPATIAL_STOREY: u8 = 4;
-pub const SPATIAL_FACILITY: u8 = 5;
-pub const SPATIAL_FACILITY_PART: u8 = 6;
+pub(super) const K_SPATIAL_FIRST: u8 = 10;
+pub(super) const K_SPATIAL_LAST: u8 = 15;
+pub(super) const K_SKIP_BODY: u8 = 16;
+pub(super) const K_POINT: u8 = 17;
+pub(super) const K_DIR: u8 = 18;
+pub(super) const K_AXIS3D: u8 = 19;
+pub(super) const K_AXIS2D: u8 = 20;
+pub(super) const K_LOCAL_PLACE: u8 = 21;
+pub(super) const K_REP_MAP: u8 = 22;
+pub(super) const K_MAPPED_ITEM: u8 = 23;
+pub(super) const K_SHAPE_REP: u8 = 24;
+pub(super) const K_PROD_SHAPE: u8 = 25;
+pub(super) const K_UNIT_ASSIGN: u8 = 26;
+pub(super) const K_OPENING: u8 = 27;
 pub(super) const IDENTITY_AFFINE: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 /// Outcome of reading an optional `#id` attribute: distinguishes explicit `$`/`*`
@@ -120,13 +134,13 @@ pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
 
 #[inline(never)]
 fn parse_hash_digits(s: &[u8], start: usize) -> (Option<u32>, usize) {
-    let (mut i, mut val, mut digits) = (start, 0u64, 0usize);
+    let (mut i, mut acc) = (start, 0u64);
     while let Some(&d) = s.get(i) {
         if !d.is_ascii_digit() { break; }
-        if digits < 12 { val = val.saturating_mul(10).saturating_add(u64::from(d - b'0')); }
-        digits += 1; i += 1;
+        if acc <= 0xFFFF_FFFF { acc = acc * 10 + u64::from(d - b'0'); }
+        i += 1;
     }
-    let id = (digits > 0 && digits <= 10 && val > 0).then(|| u32::try_from(val).ok()).flatten();
+    let id = (i > start && acc > 0 && acc <= 0xFFFF_FFFF).then_some(acc as u32);
     (id, i)
 }
 
@@ -197,8 +211,13 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
     let (mut i, mut safe_end, mut hex_unit, mut hex_count) = (str_start, str_start, 0usize, 0usize);
     let len = body.len();
     while let Some(&b) = body.get(i) {
+        let b1 = body.get(i + 1).copied().unwrap_or(0);
+        let b2 = body.get(i + 2).copied().unwrap_or(0);
+        let b3 = body.get(i + 3).copied().unwrap_or(0);
         if hex_unit != 0 {
-            if body.get(i..).is_some_and(|s| s.starts_with(b"\\X0\\")) { hex_unit = 0; i += 4; safe_end = i; continue; }
+            if b == b'\\' && b1 == b'X' && b2 == b'0' && b3 == b'\\' {
+                hex_unit = 0; i += 4; safe_end = i; continue;
+            }
             if b == b'\\' { break; }
             i += 1;
             if b.is_ascii_hexdigit() {
@@ -208,19 +227,17 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
             continue;
         }
         match b {
-            b'\'' if body.get(i + 1) == Some(&b'\'') => { i += 2; safe_end = i; }
+            b'\'' if b1 == b'\'' => { i += 2; safe_end = i; }
             b'\'' => break,
-            b'\\' => match body.get(i + 1) {
-                Some(b'\\') => { i += 2; safe_end = i; }
-                Some(b'S') if body.get(i + 2) == Some(&b'\\') && i + 3 < len => { i += 4; safe_end = i; }
-                Some(b'P') if body.get(i + 3) == Some(&b'\\') => { i += 4; safe_end = i; }
-                Some(b'X') => match body.get(i + 2) {
-                    Some(b'\\') if i + 4 < len => { i += 5; safe_end = i; }
-                    Some(b'2') if body.get(i + 3) == Some(&b'\\') => { hex_unit = 4; hex_count = 0; i += 4; safe_end = i; }
-                    Some(b'4') if body.get(i + 3) == Some(&b'\\') => { hex_unit = 8; hex_count = 0; i += 4; safe_end = i; }
-                    Some(b'0') if body.get(i + 3) == Some(&b'\\') => { i += 4; safe_end = i; }
-                    _ => break,
-                },
+            b'\\' => match b1 {
+                b'\\' => { i += 2; safe_end = i; }
+                b'S' if b2 == b'\\' && i + 3 < len => { i += 4; safe_end = i; }
+                b'P' if b3 == b'\\' => { i += 4; safe_end = i; }
+                b'X' if b2 == b'\\' && i + 4 < len => { i += 5; safe_end = i; }
+                b'X' if b3 == b'\\' && matches!(b2, b'2' | b'4' | b'0') => {
+                    if b2 != b'0' { hex_unit = if b2 == b'2' { 4 } else { 8 }; hex_count = 0; }
+                    i += 4; safe_end = i;
+                }
                 _ => break,
             },
             _ => { i += 1; safe_end = i; }
@@ -242,19 +259,35 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
         i += if b == b'\'' && inner.get(i + 1) == Some(&b'\'') { 2 } else { 1 };
         raw.push(b);
     }
-    let unescaped = String::from_utf8_lossy(&raw);
-    let decoded = decode_ifc_string(&unescaped);
+    let mut decoded = decode_ifc_string(&String::from_utf8_lossy(&raw)).into_owned();
     let mut end = decoded.len().min(256);
     while end > 0 && !decoded.is_char_boundary(end) { end -= 1; }
-    Some(decoded.get(..end).unwrap_or("").to_owned())
+    decoded.truncate(end);
+    Some(decoded)
+}
+
+#[inline(never)]
+fn parse_step_i64(lit: &[u8]) -> Option<i64> {
+    let (&first, rest) = lit.split_first()?;
+    let (neg, digits) = if first == b'-' { (true, rest) } else if first == b'+' { (false, rest) } else { (false, lit) };
+    let mut val: i64 = 0;
+    for &d in digits { val = val.checked_mul(10)?.checked_sub(i64::from(d - b'0'))?; }
+    if neg { Some(val) } else { val.checked_neg() }
 }
 
 #[inline(never)]
 fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
     let start = skip_trivia(bytes, i)?;
     let len = step_numeric_literal_len(bytes.get(start..)?)?;
-    let val: f64 = core::str::from_utf8(bytes.get(start..start + len)?).ok()?.parse().ok()?;
-    val.is_finite().then_some((val, skip_trivia(bytes, start + len)?))
+    let lit = bytes.get(start..start + len)?;
+    let is_real = find_byte(lit, b'.').is_some() || find_byte(lit, b'e').is_some() || find_byte(lit, b'E').is_some();
+    let val = if is_real {
+        let v: f64 = core::str::from_utf8(lit).ok()?.parse().ok()?;
+        v.is_finite().then_some(v)?
+    } else {
+        parse_step_i64(lit)? as f64
+    };
+    Some((val, skip_trivia(bytes, start + len)?))
 }
 
 /// Parse an optional numeric `f64` attribute at `slot` using the canonical STEP number grammar.
@@ -293,47 +326,55 @@ pub(super) fn parse_vec3_body(body: &[u8]) -> Option<[f64; 3]> {
 }
 
 #[inline(never)]
-pub(super) fn rel_kind(ty: &IfcType) -> u8 {
+pub(super) fn classify_type(ty: &IfcType) -> u8 {
     match ty {
         IfcType::IfcRelDefinesByProperties => REL_PROPS,
         IfcType::IfcRelDefinesByType => REL_TYPES,
-        IfcType::IfcRelVoidsElement => REL_VOIDS,
         IfcType::IfcRelAssociatesMaterial => REL_MATERIALS,
+        IfcType::IfcRelAggregates => REL_AGGREGATES,
+        IfcType::IfcRelContainedInSpatialStructure => REL_CONTAINED,
+        IfcType::IfcRelVoidsElement => REL_VOIDS,
         IfcType::IfcStyledItem => REL_STYLED_ITEM,
         IfcType::IfcIndexedColourMap => REL_INDEXED_MAP,
         IfcType::IfcIndexedTextureMap
         | IfcType::IfcIndexedTriangleTextureMap
         | IfcType::IfcIndexedPolygonalTextureMap => REL_INDEXED_TEXTURE_MAP,
-        IfcType::IfcRelAggregates => REL_AGGREGATES,
-        IfcType::IfcRelContainedInSpatialStructure => REL_CONTAINED,
-        _ => 0,
-    }
-}
-
-#[inline]
-pub(super) fn stream_rel_kind(ty: &IfcType) -> u8 {
-    match rel_kind(ty) {
-        rk @ (REL_PROPS | REL_TYPES | REL_MATERIALS | REL_AGGREGATES | REL_CONTAINED) => rk,
-        _ => 0,
-    }
-}
-
-#[inline(never)]
-pub(super) fn body_cap_for_type(ty: &IfcType) -> usize {
-    match rel_kind(ty) {
-        REL_PROPS | REL_TYPES | REL_MATERIALS | REL_AGGREGATES | REL_CONTAINED => return 128,
-        REL_VOIDS | REL_STYLED_ITEM | REL_INDEXED_MAP | REL_INDEXED_TEXTURE_MAP => return 4096,
-        _ => {}
-    }
-    match ty {
+        IfcType::IfcProject => K_SPATIAL_FIRST,
+        IfcType::IfcSite => K_SPATIAL_FIRST + 1,
+        IfcType::IfcBuilding => K_SPATIAL_FIRST + 2,
+        IfcType::IfcBuildingStorey => K_SPATIAL_FIRST + 3,
+        IfcType::IfcFacility | IfcType::IfcBridge | IfcType::IfcRoad
+        | IfcType::IfcRailway | IfcType::IfcMarineFacility => K_SPATIAL_FIRST + 4,
+        IfcType::IfcFacilityPart | IfcType::IfcBridgePart | IfcType::IfcRoadPart
+        | IfcType::IfcRailwayPart | IfcType::IfcMarinePart => K_SPATIAL_LAST,
         IfcType::IfcCartesianPointList3D | IfcType::IfcCartesianPointList2D
         | IfcType::IfcTriangulatedFaceSet | IfcType::IfcPolygonalFaceSet | IfcType::IfcPolyLoop
         | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
         | IfcType::IfcClosedShell | IfcType::IfcOpenShell | IfcType::IfcFacetedBrep
         | IfcType::IfcTextureVertexList | IfcType::IfcIndexedPolygonalFace
         | IfcType::IfcIndexedPolygonalFaceWithVoids | IfcType::IfcBSplineSurfaceWithKnots
-        | IfcType::IfcBSplineCurveWithKnots => 0,
-        IfcType::IfcCartesianPoint | IfcType::IfcDirection => 128,
+        | IfcType::IfcBSplineCurveWithKnots => K_SKIP_BODY,
+        IfcType::IfcCartesianPoint => K_POINT,
+        IfcType::IfcDirection => K_DIR,
+        IfcType::IfcAxis2Placement3D => K_AXIS3D,
+        IfcType::IfcAxis2Placement2D => K_AXIS2D,
+        IfcType::IfcLocalPlacement => K_LOCAL_PLACE,
+        IfcType::IfcRepresentationMap => K_REP_MAP,
+        IfcType::IfcMappedItem => K_MAPPED_ITEM,
+        IfcType::IfcShapeRepresentation => K_SHAPE_REP,
+        IfcType::IfcProductDefinitionShape => K_PROD_SHAPE,
+        IfcType::IfcUnitAssignment => K_UNIT_ASSIGN,
+        IfcType::IfcOpeningElement => K_OPENING,
+        _ => 0,
+    }
+}
+
+#[inline(never)]
+pub(super) fn body_cap_for_kind(k: u8) -> usize {
+    match k {
+        REL_PROPS..=REL_CONTAINED | K_POINT | K_DIR => 128,
+        REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => 4096,
+        K_SKIP_BODY => 0,
         _ => 16_384,
     }
 }
@@ -346,19 +387,4 @@ pub(super) fn default_rgba8_for_type(ty: IfcType) -> u32 {
     let b = (bf.clamp(0.0, 1.0) * 255.0).round() as u32;
     let a = (af.clamp(0.0, 1.0) * 255.0).round() as u32;
     r | (g << 8) | (b << 16) | (a << 24)
-}
-
-#[inline(never)]
-pub(super) fn spatial_node_kind(ty: &IfcType) -> u8 {
-    match ty {
-        IfcType::IfcProject => SPATIAL_PROJECT,
-        IfcType::IfcSite => SPATIAL_SITE,
-        IfcType::IfcBuilding => SPATIAL_BUILDING,
-        IfcType::IfcBuildingStorey => SPATIAL_STOREY,
-        IfcType::IfcFacility | IfcType::IfcBridge | IfcType::IfcRoad
-        | IfcType::IfcRailway | IfcType::IfcMarineFacility => SPATIAL_FACILITY,
-        IfcType::IfcFacilityPart | IfcType::IfcBridgePart | IfcType::IfcRoadPart
-        | IfcType::IfcRailwayPart | IfcType::IfcMarinePart => SPATIAL_FACILITY_PART,
-        _ => 0,
-    }
 }

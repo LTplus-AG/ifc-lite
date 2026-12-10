@@ -49,7 +49,7 @@ impl SectionTracker {
             return;
         }
         if self.keyword == 0 && !self.overflow {
-            let s = &self.tok[..self.tok_len as usize];
+            let s = self.tok.get(..self.tok_len as usize).unwrap_or(&[]);
             self.keyword = if s == b"DATA" {
                 1
             } else if s == b"ENDSEC" {

@@ -71,6 +71,11 @@ fn set_prop(obj: &js_sys::Object, k: &str, v: &JsValue) {
 }
 
 #[inline(never)]
+fn set_f64(obj: &js_sys::Object, k: &str, v: &[f64]) {
+    set_prop(obj, k, &JsValue::from(js_sys::Float64Array::from(v)));
+}
+
+#[inline(never)]
 fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
     let obj = js_sys::Object::new();
     for (k, v) in [
@@ -81,13 +86,21 @@ fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
         set_prop(&obj, k, &JsValue::from(v));
     }
     set_prop(&obj, "truncatedEof", &JsValue::from(out.truncated_eof));
-    for (key, col) in U32_KEYS_PIPE.split('|').zip(out.u32s.iter()) {
-        set_prop(&obj, key, &JsValue::from(js_sys::Uint32Array::from(col.as_slice())));
+    let bytes = U32_KEYS_PIPE.as_bytes();
+    let (mut ks, mut col_idx) = (0usize, 0usize);
+    while let Some(col) = out.u32s.get(col_idx) {
+        let mut ke = ks;
+        while bytes.get(ke).is_some_and(|&b| b != b'|') { ke += 1; }
+        if let Some(key) = U32_KEYS_PIPE.get(ks..ke) {
+            set_prop(&obj, key, &JsValue::from(js_sys::Uint32Array::from(col.as_slice())));
+        }
+        ks = ke + 1;
+        col_idx += 1;
     }
     set_prop(&obj, "prodWorldXyz", &JsValue::from(js_sys::Float32Array::from(out.prod_world_xyz.as_slice())));
-    set_prop(&obj, "sharedPlaceMats", &JsValue::from(js_sys::Float64Array::from(out.shared_place_mats.as_slice())));
+    set_f64(&obj, "sharedPlaceMats", &out.shared_place_mats);
     set_prop(&obj, "spatialNodeKinds", &JsValue::from(js_sys::Uint8Array::from(out.spatial_node_kinds.as_slice())));
-    set_prop(&obj, "spatialNodeElevations", &JsValue::from(js_sys::Float64Array::from(out.spatial_node_elevations.as_slice())));
+    set_f64(&obj, "spatialNodeElevations", &out.spatial_node_elevations);
     let names = js_sys::Array::new_with_length(out.spatial_node_names.len() as u32);
     for (idx, name) in out.spatial_node_names.iter().enumerate() {
         names.set(idx as u32, JsValue::from_str(name));

@@ -33,6 +33,13 @@ pub(super) fn extend_u32(v: &mut Vec<u32>, s: &[u32]) { v.extend_from_slice(s); 
 pub(super) fn extend_f64(v: &mut Vec<f64>, s: &[f64]) { v.extend_from_slice(s); }
 
 #[inline(never)]
+pub(super) fn empty_vecs(n: usize) -> Vec<Vec<u32>> {
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n { out.push(Vec::new()); }
+    out
+}
+
+#[inline(never)]
 pub(super) fn sort_u32(v: &mut [u32]) { v.sort_unstable(); }
 
 pub const M_SHARED_PLACE: usize = 0;
@@ -65,23 +72,28 @@ pub const V_CONTAIN_IDS: usize = 14;
 pub const VEC_COUNT: usize = 15;
 
 pub const COL_BLOCK_MIN_IDS: usize = 0;
+#[cfg(test)]
 pub const COL_BLOCK_MAX_IDS: usize = 1;
+#[cfg(test)]
 pub const COL_BLOCK_START_LO: usize = 2;
+#[cfg(test)]
 pub const COL_BLOCK_START_HI: usize = 3;
+#[cfg(test)]
 pub const COL_BLOCK_LENS: usize = 4;
 pub const COL_GUID_HASH_LO: usize = 5;
-pub const COL_GUID_HASH_HI: usize = 6;
+#[cfg(test)]
 pub const COL_GUID_IDS: usize = 7;
 pub const COL_PROP_KEYS: usize = 8;
+#[cfg(test)]
 pub const COL_PROP_VALS: usize = 9;
 pub const COL_TYPE_KEYS: usize = 10;
-pub const COL_TYPE_VALS: usize = 11;
 pub const COL_VOID_KEYS: usize = 12;
+#[cfg(test)]
 pub const COL_VOID_VALS: usize = 13;
 pub const COL_STYLE_KEYS: usize = 14;
+#[cfg(test)]
 pub const COL_STYLE_VALS: usize = 15;
 pub const COL_MAT_KEYS: usize = 16;
-pub const COL_MAT_VALS: usize = 17;
 pub const COL_REP_MAP_IDS: usize = 18;
 pub const COL_PROJECT_IDS: usize = 19;
 pub const COL_UNIT_ASSIGN_IDS: usize = 20;
@@ -91,11 +103,12 @@ pub const COL_PROD_UNRESOLVED_PARENT: usize = 23;
 #[cfg(test)]
 pub const COL_PROD_REP_MAP_IDS: usize = 24;
 pub const COL_SHARED_PLACE_IDS: usize = 28;
-pub const COL_SHARED_PLACE_PARENTS: usize = 29;
 pub const COL_SPATIAL_NODE_IDS: usize = 30;
 pub const COL_AGG_PARENTS: usize = 31;
+#[cfg(test)]
 pub const COL_AGG_CHILDREN: usize = 32;
 pub const COL_SPATIAL_CONTAIN_IDS: usize = 33;
+#[cfg(test)]
 pub const COL_SPATIAL_CONTAIN_COUNTS: usize = 34;
 pub const U32_COL_COUNT: usize = 35;
 
@@ -122,7 +135,7 @@ impl Default for ChunkOutput {
             oversized_id_count: 0,
             truncated_record_count: 0,
             truncated_eof: false,
-            u32s: vec![Vec::new(); U32_COL_COUNT],
+            u32s: empty_vecs(U32_COL_COUNT),
             prod_world_xyz: Vec::new(),
             shared_place_mats: Vec::new(),
             spatial_node_kinds: Vec::new(),
@@ -139,15 +152,23 @@ impl ChunkOutput {
     }
 
     #[inline(never)]
-    pub(super) fn push_product(
-        &mut self,
-        xyz: [f32; 3],
-        cols: [u32; 7],
-    ) {
-        self.prod_world_xyz.extend_from_slice(&xyz);
-        for (i, &val) in cols.iter().enumerate() {
-            self.push(COL_PROD_IDS + i, val);
+    pub(super) fn push_cols(&mut self, start_col: usize, vals: &[u32]) {
+        for (i, &val) in vals.iter().enumerate() {
+            self.push(start_col + i, val);
         }
+    }
+
+    #[inline(never)]
+    pub(super) fn push_bounded_pair(&mut self, col: usize, cap: usize, a: u32, b: u32) -> bool {
+        if self.u32s.get(col).map_or(0, Vec::len) >= cap { return false; }
+        self.push_cols(col, &[a, b]);
+        true
+    }
+
+    #[inline(never)]
+    pub(super) fn push_product(&mut self, xyz: [f32; 3], cols: [u32; 7]) {
+        self.prod_world_xyz.extend_from_slice(&xyz);
+        self.push_cols(COL_PROD_IDS, &cols);
     }
 
     #[cfg(test)]

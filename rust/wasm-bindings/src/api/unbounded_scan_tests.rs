@@ -5,9 +5,9 @@
 use super::wire::{
     COL_AGG_CHILDREN, COL_AGG_PARENTS, COL_BLOCK_LENS, COL_BLOCK_MAX_IDS, COL_BLOCK_MIN_IDS,
     COL_BLOCK_START_HI, COL_BLOCK_START_LO, COL_GUID_IDS, COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
-    COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SPATIAL_CONTAIN_COUNTS,
-    COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS, COL_STYLE_VALS, COL_VOID_KEYS,
-    COL_VOID_VALS,
+    COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SHARED_PLACE_IDS,
+    COL_SPATIAL_CONTAIN_COUNTS, COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS,
+    COL_STYLE_VALS, COL_VOID_KEYS, COL_VOID_VALS,
 };
 use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
@@ -647,4 +647,116 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     let out_cm = s_cm.process_chunk_internal(comment_ref_ifc.as_bytes(), 0, true);
     assert_eq!(out_cm.col(COL_PROD_IDS), &[400]);
     assert_eq!(out_cm.col(COL_PROD_REP_MAP_IDS), &[600], "commented/quoted #42 must not shadow real mapped item #22 (#600)");
+}
+
+#[test]
+fn handles_forward_placements_canonical_ids_body_tiers_and_chunk_rel_caps() {
+    // 17. (#13169) Forward-referenced root placement across chunk boundary must promote when axis/point arrive,
+    //     and unchanged chunks afterwards must still resolve products without re-emitting shared placements.
+    let mut s_fwd = UnboundedStreamScanner::new(true);
+    let c1 = b"#10=IFCLOCALPLACEMENT($,#20);\n";
+    let o1 = s_fwd.process_chunk_internal(c1, 0, false);
+    assert!(o1.col(COL_SHARED_PLACE_IDS).is_empty(), "axis #20 not yet defined in chunk 1");
+    let c2 = b"#20=IFCAXIS2PLACEMENT3D(#21,$,$);\n#21=IFCCARTESIANPOINT((7.,8.,9.));\n";
+    let o2 = s_fwd.process_chunk_internal(c2, c1.len() as u64, false);
+    assert_eq!(o2.col(COL_SHARED_PLACE_IDS), &[10], "forward-referenced root placement #10 must promote in chunk 2");
+    assert_eq!((o2.shared_place_mats[3], o2.shared_place_mats[7], o2.shared_place_mats[11]), (7.0, 8.0, 9.0));
+    let c3 = b"#30=IFCWALL('0123456789abcdefghijkl',$,'W',$,$,#10,#99,$);\n";
+    let o3 = s_fwd.process_chunk_internal(c3, (c1.len() + c2.len()) as u64, true);
+    assert!(o3.col(COL_SHARED_PLACE_IDS).is_empty(), "unchanged chunk 3 must not re-emit already-promoted #10");
+    assert_eq!(o3.prod_world_xyz, vec![7.0, 8.0, 9.0]);
+
+    // 18. (#13169) Once a doubled apostrophe '' does not fit the 2,048-byte string buffer, stop capturing
+    //     subsequent bytes (no skipped-quote splice) while keeping later attributes readable.
+    let mut s_str = UnboundedStreamScanner::new(true);
+    let mut name_payload = String::from("\\PA\\").repeat(511); // 2,044 bytes
+    name_payload.push_str("abc''Z"); // 2,047 bytes before '', so '' cannot fit; Z must NOT be appended
+    let storey_rec = format!(
+        "#5=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'{name_payload}',$,$,$,$,$,.ELEMENT.,12.5);\n"
+    );
+    let o_str = s_str.process_chunk_internal(storey_rec.as_bytes(), 0, true);
+    assert_eq!(o_str.spatial_node_names.len(), 1);
+    assert!(!o_str.spatial_node_names[0].ends_with('Z'), "trailing byte after dropped '' must not be spliced in");
+    assert_eq!(o_str.spatial_node_names[0], "abc", "511 \\PA\\ directives + abc must decode to prefix 'abc'");
+    assert_eq!(o_str.spatial_node_elevations[0], 12.5, "elevation after truncated string must still parse");
+
+    // 19. (#13169) Leading-zero express IDs (#00000000001) resolve identically in definitions,
+    //     attribute refs, and streamed relationship refs; #0 and >u32::MAX remain rejected.
+    let lz_ifc = "DATA;\n\
+        #00000000001=IFCCARTESIANPOINT((3.,4.,5.));\n\
+        #00000000002=IFCAXIS2PLACEMENT3D(#00000000001,$,$);\n\
+        #00000000003=IFCLOCALPLACEMENT($,#00000000002);\n\
+        #00000000004=IFCWALL('0123456789abcdefghijkl',$,'LZ',$,$,#00000000003,#99,$);\n\
+        #10=IFCRELAGGREGATES('0123456789abcdefghijk1',$,$,$,#00000000003,(#00000000004,#0,#4294967296));\n\
+        ENDSEC;\n";
+    let mut s_lz = UnboundedStreamScanner::new(false);
+    let o_lz = s_lz.process_chunk_internal(lz_ifc.as_bytes(), 0, true);
+    assert_eq!(o_lz.col(COL_PROD_IDS), &[4]);
+    assert_eq!(o_lz.col(COL_PROD_UNRESOLVED_PARENT), &[0]);
+    assert_eq!(o_lz.prod_world_xyz, vec![3.0, 4.0, 5.0]);
+    assert_eq!(o_lz.col(COL_AGG_PARENTS), &[3]);
+    assert_eq!(o_lz.col(COL_AGG_CHILDREN), &[4], "leading-zero #00000000004 accepted while #0 and >u32::MAX skipped");
+
+    // 20. (#13169) Canonical STEP numeric admission: STEP INTEGER > i64::MAX is rejected while finite REAL 1e19 is admitted.
+    let num_ifc = "DATA;\n\
+        #1=IFCCARTESIANPOINT((10000000000000000000,0,0));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT($,#2);\n\
+        #4=IFCWALL('0123456789abcdefghijkl',$,'BigInt',$,$,#3,#99,$);\n\
+        #5=IFCCARTESIANPOINT((1e19,0.,0.));\n\
+        #6=IFCAXIS2PLACEMENT3D(#5,$,$);\n\
+        #7=IFCLOCALPLACEMENT($,#6);\n\
+        #8=IFCWALL('0123456789abcdefghijk2',$,'Real1e19',$,$,#7,#99,$);\n\
+        ENDSEC;\n";
+    let mut s_num = UnboundedStreamScanner::new(false);
+    let o_num = s_num.process_chunk_internal(num_ifc.as_bytes(), 0, true);
+    assert_eq!(o_num.col(COL_PROD_IDS), &[4, 8]);
+    assert_eq!(o_num.col(COL_PROD_UNRESOLVED_PARENT), &[3, 0], "out-of-i64 integer refused; finite STEP real 1e19 admitted");
+    assert_eq!(o_num.prod_world_xyz[3], 1e19f32);
+
+    // 21. (#13169) Prefer drawable Body over earlier Body-FallBack, while preserving fallback-only products.
+    let tier_ifc = "DATA;\n\
+        #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT($,#2);\n\
+        #500=IFCREPRESENTATIONMAP(#2,#501);\n\
+        #600=IFCREPRESENTATIONMAP(#2,#601);\n\
+        #40=IFCMAPPEDITEM(#500,#2);\n\
+        #41=IFCMAPPEDITEM(#600,#2);\n\
+        #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\n\
+        #101=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#41));\n\
+        #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#101));\n\
+        #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#100));\n\
+        #300=IFCWALL('0123456789abcdefghijkl',$,'Both',$,$,#3,#200,$);\n\
+        #301=IFCWALL('0123456789abcdefghijk2',$,'FallbackOnly',$,$,#3,#201,$);\n\
+        ENDSEC;\n";
+    let mut s_tier = UnboundedStreamScanner::new(false);
+    let o_tier = s_tier.process_chunk_internal(tier_ifc.as_bytes(), 0, true);
+    assert_eq!(o_tier.col(COL_PROD_IDS), &[300, 301]);
+    assert_eq!(o_tier.col(COL_PROD_REP_MAP_IDS), &[600, 500], "Body (#600) must beat earlier Body-FallBack (#500); fallback-only keeps #500");
+
+    // 22. (#13169) Shared per-chunk property-edge cap across multiple records + single truncation count when span overflow also fires.
+    let targets: String = (1..=1024u32).map(|i| format!("#{i}")).collect::<Vec<_>>().join(",");
+    let rels_600: String = (2001..=2600u32).map(|i| format!("#{i}")).collect::<Vec<_>>().join(",");
+    let two_rels = format!(
+        "#9001=IFCRELDEFINESBYPROPERTIES('0123456789abcdefghijk1',$,$,$,({targets}),IFCPROPERTYSETDEFINITIONSET(({rels_600})));\n\
+         #9002=IFCRELDEFINESBYPROPERTIES('0123456789abcdefghijk2',$,$,$,({targets}),IFCPROPERTYSETDEFINITIONSET(({rels_600})));\n"
+    );
+    let mut s_cap = UnboundedStreamScanner::new(true);
+    let o_cap = s_cap.process_chunk_internal(two_rels.as_bytes(), 0, true);
+    assert_eq!(o_cap.col(COL_PROP_KEYS).len(), 1_048_576, "two property records in one push share the 1,048,576 edge cap");
+    assert_eq!(o_cap.truncated_record_count, 1, "only the second record hit the shared chunk cap");
+
+    let rels_1024: String = (2001..=3024u32).map(|i| format!("#{i}")).collect::<Vec<_>>().join(",");
+    let targets_1025: String = (1..=1025u32).map(|i| format!("#{i}")).collect::<Vec<_>>().join(",");
+    let big_head = format!(
+        "#9003=IFCRELDEFINESBYPROPERTIES('0123456789abcdefghijk3',$,$,$,({targets_1025}),IFCPROPERTYSETDEFINITIONSET(({rels_1024}))"
+    );
+    let mut s_once = UnboundedStreamScanner::new(true);
+    let o_h = s_once.process_chunk_internal(big_head.as_bytes(), 0, false);
+    assert_eq!(o_h.truncated_record_count, 0);
+    // Close record >4 GiB later so BOTH span > u32::MAX AND cross-product > 1,048,576 trigger on the same record.
+    let o_t = s_once.process_chunk_internal(b");\n", u64::from(u32::MAX) + 1024, true);
+    assert_eq!(o_t.col(COL_PROP_KEYS).len(), 1_048_576);
+    assert_eq!(o_t.truncated_record_count, 1, "single record exceeding both span and edge cap must count once, not twice");
 }

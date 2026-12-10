@@ -11,11 +11,13 @@ use super::core::{
 };
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
-    parse_ref_list_at, parse_step_string_at, rel_kind, spatial_node_kind, RefAttr, REL_AGGREGATES,
-    REL_CONTAINED, REL_INDEXED_MAP, REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS,
-    REL_STYLED_ITEM, REL_TYPES, REL_VOIDS, SPATIAL_PROJECT, SPATIAL_STOREY,
+    parse_ref_list_at, parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_DIR,
+    K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
+    K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
+    REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
+    SPATIAL_PROJECT, SPATIAL_STOREY,
 };
-use super::placement::is_body_shape_rep;
+use super::placement::{body_shape_rep_tier, REP_TIER_SHIFT};
 use super::wire::*;
 use ifc_lite_core::{is_geometry_job, IfcType};
 
@@ -44,8 +46,8 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub(super) fn reset_rel_stream(&mut self) {
         self.rel_depth = 1; self.rel_slot = 0; self.rel_in_ref = false;
-        self.rel_cur_id = 0; self.rel_cur_digits = 0; self.rel_elem_count = 0;
-        self.rel_single_id = 0; self.rel_truncated = false;
+        self.rel_cur_id = 0; self.rel_cur_has_digits = false;
+        self.rel_elem_count = 0; self.rel_single_id = 0; self.rel_truncated = false;
         self.v_clear(V_REL_TARGETS);
         self.v_clear(V_REL_RELATING);
     }
@@ -55,10 +57,8 @@ impl UnboundedStreamScannerCore {
         for &b in s {
             if self.rel_in_ref {
                 if b.is_ascii_digit() {
-                    if self.rel_cur_digits < 12 {
-                        self.rel_cur_id = self.rel_cur_id.saturating_mul(10).saturating_add(u64::from(b - b'0'));
-                    }
-                    self.rel_cur_digits = self.rel_cur_digits.saturating_add(1);
+                    if self.rel_cur_id <= 0xFFFF_FFFF { self.rel_cur_id = self.rel_cur_id * 10 + u64::from(b - b'0'); }
+                    self.rel_cur_has_digits = true;
                     continue;
                 }
                 self.flush_rel_ref();
@@ -66,7 +66,7 @@ impl UnboundedStreamScannerCore {
             if b == b'(' { self.rel_depth = self.rel_depth.saturating_add(1); }
             else if b == b')' { self.rel_depth = self.rel_depth.saturating_sub(1); }
             else if b == b',' && self.rel_depth == 1 { self.rel_slot = self.rel_slot.saturating_add(1); }
-            else if b == b'#' { self.rel_in_ref = true; self.rel_cur_id = 0; self.rel_cur_digits = 0; }
+            else if b == b'#' { self.rel_in_ref = true; self.rel_cur_id = 0; self.rel_cur_has_digits = false; }
         }
     }
 
@@ -79,9 +79,8 @@ impl UnboundedStreamScannerCore {
     pub(super) fn flush_rel_ref(&mut self) {
         if !self.rel_in_ref { return; }
         self.rel_in_ref = false;
-        if self.rel_cur_digits == 0 || self.rel_cur_digits > 10 { return; }
-        let Ok(ref_id) = u32::try_from(self.rel_cur_id) else { return; };
-        if ref_id == 0 { return; }
+        if !self.rel_cur_has_digits || self.rel_cur_id == 0 || self.rel_cur_id > 0xFFFF_FFFF { return; }
+        let ref_id = self.rel_cur_id as u32;
         match (self.rec_stream_rel, self.rel_slot) {
             (REL_CONTAINED, 4) => { self.rel_elem_count = self.rel_elem_count.saturating_add(1); }
             (REL_CONTAINED, 5) if self.rel_depth == 1 => { self.rel_single_id = ref_id; }
@@ -104,12 +103,14 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub(super) fn flush_cur_block(&mut self, out: &mut ChunkOutput) {
         if !self.cur_block_active { return; }
-        out.push(COL_BLOCK_MIN_IDS, self.cur_block_min_id);
-        out.push(COL_BLOCK_MAX_IDS, self.cur_block_max_id);
-        out.push(COL_BLOCK_START_LO, self.cur_block_start as u32);
-        out.push(COL_BLOCK_START_HI, (self.cur_block_start >> 32) as u32);
         let blen = (self.cur_block_end.saturating_sub(self.cur_block_start)).min(u64::from(u32::MAX)) as u32;
-        out.push(COL_BLOCK_LENS, blen);
+        out.push_cols(COL_BLOCK_MIN_IDS, &[
+            self.cur_block_min_id,
+            self.cur_block_max_id,
+            self.cur_block_start as u32,
+            (self.cur_block_start >> 32) as u32,
+            blen,
+        ]);
         self.cur_block_active = false;
     }
 
@@ -119,7 +120,7 @@ impl UnboundedStreamScannerCore {
         let rec_bytes = end_abs.saturating_sub(self.rec_start);
         let rec_len = rec_bytes.min(u64::from(u32::MAX)) as u32;
         out.entity_count += 1;
-        if self.rec_id_overflow || self.rec_id == 0 || self.rec_id > u64::from(u32::MAX) {
+        if !self.rec_id_has_digits || self.rec_id == 0 || self.rec_id > 0xFFFF_FFFF {
             out.oversized_id_count += 1; return;
         }
         let record_truncated = self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX);
@@ -152,53 +153,47 @@ impl UnboundedStreamScannerCore {
         let body = self.rec_body.as_slice();
         if self.rec_ifc_type.is_subtype_of(IfcType::IfcRoot) {
             if let Some(h) = extract_guid_hash64(body) {
-                out.push(COL_GUID_HASH_LO, h as u32);
-                out.push(COL_GUID_HASH_HI, (h >> 32) as u32);
-                out.push(COL_GUID_IDS, id);
+                out.push_cols(COL_GUID_HASH_LO, &[h as u32, (h >> 32) as u32, id]);
             }
         }
-        if self.rec_stream_rel != 0 { self.emit_streamed_rel(out); return; }
-        match &self.rec_ifc_type {
-            IfcType::IfcCartesianPoint => {
-                let s = self.point_slab.len() as u32;
-                self.point_slab.extend_from_slice(body);
-                self.put_pair(M_POINT_SPANS, V_POINT_PAIRS, id, s, self.point_slab.len() as u32);
-                return;
-            }
-            IfcType::IfcDirection => {
-                let s = self.dir_slab.len() as u32;
-                self.dir_slab.extend_from_slice(body);
-                self.put_pair(M_DIR_SPANS, V_DIR_PAIRS, id, s, self.dir_slab.len() as u32);
-                return;
-            }
-            IfcType::IfcAxis2Placement3D => { self.capture_axis(id, false); return; }
-            IfcType::IfcAxis2Placement2D => { self.capture_axis(id, true); return; }
-            IfcType::IfcLocalPlacement => { self.capture_local_placement(id); return; }
-            IfcType::IfcRepresentationMap => { out.push(COL_REP_MAP_IDS, id); return; }
-            IfcType::IfcMappedItem => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
-            IfcType::IfcShapeRepresentation => {
-                if is_body_shape_rep(body) {
-                    self.capture_ref_list(id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS, record_truncated, out);
+        if self.rec_stream_rel != 0 { self.emit_streamed_rel(record_truncated, out); return; }
+        match self.rec_kind {
+            K_POINT => { self.capture_slab(false, id); return; }
+            K_DIR => { self.capture_slab(true, id); return; }
+            K_AXIS3D => { self.capture_axis(id, false); return; }
+            K_AXIS2D => { self.capture_axis(id, true); return; }
+            K_LOCAL_PLACE => { self.capture_local_placement(id); return; }
+            K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
+            K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
+            K_SHAPE_REP => {
+                let tier = body_shape_rep_tier(body);
+                if tier != 0 {
+                    self.capture_ref_list(
+                        id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS,
+                        tier << REP_TIER_SHIFT, record_truncated, out,
+                    );
                 }
                 return;
             }
-            IfcType::IfcProductDefinitionShape => {
-                self.capture_ref_list(id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, record_truncated, out);
+            K_PROD_SHAPE => {
+                self.capture_ref_list(
+                    id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS,
+                    0, record_truncated, out,
+                );
                 return;
             }
-            IfcType::IfcUnitAssignment => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
+            K_UNIT_ASSIGN => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
+            rk @ REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => { extract_small_rel_edges(rk, id, body, out); return; }
+            sk_raw @ K_SPATIAL_FIRST..=K_SPATIAL_LAST => {
+                let sk = sk_raw - K_SPATIAL_FIRST + 1;
+                self.emit_spatial_node(sk, id, record_truncated, out);
+                if sk == SPATIAL_PROJECT { return; }
+            }
+            K_OPENING => return,
             _ => {}
         }
-        let rk = rel_kind(&self.rec_ifc_type);
-        if rk != 0 { extract_small_rel_edges(rk, id, body, out); return; }
-        let sk = spatial_node_kind(&self.rec_ifc_type);
-        if sk != 0 {
-            self.emit_spatial_node(sk, id, record_truncated, out);
-            if sk == SPATIAL_PROJECT { return; }
-        }
         let body = self.rec_body.as_slice();
-        let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
-        if self.rec_ifc_type != IfcType::IfcOpeningElement && is_geometry_job(upper, body) {
+        if is_geometry_job(self.rec_type_str(), body) {
             if let Some(rep_id) = parse_ref_at(body, 6) {
                 let (place_id, refused) = match parse_opt_ref_at(body, 5) {
                     RefAttr::Valid(p) => (p, 0u32),
@@ -215,9 +210,29 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
+    fn capture_slab(&mut self, is_dir: bool, id: u32) {
+        let (map, pairs, s, e) = if is_dir {
+            let s = self.dir_slab.len() as u32;
+            self.dir_slab.extend_from_slice(&self.rec_body);
+            (M_DIR_SPANS, V_DIR_PAIRS, s, self.dir_slab.len() as u32)
+        } else {
+            let s = self.point_slab.len() as u32;
+            self.point_slab.extend_from_slice(&self.rec_body);
+            (M_POINT_SPANS, V_POINT_PAIRS, s, self.point_slab.len() as u32)
+        };
+        self.put_pair(map, pairs, id, s, e);
+        if self.has_unresolved_promote { self.place_dirty = true; }
+    }
+
+    #[inline(never)]
     fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) {
         if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
-        else if let Some(place_id) = parse_ref_at(&self.rec_body, 5) { self.v_push(V_SPATIAL_PLACE_IDS, place_id); }
+        else if let Some(place_id) = parse_ref_at(&self.rec_body, 5) {
+            if self.m_get(M_SHARED_PLACE, place_id).is_none() {
+                self.push_pending_spatial_place(place_id);
+                self.place_dirty = true;
+            }
+        }
         if self.spatial_nodes_emitted >= MAX_SPATIAL_NODES {
             if !record_truncated { out.truncated_record_count += 1; }
             return;
@@ -252,6 +267,7 @@ impl UnboundedStreamScannerCore {
         map: usize,
         pairs: usize,
         items: usize,
+        start_tag: u32,
         record_truncated: bool,
         out: &mut ChunkOutput,
     ) {
@@ -262,7 +278,7 @@ impl UnboundedStreamScannerCore {
         }
         let take = refs.len().min(limit);
         if take > 0 {
-            let s = self.v(items).len() as u32;
+            let s = (self.v(items).len() as u32) | start_tag;
             self.v_extend(items, &refs[..take]);
             self.put_pair(map, pairs, id, s, self.v(items).len() as u32);
         }
@@ -270,8 +286,9 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn emit_streamed_rel(&mut self, out: &mut ChunkOutput) {
+    fn emit_streamed_rel(&mut self, record_truncated: bool, out: &mut ChunkOutput) {
         let single = self.rel_single_id;
+        let mut hit_cap = false;
         match self.rec_stream_rel {
             REL_CONTAINED if self.rel_elem_count > 0 && single > 0 => {
                 self.inc_contain(single, self.rel_elem_count);
@@ -280,35 +297,29 @@ impl UnboundedStreamScannerCore {
                 let room = MAX_AGGREGATE_EDGES.saturating_sub(self.agg_edges_emitted);
                 let take = self.v(V_REL_TARGETS).len().min(room);
                 for &child in &self.v(V_REL_TARGETS)[..take] {
-                    out.push(COL_AGG_PARENTS, single);
-                    out.push(COL_AGG_CHILDREN, child);
+                    out.push_cols(COL_AGG_PARENTS, &[single, child]);
                 }
                 self.agg_edges_emitted += take;
             }
             REL_PROPS => {
-                let mut emitted = 0usize;
                 'outer: for &r in self.v(V_REL_RELATING) {
                     for &t in self.v(V_REL_TARGETS) {
-                        if emitted >= MAX_REL_TARGETS {
-                            if !self.rel_truncated { out.truncated_record_count += 1; }
+                        if !out.push_bounded_pair(COL_PROP_KEYS, MAX_REL_TARGETS, t, r) {
+                            hit_cap = true;
                             break 'outer;
                         }
-                        out.push(COL_PROP_KEYS, t);
-                        out.push(COL_PROP_VALS, r);
-                        emitted += 1;
                     }
                 }
             }
             REL_TYPES | REL_MATERIALS if single > 0 => {
-                let (kc, vc) = if self.rec_stream_rel == REL_TYPES {
-                    (COL_TYPE_KEYS, COL_TYPE_VALS)
-                } else {
-                    (COL_MAT_KEYS, COL_MAT_VALS)
-                };
-                for &t in self.v(V_REL_TARGETS) { out.push(kc, t); out.push(vc, single); }
+                let kc = if self.rec_stream_rel == REL_TYPES { COL_TYPE_KEYS } else { COL_MAT_KEYS };
+                for &t in self.v(V_REL_TARGETS) {
+                    if !out.push_bounded_pair(kc, MAX_REL_TARGETS, t, single) { hit_cap = true; break; }
+                }
             }
             _ => {}
         }
+        if hit_cap && !record_truncated { out.truncated_record_count += 1; }
         self.v_clear(V_REL_TARGETS);
         self.v_clear(V_REL_RELATING);
         if self.vm(V_REL_TARGETS).capacity() > 16_384 { self.vm(V_REL_TARGETS).shrink_to(4096); }
@@ -329,8 +340,7 @@ impl UnboundedStreamScannerCore {
         sort_u32(&mut ids);
         for &sid in &ids {
             if let Some(cnt) = self.m_get(M_CONTAIN, sid) {
-                out.push(COL_SPATIAL_CONTAIN_IDS, sid);
-                out.push(COL_SPATIAL_CONTAIN_COUNTS, cnt);
+                out.push_cols(COL_SPATIAL_CONTAIN_IDS, &[sid, cnt]);
             }
         }
         *self.vm(V_CONTAIN_IDS) = ids;
@@ -342,13 +352,13 @@ impl UnboundedStreamScannerCore {
 fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], out: &mut ChunkOutput) {
     match rk {
         REL_VOIDS => if let (Some(h), Some(o)) = (parse_ref_at(body, 4), parse_ref_at(body, 5)) {
-            out.push(COL_VOID_KEYS, h); out.push(COL_VOID_VALS, o);
+            out.push_cols(COL_VOID_KEYS, &[h, o]);
         },
         REL_STYLED_ITEM | REL_INDEXED_MAP => if let Some(t) = parse_ref_at(body, 0) {
-            out.push(COL_STYLE_KEYS, t); out.push(COL_STYLE_VALS, id);
+            out.push_cols(COL_STYLE_KEYS, &[t, id]);
         },
         REL_INDEXED_TEXTURE_MAP => if let Some(t) = parse_ref_at(body, 1) {
-            out.push(COL_STYLE_KEYS, t); out.push(COL_STYLE_VALS, id);
+            out.push_cols(COL_STYLE_KEYS, &[t, id]);
         },
         _ => {}
     }

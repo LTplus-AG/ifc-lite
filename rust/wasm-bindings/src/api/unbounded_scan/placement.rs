@@ -17,6 +17,8 @@ use ifc_lite_geometry::placement::Axis2Placement;
 
 const AXIS_FLAG_PLANAR: u32 = 1;
 const AXIS_FLAG_REFUSED: u32 = 2;
+pub(super) const REP_TIER_SHIFT: u32 = 30;
+const REP_OFFSET_MASK: u32 = (1 << REP_TIER_SHIFT) - 1;
 
 const BODY_REP_PIPE: &[u8] = b"|Body|SweptSolid|Brep|CSG|Clipping|Tessellation|MappedRepresentation|SolidModel|Surface|SurfaceModel|SurfaceOrSolidModel|Surface3D|AdvancedSurface|SectionedSurface|AdvancedSweptSolid|AdvancedBrep|";
 
@@ -41,19 +43,26 @@ fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
     true
 }
 
-/// True iff an `IfcShapeRepresentation` carries Body geometry (slot 1 identifier is
-/// `'Body'` / `'Body-FallBack'`, or absent/blank with a body `RepresentationType`).
+/// Body representation tier matching `Select::Meshed`:
+/// `0` = non-body, `1` = primary direct `Body`, `2` = primary `Body` `MappedRepresentation`,
+/// `3` = `Body-FallBack` or unnamed legacy body representation.
 #[inline(never)]
-pub(super) fn is_body_shape_rep(body: &[u8]) -> bool {
+pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
     if let Some(raw) = unquoted_attr_slice(body, 1) {
         let t = trim_step_trivia(raw);
         if !t.is_empty() {
-            return eq_ascii_lower(t, b"body") || eq_ascii_lower(t, b"body-fallback");
+            if eq_ascii_lower(t, b"body") {
+                if let Some(rt) = unquoted_attr_slice(body, 2) {
+                    if trim_step_trivia(rt) == b"MappedRepresentation" { return 2; }
+                }
+                return 1;
+            }
+            return if eq_ascii_lower(t, b"body-fallback") { 3 } else { 0 };
         }
     }
     match unquoted_attr_slice(body, 2).map(trim_step_trivia) {
-        Some(t) if !t.is_empty() => in_pipe_list(BODY_REP_PIPE, t),
-        _ => true,
+        Some(t) if !t.is_empty() => if in_pipe_list(BODY_REP_PIPE, t) { 3 } else { 0 },
+        _ => 3,
     }
 }
 
@@ -75,16 +84,16 @@ fn build_axis2_affine(
 }
 
 #[inline(never)]
-fn compose_affine(p: &[f64; 12], l: &[f64; 12]) -> [f64; 12] {
-    let mut out = [0.0f64; 12];
+fn compose_affine_into(p: &[f64; 12], acc: &mut [f64; 12]) {
+    let mut tmp = [0.0f64; 12];
     for r in 0..3 {
         let pr = r * 4;
         for c in 0..3 {
-            out[pr + c] = p[pr] * l[c] + p[pr + 1] * l[4 + c] + p[pr + 2] * l[8 + c];
+            tmp[pr + c] = p[pr] * acc[c] + p[pr + 1] * acc[4 + c] + p[pr + 2] * acc[8 + c];
         }
-        out[pr + 3] = p[pr] * l[3] + p[pr + 1] * l[7] + p[pr + 2] * l[11] + p[pr + 3];
+        tmp[pr + 3] = p[pr] * acc[3] + p[pr + 1] * acc[7] + p[pr + 2] * acc[11] + p[pr + 3];
     }
-    out
+    *acc = tmp;
 }
 
 impl UnboundedStreamScannerCore {
@@ -135,12 +144,10 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn get_shared_placement(&self, id: u32) -> Option<(u32, [f64; 12])> {
+    fn get_shared_placement(&self, id: u32, out: &mut [f64; 12]) -> Option<u32> {
         let slot = self.m_get(M_SHARED_PLACE, id)? as usize;
-        let slice = self.shared_place_mats.get(slot * 12..slot * 12 + 12)?;
-        let mut m = [0.0f64; 12];
-        m.copy_from_slice(slice);
-        Some((*self.v(V_SHARED_PARENTS).get(slot)?, m))
+        out.copy_from_slice(self.shared_place_mats.get(slot * 12..slot * 12 + 12)?);
+        self.v(V_SHARED_PARENTS).get(slot).copied()
     }
 
     #[inline(never)]
@@ -158,6 +165,14 @@ impl UnboundedStreamScannerCore {
         };
         let (ax, rd) = if planar { (0, opt_dir(1)) } else { (opt_dir(1), opt_dir(2)) };
         self.put_axis(id, pt, ax, rd, flags);
+        if self.has_unresolved_promote { self.place_dirty = true; }
+    }
+
+    #[inline(never)]
+    pub(super) fn push_pending_spatial_place(&mut self, pid: u32) {
+        if self.v(V_SPATIAL_PLACE_IDS).len() < 16_384 {
+            self.v_push(V_SPATIAL_PLACE_IDS, pid);
+        }
     }
 
     #[inline(never)]
@@ -173,97 +188,140 @@ impl UnboundedStreamScannerCore {
             _ => { self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, 0, 0); return; }
         };
         self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, parent, rel);
-        if parent == 0 { self.v_push(V_SPATIAL_PLACE_IDS, id); }
+        if parent == 0 {
+            if self.m_get(M_SHARED_PLACE, id).is_none() { self.push_pending_spatial_place(id); }
+            self.place_dirty = true;
+        } else if self.has_unresolved_promote || self.m_get(M_SHARED_PLACE, parent).is_none() {
+            self.place_dirty = true;
+        }
     }
 
     #[inline(never)]
-    fn parse_slab_vec3(&self, map: usize, pairs: usize, slab: &[u8], id: u32) -> Option<[f64; 3]> {
+    fn parse_slab_vec3(&self, is_dir: bool, id: u32) -> Option<[f64; 3]> {
+        let (map, pairs, slab) = if is_dir {
+            (M_DIR_SPANS, V_DIR_PAIRS, self.dir_slab.as_slice())
+        } else {
+            (M_POINT_SPANS, V_POINT_PAIRS, self.point_slab.as_slice())
+        };
         let (s, e) = self.get_pair(map, pairs, id)?;
         parse_vec3_body(slab.get(s as usize..e as usize)?)
     }
 
     #[inline(never)]
-    fn local_affine_for_axis(&self, axis_id: u32) -> Option<[f64; 12]> {
-        if axis_id == 0 { return None; }
-        let slot = (self.m_get(M_AXES, axis_id)? as usize) * 4;
-        let &[pt_id, ax_id, rd_id, flags] = self.v(V_AXIS_QUADS).get(slot..slot + 4)? else { return None; };
-        if (flags & AXIS_FLAG_REFUSED) != 0 || pt_id == 0 { return None; }
-        let origin = self.parse_slab_vec3(M_POINT_SPANS, V_POINT_PAIRS, &self.point_slab, pt_id)?;
+    fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> bool {
+        if axis_id == 0 { return false; }
+        let Some(slot) = self.m_get(M_AXES, axis_id) else { return false; };
+        let base = (slot as usize) * 4;
+        let Some(&[pt_id, ax_id, rd_id, flags]) = self.v(V_AXIS_QUADS).get(base..base + 4) else { return false; };
+        if (flags & AXIS_FLAG_REFUSED) != 0 || pt_id == 0 { return false; }
+        let Some(origin) = self.parse_slab_vec3(false, pt_id) else { return false; };
         let planar = (flags & AXIS_FLAG_PLANAR) != 0;
-        let axis = if planar || ax_id == 0 { None } else { Some(self.parse_slab_vec3(M_DIR_SPANS, V_DIR_PAIRS, &self.dir_slab, ax_id)?) };
-        let ref_dir = if rd_id == 0 { None } else { Some(self.parse_slab_vec3(M_DIR_SPANS, V_DIR_PAIRS, &self.dir_slab, rd_id)?) };
-        let mat = build_axis2_affine(origin, axis, ref_dir, planar);
-        mat.iter().all(|v| v.is_finite()).then_some(mat)
+        let axis = if planar || ax_id == 0 { None } else {
+            let Some(a) = self.parse_slab_vec3(true, ax_id) else { return false; };
+            Some(a)
+        };
+        let ref_dir = if rd_id == 0 { None } else {
+            let Some(r) = self.parse_slab_vec3(true, rd_id) else { return false; };
+            Some(r)
+        };
+        *out = build_axis2_affine(origin, axis, ref_dir, planar);
+        out.iter().all(|v| v.is_finite())
     }
 
     #[inline(never)]
     fn resolve_rep_map_id(&self, prod_rep_id: u32) -> u32 {
         let Some((rs, re)) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id) else { return 0; };
         let Some(reps) = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize) else { return 0; };
+        let (mut best_tier, mut best_map) = (4u32, 0u32);
         for &sr in reps {
-            if let Some((is, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) {
-                if let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is as usize..ie as usize) {
-                    for &item in items {
-                        if let Some(rm) = self.m_get(M_MAPPED_ITEMS, item) { return rm; }
-                    }
+            let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else { continue; };
+            let tier = raw_s >> REP_TIER_SHIFT;
+            if tier == 0 || tier > best_tier { continue; }
+            if tier < best_tier { best_tier = tier; best_map = 0; }
+            if best_map != 0 { continue; }
+            let is = (raw_s & REP_OFFSET_MASK) as usize;
+            if let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize) {
+                for &item in items {
+                    if let Some(rm) = self.m_get(M_MAPPED_ITEMS, item) { best_map = rm; break; }
                 }
             }
         }
-        0
+        best_map
     }
 
     #[inline(never)]
-    fn step_placement(&self, cur: u32) -> Option<(u32, [f64; 12])> {
+    fn step_placement(&self, cur: u32, out: &mut [f64; 12]) -> Option<u32> {
         if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, cur) {
-            if parent != cur {
-                if let Some(m) = self.local_affine_for_axis(axis_id) { return Some((parent, m)); }
-            }
+            if parent != cur && self.local_affine_for_axis(axis_id, out) { return Some(parent); }
         }
-        self.get_shared_placement(cur).filter(|&(p, _)| p != cur)
+        self.get_shared_placement(cur, out).filter(|&p| p != cur)
     }
 
     #[inline(never)]
-    pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
+    fn is_shared_settled(&self, pid: u32) -> bool {
+        self.m_get(M_SHARED_PLACE, pid).is_some() || self.m_get(M_OMITTED_SHARED, pid).is_some()
+    }
+
+    #[inline(never)]
+    fn promote_shared_placements(&mut self, out: &mut ChunkOutput) {
         self.m_clear(M_CONTAIN);
         let n_place = self.v(V_PLACE_PAIRS).len() / 2;
         for slot in 0..n_place {
             if let Some(&parent) = self.v(V_PLACE_PAIRS).get(slot * 2) {
-                if parent != 0 { self.inc_contain(parent, 1); }
+                if parent != 0 && !self.is_shared_settled(parent) {
+                    self.inc_contain(parent, 1);
+                }
             }
         }
         let mut promote = std::mem::take(self.vm(V_SCRATCH_REFS));
         promote.clear();
         extend_u32(&mut promote, self.v(V_SPATIAL_PLACE_IDS));
+        self.v_clear(V_SPATIAL_PLACE_IDS);
         map_keys_ge(self.m(M_CONTAIN), 2, &mut promote);
         self.m_clear(M_CONTAIN);
         sort_u32(&mut promote);
         let mut prev_pid = 0u32;
+        let mut mat = [0.0f64; 12];
         for &pid in &promote {
             if pid == prev_pid { continue; }
             prev_pid = pid;
-            if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) {
-                if let Some(mat) = self.local_affine_for_axis(axis_id) {
-                    let res = self.insert_shared_placement(pid, parent, &mat);
-                    if res == 2 {
-                        out.push(COL_SHARED_PLACE_IDS, pid);
-                        out.push(COL_SHARED_PLACE_PARENTS, parent);
-                        extend_f64(&mut out.shared_place_mats, &mat);
-                    } else if res == 0 && self.record_omitted_shared_placement(pid) {
-                        out.truncated_record_count += 1;
-                    }
-                }
+            if self.is_shared_settled(pid) { continue; }
+            let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) else {
+                self.push_pending_spatial_place(pid);
+                continue;
+            };
+            if !self.local_affine_for_axis(axis_id, &mut mat) {
+                self.push_pending_spatial_place(pid);
+                continue;
+            }
+            let res = self.insert_shared_placement(pid, parent, &mat);
+            if res == 2 {
+                out.push_cols(COL_SHARED_PLACE_IDS, &[pid, parent]);
+                extend_f64(&mut out.shared_place_mats, &mat);
+            } else if res == 0 && self.record_omitted_shared_placement(pid) {
+                out.truncated_record_count += 1;
             }
         }
         promote.clear();
         *self.vm(V_SCRATCH_REFS) = promote;
+        self.has_unresolved_promote = !self.v(V_SPATIAL_PLACE_IDS).is_empty();
+    }
+
+    #[inline(never)]
+    pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
+        if self.place_dirty {
+            self.place_dirty = false;
+            self.promote_shared_placements(out);
+        }
+        let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
             let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused] = p else { continue; };
             let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if refused != 0 { pid } else { 0u32 });
             if unresolved == 0 {
                 for _ in 0..MAX_PLACEMENT_HOPS {
                     if cur == 0 { break; }
-                    let Some((parent, mat)) = self.step_placement(cur) else { unresolved = cur; break; };
-                    acc = compose_affine(&mat, &acc);
+                    let Some(parent) = self.step_placement(cur, &mut mat) else { unresolved = cur; break; };
+                    compose_affine_into(&mat, &mut acc);
                     cur = parent;
                 }
                 if unresolved == 0 && cur != 0 { unresolved = cur; }

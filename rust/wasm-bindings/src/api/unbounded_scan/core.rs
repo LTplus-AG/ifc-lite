@@ -5,7 +5,7 @@
 //! Streaming lexer state machine and chunk buffer lifecycle for
 //! [`super::UnboundedStreamScanner`].
 
-use super::parse::{body_cap_for_type, close_truncated_step_string, find_byte, stream_rel_kind};
+use super::parse::{body_cap_for_kind, classify_type, close_truncated_step_string, find_byte, REL_CONTAINED, REL_PROPS};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -43,11 +43,11 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rec_phase: u8,
     pub rec_start: u64,
     pub rec_id: u64,
-    pub rec_id_digits: u8,
-    pub rec_id_overflow: bool,
+    pub rec_id_has_digits: bool,
     pub rec_type: TypeBuf,
     pub rec_type_len: usize,
     pub rec_ifc_type: IfcType,
+    pub rec_kind: u8,
     pub rec_body: Vec<u8>,
     pub rec_body_cap: usize,
     pub rec_body_truncated: bool,
@@ -59,10 +59,12 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rel_slot: u8,
     pub rel_in_ref: bool,
     pub rel_cur_id: u64,
-    pub rel_cur_digits: u8,
+    pub rel_cur_has_digits: bool,
     pub rel_elem_count: u32,
     pub rel_single_id: u32,
     pub rel_truncated: bool,
+    pub place_dirty: bool,
+    pub has_unresolved_promote: bool,
 
     pub cur_block_active: bool,
     pub cur_block_min_id: u32,
@@ -77,34 +79,33 @@ pub(super) struct UnboundedStreamScannerCore {
     pub shared_place_mats: Vec<f64>,
     pub point_slab: Vec<u8>,
     pub dir_slab: Vec<u8>,
-    pub maps: Vec<FxHashMap<u32, u32>>,
+    pub maps: [FxHashMap<u32, u32>; MAP_COUNT],
     pub vecs: Vec<Vec<u32>>,
 }
 
 impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub fn new(start_in_data: bool) -> Box<Self> {
-        let mut maps = Vec::with_capacity(MAP_COUNT);
-        for _ in 0..MAP_COUNT { maps.push(FxHashMap::default()); }
         Box::new(Self {
             started_in_data: start_in_data, in_data: start_in_data,
             in_quote: false, in_comment: false, pending_slash: false,
             pending_star: false, pending_quote_close: false, section: SectionTracker::default(),
             rec_active: false, rec_phase: 0, rec_start: 0, rec_id: 0,
-            rec_id_digits: 0, rec_id_overflow: false, rec_type: TypeBuf::default(),
-            rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint,
+            rec_id_has_digits: false, rec_type: TypeBuf::default(),
+            rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint, rec_kind: 0,
             rec_body: Vec::new(), rec_body_cap: 0, rec_body_truncated: false,
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
-            rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0, rel_cur_digits: 0,
+            rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0, rel_cur_has_digits: false,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
+            place_dirty: false, has_unresolved_promote: false,
             cur_block_active: false, cur_block_min_id: 0, cur_block_max_id: 0,
             cur_block_start: 0, cur_block_end: 0,
             spatial_nodes_emitted: 0, spatial_name_bytes_emitted: 0, agg_edges_emitted: 0,
             pending_truncated_count: 0,
             shared_place_mats: Vec::new(),
             point_slab: Vec::new(), dir_slab: Vec::new(),
-            maps,
-            vecs: vec![Vec::new(); VEC_COUNT],
+            maps: Default::default(),
+            vecs: empty_vecs(VEC_COUNT),
         })
     }
 
@@ -135,6 +136,11 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub(super) fn v_clear(&mut self, i: usize) { self.vecs[i].clear(); }
 
+    #[inline(never)]
+    pub(super) fn rec_type_str(&self) -> &str {
+        self.rec_type.0.get(..self.rec_type_len).and_then(|s| core::str::from_utf8(s).ok()).unwrap_or("")
+    }
+
     #[cfg(test)]
     pub fn scratch_slot_counts(&self) -> (usize, usize) {
         (self.vecs[V_AXIS_QUADS].len() / 4, self.vecs[V_PLACE_PAIRS].len() / 2)
@@ -143,12 +149,11 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub fn seed_shared_placements(&mut self, ids: &[u32], parents: &[u32], mats: &[f64]) {
         for (idx, &id) in ids.iter().enumerate() {
-            let base = idx * 12;
-            if idx >= parents.len() || base + 12 > mats.len() {
+            let (Some(&parent), Some(mat)) = (parents.get(idx), mats.get(idx * 12..idx * 12 + 12)) else {
                 self.pending_truncated_count += 1;
                 continue;
-            }
-            if self.insert_shared_placement(id, parents[idx], &mats[base..base + 12]) == 0
+            };
+            if self.insert_shared_placement(id, parent, mat) == 0
                 && self.record_omitted_shared_placement(id)
             {
                 self.pending_truncated_count += 1;
@@ -158,10 +163,7 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> ChunkOutput {
-        let mut out = ChunkOutput {
-            truncated_record_count: self.pending_truncated_count,
-            ..ChunkOutput::default()
-        };
+        let mut out = ChunkOutput { truncated_record_count: self.pending_truncated_count, ..ChunkOutput::default() };
         self.pending_truncated_count = 0;
         self.clear_chunk_scratch();
         let len = chunk.len();
@@ -185,7 +187,7 @@ impl UnboundedStreamScannerCore {
                 if self.pending_quote_close {
                     self.pending_quote_close = false;
                     if chunk[i] == b'\'' {
-                        if self.rec_active && self.rec_phase == 3 {
+                        if self.rec_active && self.rec_phase == 3 && !self.rec_str_truncated {
                             if self.rec_str_len + 2 <= MAX_REC_STRING_BYTES {
                                 self.append_body_slice(b"''"); self.rec_str_len += 2;
                             } else { self.rec_str_truncated = true; }
@@ -241,8 +243,8 @@ impl UnboundedStreamScannerCore {
                 if !self.in_data { self.section.feed_byte(b, &mut self.in_data); i += 1; continue; }
                 if b == b'#' {
                     self.rec_active = true; self.rec_phase = 0; self.rec_start = base_off + (i as u64);
-                    self.rec_id = 0; self.rec_id_digits = 0; self.rec_id_overflow = false;
-                    self.rec_type_len = 0; self.rec_body.clear(); self.rec_body_cap = 0;
+                    self.rec_id = 0; self.rec_id_has_digits = false;
+                    self.rec_type_len = 0; self.rec_kind = 0; self.rec_body.clear(); self.rec_body_cap = 0;
                     self.rec_body_truncated = false; self.rec_stream_rel = 0;
                     self.rel_truncated = false; self.section.reset();
                 } else { self.section.feed_byte(b, &mut self.in_data); }
@@ -296,14 +298,12 @@ impl UnboundedStreamScannerCore {
         match self.rec_phase {
             0 => {
                 if b.is_ascii_digit() {
-                    if self.rec_id_digits < 12 {
-                        self.rec_id = self.rec_id.saturating_mul(10).saturating_add(u64::from(b - b'0'));
-                    } else { self.rec_id_overflow = true; }
-                    self.rec_id_digits = self.rec_id_digits.saturating_add(1);
+                    if self.rec_id <= 0xFFFF_FFFF { self.rec_id = self.rec_id * 10 + u64::from(b - b'0'); }
+                    self.rec_id_has_digits = true;
                 } else if b == b'=' {
-                    if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 2; }
+                    if !self.rec_id_has_digits { self.rec_active = false; } else { self.rec_phase = 2; }
                 } else if is_step_space(b) {
-                    if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 1; }
+                    if !self.rec_id_has_digits { self.rec_active = false; } else { self.rec_phase = 1; }
                 } else { self.rec_active = false; }
             }
             1 => {
@@ -317,11 +317,12 @@ impl UnboundedStreamScannerCore {
                         self.rec_type_len += 1;
                     }
                 } else if b == b'(' {
-                    let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
-                    let ty = IfcType::from_str(upper);
-                    self.rec_body_cap = body_cap_for_type(&ty);
-                    let valid_id = !self.rec_id_overflow && self.rec_id > 0 && self.rec_id <= u64::from(u32::MAX);
-                    self.rec_stream_rel = if valid_id { stream_rel_kind(&ty) } else { 0 };
+                    let ty = IfcType::from_str(self.rec_type_str());
+                    let k = classify_type(&ty);
+                    self.rec_kind = k;
+                    self.rec_body_cap = body_cap_for_kind(k);
+                    let valid_id = self.rec_id_has_digits && self.rec_id > 0 && self.rec_id <= 0xFFFF_FFFF;
+                    self.rec_stream_rel = if valid_id && (REL_PROPS..=REL_CONTAINED).contains(&k) { k } else { 0 };
                     self.rec_ifc_type = ty;
                     if self.rec_stream_rel != 0 { self.reset_rel_stream(); }
                     self.rec_phase = 3;
@@ -350,6 +351,7 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     fn append_string_slice(&mut self, s: &[u8]) {
+        if self.rec_str_truncated { return; }
         let take = MAX_REC_STRING_BYTES.saturating_sub(self.rec_str_len).min(s.len());
         if take > 0 { self.append_body_slice(&s[..take]); self.rec_str_len += take; }
         if take < s.len() { self.rec_str_truncated = true; }
@@ -370,9 +372,8 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     fn clear_chunk_scratch(&mut self) {
         self.m_clear(M_CONTAIN);
-        for v in [V_PRODUCTS, V_SPATIAL_PLACE_IDS, V_CONTAIN_IDS] {
-            self.v_clear(v);
-        }
+        self.v_clear(V_PRODUCTS);
+        self.v_clear(V_CONTAIN_IDS);
         if self.point_slab.len() > 2 * 1024 * 1024 || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536 {
             self.point_slab.clear(); self.m_clear(M_POINT_SPANS); self.v_clear(V_POINT_PAIRS);
         }
@@ -381,7 +382,7 @@ impl UnboundedStreamScannerCore {
         }
         for (m, v1, v2) in [
             (M_AXES, V_AXIS_QUADS, usize::MAX),
-            (M_PLACEMENTS, V_PLACE_PAIRS, usize::MAX),
+            (M_PLACEMENTS, V_PLACE_PAIRS, V_SPATIAL_PLACE_IDS),
             (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
             (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
             (M_MAPPED_ITEMS, usize::MAX, usize::MAX),

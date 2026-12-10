@@ -2,14 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MeshData } from '../geometry-extractor.js';
+import type { EvaluatedScene } from '../imported-graph.js';
+import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
-import type { EvaluationResult, Evaluator, InternalIfcxParseOptions } from './evaluator.js';
+import type { EvaluationResult, Evaluator } from './evaluator.js';
+import { generatedUseMembers } from './generated-use.js';
 import { hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
+import { applyEvaluatedMeshes, readEvaluationResult } from './evaluated-meshes.js';
 
 const DERIVED = 'ifcxparam::derived';
-const BAKED = 'ifcxparam::baked';
 const DEFINITION = 'ifcxparam::definition';
 const PROFILE = 'ifcxparam::bakeProfile';
 const DEFAULT_PROFILE = ['Body'];
@@ -77,7 +79,7 @@ function errorMessage(error: unknown): string {
 function* staleOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
-  { evaluator, onParamDiagnostic }: InternalIfcxParseOptions,
+  { evaluator, onParamDiagnostic }: IfcxParseOptions,
 ) {
   const stamped = [];
   for (const node of composed.values()) {
@@ -132,47 +134,45 @@ async function evaluateStale(
   stale: ReturnType<typeof staleOccurrences>,
   composed: Map<string, ComposedNode>,
   evaluator: Evaluator,
-  onParamDiagnostic: InternalIfcxParseOptions['onParamDiagnostic'],
+  onParamDiagnostic: IfcxParseOptions['onParamDiagnostic'],
 ) {
-  const meshes: MeshData[] = [];
-  const maskedEdges = new Map<ComposedNode, ReadonlySet<string>>();
+  const scene: EvaluatedScene = { edges: new Map(), meshes: new Map() };
+  let generated: Set<string> | undefined;
   for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile } of stale) {
     const path = node.path;
+    generated ??= generatedUseMembers(composed);
+    if (generated.has(path)) {
+      onParamDiagnostic?.({ path, status: 'pending', message: 'Shared use evaluation requires the whole instance group' });
+      continue;
+    }
     let result: EvaluationResult;
     try {
-      result = await evaluator.evaluate({
+      result = readEvaluationResult(await evaluator.evaluate({
         definitionJson,
         definitionDigest,
         valuesJson: jcsCanonicalString(values),
         profile: representations(profile),
         occurrence: { expressId, node, scene: composed },
-      });
+      }));
+      if (result.status === 'ok' && result.sourceHash !== stamp.sourceHash) {
+        // Storing an explicit default can change inputsHash while leaving the source unchanged.
+        applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
+      }
     } catch (error) {
       result = { status: 'failed', message: errorMessage(error) };
     }
     if (result.status !== 'ok') {
       onParamDiagnostic?.({ path, ...result });
-      continue;
     }
-    // Explicitly storing a default can change inputsHash without changing the evaluated source.
-    if (result.sourceHash === stamp.sourceHash) continue;
-
-    const digestByChild = paramRecord(stamp.outputDigest);
-    const replaced = new Set<string>();
-    for (const [name, child] of node.children) {
-      if (typeof digestByChild?.[name] === 'string' && child.attributes.has(BAKED)) replaced.add(name);
-    }
-    if (replaced.size > 0) maskedEdges.set(node, replaced);
-    for (const mesh of result.meshes) meshes.push(mesh);
   }
-  return { meshes, maskedEdges };
+  return scene;
 }
 
 /** Check baked stamps synchronously. Only an injected evaluator can suspend finalize. */
 export function evaluateOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
-  options: InternalIfcxParseOptions,
+  options: IfcxParseOptions,
 ) {
   const stale = staleOccurrences(composed, pathToId, options);
   const { evaluator, onParamDiagnostic } = options;

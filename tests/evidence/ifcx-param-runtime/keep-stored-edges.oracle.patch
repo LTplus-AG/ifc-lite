@@ -1,0 +1,7 @@
+--- a/packages/ifcx/src/param/evaluated-meshes.ts
++++ b/packages/ifcx/src/param/evaluated-meshes.ts
+@@ -85,3 +85,3 @@
+   for (const name of bakedEdges.keys()) children.delete(name);
+-  scene.edges.set(owner, children);
++  scene.edges.set(owner, owner.children);
+ }

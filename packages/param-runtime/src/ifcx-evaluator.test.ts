@@ -1,0 +1,105 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Evaluator } from '@ifc-lite/ifcx';
+import { createIfcxEvaluator } from './index.js';
+import { evaluateOnApi, meshTransferables } from './evaluator/evaluator-core.js';
+import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound } from './evaluator/evaluator-protocol.js';
+
+class TestWorker extends EventTarget {
+  terminated = false;
+  requests: EvaluatorWorkerInbound[] = [];
+  transferCounts: number[] = [];
+
+  constructor(private readonly answer: (request: EvaluatorWorkerInbound) => EvaluatorWorkerOutbound | undefined) {
+    super();
+  }
+
+  postMessage(request: EvaluatorWorkerInbound) {
+    this.requests.push(structuredClone(request));
+    const response = this.answer(request);
+    if (!response) return;
+    const transfer = response.type === 'result' ? meshTransferables(response.result) : [];
+    this.transferCounts.push(transfer.length);
+    const data = structuredClone(response, { transfer });
+    queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data })));
+  }
+
+  terminate() {
+    this.terminated = true;
+  }
+}
+
+function request(width: number): Parameters<Evaluator['evaluate']>[0] {
+  const node = { path: 'instance', attributes: new Map(), children: new Map() };
+  return {
+    definitionJson: '{"id":"test"}', definitionDigest: 'sha256-definition',
+    valuesJson: JSON.stringify({ width }), profile: ['Body', 'Clearance'],
+    occurrence: { expressId: 1, node, scene: new Map([[node.path, node]]) },
+  };
+}
+
+test('#13035 uses a single lazy worker, transferring local mesh buffers and retaining diagnostics', async () => {
+  const a = request(1);
+  const b = request(2);
+  const worker = new TestWorker(message => {
+    if (message.type === 'init') return { type: 'ready' };
+    const result = evaluateOnApi((definition, values, profile) => {
+      assert.equal(definition, a.definitionJson);
+      assert.deepEqual(profile, ['Body', 'Clearance']);
+      const width = JSON.parse(values).width;
+      if (width === 2) return { status: 'evaluation-error', message: 'Bad input', code: 'range', path: '#/width' };
+      return {
+        status: 'ok', sourceHash: 'test-hash', records: { width },
+        children: [{ name: 'Body', path: 'body', outputDigest: 'mesh-digest',
+          mesh: { positions: new Float64Array([0, 0, 0, width, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) } }],
+      };
+    }, message.input);
+    return { type: 'result', id: message.id, result };
+  });
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ createWorker: () => { starts++; return worker; } });
+  try {
+    assert.equal(starts, 0);
+    const [success, failure] = await Promise.all([evaluator.evaluate(a), evaluator.evaluate(b)]);
+    assert.equal(starts, 1);
+    assert.deepEqual(worker.requests.map(message => message.type), ['init', 'evaluate', 'evaluate']);
+    assert.deepEqual(worker.transferCounts, [0, 2, 0]);
+    for (const message of worker.requests) {
+      if (message.type === 'evaluate') {
+        assert.equal(message.input.definitionDigest, a.definitionDigest);
+        assert.equal('occurrence' in message.input, false);
+      }
+    }
+    assert.equal(success.status, 'ok');
+    assert.equal(success.sourceHash, 'test-hash');
+    assert.deepEqual(success.records, { width: 1 });
+    assert.deepEqual(success.meshes, [{
+      name: 'Body', positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+    }]);
+    assert.deepEqual(failure, { status: 'failed', message: 'Bad input (#/width)', code: 'range' });
+  } finally {
+    evaluator.dispose();
+  }
+  assert.equal(worker.terminated, true);
+});
+
+test('#13035 a deadline kills the worker and releases every waiting evaluation', async () => {
+  const worker = new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
+  const evaluator = createIfcxEvaluator({ createWorker: () => worker, requestTimeoutMs: 10 });
+  try {
+    const pending = Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(request(2))]);
+    for (const result of await pending) {
+      assert.equal(result.status, 'rejected');
+      assert.match(String(result.reason), /did not answer within 10 ms/);
+    }
+    assert.equal(worker.terminated, true);
+    await assert.rejects(evaluator.evaluate(request(3)), /did not answer within 10 ms/);
+  } finally {
+    evaluator.dispose();
+  }
+  await assert.rejects(evaluator.evaluate(request(4)), /disposed/);
+});

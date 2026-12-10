@@ -1,0 +1,45 @@
+{
+  "name": "@ifc-lite/param-runtime",
+  "version": "0.1.0",
+  "description": "Worker-backed parametric IFCX evaluation",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "pnpm exec tsc && node ../../scripts/rewrite-worker-urls.mjs dist && node ../../scripts/verify-dist-worker-urls.mjs dist",
+    "typecheck": "node ../../scripts/typecheck-tests.mjs",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@ifc-lite/ifcx": "workspace:^",
+    "@ifc-lite/wasm": "workspace:^",
+    "@ifc-lite/wasm-lifecycle": "workspace:^"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3"
+  },
+  "license": "MPL-2.0",
+  "author": "Louis True",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LTplus-AG/ifc-lite.git",
+    "directory": "packages/param-runtime"
+  },
+  "homepage": "https://ifclite.dev/docs/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ]
+}

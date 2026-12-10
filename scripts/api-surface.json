@@ -8076,6 +8076,7 @@
     "DataType: type",
     "DivergentAttribute: interface",
     "EnumRestrictions: interface",
+    "Evaluator: interface",
     "FederatedCompositionResult: interface",
     "FederatedFileInput: interface",
     "FederatedIfcxParseResult: interface",
@@ -8791,6 +8792,9 @@
     "requestPasswordToken: function",
     "resolveApiBaseUrl: function",
     "resolveFetch: function"
+  ],
+  "@ifc-lite/param-runtime": [
+    "createIfcxEvaluator: function"
   ],
   "@ifc-lite/parser": [
     "AttributeOpinion: interface",

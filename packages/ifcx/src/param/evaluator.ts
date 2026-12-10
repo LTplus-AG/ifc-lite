@@ -2,9 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MeshData } from '../geometry-extractor.js';
-import type { IfcxParseOptions } from '../parse-result.js';
 import type { ComposedNode } from '../types.js';
+
+export interface EvaluationMesh {
+  /** Bake child name within the occurrence. */
+  name: string;
+  /** Flat XYZ in the occurrence frame, in IFCX metres with Z up. */
+  positions: Float64Array;
+  /** Flat triplets of vertex indices. */
+  indices: Uint32Array;
+}
 
 export interface EvaluationRequest {
   /** Canonical definition bytes, resolved and verified against the occurrence's pin. */
@@ -26,8 +33,8 @@ export type EvaluationResult =
       status: 'ok';
       sourceHash: string;
       records: Readonly<Record<string, unknown>>;
-      /** Viewer-space meshes owned by this occurrence. An empty set can replace a baked body. */
-      meshes: readonly MeshData[];
+      /** An empty set can replace the stored bake. */
+      meshes: readonly EvaluationMesh[];
     }
   | { status: 'failed' | 'pending'; message: string; code?: string };
 
@@ -40,9 +47,4 @@ export interface ParamDiagnostic {
   status: 'stale' | 'unresolved' | 'invalid' | 'failed' | 'pending';
   message: string;
   code?: string;
-}
-
-export interface InternalIfcxParseOptions extends IfcxParseOptions {
-  evaluator?: Evaluator;
-  onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
 }

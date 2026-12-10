@@ -10,7 +10,9 @@
  * controls out differently.
  */
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { FileJson } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 /** One entry card's heading and explanation, shared by all three cards (#8802). */
 export function EntryHeading({ icon, title, description }: { icon: ReactNode; title: string; description: string }) {
@@ -22,6 +24,67 @@ export function EntryHeading({ icon, title, description }: { icon: ReactNode; ti
       </div>
       <p className="mt-1 text-xs text-muted-foreground">{description}</p>
     </>
+  );
+}
+
+/** Text-link button paired with a hidden file input that resets after each selection. */
+export function EntryFileLink({
+  label, accept, testId, onSelect,
+}: {
+  label: string;
+  accept: string;
+  testId?: string;
+  onSelect: (file: File) => unknown;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => inputRef.current?.click()}>
+        {label}
+      </Button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        className="hidden"
+        data-testid={testId}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void onSelect(file);
+        }}
+      />
+    </>
+  );
+}
+
+/** "Recent" file list shared by the Information and Manual validation entry cards. */
+export function RecentEntryList<T extends { name: string }>({
+  heading, entries, onLoad,
+}: {
+  heading: string;
+  entries: readonly T[];
+  onLoad: (entry: T) => void;
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="mt-3">
+      <h4 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">{heading}</h4>
+      <ul className="flex flex-col gap-1">
+        {entries.map((entry) => (
+          <li key={entry.name}>
+            <button
+              type="button"
+              className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-muted/60 truncate"
+              onClick={() => onLoad(entry)}
+            >
+              <FileJson className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <span className="truncate">{entry.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

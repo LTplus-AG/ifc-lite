@@ -159,6 +159,7 @@ export const pack33It = {
   "properties.panel.localCoordinates": "Locali",
   "properties.panel.entityActionsLabel": "Azioni sull’elemento",
   "properties.panel.title": "Proprietà",
+  "properties.panel.setsTruncatedNotice": "Alcuni set di proprietà o quantità sono stati omessi perché questo elemento supera il limite di memoria dello streaming.",
   "properties.panel.findLabel": "Trova proprietà",
   "properties.panel.findPlaceholder": "Trova una proprietà o un valore",
   "properties.panel.clearFindLabel": "Cancella la ricerca delle proprietà",

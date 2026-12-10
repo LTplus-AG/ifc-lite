@@ -110,9 +110,7 @@ export function decodePropertyRecord(
   if (rec.upperType === 'IFCPROPERTYSINGLEVALUE') {
     const parsed = parseStepTypedValue(args[2]);
     return {
-      name,
-      type: parsed.valueType,
-      value: parsed.value,
+      name, type: parsed.valueType, value: parsed.value,
       ...(parsed.dataType ? { dataType: parsed.dataType } : {}),
       ...extractPropertyUnitFields(args[3], unitRecs),
     };
@@ -120,39 +118,19 @@ export function decodePropertyRecord(
   if (rec.upperType === 'IFCPROPERTYENUMERATEDVALUE') {
     const items = splitStepArgs(args[2] ?? '').map((t) => parseStepTypedValue(t).value).filter((v): v is string | number | boolean => v !== null);
     const strValues = items.map((v) => String(v));
-    return {
-      name,
-      type: PropertyValueType.Enum,
-      value: items.length === 1 ? items[0]! : strValues.join(', '),
-      values: strValues,
-      structure: 'enumerated',
-    };
+    return { name, type: PropertyValueType.Enum, value: items.length === 1 ? items[0]! : strValues.join(', '), values: strValues, structure: 'enumerated' };
   }
   if (rec.upperType === 'IFCPROPERTYBOUNDEDVALUE') {
     const hi = parseStepTypedValue(args[2]).value;
     const lo = parseStepTypedValue(args[3]).value;
-    return {
-      name,
-      type: PropertyValueType.String,
-      value: `${lo ?? ''}..${hi ?? ''}`,
-      structure: 'bounded',
-      ...extractPropertyUnitFields(args[4], unitRecs),
-    };
+    return { name, type: PropertyValueType.String, value: `${lo ?? ''}..${hi ?? ''}`, structure: 'bounded', ...extractPropertyUnitFields(args[4], unitRecs) };
   }
   if (rec.upperType === 'IFCPROPERTYLISTVALUE') {
     const items = splitStepArgs(args[2] ?? '').map((t) => parseStepTypedValue(t).value).filter((v): v is string | number | boolean => v !== null);
     const strValues = items.map((v) => String(v));
-    return {
-      name,
-      type: PropertyValueType.List,
-      value: strValues.join(', '),
-      values: strValues,
-      structure: 'list',
-      ...extractPropertyUnitFields(args[3], unitRecs),
-    };
+    return { name, type: PropertyValueType.List, value: strValues.join(', '), values: strValues, structure: 'list', ...extractPropertyUnitFields(args[3], unitRecs) };
   }
-  // Unsupported property subtypes (e.g. IfcComplexProperty, IfcPropertyTableValue,
-  // IfcPropertyReferenceValue) are omitted rather than misreading UsageName/refs as a value.
+  // Unsupported property subtypes (e.g. IfcComplexProperty, IfcPropertyTableValue) are omitted rather than misreading UsageName/refs.
   return null;
 }
 
@@ -170,17 +148,9 @@ export function decodeQuantityRecord(
   const ref = parseExplicitUnitRef(args[2]);
   if (!ref.hasToken) return { name, value: num, type };
   const resolved = ref.refId !== null ? resolveExplicitUnit(ref.refId, unitRecs) : null;
-  if (resolved && resolved.siScale !== undefined) {
-    return {
-      name,
-      value: num,
-      type,
-      unit: resolved.symbol,
-      explicitUnit: resolved.symbol,
-      explicitUnitSiScale: resolved.siScale,
-    };
-  }
-  return { name, value: num, type, explicitUnitUnresolved: true };
+  return resolved && resolved.siScale !== undefined
+    ? { name, value: num, type, unit: resolved.symbol, explicitUnit: resolved.symbol, explicitUnitSiScale: resolved.siScale }
+    : { name, value: num, type, explicitUnitUnresolved: true };
 }
 
 export interface UnboundedEntitySummary {
@@ -224,15 +194,29 @@ export function decodeEntitySummary(
   };
 }
 
+export interface DecodedChildCaches {
+  props: Map<number, Property | null>;
+  qtys: Map<number, Quantity | null>;
+}
+
 export function extractSetsFromRecords(
   defIds: readonly number[],
   defRecs: ReadonlyMap<number, DecodedStepRecord>,
   childRecs: ReadonlyMap<number, DecodedStepRecord>,
   unitRecs?: ReadonlyMap<number, DecodedStepRecord>,
+  caches: DecodedChildCaches = { props: new Map(), qtys: new Map() },
 ): { propertySets: PropertySet[]; quantitySets: QuantitySet[] } {
   const propertySets: PropertySet[] = [];
   const quantitySets: QuantitySet[] = [];
   const seen = new Set<number>();
+
+  const getCached = <T>(cache: Map<number, T | null>, id: number, decode: (rec: DecodedStepRecord) => T | null): T | null => {
+    if (cache.has(id)) return cache.get(id) ?? null;
+    const rec = childRecs.get(id);
+    const val = rec ? decode(rec) : null;
+    cache.set(id, val);
+    return val;
+  };
 
   const visitDef = (id: number) => {
     if (seen.has(id)) return;
@@ -240,24 +224,21 @@ export function extractSetsFromRecords(
     const drec = defRecs.get(id);
     if (!drec) return;
     const dArgs = splitStepArgs(drec.body);
-    if (drec.upperType === 'IFCPROPERTYSETDEFINITIONSET') {
-      for (const subId of parseRefList(dArgs[0])) visitDef(subId);
-      return;
-    }
+    if (drec.upperType === 'IFCPROPERTYSETDEFINITIONSET') { for (const subId of parseRefList(dArgs[0])) visitDef(subId); return; }
     const globalId = dArgs[0] && dArgs[0] !== '$' && dArgs[0] !== '*' ? unescapeStepString(dArgs[0]) : '';
     const setName = dArgs[2] && dArgs[2] !== '$' && dArgs[2] !== '*' ? unescapeStepString(dArgs[2]) : `#${drec.expressId}`;
     if (drec.upperType === 'IFCPROPERTYSET') {
       const props: Property[] = [];
       for (const pid of parseRefList(dArgs[4])) {
-        const pr = childRecs.get(pid);
-        if (pr) { const dp = decodePropertyRecord(pr, unitRecs); if (dp) props.push(dp); }
+        const dp = getCached(caches.props, pid, (r) => decodePropertyRecord(r, unitRecs));
+        if (dp) props.push(dp);
       }
       if (props.length > 0) propertySets.push({ name: setName, globalId, properties: props });
     } else if (drec.upperType === 'IFCELEMENTQUANTITY') {
       const qtys: Quantity[] = [];
       for (const qid of parseRefList(dArgs[5])) {
-        const qr = childRecs.get(qid);
-        if (qr) { const dq = decodeQuantityRecord(qr, unitRecs); if (dq) qtys.push(dq); }
+        const dq = getCached(caches.qtys, qid, (r) => decodeQuantityRecord(r, unitRecs));
+        if (dq) qtys.push(dq);
       }
       if (qtys.length > 0) quantitySets.push({ name: setName, globalId: globalId || undefined, quantities: qtys });
     }
@@ -354,8 +335,9 @@ export async function hydrateEntitySets(
     for (const [k, v] of await fetchBounded(nextIds)) unitRecs.set(k, v);
   }
 
-  const own = extractSetsFromRecords(ownDefIds, defRecs, childRecs, unitRecs);
-  const inherited = extractSetsFromRecords(inheritedDefIds, defRecs, childRecs, unitRecs);
+  const caches: DecodedChildCaches = { props: new Map(), qtys: new Map() };
+  const own = extractSetsFromRecords(ownDefIds, defRecs, childRecs, unitRecs, caches);
+  const inherited = extractSetsFromRecords(inheritedDefIds, defRecs, childRecs, unitRecs, caches);
   return {
     propertySets: mergeInheritedPropertySets(own.propertySets, inherited.propertySets),
     quantitySets: mergeInheritedQuantitySets(own.quantitySets, inherited.quantitySets),
@@ -373,17 +355,25 @@ export function estimateHydratedEntryBytes(
 ): number {
   let bytes = 256 + utf16Bytes(entity.type) + utf16Bytes(entity.upperType) + utf16Bytes(entity.globalId)
     + utf16Bytes(entity.name) + utf16Bytes(entity.description) + utf16Bytes(entity.objectType) + utf16Bytes(entity.tag);
+  const seenProps = new Set<Property>();
   for (const ps of propertySets) {
     bytes += 128 + utf16Bytes(ps.name) + utf16Bytes(ps.globalId);
     for (const p of ps.properties) {
+      if (seenProps.has(p)) { bytes += 8; continue; }
+      seenProps.add(p);
       bytes += 96 + utf16Bytes(p.name) + utf16Bytes(p.dataType) + utf16Bytes(p.unit) + utf16Bytes(p.structure);
       if (typeof p.value === 'string') bytes += utf16Bytes(p.value);
       if (p.values) for (const v of p.values) bytes += 16 + utf16Bytes(v);
     }
   }
+  const seenQtys = new Set<Quantity>();
   for (const qs of quantitySets) {
     bytes += 128 + utf16Bytes(qs.name) + utf16Bytes(qs.globalId);
-    for (const q of qs.quantities) bytes += 80 + utf16Bytes(q.name) + utf16Bytes(q.unit) + utf16Bytes(q.explicitUnit) + utf16Bytes(q.formula);
+    for (const q of qs.quantities) {
+      if (seenQtys.has(q)) { bytes += 8; continue; }
+      seenQtys.add(q);
+      bytes += 80 + utf16Bytes(q.name) + utf16Bytes(q.unit) + utf16Bytes(q.explicitUnit) + utf16Bytes(q.formula);
+    }
   }
   return bytes;
 }

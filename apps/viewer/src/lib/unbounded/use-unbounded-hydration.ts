@@ -21,6 +21,7 @@ export interface HydrationChangeEvent {
 export interface AsyncHydratingDataStore {
   hydrateEntityAsync(expressId: number): Promise<unknown>;
   isEntityHydrated?: (expressId: number) => boolean;
+  isEntitySetsTruncated?: (expressId: number) => boolean;
   onHydrationChange?: (listener: (event?: HydrationChangeEvent) => void) => () => void;
   setActiveEntity?: (expressId: number | null) => void;
 }
@@ -29,6 +30,11 @@ export function isAsyncHydratingDataStore(value: unknown): value is AsyncHydrati
   return typeof value === 'object'
     && value !== null
     && typeof (value as { hydrateEntityAsync?: unknown }).hydrateEntityAsync === 'function';
+}
+
+export function isUnboundedSetsTruncated(dataStore: unknown, expressId: number | null | undefined): boolean {
+  if (!expressId || !isAsyncHydratingDataStore(dataStore)) return false;
+  return Boolean(dataStore.isEntitySetsTruncated?.(expressId));
 }
 
 export function useUnboundedEntityHydration(
@@ -47,15 +53,15 @@ export function useUnboundedEntityHydration(
     const triggerHydrate = () => {
       void dataStore.hydrateEntityAsync(expressId).then(
         () => { if (!cancelled) setRev((r) => r + 1); },
-        () => { /* swallow-ok: failed hydration leaves selected entity unhydrated */ },
+        () => { if (!cancelled) setRev((r) => r + 1); },
       );
     };
     triggerHydrate();
-    // Re-hydrate only when the background index invalidates pre-index cache entries;
-    // single-entity hydration notifications only bump the local revision for this entity.
+    // Advance rev immediately on invalidation so cleared/stale memoized panel data never lingers if re-hydration rejects.
     const unsubscribe = dataStore.onHydrationChange?.((evt) => {
       if (cancelled) return;
       if (!evt || evt.kind === 'invalidated') {
+        setRev((r) => r + 1);
         triggerHydrate();
       } else if (evt.expressId === undefined || evt.expressId === expressId) {
         setRev((r) => r + 1);

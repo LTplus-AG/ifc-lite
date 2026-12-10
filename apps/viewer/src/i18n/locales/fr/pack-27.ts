@@ -161,6 +161,7 @@ export const pack27Fr = {
   "properties.panel.localCoordinates": "Locales",
   "properties.panel.entityActionsLabel": "Actions sur l’élément",
   "properties.panel.title": "Propriétés",
+  "properties.panel.setsTruncatedNotice": "Certains jeux de propriétés ou de quantités ont été omis car cet élément dépasse la limite mémoire du streaming.",
   "properties.panel.findLabel": "Rechercher des propriétés",
   "properties.panel.findPlaceholder": "Rechercher une propriété ou une valeur",
   "properties.panel.clearFindLabel": "Effacer la recherche de propriétés",

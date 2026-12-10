@@ -19,6 +19,7 @@ import type { TranslationValue } from '../types';
 export const propertiesEn = {
   'properties.panel.occurrenceQuantitiesHeading': 'Occurrence quantities',
   'properties.panel.typeQuantitiesHeading': 'Inherited type quantities',
+  'properties.panel.setsTruncatedNotice': 'Some property or quantity sets were omitted because this element exceeded the streaming memory limit.',
   'properties.propertySet.unnamed': 'Unnamed Property Set',
   'properties.quantitySet.unnamed': 'Unnamed Quantity Set',
   'properties.quantitySet.type.length': 'Length',

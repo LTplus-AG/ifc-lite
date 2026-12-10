@@ -41,8 +41,11 @@ interface MockHydrationEvent {
 
 interface MockAsyncStore extends IfcDataStore {
   hydrateEntityAsync: (expressId: number) => Promise<unknown>;
+  isEntitySetsTruncated: (expressId: number) => boolean;
   onHydrationChange: (listener: (event?: MockHydrationEvent) => void) => () => void;
   setServerState: (ready: boolean) => void;
+  setRejectNextHydrate: (reject: boolean) => void;
+  setSetsTruncated: (truncated: boolean) => void;
   emit: (event: MockHydrationEvent) => void;
   hydrateCalls: number[];
 }
@@ -55,6 +58,8 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
 
   let indexReady = false;
   let hydrated = false;
+  let rejectNext = false;
+  let setsTruncated = false;
   let hydratedPsets: PropertySet[] = [];
   const listeners = new Set<(event?: MockHydrationEvent) => void>();
   const hydrateCalls: number[] = [];
@@ -97,12 +102,15 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
     getProperties: (id: number): PropertySet[] => (hydrated && id === expressId ? hydratedPsets : []),
     getQuantities: (): QuantitySet[] => [],
     hydrateCalls,
+    isEntitySetsTruncated: (id: number) => hydrated && id === expressId && setsTruncated,
     setServerState: (ready: boolean) => {
       indexReady = ready;
       hydrated = false;
       hydratedPsets = [];
       emit({ kind: 'invalidated' });
     },
+    setRejectNextHydrate: (reject: boolean) => { rejectNext = reject; },
+    setSetsTruncated: (truncated: boolean) => { setsTruncated = truncated; },
     emit,
     onHydrationChange: (listener) => {
       listeners.add(listener);
@@ -111,6 +119,7 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
     hydrateEntityAsync: async (id: number) => {
       hydrateCalls.push(id);
       await Promise.resolve();
+      if (rejectNext) throw new Error('injected hydration failure');
       if (id !== expressId) return null;
       hydrated = true;
       hydratedPsets = indexReady
@@ -203,5 +212,34 @@ describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
     store.emit({ kind: 'hydrated', expressId: 9999 });
     await settle();
     assert.deepEqual(store.hydrateCalls, [9999], 'hydrated notifications must not loop-retry unhydrated entities');
+  });
+
+  it('clears stale displayed properties when invalidation is followed by a rejecting re-hydration and shows truncation notice (#13194)', async () => {
+    const WALL_ID = 9001;
+    const store = createMockAsyncStore(WALL_ID);
+    store.setSetsTruncated(true);
+    seedFederatedStore('unbounded-3', store, WALL_ID);
+
+    const container = render(<PropertiesPanel />);
+    await settle();
+    store.setServerState(true);
+    await settle();
+
+    assert.match(container.textContent ?? '', /Pset_WallCommon/);
+    assert.match(
+      container.textContent ?? '',
+      /exceeded the streaming memory limit/i,
+      'PropertiesPanel must show an incomplete-data notice when setsTruncated is true',
+    );
+
+    // Invalidate and fail the follow-up hydration: stale memoized Pset_WallCommon must clear rather than linger.
+    store.setRejectNextHydrate(true);
+    store.setServerState(true);
+    await settle();
+    assert.doesNotMatch(
+      container.textContent ?? '',
+      /Pset_WallCommon/,
+      'stale memoized properties must clear immediately on invalidation even when re-hydration rejects',
+    );
   });
 });

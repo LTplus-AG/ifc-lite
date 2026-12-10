@@ -5,7 +5,7 @@
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import { useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
+import { isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
@@ -1082,6 +1082,7 @@ export function PropertiesPanel() {
   const entityType = renderedEntityType;
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
+  const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -1123,6 +1124,12 @@ export function PropertiesPanel() {
       </EntityHeader>
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
+
+      {unboundedSetsTruncated && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.setsTruncatedNotice')}
+        </output>
+      )}
 
       {/* IFC Attributes */}
       {foundAttributes.length > 0 && (

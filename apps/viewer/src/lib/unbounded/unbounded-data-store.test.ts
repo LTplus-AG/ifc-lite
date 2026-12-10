@@ -900,10 +900,8 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
       bigBlocks.appendBatch(new Uint32Array([id]), new Uint32Array([id]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([n]));
       cursor += n;
     }
-    // Single entity with a 2.5M-char (~5 MiB UTF-16) description split across 3 properties? Use 3 properties of 800k chars (~4.8 MiB UTF-16).
+    // Single entity with 3 properties of 800k chars (~4.8 MiB UTF-16 > 4 MiB cache cap, < 8 MiB batch cap).
     const chunk800k = 'B'.repeat(800 * 1024);
-    const oversOffset = cursor;
-    const oversStart = cursor;
     const p1Len = bigFile.put(cursor, `#1001=IFCPROPERTYSINGLEVALUE('Big1',$,IFCTEXT('${chunk800k}'),$);\n`);
     bigBlocks.appendBatch(new Uint32Array([1001]), new Uint32Array([1001]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([p1Len]));
     cursor += p1Len;
@@ -915,7 +913,6 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     cursor += p3Len;
     const psLen = bigFile.put(cursor, `#1010=IFCPROPERTYSET('0OversPset000000000001',$,'Pset_Huge',$,(#1001,#1002,#1003));\n#1020=IFCWALL('0OversWall000000000001',$,'HugeWall',$,$,#1,#2,$);\n`);
     bigBlocks.appendBatch(new Uint32Array([1010]), new Uint32Array([1020]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([psLen]));
-    assert.ok(oversStart >= oversOffset);
     bigBlocks.finalize();
 
     const bigStore = new UnboundedDataStore(bigFile, bigBlocks, {
@@ -1012,5 +1009,10 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
       'Retained',
       'distinct property in third set must survive shared 1024x2 duplicates in earlier sets',
     );
+    // Regression (#13194): shared child property records are decoded once and reused by reference across sets.
+    const setA = deduped?.propertySets.find((s) => s.name === 'Pset_A');
+    const setB = deduped?.propertySets.find((s) => s.name === 'Pset_B');
+    assert.ok(setA && setB && setA.properties.length === 1024 && setB.properties.length === 1024);
+    assert.strictEqual(setA.properties[0], setB.properties[0], 'shared property child must be decoded once per hydration');
   });
 });

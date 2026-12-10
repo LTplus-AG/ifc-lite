@@ -1105,6 +1105,11 @@ export class IfcAPI {
      */
     inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
     /**
+     * Mesh one leaf tile (or sub-batch of `<= 256` products) from the active
+     * `SparseSource` arena into compact WebGPU-ready pages + instanced records.
+     */
+    meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_proto_hashes: Uint32Array | number[]): any;
+    /**
      * Create and initialize the IFC API
      */
     constructor();
@@ -1711,6 +1716,11 @@ export class IfcAPI {
      */
     sparseBegin(preamble: Uint8Array | number[], reserve_bytes: number): void;
     /**
+     * Complete per-tile cleanup for unbounded tile meshers: drops ALL derived
+     * content slots and diagnostics while keeping only the sparse arena preamble.
+     */
+    sparseEndTile(): void;
+    /**
      * End the session and free the arena.
      */
     sparseEnd(): void;
@@ -1719,6 +1729,13 @@ export class IfcAPI {
      * full closure) that are not installed yet, ascending.
      */
     sparseExpand(ids: Uint32Array | number[], max_depth: number): Uint32Array;
+    /**
+     * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
+     * records whose `expressId` appears in `wanted_ids` directly into the
+     * active `SparseSource` arena. Returns the actual newly installed record
+     * count, or throws if no sparse session is active (`sparseBegin` not called).
+     */
+    sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
     /**
      * Install records from one contiguous read. `spans` is flat
      * `[id, offset, length]` triples into `chunk`.
@@ -3154,6 +3171,7 @@ export interface InitOutput {
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_is_ready: (a: number) => number;
+    readonly ifcapi_meshUnboundedTileSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number, b1: number) => void;
     readonly ifcapi_new: () => number;
     readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
     readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
@@ -3217,8 +3235,10 @@ export interface InitOutput {
     readonly ifcapi_simplifyMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
     readonly ifcapi_sparseBegin: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseEnd: (a: number) => void;
+    readonly ifcapi_sparseEndTile: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
     readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

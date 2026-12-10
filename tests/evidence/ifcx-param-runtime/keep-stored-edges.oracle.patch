@@ -1,7 +1,10 @@
+diff --git a/packages/ifcx/src/param/evaluated-meshes.ts b/packages/ifcx/src/param/evaluated-meshes.ts
 --- a/packages/ifcx/src/param/evaluated-meshes.ts
 +++ b/packages/ifcx/src/param/evaluated-meshes.ts
-@@ -85,3 +85,3 @@
+@@ -83,5 +83,5 @@
+     scene.meshes.set(child, mesh);
+   }
    for (const name of bakedEdges.keys()) children.delete(name);
--  scene.edges.set(owner, children);
-+  scene.edges.set(owner, owner.children);
+-  scene.edges.set(owner, owner.children);
++  scene.edges.set(owner, children);
  }

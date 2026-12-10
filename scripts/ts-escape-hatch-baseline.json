@@ -1,9 +1,9 @@
 {
   "version": 1,
   "totals": {
-    "any-type": 163,
-    "as-unknown-as": 417,
-    "catch-swallow": 84,
+    "any-type": 161,
+    "as-unknown-as": 410,
+    "catch-swallow": 83,
     "promise-swallow": 37
   }
 }

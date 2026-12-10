@@ -67,6 +67,8 @@ jobs:
     name: Rubric eval (Claude ${{ inputs.model }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      EVAL_CONTEXT_BASE: ${{ inputs.context_ref || 'HEAD' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +82,15 @@ jobs:
       - name: Unit-test the scorer itself
         run: node --test scripts/review/rubric-eval.test.mjs
 
+      - name: Fetch a pinned context tree when requested
+        if: inputs.context_ref != '' && inputs.context_ref != 'HEAD'
+        run: |
+          [[ "$EVAL_CONTEXT_BASE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          git fetch --depth=1 origin "$EVAL_CONTEXT_BASE"
+
+      - name: Record the context tree before any evaluation
+        run: git rev-parse "$EVAL_CONTEXT_BASE^{commit}" > "$RUNNER_TEMP/eval-context.txt"
+
       - name: Install the reviewer CLI
         run: npm install -g @anthropic-ai/claude-code@2.1.341
 
@@ -91,14 +102,16 @@ jobs:
           EVAL_MODEL: ${{ inputs.model }}
           EVAL_RUBRIC: ${{ inputs.rubric }}
           REVIEW_CLAUDE_EFFORT: ${{ inputs.reasoning_profile == 'balanced' && 'medium' || 'high' }}
-        run: node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base HEAD --output-dir "$RUNNER_TEMP/eval"
+        run: node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base "${EVAL_CONTEXT_BASE:-HEAD}" --output-dir "$RUNNER_TEMP/eval"
 
       - name: Preserve Claude eval scores and raw evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-eval-claude-${{ inputs.model }}
-          path: ${{ runner.temp }}/eval/
+          path: |
+            ${{ runner.temp }}/eval/
+            ${{ runner.temp }}/eval-context.txt
           if-no-files-found: warn
           retention-days: 30
 
@@ -204,6 +217,23 @@ jobs:
         run: |
           [[ "$EVAL_CONTEXT_BASE" =~ ^[0-9a-f]{40}$ ]] || exit 1
           git fetch --depth=1 origin "$EVAL_CONTEXT_BASE"
+      - name: Restore completed cases and their cost ledger
+        if: inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          EVAL_ARTIFACT: ${{ matrix.artifact }}
+          EVAL_RUBRIC: ${{ inputs.rubric }}
+        run: |
+          [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID" --jq .head_sha)
+          git fetch --depth=1 origin "$source_sha"
+          git show "$source_sha:$EVAL_RUBRIC" > "$RUNNER_TEMP/source-rubric.md"
+          cmp "$RUNNER_TEMP/source-rubric.md" "$EVAL_RUBRIC"
+          gh run download "$RESUME_RUN_ID" --name "review-eval-$EVAL_ARTIFACT" --dir "$RUNNER_TEMP" --repo "$GITHUB_REPOSITORY"
+          context_sha=$(node --input-type=module -e 'import { readEvalContext } from "./scripts/review/lib/eval-cache.mjs"; console.log(readEvalContext(process.env.RUNNER_TEMP))')
+          git fetch --depth=1 origin "$context_sha"
+          echo "EVAL_CONTEXT_BASE=$context_sha" >> "$GITHUB_ENV"
       - name: Record the context tree before any paid attempt
         run: git rev-parse "$EVAL_CONTEXT_BASE^{commit}" > "$RUNNER_TEMP/eval-context.txt"
       - name: Compare direct OpenAI recall with the production validator and retry

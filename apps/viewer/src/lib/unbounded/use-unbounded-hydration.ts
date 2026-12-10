@@ -1,0 +1,64 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Zero-coupling React hook that triggers on-demand OPFS/File entity hydration
+ * when the active data store implements `hydrateEntityAsync`.
+ *
+ * Uses a pure structural duck-type guard (zero static imports from the
+ * unbounded runtime) so `PropertiesPanel` pulls zero unbounded storage/decoder
+ * bytes into the eager viewer startup bundle.
+ */
+
+import { useEffect, useState } from 'react';
+
+export interface HydrationChangeEvent {
+  kind: 'hydrated' | 'invalidated';
+  expressId?: number;
+}
+
+export interface AsyncHydratingDataStore {
+  hydrateEntityAsync(expressId: number): Promise<unknown>;
+  isEntityHydrated?: (expressId: number) => boolean;
+  onHydrationChange?: (listener: (event?: HydrationChangeEvent) => void) => () => void;
+}
+
+export function isAsyncHydratingDataStore(value: unknown): value is AsyncHydratingDataStore {
+  return typeof value === 'object'
+    && value !== null
+    && typeof (value as { hydrateEntityAsync?: unknown }).hydrateEntityAsync === 'function';
+}
+
+export function useUnboundedEntityHydration(
+  dataStore: unknown,
+  expressId: number | null | undefined,
+): number {
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    if (!expressId || !isAsyncHydratingDataStore(dataStore)) return;
+    let cancelled = false;
+    const triggerHydrate = () => {
+      void dataStore.hydrateEntityAsync(expressId).then(
+        () => { if (!cancelled) setRev((r) => r + 1); },
+        () => { /* swallow-ok: failed hydration leaves selected entity unhydrated */ },
+      );
+    };
+    triggerHydrate();
+    // Re-hydrate only when the background index invalidates pre-index cache entries;
+    // single-entity hydration notifications only bump the local revision for this entity.
+    const unsubscribe = dataStore.onHydrationChange?.((evt) => {
+      if (cancelled) return;
+      if (!evt || evt.kind === 'invalidated') {
+        triggerHydrate();
+      } else if (evt.expressId === undefined || evt.expressId === expressId) {
+        setRev((r) => r + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [dataStore, expressId]);
+  return rev;
+}

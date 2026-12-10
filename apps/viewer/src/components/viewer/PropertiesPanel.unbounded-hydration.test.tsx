@@ -1,0 +1,207 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * UI integration + revert-oracle coverage for PR 3b (#13165):
+ * Verifies that `PropertiesPanel` automatically hydrates entities on stores
+ * exposing `hydrateEntityAsync` + `onHydrationChange`, displays hydrated
+ * properties when the async fetch completes, re-hydrates when the background
+ * index invalidates pre-index cache entries, and does not loop on unhydrated
+ * entities when unrelated hydration events fire.
+ *
+ * Imports ONLY modules that exist on `main` so `check-test-revert-oracle.mjs`
+ * observes a clean assertion failure when PR 3b's production changes are reverted.
+ */
+
+import '@/test/setup-dom.js';
+
+import { afterEach, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EntityTableBuilder,
+  PropertyTableBuilder,
+  PropertyValueType,
+  QuantityTableBuilder,
+  RelationshipGraphBuilder,
+  StringTable,
+  type PropertySet,
+  type QuantitySet,
+} from '@ifc-lite/data';
+import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
+import { cleanup, render, settle } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import type { FederatedModel } from '@/store/types.js';
+import { PropertiesPanel } from './PropertiesPanel.js';
+
+interface MockHydrationEvent {
+  kind: 'hydrated' | 'invalidated';
+  expressId?: number;
+}
+
+interface MockAsyncStore extends IfcDataStore {
+  hydrateEntityAsync: (expressId: number) => Promise<unknown>;
+  onHydrationChange: (listener: (event?: MockHydrationEvent) => void) => () => void;
+  setServerState: (ready: boolean) => void;
+  emit: (event: MockHydrationEvent) => void;
+  hydrateCalls: number[];
+}
+
+function createMockAsyncStore(expressId: number): MockAsyncStore {
+  const strings = new StringTable();
+  const baseEntities = new EntityTableBuilder(0, strings).build();
+  const baseProps = new PropertyTableBuilder(strings).build();
+  const baseQtys = new QuantityTableBuilder(strings).build();
+
+  let indexReady = false;
+  let hydrated = false;
+  let hydratedPsets: PropertySet[] = [];
+  const listeners = new Set<(event?: MockHydrationEvent) => void>();
+  const hydrateCalls: number[] = [];
+
+  const emit = (event: MockHydrationEvent) => {
+    for (const fn of listeners) fn(event);
+  };
+
+  return {
+    fileSize: 55 * 1024 ** 3,
+    schemaVersion: 'IFC4',
+    entityCount: 1000,
+    parseTime: 10,
+    lengthUnitScale: 1,
+    source: EMPTY_SOURCE_BYTES,
+    entityIndex: { byId: new Map(), byType: new Map() },
+    spatialHierarchy: undefined,
+    strings,
+    relationships: new RelationshipGraphBuilder().build(),
+    entities: {
+      ...baseEntities,
+      getName: (id: number) => (hydrated && id === expressId ? 'Hydrated Wall 52G' : ''),
+      getGlobalId: (id: number) => (hydrated && id === expressId ? '1WallAt52GiB0000000001' : ''),
+      getDescription: () => '',
+      getObjectType: () => '',
+      getTypeName: (id: number) => (hydrated && id === expressId ? 'IfcWall' : 'Unknown'),
+    },
+    properties: {
+      ...baseProps,
+      getForEntity: (id: number): PropertySet[] => (hydrated && id === expressId ? hydratedPsets : []),
+    },
+    quantities: {
+      ...baseQtys,
+      getForEntity: (): QuantitySet[] => [],
+    },
+    getEntity: (id: number) => (hydrated && id === expressId
+      ? { expressId, type: 'IfcWall', attributes: ['1WallAt52GiB0000000001', null, 'Hydrated Wall 52G', null, null] }
+      : null),
+    getEntitiesByType: () => [],
+    getProperties: (id: number): PropertySet[] => (hydrated && id === expressId ? hydratedPsets : []),
+    getQuantities: (): QuantitySet[] => [],
+    hydrateCalls,
+    setServerState: (ready: boolean) => {
+      indexReady = ready;
+      hydrated = false;
+      hydratedPsets = [];
+      emit({ kind: 'invalidated' });
+    },
+    emit,
+    onHydrationChange: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    hydrateEntityAsync: async (id: number) => {
+      hydrateCalls.push(id);
+      await Promise.resolve();
+      if (id !== expressId) return null;
+      hydrated = true;
+      hydratedPsets = indexReady
+        ? [{
+            name: 'Pset_WallCommon',
+            globalId: '0PsetWall0000000000001',
+            properties: [{ name: 'FireRating', type: PropertyValueType.Label, value: 'REI 90' }],
+          }]
+        : [];
+      emit({ kind: 'hydrated', expressId: id });
+      return { expressId: id };
+    },
+  };
+}
+
+function seedFederatedStore(modelId: string, store: IfcDataStore, expressId: number): void {
+  const model: FederatedModel = {
+    id: modelId,
+    name: 'campus-50gb.ifc',
+    ifcDataStore: store,
+    geometryResult: {
+      meshes: [],
+      totalTriangles: 0,
+      totalVertices: 0,
+      coordinateInfo: {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+        shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+        hasLargeCoordinates: false,
+      },
+    },
+    visible: true,
+    collapsed: false,
+    schemaVersion: 'IFC4',
+    fileSize: store.fileSize,
+    idOffset: 0,
+    maxExpressId: expressId,
+    loadedAt: 1,
+  };
+  useViewerStore.setState({
+    models: new Map([[modelId, model]]),
+    activeModelId: modelId,
+    selectedEntity: { modelId, expressId },
+    selectedEntityId: expressId,
+  });
+}
+
+let initialState: ReturnType<typeof useViewerStore.getState>;
+
+describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
+  before(() => {
+    initialState = useViewerStore.getState();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useViewerStore.setState(initialState, true);
+  });
+
+  it('triggers hydrateEntityAsync on selection and refreshes when index invalidation arrives', async () => {
+    const WALL_ID = 9001;
+    const store = createMockAsyncStore(WALL_ID);
+    seedFederatedStore('unbounded-1', store, WALL_ID);
+
+    const container = render(<PropertiesPanel />);
+    await settle();
+
+    assert.deepEqual(store.hydrateCalls, [WALL_ID], 'PropertiesPanel must invoke hydrateEntityAsync for selected entity');
+    assert.match(container.textContent ?? '', /Hydrated Wall 52G/);
+
+    // Simulate background scan finishing: index becomes ready and invalidates pre-index cache.
+    store.setServerState(true);
+    await settle();
+
+    assert.equal(store.hydrateCalls.length, 2, 'invalidation event must trigger a fresh post-index hydration');
+    assert.match(container.textContent ?? '', /Pset_WallCommon/);
+    assert.match(container.textContent ?? '', /FireRating/);
+    assert.match(container.textContent ?? '', /REI 90/);
+  });
+
+  it('does not re-trigger hydration in a loop when hydrated events arrive for missing/other entities', async () => {
+    const store = createMockAsyncStore(9001);
+    seedFederatedStore('unbounded-2', store, 9999);
+
+    render(<PropertiesPanel />);
+    await settle();
+
+    assert.deepEqual(store.hydrateCalls, [9999]);
+    store.emit({ kind: 'hydrated', expressId: 9001 });
+    store.emit({ kind: 'hydrated', expressId: 9999 });
+    await settle();
+    assert.deepEqual(store.hydrateCalls, [9999], 'hydrated notifications must not loop-retry unhydrated entities');
+  });
+});

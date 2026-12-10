@@ -71,7 +71,7 @@ export function ReceiptSummary({ receipt }: { receipt: ModelChangeReceipt }) {
   const live = useModelChangeReceipts((s) => s.entries.find((entry) => entry.id === receipt.id)) ?? receipt;
   const undo = () => {
     const outcome = undoModelChanges(useViewerStore, live);
-    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' || outcome.reason === 'unbounded-read-only' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
     setError(null);
     // The stored copy may carry a later validation rerun; keep it.
     void modelChangeLibrary.put(live.id, { ...live, status: 'undone', undoneAt: new Date().toISOString() });

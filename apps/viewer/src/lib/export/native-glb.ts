@@ -5,6 +5,7 @@ import { GeometryProcessor, type MeshData, type GeometryResult } from '@ifc-lite
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { buildHiddenIfcTypes, classFilterActive, isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { retypedClasses } from '@/lib/visibility/structural-view';
 import { resolveExportVisibility } from '@/store/exportVisibility';
@@ -34,6 +35,7 @@ async function assembleNativeGlb(
 ) {
   const state = useViewerStore.getState(); const { typeVisibility, mergeLayers } = state;
   const live = state.models.get(selectedModelId);
+  if (live?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
   if (live && hasRetainedShapeOnlyModel(new Map([[selectedModelId, live]]))) throw new Error(t(RETAINED_SHAPE_ONLY_REASON));
   const { visibleOnly, includeMetadata, lit, colorSource } = options;
   let fromSourceBytes = false; checkpoint();

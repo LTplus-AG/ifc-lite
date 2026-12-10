@@ -9,15 +9,11 @@
 import type { StateCreator } from 'zustand';
 import type { StandaloneArtifactLibraries } from '@/lib/storage/artifact-backup.js';
 import { RIBBON_COLLAPSED_STORAGE_KEY, RIBBON_CONTEXTUAL_TABS_STORAGE_KEY, UI_DEFAULTS, type RibbonTabId } from '../constants.js';
-import {
-  createGeometryLoadSettings,
-  geometryLoadSettingsInitialState,
-  type GeometryLoadSettingsActions,
-  type GeometryLoadSettingsState,
-} from './geometryLoadSettings.js';
+import { createGeometryLoadSettings, geometryLoadSettingsInitialState, type GeometryLoadSettingsActions, type GeometryLoadSettingsState } from './geometryLoadSettings.js';
 import type { ContactShadingQuality, SeparationLinesQuality } from '@ifc-lite/renderer';
 import type { FederatedModel, PointerInput } from '../types.js';
 import { hasRetainedShapeOnlyModel } from '../retainedGeometry.js';
+import { hasUnboundedStreamingModel } from '../unboundedStreaming.js';
 import { isToolAvailable } from '@/lib/features/tools.js';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { CesiumPlacementDraft } from './cesiumSlice.js';
@@ -272,9 +268,11 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
     // what "in-progress gesture" means (see measurementSlice.ts's measureMode doc).
     const crossingMeasure = (get().activeTool === 'measure') !== (activeTool === 'measure');
     // A host may switch a tool off (lib/features). Measuring snaps to meshes; a retained model's are shape-only (#7955 M2).
-    const { models } = get() as unknown as { models?: Map<string, FederatedModel> };
-    if (!isToolAvailable(activeTool) || (activeTool === 'measure' && models && hasRetainedShapeOnlyModel(models))) return;
+    const { models } = get();
+    const unboundedReadOnly = Boolean(models && hasUnboundedStreamingModel(models));
+    if (!isToolAvailable(activeTool) || (activeTool === 'measure' && (unboundedReadOnly || Boolean(models && hasRetainedShapeOnlyModel(models))))) return;
     if (AUTHORING_TOOLS.has(activeTool)) {
+      if (unboundedReadOnly) return;
       // Collab role gate: in a shared session only editor/admin may
       // unlock authoring. Viewers/commenters can still pick read-only
       // tools, so we only block the authoring branch.
@@ -295,7 +293,8 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
     // step; the bare flag is for a UISlice composed without the session slice.
     const cross = get() as unknown as WorkspaceCrossSlice;
     if (editEnabled) {
-      if (cross.canCollabEdit && !cross.canCollabEdit()) return;
+      const { models } = get();
+      if ((models && hasUnboundedStreamingModel(models)) || (cross.canCollabEdit && !cross.canCollabEdit())) return;
       if (cross.enterModelWorkspace) cross.enterModelWorkspace();
       else set({ editEnabled: true });
       return;

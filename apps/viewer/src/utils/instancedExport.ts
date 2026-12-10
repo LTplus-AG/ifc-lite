@@ -40,6 +40,7 @@ import { placedViewGeometry } from '@/lib/model-placement/view-geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { hasRetainedShapeOnlyModel, type RetainedGeometrySummary } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -273,12 +274,15 @@ export function instancedModelRangeOf(modelId: string, models: ReadonlyMap<strin
  * export instead of falling through to that unfiltered case. */
 export function resolveInstancedExportGate(
   modelId: string | undefined,
-  models: ReadonlyMap<string, { idOffset?: number; maxExpressId?: number; retainedGeometry?: RetainedGeometrySummary }>,
+  models: ReadonlyMap<string, { idOffset?: number; maxExpressId?: number; retainedGeometry?: RetainedGeometrySummary; isUnboundedStreaming?: boolean }>,
 ): { instancedModelRange: InstancedModelRange | null; canExport: boolean } {
   const model = modelId ? models.get(modelId) : undefined;
   const instancedModelRange = modelId ? instancedModelRangeOf(modelId, models) : null;
-  // An incomplete or shape-only retained model would export its partial meshes as the model (#7955).
-  const canExport = (models.size <= 1 || instancedModelRange !== null) && !hasRetainedShapeOnlyModel(model && modelId ? new Map([[modelId, model]]) : models);
+  const scoped = model && modelId ? new Map([[modelId, model]]) : models;
+  // An incomplete/shape-only retained model or read-only unbounded streaming model cannot export meshes (#7955, #13165).
+  const canExport = (models.size <= 1 || instancedModelRange !== null)
+    && !hasRetainedShapeOnlyModel(scoped)
+    && !hasUnboundedStreamingModel(scoped);
   return { instancedModelRange, canExport };
 }
 

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { isCaptureModel } from '@/lib/export/capture-export';
 import type { FederatedModel } from '@/store/types';
 import { exportCheckpoint } from './exports-common';
@@ -14,6 +15,9 @@ export function nativeExportTarget(id: string): NativeExportTarget {
     id, name: 'Current Model', ifcDataStore: s.ifcDataStore, geometryResult: s.geometryResult, schemaVersion: s.ifcDataStore?.schemaVersion ?? 'IFC4', sourceFile: undefined, idOffset: 0, maxExpressId: 0,
   };
   const model = s.models.get(id);
+  if (model?.isUnboundedStreaming || hasUnboundedStreamingModel(s.models)) {
+    throw unavailable('Model export is unavailable in read-only unbounded streaming mode.');
+  }
   if (!model || isCaptureModel(model)) throw invalidInput('unknown-target', 'Choose one existing exportable model; Gaussian captures are excluded by the native export registry.');
   return model;
 }

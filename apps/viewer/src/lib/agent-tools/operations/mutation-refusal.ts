@@ -10,7 +10,7 @@ import { disabled, internal, invalidInput, unavailable } from './refusals';
 /** Denials that clear by themselves: the viewer is busy, not forbidding the write. */
 const TRANSIENT = new Set<MutationDenialReason>(['workflow-running', 'layer-publishing', 'properties-loading']);
 /** Denials about one model, which details.model_id names. */
-const PER_MODEL = new Set<MutationDenialReason>(['model-unavailable', 'id-space-exhausted', 'properties-loading', 'properties-failed']);
+const PER_MODEL = new Set<MutationDenialReason>(['model-unavailable', 'id-space-exhausted', 'unbounded-read-only', 'properties-loading', 'properties-failed']);
 
 /**
  * The refusal for an edit-gate denial (#10871). `details.denial` carries the gate's own reason code, and
@@ -27,7 +27,7 @@ export function mutationRefusal(denial: MutationDenialReason, modelId: string | 
   // model_id names the model only for denials about one model; gate-wide denials (edit mode, a workflow) name none.
   const message = `${prefix}${mutationDenialMessage(denial)}`, details = modelId === undefined || !PER_MODEL.has(denial) ? { denial } : { denial, model_id: modelId };
   if (TRANSIENT.has(denial)) return unavailable(message, details);
-  if (denial === 'id-space-exhausted') return invalidInput('wrong-target', message, details);
+  if (denial === 'id-space-exhausted' || denial === 'unbounded-read-only') return invalidInput('wrong-target', message, details);
   if (denial === 'model-unavailable') {
     // Resolved the way the gate resolves it, so the legacy source counts as present.
     const model = modelId === undefined ? undefined : getModelForRef(useViewerStore.getState(), modelId);

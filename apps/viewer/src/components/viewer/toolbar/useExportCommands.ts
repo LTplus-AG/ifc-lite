@@ -34,6 +34,7 @@ import { useTranslation } from '@/i18n';
 import {
   hasRetainedGeometryModel, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON,
 } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 
 export type { CsvExportType };
 
@@ -88,6 +89,7 @@ export function useExportCommands(surface: ExportSurface) {
   const hasChanges = totalChangeCount(useChangedModels()) > 0;
   const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const retained = useViewerStore((s) => hasRetainedGeometryModel(s.models));
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
   const { exporters: extensionExporters, extensionExportRunning, runExtensionExporter } = useExtensionExporters(surface);
 
   /**
@@ -108,7 +110,7 @@ export function useExportCommands(surface: ExportSurface) {
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
-    if (!sourceStore || sourceStore.source.byteLength <= 0) return;
+    if (!sourceStore || sourceStore.source.byteLength <= 0 || hasUnboundedStreamingModel(state.models)) return;
     try {
       const activeModelOnlyNote = activeModelExportNote(selectModelCount(state));
       const sourceName = activeModelName(state);
@@ -136,7 +138,7 @@ export function useExportCommands(surface: ExportSurface) {
   const handleExportJSON = useCallback(async () => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
-    if (!sourceStore) return;
+    if (!sourceStore || hasUnboundedStreamingModel(state.models)) return;
     try {
       const note = activeModelExportNote(selectModelCount(state));
       const filename = modelExportFilename(activeModelName(state), 'json', '_data');
@@ -189,7 +191,9 @@ export function useExportCommands(surface: ExportSurface) {
   }, [handleExportJSON, handleScreenshot]);
 
   const commands = useMemo<ResolvedExportCommand[]>(
-    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
+    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => unboundedStreaming && command.id !== 'screenshot'
+      ? { command, disabled: true, disabledReasonKey: UNBOUNDED_READ_ONLY_REASON }
+      : shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }
@@ -201,7 +205,7 @@ export function useExportCommands(surface: ExportSurface) {
           : command.requires === 'changes' ? !hasChanges
           : !canExport,
       }),
-    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, hasIonModel],
+    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel],
   );
 
   return {

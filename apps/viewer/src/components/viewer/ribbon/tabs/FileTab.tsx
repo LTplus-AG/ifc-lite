@@ -11,6 +11,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
 import { AddFile, CloudSources, Loading, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom } from '@/icons';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { isCollabEnabled } from '@/lib/collab/config';
 import { useTranslation } from '@/i18n';
@@ -31,6 +32,7 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
   const { t } = useTranslation();
   const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded, openShareDialog } = fileCommands;
   const { loading, models } = useIfc();
+  const unboundedStreaming = hasUnboundedStreamingModel(models);
   const saveSetup = surfaceCommand('file:save-federation-setup', 'ribbon');
   const shareCommand = surfaceCommand('file:share', 'ribbon');
   const openSetup = surfaceCommand('file:open-federation-setup', 'ribbon');
@@ -75,7 +77,8 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
           <RibbonCommandSmallButton
             commandId="file:add-model"
             icon={AddFile}
-            disabled={loading || !hasModelsLoaded}
+            disabled={loading || !hasModelsLoaded || unboundedStreaming}
+            tooltip={unboundedStreaming ? t(UNBOUNDED_FEDERATION_REASON) : undefined}
             commandContext={{ addModel: () => { void handleAddModelClick(); } }}
           />
           <RibbonCommandSmallButton

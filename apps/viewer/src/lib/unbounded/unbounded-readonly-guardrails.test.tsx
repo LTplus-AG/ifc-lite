@@ -1,0 +1,281 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Read-only unbounded local IFC streaming capability guardrails, HUD badge,
+ * and i18n coverage (#13165).
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { cleanup, render } from '@/test/render';
+import { useViewerStore } from '@/store';
+import {
+  dataMutationPermission,
+  isMutationDenialReason,
+  mutationDenialKey,
+  mutationDenialMessage,
+  mutationPermission,
+} from '@/store/mutation-permission';
+import { modelWorkspaceTarget, resolveModelId } from '@/lib/commands/modeling/workspace-target';
+import { mutationRefusal } from '@/lib/agent-tools/operations/mutation-refusal';
+import { nativeExportTarget } from '@/lib/agent-tools/operations/export-native-runtime';
+import { nativeExportBlockReason } from '@/lib/export/native-policy';
+import { produceNativeEnergy } from '@/lib/export/native-energy';
+import { produceNativeGlb } from '@/lib/export/native-glb';
+import { produceNativeUsd } from '@/lib/export/native-scenes';
+import { createClashDetection } from '@/lib/clash/clash-native-detection';
+import { resolveInstancedExportGate } from '@/utils/instancedExport';
+import { EXPORT_COMMANDS } from '@/components/viewer/toolbar/export-commands';
+import { paletteAvailability } from '@/components/viewer/palette-availability';
+import { paletteExportAvailability } from '@/components/viewer/palette-export-availability';
+import { surfaceCommand } from '@/components/viewer/surface-command-registry';
+import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
+import { en } from '@/i18n/en';
+import { pack29De } from '@/i18n/locales/de/pack-29';
+import { pack27Fr } from '@/i18n/locales/fr/pack-27';
+import { pack33It } from '@/i18n/locales/it/pack-33';
+import { pack31Ru } from '@/i18n/locales/ru/pack-31';
+
+const initialState = useViewerStore.getState();
+
+function seedUnboundedModel(fileSize = 4.7 * 1024 ** 3) {
+  const model = {
+    ...fixtureModel('unbounded-1', { entities: [{ expressId: 10, type: 'IfcWall', name: 'Wall' }] }),
+    fileSize,
+    isUnboundedStreaming: true,
+  };
+  useViewerStore.setState({
+    ...initialState,
+    ...fixtureModels(model),
+    activeModelId: model.id,
+    activeTool: 'select',
+    editEnabled: false,
+    workspaceMode: 'view',
+    session: null,
+    collabRole: null,
+  });
+  return model;
+}
+
+function seedNormalModel() {
+  const model = fixtureModel('normal-1', { entities: [{ expressId: 10, type: 'IfcWall', name: 'Wall' }] });
+  useViewerStore.setState({
+    ...initialState,
+    ...fixtureModels(model),
+    activeModelId: model.id,
+    activeTool: 'select',
+    editEnabled: false,
+    workspaceMode: 'view',
+    session: null,
+    collabRole: null,
+  });
+  return model;
+}
+
+describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
+  beforeEach(() => {
+    useViewerStore.setState(initialState);
+  });
+
+  afterEach(() => {
+    cleanup();
+    useViewerStore.setState(initialState);
+  });
+
+  it('blocks editing, authoring workspace entry, authoring tools, and mutations for unbounded models', () => {
+    const model = seedUnboundedModel();
+    const state = useViewerStore.getState();
+
+    assert.equal(isMutationDenialReason('unbounded-read-only'), true);
+    assert.deepEqual(mutationPermission(state, model.id), { allowed: false, reason: 'unbounded-read-only' });
+    assert.deepEqual(dataMutationPermission(state, model.id), { allowed: false, reason: 'unbounded-read-only' });
+    assert.deepEqual(mutationPermission(state), { allowed: false, reason: 'unbounded-read-only' });
+    assert.equal(mutationDenialKey('unbounded-read-only'), 'mutationPermission.unboundedReadOnly');
+    assert.match(mutationDenialMessage('unbounded-read-only'), /read-only streaming/i);
+
+    const refusal = mutationRefusal('unbounded-read-only', model.id);
+    assert.equal(refusal.details?.reason, 'wrong-target');
+    assert.equal(refusal.details?.model_id, model.id);
+
+    assert.equal(resolveModelId(state, model.id), null);
+    assert.equal(modelWorkspaceTarget(state), null);
+    assert.equal(state.enterModelWorkspace(), false);
+    state.setEditEnabled(true);
+    assert.equal(useViewerStore.getState().editEnabled, false);
+    state.toggleEditEnabled();
+    assert.equal(useViewerStore.getState().editEnabled, false);
+    state.setActiveTool('command');
+    assert.equal(useViewerStore.getState().activeTool, 'select');
+    assert.equal(useViewerStore.getState().editEnabled, false);
+    state.setActiveTool('cesium-placement');
+    assert.equal(useViewerStore.getState().activeTool, 'select');
+    assert.equal(useViewerStore.getState().editEnabled, false);
+  });
+
+  it('blocks measure, edit-mode, federation add-model, and non-screenshot exports while keeping screenshot available', async () => {
+    const model = seedUnboundedModel();
+    const state = useViewerStore.getState();
+
+    state.setActiveTool('measure');
+    assert.equal(useViewerStore.getState().activeTool, 'select');
+
+    const ctx = { surface: 'palette' as const, addModel: () => {}, openFiles: () => {} };
+    assert.deepEqual(
+      paletteAvailability(surfaceCommand('tool:measure', 'palette'), ctx, state),
+      { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },
+    );
+    assert.deepEqual(
+      paletteAvailability(surfaceCommand('measure:point', 'palette'), ctx, state),
+      { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },
+    );
+    assert.deepEqual(
+      paletteAvailability(surfaceCommand('tool:edit-mode', 'palette'), ctx, state),
+      { status: 'disabled', reasonKey: 'mutationPermission.unboundedReadOnly' },
+    );
+    assert.deepEqual(
+      paletteAvailability(surfaceCommand('file:add-model', 'palette'), ctx, state),
+      { status: 'disabled', reasonKey: 'unboundedStreaming.federationRefused' },
+    );
+
+    for (const cmd of EXPORT_COMMANDS) {
+      const result = paletteExportAvailability(cmd);
+      if (cmd.id === 'screenshot') {
+        assert.deepEqual(result, { status: 'available' }, 'viewport screenshot remains available');
+        assert.equal(nativeExportBlockReason('screenshot', state), null);
+      } else {
+        assert.deepEqual(
+          result,
+          { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },
+          `export ${cmd.id} must be disabled on unbounded streaming model`,
+        );
+        assert.equal(nativeExportBlockReason(cmd.id, state), 'unboundedStreaming.readOnlyReason');
+      }
+    }
+
+    assert.equal(resolveInstancedExportGate(model.id, state.models).canExport, false);
+    assert.throws(() => nativeExportTarget(model.id), /read-only unbounded streaming/i);
+    await assert.rejects(
+      () => produceNativeEnergy({ id: model.id, name: model.name, schemaVersion: 'IFC4' }, 'hbjson'),
+      /read-only streaming mode/i,
+    );
+    const emptyGeometry = {
+      meshes: [],
+      totalTriangles: 0,
+      totalVertices: 0,
+      coordinateInfo: {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+        shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+        hasLargeCoordinates: false,
+      },
+    };
+    await assert.rejects(
+      () => produceNativeGlb(model.id, { geometryResult: emptyGeometry }, {
+        visibleOnly: false,
+        includeMetadata: false,
+        lit: true,
+        colorSource: 'rendering',
+      }),
+      /read-only streaming mode/i,
+    );
+    await assert.rejects(
+      () => produceNativeUsd({
+        id: model.id,
+        name: model.name,
+        ifcDataStore: model.ifcDataStore,
+        schemaVersion: 'IFC4',
+        sourceFile: new File(['ISO-10303-21;'], 'large.ifc'),
+      }),
+      /read-only streaming mode/i,
+    );
+  });
+
+  it('refuses clash detection on unbounded streaming models', async () => {
+    seedUnboundedModel();
+    const runner = createClashDetection({
+      runEpochRef: { current: 0 },
+      runAbortRef: { current: null },
+      discardSolidPresentation: () => {},
+    });
+    await runner.runAll();
+    assert.match(useViewerStore.getState().clashError ?? '', /read-only streaming mode/i);
+    assert.equal(useViewerStore.getState().clashErrorKind, 'unavailable');
+  });
+
+  it('renders UnboundedStreamingBanner only when an unbounded model is open and formats file sizes', async () => {
+    const loadModule = async <T,>(loader: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await loader();
+      } catch {
+        // swallow-ok: revert-oracle tests observe missing new modules as assertion failures rather than load failures
+        return null;
+      }
+    };
+    const [bannerMod, guardMod] = await Promise.all([
+      loadModule(() => import('@/components/viewer/UnboundedStreamingBanner')),
+      loadModule(() => import('@/store/unboundedStreaming')),
+    ]);
+    assert.ok(bannerMod, 'UnboundedStreamingBanner module must be present');
+    assert.ok(guardMod, 'unboundedStreaming helper module must be present');
+    const { UnboundedStreamingBanner } = bannerMod;
+    const { formatStreamingFileSize, getUnboundedStreamingModel, hasUnboundedStreamingModel } = guardMod;
+
+    seedNormalModel();
+    assert.equal(hasUnboundedStreamingModel(useViewerStore.getState().models), false);
+    assert.equal(getUnboundedStreamingModel(useViewerStore.getState().models), null);
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    assert.equal(document.querySelector('[data-unbounded-streaming-chip]'), null);
+    cleanup();
+
+    const streamed = seedUnboundedModel(4.7 * 1024 ** 3);
+    assert.equal(hasUnboundedStreamingModel(useViewerStore.getState().models), true);
+    assert.equal(getUnboundedStreamingModel(useViewerStore.getState().models)?.id, streamed.id);
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    const chip = document.querySelector('[data-unbounded-streaming-chip="true"]');
+    assert.ok(chip, 'streaming HUD chip renders for unbounded model');
+    assert.match(chip.textContent ?? '', /4\.70 GiB/);
+    assert.match(chip.textContent ?? '', /Read-only/);
+    cleanup();
+
+    seedUnboundedModel(0);
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');
+    assert.ok(unsizedChip, 'streaming HUD chip still renders when fileSize is absent');
+    assert.equal(unsizedChip.textContent, 'Streaming · Read-only');
+
+    assert.equal(formatStreamingFileSize(106 * 1024 ** 3), '106.0 GiB');
+    assert.equal(formatStreamingFileSize(512 * 1024 ** 2), '512 MiB');
+    assert.equal(formatStreamingFileSize(512 * 1024), null);
+    assert.equal(formatStreamingFileSize(0), null);
+    assert.equal(formatStreamingFileSize(Number.NaN), null);
+    assert.equal(formatStreamingFileSize(undefined), null);
+  });
+
+  it('ships complete EN/DE/FR/IT/RU translations for unbounded streaming keys', () => {
+    const keys = [
+      'mutationPermission.unboundedReadOnly',
+      'unboundedStreaming.readOnlyReason',
+      'unboundedStreaming.federationRefused',
+      'unboundedStreaming.chip.label',
+      'unboundedStreaming.chip.labelWithSize',
+      'unboundedStreaming.chip.title',
+      'unboundedStreaming.chip.aria',
+    ] as const;
+
+    const packs: readonly Record<string, unknown>[] = [en, pack29De, pack27Fr, pack33It, pack31Ru];
+    for (const pack of packs) {
+      for (const key of keys) {
+        const value = pack[key];
+        assert.equal(typeof value, 'string', `missing translation for ${key}`);
+        assert.ok(typeof value === 'string' && value.length > 0, `empty translation for ${key}`);
+      }
+      const sized = pack['unboundedStreaming.chip.labelWithSize'];
+      assert.equal(typeof sized, 'string');
+      assert.match(String(sized), /\{size\}/);
+    }
+  });
+});

@@ -73,6 +73,40 @@ impl Aabb {
         Aabb::new(min, max)
     }
 
+    /// Axis-aligned bounds over an `f64` vertex iterator, matching TS
+    /// `math/aabb.ts::fromPositions` exactly: skips non-finite coordinates
+    /// axis-by-axis and returns `None` when any axis has zero finite values
+    /// (empty vertex stream returns the zero box).
+    pub fn from_vertex_iter_finite(mut iter: impl Iterator<Item = Vec3>) -> Option<Aabb> {
+        let Some(first) = iter.next() else {
+            return Some(Aabb::new([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]));
+        };
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        let mut absorb = |v: Vec3| {
+            for axis in 0..3 {
+                let c = v[axis];
+                if !c.is_finite() {
+                    continue;
+                }
+                if c < min[axis] {
+                    min[axis] = c;
+                }
+                if c > max[axis] {
+                    max[axis] = c;
+                }
+            }
+        };
+        absorb(first);
+        for v in iter {
+            absorb(v);
+        }
+        if min[0] == f64::INFINITY || min[1] == f64::INFINITY || min[2] == f64::INFINITY {
+            return None;
+        }
+        Some(Aabb::new(min, max))
+    }
+
     /// Expand bounds by `m` on every side. Delegates to `Box3::Inflate`.
     #[inline]
     pub fn inflate(&self, m: f64) -> Aabb {

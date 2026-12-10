@@ -117,15 +117,14 @@ pub fn test_pair(
     let mut closest_b: Vec3 = aabb_b.min;
 
     // Must keep the TS reference's iteration order; not an `enumerate()` shape.
+    let mut hits = Vec::new();
     #[allow(clippy::needless_range_loop)]
     for ts in 0..small.count {
-        let sb = small.tri_bounds(ts);
-        let hits = large.query_tris(&sb.inflate(margin));
-        if hits.is_empty() {
-            continue;
-        }
+        hits.clear();
+        large.query_tris_into(&small.tri_bounds(ts).inflate(margin), &mut hits);
+        if hits.is_empty() { continue; }
         let [s0, s1, s2] = small.tri(ts);
-        for tl in hits {
+        for &tl in &hits {
             let [l0, l1, l2] = large.tri(tl as usize);
             if tri_tri_intersect(s0, s1, s2, l0, l1, l2) {
                 intersects = true;

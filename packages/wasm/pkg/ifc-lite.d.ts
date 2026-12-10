@@ -1640,7 +1640,8 @@ export class IfcAPI {
     /**
      * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
      * records whose `expressId` appears in `wanted_ids` directly into the
-     * active `SparseSource` arena (returns 0 if no sparse session is active).
+     * active `SparseSource` arena. Returns the actual newly installed record
+     * count (0 if no sparse session is active).
      */
     sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
     /**

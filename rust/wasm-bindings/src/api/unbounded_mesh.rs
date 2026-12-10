@@ -28,12 +28,19 @@ use ifc_lite_processing::element::{
 use ifc_lite_processing::execution::{build_router, decode_job, job_type, JobSpan, SchedulerPolicy};
 use ifc_lite_processing::prepass::{resolve_prepass, PrepassSpans, ResolveOptions};
 use ifc_lite_processing::style::{indexed_colour_split_guard_ids, GeometryStyleInfo};
+use ifc_lite_processing::RawInstanceOccurrence;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 const OPAQUE_ALPHA_CUTOFF: f32 = 0.99;
+
+struct TileStyleContext {
+    ctx: Arc<ifc_lite_processing::element::OwnedMeshProductionContext>,
+    style_colors_map: FxHashMap<u32, [f32; 4]>,
+    split_guard_ids: Option<Arc<FxHashSet<u32>>>,
+}
 
 #[wasm_bindgen]
 impl IfcAPI {
@@ -52,33 +59,35 @@ impl IfcAPI {
 
     /// Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
     /// records whose `expressId` appears in `wanted_ids` directly into the
-    /// active `SparseSource` arena (returns 0 if no sparse session is active).
+    /// active `SparseSource` arena. Returns the actual newly installed record
+    /// count (0 if no sparse session is active).
     #[wasm_bindgen(js_name = sparseInstallFiltered)]
     pub fn sparse_install_filtered(&self, chunk: &[u8], wanted_ids: &[u32]) -> u32 {
         if wanted_ids.is_empty() || chunk.is_empty() {
             return 0;
         }
-        let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
-            Cow::Borrowed(wanted_ids)
-        } else {
-            let mut copy = wanted_ids.to_vec();
-            copy.sort_unstable();
-            copy.dedup();
-            Cow::Owned(copy)
-        };
-        let mut triples: Vec<(u32, usize, usize)> = Vec::new();
-        let mut scanner = EntityScanner::new_at(chunk, 0);
-        while let Some((id, _kw, start, end)) = scanner.next_entity() {
-            if sorted.binary_search(&id).is_ok() {
-                triples.push((id, start, end.saturating_sub(start)));
-            }
-        }
-        if triples.is_empty() {
-            return 0;
-        }
         self.with_sparse(|session| {
+            let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
+                Cow::Borrowed(wanted_ids)
+            } else {
+                let mut copy = wanted_ids.to_vec();
+                copy.sort_unstable();
+                copy.dedup();
+                Cow::Owned(copy)
+            };
+            let mut triples: Vec<(u32, usize, usize)> = Vec::new();
+            let mut scanner = EntityScanner::new_at(chunk, 0);
+            while let Some((id, _kw, start, end)) = scanner.next_entity() {
+                if sorted.binary_search(&id).is_ok() {
+                    triples.push((id, start, end.saturating_sub(start)));
+                }
+            }
+            if triples.is_empty() {
+                return 0;
+            }
+            let before = session.source.stats().installed_records_total;
             session.source.install(&triples, chunk);
-            triples.len() as u32
+            (session.source.stats().installed_records_total - before) as u32
         })
         .unwrap_or(0)
     }
@@ -149,23 +158,13 @@ impl IfcAPI {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_unbounded_tile_mesh(
+    fn resolve_tile_prepass(
         &self,
-        content: &[u8], sparse_index: Arc<ifc_lite_core::SparseIndex>, jobs: &[JobSpan],
-        unit_scale: f64, rtc_zup: [f64; 3], needs_shift: bool, tile_origin_yup: [f64; 3],
+        content: &[u8],
+        decoder: &mut EntityDecoder<'_>,
         void_keys: &[u32], void_counts: &[u32], void_values: &[u32],
         style_ids: &[u32], style_colors: &[u8],
-        plane_angle_to_radians: Option<f64>,
-        known_rep_map_ids: &[u32], built_rep_map_ids: &[u32],
-    ) -> PackedTileMesh {
-        let mut decoder = EntityDecoder::with_sparse_index(content, sparse_index).with_strict_reals();
-        let angle = plane_angle_to_radians.unwrap_or(std::f64::consts::PI / 180.0);
-        decoder.seed_unit_scales(unit_scale, angle);
-        decoder.reserve_cache(jobs.len() * 2);
-
-        // Scan the active sparse arena with the canonical prepass resolver so
-        // authored IfcStyledItem colors, IfcRelAssociatesMaterial chains,
-        // IfcIndexedColourMaps, and arena voids match native/browser parity.
+    ) -> TileStyleContext {
         let mut spans = PrepassSpans::default();
         let mut arena_scan = EntityScanner::new_at(content, 0);
         while let Some((id, kw, start, end)) = arena_scan.next_entity() {
@@ -173,32 +172,17 @@ impl IfcAPI {
         }
         let mut resolved = resolve_prepass(
             &spans,
-            &mut decoder,
-            ResolveOptions {
-                collect_indexed_colour_full: true,
-                defer_attached_styles: false,
-            },
+            decoder,
+            ResolveOptions { collect_indexed_colour_full: true, defer_attached_styles: false },
         );
-
-        let extra_voids = ifc_lite_processing::prepass::voids_from_flat(
-            void_keys, void_counts, void_values,
-        );
-        for (host, openings) in extra_voids {
+        for (host, openings) in ifc_lite_processing::prepass::voids_from_flat(void_keys, void_counts, void_values) {
             let dst = resolved.void_index.entry(host).or_default();
             for op in openings {
-                if !dst.contains(&op) {
-                    dst.push(op);
-                }
+                if !dst.contains(&op) { dst.push(op); }
             }
         }
-        let void_index = Arc::new(resolved.void_index);
-
-        let extra_styles =
-            ifc_lite_processing::prepass::style_colors_from_flat(style_ids, style_colors);
-        for (gid, color) in extra_styles {
-            resolved
-                .geometry_style_index
-                .insert(gid, GeometryStyleInfo::from_color(color));
+        for (gid, color) in ifc_lite_processing::prepass::style_colors_from_flat(style_ids, style_colors) {
+            resolved.geometry_style_index.insert(gid, GeometryStyleInfo::from_color(color));
         }
         let style_colors_map: FxHashMap<u32, [f32; 4]> = resolved
             .geometry_style_index
@@ -206,13 +190,26 @@ impl IfcAPI {
             .map(|(&id, info)| (id, info.color))
             .collect();
         let split_guard_ids = indexed_colour_split_guard_ids(&resolved.indexed_colour_full);
-        let indexed_colour_full = Arc::new(resolved.indexed_colour_full);
-        let element_material_colors = Arc::new(resolved.element_material_colors);
         crate::api::content_lifetime::discard(&self.content.cached_texture_index);
-        let texture_index = self.get_or_build_texture_index(content, &mut decoder);
+        let texture_index = self.get_or_build_texture_index(content, decoder);
+        let ctx = self.content.production_model.snapshot(OwnedMeshProductionData {
+            void_index: Arc::new(resolved.void_index),
+            geometry_style_index: Arc::new(resolved.geometry_style_index),
+            indexed_colour_full: Arc::new(resolved.indexed_colour_full),
+            element_material_colors: Arc::new(resolved.element_material_colors),
+            texture_index,
+            site_local_rotation: None,
+        });
+        TileStyleContext { ctx, style_colors_map, split_guard_ids }
+    }
 
-        // Arm don't-bake instancing for ALL known IfcRepresentationMaps EVEN under
-        // RTC shifts and at count == 1 per tile.
+    fn build_tile_router(
+        &self,
+        unit_scale: f64,
+        eff_rtc: [f64; 3],
+        known_rep_map_ids: &[u32],
+        split_guard_ids: Option<&Arc<FxHashSet<u32>>>,
+    ) -> (GeometryRouter, SharedMappedItemCache) {
         let instance_plan: Option<MappedInstancePlan> = if known_rep_map_ids.is_empty() {
             None
         } else {
@@ -224,14 +221,12 @@ impl IfcAPI {
             }
             Some(Arc::new(plan))
         };
-
         let mapped_cache: SharedMappedItemCache = GeometryRouter::new_mapped_item_cache();
         let caches = ifc_lite_processing::execution::RouterCaches {
             brep_signatures: GeometryRouter::new_brep_signature_cache(),
             items: GeometryRouter::new_dedup_cache(),
             mapped_items: Arc::clone(&mapped_cache),
         };
-        let eff_rtc = if needs_shift { rtc_zup } else { [0.0; 3] };
         let mut router = build_router(
             RouterConfig {
                 unit_scale,
@@ -244,20 +239,34 @@ impl IfcAPI {
             caches,
             None,
             instance_plan.as_ref(),
-            split_guard_ids.as_ref(),
+            split_guard_ids,
         );
         // Disable batch-local first-occurrence flattening so every occurrence
         // (even count == 1 in a leaf tile) instances against `mapped_cache`.
         router.set_instancing_batch_local(false);
+        (router, mapped_cache)
+    }
 
-        let ctx = self.content.production_model.snapshot(OwnedMeshProductionData {
-            void_index,
-            geometry_style_index: Arc::new(resolved.geometry_style_index),
-            indexed_colour_full,
-            element_material_colors,
-            texture_index,
-            site_local_rotation: None,
-        });
+    #[allow(clippy::too_many_arguments)]
+    fn run_unbounded_tile_mesh(
+        &self,
+        content: &[u8], sparse_index: Arc<ifc_lite_core::SparseIndex>, jobs: &[JobSpan],
+        unit_scale: f64, rtc_zup: [f64; 3], needs_shift: bool, tile_origin_yup: [f64; 3],
+        void_keys: &[u32], void_counts: &[u32], void_values: &[u32],
+        style_ids: &[u32], style_colors: &[u8],
+        plane_angle_to_radians: Option<f64>,
+        known_rep_map_ids: &[u32], built_rep_map_ids: &[u32],
+    ) -> PackedTileMesh {
+        let mut decoder = EntityDecoder::with_sparse_index(content, sparse_index).with_strict_reals();
+        decoder.seed_unit_scales(unit_scale, plane_angle_to_radians.unwrap_or(std::f64::consts::PI / 180.0));
+        decoder.reserve_cache(jobs.len() * 2);
+
+        let style = self.resolve_tile_prepass(
+            content, &mut decoder, void_keys, void_counts, void_values, style_ids, style_colors,
+        );
+        let eff_rtc = if needs_shift { rtc_zup } else { [0.0; 3] };
+        let (router, mapped_cache) =
+            self.build_tile_router(unit_scale, eff_rtc, known_rep_map_ids, style.split_guard_ids.as_ref());
         let opts = MeshProductionOptions::default();
 
         let mut opaque_pages: Vec<PackedPage> = Vec::new();
@@ -266,16 +275,14 @@ impl IfcAPI {
         let mut product_colors: Vec<u32> = Vec::new();
         let mut product_slot_map: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         let mut bounds = Bounds3::empty();
-        let mut raw_occurrences: Vec<ifc_lite_processing::RawInstanceOccurrence> = Vec::new();
+        let mut raw_occurrences: Vec<RawInstanceOccurrence> = Vec::new();
         let mut flat_triangles: u32 = 0;
 
         for &span in jobs {
-            let Ok(entity) = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch) else {
-                continue;
-            };
+            let Ok(entity) = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch) else { continue; };
             let ifc_type = job_type(&entity, content, span, None);
-            let (element_color, element_source) = if !style_colors_map.is_empty() {
-                match crate::api::styling::resolve_element_style(&entity, &style_colors_map, &mut decoder) {
+            let (element_color, element_source) = if !style.style_colors_map.is_empty() {
+                match crate::api::styling::resolve_element_style(&entity, &style.style_colors_map, &mut decoder) {
                     Some((c, src)) => (Some(c), src),
                     None => (None, StyleSource::Unavailable),
                 }
@@ -283,24 +290,16 @@ impl IfcAPI {
                 (None, StyleSource::Unavailable)
             };
             let job = ElementMeshJob {
-                id: span.id,
-                ifc_type,
-                entity: &entity,
-                kind: ElementJobKind::Product,
-                element_color,
-                metadata: None,
+                id: span.id, ifc_type, entity: &entity,
+                kind: ElementJobKind::Product, element_color, metadata: None,
             };
             let Ok(produced) = produce_element_meshes_owned_styled(
-                &job, element_source, &ctx, &opts, &mut decoder, &router,
-            ) else {
-                continue;
-            };
+                &job, element_source, &style.ctx, &opts, &mut decoder, &router,
+            ) else { continue; };
             let (produced, _, _) = produced.into_parts();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
-                if mesh.positions.is_empty() || mesh.indices.is_empty() {
-                    continue;
-                }
+                if mesh.positions.is_empty() || mesh.indices.is_empty() { continue; }
                 let rgba8 = pack_rgba8(mesh.color);
                 let prod_slot = *product_slot_map.entry((mesh.express_id, rgba8)).or_insert_with(|| {
                     let idx = product_ids.len() as u32;
@@ -315,60 +314,60 @@ impl IfcAPI {
                 };
                 flat_triangles = flat_triangles.saturating_add((mesh.indices.len() / 3) as u32);
                 append_flat_mesh_paged(
-                    &mesh.positions, &mesh.normals, &mesh.indices, prod_slot,
+                    &mesh.positions, &mesh.normals, &mesh.indices, mesh.origin, prod_slot,
                     tile_origin_yup, target_pages, &mut bounds,
                 );
             }
         }
 
-        // Pack canonical prototypes (for repMaps not yet built) + 56 B instances.
-        let built_set: FxHashSet<u32> = built_rep_map_ids.iter().copied().collect();
-        let mut new_protos: Vec<PackedPrototype> = Vec::new();
-        let mut proto_bounds: FxHashMap<u32, ([f32; 3], [f32; 3])> = FxHashMap::default();
-        let mut inst_by_rep: FxHashMap<u32, Vec<u8>> = FxHashMap::default();
-        let mut emitted_proto_ids: FxHashSet<u32> = FxHashSet::default();
-        let mut instance_count: u32 = 0;
-
-        {
-            let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            for occ in &raw_occurrences {
-                let rep_id = occ.rep_identity as u32;
-                let Some(src_mesh) = guard.get(&rep_id) else { continue; };
-                if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() {
-                    continue;
-                }
-                if let std::collections::hash_map::Entry::Vacant(e) = proto_bounds.entry(rep_id) {
-                    let packed = pack_canonical_prototype(
-                        rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices,
-                    );
-                    e.insert((packed.local_min, packed.local_max));
-                    if !built_set.contains(&rep_id) && emitted_proto_ids.insert(rep_id) {
-                        new_protos.push(packed);
-                    }
-                }
-                let rows = zup_world_to_yup_tile_rows(&occ.world_transform, eff_rtc, tile_origin_yup);
-                if let Some(&(lmin, lmax)) = proto_bounds.get(&rep_id) {
-                    bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
-                }
-                let buf = inst_by_rep.entry(rep_id).or_default();
-                append_instance_record(buf, &rows, pack_rgba8(occ.color), occ.express_id);
-                instance_count += 1;
-            }
-        }
-
+        let (new_protos, inst_by_rep, instance_count) = pack_tile_instances(
+            &mapped_cache, &raw_occurrences, built_rep_map_ids, eff_rtc, tile_origin_yup, &mut bounds,
+        );
         PackedTileMesh {
-            opaque_pages,
-            trans_pages,
-            product_ids,
-            product_colors,
-            missing_product_ids: Vec::new(),
-            new_protos,
-            inst_by_rep,
-            bounds,
-            flat_triangles,
-            instance_count,
+            opaque_pages, trans_pages, product_ids, product_colors,
+            missing_product_ids: Vec::new(), new_protos, inst_by_rep, bounds, flat_triangles, instance_count,
         }
     }
+}
+
+fn pack_tile_instances(
+    mapped_cache: &SharedMappedItemCache,
+    raw_occurrences: &[RawInstanceOccurrence],
+    built_rep_map_ids: &[u32],
+    eff_rtc: [f64; 3],
+    tile_origin_yup: [f64; 3],
+    bounds: &mut Bounds3,
+) -> (Vec<PackedPrototype>, FxHashMap<u32, Vec<u8>>, u32) {
+    let built_set: FxHashSet<u32> = built_rep_map_ids.iter().copied().collect();
+    let mut new_protos: Vec<PackedPrototype> = Vec::new();
+    let mut proto_bounds: FxHashMap<u32, ([f32; 3], [f32; 3])> = FxHashMap::default();
+    let mut inst_by_rep: FxHashMap<u32, Vec<u8>> = FxHashMap::default();
+    let mut emitted_proto_ids: FxHashSet<u32> = FxHashSet::default();
+    let mut instance_count: u32 = 0;
+
+    let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for occ in raw_occurrences {
+        let rep_id = occ.rep_identity as u32;
+        let Some(src_mesh) = guard.get(&rep_id) else { continue; };
+        if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() { continue; }
+        if let std::collections::hash_map::Entry::Vacant(e) = proto_bounds.entry(rep_id) {
+            let packed = pack_canonical_prototype(
+                rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices,
+            );
+            e.insert((packed.local_min, packed.local_max));
+            if !built_set.contains(&rep_id) && emitted_proto_ids.insert(rep_id) {
+                new_protos.push(packed);
+            }
+        }
+        let rows = zup_world_to_yup_tile_rows(&occ.world_transform, eff_rtc, tile_origin_yup);
+        if let Some(&(lmin, lmax)) = proto_bounds.get(&rep_id) {
+            bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
+        }
+        let buf = inst_by_rep.entry(rep_id).or_default();
+        append_instance_record(buf, &rows, pack_rgba8(occ.color), occ.express_id);
+        instance_count += 1;
+    }
+    (new_protos, inst_by_rep, instance_count)
 }
 
 #[cfg(test)]

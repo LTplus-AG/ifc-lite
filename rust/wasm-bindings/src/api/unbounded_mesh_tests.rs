@@ -4,7 +4,7 @@
 
 use super::IfcAPI;
 use crate::api::unbounded_mesh_pack::{
-    append_flat_mesh_paged, encode_oct_normal, pack_canonical_prototype, pack_rgba8,
+    append_flat_mesh_paged, encode_oct_normal, pack_canonical_prototype,
     zup_world_to_yup_tile_rows, Bounds3, MAX_PAGE_VERTICES,
 };
 
@@ -80,9 +80,10 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     assert_eq!(missing_res.missing_product_ids, vec![18]);
     assert!(api.sparse_take_misses().contains(&18));
 
-    // Unsorted duplicate list must still install both #1 and #18.
+    // Unsorted duplicate list must install both #1 and #18, and re-installing them returns 0.
     let installed = api.sparse_install_filtered(bytes, &[18, 1, 18, 99999]);
     assert_eq!(installed, 2);
+    assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0, "re-installing already-present IDs must return 0");
     api.sparse_end_tile();
 }
 
@@ -111,12 +112,13 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
 
     // 1. Authored IfcStyledItem on #18 wall must emit red (0.9, 0.1, 0.1, 1.0) into opaque pages.
     let wall_idx = res.product_ids.iter().position(|&id| id == 18).expect("wall #18 meshed");
-    assert_eq!(res.product_colors[wall_idx], pack_rgba8([0.9, 0.1, 0.1, 1.0]));
+    assert_eq!(res.product_colors[wall_idx], u32::from_le_bytes([230, 26, 26, 255]));
     assert!(!res.opaque_pages.is_empty(), "opaque wall must populate opaque_pages");
 
-    // 2. Authored material transparency on #24 window (0.2, 0.5, 0.9, 0.4) must route to transparent pages.
+    // 2. Authored material transparency on #24 window (0.2, 0.5, 0.9, 0.4) must route to transparent pages
+    //    with exact RGBA byte ordering [R=51, G=128, B=230, A=102] (all 4 channels distinct).
     let win_idx = res.product_ids.iter().position(|&id| id == 24).expect("window #24 meshed");
-    assert_eq!(res.product_colors[win_idx], pack_rgba8([0.2, 0.5, 0.9, 0.4]));
+    assert_eq!(res.product_colors[win_idx], u32::from_le_bytes([51, 128, 230, 102]));
     assert!(!res.trans_pages.is_empty(), "translucent glass must populate trans_pages");
 
     // 3. Single-occurrence IfcRepresentationMap #47 under RTC shift must still instance (count == 1).
@@ -128,7 +130,7 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     let inst_rgba = u32::from_le_bytes(inst_bytes[48..52].try_into().unwrap());
     let inst_id = u32::from_le_bytes(inst_bytes[52..56].try_into().unwrap());
     assert_eq!(inst_id, 52);
-    assert_eq!(inst_rgba, pack_rgba8([0.1, 0.8, 0.2, 1.0]));
+    assert_eq!(inst_rgba, u32::from_le_bytes([26, 204, 51, 255]));
 
     // 4. Re-meshing when repMap #47 is already in `built_rep_map_ids` must omit prototype bytes.
     let res2 = api
@@ -183,9 +185,39 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
     }
     let mut pages = Vec::new();
     let mut bounds = Bounds3::empty();
-    append_flat_mesh_paged(&positions, &normals, &indices, 7, [0.0; 3], &mut pages, &mut bounds);
+    append_flat_mesh_paged(&positions, &normals, &indices, [0.0; 3], 7, [0.0; 3], &mut pages, &mut bounds);
     assert!(pages.len() >= 2, "oversized mesh must spill across multiple u16 pages");
     assert!(pages.iter().all(|p| p.vertex_count <= MAX_PAGE_VERTICES));
+
+    // Non-zero mesh.origin must be added in f64 before Z-up -> Y-up conversion and tile_origin_yup subtraction.
+    let mut orig_pages = Vec::new();
+    let mut orig_bounds = Bounds3::empty();
+    append_flat_mesh_paged(
+        &[1.0, 2.0, 3.0, 2.0, 2.0, 3.0, 1.0, 3.0, 3.0],
+        &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+        &[0, 1, 2],
+        [100_000.0, 200_000.0, 50.0],
+        0,
+        [100_000.0, 50.0, -200_000.0],
+        &mut orig_pages,
+        &mut orig_bounds,
+    );
+    let v0x = f32::from_le_bytes(orig_pages[0].vertices[0..4].try_into().unwrap());
+    let v0y = f32::from_le_bytes(orig_pages[0].vertices[4..8].try_into().unwrap());
+    let v0z = f32::from_le_bytes(orig_pages[0].vertices[8..12].try_into().unwrap());
+    assert!((v0x - 1.0).abs() < 1e-4 && (v0y - 3.0).abs() < 1e-4 && (v0z - (-2.0)).abs() < 1e-4);
+    assert!((orig_bounds.min[0] - 100_001.0).abs() < 1e-6);
+    assert!((orig_bounds.min[1] - 53.0).abs() < 1e-6);
+    assert!((orig_bounds.max[2] - (-200_002.0)).abs() < 1e-6);
+
+    // Prototype content hash must distinguish large >214 km local coords (no i32 saturation)
+    // and must distinguish identical positions with different normals.
+    let p_500k = pack_canonical_prototype(1, &[500_000.0, 0.0, 0.0, 500_001.0, 0.0, 0.0, 500_000.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    let p_600k = pack_canonical_prototype(2, &[600_000.0, 0.0, 0.0, 600_001.0, 0.0, 0.0, 600_000.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    assert_ne!((p_500k.content_hash_lo, p_500k.content_hash_hi), (p_600k.content_hash_lo, p_600k.content_hash_hi), "500km vs 600km prototypes must not hash-collide");
+    let p_norm_a = pack_canonical_prototype(3, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    let p_norm_b = pack_canonical_prototype(4, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0], &[0, 1, 2]);
+    assert_ne!((p_norm_a.content_hash_lo, p_norm_a.content_hash_hi), (p_norm_b.content_hash_lo, p_norm_b.content_hash_hi), "prototypes with distinct normals must not hash-collide");
 
     // Non-finite prototype vertices must not produce NaN/Inf local bounds.
     let proto = pack_canonical_prototype(99, &[f32::NAN, f32::INFINITY, 0.0], &[], &[0, 0, 0]);

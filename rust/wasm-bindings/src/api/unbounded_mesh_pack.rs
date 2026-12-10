@@ -147,6 +147,7 @@ pub(super) fn append_flat_mesh_paged(
     positions: &[f32],
     normals: &[f32],
     indices: &[u32],
+    mesh_origin_zup: [f64; 3],
     local_prod_idx: u32,
     tile_origin_yup: [f64; 3],
     pages: &mut Vec<PackedPage>,
@@ -165,9 +166,9 @@ pub(super) fn append_flat_mesh_paged(
         page.vertices.reserve(vcount * FLAT_VERTEX_BYTES);
         for v in 0..vcount {
             let [yx, yy, yz] = zup_to_yup(
-                f64::from(positions[v * 3]),
-                f64::from(positions[v * 3 + 1]),
-                f64::from(positions[v * 3 + 2]),
+                f64::from(positions[v * 3]) + mesh_origin_zup[0],
+                f64::from(positions[v * 3 + 1]) + mesh_origin_zup[1],
+                f64::from(positions[v * 3 + 2]) + mesh_origin_zup[2],
             );
             bounds.expand(yx, yy, yz);
             let lx = (yx - tile_origin_yup[0]) as f32;
@@ -211,9 +212,9 @@ pub(super) fn append_flat_mesh_paged(
         for (k, &idx) in tri.iter().enumerate() {
             let v = idx as usize;
             let [yx, yy, yz] = zup_to_yup(
-                f64::from(positions[v * 3]),
-                f64::from(positions[v * 3 + 1]),
-                f64::from(positions[v * 3 + 2]),
+                f64::from(positions[v * 3]) + mesh_origin_zup[0],
+                f64::from(positions[v * 3 + 1]) + mesh_origin_zup[1],
+                f64::from(positions[v * 3 + 2]) + mesh_origin_zup[2],
             );
             bounds.expand(yx, yy, yz);
             let lx = (yx - tile_origin_yup[0]) as f32;
@@ -259,7 +260,7 @@ pub(super) fn pack_canonical_prototype(
     let mut lmin = [f32::INFINITY; 3];
     let mut lmax = [f32::NEG_INFINITY; 3];
     let mut has_finite = false;
-    let mut hash_buf: Vec<u8> = Vec::with_capacity(vcount * 12 + indices.len() * 4);
+    let mut hash_buf: Vec<u8> = Vec::with_capacity(vcount * 28 + indices.len() * 4);
 
     for v in 0..vcount {
         let px = positions[v * 3];
@@ -284,10 +285,15 @@ pub(super) fn pack_canonical_prototype(
         vertices.extend_from_slice(&pz.to_le_bytes());
         vertices.extend_from_slice(&oct.to_le_bytes());
 
-        // Quantize to 0.1 mm for deterministic cross-tile prototype dedup.
-        hash_buf.extend_from_slice(&((px * 10_000.0).round() as i32).to_le_bytes());
-        hash_buf.extend_from_slice(&((py * 10_000.0).round() as i32).to_le_bytes());
-        hash_buf.extend_from_slice(&((pz * 10_000.0).round() as i32).to_le_bytes());
+        // Quantize to 0.1 mm in i64 (avoiding i32 saturation past 214 km) and
+        // include packed octahedral normals for cross-tile prototype dedup.
+        let q = |c: f32| -> i64 {
+            if c.is_finite() { (f64::from(c) * 10_000.0).round() as i64 } else { i64::from(c.to_bits()) }
+        };
+        hash_buf.extend_from_slice(&q(px).to_le_bytes());
+        hash_buf.extend_from_slice(&q(py).to_le_bytes());
+        hash_buf.extend_from_slice(&q(pz).to_le_bytes());
+        hash_buf.extend_from_slice(&oct.to_le_bytes());
     }
     for &idx in indices {
         hash_buf.extend_from_slice(&idx.to_le_bytes());

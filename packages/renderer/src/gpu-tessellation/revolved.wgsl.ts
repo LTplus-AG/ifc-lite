@@ -20,6 +20,7 @@ import {
   REVOLVED_STRIDE_WORDS,
 } from './types.js';
 import { buildWgslSweepEarClip, wgslCommonPrelude } from './wgsl-common.js';
+import { buildWgslHoleBridge } from './wgsl-hole-bridge.js';
 
 export const revolvedWgsl = /* wgsl */ `
 ${wgslCommonPrelude}
@@ -43,6 +44,7 @@ const STRIDE: u32 = ${REVOLVED_STRIDE_WORDS}u;
 const MAX_REV_POLY: u32 = ${MAX_SWEEP_POLY_VERTS}u;
 const MAX_HOLES: u32 = ${MAX_SWEEP_HOLES}u;
 
+${buildWgslHoleBridge(MAX_SWEEP_POLY_VERTS, MAX_SWEEP_HOLES, false)}
 ${buildWgslSweepEarClip(MAX_SWEEP_POLY_VERTS)}
 
 fn sinPrecise(t: f32) -> f32 {
@@ -131,7 +133,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
   let flip = affineDet(m) < 0.0;
   let fullCircle = (flags & 1u) != 0u;
 
-  var invalid = outerCount < 3u || outerCount > MAX_REV_POLY || holeCount > MAX_HOLES || segments < 3u || (!fullCircle && holeCount > 0u);
+  var invalid = outerCount < 3u || outerCount > MAX_REV_POLY || holeCount > MAX_HOLES || segments < 3u;
   var pts: array<vec2<f32>, ${MAX_SWEEP_POLY_VERTS}>;
   var totalPts: u32 = 0u;
   if (!invalid) {
@@ -157,7 +159,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     if (signedArea2(&pts, hStarts[h], hm.y) > 0.0) { reverseRange(&pts, hStarts[h], hm.y); }
   }
 
-  let needTris = segments * totalPts * 2u + select(2u * (outerCount - 2u), 0u, fullCircle);
+  let bridgedPts = totalPts + select(2u * hc, 0u, fullCircle);
+  if (!invalid && !fullCircle && bridgedPts > MAX_REV_POLY) { invalid = true; }
+  let capTriPair = select(0u, 2u * (bridgedPts - 2u), !fullCircle && bridgedPts >= 3u);
+  let needTris = segments * totalPts * 2u + capTriPair;
   if (invalid || needTris * 3u > vBudget || needTris * 3u > iBudget) { invalid = true; }
 
   var vCur = vStart;
@@ -209,9 +214,15 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     if (!fullCircle) {
       var ring: array<u32, ${MAX_SWEEP_POLY_VERTS}>;
       for (var i: u32 = 0u; i < outerCount; i = i + 1u) { ring[i] = i; }
+      var ringLen = outerCount;
       var capTris: array<u32, ${MAX_SWEEP_POLY_VERTS * 3}>;
-      let triCnt = earClipCcw(&pts, &ring, outerCount, &capTris);
-      if (triCnt + 2u != outerCount) {
+      var capOk = bridgeHolesIntoRing(&pts, &ring, &ringLen, &hStarts, &hCounts, hc);
+      var triCnt: u32 = 0u;
+      if (capOk) {
+        triCnt = earClipCcw(&pts, &ring, ringLen, &capTris);
+        capOk = (triCnt + 2u == ringLen);
+      }
+      if (!capOk) {
         fallbackFlags[idx] = 1u;
         vCur = vStart;
         iCur = iStart;

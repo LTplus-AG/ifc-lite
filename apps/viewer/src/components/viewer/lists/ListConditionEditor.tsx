@@ -51,13 +51,13 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
 
   const sourceLabels: Record<ConditionSource, string> = {
     zone: t('lists.builder.source.zone'), spatial: t('lists.builder.source.spatial'),
-    model: t('lists.builder.source.model'), attribute: t('lists.builder.source.attribute'),
-    property: t('lists.builder.source.property'), quantity: t('lists.builder.source.quantity'),
+    model: t('common.model'), attribute: t('common.attribute'),
+    property: t('common.property'), quantity: t('common.quantity'),
     material: t('lists.builder.source.material'), classification: t('lists.builder.source.classification'),
     geometry: t('lists.builder.source.geometry'),
   };
   const levelLabels: Record<string, string> = {
-    Container: t('lists.builder.spatial.container'), Storey: t('lists.builder.spatial.storey'),
+    Container: t('lists.builder.spatial.container'), Storey: t('common.storey'),
     Building: t('lists.builder.spatial.building'), Site: t('lists.builder.spatial.site'),
     Project: t('lists.builder.spatial.project'),
   };
@@ -152,7 +152,7 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
 
       {rule.source === 'attribute' && (
         <select value={rule.propertyName} onChange={(e) => setMode(e.target.value)}
-          aria-label={t('lists.builder.attributeAriaLabel')} className={SELECT_CLASS}>
+          aria-label={t('common.attribute')} className={SELECT_CLASS}>
           {attributes.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
       )}

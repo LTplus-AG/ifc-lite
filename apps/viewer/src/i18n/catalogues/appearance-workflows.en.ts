@@ -177,7 +177,6 @@ export const appearanceWorkflowsEn = {
 
   // AppearanceScopeFields
   'appearance.scopeFields.heading': 'Apply to',
-  'appearance.scopeFields.modelLabel': 'Model',
   'appearance.scopeFields.modelAriaLabel': 'Appearance model',
   'appearance.scopeFields.chooseModel': 'Choose a model',
   'appearance.scopeFields.loadIfcModel': 'Load an IFC model',
@@ -235,7 +234,6 @@ export const appearanceWorkflowsEn = {
   'appearance.pdfFields.incorrectPassword': 'That password did not unlock the PDF. Try again.',
   'appearance.pdfFields.passwordLabel': 'PDF password',
   'appearance.pdfFields.passwordAriaLabel': 'PDF password',
-  'appearance.pdfFields.cancel': 'Cancel',
   'appearance.pdfFields.unlocking': 'Unlocking…',
 
   // AppearanceCapturePanel
@@ -303,13 +301,11 @@ export const appearanceWorkflowsEn = {
   'appearance.scan.checkOption': 'Check',
   'appearance.scan.notMeasured': 'Not measured',
   'appearance.scan.removeLandmarkAriaLabel': 'Remove {landmark}',
-  'appearance.scan.remove': 'Remove',
   'appearance.scan.resultsAriaLabel': 'Alignment results',
   'appearance.scan.fitRms': 'Fit RMS {rms} · maximum {max}',
   'appearance.scan.checkRms': 'Check RMS {rms} · maximum {max}',
   'appearance.scan.spreadRatio': 'Fit point spread ratio {ratio}. Nearly collinear landmarks are unreliable.',
   'appearance.scan.inspectNote': 'Inspect individual errors against your project tolerance. Alignment preview does not reposition either model.',
-  'appearance.scan.cancel': 'Cancel',
   'appearance.scan.revalidateLandmarks': 'Revalidate retained landmarks',
   'appearance.scan.restart': 'Restart with current models',
   'appearance.scan.calculateAlignment': 'Calculate alignment',

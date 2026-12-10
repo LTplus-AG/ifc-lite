@@ -897,7 +897,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                   type="button"
                   onClick={() => toggleStatusFilter(s)}
                   aria-pressed={on}
-                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'clashPanel.action.hide' : 'clashPanel.action.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
+                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
                     on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
@@ -918,7 +918,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               <div className="inline-flex rounded-md border border-border overflow-hidden">
                 {([
                   ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
-                  ['isolate', 'clashPanel.focusMode.isolateLabel', 'clashPanel.focusMode.isolateTooltip'],
+                  ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
                   ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
                 ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
                   <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}

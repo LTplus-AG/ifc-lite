@@ -15,7 +15,6 @@
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useCallback, useMemo, useState } from 'react';
 import { Globe2, AlertCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -40,6 +39,7 @@ import { useTranslation } from '@/i18n';
 import { exportableModels } from '@/lib/export/capture-export';
 import type { TranslationKey } from '@/i18n';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
+import { ExportModelSelectRow, ExportTriggerButton, useSelectedExportModel } from './export-dialog-controls';
 
 import { ExportGeorefNotice } from './ExportGeorefNotice';
 
@@ -61,17 +61,10 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
   const legacyDataStore = useViewerStore((s) => s.ifcDataStore);
 
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
   // KML vertical placement. Default "Rest on ground" (clampToGround): the model
   // drapes on Google Earth's terrain and can never float, regardless of the
   // model's OrthogonalHeight (#1427). "True elevation" places it at MSL.
   const [altitudeMode, setAltitudeMode] = useState<KmzAltitudeMode>('clampToGround');
-  // Mirrors the shell's own open state (via `onOpenStateChange`) so
-  // `suggestTrueElevation` below can stay a `useMemo` gated on "is the dialog
-  // open", exactly like the pre-#5848 local `open` state did — without this,
-  // the hint recomputes `kmzSuggestsAbsoluteAltitude` on every render while
-  // the dialog is open, not just when the inputs it actually depends on
-  // change.
   const [open, setOpenMirror] = useState(false);
 
   // Models that have both geometry and a parsed store. Falls back to the legacy
@@ -90,15 +83,9 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
         name: m.name,
         geometryResult: m.geometryResult!,
         dataStore: m.ifcDataStore!,
-        // Every model can carry GPU-instanced occurrences since #2255
-        // (2026-08-06) — scope `withInstancedMeshes` to THIS model's bracket so
-        // a federation of N models doesn't splice every other model's instanced
-        // entities into this one's KMZ (#2865/#2878 follow-up), nor an overlapping-id collab model's (#10695).
         instancedModelRange: instancedModelRangeOf(m.id, models),
       }));
     if (list.length === 0 && legacyGeometryResult && legacyDataStore) {
-      // The legacy single-model slot is provably the sole model loaded — nothing
-      // else to wrongly include, so `null` (no filter) is correct.
       list.push({
         id: '__legacy__',
         name: t('geometryExport.shared.currentModelFallbackName'),
@@ -109,20 +96,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
     }
     return list;
   }, [models, legacyGeometryResult, legacyDataStore, t]);
-
-  // Pick a default AND repair a stale selection: when the loaded models change
-  // (federated add/remove, model swap), an id that no longer matches any model
-  // would otherwise export the fallback (`modelList[0]`) while passing the stale
-  // id's mutations — a mismatch. Reset to the first model whenever the current
-  // id is absent from the list (the initial empty id included).
-  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
-    setSelectedModelId(modelList[0].id);
-  }
-
-  const selectedModel = useMemo(
-    () => modelList.find((m) => m.id === selectedModelId) ?? modelList[0],
-    [modelList, selectedModelId],
-  );
+  const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList, true);
 
   // True when the model's elevation appears baked into geometry Z (min Z >> 0
   // while the merged conversion's OrthogonalHeight is ~0): the clampToGround
@@ -193,22 +167,22 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
     <ExportDialogShell
       trigger={
         trigger || (
-          <Button variant="outline" size="sm">
-            <Globe2 className="h-4 w-4 mr-2" />
-            {t('geometryExport.kmz.triggerButton')}
-          </Button>
+          <ExportTriggerButton
+            label={t('geometryExport.kmz.triggerButton')}
+            icon={<Globe2 className="h-4 w-4 mr-2" />}
+          />
         )
       }
       icon={<Globe2 className="h-5 w-5" />}
       title={t('geometryExport.kmz.dialogTitle')}
       description={t('geometryExport.kmz.dialogDescription')}
       contentClassName="sm:max-w-md overflow-hidden"
-      cancelLabel={t('geometryExport.kmz.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.kmz.exportButton')}
       exportingLabel={t('geometryExport.kmz.exportingButton')}
       exportIcon={<Globe2 className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.kmz.successTitle')}
-      errorTitle={t('geometryExport.kmz.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       open={open}
       exportDisabled={!selectedModel || missingGeoref}
@@ -216,7 +190,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       onOpenStateChange={setOpenMirror}
     >
       {({ isExporting }) => <>
-        {missingGeoref && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
+        {missingGeoref && selectedModel && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
         {/* Google Earth Web does not support KML <Model>, so it cannot render a KMZ 3D
             model — only Earth Pro (desktop) can. Web users should export GLB instead. */}
         <Alert>
@@ -227,26 +201,14 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
           </AlertDescription>
         </Alert>
 
-        {modelList.length > 1 && (
-          <div className="flex items-center gap-4">
-            <Label className="w-32">{t('geometryExport.kmz.modelLabel')}</Label>
-            <Select value={selectedModelId} onValueChange={setSelectedModelId}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('geometryExport.kmz.selectModelPlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {modelList.map((m) => {
-                  const displayName = m.name.length > 24 ? m.name.slice(0, 24) + '…' : m.name;
-                  return (
-                    <SelectItem key={m.id} value={m.id} title={m.name}>
-                      {displayName}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
+        <ExportModelSelectRow
+          models={modelList}
+          value={selectedModelId}
+          onValueChange={setSelectedModelId}
+          label={t('common.model')}
+          placeholder={t('geometryExport.kmz.selectModelPlaceholder')}
+          maxLength={24}
+        />
 
         <div className="flex items-center gap-4">
           <Label className="w-32 text-muted-foreground">{t('geometryExport.kmz.outputLabel')}</Label>

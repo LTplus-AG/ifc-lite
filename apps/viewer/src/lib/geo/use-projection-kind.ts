@@ -4,8 +4,6 @@
 
 import { useEffect, useState } from 'react';
 import type { ProjectedCRS } from '@ifc-lite/parser';
-import { resolveProjection } from './reproject';
-import { isGeographicProj4 } from '@ifc-lite/geo/proj4';
 
 export type ProjectionKind = 'projected' | 'geographic' | 'unresolved';
 
@@ -18,14 +16,18 @@ export function useProjectionKind(crs: ProjectedCRS | undefined): ProjectionKind
     if (!key) return;
     let cancelled = false;
     const source: ProjectedCRS = JSON.parse(key);
-    resolveProjection(source).then(definition => {
-      if (!cancelled) setResolved({ key, kind: definition
-        ? isGeographicProj4(definition) ? 'geographic' : 'projected'
-        : 'unresolved' });
-    }).catch(error => {
-      console.warn('[georeference] projection classification failed', error);
-      if (!cancelled) setResolved({ key, kind: 'unresolved' });
-    });
+    Promise.all([import('./reproject'), import('@ifc-lite/geo/proj4')])
+      .then(async ([{ resolveProjection }, { isGeographicProj4 }]) => {
+        if (cancelled) return;
+        const definition = await resolveProjection(source);
+        if (!cancelled) setResolved({ key, kind: definition
+          ? isGeographicProj4(definition) ? 'geographic' : 'projected'
+          : 'unresolved' });
+      })
+      .catch(error => {
+        console.warn('[georeference] projection classification failed', error);
+        if (!cancelled) setResolved({ key, kind: 'unresolved' });
+      });
     return () => { cancelled = true; };
   }, [key]);
   if (!key) return 'unresolved';

@@ -45,7 +45,7 @@ function Claim({ claim, disabled, onEdit, onRemove }: { claim: CheckedClaim; dis
         <Button variant="ghost" size="sm" className="h-6" disabled={disabled} onClick={onRemove}>{t('aiReports.removeClaim')}</Button>
       </> : <>
         <Button size="sm" className="h-6" disabled={disabled || !editing.trim()} onClick={() => { onEdit(editing); setEditing(null); }}>{t('aiReports.saveClaim')}</Button>
-        <Button variant="ghost" size="sm" className="h-6" onClick={() => setEditing(null)}>{t('aiReports.cancelEdit')}</Button>
+        <Button variant="ghost" size="sm" className="h-6" onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
       </>}
     </div>
   </li>;

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
-import { requireDrawingRuntime } from '@/lib/drawing/drawing-runtime';
+import { ensureDrawingRuntime } from '@/lib/drawing/drawing-runtime';
 import { isToolAvailable } from '@/lib/features/tools';
 import { viewerOperation, emptySchema } from './contract';
 import { metadata, idSchema, artifactSchema, removedSchema, checkpoint } from './analytics-common';
@@ -22,7 +22,7 @@ export const analyticsDrawingAppearanceOperations = [
     type: 'object', properties: { regenerate: { type: 'boolean' } }, required: ['regenerate'], additionalProperties: false,
   } satisfies JSONSchemaType<{ regenerate: boolean }>, async (i, c) => {
     if (!isToolAvailable('section')) throw disabled('Section tools are disabled by the host.');
-    const runtime = requireDrawingRuntime();
+    const runtime = await ensureDrawingRuntime();
     if (useViewerStore.getState().drawing2DStatus === 'generating' || runtime.isRegenerating) throw unavailable('A native drawing generation is already running.');
     checkpoint(c); await c.commitAsync(() => runtime.generateDrawing(i.regenerate));
     const state = useViewerStore.getState();

@@ -304,7 +304,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => { setOpen(false); resetForm(); }}>
-            {t('propertyEditor.shared.cancel')}
+            {t('common.cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={!effectiveSetName || !effectiveMemberName}>
             {title}

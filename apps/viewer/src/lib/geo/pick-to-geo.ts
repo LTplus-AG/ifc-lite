@@ -31,27 +31,18 @@
  * The rotation sign convention matches rust/core/src/georef.rs `local_to_map`.
  */
 
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
-import { hasStandardGeoreferencing, type EffectiveGeoreference } from './effective-georef';
 import { getMapUnitScale, metersToMapUnits, viewerDeltaToProjectedDelta } from './cesium-placement';
 import { getEffectiveAxisScales } from './geo-scale';
 import { effectiveMapConversionForGeometry } from './map-absolute';
+import { hasUsableMapGeoref, type MapGeoreference } from './map-georef-guard';
+
+export { hasUsableMapGeoref, type MapGeoreference };
 
 export interface Vec3 {
   x: number;
   y: number;
   z: number;
 }
-
-/**
- * An {@link EffectiveGeoreference} narrowed to one that carries a usable
- * map-conversion georeference (a projected CRS name plus a MapConversion, and
- * not a bare IfcSite lat/lon).
- */
-export type MapGeoreference = EffectiveGeoreference & {
-  mapConversion: MapConversion;
-  projectedCRS: ProjectedCRS;
-};
 
 /**
  * Projected coordinate of a picked point, in the CRS's authored map unit.
@@ -65,19 +56,6 @@ export interface ProjectedPoint {
   height: number;
   /** Projected CRS identifier, e.g. `"EPSG:32760"`. */
   crsName: string;
-}
-
-/**
- * True when `eff` carries a map-conversion georeference the XYZ readout can use:
- * a projected CRS name plus a MapConversion, and NOT a bare IfcSite lat/lon
- * (`source === 'siteLocation'`), which has no projected frame to place a point
- * in. Delegates to {@link hasStandardGeoreferencing} so the guard never drifts
- * from the rest of the georef stack.
- */
-export function hasUsableMapGeoref(
-  eff: EffectiveGeoreference | null | undefined,
-): eff is MapGeoreference {
-  return hasStandardGeoreferencing(eff ?? null);
 }
 
 /**

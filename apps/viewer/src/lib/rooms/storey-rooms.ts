@@ -32,7 +32,7 @@ import { roomFramePlanOffsets, wallRectsFromMeshes } from '@/lib/wall-rects-from
 import { spaceWasmLoaded } from '@/lib/rooms/space-wasm';
 import { type Pt } from '@/lib/rooms/plate-geometry';
 import { occupancyTest, spaceMeshTriangles } from './room-occupancy';
-import { buildPlate, clearRoomLayouts, DEFAULT_MIN_AREA, DEFAULT_WELD, layoutFaces, layoutVersion, readFaces, undoHead } from './room-layout';
+import { clearRoomLayouts, DEFAULT_MIN_AREA, DEFAULT_WELD, layoutFaces, layoutVersion, undoHead } from './room-layout';
 import { floorToFloorHeight } from './floor-height';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
@@ -59,17 +59,6 @@ export type StoreyRooms =
 const WALL_TYPES = new Set(['IfcWall', 'IfcWallStandardCase']);
 /** Inset of a storey's height band, as `wallRectsFromMeshes` insets its own. */
 const BAND_MARGIN = 0.2;
-
-/** Wall rectangles (storey-local, 4 corners each) → candidate rooms of a fresh layout, `taken` where `occupied`. */
-export function roomCandidatesFromRects(rects: readonly Pt[][], occupied: (p: Pt) => boolean = () => false): RoomCandidate[] {
-  if (rects.length === 0) return [];
-  const plate = buildPlate(rects, DEFAULT_WELD);
-  try {
-    return roomCandidatesFromFaces(readFaces(plate), occupied);
-  } finally {
-    plate.free();
-  }
-}
 
 /**
  * Room-frame plan points → the workplane's storey-local plan. The room frame

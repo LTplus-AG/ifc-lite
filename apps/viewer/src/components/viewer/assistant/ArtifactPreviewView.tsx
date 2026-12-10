@@ -43,7 +43,7 @@ export function ArtifactPreviewView({ preview }: { preview: ArtifactPreview }) {
       <thead><tr className="text-left text-muted-foreground">
         <th scope="col" className="font-normal">{t('assistantArtifacts.bucket')}</th>
         <th scope="col" className="font-normal text-right">{t(analysis ? 'assistantArtifacts.rows' : 'assistantArtifacts.elements')}</th>
-        {valued && <th scope="col" className="font-normal text-right">{preview.unit ? t('assistantArtifacts.valueIn', { unit: preview.unit }) : t('assistantArtifacts.value')}</th>}
+        {valued && <th scope="col" className="font-normal text-right">{preview.unit ? t('assistantArtifacts.valueIn', { unit: preview.unit }) : t('common.value')}</th>}
       </tr></thead>
       <tbody>{preview.buckets.slice(0, 12).map((bucket) => <tr key={bucket.label}>
         <td className="flex items-center gap-1">{bucket.color && <span aria-hidden="true" className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: bucket.color }} />}
@@ -58,7 +58,7 @@ export function ArtifactPreviewView({ preview }: { preview: ArtifactPreview }) {
       <div className="mt-1 max-h-48 overflow-auto">
         <table className="w-full text-2xs">
           <thead><tr className="text-left text-muted-foreground">
-            <th scope="col" className="font-normal">{t('assistantArtifacts.sampleModel')}</th>
+            <th scope="col" className="font-normal">{t('common.model')}</th>
             <th scope="col" className="font-normal">{t('assistantArtifacts.sampleClass')}</th>
             <th scope="col" className="font-normal">{t('assistantArtifacts.sampleName')}</th>
             {preview.sampleColumns.map((column) => <th key={column} scope="col" className="font-normal">{column}</th>)}

@@ -102,7 +102,6 @@ export const chartsEn = {
   'chartEditor.orderAriaLabel': 'Order',
   'chartEditor.orderValueOption': 'Largest first',
   'chartEditor.orderLabelOption': 'By label',
-  'chartEditor.cancelButton': 'Cancel',
   'chartEditor.saveButton': 'Save chart',
 
   // ChartsPanel.tsx
@@ -124,10 +123,7 @@ export const chartsEn = {
   // DashboardMenu.tsx
   'dashboardMenu.actionsAriaLabel': 'Dashboard actions',
   'dashboardMenu.actionsTitle': 'Rename, duplicate, delete, export or import a dashboard',
-  'dashboardMenu.renameItem': 'Rename',
   'dashboardMenu.namePrompt': 'Dashboard name',
-  'dashboardMenu.duplicateItem': 'Duplicate',
-  'dashboardMenu.deleteItem': 'Delete',
   'dashboardMenu.exportFileItem': 'Export file…',
   'dashboardMenu.importFileItem': 'Import file…',
 
@@ -138,7 +134,6 @@ export const chartsEn = {
   'elementFieldPicker.filterLabel': 'Filter',
   'elementFieldPicker.filterPlaceholder': 'Set or field name…',
   'elementFieldPicker.filterAriaLabel': 'Filter fields',
-  'elementFieldPicker.attributeLabel': 'Attribute',
   'elementFieldPicker.attributeAriaLabel': 'IFC attribute',
   'elementFieldPicker.unavailableAttributeOption': '{name} (unavailable)',
   'elementFieldPicker.propertySetLabel': 'Property set',
@@ -146,8 +141,6 @@ export const chartsEn = {
   'elementFieldPicker.propertySetAriaLabel': 'IFC property set',
   'elementFieldPicker.quantitySetAriaLabel': 'IFC quantity set',
   'elementFieldPicker.unavailableSetOption': '{name} (unavailable)',
-  'elementFieldPicker.propertyLabel': 'Property',
-  'elementFieldPicker.quantityLabel': 'Quantity',
   'elementFieldPicker.propertyAriaLabel': 'IFC property',
   'elementFieldPicker.quantityAriaLabel': 'IFC quantity',
   'elementFieldPicker.unavailableFieldOption': '{name} (unavailable)',

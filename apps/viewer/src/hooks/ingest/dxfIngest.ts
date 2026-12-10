@@ -52,24 +52,11 @@ import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import { resolveDxfExportGeoreference } from '@/hooks/dxfExportGeoref';
+export { isDxfFileName, splitDxfFiles } from './dxfSniff';
 
 import type { DxfReferenceFrame } from '../dxfReferencePlane';
 export interface DxfIngestOptions { referenceFrame?: DxfReferenceFrame; units?: 'm' | 'mm' | 'cm' | 'ft' | 'in' }
 const METERS_PER_UNIT = {m:1,mm:0.001,cm:0.01,ft:0.3048,in:0.0254};
-
-export function isDxfFileName(name: string): boolean {
-  return name.toLowerCase().endsWith('.dxf');
-}
-
-/** Partition a picked/dropped file list into DXF underlays and model files. */
-export function splitDxfFiles(files: File[]): { dxfFiles: File[]; modelFiles: File[] } {
-  const dxfFiles: File[] = [];
-  const modelFiles: File[] = [];
-  for (const file of files) {
-    (isDxfFileName(file.name) ? dxfFiles : modelFiles).push(file);
-  }
-  return { dxfFiles, modelFiles };
-}
 
 /** Parse one DXF file and register it as a reference underlay. */
 export async function ingestDxfFile(file: File, options: DxfIngestOptions = {}): Promise<string | null> {

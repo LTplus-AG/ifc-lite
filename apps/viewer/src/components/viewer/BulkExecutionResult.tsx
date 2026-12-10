@@ -56,7 +56,7 @@ export function BulkExecutionResult({
   return (
     <Alert variant={result.success ? 'default' : 'destructive'}>
       {result.success ? <Check className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
-      <AlertTitle>{result.success ? t('bulkPropertyEditor.success') : t('bulkPropertyEditor.error')}</AlertTitle>
+      <AlertTitle>{result.success ? t('bulkPropertyEditor.success') : t('common.error')}</AlertTitle>
       <AlertDescription>{description}</AlertDescription>
     </Alert>
   );

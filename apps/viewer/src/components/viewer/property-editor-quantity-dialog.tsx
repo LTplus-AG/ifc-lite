@@ -77,7 +77,7 @@ export function AddQuantityDialog({ modelId, entityId, entityType, existingQtos 
       customSetPlaceholder={t('propertyEditor.quantity.customSetPlaceholder')}
       selectSetPlaceholder={t('propertyEditor.quantity.selectSet')}
       standardGroupLabel={t('propertyEditor.quantity.standardGroup', { entityType })}
-      memberLabel={t('propertyEditor.quantity.label')}
+      memberLabel={t('common.quantity')}
       selectMemberPlaceholder={t('propertyEditor.quantity.select')}
       customMemberPlaceholder={t('propertyEditor.quantity.customPlaceholder')}
       exampleMemberPlaceholder={t('propertyEditor.quantity.examplePlaceholder')}
@@ -102,7 +102,7 @@ export function AddQuantityDialog({ modelId, entityId, entityType, existingQtos 
         <Field
           label={
             <>
-              {t('propertyEditor.shared.value')}
+              {t('common.value')}
               {memberName && (
                 <span className="ml-2 text-xs text-muted-foreground font-normal">({getQuantityUnit(quantityType)})</span>
               )}

@@ -151,7 +151,7 @@ export function FlavorListView({
             title={t('extensionsFlavors.flavorListView.resetTitle')}
           >
             <RefreshCcw className="mr-1 h-3.5 w-3.5" />
-            {t('extensionsFlavors.flavorListView.resetButton')}
+            {t('common.reset')}
           </Button>
         </div>
       </div>
@@ -208,10 +208,10 @@ export function FlavorListView({
                 : t('extensionsFlavors.flavorListView.modeLabelEmpty')}
             </Button>
             <Button size="sm" variant="default" onClick={submitCreate} disabled={busy || creating.name.trim().length === 0}>
-              {t('extensionsFlavors.flavorListView.createButton')}
+              {t('common.create')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setCreating(null)} disabled={busy}>
-              {t('extensionsFlavors.flavorListView.cancelButton')}
+              {t('common.cancel')}
             </Button>
           </div>
         </div>
@@ -221,7 +221,7 @@ export function FlavorListView({
         <div className="rounded border bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground">
           {t('extensionsFlavors.flavorListView.emptyState', {
             newFlavor: t('extensionsFlavors.flavorListView.newFlavorLabel'),
-            reset: t('extensionsFlavors.flavorListView.resetButton'),
+            reset: t('common.reset'),
             import: t('extensionsFlavors.flavorListView.importButton'),
           })}
         </div>
@@ -341,7 +341,7 @@ export function FlavorListView({
                   </IconButton>
                   <IconButton
                     label={t('extensionsFlavors.flavorListView.renameAriaLabel', { name: displayName })}
-                    tooltip={t('extensionsFlavors.flavorListView.renameTitle')}
+                    tooltip={t('common.rename')}
                     onClick={() => startRename(flavor)}
                     disabled={busy || isRenaming}
                   >
@@ -349,7 +349,7 @@ export function FlavorListView({
                   </IconButton>
                   <IconButton
                     label={t('extensionsFlavors.flavorListView.duplicateAriaLabel', { name: displayName })}
-                    tooltip={t('extensionsFlavors.flavorListView.duplicateTitle')}
+                    tooltip={t('common.duplicate')}
                     onClick={() => onDuplicate(flavor.id)}
                     disabled={busy}
                   >
@@ -366,7 +366,7 @@ export function FlavorListView({
                   {!isActive && (
                     <IconButton
                       label={t('extensionsFlavors.flavorListView.deleteAriaLabel', { name: displayName })}
-                      tooltip={t('extensionsFlavors.flavorListView.deleteTitle')}
+                      tooltip={t('common.delete')}
                       onClick={() => onDelete(flavor.id)}
                       disabled={busy}
                     >

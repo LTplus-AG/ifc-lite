@@ -212,8 +212,7 @@ export interface ConversionLossReport {
   describe(): string[];
 }
 
-/** `sourcePrePasses: false` when the export that follows runs none of an unedited full `StepExporter` export's source
- *  pre-passes (a `MergedExporter` merge), so the records only they convert preview as refused (#12611). */
+/** `sourcePrePasses: false` for a merged, partial or edited export, which runs no source pre-pass: no face set or indexed curve is previewed converted (#12611, #12692), nor a carrier or document link kept (#12709). */
 export interface ConversionLossOptions { sourcePrePasses?: boolean }
 
 /**
@@ -286,14 +285,14 @@ export function analyzeConversionLoss(
       ? structuralRoundTrip({ entityIndex, deferredEntityIndex, source }, fromSchema, toSchema,
         [...typed.flatMap(([type, ids, info]) => (carrying(type, info) ? ids : [])), ...varying.flatMap(([, ids]) => ids)])
       : NO_ROUND_TRIP;
-    const links = new DocumentLinks(); if (records && options.sourcePrePasses !== false) omitCarriedGeoref(typed, records, fromSchema, toSchema); // #12564: the CRS and map conversion records written as property sets
+    const links = new DocumentLinks(); if (records && prePasses) omitCarriedGeoref(typed, records, fromSchema, toSchema); // #12564: the CRS and map conversion records written as property sets
     try {
-      if (records) links.fromSource(records, fromSchema, toSchema);
+      if (records && prePasses) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
-    const restored = new Map([...round.restored, ...links.restored]);
+    const restored = new Map([...prePasses ? round.restored : [], ...links.restored]); // varying actions stay: a merge defers them
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
       ? previewTypedPropertyNames(records, getCompleteEntityIndex(store), typed.flatMap(([type, ids, info]) => {

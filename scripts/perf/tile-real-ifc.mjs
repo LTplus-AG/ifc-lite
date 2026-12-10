@@ -273,9 +273,8 @@ export async function tileRealIfc({
   const inputBytes = statSync(input).size;
   if (tiles === null && targetGb !== null) {
     if (!Number.isFinite(targetGb) || targetGb <= 0) throw new Error(`targetGb must be a positive finite number, got ${targetGb}`);
-    // Longer express IDs add ~5-8% past 100M IDs; estimate conservative tile count to reach >= targetGb.
-    const estBytesPerTile = inputBytes * (targetGb >= 4 ? 1.04 : 1.0);
-    tiles = Math.max(1, Math.ceil((targetGb * 1024 ** 3) / estBytesPerTile));
+    // Never inflate the per-tile divisor above inputBytes so the emitted file is guaranteed >= targetGb.
+    tiles = Math.max(1, Math.ceil((targetGb * 1024 ** 3) / inputBytes));
   }
   if (!Number.isInteger(tiles) || tiles < 1) throw new Error(`tiles must be a positive integer, got ${tiles}`);
   const effectiveCols = gridCols ?? (tiles > 4 ? Math.ceil(Math.sqrt(tiles)) : 2);

@@ -59,7 +59,7 @@ export async function startCdpTargetSampler({
   const peaks = {
     targetsUsedBytes: 0, targetsBackingBytes: 0, targetsUsedPlusBackingBytes: 0,
     gpuBytes: 0, rendererCpuBytes: 0, combinedUsedBackingPlusGpuBytes: 0,
-    osPrivateBytes: 0, osPssBytes: 0, osWorkingSetBytes: 0, hwVramUsedBytes: null, hwVramDeltaBytes: null,
+    osPrivateBytes: 0, osPssBytes: 0, osPrivateWorkingSetBytes: 0, osWorkingSetBytes: 0, hwVramUsedBytes: null, hwVramDeltaBytes: null,
     maxConcurrentTargets: 0, maxConcurrentWorkers: 0, peakTimestampMs: 0, peakBreakdown: null,
   };
   let lastSample = null;
@@ -251,7 +251,7 @@ export async function startCdpTargetSampler({
       targetsUsedPlusBackingMiB: toMiB(usedPlusBacking),
       gpuSceneMiB: toMiB(gpuSceneBytes), gpuRenderTargetMiB: toMiB(gpuRenderTargetBytes),
       gpuMiB: toMiB(gpuBytes), rendererCpuMiB: toMiB(rendererCpuBytes), combinedMiB: toMiB(combined),
-    osPrivateMiB: osMem ? toMiB(osMem.privateBytes) : null, osPssMiB: osMem?.pssBytes != null ? toMiB(osMem.pssBytes) : null,
+    osPrivateMiB: osMem ? toMiB(osMem.privateBytes) : null, osPssMiB: osMem?.pssBytes != null ? toMiB(osMem.pssBytes) : null, osPrivateWorkingSetMiB: osMem?.privateWorkingSetBytes != null ? toMiB(osMem.privateWorkingSetBytes) : null,
       osWorkingSetMiB: osMem ? toMiB(osMem.workingSetBytes) : null, osByRoleMiB: osMem?.byRole ?? null, hwVramUsedMiB: osMem?.hwVramUsedBytes != null ? toMiB(osMem.hwVramUsedBytes) : null,
       hwVramDeltaMiB: osMem?.hwVramDeltaBytes != null ? toMiB(osMem.hwVramDeltaBytes) : null, targets: targetSnapshots, gpuBreakdown: gpuRes?.gpu ?? null,
     };
@@ -272,6 +272,7 @@ export async function startCdpTargetSampler({
     if (osMem) {
       peaks.osPrivateBytes = Math.max(peaks.osPrivateBytes, osMem.privateBytes);
       if (osMem.pssBytes != null) peaks.osPssBytes = Math.max(peaks.osPssBytes, osMem.pssBytes);
+      if (osMem.privateWorkingSetBytes != null) peaks.osPrivateWorkingSetBytes = Math.max(peaks.osPrivateWorkingSetBytes, osMem.privateWorkingSetBytes);
       peaks.osWorkingSetBytes = Math.max(peaks.osWorkingSetBytes, osMem.workingSetBytes);
       if (osMem.hwVramUsedBytes != null) peaks.hwVramUsedBytes = Math.max(peaks.hwVramUsedBytes ?? -Infinity, osMem.hwVramUsedBytes);
       if (osMem.hwVramDeltaBytes != null) peaks.hwVramDeltaBytes = Math.max(peaks.hwVramDeltaBytes ?? -Infinity, osMem.hwVramDeltaBytes);
@@ -385,7 +386,7 @@ export async function startCdpTargetSampler({
         targetsUsedPlusBackingMiB: toMiB(peaks.targetsUsedPlusBackingBytes),
         gpuMiB: toMiB(peaks.gpuBytes), rendererCpuMiB: toMiB(peaks.rendererCpuBytes),
         combinedUsedBackingPlusGpuMiB: toMiB(peaks.combinedUsedBackingPlusGpuBytes),
-        osPrivateMiB: peaks.osPrivateBytes ? toMiB(peaks.osPrivateBytes) : null, osPssMiB: peaks.osPssBytes ? toMiB(peaks.osPssBytes) : null,
+        osPrivateMiB: peaks.osPrivateBytes ? toMiB(peaks.osPrivateBytes) : null, osPssMiB: peaks.osPssBytes ? toMiB(peaks.osPssBytes) : null, osPrivateWorkingSetMiB: peaks.osPrivateWorkingSetBytes ? toMiB(peaks.osPrivateWorkingSetBytes) : null,
         osWorkingSetMiB: peaks.osWorkingSetBytes ? toMiB(peaks.osWorkingSetBytes) : null,
         hwVramUsedMiB: peaks.hwVramUsedBytes != null ? toMiB(peaks.hwVramUsedBytes) : null, hwVramDeltaMiB: peaks.hwVramDeltaBytes != null ? toMiB(peaks.hwVramDeltaBytes) : null,
         maxConcurrentTargets: peaks.maxConcurrentTargets, maxConcurrentWorkers: peaks.maxConcurrentWorkers,

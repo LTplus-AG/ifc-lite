@@ -555,8 +555,19 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(dupRes.ok, false, 'mismatched second GUID mapped to same ID must fail verification');
       assert.deepEqual(dupRes.missingGuids, ['3QuYkH5Hn1oOlgk0OYiOp9']);
 
-      // Serialized VERIFY_PROPERTIES_ASYNC (as run inside page.evaluate without module imports) must work on a standard sync store.
+      // Serialized VERIFY_PROPERTIES_ASYNC (as run inside page.evaluate without module imports) must work on a standard sync store,
+      // and must also accept external-index entities returning `guid` instead of `globalId`.
       const standaloneVerify = new Function(`return (${VERIFY_PROPERTIES_ASYNC.toString()});`)();
+      const guidOnlyDs = {
+        entityCount: 1,
+        entities: { count: 0 },
+        findByGlobalIdAsync: async (g) => (g === '30ZWCgJUDEBg2JHAwBEUZv' ? 42 : null),
+        getEntityAsync: async (id) => ({ id, guid: '30ZWCgJUDEBg2JHAwBEUZv', type: 'IfcWall' }),
+        getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [] }],
+        getQuantitiesAsync: async () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: guidOnlyDs }]]) }) };
+      assert.equal((await standaloneVerify({ requestedGuids: ['30ZWCgJUDEBg2JHAwBEUZv'], selectedId: 42 })).ok, true);
       const syncDs = {
         entityCount: 1,
         entities: {
@@ -576,6 +587,7 @@ describe('gigabyte-memory-probe helpers', () => {
     }
 
     const {
+      captureMultiAngleScreenshots,
       evaluateLateOffsetPick,
       evaluateWarmReopenResult,
       loadManifestSamples,
@@ -613,15 +625,19 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.deepEqual(m1.sampleIds, [22]);
       assert.throws(() => loadManifestSamples(mp2, join(dir, 'other.ifc')), /none matching fixture/);
 
-      // Late-offset pick validation rejects early-tile picks, targetId with wrong byteOffset, and unhydrated properties.
+      // Late-offset pick validation rejects early-tile picks, targetId with wrong byteOffset, far-later unrelated tiles, and unhydrated properties.
       const targetByteOffset = 55 * 1024 ** 3;
       assert.equal(evaluateLateOffsetPick({ id: 10, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false);
       assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false, 'matching targetId must not bypass wrong early byteOffset');
+      assert.equal(evaluateLateOffsetPick({ id: 900000010, type: 'IfcWall', byteOffset: 95 * 1024 ** 3, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false, 'far-later unrelated tile past upper bound must fail');
+      assert.equal(evaluateLateOffsetPick({ id: 320000099, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, focused: { minExpressId: 320000000, maxExpressId: 320000050 } }).ok, false, 'entity outside focused ID range must fail');
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, false);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, true);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: true }).ok, true);
       const mockNoHookPage = { evaluate: async () => false };
       assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'manifest late-offset pick check must fail when focusEntityForPick hook is absent');
+      const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));
+      assert.equal(noCamShots.ok, false, 'multi-angle capture must fail when camera callbacks are unavailable');
 
       // Warm reopen must fail on missing unbounded hook, cache miss, or >= 1000 ms paint.
       const passChecks = { orbit: { ok: true }, pick: { ok: true }, properties: { ok: true } };

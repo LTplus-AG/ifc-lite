@@ -228,7 +228,11 @@ export function formatProbeSummary(result, outDir) {
     `peakGpu=${m?.gpuMiB ?? '-'}MiB`,
     ...(m?.hwVramUsedMiB != null ? [`hwVram=${m.hwVramUsedMiB}MiB(+${m.hwVramDeltaMiB ?? '-'})`] : []),
     `peakCombined=${m?.combinedUsedBackingPlusGpuMiB ?? '-'}MiB`,
-    ...(m?.osPrivateMiB != null ? [`peakOsPss=${m.osPssMiB ?? '-'}MiB`, `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
+    ...(m?.osPrivateMiB != null ? [
+      ...(m.osPssMiB != null ? [`peakOsPss=${m.osPssMiB}MiB`] : []),
+      ...(m.osPrivateWorkingSetMiB != null ? [`peakOsPrivWS=${m.osPrivateWorkingSetMiB}MiB`] : []),
+      `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`,
+    ] : []),
     `workers=${m?.maxConcurrentWorkers ?? '-'}`, `dialog=${result.memoryDialogShown}`,
     ...(result.warmReopen ? [`warmReopen=${result.warmReopen.ok ? `${result.warmReopen.interactiveMs}ms` : 'FAIL'}`] : []),
     ...(result.failure ? [`failure=${result.failure.kind}:${result.failure.detail.slice(0, 120)}`] : []),

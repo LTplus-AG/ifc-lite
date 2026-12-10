@@ -131,7 +131,7 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
       : (ds.getQuantities?.(id) ?? []);
     return {
       id,
-      guid: ent?.globalId ?? entities?.getGlobalId?.(id) ?? '',
+      guid: ent?.globalId ?? ent?.guid ?? entities?.getGlobalId?.(id) ?? '',
       type: ent?.type ?? entities?.getTypeName?.(id) ?? '',
       name: ent?.name ?? entities?.getName?.(id) ?? '',
       byteOffset: ent?.byteOffset ?? null,

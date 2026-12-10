@@ -39,16 +39,21 @@ export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
  */
 export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = null, focused = null, allowNoPsets = false }) {
   if (!picked || !(picked.id > 0)) return { ok: false, reason: 'no entity picked' };
+  const windowBytes = 512 * 1024 ** 2;
   const minLateByteOffset = targetByteOffset !== null
     ? (targetByteOffset >= 4.5 * 1024 ** 3
-      ? Math.max(4.5 * 1024 ** 3, targetByteOffset - 512 * 1024 ** 2)
+      ? Math.max(4.5 * 1024 ** 3, targetByteOffset - windowBytes)
       : Math.floor(targetByteOffset * 0.5))
     : 0;
+  const maxLateByteOffset = targetByteOffset !== null ? targetByteOffset + windowBytes : Infinity;
+  const hasFocusedRange = Number.isInteger(focused?.minExpressId) && Number.isInteger(focused?.maxExpressId);
   const idInTargetRange = picked.id === targetId
-    || (Number.isInteger(focused?.minExpressId) && Number.isInteger(focused?.maxExpressId)
-      && picked.id >= focused.minExpressId && picked.id <= focused.maxExpressId);
+    || (hasFocusedRange && picked.id >= focused.minExpressId && picked.id <= focused.maxExpressId);
   const offsetMatchesLate = targetByteOffset !== null
-    ? (Number.isFinite(picked.byteOffset) && picked.byteOffset >= minLateByteOffset)
+    ? (Number.isFinite(picked.byteOffset)
+      && picked.byteOffset >= minLateByteOffset
+      && picked.byteOffset <= maxLateByteOffset
+      && (!hasFocusedRange || idInTargetRange))
     : (idInTargetRange || (Number.isFinite(picked.byteOffset) && picked.byteOffset > 0 && picked.id >= Math.floor(targetId * 0.5)));
   const hasHydratedMeta = Boolean(picked.type);
   const hasHydratedProps = allowNoPsets || (picked.propSetCount ?? 0) > 0 || (picked.quantitySetCount ?? 0) > 0;
@@ -56,7 +61,7 @@ export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = nu
     ? offsetMatchesLate
     : (picked.id === targetId || offsetMatchesLate);
   const ok = locationOk && hasHydratedMeta && hasHydratedProps;
-  return { ok, offsetMatchesLate, hasHydratedMeta, hasHydratedProps, minLateByteOffset };
+  return { ok, offsetMatchesLate, hasHydratedMeta, hasHydratedProps, minLateByteOffset, maxLateByteOffset };
 }
 
 /**
@@ -300,7 +305,11 @@ export async function captureMultiAngleScreenshots(page, screenshotsDir) {
   ];
   const out = [];
   for (const v of views) {
-    await page.evaluate(SET_CAMERA_ANGLE, v);
+    const moved = await page.evaluate(SET_CAMERA_ANGLE, v);
+    if (!moved) {
+      out.push({ name: v.name, path: null, ok: false, reason: 'camera viewpoint callbacks unavailable' });
+      continue;
+    }
     await page.waitForTimeout(350);
     const shotPath = join(dir, `${v.name}.png`);
     await page.locator('canvas').first().screenshot({ path: shotPath, timeout: 20_000 });

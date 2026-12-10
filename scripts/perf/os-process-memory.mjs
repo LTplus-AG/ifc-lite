@@ -343,7 +343,8 @@ while ($true) {
       latest = {
         kind: 'win-chrome',
         privateBytes: priv,
-        pssBytes: Number.isFinite(wsPriv) && wsPriv > 0 ? wsPriv : null,
+        pssBytes: null,
+        privateWorkingSetBytes: Number.isFinite(wsPriv) && wsPriv > 0 ? wsPriv : null,
         workingSetBytes: ws,
         procCount,
         byRole: Object.keys(byRole).length > 0 ? byRole : null,

@@ -171,13 +171,22 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
   });
 
   it('guards visible near walls, anchor mismatch on stray near hits, roll-only invalidation, and rejected setters (#13193)', async () => {
-    // Visible wall at 1.05 m when eye is 1000 m from target (near = 1.0 m) must NOT be crossed in one notch.
+    // Visible wall at 1.05 m when eye is 1000 m from target (near = 1.0 m) AND visible on-axis
+    // wall at 10.5 mm when near = 0.01 m must NOT fall back to plain zoom and cross in one notch.
     const far = new Camera();
     far.setAspect(16 / 9);
     far.setPosition(0, 0, 1000);
     far.setTarget(0, 0, 0);
     far.zoom(-100, false, 800, 450, 1600, 900, false, { x: 0, y: 0, z: 998.95 });
     assert.ok(far.getPosition().z > 998.95, `visible wall at 1.05 m was crossed in one notch (z=${far.getPosition().z})`);
+
+    const nearWallCam = camera();
+    nearWallCam.setPosition(0, 0, 2.0105);
+    nearWallCam.setTarget(0, 0, 0);
+    const nearWall = { x: 0, y: 0, z: 2 };
+    nearWallCam.zoom(-100, false, 400, 300, W, H, false, nearWall);
+    assert.ok(nearWallCam.getPosition().z > nearWall.z, `visible 10.5 mm wall was crossed in one notch (z=${nearWallCam.getPosition().z})`);
+    assert.ok(nearWallCam.getDistance() >= 0.05 - 1e-6, `near wall collapsed target distance (${nearWallCam.getDistance()})`);
 
     // Helper: bring camera to 0.30 detent pressure at standoff against wall (z=2).
     const wall = { x: 0, y: 0, z: WALL_Z };
@@ -189,7 +198,8 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
       return c;
     };
 
-    // Unrelated stray 10.5 mm hit 20 cm from detent anchor must not reuse old pressure (behaves like fresh tracker).
+    // Unrelated 10.5 mm hit 20 cm from detent anchor must start a fresh detent (never reusing
+    // old pressure or falling back to plain dolly to cross the surface).
     const cNear = atDetent();
     const fresh = camera();
     const p0 = cNear.getPosition(), t0 = cNear.getTarget();
@@ -199,6 +209,7 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     cNear.zoom(-100, false, undefined, undefined, undefined, undefined, false, stray);
     fresh.zoom(-100, false, undefined, undefined, undefined, undefined, false, stray);
     assert.deepEqual(cNear.getPosition(), fresh.getPosition(), 'unrelated near hit must behave identically to fresh tracker');
+    assert.ok(cNear.getPosition().z > stray.z, `unrelated near hit must hold in front instead of plain-dolly crossing (z=${cNear.getPosition().z})`);
 
     // Roll-only animateToWithUp(duration=0) invalidates detent pressure (1 more notch holds, does not cross).
     const cRoll = atDetent();
@@ -234,13 +245,15 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
       return c;
     };
     for (const [label, otherFace] of [
-      ['different expressId', { x: 0, y: 0, z: 2.005, expressId: 20, modelIndex: 0 }],
+      ['different expressId (15 mm ahead)', { x: 0, y: 0, z: 2.005, expressId: 20, modelIndex: 0 }],
+      ['different expressId (10 mm near hit)', { x: 0, y: 0, z: 2.01, expressId: 20, modelIndex: 0 }],
+      ['different expressId (8 mm sub-near hit)', { x: 0, y: 0, z: 2.012, expressId: 20, modelIndex: 0 }],
       ['different modelIndex', { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 1 }],
       ['unidentified nearby face', { x: 0, y: 0, z: 2.005 }],
     ] as const) {
       const cOther = atIdentifiedDetent();
       cOther.zoom(-100, false, undefined, undefined, undefined, undefined, false, otherFace);
-      assert.ok(cOther.getPosition().z > otherFace.z, `${label} nearby face inherited detent pressure (z=${cOther.getPosition().z})`);
+      assert.ok(cOther.getPosition().z > otherFace.z, `${label} nearby face must hold at fresh detent without crossing (z=${cOther.getPosition().z})`);
     }
     const cSame = atIdentifiedDetent();
     cSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 0 });

@@ -10,7 +10,8 @@
  *   under the cursor.
  * - Healthy forward target depth floor (`d_floor`) so `|position - target|`
  *   never collapses to `0.02 m` (eliminating post-closeup zoom-out & pan crawl).
- * - Stray near-plane pixel protection that never drops real visible walls.
+ * - Near-plane hit protection: in-front hits within standoff enter a fresh
+ *   detent with target depth >= `d_floor` rather than falling back to plain dolly.
  * - Conserved-budget tactile detent (`SURFACE_PUSH_THROUGH_BUDGET`) followed
  *   by budget-charged interior push-through + identity/normal-scoped thick-wall
  *   exit grace so users enter buildings smoothly without skipping distinct
@@ -230,18 +231,13 @@ export function advanceSurfaceZoom(
     }
   }
 
-  // Match detent surface (both spatial anchor AND exact entity identity presence/value)
-  // before bypassing the stray near-plane pixel guard; cap cutoff at `standoff`
-  // so real visible walls never fall through to an unrestricted distant plain dolly.
+  // Match detent surface by both spatial anchor AND exact entity identity
+  // (every positive-depth surface stays on the surface path and starts a fresh
+  // detent when unmatched, never falling through to unrestricted plain dolly).
   const anchorMatchRadius = Math.max(standoff * 3, 0.15);
   const sameDetentAnchor = active.detentAnchor !== null
     && pointKey === active.detentEntityKey
     && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= anchorMatchRadius;
-  const inSameDetent = active.pushPressure > 0 && sameDetentAnchor;
-  const strayNearCutoff = Math.min(Math.max(state.camera.near, 0.011), standoff);
-  if (depth0 <= strayNearCutoff && !inSameDetent && !isSameWallExit) {
-    return null;
-  }
 
   const entryMargin = Math.min(standoff * 0.5, 0.05);
   let eye = { ...p };

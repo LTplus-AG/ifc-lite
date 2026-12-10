@@ -2434,7 +2434,7 @@ export class Renderer {
                     tpl[59] = qz ? qz.step : 0;
 
                     const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || (userFades !== undefined && xray.holdsFade(drawnPart(batch))));
+                        && (!transparent || (userFades !== undefined && xray.holdsFade(drawnPart(batch)))); // userFades: off under emphasis
                     packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit

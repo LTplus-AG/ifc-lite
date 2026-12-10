@@ -64,7 +64,7 @@ export class PartialBatchRequests {
     private readonly colorOverrides: RGBAOverrideMap | null,
     private readonly xray: XRayAlpha,
     private readonly canPartition: (batch: BatchedMesh) => boolean,
-    private readonly userFaded?: (expressId: number) => boolean,
+    private readonly userFaded: ((expressId: number) => boolean) | undefined,
   ) {}
 
   /** The slots requested so far, for the cache's retire sweep. */

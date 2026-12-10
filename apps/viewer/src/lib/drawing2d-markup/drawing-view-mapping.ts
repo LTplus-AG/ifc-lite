@@ -34,7 +34,7 @@ export interface SheetPlacement {
 export interface DrawingViewMapping {
   toScreen(p: Point2D): Point2D;
   toDrawing(p: Point2D): Point2D;
-  /** Screen pixels per drawing metre, as a magnitude: the axis signs live in `flip`, and callers size radii, fonts and tolerances with it. */
+  /** Screen pixels per drawing metre, as a magnitude: callers size radii, fonts and tolerances with it. */
   pxPerMetre: number;
   flip: { flipX: boolean; flipY: boolean };
 }

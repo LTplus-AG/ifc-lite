@@ -141,7 +141,6 @@ describe('Drawing2DCanvas paints 2D markup through the sheet placement (#13212)'
     tooTall.viewportBounds = { ...tooTall.viewportBounds, height: -60 };
     const { calls, placement } = paint('down', tooTall);
     assert.ok(placement.scaleFactor < 0, `the fixture must resolve a negative scaleFactor, got ${placement.scaleFactor}`);
-    assert.ok(calls.arcRadii.length > 0, 'the cloud scallops were drawn');
-    assert.ok(calls.arcRadii.every((r) => r >= 0), `every arc radius is nonnegative: ${JSON.stringify(calls.arcRadii)}`);
+    assert.ok(calls.arcRadii.length > 0, 'the cloud scallops were drawn, none with a negative radius (the stub throws on one)');
   });
 });

@@ -138,6 +138,16 @@ export function liveSetMembers(
   // A created member, or one the session retyped or edited by name or position. Probed: callers pass partial, duck-typed views.
   const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
     || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+  const metadataView: NonNullable<Parameters<typeof extractPsetMemberRows>[4]> | undefined = typeof view.getNewEntity === 'function'
+    && typeof view.getNewEntities === 'function'
+    && typeof view.getPositionalMutationsForEntity === 'function'
+    && typeof view.getAttributeMutationsForEntity === 'function'
+    && typeof view.getMutationRevision === 'function'
+    && typeof view.isDeleted === 'function'
+    && typeof view.getEntityTypeMutation === 'function'
+    && typeof view.getTypeMutations === 'function'
+    ? view
+    : undefined;
   const sets = new Map<string, number[]>();
   for (const [name, id] of offers) {
     const ids = sets.get(name);
@@ -189,7 +199,6 @@ export function liveSetMembers(
       if (read.record && read.name !== '') members.push({ id, name: read.name, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
-    let activeMembers = members;
     if (touched) {
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
@@ -197,15 +206,30 @@ export function liveSetMembers(
       if (at >= 0) {
         if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
         base ??= [...current];
-        base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, activeMembers.map((m) => m.record)) };
+        base[at] = {
+          ...base[at],
+          properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView),
+        };
+      } else if (
+        members.length > 0
+        && typeof view.getForEntity === 'function'
+        && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
+      ) {
+        // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
+        base ??= [...current];
+        base.push({
+          name: setName,
+          globalId: '',
+          properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView),
+        });
       } else {
-        activeMembers = activeMembers.filter((m) => view.getPropertyMutation?.(entityId, setName, m.name)?.operation === 'SET');
+        continue;
       }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
     live.set(setName, view.getNewEntity?.(setId)
-      ? activeMembers.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
-      : activeMembers);
+      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
+      : members);
   }
   return { base: base ?? sourceBase, live, unwritable };
 }

@@ -474,8 +474,17 @@ fn a_source_set_with_only_empty_named_enumerated_member_keeps_enumeration_after_
     assert!(!sibling_out.contains("IFCPROPERTYSINGLEVALUE('Status'"), "{sibling_out}");
     let status_id = id_of(&sibling_out, "=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#20);")
         .unwrap_or_else(|| panic!("{sibling_out}"));
-    assert!(!sibling_out.lines().any(|l| l.starts_with("#22=")), "{sibling_out}");
-    assert_eq!(wall_common_members(&sibling_out), Some(format!("#{status_id}").as_str()), "{sibling_out}");
+    assert!(sibling_out.contains("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);"), "{sibling_out}");
+    assert_eq!(wall_common_members(&sibling_out), Some(format!("#{status_id},#22").as_str()), "{sibling_out}");
+
+    let delete_after_edit_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Status"},{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"EXISTING","valueType":0},{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon"}]}"#,
+    )
+    .expect("log");
+    let (deleted_after_edit_out, _) =
+        export_step_with_log(only_empty.as_bytes(), &StepOptions::default(), &delete_after_edit_log).expect("export");
+    assert!(!deleted_after_edit_out.contains("Pset_WallCommon"), "{deleted_after_edit_out}");
+    assert!(!deleted_after_edit_out.lines().any(|l| l.starts_with("#21=") || l.starts_with("#23=")), "{deleted_after_edit_out}");
 
     let delete_log = MutationLog::from_json(
         r#"{"mutations":[{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Status"},{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon"}]}"#,

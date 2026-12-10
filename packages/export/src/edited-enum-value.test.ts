@@ -673,13 +673,8 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
     const status = /#(\d+)=IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/.exec(out)?.[1];
     expect(status).toBeDefined();
-    if (viewAware) {
-      expect(out).toContain("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);");
-      expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${status},#22\\)\\);`));
-    } else {
-      expect(out).not.toMatch(/^#22=/m);
-      expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${status}\\)\\);`));
-    }
+    expect(out).toContain("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);");
+    expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${status},#22\\)\\);`));
   });
 
   it.each([false, true])('removes a set whose only empty-named member was renamed and then deleted via deletePropertySet (view-aware base: %s)', async (viewAware) => {
@@ -689,6 +684,32 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     const out = exportOf(store, view);
     expect(out).not.toContain('Pset_WallCommon');
     expect(out).not.toMatch(/^#(?:21|23|24)=/m);
+  });
+
+  it.each([false, true])('preserves deleted-set removal even when Status was edited after rename before deletePropertySet (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(onlyEmptySource, viewAware);
+    view.setAttribute(21, 'Name', 'Status');
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    view.deletePropertySet(8, 'Pset_WallCommon');
+    const out = exportOf(store, view);
+    expect(out).not.toContain('Pset_WallCommon');
+    expect(out).not.toMatch(/^#(?:21|23|24)=/m);
+  });
+
+  it('preserves resolved child values of a created IfcComplexProperty when rebuilding a created set under a view-aware base', async () => {
+    const { store, view } = await setup(FIXTURE, true);
+    new StoreEditor(store, view);
+    const child = view.createEntity('IfcPropertySingleValue', ['V', null, { typed: { type: 'IFCLABEL', value: 'hello' } }, null]).expressId;
+    const complex = view.createEntity('IfcComplexProperty', ['Complex', null, 'Usage', [`#${child}`]]).expressId;
+    const added = view.createEntity('IfcPropertySingleValue', ['Added', null, { typed: { type: 'IFCLABEL', value: 'old' } }, null]).expressId;
+    const createdSet = view.createEntity('IfcPropertySet', ['0createdComplexSet001', null, 'New', null, [`#${complex}`, `#${added}`]]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['0createdComplexRel001', null, null, null, ['#8'], `#${createdSet}`]);
+
+    view.setProperty(8, 'New', 'Added', 'new', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toContain(COMPLEX_PROPERTY_BUDGET_MARKER);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Complex',\$,IFCLABEL\('V: hello'\),\$\);/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Added',\$,IFCLABEL\('new'\),\$\);/);
   });
 
   it('retains deferred unwritable errors when conflicting source sets share a name, while keeping deleted and hidden-host exemptions', async () => {

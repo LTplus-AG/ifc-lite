@@ -83,6 +83,7 @@ export {
     parsePropertyValueWithComplex,
 } from './property-value-parser.js';
 import { copyParsedExtras, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
+import { ComplexPropertyBudget } from './property-complex-value.js';
 import { resolvePropertyUnit } from './property-unit.js';
 import { complexPropertyListingValue } from './complex-property-store.js';
 // ============================================================================
@@ -98,12 +99,13 @@ function propertyRow(
     propEntity: IfcEntity,
     name: string,
     view?: MetadataReadView,
+    complexBudget?: ComplexPropertyBudget,
 ): ExtractedProperty {
     // A complex property is resolved once per store, against the
     // model's budget, and shared by every entity listing its set (#7675).
     const parsed = !view && propEntity.type.toUpperCase() === 'IFCCOMPLEXPROPERTY'
         ? complexPropertyListingValue(store, extractor, psetId, index)
-        : parsePropertyValueWithComplex(store, extractor, propEntity, undefined, view);
+        : parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget, view);
     const entry: ExtractedProperty = { name, type: parsed.type, value: parsed.value };
     copyParsedExtras(entry, parsed);
     const unit = resolvePropertyUnit(store, extractor, propEntity.type, propEntity.attributes || [], parsed.dataType, view);
@@ -118,13 +120,15 @@ function propertyRow(
  * (#12585): each record is one member as the caller reads it, edits included,
  * and its row is the one `extractPsetsFromIds` reads for such a record, listed
  * under its Name. A complex member's parts come from set `psetId`'s source
- * listing where the source set lists it there, else the budget marker.
+ * listing where the source set lists it there, or from `view` when either
+ * the set or member was overlay-created, else the budget marker.
  */
 export function extractPsetMemberRows(
     store: IfcDataStore,
     extractor: EntityExtractor,
     psetId: number,
     records: readonly IfcEntity[],
+    view?: MetadataReadView,
 ): ExtractedProperty[] {
     const pset = propertyRecord(store, psetId, undefined, extractor);
     const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' && Array.isArray(pset.attributes?.[4]) ? pset.attributes[4] : [];
@@ -133,9 +137,25 @@ export function extractPsetMemberRows(
         const ref = propertyReference(items[i]);
         if (ref !== null && !firstIndex.has(ref)) firstIndex.set(ref, i);
     }
-    return records.map((record) =>
-        propertyRow(store, extractor, psetId, firstIndex.get(record.expressId) ?? -1, record, String(record.attributes?.[0] ?? '')),
-    );
+    const setIsCreated = Boolean(view?.getNewEntity?.(psetId));
+    let complexBudget: ComplexPropertyBudget | undefined;
+    return records.map((record) => {
+        const index = firstIndex.get(record.expressId) ?? -1;
+        const useView = index < 0 && view !== undefined && (setIsCreated || Boolean(view.getNewEntity?.(record.expressId)));
+        if (useView && record.type.toUpperCase() === 'IFCCOMPLEXPROPERTY') {
+            complexBudget ??= ComplexPropertyBudget.forInput(store.source?.length ?? 0);
+        }
+        return propertyRow(
+            store,
+            extractor,
+            psetId,
+            index,
+            record,
+            String(record.attributes?.[0] ?? ''),
+            useView ? view : undefined,
+            useView ? complexBudget : undefined,
+        );
+    });
 }
 
 /** Extract property sets from IDs, shared by instance- and type-level extraction. */

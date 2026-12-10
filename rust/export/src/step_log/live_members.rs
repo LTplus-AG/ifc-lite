@@ -147,10 +147,10 @@ fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable>
 /// `liveSetMembers`: the live members of each set name one source set carries
 /// among `offers`, `base` with the rows of every set whose membership or
 /// members the session edited or deleted rebuilt from those members (or, when
-/// `base` has no row for a touched source set, retaining only members with an
-/// active `SET` overlay edit so renamed-from-empty properties keep their
-/// source metadata without leaking unedited siblings or deleted sets), and any
-/// unwritable member or `HasProperties` errors deferred until regeneration
+/// `base` has no row for a touched active set because its source members all
+/// had empty names before rename, pushing a rebuilt base row from all live
+/// members so rename-only siblings are kept while deleted sets remain absent),
+/// and any unwritable member or `HasProperties` errors deferred until regeneration
 /// confirms the set is still written for an emitted host. A set whose name the
 /// base lists twice is left out, so it reuses nothing.
 pub(crate) fn live_set_members(
@@ -246,10 +246,17 @@ pub(crate) fn live_set_members(
                     continue;
                 }
                 base[at].properties = reader.member_rows(set, &members);
+            } else if !members.is_empty()
+                && pass.overlay.new_psets.get(&entity).is_some_and(|sets| sets.iter().any(|s| s.name == set_name))
+            {
+                let global_id = pass
+                    .src
+                    .entity(set)
+                    .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
+                    .unwrap_or_default();
+                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(set, &members) });
             } else {
-                members.retain(|m| {
-                    pass.overlay.props.get(&(entity, set_name.to_string(), m.name.clone())).is_some_and(|p| p.op == Op::Set)
-                });
+                continue;
             }
         }
         live.insert(set_name.to_string(), members);

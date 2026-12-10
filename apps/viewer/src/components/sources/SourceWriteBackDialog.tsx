@@ -15,9 +15,34 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useTranslation } from '@/i18n';
 import { SourceWriteBackFolder } from './SourceWriteBackFolder';
+import { useSourceProviderHydration } from './useSourceProviderHydration';
 import { SourceWriteBackHistory } from './SourceWriteBackHistory';
 
-export function SourceWriteBackDialog({ modelId, onClose }: { modelId: string; onClose: () => void }) {
+interface WriteBackDialogProps {
+  modelId: string;
+  onClose: () => void;
+}
+
+export function SourceWriteBackDialog({ modelId, onClose }: WriteBackDialogProps) {
+  const { t } = useTranslation();
+  const host = useSourceHost();
+  const { state, retry } = useSourceProviderHydration(host);
+  if (state === 'ready') return <ReadyWriteBackDialog modelId={modelId} onClose={onClose} />;
+  const title = t('sources.writeBack.open');
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent>
+    <DialogHeader>
+      <DialogTitle>{title}</DialogTitle>
+      <DialogDescription>{state === 'loading' ? <output>{t('common.loading')}</output>
+        : <span role="alert">{t('viewerShell.chunkError.loadFailed', { label: title })}</span>}</DialogDescription>
+    </DialogHeader>
+    <DialogFooter>
+      <Button variant="outline" onClick={onClose}>{t('common.close')}</Button>
+      {state === 'failed' && <Button onClick={retry}>{t('common.retry')}</Button>}
+    </DialogFooter>
+  </DialogContent></Dialog>;
+}
+
+function ReadyWriteBackDialog({ modelId, onClose }: WriteBackDialogProps) {
   const host = useSourceHost(), { t } = useTranslation();
   const [binding] = useState(() => bindSourceModel(modelId));
   const provider = binding && host.get(binding.tag.provider);

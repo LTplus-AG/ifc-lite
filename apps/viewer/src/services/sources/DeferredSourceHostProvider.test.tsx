@@ -14,6 +14,9 @@ import { act, StrictMode, useEffect } from 'react';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
 import { deferred } from '@/test/race';
 import { viewerHost } from '@/test/agent-tools-fixture';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { SourceWriteBackHost } from '@/components/sources/SourceWriteBackHost';
+import { ModelHeaderRow } from '@/components/viewer/hierarchy/ModelHeaderRow';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { loadSavedSourcePrefs } from '@/lib/sources/preferences';
@@ -23,6 +26,7 @@ import { saveFavourites } from '@/lib/sources/favourites';
 import { syncSourceCatalogCacheOwner } from '@/lib/sources/persistence';
 import { SourceHost } from './source-host';
 import { SourceHostProvider } from './SourceHostProvider';
+import { openSourceWriteBack } from './source-writeback-command';
 import { useViewerStore } from '@/store';
 import { PLUGIN_API_VERSION, type FileSourceProvider } from '@ifc-lite/plugin-api';
 
@@ -55,10 +59,11 @@ function fakeProvider(name: string): FileSourceProvider {
   };
 }
 
+const initialState = useViewerStore.getState();
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  useViewerStore.setState({ sourcesPanelVisible: false, sourceTags: new Map() });
+  useViewerStore.setState(initialState, true);
 });
 
 describe('DeferredSourceHostProvider', () => {
@@ -340,4 +345,94 @@ it('#13047 the shared Sources panel hides provider content and recovers on Retry
   await waitFor(() => Boolean(isProviderVisible()), 'provider row appears after a successful retry');
   assert.equal(ui.querySelector('[role="alert"]'), null);
   assert.equal(attempts, 2);
+});
+
+function writeBackFixture() {
+  const model = { ...fixtureModel('writeback-model'), name: 'House.ifc' };
+  const provider = fakeProvider('writeback-retry');
+  const writableProvider: FileSourceProvider = {
+    ...provider,
+    manifest: { ...provider.manifest, capabilities: { ...provider.manifest.capabilities, writeBack: ['new-version'] } },
+    uploadFile: async () => { throw new Error('Opening write-back must not send an upload'); },
+  };
+  useViewerStore.setState({
+    ...fixtureModels(model),
+    sourceTags: new Map([[model.id, {
+      provider: provider.manifest.name, projectId: 'project', containerId: 'folder',
+      fileId: 'file', revisionId: 'v1', loadedAt: 1,
+    }]]),
+  });
+  const providers = { BUILT_IN_PROVIDER_FACTORIES: [() => writableProvider] };
+  const first = deferred<typeof providers>();
+  const retry = deferred<typeof providers>();
+  let attempts = 0;
+  const loadProviders = () => (++attempts === 1 ? first.promise : retry.promise);
+  return { model, providers, first, retry, loadProviders, attempts: () => attempts };
+}
+
+it('#13047 Save to source retries provider hydration in the open dialog', async () => {
+  const DeferredSourceHostProvider = await requireDeferredSourceHostProvider();
+  const fixture = writeBackFixture();
+  render(<DeferredSourceHostProvider loadProviders={fixture.loadProviders}>
+    <SourceWriteBackHost />
+  </DeferredSourceHostProvider>);
+  act(() => { openSourceWriteBack(fixture.model.id); });
+
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const loading = () => dialog()?.querySelector('output')?.textContent === 'Loading…';
+  await waitFor(loading, 'write-back announces that providers are loading');
+  await act(async () => { fixture.first.reject(new Error('Provider import interrupted')); });
+
+  assert.match(dialog()?.querySelector('[role="alert"]')?.textContent ?? '', /Save to source could not be loaded/);
+  assert.equal(dialog()?.querySelector('form'), null, 'the save form stays hidden after provider loading fails');
+  const failedDialog = dialog();
+  assert.ok(failedDialog);
+  const retry = [...failedDialog.querySelectorAll('button')].find(button => button.textContent === 'Retry');
+  assert.ok(retry);
+  click(retry);
+  await waitFor(() => loading() && fixture.attempts() === 2, 'the same open dialog retries loading');
+
+  await act(async () => { fixture.retry.resolve(fixture.providers); });
+  await waitFor(() => dialog()?.textContent?.includes('Loaded revision: v1') === true, 'the write-back form binds to the loaded revision');
+  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+  assert.equal(dialog()?.querySelector('[role="alert"]'), null);
+});
+
+it('#13047 a mounted model header exposes Save to source after provider hydration recovers', async t => {
+  const DeferredSourceHostProvider = await requireDeferredSourceHostProvider();
+  const { ensureBuiltInSourceProviders } = await import('./source-host-context');
+  t.mock.getter(navigator, 'onLine', () => false);
+  const fixture = writeBackFixture();
+  const { model } = fixture;
+  const ui = render(<DeferredSourceHostProvider loadProviders={fixture.loadProviders}>
+    <ModelHeaderRow
+      node={{
+        id: model.id, modelIds: [model.id], name: model.name, type: 'model-header', depth: 0,
+        expressIds: [], globalIds: [], hasChildren: false, isExpanded: false, isVisible: true,
+      }}
+      virtualRow={{ size: 32, start: 0 }} modelsCount={1} modelVisible sourceBacked
+      onModelVisibilityToggle={() => {}} onRemoveModel={() => {}} onModelHeaderClick={() => {}}
+    />
+    <SourceWriteBackHost />
+  </DeferredSourceHostProvider>);
+  const save = () => ui.querySelector('button[aria-label="Save House.ifc to source"]');
+  await waitFor(() => fixture.attempts() === 1, 'source-backed row requests provider hydration');
+  await act(async () => { await import('@/components/sources/SourceWriteBackAction'); });
+  await act(async () => { fixture.first.reject(new TypeError('Failed to fetch dynamically imported module')); });
+
+  assert.equal(save(), null, 'the unavailable provider exposes no write-back action');
+  await act(async () => {
+    const loading = ensureBuiltInSourceProviders();
+    fixture.retry.resolve(fixture.providers);
+    await loading;
+  });
+  await waitFor(() => save() !== null, 'the same mounted row exposes write-back after provider hydration');
+  assert.equal(fixture.attempts(), 2);
+  const action = save();
+  assert.ok(action);
+  click(action);
+  await waitFor(
+    () => document.querySelector('[role="dialog"]')?.textContent?.includes('Loaded revision: v1') === true,
+    'the recovered row action opens write-back for the loaded revision',
+  );
 });

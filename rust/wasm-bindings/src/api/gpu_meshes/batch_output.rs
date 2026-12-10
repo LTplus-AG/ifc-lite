@@ -54,8 +54,8 @@ pub(super) type BatchOutput = (
     Vec<ElementMeshOutput>,
     GeometryDiagnostics,
     Vec<ShardOccurrence>,
-    Vec<u8>,
 );
+pub(super) type BatchOutputWithGpu = (BatchOutput, Vec<u8>);
 type Finish = Option<ifc_lite_processing::style::SpecularMaterial>;
 type FinishedMesh = (ifc_lite_processing::MeshData, Finish);
 
@@ -66,7 +66,7 @@ pub(super) fn rtc(wire: &BatchWire<'_>) -> [f64; 3] {
         [0.0; 3]
     }
 }
-pub(super) fn flat((outputs, csg_diag, _, gpu_parametric): BatchOutput, wire: &BatchWire<'_>) -> MeshCollection {
+pub(super) fn flat(((outputs, csg_diag, _), gpu_parametric): BatchOutputWithGpu, wire: &BatchWire<'_>) -> MeshCollection {
     let mut mesh_collection = MeshCollection::with_capacity(wire.jobs_flat.len() / 3);
     if wire.needs_shift {
         mesh_collection.set_rtc_offset(wire.rtc_x, wire.rtc_y, wire.rtc_z);
@@ -84,7 +84,7 @@ pub(super) fn flat((outputs, csg_diag, _, gpu_parametric): BatchOutput, wire: &B
     mesh_collection.set_gpu_parametric(gpu_parametric);
     mesh_collection
 }
-pub(super) fn instanced((outputs, _, _, _): BatchOutput, wire: &BatchWire<'_>) -> Vec<u8> {
+pub(super) fn instanced((outputs, _, _): BatchOutput, wire: &BatchWire<'_>) -> Vec<u8> {
     let (meshes, wires): (Vec<ifc_lite_processing::MeshData>, Vec<[f32; 2]>) = outputs
         .into_iter()
         .flat_map(|o| {
@@ -129,7 +129,7 @@ pub(super) fn instanced((outputs, _, _, _): BatchOutput, wire: &BatchWire<'_>) -
     ifc_lite_geometry::encode_refs_with_finishes(&refs, &collated, &wires)
 }
 pub(super) fn partitioned(
-    (outputs, csg_diag, shard_occurrences, gpu_parametric): BatchOutput,
+    ((outputs, csg_diag, shard_occurrences), gpu_parametric): BatchOutputWithGpu,
     wire: &BatchWire<'_>,
     global_plan: Option<super::global_plan::SharedGlobalPlan>,
 ) -> PartitionedBatch {

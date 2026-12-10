@@ -39,13 +39,13 @@ impl crate::api::IfcAPI {
         source: BatchSource<'_>,
         wire: BatchWire<'_>,
     ) -> crate::zero_copy::MeshCollection {
-        super::batch_output::flat(self.produce_batch(source.as_ref(), &wire, false), &wire)
+        let plan = self.governing_global_plan(false, wire.needs_shift);
+        let output = self.produce_batch_planned(source.as_ref(), &wire, false, plan.as_ref(), true);
+        super::batch_output::flat(output, &wire)
     }
     pub(super) fn batch_instanced(&self, source: BatchSource<'_>, wire: BatchWire<'_>) -> Vec<u8> {
         // No flat or IFGP carrier: never divert elements to GPU parametric descriptors here.
-        let plan = self.governing_global_plan(false, wire.needs_shift);
-        let output = self.produce_batch_planned(source.as_ref(), &wire, false, plan.as_ref(), false);
-        super::batch_output::instanced(output, &wire)
+        super::batch_output::instanced(self.produce_batch(source.as_ref(), &wire, false), &wire)
     }
     pub(super) fn batch_partitioned(
         &self,

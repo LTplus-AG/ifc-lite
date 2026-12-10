@@ -320,7 +320,7 @@ pub use void_rels::{compute_parts_to_skip_with_index, fold_aggregate_rels, resol
 
 mod gpu_parametric;
 mod gpu_parametric_wire;
-pub use gpu_parametric_wire::{GpuParametricWriter, IFGP_MAGIC, IFGP_VERSION};
+pub use gpu_parametric_wire::GpuParametricWriter;
 
 mod exact_topology;
 

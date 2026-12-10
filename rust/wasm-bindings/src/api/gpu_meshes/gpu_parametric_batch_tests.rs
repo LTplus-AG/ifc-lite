@@ -5,7 +5,6 @@
 //! End-to-end WASM batch tests for opt-in `IFGP` GPU parametric descriptor emission.
 
 use crate::api::IfcAPI;
-use ifc_lite_geometry::{IFGP_MAGIC, IFGP_VERSION};
 
 const SAMPLE_IFC: &str = "\
 ISO-10303-21;
@@ -67,8 +66,8 @@ fn gpu_parametric_off_by_default_and_emits_ifgp_when_enabled() {
     );
     let ifgp = on_batch.take_gpu_parametric();
     assert!(ifgp.len() > 12);
-    assert_eq!(u32::from_le_bytes(ifgp[0..4].try_into().unwrap()), IFGP_MAGIC);
-    assert_eq!(u32::from_le_bytes(ifgp[4..8].try_into().unwrap()), IFGP_VERSION);
+    assert_eq!(&ifgp[0..4], b"IFGP");
+    assert_eq!(u32::from_le_bytes(ifgp[4..8].try_into().unwrap()), 1u32);
     assert_eq!(u32::from_le_bytes(ifgp[8..12].try_into().unwrap()), 1);
     let on_meshes = on_batch.take_meshes().expect("meshes");
     assert_eq!(on_meshes.len(), 1, "Z-beam stays on CPU for parity");

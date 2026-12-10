@@ -346,7 +346,5 @@ export function isAnalysisPanel(id: WorkspacePanelId): id is AnalysisPanelId {
   return id !== 'properties';
 }
 
-/** Default docked-sidebar width as a % of the viewport, and the wider default
- *  used when a `prefersWide` panel (Script / Gantt / Lists) is active. */
+/** Default docked-sidebar width as a % of the viewport. */
 export const SIDEBAR_DEFAULT_WIDTH_PCT = 22;
-export const SIDEBAR_WIDE_WIDTH_PCT = 40;

@@ -18,6 +18,7 @@
 
 import type { Rhino3dmVersion } from '@ifc-lite/rhino3dm';
 import type { RhinoSceneExportOptions } from '@ifc-lite/geometry';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 import type { RhinoExportWorkerRequest, RhinoExportWorkerResponse } from './rhino-export-job';
 
 export type RhinoExportProgress =
@@ -65,71 +66,38 @@ export function exportRhino3dmInWorker(
   onProgress?: (progress: RhinoExportProgress) => void,
   signal?: AbortSignal,
 ): Promise<RhinoExportResult> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Rhino export cancelled', 'AbortError'));
-      return;
-    }
-    let worker: RhinoExportWorkerLike;
-    try {
-      worker = createWorker();
-    } catch (error) {
-      reject(new Error(`Failed to start the Rhino export worker: ${error instanceof Error ? error.message : String(error)}`));
-      return;
-    }
-
-    const id = nextId++;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const onAbort = () => settle(() => reject(new DOMException('Rhino export cancelled', 'AbortError')));
-    function settle(fn: () => void): void {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      signal?.removeEventListener('abort', onAbort);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      worker.terminate();
-      fn();
-    }
-    function armTimer(): void {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(
-        () => settle(() => reject(new Error('The Rhino export worker stopped responding'))),
-        RHINO_EXPORT_TIMEOUT_MS,
-      );
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    armTimer();
-
-    worker.onmessage = (event) => {
-      const message = event.data;
+  const id = nextId++;
+  return oneShotWorkerRun<RhinoExportWorkerLike, RhinoExportWorkerResponse, RhinoExportResult>({
+    createWorker,
+    signal,
+    timeoutMs: RHINO_EXPORT_TIMEOUT_MS,
+    createAbortError: () => new DOMException('Rhino export cancelled', 'AbortError'),
+    createStartError: (error) =>
+      new Error(`Failed to start the Rhino export worker: ${error instanceof Error ? error.message : String(error)}`),
+    createTimeoutError: () => new Error('The Rhino export worker stopped responding'),
+    createCrashError: (event) => new Error(event.message || 'The Rhino export worker crashed'),
+    createMessageError: () => new Error('The Rhino export worker sent an unreadable message'),
+    onMessage: (message, { resolve, reject, resetTimeout }) => {
       if (!message || (message.id !== id && !(message.type === 'error' && message.id === 0))) return;
       switch (message.type) {
         case 'phase':
-          armTimer();
+          resetTimeout();
           onProgress?.({ phase: message.phase });
           return;
         case 'progress':
-          armTimer();
+          resetTimeout();
           onProgress?.({ phase: 'objects', done: message.done, total: message.total });
           return;
         case 'complete':
-          settle(() => resolve({ bytes: message.bytes, warnings: message.warnings }));
+          resolve({ bytes: message.bytes, warnings: message.warnings });
           return;
         case 'error':
           // Keep the engine's message verbatim: callers match NO_RENDER_GEOMETRY on it.
-          settle(() => reject(new Error(message.message)));
+          reject(new Error(message.message));
       }
-    };
-    worker.onerror = (event) => settle(() => reject(new Error(event.message || 'The Rhino export worker crashed')));
-    worker.onmessageerror = () => settle(() => reject(new Error('The Rhino export worker sent an unreadable message')));
-
+    },
     // No transfer list: `content` can be the parsed store's own source view,
     // and transferring it would detach the bytes the loaded model reads from.
-    try {
-      worker.postMessage({ type: 'export', id, ...request });
-    } catch (error) {
-      settle(() => reject(error instanceof Error ? error : new Error(String(error))));
-    }
+    post: (worker) => worker.postMessage({ type: 'export', id, ...request }),
   });
 }

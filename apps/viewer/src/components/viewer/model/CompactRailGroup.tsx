@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import type { RailTool } from './rail-tools';
 
 const GROUP_LABELS: Record<Exclude<RailTool['group'], 'select'>, TranslationKey> = {
-  build: 'ribbon.author.createGroup', host: 'modelWorkspace.rail.hosted',
+  build: 'common.create', host: 'modelWorkspace.rail.hosted',
   edit: 'ribbon.author.editGroup', circulation: 'modelWorkspace.rail.circulation',
 };
 

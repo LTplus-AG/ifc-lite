@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { modelIndices } from './model-indices.js';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { fromRenderTranslation, type Translation } from './translation.js';
 import { gaussianModelBounds } from '@/hooks/ingest/gaussianAssets';

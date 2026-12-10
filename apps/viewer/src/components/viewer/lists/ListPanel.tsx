@@ -251,7 +251,7 @@ export function ListPanel() {
         )}
         leading={view === 'builder' && (
           <Button variant="ghost" size="sm" onClick={() => setView('library')} className="h-7 px-2 text-xs">
-            {t('lists.panel.cancel')}
+            {t('common.cancel')}
           </Button>
         )}
         actions={view === 'library' ? [

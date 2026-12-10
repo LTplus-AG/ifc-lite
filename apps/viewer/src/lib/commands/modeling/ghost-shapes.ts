@@ -127,6 +127,15 @@ export function prismGhostMesh(
       return [{ tri: [bottom[i], bottom[j], top[j]], out }, { tri: [bottom[i], top[j], top[i]], out }];
     }),
   ];
+  return buildFlatGhostMesh(faces, expressId);
+}
+
+/** Assemble flat-shaded triangles with outward-oriented normals into a ghost mesh. */
+export function buildFlatGhostMesh(
+  faces: readonly { tri: readonly Vec3[]; out: Vec3 }[],
+  expressId: number,
+  color: [number, number, number, number] = GHOST_COLOR,
+): MeshData {
   const positions = new Float32Array(faces.length * 9);
   const normals = new Float32Array(faces.length * 9);
   const indices = new Uint32Array(faces.length * 3);
@@ -142,7 +151,7 @@ export function prismGhostMesh(
     });
     indices.set([f * 3, f * 3 + 1, f * 3 + 2], f * 3);
   });
-  return { expressId, positions, normals, indices, color: [...GHOST_COLOR] };
+  return { expressId, positions, normals, indices, color: [...color] };
 }
 
 /**

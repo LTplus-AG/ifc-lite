@@ -120,7 +120,6 @@ export const storeyManagerEn = {
   "storeyManager.binding.fixed": "Fixed height",
   "storeyManager.insert.summary": "New storey {storey} at {elevation} m. Floor-to-floor stays {height} m. Storeys shifted: {count}.",
   "storeyManager.insert.confirm": "Insert storey",
-  "storeyManager.copy.show": "Show",
   "storeyManager.copy.walls": {"one": "{count} wall", "other": "{count} walls"},
   "storeyManager.copy.targets": {"one": "{count} storey", "other": "{count} storeys"},
   "storeyManager.copy.newElements": {"one": "{count} new element", "other": "{count} new elements"},

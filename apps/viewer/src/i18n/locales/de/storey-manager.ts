@@ -160,7 +160,6 @@ export const storeyManagerDe = {
   "storeyManager.binding.fixed": "Feste Höhe",
   "storeyManager.insert.summary": "Neues Geschoss {storey} auf {elevation} m. Die Geschosshöhe bleibt {height} m. Verschobene Geschosse: {count}.",
   "storeyManager.insert.confirm": "Geschoss einfügen",
-  "storeyManager.copy.show": "Anzeigen",
   "storeyManager.copy.walls": {"one": "{count} Wand", "other": "{count} Wände"},
   "storeyManager.copy.targets": {"one": "{count} Geschoss", "other": "{count} Geschosse"},
   "storeyManager.copy.newElements": {"one": "{count} neues Element", "other": "{count} neue Elemente"},

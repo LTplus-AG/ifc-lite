@@ -62,7 +62,7 @@ export function useConfirmRemoveModel(removeModel: (modelId: string) => void): {
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setPending(null)}>
-            {t('hierarchy.removeModelConfirm.cancel')}
+            {t('common.cancel')}
           </Button>
           <Button variant="destructive" onClick={confirmRemove}>
             {t('hierarchy.removeModelConfirm.confirm')}

@@ -170,26 +170,13 @@ fn export_glb_in_memory(
 }
 
 
-/// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over
-/// them. Shared by the GLB (`try_export_glb_from_result`) and multi-buffer
-/// (`export_gltf_streaming_from_result`) paths; the views borrow scratch that lives only
-/// for `f`'s duration.
+/// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over them.
 fn with_result_views<R>(
     mut result: ProcessingResult,
     finishes: &[Option<SpecularMaterial>],
     opts: &GltfOptions,
     f: impl FnOnce(&[MeshView], MeshCoordinateSpace, [f64; 3], Option<&[f64]>) -> R,
 ) -> R {
-    // `process_geometry` emits the producer-native IFC **Z-up** frame (the Z-up→Y-up
-    // swap normally happens at the wasm FFI, which this path never crosses). glTF
-    // mandates +Y-up, so convert each visible mesh to Y-up — positions/normals
-    // rotated, winding preserved, origin rotated — matching the viewer/legacy output.
-    //
-    // The visible indices are collected first so the immutable visibility borrow ends
-    // before the in-place mutation; then each visible mesh is converted to Y-up IN PLACE
-    // (no allocation of a full second copy of the model's geometry — the old `Vec<YUpMesh>`
-    // held +1× the whole model resident for the entire assembly). `result` is owned and
-    // dropped after `f`, so the mutation is invisible to any other consumer.
     let filter = VisibilityFilter::new(opts);
     let vis_idx: Vec<usize> = result
         .meshes
@@ -216,9 +203,6 @@ fn with_result_views<R>(
                 color: m.color,
                 finish: finishes.get(i).copied().flatten(),
                 origin: m.origin,
-                // Z-up instancing side-channel; rep-identity grouping is frame- and
-                // bake-invariant (the assembler conjugates the transform into Y-up). Left
-                // untouched by the in-place swap above, exactly as before.
                 instance: m.instance.as_ref(),
                 #[cfg(feature = "gltf-textures")]
                 appearance: m.texture.as_ref().filter(|_| opts.textures).map(|texture| ViewTexture {
@@ -230,21 +214,15 @@ fn with_result_views<R>(
             }
         })
         .collect();
-    // RTC / site-local offset the baker subtracted (Z-up); the instancing path needs
-    // it to place occurrences in the same POST-RTC frame the baked geometry lives in.
     let (space, rtc_zup, site_zup) = site_restore(&result);
     f(&views, space, rtc_zup, site_zup.as_deref())
 }
 
-/// Every glTF assembler (both GLB paths and the multi-buffer glTF) refuses
-/// on the crate's one empty-export rule: a build with no mesh is not a valid
-/// glTF (see [`try_export_glb`]), so it is an error rather than an artifact.
-fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
+/// Every glTF assembler refuses on the crate's single empty-export rule (#4685).
+pub(super) fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
     crate::error::require_render_geometry(stats.meshes)
 }
 
-/// The in-memory assembler behind both `try_export_glb_with_stats*` entry points.
-/// The empty-set refusal is decided on the build's own stats, before packing.
 fn try_export_glb_from_result(
     result: ProcessingResult,
     opts: &GltfOptions,
@@ -256,12 +234,20 @@ fn try_export_glb_from_result(
         opts.refuse_textures("quantize")?;
     }
     with_result_views(result, finishes, opts, |views, space, rtc_zup, site_zup| {
-        let textured = views.iter().filter_map(|v| v.appearance.map(|a| (v.express_id, v.positions.len(), a)));
+        let textured =
+            views.iter().filter_map(|v| v.appearance.map(|a| (v.express_id, v.positions.len(), a)));
         let textures = TextureTable::prepare(textured)?;
         let mut ch = Chunker::new(if opts.quantize { 8 } else { 12 }, usize::MAX, None);
         let (gltf, stats) = build_gltf_with(
-            views, opts.include_metadata, opts.model_id.as_deref(), (opts.lit, opts.emissive),
-            (space, rtc_zup, site_zup), opts.quantize, &mut ch, textures, opts.name_by_global_id,
+            views,
+            opts.include_metadata,
+            opts.model_id.as_deref(),
+            (opts.lit, opts.emissive),
+            (space, rtc_zup, site_zup),
+            opts.quantize,
+            &mut ch,
+            textures,
+            opts.name_by_global_id,
         );
         refuse_empty(&stats)?;
         let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");

@@ -148,14 +148,16 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     c.zoom(-100, false, undefined, undefined, undefined, undefined, false, innerFace);
     assert.ok(c.getPosition().z < innerFace.z, `same-wall exit face triggered a second detent (z=${c.getPosition().z})`);
 
-    // Distinct column behind exterior wall (different expressId OR unidentified 0.3m behind) must stop at column.
+    // Distinct column behind exterior wall (different expressId, unidentified 0.3m behind, OR unidentified 0.10m ahead) must stop.
+    const insideZ = crossOuter().getPosition().z;
     for (const column of [
       { x: 0, y: 0, z: 1.65, expressId: 20, normal: { x: 0, y: 0, z: 1 } },
       { x: 0, y: 0, z: 1.65 },
+      { x: 0, y: 0, z: insideZ - 0.10 },
     ]) {
       const cc = crossOuter();
       cc.zoom(-100, false, undefined, undefined, undefined, undefined, false, column);
-      assert.ok(cc.getPosition().z > column.z, `distinct column behind wall must not be jumped past (z=${cc.getPosition().z})`);
+      assert.ok(cc.getPosition().z > column.z, `distinct column behind wall must not be jumped past (z=${cc.getPosition().z}, col=${column.z})`);
     }
 
     // Zoom-out after crossing clears grace.
@@ -212,5 +214,33 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     cRot.setRotation(Number.NaN, 0);
     cRot.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
     assert.ok(cRot.getPosition().z < wall.z, 'rejected setRotation must preserve detent pressure');
+
+    // Zero-delta zoom(0) is a true no-op and must preserve accumulated detent pressure (#13193).
+    const cZero = atDetent();
+    cZero.zoom(0);
+    cZero.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cZero.getPosition().z < wall.z, 'zoom(0) must preserve detent pressure');
+
+    // Large-scale entry traversal stops right past the entry face for a fresh pick,
+    // then exits the wall without skipping a distinct column behind it (#13193).
+    const half = 100 / Math.sqrt(3);
+    const large = new Camera();
+    large.setAspect(W / H);
+    large.setSceneBounds({ min: { x: -half, y: -half, z: -half }, max: { x: half, y: half, z: half } });
+    large.setPosition(0, 0, 10.25);
+    large.setTarget(0, 0, 0);
+    const largeEntry = { x: 0, y: 0, z: 10, expressId: 1, normal: { x: 0, y: 0, z: 1 } };
+    const largeExit = { x: 0, y: 0, z: 9.7, expressId: 1, normal: { x: 0, y: 0, z: -1 } };
+    const largeCol = { x: 0, y: 0, z: 9.5, expressId: 2, normal: { x: 0, y: 0, z: 1 } };
+    for (let i = 0; i < 3; i++) large.zoom(-100, false, undefined, undefined, undefined, undefined, false, largeEntry);
+    assert.equal(large.getPosition().z, 10.25, '3 notches hold at 0.25 m standoff');
+    large.zoom(-100, false, undefined, undefined, undefined, undefined, false, largeEntry);
+    const zAfterEntry = large.getPosition().z;
+    assert.ok(zAfterEntry < 10 && zAfterEntry > 9.7, `entry traversal must stop inside wall before re-pick (z=${zAfterEntry})`);
+    large.zoom(-100, false, undefined, undefined, undefined, undefined, false, largeExit);
+    const zAfterExit = large.getPosition().z;
+    assert.ok(zAfterExit < 9.7 && zAfterExit > 9.5, `exit traversal must clear exit face without skipping column (z=${zAfterExit})`);
+    large.zoom(-100, false, undefined, undefined, undefined, undefined, false, largeCol);
+    assert.ok(large.getPosition().z > 9.5, `distinct column behind exit face must stop camera (z=${large.getPosition().z})`);
   });
 });

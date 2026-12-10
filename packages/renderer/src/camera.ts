@@ -226,12 +226,12 @@ export class Camera {
    * @param canvasHeight - Canvas height
    * @param fastZoom - Pure dolly (Shift / Cesium): the full step translates the rig
    * @param surfacePoint - World point on the visible surface under the cursor
-   *   (#5393). Zooming IN approaches it and stops short of it; it is ignored
-   *   for zoom-out, fast zoom and orthographic. The surface step applies no
-   *   inertia, so `addVelocity` has no effect on it.
+   *   (#5393, #13193). Zooming IN approaches it, holds a tactile standoff
+   *   detent, then pushes through on sustained scroll; ignored for zoom-out,
+   *   fast zoom and orthographic. Surface zoom applies no inertia.
    */
   zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: SurfaceZoomPoint): void {
-    if (!Number.isFinite(delta)) return;
+    if (!Number.isFinite(delta) || delta === 0) return;
     if (surfacePoint && delta < 0 && !fastZoom && this.zoomTowardSurface(delta, surfacePoint)) return;
     const prev = { position: { ...this.state.camera.position }, target: { ...this.state.camera.target }, up: { ...this.state.camera.up } };
     if (!this.controls.zoom(delta, mouseX, mouseY, canvasWidth, canvasHeight, fastZoom)) return;

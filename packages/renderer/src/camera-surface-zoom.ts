@@ -55,6 +55,8 @@ export interface SurfaceZoomPose {
 export interface SurfaceZoomState {
   pushPressure: number;
   pushThroughGrace: number;
+  /** Excess detent-break budget deferred until a fresh pick confirms the same wall's exit face. */
+  pendingBudget: number;
   /** Element key (`modelIndex:expressId`) of the wall just crossed, when known. */
   traversedEntityKey: string | null;
   /** Validated unit traversal direction locked when breaking detent. */
@@ -93,6 +95,7 @@ export function createSurfaceZoomState(): SurfaceZoomState {
   return {
     pushPressure: 0,
     pushThroughGrace: 0,
+    pendingBudget: 0,
     traversedEntityKey: null,
     travDir: null,
     travSpeed: 0,
@@ -106,6 +109,7 @@ export function createSurfaceZoomState(): SurfaceZoomState {
 export function resetSurfaceZoomState(tracker: SurfaceZoomState): void {
   tracker.pushPressure = 0;
   tracker.pushThroughGrace = 0;
+  tracker.pendingBudget = 0;
   tracker.traversedEntityKey = null;
   tracker.travDir = null;
   tracker.travSpeed = 0;
@@ -129,6 +133,7 @@ export function reconcilePlainZoomState(
   fastZoom: boolean,
   prevPose: SurfaceZoomPose,
 ): void {
+  if (delta === 0) return;
   if (
     delta < 0
     && !fastZoom
@@ -148,6 +153,7 @@ export function reconcilePlainZoomState(
       tracker.pushPressure = 0;
       tracker.detentAnchor = null;
       tracker.pushThroughGrace = remaining;
+      tracker.pendingBudget = 0;
       tracker.lastEye = { ...pos };
       tracker.lastTarget = { ...state.camera.target };
       tracker.lastUp = { ...state.camera.up };
@@ -167,11 +173,6 @@ export function surfaceZoomStandoff(state: CameraInternalState): number {
 function wallTraversalGrace(state: CameraInternalState): number {
   const radius = sceneScaleRadius(state) ?? 1.0;
   return Math.max(0.45, Math.min(0.9, radius * 0.03));
-}
-
-/** Tight grace cap (metres) when the picker supplies only a depth point with no entity/normal metadata. */
-function unidentifiedGraceCap(standoff: number): number {
-  return Math.min(0.22, Math.max(standoff * 2, 0.12));
 }
 
 /**
@@ -208,7 +209,9 @@ export function advanceSurfaceZoom(
     && vecClose(p, tracker.lastEye) && vecClose(t, tracker.lastTarget) && vecClose(u, tracker.lastUp);
   const active = poseUnchanged ? tracker : createSurfaceZoomState();
 
-  // Check whether this hit is the exit face of the wall just crossed.
+  // Check whether this hit is the confirmed exit face of the wall just crossed.
+  // Unidentified depth-only picks (no entity id and no normal) never receive
+  // exit grace so distinct interior columns/partitions right behind a wall stop cleanly.
   const pointKey = entityKeyOf(point);
   let isSameWallExit = false;
   if (active.pushThroughGrace > 0) {
@@ -219,11 +222,9 @@ export function advanceSurfaceZoom(
       ? (point.normal.x * forward.x + point.normal.y * forward.y + point.normal.z * forward.z) > 1e-3
       : null;
     if (idMatches !== null) {
-      isSameWallExit = idMatches && depth0 <= active.pushThroughGrace + standoff;
+      isSameWallExit = idMatches && depth0 <= active.pushThroughGrace;
     } else if (normalBackfacing !== null) {
-      isSameWallExit = normalBackfacing && depth0 <= active.pushThroughGrace + standoff;
-    } else {
-      isSameWallExit = depth0 <= Math.min(active.pushThroughGrace, unidentifiedGraceCap(standoff));
+      isSameWallExit = normalBackfacing && depth0 <= active.pushThroughGrace;
     }
   }
 
@@ -239,52 +240,47 @@ export function advanceSurfaceZoom(
     return null;
   }
 
+  const entryMargin = Math.min(standoff * 0.5, 0.05);
   let eye = { ...p };
   let curDepth = depth0;
   let remainingBudget = budget;
 
   // Post-traversal grace: charge wall-exit advance strictly to delivered budget
-  // along the locked entry ray so sub-slicing across a re-pick lands identically.
+  // along the locked entry ray and stop right past the exit face so a fresh
+  // pick can see any interior obstacle before spending further travel.
   if (isSameWallExit && active.travDir && active.travSpeed > 0) {
-    const stepBudget = Math.min(remainingBudget, active.pushThroughGrace / active.travSpeed);
-    const stepDist = active.travSpeed * stepBudget;
+    const travCos = Math.max(
+      active.travDir.x * forward.x + active.travDir.y * forward.y + active.travDir.z * forward.z,
+      MIN_RAY_COS,
+    );
+    const exitClear = (depth0 + entryMargin) / travCos;
+    const totalBudget = remainingBudget + active.pendingBudget;
+    const stepDist = Math.min(active.travSpeed * totalBudget, exitClear);
     const position = {
       x: p.x + active.travDir.x * stepDist,
       y: p.y + active.travDir.y * stepDist,
       z: p.z + active.travDir.z * stepDist,
     };
-    const nextGrace = Math.max(0, active.pushThroughGrace - stepDist);
-    remainingBudget -= stepBudget;
-    if (remainingBudget <= 1e-12) {
-      const target = { x: position.x + forward.x * floor, y: position.y + forward.y * floor, z: position.z + forward.z * floor };
-      return {
-        position,
-        target,
-        nextState: {
-          pushPressure: 0,
-          pushThroughGrace: nextGrace,
-          traversedEntityKey: nextGrace > 0 ? active.traversedEntityKey : null,
-          travDir: nextGrace > 0 ? { ...active.travDir } : null,
-          travSpeed: nextGrace > 0 ? active.travSpeed : 0,
-          detentAnchor: null,
-          lastEye: { ...position },
-          lastTarget: { ...target },
-          lastUp: { ...u },
-        },
-        traversed: true,
-      };
-    }
-    eye = position;
-    curDepth = (point.x - eye.x) * forward.x + (point.y - eye.y) * forward.y + (point.z - eye.z) * forward.z;
-    if (curDepth <= 0) {
-      const target = { x: eye.x + forward.x * floor, y: eye.y + forward.y * floor, z: eye.z + forward.z * floor };
-      return {
-        position: eye,
-        target,
-        nextState: { ...createSurfaceZoomState(), lastEye: { ...eye }, lastTarget: { ...target }, lastUp: { ...u } },
-        traversed: true,
-      };
-    }
+    const clearedExit = stepDist >= exitClear - 1e-9;
+    const nextGrace = clearedExit ? 0 : Math.max(0, active.pushThroughGrace - stepDist * travCos);
+    const target = { x: position.x + forward.x * floor, y: position.y + forward.y * floor, z: position.z + forward.z * floor };
+    return {
+      position,
+      target,
+      nextState: {
+        pushPressure: 0,
+        pushThroughGrace: nextGrace,
+        pendingBudget: 0,
+        traversedEntityKey: nextGrace > 0 ? active.traversedEntityKey : null,
+        travDir: nextGrace > 0 ? { ...active.travDir } : null,
+        travSpeed: nextGrace > 0 ? active.travSpeed : 0,
+        detentAnchor: null,
+        lastEye: { ...position },
+        lastTarget: { ...target },
+        lastUp: { ...u },
+      },
+      traversed: true,
+    };
   }
 
   // Phase 1: Exponential approach with conserved input budget.
@@ -332,7 +328,8 @@ export function advanceSurfaceZoom(
     };
   }
 
-  // Phase 3: Break detent — cross the entry face and charge residual budget to wall-exit travel.
+  // Phase 3: Break detent — clear only the entry face by `entryMargin` and defer
+  // any residual budget until a fresh pick confirms the same wall's exit face.
   const toEyeX = point.x - eye.x, toEyeY = point.y - eye.y, toEyeZ = point.z - eye.z;
   const distFromEye = Math.hypot(toEyeX, toEyeY, toEyeZ);
   const cosFromEye = distFromEye > 1e-12 ? curDepth / distFromEye : 1;
@@ -340,17 +337,15 @@ export function advanceSurfaceZoom(
     ? { x: toEyeX / distFromEye, y: toEyeY / distFromEye, z: toEyeZ / distFromEye }
     : forward;
   const travCos = cosFromEye >= MIN_RAY_COS && distFromEye > 1e-12 ? cosFromEye : 1;
-  const travSpeed = Math.max(floor, standoff * 2) / 0.1;
+  const travSpeed = Math.max(floor * 1.5, standoff * 2) / 0.1;
   const excessBudget = Math.max(0, nextPressure - SURFACE_PUSH_THROUGH_BUDGET);
-  const entryClear = (curDepth + standoff * 1.5) / Math.max(travCos, MIN_RAY_COS);
-  const residualAdvance = travSpeed * excessBudget;
-  const pushDist = entryClear + residualAdvance;
-  const remainingGrace = Math.max(0, wallTraversalGrace(state) - residualAdvance);
+  const entryClear = (curDepth + entryMargin) / Math.max(travCos, MIN_RAY_COS);
+  const grace = wallTraversalGrace(state);
 
   const position = {
-    x: eye.x + travDir.x * pushDist,
-    y: eye.y + travDir.y * pushDist,
-    z: eye.z + travDir.z * pushDist,
+    x: eye.x + travDir.x * entryClear,
+    y: eye.y + travDir.y * entryClear,
+    z: eye.z + travDir.z * entryClear,
   };
   const target = {
     x: position.x + forward.x * floor,
@@ -362,10 +357,11 @@ export function advanceSurfaceZoom(
     target,
     nextState: {
       pushPressure: 0,
-      pushThroughGrace: remainingGrace,
-      traversedEntityKey: remainingGrace > 0 ? pointKey : null,
-      travDir: remainingGrace > 0 ? travDir : null,
-      travSpeed: remainingGrace > 0 ? travSpeed : 0,
+      pushThroughGrace: grace,
+      pendingBudget: excessBudget,
+      traversedEntityKey: pointKey,
+      travDir,
+      travSpeed,
       detentAnchor: null,
       lastEye: { ...position },
       lastTarget: { ...target },

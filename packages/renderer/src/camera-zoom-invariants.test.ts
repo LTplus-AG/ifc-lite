@@ -131,22 +131,25 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
         ? { x: 0, y: 4, z: innerFace, expressId: 1, normal: { x: 0, y: 0, z: -1 } }
         : { x: 0, y: 4, z: interiorWall, expressId: 2, normal: { x: 0, y: 0, z: 1 } };
 
-    // Compare slice sizes directly across the entry->exit two-face re-pick at equal delivered budget.
+    // Compare slice sizes directly across the entry->exit two-face re-pick at equal delivered budget
+    // (including a follow-up re-pick notch so 1-slice deferred residual budget reconciles identically).
     const runTwoFaceAtPressure = (subSlices: number) => {
       const c = new Camera();
       c.setAspect(W / H);
       c.setSceneBounds(sceneBounds);
       c.setPosition(0, 4, outerFace + 0.08);
       c.setTarget(0, 4, 0);
-      // Load 0.34 pressure against outerFace, then deliver 0.05 budget across entry + exit re-pick.
+      // Load 0.34 pressure against outerFace, then deliver 0.02 across sub-slices + 0.01 re-pick notch
+      // (staying strictly between entry and exit faces so exitClear clamping cannot mask slice drift).
       for (let i = 0; i < 3; i++) c.zoom(-100, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
       c.zoom(-40, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
-      for (let i = 0; i < subSlices; i++) c.zoom(-50 / subSlices, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
+      for (let i = 0; i < subSlices; i++) c.zoom(-20 / subSlices, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
+      c.zoom(-10, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
       return c.getPosition().z;
     };
-    const z1 = runTwoFaceAtPressure(1), z2 = runTwoFaceAtPressure(2), z5 = runTwoFaceAtPressure(5);
-    assert.ok(z1 < outerFace, `expected crossing outer face (z1=${z1})`);
-    assert.ok(Math.abs(z1 - z2) < 1e-6 && Math.abs(z1 - z5) < 1e-6, `two-face slice drift: ${z1} / ${z2} / ${z5}`);
+    const z1 = runTwoFaceAtPressure(1), z2 = runTwoFaceAtPressure(2), z4 = runTwoFaceAtPressure(4);
+    assert.ok(z1 < outerFace - 0.1 && z1 > innerFace, `expected unclamped mid-wall travel (z1=${z1})`);
+    assert.ok(Math.abs(z1 - z2) < 1e-6 && Math.abs(z1 - z4) < 1e-6, `two-face slice drift: ${z1} / ${z2} / ${z4}`);
 
     const c = new Camera();
     c.setAspect(W / H);

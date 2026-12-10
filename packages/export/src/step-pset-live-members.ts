@@ -31,7 +31,7 @@ const PROPERTY_NAME_SLOT = 0;
 const HAS_PROPERTIES_SLOT = 4;
 
 /** A live member of a set: its express id, its Name and its record as the export writes it. */
-export interface LiveMember { readonly id: number; readonly name: string; readonly record: IfcEntity }
+export interface LiveMember { readonly id: number; readonly name: string; readonly record: IfcEntity; readonly reusable?: boolean }
 
 /** Set name → its live members in set order. A set name left out reuses nothing from its source. */
 export type LiveMembers = ReadonlyMap<string, readonly LiveMember[]>;
@@ -111,13 +111,10 @@ export function liveSetMembers(
       base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record)) };
     }
     // The Rust writer offers only source sets, so a created set stops reuse for created members and any source member sharing a created name.
-    // The Rust writer offers only source sets, so a created set stops reuse for created members and any source member sharing a created name.
-    if (view.getNewEntity?.(setId)) {
-      const createdNames = new Set(members.filter((m) => view.getNewEntity?.(m.id)).map((m) => m.name));
-      live.set(setName, members.filter((m) => !createdNames.has(m.name)));
-    } else {
-      live.set(setName, members);
-    }
+    // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
+    live.set(setName, view.getNewEntity?.(setId)
+      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
+      : members);
   }
   return { base: base ?? sourceBase, live };
 }

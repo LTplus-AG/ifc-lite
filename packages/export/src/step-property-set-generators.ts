@@ -137,7 +137,7 @@ export function generatePropertySetEntities(
   effective: EffectiveEntityIndex,
   typeOwnedPsetNames: Set<string> | undefined,
   freshGlobalId: () => string,
-  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>,
+  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
@@ -178,7 +178,7 @@ export function generatePropertySetEntities(
       const occurrence = occurrences.get(prop.name) ?? 0;
       if (sourceIds) occurrences.set(prop.name, occurrence + 1);
       const sourceMemberId = sourceIds?.[occurrence];
-      if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
+      if (sourceMemberId !== undefined && sourceMemberId !== null && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
         continue;
       }

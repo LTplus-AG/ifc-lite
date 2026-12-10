@@ -9,8 +9,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
+import { COMPLEX_PROPERTY_BUDGET_MARKER, IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 import { generatePropertySetEntities } from './step-property-set-generators.js';
@@ -518,12 +518,14 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(() => exportOf(store, view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   });
 
-  it('keeps created member values distinct from colliding renamed source members while preserving non-colliding reuse in a created set', async () => {
+  it.each(['created-first', 'source-first'] as const)('keeps row-aligned source member identity when a created set shares names (%s)', async (order) => {
     const { store, view } = await setup();
     new StoreEditor(store, view);
     const createdProp = view.createEntity('IfcPropertySingleValue', ['X', null, { typed: { type: 'IFCLABEL', value: 'created' } }, null]).expressId;
-    view.setAttribute(22, 'Name', 'X');
-    const createdSet = view.createEntity('IfcPropertySet', ['0newSetGlobalId000001', null, 'Pset_New', null, [`#${createdProp}`, '#22', '#21']]).expressId;
+    // Rename source enumerated member #21 to 'X' while leaving it unedited as a property, so both #21 and createdProp share name 'X'.
+    view.setAttribute(21, 'Name', 'X');
+    const refs = order === 'created-first' ? [`#${createdProp}`, '#21', '#22'] : ['#21', `#${createdProp}`, '#22'];
+    const createdSet = view.createEntity('IfcPropertySet', ['0newSetGlobalId000001', null, 'Pset_New', null, refs]).expressId;
     view.createEntity('IfcRelDefinesByProperties', ['0newRelGlobalId000001', null, null, null, ['#8'], `#${createdSet}`]);
     view.setOnDemandExtractor((id: number) => id === 8
       ? [...extractPropertiesOnDemand(store, id), { name: 'Pset_New', globalId: '0newSetGlobalId000001', properties: [] }]
@@ -535,22 +537,48 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(psetMatch).not.toBeNull();
     const memberIds = psetMatch![1].match(/#(\d+)/g) ?? [];
     const memberLines = memberIds.map((ref) => new RegExp(`^${ref}=.*$`, 'm').exec(out)?.[0] ?? '');
-    expect(memberLines.some((line) => /IFCPROPERTYSINGLEVALUE\('X',\$,IFCLABEL\('created'\),\$\)/.test(line))).toBe(true);
-    expect(memberLines.some((line) => /IFCPROPERTYSINGLEVALUE\('X',\$,IFCLABEL\('hello'\),\$\)/.test(line))).toBe(true);
-    expect(memberLines).toContain("#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);");
+    const createdAt = memberLines.findIndex((line) => /IFCPROPERTYSINGLEVALUE\('X',\$,IFCLABEL\('created'\),\$\)/.test(line));
+    const enumAt = memberLines.indexOf("#21=IFCPROPERTYENUMERATEDVALUE('X',$,(IFCLABEL('NEW')),#20);");
+    expect(createdAt).toBeGreaterThanOrEqual(0);
+    expect(enumAt).toBeGreaterThanOrEqual(0);
+    if (order === 'created-first') expect(createdAt).toBeLessThan(enumAt);
+    else expect(enumAt).toBeLessThan(createdAt);
+    expect(memberLines).toContain("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);");
   });
 
-  it('preserves first occurrence and -1 fallback when rebuilding a touched set with duplicate complex refs and newly attached members', async () => {
+  it('rebuilds reordered and newly attached complex members with first-index lookup and -1 fallback payloads', async () => {
     const complexFixture = FIXTURE
       .replace("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
-        "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n#25=IFCPROPERTYSINGLEVALUE('Inner',$,IFCLABEL('nested'),$);\n#26=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#25));\n#27=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('late'),$);")
+        "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n#25=IFCPROPERTYSINGLEVALUE('Inner',$,IFCLABEL('nested'),$);\n#26=IFCCOMPLEXPROPERTY('GroupA',$,'Usage',(#25));\n#28=IFCCOMPLEXPROPERTY('GroupB',$,'UsageB',(#29));\n#29=IFCPROPERTYSINGLEVALUE('Late',$,IFCLABEL('late'),$);")
       .replace('(#21,#22)', '(#21,#26,#22,#26)');
     const { store, view } = await setup(complexFixture);
-    view.setPositionalAttribute(23, 4, ['#21', '#26', '#22', '#26', '#27']);
+    let rebuiltBase: PropertySet[] | undefined;
+    const origGetForEntity = view.getForEntity.bind(view);
+    view.getForEntity = (id, getBase) => {
+      const supplied = getBase?.(id);
+      if (id === 8 && supplied) rebuiltBase = supplied;
+      return origGetForEntity(id, getBase);
+    };
+    view.setPositionalAttribute(23, 4, ['#26', '#21', '#22', '#26', '#28']);
     view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
     const out = exportOf(store, view);
-    expect(out).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#\d+,#26,#22,#26,#27\)\);/);
-    expect(out).toContain("#26=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#25));");
-    expect(out).toContain("#27=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('late'),$);");
+
+    expect(out).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#26,#\d+,#22,#26,#28\)\);/);
+    expect(out).toContain("#26=IFCCOMPLEXPROPERTY('GroupA',$,'Usage',(#25));");
+    expect(out).toContain("#28=IFCCOMPLEXPROPERTY('GroupB',$,'UsageB',(#29));");
+
+    const rebuiltProps = rebuiltBase?.find((set) => set.name === 'Pset_WallCommon')?.properties ?? [];
+    const groupA = rebuiltProps.find((prop) => prop.name === 'GroupA');
+    const groupB = rebuiltProps.find((prop) => prop.name === 'GroupB');
+    expect(groupA?.structure).toBe('complex');
+    expect(groupA && 'members' in groupA ? groupA.members : undefined).toEqual([
+      expect.objectContaining({ name: 'Inner', value: 'nested' }),
+    ]);
+    expect(groupB?.structure).toBe('complex');
+    expect(groupB?.value).toBe(COMPLEX_PROPERTY_BUDGET_MARKER);
+    expect(groupB?.values).toEqual([COMPLEX_PROPERTY_BUDGET_MARKER]);
+    expect(groupB && 'members' in groupB ? groupB.members : undefined).toEqual([
+      expect.objectContaining({ name: COMPLEX_PROPERTY_BUDGET_MARKER, value: COMPLEX_PROPERTY_BUDGET_MARKER }),
+    ]);
   });
 });

@@ -178,23 +178,25 @@ export class SharedSetDetachments {
 
 /**
  * Source member ids by property name, for every live member whose property
- * the session left unedited, in set order, so a repeated name keeps every
- * occurrence.
+ * the session left unedited, in set order, preserving row alignment (`null`
+ * at non-reusable positions) so created/source name collisions keep exact rows.
  */
 export function unmodifiedSourceMembers(
   view: MutablePropertyView,
   entityId: number,
   setName: string,
   members: readonly LiveMember[],
-): Map<string, number[]> {
-  const found = new Map<string, number[]>();
+): Map<string, Array<number | null>> {
+  const found = new Map<string, Array<number | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
-  for (const { id, name } of members) {
+  for (const { id, name, reusable } of members) {
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const entry = reusable === false ? null : id;
     const ids = found.get(name);
-    if (ids) ids.push(id);
-    else found.set(name, [id]);
+    if (ids) ids.push(entry);
+    else found.set(name, [entry]);
   }
+  for (const [name, ids] of found) if (ids.every((id) => id === null)) found.delete(name);
   return found;
 }
 
@@ -302,13 +304,13 @@ export function editedSourceMemberUnits(
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
   if (typeof view.getPropertyMutation !== 'function') return units;
-  for (const { name, record } of members) {
+  for (const { name, record, reusable } of members) {
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = slot >= 0 ? record.attributes[slot] : undefined;
+    const unitRef = reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);
     if (list) list.push(unit);
@@ -327,7 +329,7 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
       for (const ids of members.values()) {
-        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+        for (const memberId of ids) if (memberId !== null) pass.skipPropertySetIds.delete(memberId);
       }
     }
   }

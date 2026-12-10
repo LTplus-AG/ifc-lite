@@ -543,6 +543,18 @@ describe('tile-real-ifc CLI', () => {
         { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
       ], new Map([[1, 1], [2, 1], [3, 1], [4, 1]]));
       assert.ok(selected.has(1) && selected.has(4), 'must keep both early and >4.5 GiB late hydrated samples');
+      // An early hydrated product must never drop unhydrated >4.5 GiB candidates, while a hydrated >4.5 GiB sibling is preferred.
+      const mixedSelected = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+      ], new Map([[1, 2]]));
+      assert.ok(mixedSelected.has(1) && mixedSelected.has(4), 'early hydrated product must not drop unhydrated >4.5 GiB candidate');
+      const preferLate = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+        { id: 5, type: 'IFCWALL', approxOffset: 5.5 * 1024 ** 3 },
+      ], new Map([[1, 2], [5, 1]]));
+      assert.ok(preferLate.has(1) && preferLate.has(5) && !preferLate.has(4), 'within >4.5 GiB milestone, hydrated product is preferred');
     } finally {
       rmSync(fbDir, { recursive: true, force: true });
     }

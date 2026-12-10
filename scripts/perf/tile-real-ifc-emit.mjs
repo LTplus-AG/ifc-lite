@@ -37,23 +37,29 @@ export const SAMPLE_BYTE_MILESTONES = [
   25 * 1024 ** 3, 50 * 1024 ** 3, 75 * 1024 ** 3, 95 * 1024 ** 3,
 ];
 
-/** Select bounded early, milestone, and late-offset probe products (preferring hydrated ones). */
+/** Select bounded early, milestone, and late-offset probe products (preferring hydrated ones per milestone). */
 export function selectProbeMetaById(candidates, propCountByProduct) {
-  const hydrated = candidates.filter((c) => (propCountByProduct.get(c.id) ?? 0) > 0);
-  const pool = hydrated.length > 0 ? hydrated : candidates;
   const out = new Map();
+  if (candidates.length === 0) return out;
+  const isHydrated = (c) => (propCountByProduct.get(c.id) ?? 0) > 0;
   const add = (c) => {
     if (c && !out.has(c.id)) out.set(c.id, { type: c.type, propSetCount: propCountByProduct.get(c.id) ?? 0 });
   };
-  if (pool.length === 0) return out;
-  add(pool[0]);
-  for (const m of SAMPLE_BYTE_MILESTONES) {
-    if (m <= 0) continue;
-    add(pool.find((c) => c.approxOffset >= m));
+  const pickAt = (pred) => candidates.find((c) => isHydrated(c) && pred(c)) ?? candidates.find(pred);
+  add(pickAt(() => true));
+  for (let i = 0; i < SAMPLE_BYTE_MILESTONES.length; i++) {
+    const lo = SAMPLE_BYTE_MILESTONES[i];
+    if (lo <= 0) continue;
+    const hi = SAMPLE_BYTE_MILESTONES[i + 1] ?? Infinity;
+    add(pickAt((c) => c.approxOffset >= lo && c.approxOffset < hi));
   }
-  add(pool[pool.length - 1]);
-  for (const c of pool) {
-    if (out.size >= Math.min(3, pool.length)) break;
+  const tail = candidates[candidates.length - 1];
+  const lastHydrated = [...candidates].reverse().find((c) => isHydrated(c) && c.approxOffset >= tail.approxOffset * 0.5);
+  add(lastHydrated ?? tail);
+  const hydrated = candidates.filter(isHydrated);
+  const fillPool = hydrated.length > 0 ? hydrated : candidates;
+  for (const c of fillPool) {
+    if (out.size >= Math.min(3, fillPool.length)) break;
     add(c);
   }
   return out;

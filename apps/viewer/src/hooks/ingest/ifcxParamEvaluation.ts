@@ -4,9 +4,9 @@
 
 /**
  * Parametric IFCX evaluation for every IFCX parse the viewer runs (#13035).
- * One evaluator per page: its module worker and the `@ifc-lite/wasm/ifcx-param`
- * payload start on the first stale occurrence, so a file whose bakes match its
- * inputs never loads either. Diagnostics go to the console and one toast per parse;
+ * One evaluator per page: its chunk, its module worker and the `@ifc-lite/wasm/ifcx-param`
+ * payload load on the first stale occurrence, so a file whose bakes match its inputs
+ * loads none of them. A chunk that fails to load is a diagnostic for that occurrence. Diagnostics go to the console and one toast per parse;
  * the parser keeps the stored geometry for any occurrence it could not re-evaluate.
  */
 
@@ -46,10 +46,14 @@ function sessionEvaluator(): Promise<SessionEvaluator> {
   return current;
 }
 
+const lazyEvaluator: ParamOptions['evaluator'] = {
+  evaluate: async (request) => (await sessionEvaluator()).evaluate(request),
+};
+
 /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */
 export async function withIfcxParamEvaluation<T>(parse: (options: ParamOptions) => Promise<T>): Promise<T> {
   const diagnostics: ParamDiagnostic[] = [];
-  const result = await parse({ evaluator: await sessionEvaluator(), onParamDiagnostic: (d) => diagnostics.push(d) });
+  const result = await parse({ evaluator: lazyEvaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
   if (diagnostics.length > 0) {
     for (const { path, status, message, code } of diagnostics) {
       console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);

@@ -87,6 +87,7 @@ ifc-lite-clash = { workspace = true, optional = true }
 ifc-lite-export = { workspace = true, default-features = false, optional = true }
 ifc-lite-landxml = { workspace = true, optional = true }
 js-sys = "=0.3.107"
+memchr.workspace = true
 # `ifc-lite-geometry` uses rayon `par_iter` (e.g. FacetedBrep
 # preprocessing). On wasm32 there is no thread pool, so it runs
 # serially — but rayon-core still needs `web_spin_lock` to compile and

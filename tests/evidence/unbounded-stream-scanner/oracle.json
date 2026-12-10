@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip flushing monotonic blocks on ID decrease so UnboundedStreamScanner tests fail on block splits (#13165).",
+  "key": "rust/wasm-bindings/src/api/unbounded_scan_records.rs",
+  "mutation": "tests/evidence/unbounded-stream-scanner/behaviour.oracle.patch",
+  "test": "rust/wasm-bindings/src/api/unbounded_scan_tests.rs"
+}

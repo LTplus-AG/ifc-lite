@@ -1929,6 +1929,7 @@ dependencies = [
  "ifc-lite-processing",
  "ifc-lite-testkit",
  "js-sys",
+ "memchr",
  "rayon-core",
  "rustc-hash",
  "serde",

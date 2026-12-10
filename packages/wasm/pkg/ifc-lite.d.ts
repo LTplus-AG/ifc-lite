@@ -2596,6 +2596,18 @@ export class SymbolicText {
 }
 
 /**
+ * Stateful streaming STEP lexer & index extractor for unbounded IFC files.
+ */
+export class UnboundedStreamScanner {
+    free(): void;
+    [Symbol.dispose](): void;
+    finish(): any;
+    constructor(start_in_data: boolean);
+    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): any;
+    seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
+}
+
+/**
  * One closed solid of a split element.
  */
 export class ZonePieceJs {
@@ -2861,6 +2873,7 @@ export interface InitOutput {
     readonly __wbg_symbolicpolyline_free: (a: number, b: number) => void;
     readonly __wbg_symbolicrepresentationcollection_free: (a: number, b: number) => void;
     readonly __wbg_symbolictext_free: (a: number, b: number) => void;
+    readonly __wbg_unboundedstreamscanner_free: (a: number, b: number) => void;
     readonly __wbg_zonepiecejs_free: (a: number, b: number) => void;
     readonly __wbg_zonesplitjs_free: (a: number, b: number) => void;
     readonly alignmentaxisjs_GlobalId: (a: number, b: number) => void;
@@ -3225,6 +3238,10 @@ export interface InitOutput {
     readonly symbolictext_x: (a: number) => number;
     readonly symbolictext_y: (a: number) => number;
     readonly traceScanOutline: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly unboundedstreamscanner_finish: (a: number) => any;
+    readonly unboundedstreamscanner_new: (a: number) => number;
+    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly union2d: (a: number, b: number) => number;
     readonly version: (a: number) => void;
     readonly zonepiecejs_indices: (a: number) => any;

@@ -146,7 +146,16 @@ export function liveSetMembers(
     const members: LiveMember[] = [];
     const setUnwritable: UnwritableMember[] = [];
     let touched = attributeEdit(view, setId, HAS_PROPERTIES_SLOT, 'HasProperties') !== undefined;
-    for (const id of getPropertyIdsInSet(ctx, setId)) {
+    let ids: number[];
+    try {
+      ids = getPropertyIdsInSet(ctx, setId);
+    } catch (error) {
+      // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host,
+      // while a deleted set or hidden host withholds #setId cleanly (#12585)
+      unwritable.set(setName, [{ id: setId, name: '', error }]);
+      continue;
+    }
+    for (const id of ids) {
       if (deleted(id)) { touched = true; continue; }
       const changed = edited(id);
       touched ||= changed;

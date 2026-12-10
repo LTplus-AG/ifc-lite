@@ -145,17 +145,17 @@ fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable>
 }
 
 /// `liveSetMembers`: the live members of each set name one source set carries
-/// among `offers`, and `base` with the rows of every set whose membership, or
-/// one of whose members, the session edited or deleted rebuilt from those
-/// members. A set whose name the base lists twice is left out, so it reuses
-/// nothing. An edit of the set the writer cannot spell is an error, as
-/// `getPropertyIdsInSet` throws on it.
+/// among `offers`, `base` with the rows of every set whose membership or
+/// members the session edited or deleted rebuilt from those members, and any
+/// unwritable member or `HasProperties` errors deferred until regeneration
+/// confirms the set is still written for an emitted host. A set whose name the
+/// base lists twice is left out, so it reuses nothing.
 pub(crate) fn live_set_members(
     pass: &Pass<'_, '_>,
     reader: &BaseSets<'_, '_>,
     mut base: Vec<PSet>,
     offers: &[(String, u32, Option<u32>)],
-) -> Result<(Vec<PSet>, LiveMembers, UnwritableMembers), Unwritable> {
+) -> (Vec<PSet>, LiveMembers, UnwritableMembers) {
     let mut live = LiveMembers::new();
     let mut unwritable = Vec::new();
     let mut sets: Vec<(&str, Option<u32>)> = Vec::new();
@@ -177,7 +177,14 @@ pub(crate) fn live_set_members(
         let mut members = Vec::new();
         let mut set_unwritable = Vec::new();
         let mut touched = attribute_edit(pass, set, HAS_PROPERTIES_SLOT, "HasProperties").is_some();
-        for id in set_member_ids(pass, set)? {
+        let ids = match set_member_ids(pass, set) {
+            Ok(ids) => ids,
+            Err(error) => {
+                unwritable.push((set_name.to_string(), vec![UnwritableMember { name: String::new(), error }]));
+                continue;
+            }
+        };
+        for id in ids {
             if pass.is_deleted(id) {
                 touched = true;
                 continue;
@@ -209,5 +216,5 @@ pub(crate) fn live_set_members(
         }
         live.insert(set_name.to_string(), members);
     }
-    Ok((base, live, unwritable))
+    (base, live, unwritable)
 }

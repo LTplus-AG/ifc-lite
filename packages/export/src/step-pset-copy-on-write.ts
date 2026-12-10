@@ -32,6 +32,7 @@ import {
   type PropertySetContext,
   entityLineText,
   getPropertyIdsInSet,
+  getSourcePropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
@@ -132,7 +133,14 @@ export class SharedSetDetachments {
     const survives = (id: number): boolean => !isOmittedFromPassOutput(pass, id);
     const withhold = (setId: number): void => {
       pass.skipPropertySetIds.add(setId);
-      for (const memberId of getPropertyIdsInSet(ctx, setId)) pass.skipPropertySetIds.add(memberId);
+      let memberIds: number[];
+      try {
+        memberIds = getPropertyIdsInSet(ctx, setId);
+      } catch {
+        // swallow-ok: deleted/hidden sets with an unwritable HasProperties edit still withhold their source member atoms (#12585)
+        memberIds = getSourcePropertyIdsInSet(ctx, setId);
+      }
+      for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
     const keptByRelation = new Set<number>();

@@ -510,6 +510,27 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(exportOf(again.store, again.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
   });
 
+  it.each([false, true])('deletes or hides a property set whose HasProperties carries an unwritable edit, and refuses it when regenerated (#12585, view-aware base: %s)', async (viewAware) => {
+    const deleted = await setup(FIXTURE, viewAware);
+    deleted.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    deleted.view.deletePropertySet(8, 'Pset_WallCommon');
+    const deletedOut = exportOf(deleted.store, deleted.view);
+    expect(deletedOut).not.toMatch(/Pset_WallCommon|^#(?:21|22|23)=/m);
+
+    const hidden = await setup(FIXTURE, viewAware);
+    hidden.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    hidden.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    const hiddenOut = decode(new StepExporter(hidden.store, hidden.view).export({ schema: 'IFC4', applyMutations: true, visibleOnly: true, hiddenEntityIds: new Set([8]) }).content);
+    expect(hiddenOut).not.toMatch(/Pset_WallCommon|^#(?:21|23)=/m);
+
+    const regenerated = await setup(FIXTURE, viewAware);
+    regenerated.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    regenerated.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    expect(() => exportOf(regenerated.store, regenerated.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => new StepExporter(regenerated.store, regenerated.view).exportPropertiesOnly({ schema: 'IFC4', applyMutations: true }))
+      .toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  });
+
   it.each([false, true])('fails when a renamed member with an unwritable edit is replaced under its new name (#12585, view-aware base: %s)', async (viewAware) => {
     const { store, view } = await setup(FIXTURE, viewAware);
     unwritable(view);

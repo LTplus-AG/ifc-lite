@@ -24,7 +24,13 @@ export interface SourceSetText {
  * set, by name or by position, is the one kept, not the source's.
  */
 export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: boolean): SourceSetText | null {
-  const line = currentSetLine(ctx, setId);
+  let line: string | null;
+  try {
+    line = currentSetLine(ctx, setId);
+  } catch {
+    // swallow-ok: refuseUnwritableMembers refuses regenerated sets on emitted hosts; hidden hosts skip them cleanly (#12585)
+    return null;
+  }
   const record = line === null ? null : readStepSlots(line);
   if (!record) return null;
   return quantity

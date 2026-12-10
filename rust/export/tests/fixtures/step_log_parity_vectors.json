@@ -10229,6 +10229,45 @@
     "exportedAt": 0
    },
    "error": "Cannot write \"IFC;BAD\" as a STEP type name"
+  },
+  {
+   "name": "unwritable-has-properties-on-regenerated-set-refused",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE puts an unwritable typed value on #24's HasProperties (@4), and UPDATE_PROPERTY regenerates Pset_DoorCommon (#12585): deleting the set is allowed, while regenerating it on an emitted host must refuse the unwritable HasProperties edit in both writers.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 24,
+      "attributeName": "@4",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IFC;BAD",
+        "value": 1
+       }
+      }
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Status",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot write \"IFC;BAD\" as a STEP type name"
   }
  ]
 }

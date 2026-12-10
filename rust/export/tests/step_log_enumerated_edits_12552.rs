@@ -411,3 +411,23 @@ fn an_update_carrying_its_prior_data_type_exports_as_without_it() {
     assert!(out.contains("IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('bye'),$);"), "{out}");
     assert_eq!(out, run(""));
 }
+
+#[test]
+fn a_deleted_property_set_with_unwritable_has_properties_is_removed_12585() {
+    let delete_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":23,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon"}]}"#,
+    )
+    .expect("log");
+    let (out, _) = export_step_with_log(source("IFCLABEL('NEW')").as_bytes(), &StepOptions::default(), &delete_log)
+        .expect("deleted set with unwritable HasProperties should export cleanly");
+    assert!(!out.contains("Pset_WallCommon"), "{out}");
+    assert!(!out.lines().any(|l| l.starts_with("#23=") || l.starts_with("#21=")), "{out}");
+
+    let edit_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":23,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Note","oldValue":"hello","newValue":"changed","valueType":0}]}"#,
+    )
+    .expect("log");
+    let err = export_step_with_log(source("IFCLABEL('NEW')").as_bytes(), &StepOptions::default(), &edit_log)
+        .expect_err("regenerated set with unwritable HasProperties must be refused");
+    assert!(err.to_string().contains(r#"Cannot write "IFC;BAD" as a STEP type name"#), "{err}");
+}

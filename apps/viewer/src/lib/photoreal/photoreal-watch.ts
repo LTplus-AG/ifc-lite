@@ -31,7 +31,9 @@ type ColorOverrides = ReadonlyMap<number, readonly [number, number, number, numb
 const SMALL_VISIBILITY_LIMIT = 32;
 type OverrideSnapshot = Map<number, readonly [number, number, number, number]>;
 const versions = new WeakMap<ReadonlySet<number>, { token: number; size: number; snapshot?: ReadonlySet<number> }>();
-const overrideVersions = new WeakMap<ReadonlyMap<number, readonly [number, number, number, number]>, { token: number; snapshot: OverrideSnapshot }>();
+type OverrideVersion = { token: number; snapshot: OverrideSnapshot };
+const overrideVersions = new WeakMap<ReadonlyMap<number, readonly [number, number, number, number]>, OverrideVersion>();
+let latestOverrideVersion: OverrideVersion | undefined;
 let nextToken = 1;
 
 function sameMembers(ids: ReadonlySet<number>, snapshot: ReadonlySet<number>): boolean {
@@ -73,11 +75,17 @@ function sameOverrides(overrides: ReadonlyMap<number, readonly [number, number, 
 function overrideKey(overrides: ColorOverrides): number {
   if (!overrides || overrides.size === 0) return 0;
   const previous = overrideVersions.get(overrides);
-  if (previous?.snapshot.size === overrides.size && sameOverrides(overrides, previous.snapshot)) return previous.token;
+  for (const version of [previous, latestOverrideVersion]) {
+    if (version?.snapshot.size !== overrides.size || !sameOverrides(overrides, version.snapshot)) continue;
+    overrideVersions.set(overrides, version);
+    latestOverrideVersion = version;
+    return version.token;
+  }
   const token = nextToken++;
   const snapshot: OverrideSnapshot = new Map();
   for (const [id, c] of overrides) snapshot.set(id, [c[0], c[1], c[2], c[3]]);
-  overrideVersions.set(overrides, { token, snapshot });
+  latestOverrideVersion = { token, snapshot };
+  overrideVersions.set(overrides, latestOverrideVersion);
   return token;
 }
 

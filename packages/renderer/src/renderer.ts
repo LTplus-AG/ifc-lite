@@ -1329,13 +1329,19 @@ export class Renderer {
         }, (error) => this.reportUploadLoss(error));
     }
 
-    /**
-     * Get model bounds (used for section planes, fitToView, etc.)
-     */
+    /** Model bounds for camera fitting. */
     getModelBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
         return this.modelBounds;
     }
 
+    /** Bounds used by the raster and photoreal section sliders. */
+    getSectionRangeBounds(options: RenderOptions): ReturnType<typeof resolveSectionPlaneFrame>['bounds'] {
+        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(), meshes: this.scene.getMeshes(),
+            pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds: false, spendLogLatch: () => undefined }).bounds;
+    }
+    private sectionOverlayBounds() {
+        return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((bounds) => bounds ? [bounds] : []));
+    }
     /**
      * Set model bounds (used when computing bounds from batches)
      */
@@ -1849,15 +1855,12 @@ export class Renderer {
             // This ensures each mesh has its own color data
             const allMeshes = [...opaqueMeshes, ...transparentMeshes];
 
-            // This frame's clip plane and the bounds the section slider is
-            // expressed in — resolved in render-section-plane.ts, which owns
-            // the bounds aggregation, the terrain-clip and explicit-plane
-            // branches, and the one-shot diagnostic log (issue #2425).
+            // Resolve the clip plane and the slider bounds it uses (#2425).
             const sectionFrame = resolveSectionPlaneFrame({
                 options,
                 batchedMeshes: this.scene.getBatchedMeshes(),
                 meshes,
-                pointCloudBounds: unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((b) => (b ? [b] : []))), // #8564
+                pointCloudBounds: this.sectionOverlayBounds(), // #8564
                 logSectionBounds: !this._loggedSectionBounds,
                 spendLogLatch: () => { this._loggedSectionBounds = true; },
             });

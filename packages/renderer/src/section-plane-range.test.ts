@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { Renderer } from './renderer.js';
 import { resolveSectionPlaneFrame, projectedBoundsRange } from './render-section-plane.js';
 import type { BatchedMesh, RenderOptions, SectionPlaneAxis } from './types.js';
 
@@ -269,4 +270,16 @@ describe('projectedBoundsRange (#2447)', () => {
         );
         assert.ok(Math.abs(r.max - r.min - 42.42640687119285) < 1e-9, `expected 42.4264 span, got ${r.max - r.min}`);
     });
+});
+
+
+it('includes mesh, point-cloud and Gaussian bounds in the Render section range (#13025)', () => {
+    const bounds = (minY: number, maxY: number) => ({ min: [0, minY, 0], max: [10, maxY, 10] });
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [{ bounds: bounds(0, 10) }], getMeshes: () => [] },
+        pointCloudRenderer: { getBounds: () => bounds(-20, 5) },
+        gaussianLayer: { getBounds: () => bounds(4, 30) },
+    });
+    const range = renderer.getSectionRangeBounds({ sectionPlane: { axis: 'down', position: 50, enabled: true } });
+    assert.deepEqual(range, { min: { x: 0, y: -20, z: 0 }, max: { x: 10, y: 30, z: 10 } });
 });

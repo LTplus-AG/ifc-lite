@@ -1,4 +1,5 @@
 ---
+"@ifc-lite/renderer": minor
 "@ifc-lite/viewer": patch
 ---
 

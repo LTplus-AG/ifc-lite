@@ -79,7 +79,7 @@ export class PhotorealSceneSync {
       const sceneSource = options.renderer.getScene();
       const overrides = sceneSource.getColorOverrides?.();
       const key = photorealContentKey(frame, revision, overrides);
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, viewerEntityType) };
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, options.renderer.getSectionRangeBounds?.(frame) ?? null, viewerEntityType) };
       const scene = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
@@ -138,7 +138,7 @@ export class PhotorealSceneSync {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
       const sceneSource = host.options.renderer.getScene();
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, viewerEntityType) };
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, host.options.renderer.getSectionRangeBounds?.(frame) ?? null, viewerEntityType) };
       const data = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),

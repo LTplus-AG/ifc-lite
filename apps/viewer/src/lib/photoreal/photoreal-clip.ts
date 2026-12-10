@@ -304,10 +304,11 @@ export function clipGroupByPlanes(
 /** Build the collector visibility/clip/override bundle for one frame. */
 export function photorealCollectVisibility(
   frame: RenderOptions,
-  scene: { getBounds?: () => ClipBounds | null; getColorOverrides?: () => PhotorealVisibility['colorOverrides'] },
+  scene: { getColorOverrides?: () => PhotorealVisibility['colorOverrides'] },
+  rangeBounds: ClipBounds | null,
   ownerType: PhotorealVisibility['ownerType'],
 ): PhotorealVisibility {
-  const clipPlanes = resolvePhotorealClipPlanes(frame, scene.getBounds?.() ?? null);
+  const clipPlanes = resolvePhotorealClipPlanes(frame, rangeBounds);
   return {
     hiddenIds: frame.hiddenIds,
     isolatedIds: frame.isolatedIds,

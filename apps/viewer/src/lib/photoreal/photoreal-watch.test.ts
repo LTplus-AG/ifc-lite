@@ -84,6 +84,11 @@ describe('photorealBlocker', () => {
     watch.update({}, 7, () => true);
     assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true), false);
     assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, overrides), false);
+    const replacement = new Map([...overrides].map(([id, color]) => [id, [...color] as [number, number, number, number]]));
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, replacement), true, 'equivalent cloned overrides preserve the image (#13025)');
+    replacement.get(2)![3] = 0.8;
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, replacement), false, 'editing a cloned tuple still invalidates the image');
+
   });
 
 });

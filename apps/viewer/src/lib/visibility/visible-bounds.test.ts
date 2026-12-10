@@ -195,4 +195,19 @@ describe('nothing shown (#11813 review)', () => {
   it('a shown model whose elements have no bounds yet still falls back to the load-time box', () => {
     assert.deepEqual(fit({ boundsOf: () => null }), WHOLE);
   });
+
+  it('frames only visible GPU-tessellated entities when a distant GPU entity is hidden', () => {
+    const gpuBoxes = new Map<number, ReturnType<typeof box>>([[501, box(0, 10)], [502, box(50_000, 1)]]);
+    assert.deepEqual(
+      fit({
+        meshes: [],
+        instancedIds: [],
+        instancedDrawn: false,
+        gpuEntityIds: [501, 502],
+        boundsOf: (id) => gpuBoxes.get(id) ?? null,
+        visibility: { hidden: new Set([502]), isolated: null },
+      }),
+      box(0, 10),
+    );
+  });
 });

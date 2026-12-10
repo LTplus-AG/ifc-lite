@@ -773,6 +773,7 @@ export function Viewport({
         return fitAllBounds({ directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds, meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
           typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
           instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+          gpuEntityIds: rendererRef.current?.getScene().getGpuTessellatedEntityIds?.() ?? [],
           boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
           captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
           inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });

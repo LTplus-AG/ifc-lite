@@ -92,6 +92,14 @@ export function markGpuParametricInFlight(modelId: string, delta: number): void 
   else inFlightByModel.set(modelId, next);
 }
 
+/** Drop retained IFGP blobs once a model has no pending blobs, no failed entities, and zero adopted GPU entities (e.g. 100% CPU-fallback remeshed). */
+function pruneRetainedIfFullyReplaced(modelId: string): void {
+  if (hasPendingGpuParametricBlobs(modelId) || hasFailedGpuParametricEntities(modelId)) return;
+  if ((entityIdsByModel.get(modelId)?.size ?? 0) === 0) {
+    retainedByModel.delete(modelId);
+  }
+}
+
 export function noteGpuParametricDrained(modelId: string, entityIds?: readonly number[]): void {
   if (entityIds && entityIds.length > 0) {
     let set = entityIdsByModel.get(modelId);
@@ -101,6 +109,7 @@ export function noteGpuParametricDrained(modelId: string, entityIds?: readonly n
     }
     for (const id of entityIds) set.add(id);
   }
+  pruneRetainedIfFullyReplaced(modelId);
   modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
   globalRevision++;
   emit({ kind: 'drained', modelId });
@@ -132,6 +141,7 @@ export function clearGpuParametricFailed(modelId: string, entityIds?: readonly n
     for (const id of entityIds) set.delete(id);
     if (set.size === 0) failedEntityIdsByModel.delete(modelId);
   }
+  pruneRetainedIfFullyReplaced(modelId);
   globalRevision++;
 }
 

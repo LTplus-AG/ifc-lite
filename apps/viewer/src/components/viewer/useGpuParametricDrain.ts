@@ -15,6 +15,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import {
   clearGpuParametricFailed,
   gpuParametricGeneration,
@@ -29,7 +30,7 @@ import {
   takePendingGpuParametricBlobs,
   type PendingGpuParametricBlob,
 } from '@/store/gpuParametricQueue';
-import { dispatchColorBucket, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
+import { dispatchColorBucket, extractIfgpLocalEntityIds, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
 import { captureCameraFit, unionBounds, userMovedCamera, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 
 const MAX_READINESS_RETRIES = 40;
@@ -76,13 +77,30 @@ function destroyHandle(h: import('@ifc-lite/renderer/gpu-tessellation').GpuDispa
   if (h.fallbackBuffer) { h.fallbackBuffer.destroy(); h.fallbackBuffer = null; }
 }
 
-/** Terminal drop of pending blobs when the GPU tessellation pipeline cannot initialize, so `isSceneSettled` never stalls. */
+/** Terminal drop when the GPU pipeline cannot initialize: route dropped IFGP entities to CPU fallback remesh so geometry never disappears silently. */
 function dropPendingTerminal(reason: string): void {
   const dropped = takePendingGpuParametricBlobs();
   if (dropped.length === 0) return;
   console.warn(`[useGpuParametricDrain] dropping ${dropped.length} pending blob(s): ${reason}`);
-  const models = new Set(dropped.map((b) => b.modelId));
-  for (const modelId of models) noteGpuParametricDrained(modelId);
+  const gen = gpuParametricGeneration();
+  const models = useViewerStore.getState().models;
+  const byModel = new Map<string, { modelGen: number; localIds: number[]; globalIds: number[] }>();
+  for (const b of dropped) {
+    if (b.modelGeneration !== gpuParametricModelGeneration(b.modelId)) continue;
+    let entry = byModel.get(b.modelId);
+    if (!entry) { entry = { modelGen: b.modelGeneration, localIds: [], globalIds: [] }; byModel.set(b.modelId, entry); }
+    for (const localId of extractIfgpLocalEntityIds(b.bytes)) {
+      entry.localIds.push(localId);
+      entry.globalIds.push(toGlobalIdFromModels(models, b.modelId, localId));
+    }
+  }
+  for (const [modelId, entry] of byModel) {
+    if (entry.globalIds.length > 0) {
+      noteGpuParametricFailed(modelId, entry.globalIds);
+      triggerCpuFallbackRemesh(modelId, entry.globalIds, gen, entry.modelGen, entry.localIds);
+    }
+    noteGpuParametricDrained(modelId);
+  }
 }
 
 /** Lazily re-mesh GPU-rejected/failed entities on the CPU worker so unsupported solids never disappear silently. */
@@ -91,6 +109,7 @@ function triggerCpuFallbackRemesh(
   globalIds: readonly number[],
   genAtStart: number,
   modelGenAtStart: number,
+  preResolvedLocalIds?: readonly number[],
 ): void {
   const uniqueGlobal = [...new Set(globalIds)];
   if (uniqueGlobal.length === 0) return;
@@ -98,11 +117,13 @@ function triggerCpuFallbackRemesh(
   const runRemesh = async () => {
     if (!isStillCurrent()) return;
     const state = useViewerStore.getState();
-    const localIds: number[] = [];
-    for (const gid of uniqueGlobal) {
-      const ref = state.resolveGlobalIdFromModels(gid);
-      if (ref && ref.modelId === modelId) localIds.push(ref.expressId);
-      else if (state.models.size <= 1) localIds.push(gid);
+    const localIds: number[] = preResolvedLocalIds && preResolvedLocalIds.length > 0 ? [...new Set(preResolvedLocalIds)] : [];
+    if (localIds.length === 0) {
+      for (const gid of uniqueGlobal) {
+        const ref = state.resolveGlobalIdFromModels(gid);
+        if (ref && ref.modelId === modelId) localIds.push(ref.expressId);
+        else if (state.models.size <= 1) localIds.push(gid);
+      }
     }
     if (localIds.length === 0) return;
     const { requestRemesh } = await import('@/lib/remesh/remesh-service');

@@ -1172,6 +1172,21 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(scene.hasGpuTessellatedBatches(), false);
     assert.equal(destroyed, 6);
 
+    // Verify Renderer.destroy() disposes live GPU-tessellated batch buffers via teardown() -> scene.clear().
+    const rendererForDestroy = new Renderer({ width: 1, height: 1 } as unknown as HTMLCanvasElement);
+    let destroyCount = 0;
+    rendererForDestroy.getScene().addGpuTessellatedBatch?.({
+      id: 0, colorKey: 'k', color: [1, 1, 1, 1],
+      vertexBuffer: { destroy() { destroyCount++; } } as unknown as GPUBuffer,
+      indexBuffer: { destroy() { destroyCount++; } } as unknown as GPUBuffer,
+      indexCount: 3, expressIds: [55], modelIndices: [0],
+      bindGroup: {} as GPUBindGroup, bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    });
+    assert.equal(rendererForDestroy.getScene().hasGpuTessellatedBatches?.(), true);
+    rendererForDestroy.destroy();
+    assert.equal(rendererForDestroy.getScene().hasGpuTessellatedBatches?.(), false);
+    assert.equal(destroyCount, 2, 'Renderer.destroy() disposes live GPU-tessellated vertex and index buffers');
+
     // Verify readbackGpuBatchesAsMeshData compacts live vertices, skips degenerate tris, honors modelIndices/origin, and destroys staging buffers.
     const prevUsage = (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage;
     const prevMap = (globalThis as { GPUMapMode?: unknown }).GPUMapMode;

@@ -39,6 +39,24 @@ export function resolveDispatchLimits(device: Pick<GPUDevice, 'limits'> | null |
   return { maxStorageBytes, maxItems: MAX_ITEMS_PER_DISPATCH };
 }
 
+/** Scan local entity IDs from an IFGP v1 blob synchronously (works even when lazy shader import fails). */
+export function extractIfgpLocalEntityIds(bytes: ArrayBuffer): number[] {
+  if (bytes.byteLength < 12) return [];
+  const dv = new DataView(bytes);
+  if (dv.getUint32(0, true) !== 0x5047_4649 || dv.getUint32(4, true) !== 1) return [];
+  const count = dv.getUint32(8, true);
+  const out: number[] = [];
+  let off = 12;
+  for (let i = 0; i < count && off + 124 <= dv.byteLength; i++) {
+    const localId = dv.getUint32(off + 4, true);
+    const next = off + 124 + dv.getUint32(off + 120, true);
+    if (next > dv.byteLength) break;
+    out.push(localId);
+    off = next;
+  }
+  return out;
+}
+
 /** Partition `items` into contiguous slices whose cumulative estimated buffer bytes stay within `limits`. */
 export function chunkByByteBudget<T>(
   items: readonly T[],

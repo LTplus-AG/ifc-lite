@@ -190,6 +190,19 @@ describe('gpuParametricQueue', () => {
     const skipped = await withReleasedExportGeometry(() => { ran = true; return 'nope'; }, ['cpuB'], undefined, { isCurrent: () => false });
     assert.equal(ran, false);
     assert.equal(skipped, undefined);
+
+    // If all IFGP items of a model are rejected and CPU fallback remeshing succeeds (0 GPU entities adopted),
+    // retained IFGP blobs are pruned so export succeeds with the replacement CPU meshes instead of throwing.
+    const fallbackGen = gpuParametricGeneration();
+    enqueueGpuParametricBlobs('cpuB', [new ArrayBuffer(12)], fallbackGen);
+    takePendingGpuParametricBlobs();
+    noteGpuParametricFailed('cpuB', [101]);
+    noteGpuParametricDrained('cpuB', []);
+    assert.equal(hasRetainedGpuParametricBlobs('cpuB'), true, 'retained kept while failed entities are unresolved');
+    clearGpuParametricFailed('cpuB', [101]);
+    assert.equal(hasRetainedGpuParametricBlobs('cpuB'), false, 'retained pruned once 100% CPU-fallback remesh succeeds');
+    const afterFallback = await withReleasedExportGeometry(() => 'fallback-export-ok', ['cpuB']);
+    assert.equal(afterFallback, 'fallback-export-ok');
   });
 
   it('prevents disposed drain outer catch from dropping replacement blobs and retries wakes arriving mid-pass', async (t) => {
@@ -269,5 +282,22 @@ describe('gpuParametricQueue', () => {
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(hasPendingGpuParametricBlobs('m1'), false, 'mapping wake during active pass must not leave waiting blobs stranded');
     dispose3();
+
+    // Terminal drop (getGpuTessellator() === null) on a real IFGP blob containing entity #77 must record it as failed
+    // rather than silently settling as success with missing geometry.
+    const realIfgp = new ArrayBuffer(12 + 124 + 40);
+    const dv = new DataView(realIfgp);
+    dv.setUint32(0, 0x5047_4649, true);
+    dv.setUint32(4, 1, true);
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12 + 4, 77, true); // local entityId = 77
+    dv.setUint32(12 + 120, 40, true); // payloadLen = 40
+    enqueueGpuParametricBlobs('m1', [realIfgp], gpuParametricGeneration());
+    const sched4: MutableRefObject<(() => void) | null> = { current: null };
+    const dispose4 = subscribeGpuParametricDrain(makeParams(() => Promise.resolve(null), true), sched4);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'terminal drop with IFGP entity records failure instead of silent success');
+    assert.ok(getGpuParametricFailedEntityIds('m1')?.has(77));
+    dispose4();
   });
 });

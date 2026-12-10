@@ -1044,7 +1044,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
       {/* Header */}
       <div className="flex items-center gap-0.5 px-2 py-1 border-b shrink-0">
         <IconButton
-          label={t('chat.panel.clearTooltip')}
+          label={t('common.clear')}
           size="icon-xs"
           onClick={handleClearClick}
           disabled={messages.length === 0}
@@ -1135,7 +1135,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
             onClick={() => setShowClearConfirm(false)}
             className="h-5 px-2 text-xs"
           >
-            {t('chat.panel.clearCancelButton')}
+            {t('common.cancel')}
           </Button>
         </div>
       )}

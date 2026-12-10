@@ -60,8 +60,4 @@ export function capCutConfig(plane: Pick<SectionPlane, 'axis' | 'position' | 'fl
   return config;
 }
 
-/** What identifies a cap's cut: equal signatures mean the same polygons for the same model state. */
-export function capSignature(plane: Pick<SectionPlane, 'axis' | 'position' | 'flipped' | 'custom'>): string {
-  const c = plane.custom;
-  return JSON.stringify([plane.axis, plane.position, plane.flipped, c ? [c.normal, c.distance, c.pickedAt, c.tangent, c.bitangent] : null]);
-}
+export { capSignature } from './cap-signature.js';

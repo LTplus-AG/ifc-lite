@@ -12,9 +12,13 @@
  * sessions (`photoreal-settings-store.ts`).
  */
 
+import { isFeatureEnabled } from '@/lib/features';
+import { isAbortError } from '@/lib/runs/abort';
 import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Crosshair, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Crosshair, Download, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
+import { activeModelName, downloadBlob, modelExportFilename } from '@/lib/export/download';
 import '@/i18n/catalogues/render-panel.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
@@ -24,7 +28,7 @@ import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from '.
 import { RenderPanelIcon } from './render-panel-icon';
 import { RenderStillExportDialog } from './RenderStillExportDialog';
 import {
-  photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
+  capturePhotorealPng, photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
 import { useRenderAutoStart } from './useRenderAutoStart';
 import { photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
@@ -73,6 +77,27 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
   const hostHasHeader = useContext(PanelHostHeaderContext);
   const settleAutoStart = useRenderAutoStart(available);
+  const [savingPng, setSavingPng] = useState(false);
+  const showSavePng = isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
+  const canSavePng = active && Boolean(stats?.presented) && !savingPng;
+  const handleSavePng = useCallback(async () => {
+    setSavingPng(true);
+    try {
+      const blob = await capturePhotorealPng();
+      if (!blob) {
+        toast.error(t('exportCommands.screenshot.failed'));
+        return;
+      }
+      downloadBlob(blob, modelExportFilename(activeModelName(useViewerStore.getState()), 'png', '_render'));
+      toast.success(t('exportCommands.screenshot.saved'));
+    } catch (error) {
+      if (isAbortError(error)) return;
+      console.error('[photoreal] PNG save failed', error);
+      toast.error(t('exportCommands.screenshot.failed'));
+    } finally {
+      setSavingPng(false);
+    }
+  }, [t]);
 
   return (
     <div className="flex h-full flex-col">
@@ -95,6 +120,14 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}
           {t(requested ? 'renderPanel.stop' : 'renderPanel.start')}
         </Button>
+        {showSavePng && <IconButton
+          label={t('exportCommands.screenshot.tooltip')}
+          className="h-7 w-7"
+          disabled={!canSavePng}
+          onClick={() => { void handleSavePng(); }}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden />
+        </IconButton>}
         {onClose && !hostHasHeader && (
           <IconButton label={t('renderPanel.close')} className="h-6 w-6" onClick={onClose}>
             <X className="h-3.5 w-3.5" />

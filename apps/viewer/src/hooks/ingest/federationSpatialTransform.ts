@@ -47,10 +47,7 @@ export async function buildCrossCrsPointMap(
   const referenceVertical = reference.spatialReference.vertical;
   if (sourceVertical && referenceVertical ? sourceVertical.id !== referenceVertical.id
     : unknownVertical !== 'assume-compatible') return null;
-  const [{ resolveProjectionId }, { projectedUnitToMetres }] = await Promise.all([
-    import('../../lib/geo/reproject.js'),
-    import('@ifc-lite/geo/proj4'),
-  ]);
+  const { resolveProjectionId, projectedUnitToMetres } = await import('../../lib/geo/reproject.js');
   const sourceProjDef = await resolveProjectionId(sourceCrs);
   const referenceProjDef = await resolveProjectionId(referenceCrs);
   if (!sourceProjDef || !referenceProjDef) return null;

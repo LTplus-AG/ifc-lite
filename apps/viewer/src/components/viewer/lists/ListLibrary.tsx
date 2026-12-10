@@ -126,7 +126,7 @@ function ListItem({ definition, activeListId, executing: anyExecuting, hasData, 
           <>
             <IconButton
               label={t('lists.library.runListAriaLabel', { name: definition.name })}
-              tooltip={t('lists.library.run')}
+              tooltip={t('common.run')}
               size="icon-sm"
               className="h-6 w-6"
               onClick={(e) => {
@@ -140,7 +140,7 @@ function ListItem({ definition, activeListId, executing: anyExecuting, hasData, 
             {!isPreset && onEdit && (
               <IconButton
                 label={t('lists.library.editListAriaLabel', { name: definition.name })}
-                tooltip={t('lists.library.edit')}
+                tooltip={t('common.edit')}
                 size="icon-sm"
                 className="h-6 w-6"
                 onClick={(e) => {
@@ -154,7 +154,7 @@ function ListItem({ definition, activeListId, executing: anyExecuting, hasData, 
             {onDuplicate && (
               <IconButton
                 label={isPreset ? t('lists.library.useAsTemplateAriaLabel', { name: definition.name }) : t('lists.library.duplicateListAriaLabel', { name: definition.name })}
-                tooltip={isPreset ? t('lists.library.useAsTemplate') : t('lists.library.duplicate')}
+                tooltip={isPreset ? t('lists.library.useAsTemplate') : t('common.duplicate')}
                 size="icon-sm"
                 className="h-6 w-6"
                 onClick={(e) => {
@@ -182,7 +182,7 @@ function ListItem({ definition, activeListId, executing: anyExecuting, hasData, 
             {!isPreset && onDelete && (
               <IconButton
                 label={t('lists.library.deleteListAriaLabel', { name: definition.name })}
-                tooltip={t('lists.library.delete')}
+                tooltip={t('common.delete')}
                 size="icon-sm"
                 className="h-6 w-6 hover:text-destructive"
                 onClick={(e) => {

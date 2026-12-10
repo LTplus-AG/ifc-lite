@@ -113,7 +113,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       const top = state.undoStacks.get(selection.modelId)?.at(-1);
       const step = top ? state.mutationBatchTags.get(top.id) ?? top.id : null;
       toast.success(t('storeyManager.copy.done', { count: copies.length, targets: t('storeyManager.copy.targets', { count: picked.size }) }), [
-        { label: t('storeyManager.copy.show'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.showCopiedStoreys(selection.modelId)) },
+        { label: t('common.show'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.showCopiedStoreys(selection.modelId)) },
         { label: t('storeyManager.undo'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.undoCopiedStoreys(selection.modelId, step)) },
       ], `copy-to-storeys:${selection.modelId}`);
       cancel();

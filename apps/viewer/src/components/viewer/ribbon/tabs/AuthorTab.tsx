@@ -98,7 +98,7 @@ export function AuthorTab() {
         <>
           {divider('create')}
 
-          <RibbonGroup label={t('ribbon.author.createGroup')}>
+          <RibbonGroup label={t('common.create')}>
             <RibbonCommandLargeButton
               commandId="panel:appearance"
               icon={Appearance}
@@ -114,7 +114,7 @@ export function AuthorTab() {
         <>
           {divider('properties')}
 
-          <RibbonGroup label={t('ribbon.author.propertiesGroup')}>
+          <RibbonGroup label={t('common.properties')}>
             <RibbonSmallStack>
               <RibbonCommandSmallButton commandId="author:bulk-properties" icon={EditProperty}
                 disabled={loading || !hasData || !canEditInSession || !toolHosts.openBulkProperties} commandContext={event => {

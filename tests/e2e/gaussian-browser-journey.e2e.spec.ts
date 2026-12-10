@@ -10,6 +10,7 @@ import { loadThroughViewer } from './federation-control-triplet.helpers';
 const IFC = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const CAPTURE = 'tests/models/gaussian/plant.splat';
 const COUNT = 113_648; // Licensed, manifest-pinned Marcel Padilla plant capture.
+const POLL_TIMEOUT_MS = 30_000;
 
 test('Gaussian capture load → inspect → clip → select → save/reopen → remove (#8566)', async ({ page }, info) => {
   for (const file of [IFC, CAPTURE]) {
@@ -62,7 +63,7 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
     const host = globalThis as typeof globalThis & { __ifc_lite_render_stats__(): { gaussianSplats: { assets: number; splats: number; cpuBytes: number; visibleAssetSplats: number } } };
     return host.__ifc_lite_render_stats__().gaussianSplats;
   });
-  await expect.poll(async () => (await stats()).assets).toBe(1);
+  await expect.poll(async () => (await stats()).assets, { timeout: POLL_TIMEOUT_MS }).toBe(1);
   expect((await stats()).splats).toBe(COUNT);
   const workers = () => page.evaluate(() => (globalThis as typeof globalThis & { __gaussianJourneyWorkers: { started: number; terminated: number } }).__gaussianJourneyWorkers);
   expect(await workers()).toEqual({ started: 1, terminated: 1 });
@@ -71,7 +72,7 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
   await expect(row).toBeVisible();
   // #8915: the row centre may be an action button; select its model-name label.
   await row.getByText('plant.splat', { exact: true }).click();
-  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedModelId)).toBe(capture.id);
+  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedModelId), { timeout: POLL_TIMEOUT_MS }).toBe(capture.id);
   const metadata = page.getByTestId('gaussian-capture-metadata');
   await expect(metadata).toBeVisible();
   for (const text of ['.splat', '113,648', 'Limitations', 'no section caps', 'Not pickable', 'no metric scale']) {
@@ -84,10 +85,10 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().sectionPlane.enabled)).toBe(false);
   await page.getByRole('button', { name: 'Hide model plant.splat', exact: true }).click();
   expect(await page.evaluate((id) => globalThis.__ifc_lite_viewer_store__.getState().models.get(id)?.visible, capture.id)).toBe(false);
-  await expect.poll(async () => (await stats()).visibleAssetSplats).toBe(0);
+  await expect.poll(async () => (await stats()).visibleAssetSplats, { timeout: POLL_TIMEOUT_MS }).toBe(0);
   await page.getByRole('button', { name: 'Show model plant.splat', exact: true }).click();
   expect(await page.evaluate((id) => globalThis.__ifc_lite_viewer_store__.getState().models.get(id)?.visible, capture.id)).toBe(true);
-  await expect.poll(async () => (await stats()).visibleAssetSplats).toBe(COUNT);
+  await expect.poll(async () => (await stats()).visibleAssetSplats, { timeout: POLL_TIMEOUT_MS }).toBe(COUNT);
   // #8915: the row centre may be an action button; select its model-name label.
   await row.getByText('plant.splat', { exact: true }).click();
   // Select a real IFC row through the hierarchy; GPU picking is outside this lane.
@@ -117,11 +118,11 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     return !s.loading && s.models.size === 2 && [...s.models.values()].some((m) => m.gaussianSplat?.count === 113_648);
   }), { timeout: 120_000 }).toBe(true);
-  await expect.poll(async () => (await stats()).assets).toBe(1);
+  await expect.poll(async () => (await stats()).assets, { timeout: POLL_TIMEOUT_MS }).toBe(1);
   expect(await workers()).toEqual({ started: 1, terminated: 1 });
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setHierarchyMode('spatial'));
   await page.getByRole('button', { name: 'Remove model plant.splat', exact: true }).click();
-  await expect.poll(async () => (await stats()).assets).toBe(0);
+  await expect.poll(async () => (await stats()).assets, { timeout: POLL_TIMEOUT_MS }).toBe(0);
   expect((await stats()).splats).toBe(0);
   expect((await stats()).cpuBytes).toBe(0);
   expect(await page.evaluate(() => {

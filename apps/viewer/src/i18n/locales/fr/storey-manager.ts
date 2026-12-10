@@ -175,7 +175,6 @@ export const storeyManagerFr = {
   "storeyManager.binding.fixed": "Hauteur fixe",
   "storeyManager.insert.summary": "Nouvel étage {storey} à {elevation} m. La hauteur entre planchers reste de {height} m. Étages décalés : {count}.",
   "storeyManager.insert.confirm": "Insérer l’étage",
-  "storeyManager.copy.show": "Afficher",
   "storeyManager.copy.walls": {"one": "{count} mur", "other": "{count} murs"},
   "storeyManager.copy.targets": {"one": "{count} étage", "other": "{count} étages"},
   "storeyManager.copy.newElements": {"one": "{count} nouvel élément", "other": "{count} nouveaux éléments"},

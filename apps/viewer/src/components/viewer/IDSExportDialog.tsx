@@ -269,7 +269,7 @@ export function IDSExportDialog({
             onClick={() => handleOpenChange(false)}
             disabled={isExporting}
           >
-            {progress?.phase === 'done' ? t('idsPanel.export.close') : t('idsPanel.export.cancel')}
+            {progress?.phase === 'done' ? t('common.close') : t('common.cancel')}
           </Button>
           <Button
             onClick={handleExport}
@@ -278,7 +278,7 @@ export function IDSExportDialog({
             {isExporting ? (
               <>
                 <Spinner size="md" className="mr-2" />
-                {t('idsPanel.export.exporting')}
+                {t('common.exporting')}
               </>
             ) : (
               <>

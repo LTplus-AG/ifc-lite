@@ -29,7 +29,7 @@ interface ListRowVisibilityActionsProps {
 const ACTIONS_WIDTH_PX = 52;
 
 const ACTIONS = [
-  { channel: 'isolate', Icon: Focus, labelKey: 'lists.rowActions.isolate' },
+  { channel: 'isolate', Icon: Focus, labelKey: 'common.isolate' },
   { channel: 'ghost', Icon: ScanEye, labelKey: 'lists.rowActions.xray' },
 ] as const;
 

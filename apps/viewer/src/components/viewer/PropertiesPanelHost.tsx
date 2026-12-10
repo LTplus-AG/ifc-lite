@@ -17,9 +17,10 @@ import { useTranslation } from '@/i18n';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 
 const PropertiesPanel = lazyChunk(() =>
-  import('./PropertiesPanel').then((m) => ({ default: m.PropertiesPanel })),
+  Promise.all([import('./PropertiesPanel'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.PropertiesPanel })),
 );
 
 function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {

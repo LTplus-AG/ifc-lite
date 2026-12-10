@@ -41,7 +41,7 @@ export function SettingsDialogHost() {
       renderFallback={(fallback) => (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogContent aria-describedby={undefined}>
-            <DialogTitle>{t('settings.title')}</DialogTitle>
+            <DialogTitle>{t('common.settings')}</DialogTitle>
             {fallback}
           </DialogContent>
         </Dialog>

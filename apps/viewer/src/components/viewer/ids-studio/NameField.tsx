@@ -46,7 +46,7 @@ export function NameField({ label, constraint, options, required, labelAction, o
     <NamePicker label={label} value={value} options={options} onPick={onPick} emptyText={t('idsStudio.picker.empty')}
       labelAction={<span className="flex items-center gap-2">{labelAction}{toggle}</span>} />
     {!required && constraint && <button type="button" className="text-2xs text-muted-foreground hover:underline" onClick={() => onCommit(null)}>
-      {t('idsStudio.field.clear')}
+      {t('common.clear')}
     </button>}
   </div>;
 }

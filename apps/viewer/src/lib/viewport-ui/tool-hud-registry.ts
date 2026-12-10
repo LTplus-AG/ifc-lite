@@ -7,16 +7,17 @@ import { lazyToolComponent } from './lazy-tool-component';
 import { SectionBar, SectionScene } from './lazy-section-tool';
 import { TOOL_IDS } from './tool-ids';
 
-// Resolves once the Section / Measure tool chunks are loaded.
+// Resolves once the Section / Measure / Command tool chunks are loaded.
 export { loadSectionTool } from './lazy-section-tool';
+export { loadCommandHud } from './lazy-command-hud';
 const measure = lazyToolComponent(() =>
   import('@/components/viewer/tools/MeasurePanel').then((m) => m.MeasureOverlay),
 );
 export const loadMeasureTool = measure.ready;
-import { SelectEditScene } from '@/components/viewer/tools/SelectEditScene';
-import { CommandBar, CommandScene } from '@/components/viewer/tools/command/CommandHud';
-// Registers the built-in modeling commands the `command` row renders.
-import '@/lib/commands/modeling/builtin';
+import { SelectEditSceneHost } from './lazy-select-edit-scene';
+import { CommandBar, CommandScene } from './lazy-command-hud';
+// Workplane resolvers needed before any command runs; built-in commands load on first use.
+import '@/lib/commands/modeling/builtin-resolvers';
 
 /**
  * `TOOL_HUD` registry (#5485, #5503; charter #5478 item 3).
@@ -66,8 +67,8 @@ export interface ToolHudEntry {
 }
 
 export const TOOL_HUD: Record<ToolId, ToolHudEntry> = {
-  // Edit mode's move gizmo + wall endpoint handles; both self-gate.
-  select: { Scene: SelectEditScene },
+  // Edit mode's move gizmo + wall endpoint handles; lazy until editEnabled.
+  select: { Scene: SelectEditSceneHost },
   // Measure still carries its own bar inside its scene component (#5510
   // splits it into a Bar + Scene). Registered as the scene slot so it
   // renders exactly as before, without a bespoke branch in `ToolOverlays`.

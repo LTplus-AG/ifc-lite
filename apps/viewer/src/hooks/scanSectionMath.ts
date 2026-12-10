@@ -60,8 +60,8 @@ import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Default slab thickness (metres) around the section plane. */
-export const DEFAULT_SCAN_SECTION_THICKNESS = 0.3;
+import { DEFAULT_SCAN_SECTION_THICKNESS } from './scanSectionDefaults.js';
+export { DEFAULT_SCAN_SECTION_THICKNESS };
 /** Slider bounds (metres) for the thickness control. */
 export const SCAN_SECTION_THICKNESS_MIN = 0.02;
 export const SCAN_SECTION_THICKNESS_MAX = 2.0;

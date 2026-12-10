@@ -107,9 +107,9 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
       {controls}
       {(models.length > 1 || (!!preferredFingerprint && !activeModel && models.length > 0)) && (
         <label className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{t('manualValidation.model.label')}</span>
+          <span className="text-muted-foreground">{t('common.model')}</span>
           <select
-            aria-label={t('manualValidation.model.label')}
+            aria-label={t('common.model')}
             className="h-7 flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
             value={activeModel?.id ?? ''}
             onChange={(e) => setPickedModelId(e.target.value)}

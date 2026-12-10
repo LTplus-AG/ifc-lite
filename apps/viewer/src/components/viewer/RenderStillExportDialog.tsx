@@ -116,11 +116,11 @@ function RenderExportDialog({ surface, trigger }: RenderExportDialogProps) {
     icon={<ImageDown className="h-5 w-5" />}
     title={t('exportCommands.renderStill.menuLabel')}
     description={t('geometryExport.renderStill.description')}
-    cancelLabel={t('geometryExport.kmz.cancelButton')}
+    cancelLabel={t('common.cancel')}
     exportLabel={t('geometryExport.kmz.exportButton')}
     exportingLabel={t('geometryExport.kmz.exportingButton')}
     successTitle={t('geometryExport.kmz.successTitle')}
-    errorTitle={t('geometryExport.kmz.errorTitle')}
+    errorTitle={t('common.error')}
     filenamePreview={filename}
     exportDisabled={!available || !!problem}
     onExport={handleExport}

@@ -15,10 +15,10 @@ export type DimParam = 'Thickness' | 'Height' | 'Width' | 'Depth' | 'Length' | '
 
 export const DIM_LABEL: Readonly<Record<DimParam, TranslationKey>> = {
   Thickness: 'modelInspector.dims.Thickness',
-  Height: 'modelInspector.dims.Height',
-  Width: 'modelInspector.dims.Width',
+  Height: 'common.height',
+  Width: 'common.width',
   Depth: 'modelInspector.dims.Depth',
-  Length: 'modelInspector.dims.Length',
+  Length: 'common.length',
   SillHeight: 'modelInspector.dims.SillHeight',
   RiserHeight: 'stairRailing.inspector.RiserHeight',
   TreadLength: 'stairRailing.inspector.TreadLength',

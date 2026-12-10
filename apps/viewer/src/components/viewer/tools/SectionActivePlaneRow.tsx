@@ -186,12 +186,12 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
       <SectionZoomMenu compact={compact} />
       <HudToggle
         pressed={sectionPlane.showGizmo}
-        aria-label={t('sectionPlanes.show.label')}
+        aria-label={t('common.show')}
         onPressedChange={() => setShowGizmo(sectionPlane.id, !sectionPlane.showGizmo)}
         title={t(sectionPlane.showGizmo ? 'sectionPlanes.show.hideTitle' : 'sectionPlanes.show.showTitle')}
         icon={sectionPlane.showGizmo ? <Eye aria-hidden className="h-3.5 w-3.5" /> : <EyeOff aria-hidden className="h-3.5 w-3.5" />}
       >
-        {word('sectionPlanes.show.label')}
+        {word('common.show')}
       </HudToggle>
       </span>
       </>

@@ -297,11 +297,6 @@ export function getPsetDefinition(psetName: string): PsetDefinition | undefined 
   return PSET_DEFINITIONS.find(def => def.name === psetName);
 }
 
-/** Get all known property set definitions. */
-export function getAllPsetDefinitions(): PsetDefinition[] {
-  return PSET_DEFINITIONS;
-}
-
 /** Check if a property set name is a known IFC4 standard property set. */
 export function isStandardPset(psetName: string): boolean {
   return PSET_DEFINITIONS.some(def => def.name === psetName);

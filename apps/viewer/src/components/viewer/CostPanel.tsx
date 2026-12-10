@@ -91,7 +91,7 @@ export function CostPanel({ onClose }: CostPanelProps) {
         </Button>
         <AssistantAction />
         {onClose && (
-          <IconButton label={t('costPanel.close')} className="h-6 w-6" onClick={onClose}>
+          <IconButton label={t('common.close')} className="h-6 w-6" onClick={onClose}>
             <X className="h-3.5 w-3.5" />
           </IconButton>
         )}

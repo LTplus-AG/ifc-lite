@@ -189,12 +189,12 @@ export function ConfirmDialogHost() {
           </DialogHeader>
           {current?.kind === 'prompt' && (
             <form id="viewer-prompt-form" onSubmit={(event: FormEvent) => { event.preventDefault(); finish(value); }}>
-              <Label htmlFor="viewer-prompt-value">{t('viewerShell.dialog.promptValue')}</Label>
+              <Label htmlFor="viewer-prompt-value">{t('common.value')}</Label>
               <Input id="viewer-prompt-value" ref={inputRef} value={value} onChange={(event) => setValue(event.target.value)} />
             </form>
           )}
           <DialogFooter>
-            <Button ref={cancelRef} variant="outline" onClick={() => finish(null)}>{t('viewerShell.dialog.cancel')}</Button>
+            <Button ref={cancelRef} variant="outline" onClick={() => finish(null)}>{t('common.cancel')}</Button>
             <Button
               ref={confirmRef}
               variant={current?.options.destructive ? 'destructive' : 'default'}

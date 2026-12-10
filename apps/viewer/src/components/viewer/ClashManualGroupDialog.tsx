@@ -66,9 +66,9 @@ export function ClashManualGroupDialog({
           </label>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('clashGroups.cancel')}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
           <Button disabled={mode === 'create' || mode === 'rename' ? !name.trim() : false} onClick={submit}>
-            {mode === 'create' ? t('clashGroups.create') : mode === 'addToGroup' ? t('clashGroups.add') : t('clashGroups.saveName')}
+            {mode === 'create' ? t('clashGroups.create') : mode === 'addToGroup' ? t('common.add') : t('clashGroups.saveName')}
           </Button>
         </DialogFooter>
       </DialogContent>

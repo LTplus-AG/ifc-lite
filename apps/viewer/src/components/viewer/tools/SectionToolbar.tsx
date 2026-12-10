@@ -82,7 +82,7 @@ export function SectionToolbar() {
     <>
       <HudDivider />
       <SectionViewsMenu compact={compact} />
-      <Button variant="ghost" size="icon-sm" className="h-6 w-6" onClick={() => setActiveTool('select')} title={t('sectionTool.closeTitle')} aria-label={t('sectionTool.closeTitle')}>
+      <Button variant="ghost" size="icon-sm" className="h-6 w-6" onClick={() => setActiveTool('select')} title={t('common.close')} aria-label={t('common.close')}>
         <X className="h-3.5 w-3.5" />
       </Button>
     </>

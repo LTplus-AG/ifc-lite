@@ -419,8 +419,3 @@ export function abortTour(reason: TourAbortReason = 'close'): void {
   telemetry.trackTourAbandoned(r.def.id, step?.id, index, reason);
   resetTourState();
 }
-
-/** True while a tour is running or its prerequisite interstitial is up. */
-export function isTourActive(): boolean {
-  return useTourStore.getState().status !== 'idle';
-}

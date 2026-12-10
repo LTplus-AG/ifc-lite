@@ -157,7 +157,7 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
-                {t('extensionsFlavors.flavorMergeDialog.cancelButton')}
+                {t('common.cancel')}
               </Button>
               <Button size="sm" onClick={() => void handleApply()} disabled={busy}>
                 <Check className="mr-1 h-3.5 w-3.5" />
@@ -227,7 +227,7 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
                 <X className="mr-1 h-3.5 w-3.5" />
-                {t('extensionsFlavors.flavorMergeDialog.cancelButton')}
+                {t('common.cancel')}
               </Button>
               <Button size="sm" onClick={() => void handleApply()} disabled={busy}>
                 <Check className="mr-1 h-3.5 w-3.5" />

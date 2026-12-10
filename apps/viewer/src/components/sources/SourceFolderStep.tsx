@@ -211,7 +211,7 @@ export function SourceFolderStep({
               // then would discard its locally-owned `openIds`, collapsing
               // every already-expanded branch.
               <output className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-                <Spinner size="lg" className="text-muted-foreground" />{t('sources.sourceEntityList.loading')}
+                <Spinner size="lg" className="text-muted-foreground" />{t('common.loading')}
               </output>
             ) : (
               <>
@@ -283,7 +283,7 @@ export function SourceFolderStep({
               </div>
               {childFolders.length === 0 && (
                 <output aria-label={t('sources.sourceFolderStep.subfoldersHeading')} className="flex items-center justify-center gap-2 py-3 text-xs text-muted-foreground">
-                  <Spinner size="sm" />{t('sources.sourceEntityList.loading')}
+                  <Spinner size="sm" />{t('common.loading')}
                 </output>
               )}
               <div className="flex flex-wrap gap-1">
@@ -309,7 +309,7 @@ export function SourceFolderStep({
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {loadingFiles ? (
               <output className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-                <Spinner size="lg" className="text-muted-foreground" />{t('sources.sourceEntityList.loading')}
+                <Spinner size="lg" className="text-muted-foreground" />{t('common.loading')}
               </output>
             ) : (
               <>
@@ -366,7 +366,7 @@ export function SourceFolderStep({
               <Download className="mr-2 h-4 w-4" aria-hidden />
             )}
             {busy
-              ? t('sources.sourceFolderStep.loadButtonBusy')
+              ? t('common.loading')
               : t('sources.sourceFolderStep.loadButton', { count: selectedFiles.size })}
           </Button>
         </div>

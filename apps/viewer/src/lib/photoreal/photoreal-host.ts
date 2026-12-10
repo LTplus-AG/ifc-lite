@@ -17,6 +17,7 @@
  * lens) or tracing fails, the mode turns off and a notice says why.
  */
 
+import { isAbortError } from '@/lib/runs/abort';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import {
@@ -189,6 +190,7 @@ function endSession(park: boolean): void {
       ended.dispose();
     }
   }
+  if (lastStats?.presented) lastStats = { ...lastStats, presented: false };
   notify();
 }
 
@@ -212,6 +214,21 @@ export function photorealStats(): PhotorealStats | null {
 /** Called each viewer frame so the session follows sun/time-of-day edits. */
 export function notifyPhotorealFrame(): void {
   session?.refreshEnvironment();
+}
+
+/** Capture the currently presented Render image as a PNG Blob, or null when Render is not showing an image. */
+export function capturePhotorealPng(): Promise<Blob | null> {
+  return session ? session.capturePng() : Promise.resolve(null);
+}
+
+/** A stopped Render can fall through to the raster Screenshot path. */
+export async function capturePhotorealScreenshot(): Promise<Blob | null> {
+  try {
+    return await capturePhotorealPng();
+  } catch (error) {
+    if (isAbortError(error) && (!photorealActive() || !photorealStats()?.presented)) return null;
+    throw error;
+  }
 }
 
 /** The viewport in the device pixels Render mode traces it at. */

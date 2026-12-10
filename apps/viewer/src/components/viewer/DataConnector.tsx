@@ -678,7 +678,7 @@ export function DataConnector(props: ToolDialogProps) {
             {error && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
-                <AlertTitle>{t('dataConnector.errorTitle')}</AlertTitle>
+                <AlertTitle>{t('common.error')}</AlertTitle>
                 <AlertDescription className="whitespace-pre-wrap">
                   {error}
                 </AlertDescription>

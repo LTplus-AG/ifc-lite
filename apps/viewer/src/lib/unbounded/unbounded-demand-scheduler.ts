@@ -49,9 +49,11 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
   ) {
     return [];
   }
+  const inFlight = Math.max(0, input.inFlightCount);
+  const resident = Math.max(0, input.residentTiles);
   const budget = Math.floor(Math.min(
-    maxConcurrent - Math.max(0, input.inFlightCount),
-    maxResident - Math.max(0, input.residentTiles),
+    maxConcurrent - inFlight,
+    maxResident - resident - inFlight,
   ));
   if (budget <= 0 || input.tiles.length === 0) return [];
 

@@ -58,17 +58,20 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
     assert.ok(binner.getBoundsMinYup()[2]! <= -3.5);
     assert.ok(binner.getBoundsMaxYup()[0]! >= 51.5);
 
-    // Overflowing a single voxel past maxProductsPerTile (1,024) spawns a zero-volume sibling tile.
-    const count = 1030;
+    // Overflowing a single 128 m cell past maxProductsPerTile (2,048 on >40 GB) spawns a sibling
+    // with suppressHlod=true whose bounds still expand to cover distant products inside the cell (#13206).
+    const count = 2052;
     const ids = new Uint32Array(count);
     const colors = new Uint32Array(count).fill(0xffffffff);
     const xyz = new Float32Array(count * 3);
     const unres = new Uint32Array(count);
     for (let i = 0; i < count; i++) {
       ids[i] = 1000 + i;
-      xyz[i * 3] = 100;
+      xyz[i * 3] = 1; // near x=1 inside cell [0, 128)
     }
-    const overflow = new SpatialTileBinner(1024);
+    // Place final overflow product near the opposite corner of the 128 m cell (x=125).
+    xyz[(count - 1) * 3] = 125;
+    const overflow = new SpatialTileBinner(50e9);
     overflow.assignBatch({
       prodIds: ids,
       prodRgba8: colors,
@@ -80,10 +83,51 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
       effRtcZ: 0,
     });
     assert.equal(overflow.tiles.length, 2);
-    assert.equal(overflow.tiles[0]!.productCount, 1024);
-    assert.equal(overflow.tiles[1]!.productCount, 6);
-    assert.ok(overflow.tiles[0]!.max[0] > overflow.tiles[0]!.min[0], 'primary tile carries non-degenerate HLOD box');
-    assert.deepEqual(overflow.tiles[1]!.min, overflow.tiles[1]!.max, 'overflow sibling suppresses redundant HLOD box');
+    assert.equal(overflow.tiles[0]!.productCount, 2048);
+    assert.equal(overflow.tiles[1]!.productCount, 4);
+    assert.equal(overflow.tiles[0]!.suppressHlod, undefined, 'primary tile renders coarse HLOD box');
+    assert.equal(overflow.tiles[1]!.suppressHlod, true, 'overflow sibling suppresses redundant HLOD box');
+    assert.ok(overflow.tiles[1]!.max[0] >= 126.5, 'overflow sibling bounds must expand to include x=125 product');
+    // Camera right next to x=125 must select the overflow sibling via SSE demand scoring (#13206).
+    const demandOverflow = selectDemandTiles({
+      tiles: overflow.tiles,
+      eye: [125, 0, 5],
+      vpH: 1000,
+      residentTiles: 0,
+      inFlightCount: 0,
+      hasTile: (id) => id === overflow.tiles[0]!.tileId,
+      isInFlight: () => false,
+    });
+    assert.deepEqual(demandOverflow.map((t) => t.tileId), [overflow.tiles[1]!.tileId]);
+
+    // Regression (#13206): crossing MAX_ACTIVE_CELLS (40,000) must recompute cellKey at the coarsened
+    // 32 m cell size so x=640,000 (old key 40000,0,0) and x=1,280,000 (new key 40000,0,0) get distinct tiles.
+    const resizeBinner = new SpatialTileBinner(1024);
+    const cellN = 40_000;
+    const cellIds = new Uint32Array(cellN);
+    const cellRgba = new Uint32Array(cellN).fill(0xffffffff);
+    const cellXyz = new Float32Array(cellN * 3);
+    const cellUnres = new Uint32Array(cellN);
+    for (let i = 0; i < cellN; i++) {
+      cellIds[i] = i + 1;
+      cellXyz[i * 3] = i * 16;
+    }
+    resizeBinner.assignBatch({
+      prodIds: cellIds, prodRgba8: cellRgba, prodWorldXyz: cellXyz, prodUnresolvedParent: cellUnres,
+      lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
+    });
+    const afterResize = resizeBinner.assignBatch({
+      prodIds: Uint32Array.from([50_001, 50_002]),
+      prodRgba8: Uint32Array.from([0xffffffff, 0xffffffff]),
+      prodWorldXyz: Float32Array.from([640_000, 0, 0, 1_280_000, 0, 0]),
+      prodUnresolvedParent: Uint32Array.from([0, 0]),
+      lengthScale: 1, effRtcX: 0, effRtcY: 0, effRtcZ: 0,
+    });
+    assert.notEqual(
+      afterResize.tileKeys[0],
+      afterResize.tileKeys[1],
+      'products at x=640,000 and x=1,280,000 must not share one tile across cell-size coarsening',
+    );
 
     // Mismatched batch lengths and invalid scales throw RangeError.
     assert.throws(() => binner.assignBatch({
@@ -142,15 +186,20 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
     const ok = await verifyFileStripeHashes(makeVirtualBlob(), hashes);
     assert.deepEqual(ok, { ok: true, checkedCount: 3 });
 
-    // Mutated interior stripe must fail with hash_mismatch at stripe 1.
-    const mutated = makeStripe(2);
-    mutated[0] ^= 0xff;
-    const mismatch = await verifyFileStripeHashes(makeVirtualBlob({ idx: 1, bytes: mutated }), hashes);
-    assert.equal(mismatch.ok, false);
-    assert.equal(mismatch.reason, 'hash_mismatch');
-    if (!mismatch.ok && mismatch.reason === 'hash_mismatch') {
-      assert.equal(mismatch.stripeIndex, 1);
+    // Mutating ONLY byte 1 (not on a 32-byte stride) or the final byte of a full 64 KiB stripe must fail (#13206).
+    const mutatedByte1 = makeStripe(2);
+    mutatedByte1[1] ^= 0x01;
+    const mismatchByte1 = await verifyFileStripeHashes(makeVirtualBlob({ idx: 1, bytes: mutatedByte1 }), hashes);
+    assert.equal(mismatchByte1.ok, false);
+    assert.equal(mismatchByte1.reason, 'hash_mismatch');
+    if (!mismatchByte1.ok && mismatchByte1.reason === 'hash_mismatch') {
+      assert.equal(mismatchByte1.stripeIndex, 1);
     }
+    const mutatedLastByte = makeStripe(2);
+    mutatedLastByte[STRIPE_SAMPLE_BYTES - 1] ^= 0x80;
+    const mismatchLast = await verifyFileStripeHashes(makeVirtualBlob({ idx: 1, bytes: mutatedLastByte }), hashes);
+    assert.equal(mismatchLast.ok, false);
+    assert.equal(mismatchLast.reason, 'hash_mismatch');
 
     // Truncated slice (shorter than requested range) must fail even if hash matched shorter bytes.
     const shortStripe = makeStripe(0).slice(0, 16);
@@ -173,19 +222,30 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
   });
 
   it('unbounded-mesher-pack coalesces pages safely, avoids oversized-page loops, rebases product slots, and merges buckets', () => {
-    const makePage = (vertexCount: number, indices: number[], prodSlot: number) => {
+    const makePage = (vertexCount: number, indices: number[], prodSlot: number, seed = 1) => {
       const vertices = new Uint8Array(vertexCount * 20);
       const dv = new DataView(vertices.buffer);
-      for (let i = 0; i < vertexCount; i++) dv.setUint32(i * 20 + 16, prodSlot, true);
+      for (let i = 0; i < vertexCount; i++) {
+        for (let b = 0; b < 16; b++) vertices[i * 20 + b] = (seed * 31 + i * 7 + b) & 0xff;
+        dv.setUint32(i * 20 + 16, prodSlot, true);
+      }
       return { vertexCount, vertices, indices: Uint16Array.from(indices) };
     };
 
-    const p1 = makePage(3, [0, 1, 2], 0);
-    const p2 = makePage(3, [0, 1, 2], 1);
+    const p1 = makePage(3, [0, 1, 2], 3, 1);
+    const p2 = makePage(3, [0, 1, 2], 7, 2);
     const merged = packFlatPages([p1, p2]);
     assert.equal(merged.length, 1);
     assert.equal(merged[0]!.vertexCount, 6);
     assert.deepEqual(Array.from(merged[0]!.indices), [0, 1, 2, 3, 4, 5]);
+    // Regression (#13206): assert the concatenated vertex payload byte-for-byte including join-boundary product slots.
+    const expectedVerts = new Uint8Array(p1.vertices.byteLength + p2.vertices.byteLength);
+    expectedVerts.set(p1.vertices, 0);
+    expectedVerts.set(p2.vertices, p1.vertices.byteLength);
+    assert.deepEqual(Array.from(merged[0]!.vertices), Array.from(expectedVerts));
+    const mergedDv = new DataView(merged[0]!.vertices.buffer, merged[0]!.vertices.byteOffset, merged[0]!.vertices.byteLength);
+    assert.equal(mergedDv.getUint32(2 * 20 + 16, true), 3, 'last vertex of p1 keeps prodSlot 3');
+    assert.equal(mergedDv.getUint32(3 * 20 + 16, true), 7, 'first vertex of p2 keeps prodSlot 7');
 
     // An oversized (> 65,535 verts) or byte-mismatched page must pass through without looping forever.
     const oversized = { vertexCount: 70_000, vertices: new Uint8Array(0), indices: new Uint16Array(0) };
@@ -231,12 +291,14 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
   });
 
   it('unbounded-demand-scheduler ranks in-view tiles above rear tiles, normalizes forward, and validates inputs', () => {
+    // Give the rear tile the LOWER tileId (1) and the front tile the HIGHER tileId (2) at equal distance/radius
+    // so removing the view-direction penalty reverses the order via tile-ID tie-break (#13206).
     const tiles: UnboundedTileMeta[] = [
-      { tileId: 1, min: [-5, -5, -55], max: [5, 5, -45], productCount: 10, rgba8: 0xffffffff, sampleProductId: 100 },
-      { tileId: 2, min: [-5, -5, 45], max: [5, 5, 55], productCount: 10, rgba8: 0xffffffff, sampleProductId: 500 },
+      { tileId: 1, min: [-5, -5, 45], max: [5, 5, 55], productCount: 10, rgba8: 0xffffffff, sampleProductId: 100 },
+      { tileId: 2, min: [-5, -5, -55], max: [5, 5, -45], productCount: 10, rgba8: 0xffffffff, sampleProductId: 500 },
       { tileId: 3, min: [Number.NaN, 0, 0], max: [1, 1, 1], productCount: 1, rgba8: 0xffffffff, sampleProductId: 900 },
     ];
-    // Looking toward -Z with a non-unit forward vector [0, 0, -10] prioritizes tile 1 over tile 2 behind camera.
+    // Looking toward -Z with a non-unit forward vector [0, 0, -10] must rank front tile 2 ahead of rear tile 1.
     const picked = selectDemandTiles({
       tiles,
       eye: [0, 0, 0],
@@ -248,7 +310,29 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
       isInFlight: () => false,
       maxConcurrent: 2,
     });
-    assert.deepEqual(picked.map((t) => t.tileId), [1, 2]);
+    assert.deepEqual(picked.map((t) => t.tileId), [2, 1]);
+    // Without forward direction, equal-SSE tiles tie-break deterministically by ascending tileId ([1, 2]).
+    const pickedNoFwd = selectDemandTiles({
+      tiles,
+      eye: [0, 0, 0],
+      vpH: 1000,
+      residentTiles: 0,
+      inFlightCount: 0,
+      hasTile: () => false,
+      isInFlight: () => false,
+      maxConcurrent: 2,
+    });
+    assert.deepEqual(pickedNoFwd.map((t) => t.tileId), [1, 2]);
+
+    // Regression (#13206): in-flight tiles reserve resident slots so residentTiles + inFlightCount never exceeds maxResidentTiles.
+    assert.deepEqual(selectDemandTiles({
+      tiles, eye: [0, 0, 0], vpH: 1000, residentTiles: 95, inFlightCount: 1,
+      maxResidentTiles: 96, maxConcurrent: 2, hasTile: () => false, isInFlight: () => false,
+    }), []);
+    assert.equal(selectDemandTiles({
+      tiles, eye: [0, 0, 0], vpH: 1000, residentTiles: 94, inFlightCount: 1,
+      maxResidentTiles: 96, maxConcurrent: 2, hasTile: () => false, isInFlight: () => false,
+    }).length, 1);
 
     // Non-finite eye components or non-positive vpH return [] rather than NaN-ordered candidates.
     assert.deepEqual(selectDemandTiles({

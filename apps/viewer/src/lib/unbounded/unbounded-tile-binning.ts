@@ -10,9 +10,10 @@
  * memory stays strictly O(1) across 100+ GiB IFC files.
  *
  * Overflow sibling tiles (created when a single voxel exceeds `maxProductsPerTile`)
- * intentionally encode zero-volume `min === max` bounds in the fixed 40-byte `TMT1`
- * tile metadata wire format so distant HLOD box synthesis skips them instead of
- * painting solid cubes over meshed sibling geometry.
+ * keep accurate spatial `[min, max]` bounds across all their products so SSE
+ * demand scoring always detects nearby overflow geometry, while setting
+ * `suppressHlod: true` so distant HLOD box synthesis skips painting redundant
+ * solid cubes over meshed sibling geometry.
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
@@ -95,7 +96,7 @@ export class SpatialTileBinner {
       const yy = Number.isFinite(wz) ? wz : 0;
       const yz = Number.isFinite(wy) ? -wy : 0;
       const unres = prodUnresolvedParent[i]! >>> 0;
-      const cellKey = unres !== 0
+      let cellKey = unres !== 0
         ? `u:${unres}`
         : `${Math.floor(yx / this.tileCellMetres)},${Math.floor(yy / this.tileCellMetres)},${Math.floor(yz / this.tileCellMetres)}`;
 
@@ -105,32 +106,30 @@ export class SpatialTileBinner {
         if (this.activeCellToTile.size >= MAX_ACTIVE_CELLS) {
           this.activeCellToTile.clear();
           this.tileCellMetres = Math.min(512, this.tileCellMetres * 2);
+          if (unres === 0) {
+            cellKey = `${Math.floor(yx / this.tileCellMetres)},${Math.floor(yy / this.tileCellMetres)},${Math.floor(yz / this.tileCellMetres)}`;
+          }
         }
         const isOverflowSibling = prevTile !== undefined;
         tile = {
           tileId: this.tiles.length + 1,
-          min: isOverflowSibling
-            ? [yx, yy, yz]
-            : [yx - PRODUCT_HALF_EXTENT_M, yy - PRODUCT_HALF_EXTENT_M, yz - PRODUCT_HALF_EXTENT_M],
-          max: isOverflowSibling
-            ? [yx, yy, yz]
-            : [yx + PRODUCT_HALF_EXTENT_M, yy + PRODUCT_HALF_EXTENT_M, yz + PRODUCT_HALF_EXTENT_M],
+          min: [yx - PRODUCT_HALF_EXTENT_M, yy - PRODUCT_HALF_EXTENT_M, yz - PRODUCT_HALF_EXTENT_M],
+          max: [yx + PRODUCT_HALF_EXTENT_M, yy + PRODUCT_HALF_EXTENT_M, yz + PRODUCT_HALF_EXTENT_M],
           productCount: 0,
           rgba8,
           sampleProductId: pid,
+          ...(isOverflowSibling ? { suppressHlod: true } : {}),
         };
         this.tiles.push(tile);
         this.activeCellToTile.set(cellKey, tile);
       }
       tile.productCount++;
-      if (tile.max[0] > tile.min[0]) {
-        if (yx - PRODUCT_HALF_EXTENT_M < tile.min[0]) tile.min[0] = yx - PRODUCT_HALF_EXTENT_M;
-        if (yy - PRODUCT_HALF_EXTENT_M < tile.min[1]) tile.min[1] = yy - PRODUCT_HALF_EXTENT_M;
-        if (yz - PRODUCT_HALF_EXTENT_M < tile.min[2]) tile.min[2] = yz - PRODUCT_HALF_EXTENT_M;
-        if (yx + PRODUCT_HALF_EXTENT_M > tile.max[0]) tile.max[0] = yx + PRODUCT_HALF_EXTENT_M;
-        if (yy + PRODUCT_HALF_EXTENT_M > tile.max[1]) tile.max[1] = yy + PRODUCT_HALF_EXTENT_M;
-        if (yz + PRODUCT_HALF_EXTENT_M > tile.max[2]) tile.max[2] = yz + PRODUCT_HALF_EXTENT_M;
-      }
+      if (yx - PRODUCT_HALF_EXTENT_M < tile.min[0]) tile.min[0] = yx - PRODUCT_HALF_EXTENT_M;
+      if (yy - PRODUCT_HALF_EXTENT_M < tile.min[1]) tile.min[1] = yy - PRODUCT_HALF_EXTENT_M;
+      if (yz - PRODUCT_HALF_EXTENT_M < tile.min[2]) tile.min[2] = yz - PRODUCT_HALF_EXTENT_M;
+      if (yx + PRODUCT_HALF_EXTENT_M > tile.max[0]) tile.max[0] = yx + PRODUCT_HALF_EXTENT_M;
+      if (yy + PRODUCT_HALF_EXTENT_M > tile.max[1]) tile.max[1] = yy + PRODUCT_HALF_EXTENT_M;
+      if (yz + PRODUCT_HALF_EXTENT_M > tile.max[2]) tile.max[2] = yz + PRODUCT_HALF_EXTENT_M;
       if (yx - PRODUCT_HALF_EXTENT_M < this.gMinX) this.gMinX = yx - PRODUCT_HALF_EXTENT_M;
       if (yy - PRODUCT_HALF_EXTENT_M < this.gMinY) this.gMinY = yy - PRODUCT_HALF_EXTENT_M;
       if (yz - PRODUCT_HALF_EXTENT_M < this.gMinZ) this.gMinZ = yz - PRODUCT_HALF_EXTENT_M;

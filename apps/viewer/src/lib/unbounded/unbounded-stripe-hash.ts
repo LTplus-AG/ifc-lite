@@ -16,10 +16,10 @@ export const STRIPE_INTERVAL_BYTES = 64 * 1024 * 1024;
 export const STRIPE_SAMPLE_BYTES = 64 * 1024;
 export const MAX_WARM_REVALIDATE_STRIPES = 64;
 
-const FNV1A64_OFFSET = 0xcbf29ce484222325n;
-const FNV1A64_PRIME = 0x00000100000001b3n;
-const U64_MASK = 0xffffffffffffffffn;
-const MAX_SAMPLE_POINTS = 2048;
+const FNV32_OFFSET_A = 0x811c9dc5;
+const FNV32_PRIME_A = 0x01000193;
+const FNV32_OFFSET_B = 0x9e3779b9;
+const FNV32_PRIME_B = 0x85ebca6b;
 
 /** Compute the expected number of 64 MiB stripes for a file of `fileSize` bytes. */
 export function expectedStripeCount(fileSize: number): number {
@@ -28,19 +28,19 @@ export function expectedStripeCount(fileSize: number): number {
 }
 
 /**
- * Deterministic 64-bit FNV-1a sample hash over the first `STRIPE_SAMPLE_BYTES`
- * of a stripe buffer (or the whole buffer when shorter).
+ * Deterministic 64-bit dual-lane FNV-1a hash over every byte of the first
+ * `STRIPE_SAMPLE_BYTES` of a stripe buffer (or the whole buffer when shorter).
  */
 export function hashStripeSample(bytes: Uint8Array): string {
   const len = Math.min(bytes.length, STRIPE_SAMPLE_BYTES);
-  let h = FNV1A64_OFFSET ^ BigInt(len);
-  h = (h * FNV1A64_PRIME) & U64_MASK;
-  const step = Math.max(1, Math.floor(len / MAX_SAMPLE_POINTS));
-  for (let i = 0; i < len; i += step) {
-    h ^= BigInt(bytes[i]!);
-    h = (h * FNV1A64_PRIME) & U64_MASK;
+  let ha = Math.imul(FNV32_OFFSET_A ^ len, FNV32_PRIME_A);
+  let hb = Math.imul(FNV32_OFFSET_B ^ len, FNV32_PRIME_B);
+  for (let i = 0; i < len; i++) {
+    const b = bytes[i]!;
+    ha = Math.imul(ha ^ b, FNV32_PRIME_A);
+    hb = Math.imul(hb ^ (b ^ (i & 0xff)), FNV32_PRIME_B);
   }
-  return h.toString(16).padStart(16, '0');
+  return `${(ha >>> 0).toString(16).padStart(8, '0')}${(hb >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 /**

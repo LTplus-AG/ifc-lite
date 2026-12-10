@@ -55,10 +55,15 @@ export interface UnboundedTileMeta {
   rgba8: number;
   /** First sampled product expressId in this tile (for deterministic focus/pick tests). */
   sampleProductId: number;
+  /** When true (overflow sibling tile in an already-boxed voxel), skip coarse HLOD proxy emission while keeping true spatial bounds for SSE demand scoring. */
+  suppressHlod?: boolean;
 }
 
-const TILE_META_STRIDE = 40; // 10 * 4 bytes
-const TILE_META_MAGIC = 0x544D5431; // 'TMT1'
+const TILE_META_STRIDE_V1 = 40; // 10 * 4 bytes
+const TILE_META_STRIDE = 44; // 11 * 4 bytes (adds u32 flags)
+const TILE_META_MAGIC_V1 = 0x544D5431; // 'TMT1'
+const TILE_META_MAGIC = 0x544D5432; // 'TMT2'
+const TILE_META_FLAG_SUPPRESS_HLOD = 1;
 const TILE_BLOB_MAGIC_V1 = 0x55544C31; // 'UTL1'
 const TILE_BLOB_MAGIC = 0x55544C32; // 'UTL2' (carries optional 64-bit prototype hash per instance group)
 
@@ -70,13 +75,14 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
   u32[1] = tiles.length;
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i]!;
-    const base = 2 + i * 10;
+    const base = 2 + i * 11;
     u32[base] = t.tileId >>> 0;
     f32[base + 1] = t.min[0]; f32[base + 2] = t.min[1]; f32[base + 3] = t.min[2];
     f32[base + 4] = t.max[0]; f32[base + 5] = t.max[1]; f32[base + 6] = t.max[2];
     u32[base + 7] = t.productCount >>> 0;
     u32[base + 8] = t.rgba8 >>> 0;
     u32[base + 9] = t.sampleProductId >>> 0;
+    u32[base + 10] = t.suppressHlod ? TILE_META_FLAG_SUPPRESS_HLOD : 0;
   }
   return buf;
 }
@@ -84,15 +90,25 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
 export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | null {
   if (buf.byteLength < 8) return null;
   const u32 = new Uint32Array(buf, 0, 2);
-  if (u32[0] !== TILE_META_MAGIC) return null;
+  const magic = u32[0];
+  if (magic !== TILE_META_MAGIC && magic !== TILE_META_MAGIC_V1) return null;
+  const hasFlags = magic === TILE_META_MAGIC;
+  const stride = hasFlags ? TILE_META_STRIDE : TILE_META_STRIDE_V1;
+  const words = hasFlags ? 11 : 10;
   const n = u32[1]!;
-  if (8 + n * TILE_META_STRIDE > buf.byteLength) return null;
-  const bodyU32 = new Uint32Array(buf, 0, 2 + n * 10);
-  const bodyF32 = new Float32Array(buf, 0, 2 + n * 10);
+  if (8 + n * stride > buf.byteLength) return null;
+  const bodyU32 = new Uint32Array(buf, 0, 2 + n * words);
+  const bodyF32 = new Float32Array(buf, 0, 2 + n * words);
   const out: UnboundedTileMeta[] = new Array(n);
   for (let i = 0; i < n; i++) {
-    const base = 2 + i * 10;
-    out[i] = {
+    const base = 2 + i * words;
+    let suppressHlod = false;
+    if (hasFlags) {
+      const flags = bodyU32[base + 10]! >>> 0;
+      if ((flags & ~TILE_META_FLAG_SUPPRESS_HLOD) !== 0) return null;
+      suppressHlod = (flags & TILE_META_FLAG_SUPPRESS_HLOD) !== 0;
+    }
+    const meta: UnboundedTileMeta = {
       tileId: bodyU32[base]! >>> 0,
       min: [bodyF32[base + 1]!, bodyF32[base + 2]!, bodyF32[base + 3]!],
       max: [bodyF32[base + 4]!, bodyF32[base + 5]!, bodyF32[base + 6]!],
@@ -100,6 +116,8 @@ export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | nu
       rgba8: bodyU32[base + 8]! >>> 0,
       sampleProductId: bodyU32[base + 9]! >>> 0,
     };
+    if (suppressHlod) meta.suppressHlod = true;
+    out[i] = meta;
   }
   return out;
 }

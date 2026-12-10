@@ -73,30 +73,27 @@ const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 
 describe('Sheet exports carry the user markups (#13208)', () => {
   it('draws areas, text boxes and clouds inside the clipped viewport group, on the cut they were drawn over', async () => {
-    const svg = await exportSvg(true);
-    // The clipped group closes with the blank line before the frame.
-    const open = svg.indexOf('<g id="drawing-content" clip-path="url(#viewport-clip)">');
-    assert.ok(open >= 0, 'the sheet has a clipped drawing-content group');
-    const close = svg.indexOf('\n  </g>\n\n', open);
-    assert.ok(close > open, 'the clipped group closes before the frame');
-    const content = svg.slice(open, close);
-    for (const id of ['polygon-area-measurements', 'text-annotations', 'cloud-annotations']) {
-      assert.ok(content.includes(`<g id="${id}">`), `${id} is inside the viewport clip`);
-    }
+    const doc = new DOMParser().parseFromString(await exportSvg(true), 'image/svg+xml');
+    assert.equal(doc.querySelector('parsererror'), null);
+    const clipped = (selector: string) => {
+      const el = doc.querySelector(`#drawing-content[clip-path="url(#viewport-clip)"] ${selector}`);
+      assert.ok(el, `${selector} is inside the viewport clip`);
+      return el;
+    };
 
     // The cut square's outline is the paper position of SQUARE, vertex by vertex.
-    const outline = numbers(content.match(/<g id="polygon-outlines">\s*<path d="([^"]+)"/)?.[1] ?? '');
+    const outline = numbers(clipped('#polygon-outlines path').getAttribute('d') ?? '');
     assert.equal(outline.length, 8);
     const paper = [0, 2, 4, 6].map((i) => ({ x: outline[i], y: outline[i + 1] }));
 
-    const area = numbers(content.match(/<g id="polygon-area-measurements">\s*<polygon points="([^"]+)"/)?.[1] ?? '');
+    const area = numbers(clipped('#polygon-area-measurements polygon').getAttribute('points') ?? '');
     assert.equal(area.length, 8);
     paper.forEach((p, i) => assert.ok(near(area[2 * i], p.x) && near(area[2 * i + 1], p.y), `area vertex ${i} on the cut: ${area} vs ${outline}`));
 
-    const box = content.match(/<g id="text-annotations">\s*<rect x="([^"]+)" y="([^"]+)"/);
-    assert.ok(box && near(Number(box[1]), paper[0].x) && near(Number(box[2]), paper[0].y), 'the text box is anchored at its drawing position');
+    const box = clipped('#text-annotations rect');
+    assert.ok(near(Number(box.getAttribute('x')), paper[0].x) && near(Number(box.getAttribute('y')), paper[0].y), 'the text box is anchored at its drawing position');
 
-    const cloud = numbers(content.match(/<g id="cloud-annotations">\s*<path d="([^"]+)"/)?.[1] ?? '');
+    const cloud = numbers(clipped('#cloud-annotations path').getAttribute('d') ?? '');
     // `M x y` then `A r r 0 0 sweep x y` per scallop: the endpoints run around the rectangle's corners.
     const ends = [{ x: cloud[0], y: cloud[1] }];
     for (let i = 2; i + 6 < cloud.length; i += 7) ends.push({ x: cloud[i + 5], y: cloud[i + 6] });

@@ -35,10 +35,10 @@ describe('drawing export omissions (#5850)', () => {
     for (const kind of ['measurements', 'areas', 'texts', 'clouds'] as const) {
       const content = { ...empty, markupCounts: { ...empty.markupCounts, [kind]: 1 } };
       assert.deepEqual(await omissions(content, 'pdf'), ['markups'], kind);
-      const dxf = kind === 'measurements' ? ['markups'] : [];
-      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'pdf'), dxf, `${kind} sheet PDF`);
-      assert.deepEqual(await omissions(content, 'dxf'), dxf, kind);
-      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), dxf, `${kind} sheet`);
+      const expected = kind === 'measurements' ? ['markups'] : [];
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'pdf'), expected, `${kind} sheet PDF`);
+      assert.deepEqual(await omissions(content, 'dxf'), expected, kind);
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), expected, `${kind} sheet`);
     }
   });
 
@@ -69,10 +69,6 @@ describe('drawing export omissions (#5850)', () => {
     const content = { ...empty, visibleUnderlayCount: 2 };
     assert.deepEqual(await omissions(content, 'pdf'), []);
     assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'pdf'), []);
-    // The sheet PDF is drawn from the sheet SVG, which carries the text boxes (#13208).
-    assert.deepEqual(await omissions({
-      ...content, sheetScale: 50, markupCounts: { ...empty.markupCounts, texts: 1 },
-    }, 'pdf'), []);
     assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), []);
     const raster = { ...content, visibleRasterReferenceCount: 1 };
     assert.deepEqual(await omissions(raster, 'dxf'), ['rasterReferences']);

@@ -186,7 +186,7 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
         const sharesDevice = session?.device === next.device;
         next.detach();
         if (!sharesDevice) {
-          next.device.close().catch(() => { /* already closed / gone */ });
+          next.device.close().catch(() => { /* swallow-ok: HID device may already be closed or disconnected */ });
         }
         return;
       }
@@ -294,5 +294,3 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
     };
   }, [isInitialized, useDriver]);
 }
-
-export default useSpaceMouseControls;

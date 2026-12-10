@@ -132,8 +132,12 @@ export async function fetchClassInfo(ifcType: string): Promise<BsddClassInfo | n
     if (info.classProperties.length === 0) {
       const propsRaw = await fetchJson<Record<string, unknown>>(
         `${BSDD_API}/api/Class/Properties/v1?ClassUri=${encodeURIComponent(uri)}`,
-      ).catch(() => null);
-      const propsList = propsRaw?.classProperties as Array<Record<string, unknown>> | undefined;
+      ).catch((err) => {
+        console.warn('[bsdd] Class properties lookup failed:', err);
+        return null;
+      });
+      if (!propsRaw) return info; // Retry the missing properties on the next lookup.
+      const propsList = propsRaw.classProperties as Array<Record<string, unknown>> | undefined;
       if (propsList && propsList.length > 0) {
         info = { ...info, classProperties: propsList.map((p) => mapProperty(p, true)) };
       }

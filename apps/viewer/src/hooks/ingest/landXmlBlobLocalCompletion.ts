@@ -60,7 +60,7 @@ async function awaitWhileCurrent<T>(isCurrent: () => boolean, callback: () => T 
     if (cancellationPoll !== undefined) clearInterval(cancellationPoll);
     // A held callback may reject after cancellation won the race. Attach a
     // handler now so its late outcome cannot become an unhandled rejection.
-    void callbackResult.catch(() => undefined);
+    void callbackResult.catch(() => { /* swallow-ok: late rejection after cancellation won the race */ });
   }
 }
 

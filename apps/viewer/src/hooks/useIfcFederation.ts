@@ -517,5 +517,3 @@ export function useIfcFederation(
     realignFederation,
   };
 }
-
-export default useIfcFederation;

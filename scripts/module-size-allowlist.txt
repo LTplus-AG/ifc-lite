@@ -188,9 +188,9 @@
    437 packages/extensions/src/testing/runner.ts
    638 packages/geometry/src/coordinate-handler.ts
   1542 packages/geometry/src/geometry-parallel.ts
-  1692 packages/geometry/src/geometry.worker.ts
+  1298 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
-  1531 packages/geometry/src/index.ts
+  1318 packages/geometry/src/index.ts
    625 packages/geometry/src/native-bridge.ts
    904 packages/ids/src/audit/ifc-schema/index.ts
    411 packages/ids/src/audit/structural/index.ts

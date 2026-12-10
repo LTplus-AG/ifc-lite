@@ -10133,8 +10133,8 @@
    "error": "Georeferencing was not exported: Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written."
   },
   {
-   "name": "renamed-member-with-an-unwritable-edit-left-out-of-its-set",
-   "why": "UPDATE_ATTRIBUTE renames enumerated member #20 from Status to Phase, UPDATE_POSITIONAL_ATTRIBUTE gives it a typed value with no STEP spelling, then UPDATE_PROPERTY edits Status, so the regenerated set replaces nothing and #20 is read as a live member (#12585 review): reading the member as the export writes it fails as writing it would, rather than reading it under its source name, letting the Status edit replace it and leaving the rename and the refused edit out of the file unreported.",
+   "name": "renamed-member-with-an-unwritable-edit-refused-at-write-time",
+   "why": "UPDATE_ATTRIBUTE renames enumerated member #20 from Status to Phase, UPDATE_POSITIONAL_ATTRIBUTE gives it a typed value with no STEP spelling, then UPDATE_PROPERTY edits Status (#12585 review): live-member collection keeps #20 under its session Name Phase after serialization fails (rather than dropping it or falling back to Status), and the writer then refuses the unwritable edit when preparing the retained record for output.",
    "source": "enumerated",
    "log": {
     "modelId": "model",

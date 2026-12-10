@@ -241,10 +241,16 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
         let source = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET");
         let items = source.as_ref().and_then(|(_, attrs)| attrs.get(HAS_PROPERTIES_SLOT)?.as_arr()).unwrap_or(&[]);
+        let mut first_index = HashMap::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            if let JsVal::Num(n) = item {
+                first_index.entry(*n as u32).or_insert(index);
+            }
+        }
         members
             .iter()
             .map(|m| {
-                let index = items.iter().position(|item| matches!(item, JsVal::Num(n) if *n as u32 == m.id)).unwrap_or(usize::MAX);
+                let index = first_index.get(&m.id).copied().unwrap_or(usize::MAX);
                 self.row(set, index, &m.ty, &m.attrs, &m.name)
             })
             .collect()

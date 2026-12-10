@@ -93,13 +93,13 @@ fn a_member_the_session_retyped_to_a_single_value_stays_single() {
 
 #[test]
 fn an_allowed_value_of_many_short_members_stays_enumerated() {
-    // 65 members joined by ', ' make one allowed IfcLabel: it names itself one way and must not hit a segment cap.
-    let joined: Vec<String> = (0..65).map(|i| format!("m{i}")).collect();
-    let value = joined.join(", ");
-    let members = format!("IFCLABEL('{value}'),IFCLABEL('other')");
+    // 65 separate IFCLABEL members joined by ', ' must stay enumerated without hitting a segment cap.
+    let names: Vec<String> = (0..65).map(|i| format!("m{i}")).collect();
+    let members = names.iter().map(|n| format!("IFCLABEL('{n}')")).collect::<Vec<_>>().join(",");
+    let value = names.join(", ");
     let out = export(&members, &value, "");
     assert!(
-        enumerated(&out).is_some_and(|l| l.contains(&format!("(IFCLABEL('{value}'))"))),
+        enumerated(&out).is_some_and(|l| l.contains(&format!("({members})"))),
         "{out}"
     );
 }

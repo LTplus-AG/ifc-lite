@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Unit tests for `enumerated_tokens` and `pset_lines` parity with TS
-//! `enumeratedValueTokens` (explicit `data_type` + `valueType` checks).
+//! `enumeratedValueTokens` (explicit `data_type` + `valueType` checks, #12552).
 
 use serde_json::Value;
 

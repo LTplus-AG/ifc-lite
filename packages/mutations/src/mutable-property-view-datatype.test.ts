@@ -61,4 +61,40 @@ describe('MutablePropertyView.setProperty — dataType round-trip', () => {
     const live = view.getPropertyMutation(7, 'Pset_WallCommon', 'FireRating');
     expect(live?.dataType).toBeUndefined();
   });
+
+  it('preserves member dataType in createPropertySet on both the stored property and its PropertyMutation', () => {
+    const view = new MutablePropertyView(null, 'model-1');
+    view.createPropertySet(8, 'Pset_WallCommon', [
+      { name: 'Status', value: 'EXISTING', type: PropertyValueType.String, dataType: 'IfcText' },
+      { name: 'Plain', value: 'A', type: PropertyValueType.String },
+    ]);
+
+    const props = view.getForEntity(8).find((s) => s.name === 'Pset_WallCommon')?.properties ?? [];
+    expect(props.find((p) => p.name === 'Status')?.dataType).toBe('IfcText');
+    expect(props.find((p) => p.name === 'Plain')?.dataType).toBeUndefined();
+    expect(view.getPropertyMutation(8, 'Pset_WallCommon', 'Status')?.dataType).toBe('IfcText');
+    expect(view.getPropertyMutation(8, 'Pset_WallCommon', 'Plain')?.dataType).toBeUndefined();
+  });
+
+  it('forwards dataType through importMutations for UPDATE_PROPERTY, CREATE_PROPERTY, and CREATE_PROPERTY_SET', () => {
+    const source = new MutablePropertyView(null, 'model-1');
+    source.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String, undefined, false, 'IfcText');
+    const exported = source.exportMutations();
+
+    const replayed = new MutablePropertyView(null, 'model-1');
+    replayed.importMutations(exported);
+    expect(replayed.getPropertyMutation(8, 'Pset_WallCommon', 'Status')?.dataType).toBe('IfcText');
+    expect(replayed.getForEntity(8)[0]?.properties[0]?.dataType).toBe('IfcText');
+
+    const fromWire = new MutablePropertyView(null, 'model-1');
+    fromWire.importMutations(JSON.stringify({
+      mutations: [
+        { type: 'UPDATE_PROPERTY', entityId: 8, psetName: 'Pset_WallCommon', propName: 'Status', oldValue: 'NEW', newValue: 'EXISTING', valueType: 0, dataType: 'IfcText' },
+        { type: 'CREATE_PROPERTY_SET', entityId: 9, psetName: 'Pset_WallCommon', newValue: [{ name: 'Status', value: 'EXISTING', type: 0, dataType: 'IfcText' }] },
+      ],
+    }));
+    expect(fromWire.getPropertyMutation(8, 'Pset_WallCommon', 'Status')?.dataType).toBe('IfcText');
+    expect(fromWire.getPropertyMutation(9, 'Pset_WallCommon', 'Status')?.dataType).toBe('IfcText');
+    expect(fromWire.getForEntity(9)[0]?.properties[0]?.dataType).toBe('IfcText');
+  });
 });

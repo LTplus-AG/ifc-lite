@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
@@ -164,6 +165,7 @@ describe('gigabyte-memory-probe helpers', () => {
     const {
       cmdlineMatchesChromeTarget,
       collectDescendantPids,
+      createHwVramTracker,
       parseSmapsRollupBytes,
     } = await import(pathToFileURL(OS_MEM_PATH).href);
 
@@ -196,6 +198,17 @@ describe('gigabyte-memory-probe helpers', () => {
       pssBytes: 3000 * 1024,
       workingSetBytes: 8000 * 1024,
     });
+
+    // Multi-GPU nvidia-smi tracking must baseline each GPU independently so GPU 1 at 8000 MiB never reads as a +7900 MiB delta.
+    const vram = createHwVramTracker();
+    assert.equal(vram.ingestLine('0, 100').deltaBytes, 0);
+    const s2 = vram.ingestLine('1, 8000');
+    assert.equal(s2.deltaBytes, 0, 'baseline reading on second GPU must not inflate delta');
+    assert.equal(s2.usedBytes, 8100 * 1048576);
+    const s3 = vram.ingestLine('0, 450');
+    assert.equal(s3.deltaBytes, 350 * 1048576, 'real GPU 0 allocation delta must be reported accurately');
+    vram.clear();
+    assert.equal(vram.latest(), null, 'clearing VRAM tracker when nvidia-smi exits must report null');
   });
 
   it('inspects VERIFY_PROPERTIES without triggering lazy cache map getters and falls back to getProperties', async () => {
@@ -251,6 +264,11 @@ describe('gigabyte-memory-probe helpers', () => {
     assert.throws(() => validateProbeOptions({ ...baseOpts, port: parseStrictNumber('') }), /--port/);
     assert.throws(() => validateProbeOptions({ ...baseOpts, cores: 2.5 }), /--cores/);
     assert.throws(() => validateProbeOptions({ ...baseOpts, cdpUrl: 'ws://127.0.0.1:9222' }), /--cdp-url/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, zoomFrames: parseStrictNumber('abc') }), /--zoom-frames/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, zoomFrames: -1 }), /--zoom-frames/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, expectedEntities: 0 }), /--expected-entities/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, sampleIds: [10, Number.NaN] }), /--sample-ids/);
+    assert.doesNotThrow(() => validateProbeOptions({ ...baseOpts, zoomFrames: 12, expectedEntities: 500, sampleIds: [10, 42] }));
 
     const consoleLines = ['[error] [Memory] 120 MiB', '[error] RangeError: Invalid typed array length'];
     const oom = classifyProbeFailure({ crashed: false, deviceLost: null, storeError: null, pageErrors: [], timedOut: null, console: consoleLines });
@@ -264,6 +282,8 @@ describe('gigabyte-memory-probe helpers', () => {
 
     const badCli = spawnSync(process.execPath, [CLI_PATH, '--dist', '.', '--fixture', 'x.ifc', '--port', ''], { encoding: 'utf8' });
     assert.equal(badCli.status, 2, 'CLI must exit 2 on empty --port');
+    const emptySampleIds = spawnSync(process.execPath, [CLI_PATH, '--dist', '.', '--fixture', 'x.ifc', '--sample-ids='], { encoding: 'utf8' });
+    assert.equal(emptySampleIds.status, 2, 'CLI must exit 2 on explicit empty --sample-ids=');
   });
 
   it('hardens strict viewer server against malformed URIs, null bytes, traversal, port conflicts, and missing index.html', async () => {
@@ -508,6 +528,409 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(written.stale, undefined, 'old stale result.json must be replaced');
     } finally {
       await new Promise((r) => { badCdp.closeAllConnections?.(); badCdp.close(r); });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('VERIFY_PROPERTIES_ASYNC handles 1.5B-entity external-index stores in O(1) without scanning', async () => {
+    const { VERIFY_PROPERTIES_ASYNC } = await import(pathToFileURL(PAGE_PATH).href);
+    assert.equal(typeof VERIFY_PROPERTIES_ASYNC, 'function', 'VERIFY_PROPERTIES_ASYNC must be exported');
+    const prevStore = globalThis.__ifc_lite_viewer_store__;
+    const ds = {
+      entityCount: 1_500_000_000,
+      sourceByteLength: 100 * 1024 ** 3,
+      entities: { count: 0 },
+      findByGlobalIdAsync: async (g) => (g === '2QuYkH5Hn1oOlgk0OYiOp8' ? 2_500_000_042 : null),
+      getEntityAsync: async (id) => ({ id, globalId: '2QuYkH5Hn1oOlgk0OYiOp8', type: 'IfcWall', name: 'DeepWall', byteOffset: 60 * 1024 ** 3 }),
+      getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [{ name: 'IsExternal', value: true }] }],
+      getQuantitiesAsync: async () => [],
+    };
+    globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: ds }]]) }) };
+    try {
+      const res = await VERIFY_PROPERTIES_ASYNC({
+        requestedGuids: ['2QuYkH5Hn1oOlgk0OYiOp8'],
+        requestedIds: [2_500_000_042],
+        selectedId: 2_500_000_042,
+        expectedEntities: 1_500_000_000,
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.entityCount, 1_500_000_000);
+      assert.equal(res.entityCountMatch, true);
+      assert.equal(res.samples.length, 1);
+      assert.equal(res.samples[0].byteOffset, 60 * 1024 ** 3);
+
+      // Duplicate ID mapping for a distinct second GUID must fail rather than skipping the GUID check.
+      ds.findByGlobalIdAsync = async () => 2_500_000_042;
+      const dupRes = await VERIFY_PROPERTIES_ASYNC({
+        requestedGuids: ['2QuYkH5Hn1oOlgk0OYiOp8', '3QuYkH5Hn1oOlgk0OYiOp9'],
+        requestedIds: [],
+        selectedId: 2_500_000_042,
+        expectedEntities: 1_500_000_000,
+      });
+      assert.equal(dupRes.ok, false, 'mismatched second GUID mapped to same ID must fail verification');
+      assert.deepEqual(dupRes.missingGuids, ['3QuYkH5Hn1oOlgk0OYiOp9']);
+
+      // Serialized VERIFY_PROPERTIES_ASYNC (as run inside page.evaluate without module imports) must work on a standard sync store,
+      // and must also accept external-index entities returning `guid` instead of `globalId`.
+      const standaloneVerify = new Function(`return (${VERIFY_PROPERTIES_ASYNC.toString()});`)();
+      const guidOnlyDs = {
+        entityCount: 1,
+        entities: { count: 0 },
+        findByGlobalIdAsync: async (g) => (g === '30ZWCgJUDEBg2JHAwBEUZv' ? 42 : null),
+        getEntityAsync: async (id) => ({ id, guid: '30ZWCgJUDEBg2JHAwBEUZv', type: 'IfcWall' }),
+        getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [] }],
+        getQuantitiesAsync: async () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: guidOnlyDs }]]) }) };
+      assert.equal((await standaloneVerify({ requestedGuids: ['30ZWCgJUDEBg2JHAwBEUZv'], selectedId: 42 })).ok, true);
+      const syncDs = {
+        entityCount: 1,
+        entities: {
+          count: 1, expressId: new Uint32Array([42]),
+          getGlobalId: () => '30ZWCgJUDEBg2JHAwBEUZv', getTypeName: () => 'IfcWall', getName: () => 'W1',
+        },
+        getEntity: (id) => (id === 42 ? { id: 42 } : null),
+        getProperties: (id) => (id === 42 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: syncDs }]]) }) };
+      const syncRes = await standaloneVerify({ requestedGuids: [], requestedIds: [], selectedId: 42 });
+      assert.equal(syncRes.ok, true, 'standalone serialized VERIFY_PROPERTIES_ASYNC must not reference outer module bindings');
+    } finally {
+      if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+      else globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+
+    const {
+      analyzePngNonBlank,
+      captureMultiAngleScreenshots,
+      evaluateLateOffsetPick,
+      evaluateWarmReopenResult,
+      loadManifestSamples,
+      runLateOffsetPickCheck,
+      waitForUnboundedIndexReady,
+    } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
+    const dir = mkdtempSync(join(tmpdir(), 'manifest-samples-'));
+    try {
+      const mp = join(dir, 'm.json');
+      writeFileSync(mp, JSON.stringify({
+        tiles: 600, totalEntities: 1_600_000_000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 2 },
+          { tile: 30, expressId: 30000010, guid: 'G45', byteOffset: 5 * 1024 ** 3, propSetCount: 2 },
+          { tile: 320, expressId: 320000010, guid: 'G50', byteOffset: 55 * 1024 ** 3, propSetCount: 2 },
+        ],
+      }));
+      const loaded = loadManifestSamples(mp);
+      assert.equal(loaded.expectedEntities, 1_600_000_000);
+      assert.deepEqual(loaded.sampleIds, [10, 30000010, 320000010]);
+      assert.equal(loaded.allSamples.length, 3);
+
+      // A hydrated tile-0 sample must never drop an unhydrated >50 GiB sample (with or without allowNoPsets),
+      // while a hydrated sample within the same >50 GiB milestone is still preferred over an unhydrated sibling.
+      const mpMixed = join(dir, 'mixed-props.json');
+      writeFileSync(mpMixed, JSON.stringify({
+        totalEntities: 1000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 1 },
+          { tile: 320, expressId: 320000010, guid: 'G50', byteOffset: 55 * 1024 ** 3, propSetCount: 0 },
+        ],
+      }));
+      assert.deepEqual(loadManifestSamples(mpMixed, null, { allowNoPsets: false }).sampleIds, [10, 320000010], 'hydrated tile-0 sample must not suppress unhydrated >50 GiB sample');
+      assert.deepEqual(loadManifestSamples(mpMixed, null, { allowNoPsets: true }).sampleIds, [10, 320000010], 'allowNoPsets must retain >50 GiB sample with propSetCount=0');
+      const mpPreferLateHydrated = join(dir, 'prefer-late-hydrated.json');
+      writeFileSync(mpPreferLateHydrated, JSON.stringify({
+        totalEntities: 1000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 1 },
+          { tile: 320, expressId: 320000010, guid: 'G50A', byteOffset: 55 * 1024 ** 3, propSetCount: 0 },
+          { tile: 321, expressId: 321000010, guid: 'G50B', byteOffset: 56 * 1024 ** 3, propSetCount: 2 },
+        ],
+      }));
+      assert.deepEqual(loadManifestSamples(mpPreferLateHydrated).sampleIds, [10, 321000010], 'within >50 GiB milestone, hydrated sample is preferred');
+
+      // Multi-model huge-geometry manifest must select per-file entity count and samples, never totalEntities or totals.entities.
+      const mp2 = join(dir, 'federated.json');
+      writeFileSync(mp2, JSON.stringify({
+        totalEntities: 1100,
+        totals: { entities: 1100 },
+        models: [
+          { file: join(dir, 'campus-m0.ifc'), entities: 500, samples: [{ expressId: 11, guid: 'GM0', byteOffset: 100, propSetCount: 0 }] },
+          { file: join(dir, 'campus-m1.ifc'), entities: 600, samples: [{ expressId: 22, guid: 'GM1', byteOffset: 200, propSetCount: 0 }] },
+        ],
+      }));
+      const m0 = loadManifestSamples(mp2, join(dir, 'campus-m0.ifc'));
+      assert.equal(m0.expectedEntities, 500);
+      assert.deepEqual(m0.sampleIds, [11]);
+      const m1 = loadManifestSamples(mp2, join(dir, 'campus-m1.ifc'));
+      assert.equal(m1.expectedEntities, 600);
+      assert.deepEqual(m1.sampleIds, [22]);
+      assert.throws(() => loadManifestSamples(mp2, join(dir, 'other.ifc')), /none matching fixture/);
+
+      // Late-offset pick validation rejects early-tile picks, targetId with wrong byteOffset, far-later unrelated tiles, and unhydrated properties.
+      const targetByteOffset = 55 * 1024 ** 3;
+      assert.equal(evaluateLateOffsetPick({ id: 10, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false);
+      assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false, 'matching targetId must not bypass wrong early byteOffset');
+      assert.equal(evaluateLateOffsetPick({ id: 900000010, type: 'IfcWall', byteOffset: 95 * 1024 ** 3, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false, 'far-later unrelated tile past upper bound must fail');
+      assert.equal(evaluateLateOffsetPick({ id: 320000099, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, focused: { minExpressId: 320000000, maxExpressId: 320000050 } }).ok, false, 'entity outside focused ID range must fail');
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, false);
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, true);
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: true }).ok, true);
+      // Without a manifest byte offset (--sample-ids only), a pick at targetId/2 with byteOffset=1 outside focused range must fail.
+      assert.equal(evaluateLateOffsetPick({ id: 160000005, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null, focused: { minExpressId: 320000000, maxExpressId: 320000050 } }).ok, false, 'out-of-range targetId/2 pick must fail without manifest byte offset');
+      assert.equal(evaluateLateOffsetPick({ id: 160000005, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, false, 'targetId/2 pick without focused range must fail');
+      assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, true, 'exact targetId match passes without manifest byte offset');
+      const mockNoHookPage = { evaluate: async () => false };
+      assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'late-offset pick check must fail when focusEntityForPick hook is absent and samples were requested');
+      // runLateOffsetPickCheck must resolve the first model's store before state.ifcDataStore (matching VERIFY_PROPERTIES_ASYNC).
+      const prevViewerStore = globalThis.__ifc_lite_viewer_store__;
+      const prevUnbounded = globalThis.__ifc_lite_unbounded__;
+      const staleStore = { getEntityAsync: async () => ({ type: '', byteOffset: 0 }), getPropertiesAsync: async () => [], getQuantitiesAsync: async () => [] };
+      const modelStore = {
+        getEntityAsync: async () => ({ type: 'IfcWall', globalId: 'LATE_GUID', byteOffset: targetByteOffset }),
+        getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [] }],
+        getQuantitiesAsync: async () => [],
+      };
+      let selectedId = null;
+      globalThis.__ifc_lite_viewer_store__ = {
+        getState: () => ({
+          selectedEntityId: selectedId,
+          ifcDataStore: staleStore,
+          models: new Map([['m0', { ifcDataStore: modelStore }]]),
+          setSelectedEntityId: (v) => { selectedId = v; },
+          setSelectedEntity: () => {},
+        }),
+      };
+      globalThis.__ifc_lite_unbounded__ = {
+        focusEntityForPick: (id) => ({ tileId: 320, screenX: 100, screenY: 100, minExpressId: id, maxExpressId: id + 10 }),
+      };
+      try {
+        const mockPickPage = {
+          evaluate: async (fn, arg) => fn(arg),
+          locator: () => ({ first: () => ({ boundingBox: async () => ({ x: 0, y: 0, width: 800, height: 600 }) }) }),
+          mouse: { click: async () => { selectedId = 320000010; } },
+          waitForTimeout: async () => {},
+        };
+        const pickedRes = await runLateOffsetPickCheck(mockPickPage, [320000010], {
+          targetSample: { expressId: 320000010, byteOffset: targetByteOffset },
+          requireSamples: true,
+        });
+        assert.equal(pickedRes?.ok, true, 'late-offset pick must read metadata/props from first model store before state.ifcDataStore');
+        assert.equal(pickedRes?.pickedGuid, 'LATE_GUID');
+
+        // VERIFY_PROPERTIES_ASYNC must reject Unknown sentinel for missing IDs under allowNoPsets=true,
+        // and enforce property presence per-sample via propExpectedIds without rejecting unhydrated late samples.
+        const { VERIFY_PROPERTIES_ASYNC } = await import(pathToFileURL(PAGE_PATH).href);
+        const mixedStore = {
+          entityCount: 2,
+          entities: {
+            count: 2,
+            expressId: [11, 42],
+            getTypeName: (id) => (id === 11 || id === 42 ? 'IfcWall' : 'Unknown'),
+            getGlobalId: (id) => (id === 11 ? 'G11' : id === 42 ? 'G42' : ''),
+            getName: () => '',
+          },
+          getEntity: (id) => (id === 11 || id === 42 ? { type: 'IfcWall', globalId: `G${id}`, name: `W${id}` } : null),
+          getProperties: (id) => (id === 11 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+          getQuantities: () => [],
+        };
+        globalThis.__ifc_lite_viewer_store__ = {
+          getState: () => ({ models: new Map([['m1', { ifcDataStore: mixedStore }]]), ifcDataStore: null }),
+        };
+        const missingUnknown = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [999, 42], selectedId: 42, expectedEntities: 2, allowNoPsets: true,
+        });
+        assert.equal(missingUnknown.ok, false, 'missing ID returning Unknown type sentinel must fail even under allowNoPsets=true');
+        assert.deepEqual(missingUnknown.missingIds, [999]);
+        const mixedPass = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [11, 42], propExpectedIds: [11], selectedId: 42, expectedEntities: 2, allowNoPsets: false,
+        });
+        assert.equal(mixedPass.ok, true, 'mixed manifest passes when hydrated ID has psets and unhydrated late ID resolves cleanly');
+        const allUnhydratedFail = await VERIFY_PROPERTIES_ASYNC({
+          requestedIds: [42], propExpectedIds: [], selectedId: 42, expectedEntities: 2, allowNoPsets: false,
+        });
+        assert.equal(allUnhydratedFail.ok, false, 'all-unhydrated fixture must still fail default mode without --allow-no-psets');
+
+        // 20M-row store without findByGlobalId must NOT enter a full table scan.
+        let scanned = 0;
+        const hugeUnindexed = {
+          entityCount: 20_000_000,
+          entities: {
+            count: 20_000_000,
+            expressId: new Proxy([], { get() { scanned++; return 1; } }),
+            getTypeName: () => 'IfcWall',
+            getGlobalId: () => '',
+          },
+        };
+        globalThis.__ifc_lite_viewer_store__ = {
+          getState: () => ({ models: new Map([['m1', { ifcDataStore: hugeUnindexed }]]), ifcDataStore: null }),
+        };
+        const noScan = await VERIFY_PROPERTIES_ASYNC({
+          requestedGuids: ['MISSING_GUID'], selectedId: 1, expectedEntities: 20_000_000,
+        });
+        assert.equal(scanned, 0, '20M-row store without findByGlobalId must skip linear table scan');
+        assert.deepEqual(noScan.missingGuids, ['MISSING_GUID']);
+      } finally {
+        if (prevViewerStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+        else globalThis.__ifc_lite_viewer_store__ = prevViewerStore;
+        if (prevUnbounded === undefined) delete globalThis.__ifc_lite_unbounded__;
+        else globalThis.__ifc_lite_unbounded__ = prevUnbounded;
+      }
+
+      // loadManifestSamples must keep an independent unhydrated EOF sample at 105 GiB even when 55 GiB is hydrated.
+      const eofManifestPath = join(dir, 'eof-mixed-manifest.json');
+      const G = 1024 ** 3;
+      writeFileSync(eofManifestPath, JSON.stringify({
+        totalEntities: 1_000_000,
+        samples: [
+          { expressId: 10, guid: 'G0', tile: 0, byteOffset: 256, propSetCount: 2 },
+          { expressId: 55, guid: 'G55', tile: 50, byteOffset: 55 * G, propSetCount: 2 },
+          { expressId: 105, guid: 'G105', tile: 100, byteOffset: 105 * G, propSetCount: 0 },
+        ],
+      }));
+      const eofLoaded = loadManifestSamples(eofManifestPath, null, { allowNoPsets: false });
+      assert.deepEqual(eofLoaded.sampleIds, [10, 55, 105], 'EOF sample at 105 GiB must be retained independently of 55 GiB hydrated sample');
+      assert.deepEqual(eofLoaded.propExpectedIds, [10, 55], 'propExpectedIds tracks only hydrated samples');
+
+      // Already-selected hydrated EOF sample at 6 GiB must stay last even when an unseen 3.5 GiB hydrated sample is appended.
+      const eofOrderPath = join(dir, 'eof-order-manifest.json');
+      writeFileSync(eofOrderPath, JSON.stringify({
+        totalEntities: 500_000,
+        samples: [
+          { expressId: 1, guid: 'G1', tile: 0, byteOffset: 256, propSetCount: 1 },
+          { expressId: 2, guid: 'G2', tile: 3, byteOffset: 3.5 * G, propSetCount: 1 },
+          { expressId: 3, guid: 'G3', tile: 6, byteOffset: 6 * G, propSetCount: 1 },
+        ],
+      }));
+      const eofOrdered = loadManifestSamples(eofOrderPath, null, { allowNoPsets: false });
+      assert.deepEqual(eofOrdered.sampleIds, [1, 2, 3], 'EOF sample at 6 GiB must stay last while retaining 3.5 GiB hydrated sample');
+      assert.equal(await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: false }), null, 'non-unbounded load allows absent index hook');
+      assert.equal((await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: true }))?.ok, false, 'perf.unbounded load must fail when index hook is absent');
+      const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));
+      assert.equal(noCamShots.ok, false, 'multi-angle capture must fail when camera callbacks are unavailable');
+
+      // Warm reopen must fail on missing unbounded hook, cache miss, negative/NaN paint, or >= 1000 ms paint.
+      const passChecks = { orbit: { ok: true }, pick: { ok: true }, properties: { ok: true } };
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: false, warmStats: null, timings: { firstFrameMs: 200, interactiveMs: 250 } }).ok, false);
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: false, firstPaintMs: 250 }, timings: { firstFrameMs: 250, interactiveMs: 300 } }).ok, false);
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 1200 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } }).ok, false);
+      const negWarm = evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: -1 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } });
+      assert.equal(negWarm.ok, false, 'negative firstPaintMs must fail warm reopen check');
+      assert.equal(negWarm.warmUnder1s, false);
+      assert.equal(negWarm.warmPaintMs, null);
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);
+
+      // Frame pacing must reject identical timestamps, any NaN/backward timestamp, and insufficient frames.
+      const { runInteractivityChecks, summarizeFramePacing } = await import(pathToFileURL(PAGE_PATH).href);
+      const dupTs = summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 10, cbMs: 0 }]);
+      assert.equal(dupTs.ok, false, 'duplicate frame timestamps with fps=null must fail pacing check');
+      assert.equal(dupTs.fps, null);
+      const nanTs = summarizeFramePacing([{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }, { ts: Number.NaN, cbMs: 2 }]);
+      assert.equal(nanTs.ok, false, 'any NaN frame timestamp must fail pacing check instead of being discarded');
+      const backTs = summarizeFramePacing([{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }, { ts: 16, cbMs: 2 }]);
+      assert.equal(backTs.ok, false, 'any non-positive interval must fail pacing check');
+      assert.equal(summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 26, cbMs: 4 }]).ok, true);
+
+      // runInteractivityChecks with --guids alone on a 20M-row store exposing sync findByGlobalId must route to VERIFY_PROPERTIES_ASYNC without scanning.
+      let syncScanCalls = 0;
+      const prevSyncStore = globalThis.__ifc_lite_viewer_store__;
+      globalThis.__ifc_lite_viewer_store__ = {
+        getState: () => ({
+          models: new Map([['m1', {
+            ifcDataStore: {
+              entityCount: 20_000_000,
+              findByGlobalId: (g) => (g === 'GUID_SYNC_INDEXED_0001' ? 777 : null),
+              entities: {
+                count: 20_000_000,
+                expressId: new Proxy([], { get() { syncScanCalls++; return 1; } }),
+                getTypeName: () => 'IfcWall',
+                getName: () => 'IndexedWall',
+                getGlobalId: () => 'GUID_SYNC_INDEXED_0001',
+              },
+              getProperties: (id) => (id === 777 ? [{ name: 'Pset_WallCommon', properties: [{ name: 'LoadBearing', value: true }] }] : []),
+              getQuantities: () => [],
+            },
+          }]]),
+          ifcDataStore: null,
+        }),
+      };
+      try {
+        const { ARM_PICK, READ_PICK } = await import(pathToFileURL(fileURLToPath(new URL('./huge-geometry-page.mjs', import.meta.url))).href);
+        const mockSyncPage = {
+          evaluate: async (fn, arg) => {
+            if (arg && typeof arg === 'object' && 'kind' in arg) return [{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }];
+            if (fn === ARM_PICK) return undefined;
+            if (fn === READ_PICK) return { hit: true, id: 777, ms: 1 };
+            return fn(arg);
+          },
+          locator: () => ({ first: () => ({ boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }) }) }),
+          mouse: { click: async () => {} },
+          waitForTimeout: async () => {},
+        };
+        const res = await runInteractivityChecks(mockSyncPage, { orbitFrames: 2, guids: ['GUID_SYNC_INDEXED_0001'] });
+        assert.equal(syncScanCalls, 0, 'store with sync findByGlobalId must route to async verifier and avoid 20M-row scan');
+        assert.equal(res.properties?.ok, true);
+        assert.equal(res.properties?.samples?.[0]?.id, 777);
+      } finally {
+        if (prevSyncStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+        else globalThis.__ifc_lite_viewer_store__ = prevSyncStore;
+      }
+
+      // Pure smooth sky gradient spanning >6 quantized colors must fail non-blank geometry check, while faceted blocks over it must pass.
+      const writeRgbPng = (filePath, w, h, paint) => {
+        const raw = Buffer.alloc(h * (1 + w * 3));
+        for (let y = 0; y < h; y++) {
+          const row = y * (1 + w * 3);
+          raw[row] = 0;
+          for (let x = 0; x < w; x++) {
+            const [r, g, b] = paint(x, y, w, h);
+            raw[row + 1 + x * 3] = r; raw[row + 2 + x * 3] = g; raw[row + 3 + x * 3] = b;
+          }
+        }
+        const chunk = (type, data) => {
+          const b = Buffer.alloc(12 + data.length);
+          b.writeUInt32BE(data.length, 0); b.write(type, 4, 'ascii'); data.copy(b, 8);
+          return b;
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+        writeFileSync(filePath, Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+        ]));
+      };
+      const gradPng = join(dir, 'gradient-blank.png');
+      writeRgbPng(gradPng, 320, 180, (_x, y, _w, h) => {
+        const v = Math.round((y / (h - 1)) * 120);
+        return [130 + v, 135 + v, 140 + v];
+      });
+      const gradStats = analyzePngNonBlank(gradPng);
+      assert.ok(gradStats.uniqueColors >= 6, 'gradient spans >= 6 quantized colors');
+      assert.equal(gradStats.ok, false, 'smooth background gradient without geometry edges must fail non-blank check');
+
+      const geomPng = join(dir, 'shaded-geom.png');
+      writeRgbPng(geomPng, 320, 180, (x, y, _w, h) => {
+        const v = Math.round((y / (h - 1)) * 120);
+        if (x >= 100 && x < 220 && y >= 50 && y < 130) {
+          const face = ((x >> 4) + (y >> 4)) & 3;
+          return [40 + face * 50, 80 + face * 35, 190 - face * 30];
+        }
+        return [130 + v, 135 + v, 140 + v];
+      });
+      assert.equal(analyzePngNonBlank(geomPng).ok, true, 'shaded geometry over gradient must pass non-blank check');
+
+      // Pre-samples huge-geometry-gen manifest must regenerate rather than being reused without samples.
+      const { generateScenario } = await import(pathToFileURL(fileURLToPath(new URL('./huge-geometry-gen.mjs', import.meta.url))).href);
+      const genDir = join(dir, 'gen-reuse');
+      const first = generateScenario(genDir, { scenario: 'mixed', elements: 4, layout: 'tower', seed: 1, name: 'tiny' });
+      assert.ok(first.models[0].samples.length > 0);
+      const stale = structuredClone(first);
+      delete stale.models[0].samples;
+      writeFileSync(join(genDir, 'tiny.json'), `${JSON.stringify(stale, null, 2)}\n`);
+      const regen = generateScenario(genDir, { scenario: 'mixed', elements: 4, layout: 'tower', seed: 1, name: 'tiny' });
+      assert.equal(Boolean(regen.reused), false, 'manifest missing samples must not be reused');
+      assert.ok(regen.models[0].samples.length > 0);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

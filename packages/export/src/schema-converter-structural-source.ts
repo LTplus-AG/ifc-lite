@@ -7,7 +7,7 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { deterministicGlobalId, getCanonicalEntityName, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { listItems } from './schema-converter-structural-axes.js';
-import { decodeRange } from './source-ref-bounds.js';
+import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { parseStepNumber, skipStepTrivia } from './step-slot-grammar.js';
@@ -60,7 +60,10 @@ export function isSubtype(schema: 'IFC2X3' | 'IFC4', keyword: string | undefined
 export class SourceRecords {
   private readonly keptIdsByType = new Map<string, readonly number[]>();
   private readonly cache = new Map<number, readonly string[] | undefined>();
-  constructor(private readonly store: SourceStore) {}
+  private readonly isReadableSourceRef: ReturnType<typeof createSourceRefReader>;
+  constructor(private readonly store: SourceStore) {
+    this.isReadableSourceRef = createSourceRefReader(store.source);
+  }
 
   hasIndexedRecords(): boolean {
     // @raw-entity-enumeration-ok distinguish a parsed source index from type-only preview input
@@ -132,6 +135,12 @@ export class SourceRecords {
     return id === null ? undefined : this.entry(id)?.type.toUpperCase();
   }
 
+  /** Whether the writer skips an indexed record with unreadable bytes. */
+  private isUnreadable(id: number | null): boolean {
+    const entry = id === null ? undefined : this.entry(id);
+    return entry !== undefined && !this.isReadableSourceRef(entry);
+  }
+
   /** The record's source text, as written. */
   text(id: number): string | undefined {
     const entry = this.entry(id);
@@ -145,6 +154,13 @@ export class SourceRecords {
       this.cache.set(id, entry ? readStepSlots(this.decode(entry))?.slots : undefined);
     }
     return this.cache.get(id);
+  }
+
+  /** The writer skips unreadable relationships and those whose scalar refs name unreadable records. */
+  relationshipSlots(id: number): readonly string[] | undefined {
+    if (this.isUnreadable(id)) return undefined;
+    const args = this.slots(id);
+    return args?.some((slot) => this.isUnreadable(slotRef(slot))) ? undefined : args;
   }
 }
 

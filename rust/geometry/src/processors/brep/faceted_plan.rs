@@ -16,6 +16,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 /// (worse under the per-element worker pool, where this is nested parallelism).
 /// The serial and parallel paths produce byte-identical output: `collect`
 /// preserves index order and each face's f32 result is computed identically.
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads", test))]
 const PAR_FACE_THRESHOLD: usize = 64;
 
 pub(crate) struct FacetedBrepPlan {
@@ -172,18 +173,20 @@ pub(crate) fn lower(
 
 impl FacetedBrepPlan {
     pub(crate) fn evaluate(self) -> Mesh {
-        use rayon::prelude::*;
         let face_data_list = self.faces;
         let rtc_file_units = self.rtc_file_units;
-        // PHASE 2: Triangulate all faces (serial below PAR_FACE_THRESHOLD to
-        // avoid rayon fork-join overhead; both orders are byte-identical).
+        // PHASE 2: Triangulate all faces (serial below PAR_FACE_THRESHOLD and
+        // on single-threaded wasm32, so rayon_core is not linked into the
+        // browser bundle; both orders are byte-identical).
         let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
+        #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
         let face_results: Vec<FaceResult> = if face_data_list.len() < PAR_FACE_THRESHOLD {
             face_data_list
                 .iter()
                 .map(|face| FacetedBrepProcessor::triangulate_face(face, rtc))
                 .collect()
         } else {
+            use rayon::prelude::*;
             // While waiting, this worker may run another element's job, which
             // must not share this product's resource state (#7955).
             crate::resource::detached(|| {
@@ -193,6 +196,11 @@ impl FacetedBrepPlan {
                     .collect()
             })
         };
+        #[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
+        let face_results: Vec<FaceResult> = face_data_list
+            .iter()
+            .map(|face| FacetedBrepProcessor::triangulate_face(face, rtc))
+            .collect();
 
         // PHASE 3: Sequential - Merge all face results into final mesh
         let total_positions: usize = face_results.iter().map(|r| r.positions.len()).sum();

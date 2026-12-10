@@ -30,26 +30,28 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig } from './types.js';
 import { EPSILON } from './math.js';
-import { signedDepth, projectPointForPlane } from './projection-bands.js';
+import { signedDepth, projectPointForPlane } from './projection-depth.js';
 import type { RasterVertex } from './raster-core.js';
-import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
+import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA, pixelArea2 } from './raster-core.js';
 
 /** Identity of an element across federated models, as one exact double. */
 export function ownerKey(modelIndex: number | undefined, expressId: number): number {
   return (modelIndex ?? 0) * 4294967296 + expressId;
 }
 
+// Keep the three nearest faces at the centre, even when they share an owner.
+// The final slot reserves the nearest face from a different element, so a
+// nearest-extent line can still test an occluder after ignoring its own faces.
+const NEAREST_FACES = 3;
+const DEPTH_SLOTS = NEAREST_FACES + 1;
+
 export interface DepthRaster {
-  /** Per-pixel minimum view depth; Infinity where nothing rasterized. */
-  buffer: Float32Array;
-  /** Per pixel, {@link ownerKey} of the element that wrote `buffer`. */
-  owner: Float64Array;
-  /**
-   * Per pixel, the minimum view depth among elements OTHER than `owner`;
-   * Infinity where there is none. Lets a line be tested against everything but
-   * its own element (#12711) without a buffer per element.
-   */
-  other: Float32Array;
+  /** Centre depths and their per-pixel gradients, with four slots per pixel. */
+  depths: Float32Array;
+  gradX: Float32Array;
+  gradY: Float32Array;
+  /** Element identity for each face slot. */
+  owners: Float64Array;
   width: number;
   height: number;
   bounds: Bounds2D;
@@ -152,11 +154,14 @@ export function createDepthRaster(b: Bounds2D, size: DepthRasterSizing): DepthRa
 
   const { width, height } = depthRasterSize(boundsWidth, boundsHeight, size);
 
-  const buffer = new Float32Array(width * height);
-  buffer.fill(Infinity);
-  const owner = new Float64Array(width * height).fill(-1);
-  const other = new Float32Array(width * height).fill(Infinity);
-  return { buffer, owner, other, width, height, bounds: b };
+  const slots = width * height * DEPTH_SLOTS;
+  return {
+    depths: new Float32Array(slots).fill(Infinity),
+    gradX: new Float32Array(slots),
+    gradY: new Float32Array(slots),
+    owners: new Float64Array(slots).fill(-1),
+    width, height, bounds: b,
+  };
 }
 
 /** Rasterize one batch of occluders into `raster`. */
@@ -177,6 +182,9 @@ function rasterizeMesh(
   occluderDepth: number,
   depthBias: number,
 ): void {
+  // A translucent mesh (a glazing pane) does not hide what lies behind it:
+  // its own edges are still drawn, but it writes no depth.
+  if (mesh.color[3] < OPAQUE_ALPHA) return;
   const { positions, indices, origin } = mesh;
   const key = ownerKey(mesh.modelIndex, mesh.expressId);
   const triangleCount = indices.length / 3;
@@ -220,7 +228,7 @@ function rasterizeTriangle(
   depthBias: number,
   key: number,
 ): void {
-  const { buffer, owner, other, width, height, bounds } = raster;
+  const { width, height, bounds } = raster;
 
   const toPixelX = (x: number) => ((x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
   const toPixelY = (y: number) =>
@@ -229,6 +237,16 @@ function rasterizeTriangle(
   const px0 = { x: toPixelX(p0.x), y: toPixelY(p0.y), depth: p0.depth };
   const px1 = { x: toPixelX(p1.x), y: toPixelY(p1.y), depth: p1.depth };
   const px2 = { x: toPixelX(p2.x), y: toPixelY(p2.y), depth: p2.depth };
+
+  // A face seen edge-on has no area in the drawing and covers no pixel. The barycentric test of a zero-area triangle
+  // is rounding noise at pixel coordinates in the hundreds, and wrote the depth of one of its corners into pixels along
+  // it: the sill and head of a window opening hid the wall's own edge along them.
+  const cross = pixelArea2(px0, px1, px2);
+  if (!(Math.abs(cross) > MIN_PIXEL_AREA)) return;
+  // The face's depth gradient over the pixel grid: depth = gx * x + gy * y + c.
+  const e1 = px1.depth - px0.depth, e2 = px2.depth - px0.depth;
+  const gx = Math.fround((e1 * (px2.y - px0.y) - e2 * (px1.y - px0.y)) / cross);
+  const gy = Math.fround((e2 * (px1.x - px0.x) - e1 * (px2.x - px0.x)) / cross);
 
   const minX = Math.max(0, Math.floor(Math.min(px0.x, px1.x, px2.x)));
   const maxX = Math.min(width - 1, Math.ceil(Math.max(px0.x, px1.x, px2.x)));
@@ -248,17 +266,62 @@ function rasterizeTriangle(
           continue;
         }
 
-        const idx = py * width + px;
-        if (depth < buffer[idx]) {
-          // A new nearest from a different element demotes the old nearest to
-          // the runner-up; from the same element the runner-up is unchanged.
-          if (owner[idx] !== key) other[idx] = buffer[idx];
-          buffer[idx] = depth;
-          owner[idx] = key;
-        } else if (owner[idx] !== key && depth < other[idx]) {
-          other[idx] = depth;
-        }
+        retainDepth(raster, py * width + px, Math.fround(depth), key, gx, gy);
       }
     }
   }
+}
+
+function retainDepth(raster: DepthRaster, pixel: number, depth: number, owner: number, gx: number, gy: number): void {
+  const { depths, owners, gradX, gradY } = raster;
+  const first = pixel * DEPTH_SLOTS;
+  const other = first + NEAREST_FACES;
+  if (owner !== owners[first]) {
+    if (depth < depths[first]) {
+      depths[other] = depths[first];
+      owners[other] = owners[first];
+      gradX[other] = gradX[first];
+      gradY[other] = gradY[first];
+    } else if (depth < depths[other]) {
+      depths[other] = depth;
+      owners[other] = owner;
+      gradX[other] = gx;
+      gradY[other] = gy;
+    }
+  }
+
+  for (let slot = first; slot < other; slot++) {
+    const previousDepth = depths[slot];
+    const previousOwner = owners[slot];
+    const previousX = gradX[slot], previousY = gradY[slot];
+    // An equal sample plane from the same owner cannot add another occluder.
+    if (depth === previousDepth && owner === previousOwner && gx === previousX && gy === previousY) return;
+    if (depth >= previousDepth) continue;
+    depths[slot] = depth;
+    owners[slot] = owner;
+    gradX[slot] = gx;
+    gradY[slot] = gy;
+    if (previousDepth === Infinity) return;
+    depth = previousDepth;
+    owner = previousOwner;
+    gx = previousX;
+    gy = previousY;
+  }
+}
+
+/** Test retained faces at the line sample, skipping only the line's nearest-extent owner. */
+export function isDepthSampleVisible(
+  raster: DepthRaster, pixel: number, ox: number, oy: number, lineDepth: number, depthBias: number, owner: number | undefined,
+): boolean {
+  const { depths, owners, gradX, gradY } = raster;
+  const start = pixel * DEPTH_SLOTS;
+  for (let slot = start; slot < start + DEPTH_SLOTS; slot++) {
+    const centre = depths[slot];
+    if (owners[slot] === owner || lineDepth <= centre + depthBias) continue;
+    // Carry a face away from the viewer at the sample. Carrying it nearer
+    // would hide lines that were already visible at the centre depth.
+    const sample = centre + Math.max(0, gradX[slot] * ox + gradY[slot] * oy);
+    if (lineDepth > sample + depthBias) return false;
+  }
+  return true;
 }

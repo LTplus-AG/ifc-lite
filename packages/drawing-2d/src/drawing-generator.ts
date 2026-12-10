@@ -23,12 +23,14 @@ import type {
   ProfileEntry,
   MeshOutline2D,
 } from './types.js';
+import { createSectionConfig } from './section-config.js';
 import { HatchGenerator } from './hatch-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import type { SVGExportOptions } from './svg-exporter.js';
 import { GPUSectionCutter } from './gpu-section-cutter.js';
 import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.js';
 import { DrawingSession } from './drawing-session.js';
+import type { LikeCutKey } from './cut-join.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
 import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 import type { LevelStorey, LevelMarkerOptions } from './level-markers.js';
@@ -73,6 +75,15 @@ export interface GeneratorOptions {
    * can sit behind other geometry and must print dashed.
    */
   extraLines?: DrawingLine[];
+  /**
+   * Which cut polygons draw as one region where they touch (no mitre line at
+   * an L corner, no line across a T): a key per polygon, alike when equal,
+   * `null` never joined. Defaults to `sameMaterialCutKey` (walls, slabs, roofs
+   * and columns, each with its own kind, of one `IfcMaterial` id). `false`
+   * draws every polygon's own outline, as before. Polygons stay one per
+   * element and layer; a joined one carries `DrawingPolygon.outline`.
+   */
+  likeCuts?: LikeCutKey | false;
   /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
   maxPixelSize?: number;
   /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
@@ -234,12 +245,6 @@ export class Drawing2DGenerator {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Create a section configuration from simple parameters
- */
-import { createSectionConfig } from './section-config.js';
-export { createSectionConfig } from './section-config.js';
-
-/**
  * Quick helper to generate a floor plan. `elevation` is the render-frame Y of
  * the cut, or a {@link StoreyCut} height above a storey floor, which is moved
  * into that frame with {@link storeyCutElevation}. With `openingSymbols`, a
@@ -269,13 +274,14 @@ export async function generateFloorPlan(
 }
 
 /**
- * Quick helper to generate a section
+ * Quick helper to generate a section or elevation. With `openingSymbols`, a door or window facing the view gets
+ * its dashed opening lines (`planSymbols` of kind `opening-lines`, #13064); see {@link PlanSymbolOptions}.
  */
 export async function generateSection(
   meshes: MeshData[],
   axis: 'x' | 'z',
   position: number,
-  options?: Partial<GeneratorOptions>
+  options?: Partial<GeneratorOptions> & PlanSymbolOptions
 ): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   try {
@@ -286,7 +292,7 @@ export async function generateSection(
       scale: 100,
     });
 
-    return await generator.generate(meshes, config, options);
+    return await generateWithPlanSymbols(meshes, config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

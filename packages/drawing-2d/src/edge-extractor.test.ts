@@ -9,7 +9,7 @@ import { EdgeExtractor } from './edge-extractor.js';
 import { generateFloorPlan } from './drawing-generator.js';
 import { weldVertices } from './edge-weld.js';
 import { SectionCutter } from './section-cutter.js';
-import { getViewDirectionForPlane, projectPointForPlane } from './projection-bands.js';
+import { getViewDirectionForPlane, projectPointForPlane } from './projection-depth.js';
 
 // Plan section at world-Y = 1, matching the pattern used in projection-bands.test.ts.
 const planPlane: SectionPlaneConfig = { axis: 'y', position: 1, flipped: false };
@@ -508,8 +508,22 @@ describe('EdgeExtractor adjacency by position (issue #8161)', () => {
   });
 
   it('ignores a near-collinear sliver whose height is below the weld tolerance', () => {
-    // Quad plus a triangle on its diagonal with a 1e-8 m height (non-zero
-    // area, but under the 4.8e-7 m tolerance at 2 m magnitude).
+    // Quad at y = 2 plus a triangle on its diagonal one float32 ULP (2^-22 m)
+    // high in y (non-zero area, but under the 4.8e-7 m tolerance of y's 2 m
+    // magnitude). The height lies along y, so y's tolerance is the one read.
+    const up = 2 + 2 ** -22;
+    const mesh = rawMesh(
+      [0, 2, 0, 2, 2, 0, 2, 2, 2, 0, 2, 2, 0, 2, 0, 2, 2, 2, 1, up, 1],
+      [0, 1, 2, 0, 2, 3, 4, 5, 6],
+    );
+    expect(typeCounts(new EdgeExtractor().extractEdges(mesh))).toEqual({ boundary: 4 });
+  });
+
+  it('ignores a sliver collinear within float32 precision of its own size, however close its plane is to the origin', () => {
+    // The quad at y = 0 plus a triangle on its diagonal 1e-8 m high in y. y's
+    // own values are all near 0, so its axis tolerance is tiny; but the sliver
+    // is collinear at the 2^-22 precision of its own 2.8 m length, and kept as
+    // a face it would draw its diagonal as a crease and its sides as edges.
     const mesh = rawMesh(
       [0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 2, 0, 0, 0, 2, 0, 2, 1, 1e-8, 1],
       [0, 1, 2, 0, 2, 3, 4, 5, 6],
@@ -518,12 +532,13 @@ describe('EdgeExtractor adjacency by position (issue #8161)', () => {
   });
 
   it('welds a vertex within tolerance of two representatives to the earlier one, across cells', () => {
-    // maxAbs 1 gives tolerance 2^-22; the first two vertices sit 1.8 tolerances
-    // apart (separate representatives, in adjacent cells) and the third lies
-    // within tolerance of both, in the same cell as the SECOND.
+    // The fourth vertex makes 1 the largest |y|, giving a y tolerance of 2^-22;
+    // the first two vertices sit 1.8 tolerances apart in y (separate
+    // representatives, in adjacent cells) and the third lies within tolerance
+    // of both, in the same cell as the SECOND.
     const t = 2 ** -22;
-    expect(weldVertices(new Float32Array([0, -0.9 * t, 1, 0, 0.9 * t, 1, 0, 0, 1])).rep).toEqual(
-      new Uint32Array([0, 1, 0]),
+    expect(weldVertices(new Float32Array([0, -0.9 * t, 1, 0, 0.9 * t, 1, 0, 0, 1, 0, 1, 1])).rep).toEqual(
+      new Uint32Array([0, 1, 0, 3]),
     );
   });
 });

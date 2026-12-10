@@ -142,6 +142,7 @@ export function writeSourceEntityLines(
     if (pass.converting) pass.enums.tessellation.ids = ctx.propertySetContext().allocateExpressId;
     // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
+    if (pass.converting) pass.enums.georef.ids = ctx.propertySetContext().allocateExpressId;
     if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611, the polylines' points
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
@@ -355,6 +356,7 @@ export function writeSourceEntityLines(
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
     for (const line of pass.enums.curves.added()) pass.entities.push(line); // #12611: the points the polylines name
+    pass.entities.push(...pass.enums.georef.added().map((line) => pass.slotFill.apply(line))); // #12564: IFC2X3 only
   }
 }
 

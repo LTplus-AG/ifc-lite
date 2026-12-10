@@ -16,8 +16,9 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { GeometryProcessor, type StreamingGeometryEvent } from '@ifc-lite/geometry';
+import { DEFAULT_HUNG_JOB_TIMEOUT_MS, GeometryProcessor, type StreamingGeometryEvent } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { getGeomWorkerOverride } from '@/store/constants';
 import { chooseGeometryKernel } from '@/store/geometryKernel';
 import { RetainedClient } from '@/lib/retained/retained-client';
 import { beginRetainedLoad } from '@/lib/retained/retainedLoad';
@@ -25,7 +26,9 @@ import { ScriptedHostWorker, complete, published, refused, start, stepFile } fro
 import { planCacheWrite } from '../cacheTier.js';
 import { forwardEntityIndexTo } from '../entityIndexHandoff.js';
 import { createModelLoadActivity } from '../modelLoadCanceller.js';
+import { adaptiveGeometryOptions } from './adaptiveGeometryOptions.js';
 import { beginGeometryKernel, openGeometryEvents, type GeometryEventRequest } from './geometryEventSource.js';
+import type { FastGeometryRun } from './fastPath.js';
 
 const MIB = 1024 * 1024;
 const TIERS = { meshOnlyEnabled: true, minSize: 10 * MIB, maxSourceSize: 150 * MIB, maxMeshOnlySize: 400 * MIB };
@@ -88,6 +91,81 @@ describe('#7955 M2-C geometry event source', () => {
     assert.deepEqual(kernel.cachePlan(plan), plan);
     assert.equal(kernel.serverEnabled, true);
     assert.equal(kernel.refuseSource('ifcx', 1, { modelId: 'm', activity: createModelLoadActivity('m') }), false);
+  });
+
+  it('passes the shared adaptive options with hung-call recovery to the exact stream (#4884)', async (t) => {
+    // Distinct values for every optional source field, so a swapped or dropped field fails below.
+    const input: GeometryEventRequest = {
+      ...request('m'),
+      existingSab: new SharedArrayBuffer(8),
+      sharedRtcOffset: { x: 1, y: 2, z: 3 },
+      sourceFingerprint: new SharedArrayBuffer(16),
+    };
+    const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
+    const processAdaptive = t.mock.method(input.processor, 'processAdaptive', async function* (
+      ..._args: Parameters<GeometryProcessor['processAdaptive']>
+    ) {});
+
+    await drain(openGeometryEvents(kernel, input));
+
+    assert.equal(processAdaptive.mock.callCount(), 1);
+    const [view, options] = processAdaptive.mock.calls[0].arguments;
+    assert.equal(view, input.view);
+    assert.equal(options?.hungJobTimeoutMs, DEFAULT_HUNG_JOB_TIMEOUT_MS);
+    assert.equal(options?.existingSab, input.existingSab);
+    assert.equal(options?.sharedRtcOffset, input.sharedRtcOffset);
+    assert.equal(options?.sourceFingerprint, input.sourceFingerprint);
+    assert.equal(options?.signal, input.signal);
+    assert.equal(options?.trace, input.trace);
+    assert.deepEqual(options, adaptiveGeometryOptions({
+      fileSizeMB: input.fileSizeMB,
+      signal: input.signal,
+      stallPhaseHandle: input.stallPhaseHandle,
+      existingSab: input.existingSab,
+      sharedRtcOffset: input.sharedRtcOffset,
+      onEntityIndex: input.onEntityIndex,
+      sourceFingerprint: input.sourceFingerprint,
+      workerCountOverride: getGeomWorkerOverride(),
+      trace: input.trace,
+    }));
+  });
+
+  it('marks the fast-path first batch on the load trace once (#13126)', async () => {
+    const marks: string[] = [];
+    const trace = { milestone: (name: string) => marks.push(name) } as unknown as GeometryEventRequest['trace'];
+    const batch = { type: 'batch', meshes: [] } as unknown as StreamingGeometryEvent;
+    const fastRun = {
+      events: (async function* () { yield { type: 'start', totalEstimate: 1 } as StreamingGeometryEvent; yield batch; yield batch; })(),
+      cancel() {},
+    } as unknown as FastGeometryRun;
+    const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
+
+    await drain(openGeometryEvents(kernel, { ...request('m'), trace, fastRun }));
+
+    assert.deepEqual(marks, ['geometry.fastPathFirstBatch']);
+  });
+
+  it('a fast-path claim that falls back marks no fast-path first batch (#13126)', async (t) => {
+    const marks: string[] = [];
+    const trace = { milestone: (name: string) => marks.push(name) } as unknown as GeometryEventRequest['trace'];
+    const input: GeometryEventRequest = {
+      ...request('m'),
+      trace,
+      fastRun: {
+        events: { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('spare died')) }) },
+        cancel() {},
+      } as unknown as FastGeometryRun,
+    };
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(input.processor, 'processAdaptive', async function* () {
+      yield { type: 'batch', meshes: [] } as unknown as StreamingGeometryEvent;
+    });
+    const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
+
+    const events = await drain(openGeometryEvents(kernel, input));
+
+    assert.equal(events.length, 1, 'the fallback pipeline still delivers its batch');
+    assert.deepEqual(marks, []);
   });
 
   it('refused products never appear in any batch and are listed with code and origin', async () => {

@@ -84,6 +84,9 @@ export function useDrawingElementPropertiesLookup(
     const getProperties = makePropertiesGetter(models, ifcDataStore, views);
     const cache = new Map<number, ElementData['properties']>();
     for (const polygon of drawing.cutPolygons) cache.set(polygon.entityId, getProperties(polygon.entityId));
+    for (const symbol of drawing.planSymbols ?? []) {
+      if (!cache.has(symbol.entityId)) cache.set(symbol.entityId, getProperties(symbol.entityId));
+    }
     return (entityId: number) => cache.get(entityId);
   }, [drawing, models, views, revision, ifcDataStore, overrideEngine, overridesEnabled]);
 }

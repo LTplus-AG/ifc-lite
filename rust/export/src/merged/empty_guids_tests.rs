@@ -45,7 +45,7 @@ fn records_no_copy_of_a_set_the_emit_loop_withholds_with_its_unified_type() {
         .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
         .collect();
     let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-    let origins = Origin::all(&models, &modes);
+    let origins = Origin::all(&models, &modes, "IFC4", false);
     let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
     let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
     let remap = HashMap::new();
@@ -74,7 +74,7 @@ fn uses_source_order_for_first_local_and_marks_repeated_new_global_id_unknown() 
             .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
             .collect();
         let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-        let origins = Origin::all(&models, &modes);
+        let origins = Origin::all(&models, &modes, "IFC4", false);
         let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
         let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
         let remap = HashMap::new();
@@ -128,7 +128,7 @@ fn plan_models(texts: &[String]) -> Vec<HashMap<u32, u32>> {
         .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
         .collect();
     let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-    let origins = Origin::all(&models, &modes);
+    let origins = Origin::all(&models, &modes, "IFC4", false);
     let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
     let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
     let remap = HashMap::new();
@@ -168,4 +168,115 @@ fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same
         let plans = plan_models(&[file(0, &[line(6, &g, "Wall")]), b.clone(), file(2, &[repeat])]);
         assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(7, onto)])]);
     }
+}
+
+#[test]
+fn updates_a_kept_product_shape_on_adoption_so_later_copies_compare_against_it_13132() {
+    let wall = guid("wall");
+    let wall_model = |position: usize, name: &str, depth: Option<&str>| {
+        let mut lines = vec![
+            "#10=IFCCARTESIANPOINT((0.,0.,0.));".to_string(),
+            "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+            "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+        ];
+        if let Some(d) = depth {
+            lines.extend([
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+                "#21=IFCDIRECTION((0.,0.,1.));".into(),
+                format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+                "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+                "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+            ]);
+        }
+        lines.push(format!("#25=IFCWALL('{wall}',$,'{name}',$,$,$,{},'W-1',.STANDARD.);", if depth.is_some() { "#24" } else { "$" }));
+        file(position, &lines)
+    };
+
+    let plans_diff = plan_models(&[wall_model(0, "Wall", None), wall_model(1, "Wall", Some("3.")), wall_model(2, "Wall", Some("5."))]);
+    assert_eq!(plans_diff[1..], [HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_same = plan_models(&[wall_model(0, "Wall", None), wall_model(1, "Wall", Some("3.")), wall_model(2, "Wall", Some("3."))]);
+    assert_eq!(plans_same[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)])]);
+
+    let minted = deterministic(&format!("{wall}#1"));
+    let minted_wall = |position: usize, d: &str| file(position, &[
+        "#10=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+        "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+        "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+        "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+        "#21=IFCDIRECTION((0.,0.,1.));".into(),
+        format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+        "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+        "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+        format!("#25=IFCWALL('{minted}',$,'Wall (edited)',$,$,$,#24,'W-1',.STANDARD.);"),
+    ]);
+
+    for (matches, d_depth) in [(false, "5."), (true, "3.")] {
+        for use_minted in [false, true] {
+            let d = if use_minted { minted_wall(3, d_depth) } else { wall_model(3, "Wall (edited)", Some(d_depth)) };
+            let plans = plan_models(&[
+                wall_model(0, "Wall", Some("1.")),
+                wall_model(1, "Wall (edited)", None),
+                wall_model(2, "Wall (edited)", Some("3.")),
+                d,
+            ]);
+            let expected = if matches { HashMap::from([(25, 125)]) } else { HashMap::new() };
+            assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(25, 125)]), expected]);
+        }
+    }
+}
+
+#[test]
+fn refuses_shape_adoption_when_placement_frames_differ_13132() {
+    let wall = guid("wall");
+    let wall_model = |position: usize, point: &str, depth: Option<&str>, unset_placement: bool, empty_reps: bool| {
+        let mut lines = vec![
+            "#10=IFCCARTESIANPOINT((0.,0.,0.));".to_string(),
+            "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+            "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            format!("#17=IFCCARTESIANPOINT(({point}));"),
+            "#18=IFCAXIS2PLACEMENT3D(#17,$,$);".into(),
+            "#19=IFCLOCALPLACEMENT($,#18);".into(),
+        ];
+        let rep_slot = if empty_reps {
+            lines.push("#24=IFCPRODUCTDEFINITIONSHAPE($,$,());".into());
+            "#24"
+        } else if let Some(d) = depth {
+            lines.extend([
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+                "#21=IFCDIRECTION((0.,0.,1.));".into(),
+                format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+                "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+                "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+            ]);
+            "#24"
+        } else {
+            "$"
+        };
+        let place_slot = if unset_placement { "$" } else { "#19" };
+        lines.push(format!("#25=IFCWALL('{wall}',$,'Wall',$,$,{place_slot},{rep_slot},'W-1',.STANDARD.);"));
+        file(position, &lines)
+    };
+
+    let plans_mismatch = plan_models(&[
+        wall_model(0, "1.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", Some("3."), true, false),
+        wall_model(2, "1.,0.,0.", Some("5."), false, false),
+        wall_model(3, "1.,0.,0.", Some("7."), false, false),
+    ]);
+    assert_eq!(plans_mismatch[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_identity = plan_models(&[
+        wall_model(0, "0.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", Some("3."), true, false),
+        wall_model(2, "0.,0.,0.", Some("5."), false, false),
+    ]);
+    assert_eq!(plans_identity[1..], [HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_empty_rep = plan_models(&[
+        wall_model(0, "1.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", None, false, true),
+        wall_model(2, "1.,0.,0.", Some("5."), false, false),
+    ]);
+    assert_eq!(plans_empty_rep[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)])]);
 }

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ExpressSchema } from './generator-schema.js';
+import { buildEntityTagMap } from './rust-entity-categories.js';
 
 const U64 = (1n << 64n) - 1n;
 const HASH_MULTIPLIER = 0x9e3779b97f4a7c15n;
@@ -116,10 +117,17 @@ function tryNameTable(names: string[], bucketCount: number): NameTable | undefin
  * comes back `None`. The tables are data, so the lookup is also smaller than
  * the `&str` match in the WASM bundle.
  */
-export function generateTypeNameParser(schema: ExpressSchema): string {
+export function generateTypeNameParser(
+  schema: ExpressSchema,
+  tagByUpper: ReadonlyMap<string, number> = buildEntityTagMap(schema),
+): string {
   const names = schema.entities.map((entity) => entity.name.toUpperCase());
-  const variants = new Map(schema.entities.map((entity) => [entity.name.toUpperCase(), entity.name]));
   const { displacements, slots } = buildNameTable(names);
+  const slotTags = slots.map((name) => {
+    const tag = tagByUpper.get(name);
+    if (tag === undefined) throw new Error(`missing enum tag for ${name}`);
+    return tag;
+  });
   const lengths = names.map((name) => name.length);
   return `    /// Parse IFC type from string (case-insensitive)
     #[allow(clippy::should_implement_trait)]
@@ -138,9 +146,10 @@ export function generateTypeNameParser(schema: ExpressSchema): string {
     }
 
     /// Perfect hash, then an exact compare: a \`&str\` match would test
-    /// every name in turn (#7914). Every slot holds one schema name.
+    /// every name in turn (#7914). Every slot holds one schema name's enum tag.
     fn from_canonical_name(s: &str) -> Option<Self> {
         const DISPLACEMENTS: [u16; ${displacements.length}] = [${displacements.join(', ')}];
+        const SLOT_TAGS: [u16; ${slotTags.length}] = [${slotTags.join(', ')}];
         if !(${Math.min(...lengths)}..=${Math.max(...lengths)}).contains(&s.len()) {
             return None;
         }
@@ -149,11 +158,10 @@ export function generateTypeNameParser(schema: ExpressSchema): string {
         let bucket = (u64::from(high) * ${displacements.length}) >> 32;
         let displacement = u32::from(DISPLACEMENTS[bucket as usize]);
         let mixed = (hash as u32).wrapping_add(displacement.wrapping_mul(high | 1));
-        let ifc_type = match (u64::from(mixed) * ${slots.length}) >> 32 {
-${slots.map((name, slot) => `            ${slot} => Self::${variants.get(name)},`).join('\n')}
-            _ => return None,
-        };
-        (ifc_type.as_str() == s).then_some(ifc_type)
+        let slot = ((u64::from(mixed) * ${slots.length}) >> 32) as usize;
+        let tag = SLOT_TAGS[slot];
+        // SAFETY: Every tag in SLOT_TAGS is emitted in 0..KNOWN_COUNT.
+        (Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })
     }
 
     /// Slots in \`from_canonical_name\`, one per schema name. The registry

@@ -26,7 +26,7 @@ function implicitScale(units: ProjectUnits | undefined, length: number, measure:
 /**
  * The factor of each profile measure, from the declared derived unit when a project has one and from
  * `implicitScale` otherwise. A NaN factor marks a declared
- * unit whose scale cannot be resolved: only scaling a value that inherits it fails (`profileFactor`).
+ * unit whose scale cannot be resolved: the model keeps its own project units.
  */
 export function profileMeasureFactors(
   source: ProjectUnits | undefined, target: ProjectUnits | undefined,

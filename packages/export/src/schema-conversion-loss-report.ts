@@ -11,14 +11,19 @@ import { isStructuralStiffnessConversion, isStructuralAssignmentConversion } fro
 import { NO_ROUND_TRIP, structuralRoundTrip } from './schema-converter-structural-diagnostics.js';
 import { varyingTarget } from './schema-converter-structural-varying.js';
 import { varyingLossEntries } from './schema-conversion-loss-varying.js';
-import { DocumentLinks } from './schema-converter-document-links.js';
+import { DocumentLinks, omitCarriedGeoref } from './schema-converter-document-links.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
 import { addDependentOmissions, entryAfterRestoration } from './schema-conversion-loss-entries.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
 import { spaceBoundariesNotWritten, spaceBoundaryLoss } from './schema-converter-space-boundary.js';
 import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
-import { convertEntityType, attrNameTable, shouldSkipEntity, type IfcSchemaVersion } from './schema-converter.js';
+import {
+  convertEntityType,
+  attrNameTable,
+  shouldSkipEntity,
+  type IfcSchemaVersion,
+} from './schema-converter.js';
 import { BY_NAME_ATTR_REMAP_TYPES } from './schema-converter-attr-remap.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { previewTypedPropertyNames } from './schema-converter-typed-properties.js';
@@ -209,6 +214,7 @@ export interface ConversionLossReport {
 
 /** `sourcePrePasses: false` for a merged, partial or edited export, which runs no source pre-pass: no face set or indexed curve is previewed converted (#12611, #12692), nor a carrier or document link kept (#12709). */
 export interface ConversionLossOptions { sourcePrePasses?: boolean }
+
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
  * Source bytes distinguish populated slots, narrowed sets and values preserved by structural
@@ -228,9 +234,9 @@ export function analyzeConversionLoss(
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
   const dependent = bytes && new Set([...previewUpgradeDependents(bytes, fromSchema, toSchema, boundaryIds), ...orphans ?? []]);
   if (fromSchema !== toSchema) {
-    const prePasses = options.sourcePrePasses !== false;
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
+    const prePasses = options.sourcePrePasses !== false;
     const curves = inventory && prePasses ? previewIndexedCurves(inventory, fromSchema, toSchema) : undefined; // #12611: as the export reads them
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
     try { if (inventory && prePasses) tessellated = previewTessellation(inventory, fromSchema, toSchema, curves?.handled, curves?.listClaims); } catch (error) {
@@ -279,7 +285,7 @@ export function analyzeConversionLoss(
       ? structuralRoundTrip({ entityIndex, deferredEntityIndex, source }, fromSchema, toSchema,
         [...typed.flatMap(([type, ids, info]) => (carrying(type, info) ? ids : [])), ...varying.flatMap(([, ids]) => ids)])
       : NO_ROUND_TRIP;
-    const links = new DocumentLinks();
+    const links = new DocumentLinks(); if (records && prePasses) omitCarriedGeoref(typed, records, fromSchema, toSchema); // #12564: the CRS and map conversion records written as property sets
     try {
       if (records && prePasses) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {

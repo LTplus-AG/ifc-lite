@@ -149,6 +149,11 @@ export function sharedMeshedIds(result: Parameters<typeof collectMeshedIds>[0] &
   return ids;
 }
 
+/** Pre-seed the meshed-id set for a GPU-resident snapshot whose `meshes` array is empty. */
+export function seedSharedMeshedIds(result: object, ids: ReadonlySet<number>): void {
+  meshedIdsByResult.set(result, ids);
+}
+
 /** Geometry-bearing express ids, including entities rendered only through GPU instancing. */
 export function collectMeshedIds(
   geometryResult: {
@@ -159,6 +164,12 @@ export function collectMeshedIds(
   } | null | undefined,
   toLocalId: (id: number) => number = (id) => id,
 ): Set<number> {
+  const seeded = geometryResult ? meshedIdsByResult.get(geometryResult) : undefined;
+  if (seeded && (!geometryResult?.meshes || geometryResult.meshes.length === 0)) {
+    const ids = new Set<number>();
+    for (const id of seeded) ids.add(toLocalId(id));
+    return ids;
+  }
   const ids = new Set<number>();
   for (const mesh of geometryResult?.meshes ?? []) ids.add(toLocalId(mesh.expressId));
   for (const map of [

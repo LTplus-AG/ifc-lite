@@ -19,7 +19,8 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
-import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
+import { ownSurfaceHides } from './smooth-silhouette.js';
+import { buildDepthRaster, createDepthRaster, isDepthSampleVisible, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 export interface VisibilitySegment {
   start: Point2D;
@@ -210,14 +211,21 @@ export class HiddenLineClassifier {
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
     const { samplesPerLine, depthBias } = this.options;
-    // A nearest-extent line is never hidden by its own element (#12711).
-    const owner = line.nearestExtent ? ownerKey(line.modelIndex, line.entityId) : undefined;
+    // A nearest-extent line (#12711) and a curved outline are never hidden by their own element in the raster.
+    const owner = line.nearestExtent || line.ownOccluders ? ownerKey(line.modelIndex, line.entityId) : undefined;
     const lineLength = point2DDistance(line.line.start, line.line.end);
 
     // View depth varies along the line when the producer supplied a
     // per-endpoint `depthEnd` (e.g. a sloped edge); lerp it per sample.
     const depthAt = lineDepthAt(line);
     const pointAt = (t: number) => point2DLerp(line.line.start, line.line.end, t);
+    // A curved outline is tested against other elements in the raster and against its own element exactly
+    // (`ownOccluders`, see `smooth-silhouette.ts`): its own surface lies within a raster pixel of it.
+    const own = line.ownOccluders;
+    const visibleAt = (p: Point2D, t: number) => {
+      const depth = depthAt(t);
+      return !(own && ownSurfaceHides(own, p, depth, depthBias)) && this.sampleVisibility(p, depth, depthBias, owner);
+    };
 
     // A degenerate line gets one sample interval (both endpoints).
     const numSamples = lineLength < EPSILON ? 1 : Math.max(2, samplesPerLine);
@@ -226,7 +234,7 @@ export class HiddenLineClassifier {
     const segments: VisibilitySegment[] = [];
     let currentStart = line.line.start;
     let currentT = 0;
-    let currentVisible = this.sampleVisibility(line.line.start, depthAt(0), depthBias, owner);
+    let currentVisible = visibleAt(line.line.start, 0);
     let visibleCount = currentVisible ? 1 : 0;
 
     for (let i = 1; i <= numSamples; i++) {
@@ -237,7 +245,7 @@ export class HiddenLineClassifier {
       // misreading a fully occluded endpoint as visible (PR #2644 review).
       const point =
         i === numSamples ? line.line.end : pointAt(t);
-      const isVisible = this.sampleVisibility(point, depthAt(t), depthBias, owner);
+      const isVisible = visibleAt(point, t);
 
       if (isVisible) visibleCount++;
 
@@ -253,7 +261,7 @@ export class HiddenLineClassifier {
         let hi = t;
         for (let step = 0; step < bisectionSteps; step++) {
           const mid = (lo + hi) / 2;
-          const midVisible = this.sampleVisibility(pointAt(mid), depthAt(mid), depthBias, owner);
+          const midVisible = visibleAt(pointAt(mid), mid);
           if (midVisible === currentVisible) lo = mid;
           else hi = mid;
         }
@@ -326,7 +334,7 @@ export class HiddenLineClassifier {
     // NaN here and classified everything hidden).
     if (!raster) return true;
 
-    const { bounds, width, height, buffer } = raster;
+    const { bounds, width, height } = raster;
 
     // A sample outside the raster bounds has no occluder information: the
     // raster only covers where occluders rasterized (plus margin), so had it
@@ -353,11 +361,6 @@ export class HiddenLineClassifier {
     const ix = Math.max(0, Math.min(width - 1, Math.floor(px)));
     const iy = Math.max(0, Math.min(height - 1, Math.floor(py)));
 
-    const idx = iy * width + ix;
-    // An element's own nearest surface does not hide its nearest-extent lines.
-    const bufferDepth = owner !== undefined && raster.owner[idx] === owner ? raster.other[idx] : buffer[idx];
-
-    // Line is visible if it's at or in front of the depth buffer
-    return lineDepth <= bufferDepth + depthBias;
+    return isDepthSampleVisible(raster, iy * width + ix, px - (ix + 0.5), py - (iy + 0.5), lineDepth, depthBias, owner);
   }
 }

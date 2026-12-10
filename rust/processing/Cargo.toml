@@ -18,7 +18,8 @@ build = "build.rs"
 [features]
 default = ["native-result-cache", "ifczip"]
 # `.ifcZIP` input (`unwrap_ifczip`). Native only: the zip reader is not built
-# for wasm32, where the browser unwraps containers in TypeScript.
+# for wasm32, where the browser unwraps containers in TypeScript. The workspace
+# dependency turns defaults off, so in-repo members that read .ifcZIP enable it.
 ifczip = ["dep:zip"]
 # Opt-in on-disk warm-load cache of complete processing results
 # (`result_cache`). Compiled only for non-wasm targets; the runtime mode is

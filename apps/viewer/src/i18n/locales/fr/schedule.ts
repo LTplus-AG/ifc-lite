@@ -120,6 +120,7 @@ export const scheduleFr = {
   "schedule.generateDialog.taskRangeSingle": "Première tâche : {first}",
   "schedule.generateDialog.taskRangeMultiple": "Première tâche : {first} · dernière : {last}",
   "schedule.generateDialog.noGroupsMatch": "Aucun groupe ne correspond aux options actuelles — ajustez la stratégie ou désactivez « Ignorer les groupes vides ».",
+  "schedule.generateDialog.datesOutOfRange": "Ces dates ne peuvent pas être planifiées. Vérifiez l’année de début, ou réduisez les jours par groupe ou le décalage.",
   "schedule.generateDialog.cancel": "Annuler",
   "schedule.generateDialog.notAvailableForModel": "Indisponible pour ce modèle",
   "schedule.emptyState.loadModelTitle": "Charger un modèle avec des IfcTask",

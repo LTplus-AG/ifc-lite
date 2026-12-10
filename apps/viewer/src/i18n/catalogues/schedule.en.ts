@@ -159,6 +159,8 @@ export const scheduleEn = {
   'schedule.generateDialog.taskRangeMultiple': 'First task: {first} · last: {last}',
   'schedule.generateDialog.noGroupsMatch':
     'No groups match the current options — tweak the strategy or disable "Skip empty groups".',
+  'schedule.generateDialog.datesOutOfRange':
+    'These dates can\'t be scheduled. Check the start year, or lower the days per group or lag days.',
   'schedule.generateDialog.cancel': 'Cancel',
   'schedule.generateDialog.notAvailableForModel': 'Not available for this model',
 

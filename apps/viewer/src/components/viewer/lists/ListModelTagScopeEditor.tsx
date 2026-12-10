@@ -104,7 +104,7 @@ export function ListModelTagScopeEditor({ value, onChange }: ListModelTagScopeEd
         </p>
       )}
       {unresolved.length > 0 && (
-        <p role="alert" className="text-2xs text-amber-700 dark:text-amber-400">
+        <p role="alert" className="text-2xs text-foreground">
           {t('lists.modelTagScope.unresolvedTagsWarning', { count: unresolved.length })}
         </p>
       )}

@@ -20,7 +20,8 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import type { SnapResult } from '@/lib/snap/types';
 import { bindCommandKeys } from './keys.js';
-import { runTransaction, type TransactionStore } from './transaction.js';
+import { runTransaction } from '@/lib/commands/modeling/transaction-runner.entry';
+import type { TransactionStore } from './transaction.js';
 import { isCommandSignal, type CommandContext, type CommandSignal, type ModelingCommand } from './types.js';
 
 export type CommandPhase = 'idle' | 'gesture' | 'committing';

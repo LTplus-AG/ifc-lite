@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore, type ViewerState } from '@/store';
-import { selectHasModelsLoaded } from '@/hooks/model-presence';
+import { selectHasModel } from '@/hooks/model-presence';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel,
   RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
@@ -51,7 +51,7 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
   if (command.requires === 'changes' && totalChangeCount(collectChangedModels(s)) === 0) {
     return disabled('commandPalette.export.unavailable');
   }
-  if (command.requires === 'model' && !selectHasModelsLoaded(s) && !s.ifcDataStore) {
+  if (command.requires === 'model' && !selectHasModel(s)) {
     return disabled('commandPalette.availability.model');
   }
   return { status: 'available' };

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { hiddenModelIds } from '@/lib/visibility/visible-bounds';
 import { emptyPlacementState, importPlacements } from './state';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from './selection-bounds';
 
@@ -59,5 +60,44 @@ it('#12980 frames cached elements and excludes the site, spaces, and hidden IDs 
   const lookup = createPlacedEntityBoundsLookup([]);
   assert.deepEqual(lookup(1_000_001), wall);
   assert.equal(lookup(1_000_005), null);
-  assert.deepEqual(placedBoundsExcludingTypes([], new Set(['IfcSite', 'IfcSpace']), new Set([1_000_004])), wall);
+  assert.deepEqual(placedBoundsExcludingTypes(null, new Set(['IfcSite', 'IfcSpace']), new Set([1_000_004])), wall);
+});
+
+it('excludes distant resident and cached walls in a hidden model from building extent (#13182, #12980)', t => {
+  const before = useViewerStore.getState();
+  t.after(() => useViewerStore.setState(before, true));
+  const hiddenModel = {
+    ...fixtureModel('hidden-flat', { idOffset: 0, entities: [{ expressId: 1, type: 'IfcWall' }] }),
+    visible: false,
+    maxExpressId: 10,
+  };
+  const shownGpuModel = {
+    ...fixtureModel('shown-gpu', { idOffset: 100, entities: [{ expressId: 1, type: 'IfcWall' }] }),
+    visible: true,
+    maxExpressId: 10,
+  };
+  useViewerStore.setState({
+    ...fixtureModels(hiddenModel, shownGpuModel),
+    modelPlacement: emptyPlacementState(),
+  });
+  const distantHiddenWall = {
+    expressId: 1, ifcType: 'IfcWall', origin: [5000, 0, 0] as [number, number, number],
+    positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+    normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] as [number, number, number, number],
+  };
+  const inHidden = hiddenModelIds(useViewerStore.getState().models.values());
+  assert.ok(inHidden);
+  setOpfsAnalysisBacking(hiddenModel.ifcDataStore!, {
+    flatEvidence: [{ expressId: 1, geometryAabb: { min: [5000, 0, 0], max: [5002, 2, 0] } }],
+    readMeshes: async () => assert.fail('framing does not read triangles'),
+  });
+  // Hidden flat bounds must contribute nothing, including when only their cache evidence remains.
+  assert.equal(placedBoundsExcludingTypes([distantHiddenWall], new Set(['IfcSite', 'IfcSpace']), undefined, inHidden), null);
+  assert.equal(placedBoundsExcludingTypes(null, new Set(['IfcSite', 'IfcSpace']), undefined, inHidden), null);
+  // Shown flat walls still contribute their bounds alongside the same filter.
+  const shownWall = { ...distantHiddenWall, expressId: 101, origin: [0, 0, 0] as [number, number, number] };
+  assert.deepEqual(
+    placedBoundsExcludingTypes([distantHiddenWall, shownWall], new Set(['IfcSite', 'IfcSpace']), undefined, inHidden),
+    { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 0 } },
+  );
 });

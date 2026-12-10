@@ -31,8 +31,17 @@ export function createPlacedEntityBoundsLookup(meshes: MeshData[] | null) {
   };
 }
 
-export function placedBoundsExcludingTypes(meshes: MeshData[] | null, excluded: ReadonlySet<string>, hiddenIds?: ReadonlySet<number>) {
-  const included = (meshes ?? []).filter((mesh) => (!mesh.ifcType || !excluded.has(mesh.ifcType)) && !hiddenIds?.has(mesh.expressId));
+export function placedBoundsExcludingTypes(
+  meshes: MeshData[] | null,
+  excluded: ReadonlySet<string>,
+  hiddenIds?: ReadonlySet<number>,
+  inHiddenModel?: (id: number) => boolean,
+) {
+  const included = (meshes ?? []).filter((mesh) =>
+    (!mesh.ifcType || !excluded.has(mesh.ifcType))
+    && !hiddenIds?.has(mesh.expressId)
+    && !inHiddenModel?.(mesh.expressId),
+  );
   const ids = new Set(included.map((mesh) => mesh.expressId));
   const { models } = useViewerStore.getState();
   let residentIds: Set<number> | undefined;
@@ -45,7 +54,7 @@ export function placedBoundsExcludingTypes(meshes: MeshData[] | null, excluded: 
     for (const { expressId, geometryAabb } of cached.flatEvidence) {
       if (!geometryAabb || excluded.has(store.entities.getTypeName(expressId))) continue;
       const id = toGlobalIdFromModels(models, model.id, expressId);
-      if (!residentIds.has(id) && !hiddenIds?.has(id)) ids.add(id);
+      if (!residentIds.has(id) && !hiddenIds?.has(id) && !inHiddenModel?.(id)) ids.add(id);
     }
   }
   return unionEntityBounds(null, [...ids], createPlacedEntityBoundsLookup(included));

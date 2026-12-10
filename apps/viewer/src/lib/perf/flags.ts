@@ -300,6 +300,15 @@ export const PERF_FLAGS = [
     bindings: { urlParam: 'perf.rasterHdr' },
   },
   {
+    id: 'gpuTessellation',
+    kind: 'ramp',
+    owner: '@louistrue',
+    removalCondition: 'Promote GPU compute tessellation (extrusions and sweeps) to default-on with kill-switch, then delete once two releases run with no visual or parity report.',
+    introducedAt: '2026-12-10',
+    default: false,
+    bindings: { global: '__IFC_LITE_GPU_TESSELLATION', urlParam: 'perf.gpuTessellation', benchmarkEnv: 'VIEWER_BENCHMARK_GPU_TESSELLATION' },
+  },
+  {
     id: 'perfTrace',
     kind: 'kill-switch',
     owner: '@louistrue',

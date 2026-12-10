@@ -38,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -49,6 +49,7 @@ import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
 import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
+import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { markGlobalRendererConfigured, setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '@/lib/renderer-ref';
@@ -608,7 +609,7 @@ export function Viewport({
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
     const rendererOptions = viewportRendererOptions();
-    const renderer = new Renderer(canvas, rendererOptions);
+    const renderer = new Renderer(canvas, { ...rendererOptions, gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)
@@ -729,7 +730,12 @@ export function Viewport({
         return (id: number): BoundingBox3D | null => {
           const hit = cache.get(id);
           if (hit !== undefined) return hit;
-          const b = (typeHiddenRef.current?.ids.has(id) ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? null; // type-hidden reads as absent
+          const hidden = typeHiddenRef.current?.ids.has(id);
+          const b = combineEntityBounds(
+            hidden ? null : meshBounds(id),
+            scene?.getInstancedEntityBounds(id),
+            hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id),
+          ); // type-hidden reads as absent
           cache.set(id, b);
           return b;
         };
@@ -778,6 +784,7 @@ export function Viewport({
         return fitAllBounds({ directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds, meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
           typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
           instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+          gpuEntityIds: rendererRef.current?.getScene().getGpuTessellatedEntityIds?.() ?? [],
           boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
           captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
           inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
@@ -939,33 +946,43 @@ export function Viewport({
           // Frame the building shell: bounds of all rendered geometry EXCEPT
           // IfcSite/terrain and IfcSpace, so a georeferenced model frames the
           // building rather than the much larger site extent. Combines flat
-          // meshes with instanced occurrences; falls back to the full extent
-          // when nothing else is available.
+          // meshes with instanced and GPU-tessellated occurrences, filtering
+          // hidden models consistently across all three passes (#13182).
+          const state = useViewerStore.getState();
+          if (noModelShown(state.models.values())) return;
+          const inHiddenModel = hiddenModelIds(state.models.values());
           const geom = geometryRef.current;
           const scene = rendererRef.current?.getScene();
           const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
-          let bounds = placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids);
-          // Merge in instanced occurrences (not present in flat meshes), skipping
-          // excluded types via each id's OWN model store — instanced ids are
-          // federated global ids, so resolve them through the registry instead
-          // of assuming the active model (fromGlobalId is null pre-federation,
-          // where global === express and the active store is the right one).
+          let bounds = placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel);
+          // Merge in instanced and GPU-tessellated occurrences (not present in flat meshes), skipping
+          // excluded types via each id's own model store.
           if (scene) {
-            const state = useViewerStore.getState();
-            for (const id of scene.getInstancedEntityIds()) {
-              const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
-              if (type && EXCLUDE.has(type)) continue;
-              const b = scene.getInstancedEntityBounds(id);
-              if (!b) continue;
-              if (!bounds) {
-                bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
-              } else {
-                bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
-                bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+            const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
+              for (const id of ids) {
+                if (inHiddenModel?.(id)) continue;
+                const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
+                if (type && EXCLUDE.has(type)) continue;
+                const b = getBox(id);
+                if (!b) continue;
+                if (!bounds) {
+                  bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+                } else {
+                  bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
+                  bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+                }
+              }
+            };
+            if (instancedPassDrawn(state)) {
+              mergeEntityBounds(scene.getInstancedEntityIds(), (id) => scene.getInstancedEntityBounds(id));
+              if (scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+                mergeEntityBounds(scene.getGpuTessellatedEntityIds(), (id) => scene.getGpuTessellatedEntityBounds!(id));
               }
             }
           }
-          const target = bounds ?? rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current;
+          // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only `sceneFit(false)` (#13182).
+          const target = bounds ?? (inHiddenModel ? sceneFit(false) : (rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current));
+          if (!target) return;
           // Same sanity gate `frameEntities` applies: a degenerate or corrupted
           // bound here would fling the camera off-model with no way back. The
           // instanced-occurrence merge above unions bounds from the scene, so a

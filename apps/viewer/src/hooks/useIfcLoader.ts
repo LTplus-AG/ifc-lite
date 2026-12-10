@@ -15,6 +15,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { type FederatedModel, useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { enqueueGpuParametricBlobs, gpuParametricGeneration, gpuParametricModelGeneration, resetGpuParametricForPrimaryLoad } from '@/store/gpuParametricQueue';
+import { isGpuTessellationEnabled } from '../utils/gpuTessellationConfig.js';
 import { resolveLoadTessellationTier, isMeshOnlyCacheEnabled } from '../store/constants.js';
 import { createModelLoadActivity, handOffToRetry, installModelLoadCanceller, LOAD_COMPLETE, settleOwnedLoadUi, watchLoadSupersession } from './modelLoadCanceller.js';
 import type { ModelLoadOptions } from './modelLoadOptions.js';
@@ -433,7 +435,7 @@ export function useIfcLoader() {
       let loadedBufferByteLength = fileSize;
       let modelSourceIdentity = '';
       let placementIdentity: Promise<string | undefined> = Promise.resolve(undefined); // #7022: one hash for publication/cache.
-      let shardGeneration = instancedShardSupplyToken(modelId);
+      let shardGeneration = instancedShardSupplyToken(modelId); let gpuParamGen = gpuParametricGeneration(); let gpuParamModelGen = gpuParametricModelGeneration(modelId);
       const commitPrimarySession = () => {
         if (target.kind !== 'primary' || primaryCommitted) return;
         options?.beforePrimaryReset?.();
@@ -454,10 +456,11 @@ export function useIfcLoader() {
           clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); // out-of-core telemetry + scout reset
           const prevScene = getGlobalRenderer()?.isReady() ? getGlobalRenderer()!.getScene() : null;
           if (prevScene) for (const idx of prevScene.getInstancedModelIndices()) prevScene.removeInstancedTemplatesForModel(idx);
+          resetGpuParametricForPrimaryLoad(prevScene);
           if (useViewerStore.getState().layerStack.length > 0) useViewerStore.getState().clearLayerStack();
         }
         primarySession?.settle(true);
-        shardGeneration = instancedShardSupplyToken(modelId); // after our own reset: a later one (or a discard of this model) supersedes our shards
+        shardGeneration = instancedShardSupplyToken(modelId); gpuParamGen = gpuParametricGeneration(); gpuParamModelGen = gpuParametricModelGeneration(modelId);
 
         // Reset memory accounting so per-load summaries don't accumulate across files.
         memoryAccounting.reset();
@@ -514,8 +517,9 @@ export function useIfcLoader() {
         geometryResult: GeometryResult | null,
         schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
         patch?: { loadState?: 'pending' | 'streaming-geometry' | 'hydrating-metadata' | 'complete' | 'error'; cacheState?: 'none' | 'hit' | 'miss' | 'writing'; loadError?: string | null; pointCloudHandleId?: number; gaussianSplat?: import('./ingest/gaussianIngest.js').GaussianSplatModel; landXmlDocument?: import('./ingest/landXmlSemantics.js').LandXmlTinDocument; sourceSchema?: import('./ingest/landXmlSemantics.js').LandXmlSchema; spatialReference?: ModelSpatialReference; postAlignmentReframe?: boolean; federatedLandXmlStreamingPlan?: FederatedLandXmlStreamingFinalization; landXmlAssumptions?: import('./ingest/landXmlGeorefAssumptions.js').LandXmlGeorefAssumptions } & Pick<ModelLoadReportFields, 'loadPath' | 'tessellationTier' | 'skipSmallCuts'>, // #3927, per-call-site like buildModelLoadReportPatch's doc explains
-        // GPU-instancing shard bytes (#1912), forwarded explicitly rather than closed over (TDZ).
+        // Explicit shard/IFGP arguments keep non-WASM finalizes independent of the streaming locals.
         instancedShards: ArrayBuffer[] = [],
+        gpuParametricBlobs: ArrayBuffer[] = [],
       ): Promise<void> => {
         // A complete model carries its identity (#7022); the pass ran beside the load.
         const sourceContentHash = await trace.span('finalize.identityWait', () => placementIdentity);
@@ -636,6 +640,7 @@ export function useIfcLoader() {
           // AFTER addModel: the drain runs in a later task, once React committed it,
           // so Viewport.tsx's `modelIdToIndex` / `modelIdToOffset` see this model.
           if (instancedShards.length > 0) enqueueInstancedShards(modelId, instancedShards, shardGeneration);
+          if (gpuParametricBlobs.length > 0) enqueueGpuParametricBlobs(modelId, gpuParametricBlobs, gpuParamGen, gpuParamModelGen);
           completeInstancedShardSupply(modelId, instancedShards.length, shardGeneration); // the whole set, zero included
           return;
         }
@@ -1293,6 +1298,7 @@ export function useIfcLoader() {
         // express-id offset, so the shards this produces have somewhere to
         // go.
         enableInstancing: true, deferMainThreadInit: true,
+        gpuParametric: isGpuTessellationEnabled() && getGlobalRenderer()?.isGpuTessellationEnabled() !== false,
       }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it
@@ -1492,7 +1498,7 @@ export function useIfcLoader() {
       let totalMeshes = 0;
       const allMeshes: MeshData[] = []; // Collect all meshes for BVH building
       const compactRecords = compactRecordsSeen(); // the records the workers returned: the cache write's key and `compact_records`
-      const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for the cache write
+      const allInstancedShards: ArrayBuffer[] = []; const allGpuParametricBlobs: ArrayBuffer[] = [];
       // #924 compare parity: geometry-diff hashes for instanced-ONLY entities
       // (their meshes never enter `allMeshes`). Folded onto the GeometryResult so
       // buildEntityFingerprints can still diff repeated opaque geometry.
@@ -1689,19 +1695,12 @@ export function useIfcLoader() {
               // express-id offset is known (see the `target.kind === 'federated'`
               // branch of `finalizeModel` below). Empty for non-instanced
               // models / older wasm.
-              if (event.instancedShards && event.instancedShards.length > 0) {
-                for (let i = 0; i < event.instancedShards.length; i++) {
-                  allInstancedShards.push(event.instancedShards[i]);
-                }
-              }
+              if (event.instancedShards && event.instancedShards.length > 0) for (const s of event.instancedShards) allInstancedShards.push(s);
+              if (event.gpuParametricBlobs && event.gpuParametricBlobs.length > 0) for (const b of event.gpuParametricBlobs) allGpuParametricBlobs.push(b);
 
               if (target.kind === 'primary') {
-                // Live GPU-instancing: queue the batch's IFNS shards (outside the
-                // store, NEW-1) so the renderer drain decodes + uploads them
-                // AS THEY STREAM IN. Primary-only: its id-offset
-                // is always 0 (the federation registry is cleared before every
-                // primary load), so there is nothing to wait on.
                 if (event.instancedShards?.length) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
+                if (event.gpuParametricBlobs?.length) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueGpuParametricBlobs(modelId, event.gpuParametricBlobs, gpuParamGen, gpuParamModelGen); }
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 
@@ -1732,8 +1731,9 @@ export function useIfcLoader() {
                 // #7955: retained shard-only batches publish bounds and a first frame here. Under the
                 // global instance plan an exact load publishes its first one, before any flat mesh: an
                 // all-instanced scene has no flat batch to do it. Exact keeps its flat-batch throttle after.
-                if (event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0 && (geometryKernel.kind === 'retained'
-                  || (globalPlanArmed && !publishedAuthoritativeBatch && pendingMeshes.length === 0))) {
+                if (event.meshes.length === 0 && ((event.instancedShards?.length ?? 0) > 0 && (geometryKernel.kind === 'retained'
+                  || (globalPlanArmed && !publishedAuthoritativeBatch && pendingMeshes.length === 0))
+                  || ((event.gpuParametricBlobs?.length ?? 0) > 0 && !publishedAuthoritativeBatch && pendingMeshes.length === 0))) {
                   if (earlyScout?.isProvisionalActive()) earlyScout.clearProvisionalIfActive(setGeometryResult, 'shard-batch');
                   if (firstAppendGeometryBatchMs === null) {
                     firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
@@ -1855,15 +1855,15 @@ export function useIfcLoader() {
                 }
                 console.log(`[useIfc] finalizing: session=${currentSession} meshes=${useViewerStore.getState().geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
 
-                // Textured models are NOT cached (#1781): the binary cache format
-                // doesn't persist UVs/textures yet, so a hit would silently strip
-                // every texture. A recovered load is missing elements (#4884), and
-                // omitted type records (#8341) and dropped scan records keep no count:
-                // a hit would serve them silently, without the notice, so re-process instead.
+                // Neither cache format carries surface textures (#1781) or generated IFGP batches (#13182).
+                // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341).
                 const hasTexturedMeshes = allMeshes.some((m) => m.texture || m.textureRef);
                 if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
                 const cacheCoordinateInfo = finalCoordinateInfo;
-                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
+                const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
+                  && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const cacheable = cachePlan.shouldCache && cacheableGeometry;
                 const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
                   meshes, coordinateInfo: cacheCoordinateInfo,
                   // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.
@@ -1906,7 +1906,7 @@ export function useIfcLoader() {
                   };
                   await trace.span('load.finalize', () => finalizeModel(dataStore, federatedGeometry, getViewerSchemaVersion(dataStore), {
                     loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
-                  }, allInstancedShards));
+                  }, allInstancedShards, allGpuParametricBlobs));
                   // Background, like the primary write; compaction waits so the write keeps the raw length.
                   if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
                   else compactSourceAfterLoad(dataStore);
@@ -1914,7 +1914,7 @@ export function useIfcLoader() {
                 }
 
                 completeInstancedShardSupply(modelId, allInstancedShards.length, shardGeneration); // every streamed shard is queued
-                const opfsCacheable = opfsWriteEligible && !hasTexturedMeshes && !(useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const opfsCacheable = opfsWriteEligible && cacheableGeometry;
                 const setCacheTier = (tier: string) => { resolvedCacheTier = tier; trace.setAttrs({ cacheTier: tier }); };
                 resolvedCacheTier = opfsCacheable ? 'opfs' : cacheable ? cachePlan.tier : 'none';
                 try {

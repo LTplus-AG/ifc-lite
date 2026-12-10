@@ -723,7 +723,8 @@ export function Viewport({
         return (id: number): BoundingBox3D | null => {
           const hit = cache.get(id);
           if (hit !== undefined) return hit;
-          const b = (typeHiddenRef.current?.ids.has(id) ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? null; // type-hidden reads as absent
+          const hidden = typeHiddenRef.current?.ids.has(id);
+          const b = (hidden ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? (hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id)) ?? null; // type-hidden reads as absent
           cache.set(id, b);
           return b;
         };

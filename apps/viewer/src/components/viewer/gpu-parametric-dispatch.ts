@@ -74,8 +74,14 @@ function exceedsStorageLimit(packed: PackedSummary, maxStorageBytes: number): bo
     || packed.totalIndices * INDEX_BYTES > maxStorageBytes;
 }
 
+export interface ColorBucketDispatchResult {
+  readonly handles: GpuDispatchHandle[];
+  /** Global entity IDs rejected by a GPU packer or failed during dispatch (need CPU fallback). */
+  readonly fallbackEntityIds: number[];
+}
+
 /** Pack and dispatch one kind with automatic binary splitting when a packed buffer exceeds storage limits. */
-function dispatchKindWithSplit<T, P extends PackedSummary>(
+function dispatchKindWithSplit<T extends { readonly entityId: number }, P extends PackedSummary>(
   items: readonly T[],
   estimateBytes: (item: T) => number,
   pack: (slice: readonly T[]) => P,
@@ -83,6 +89,7 @@ function dispatchKindWithSplit<T, P extends PackedSummary>(
   kindLabel: string,
   limits: DispatchLimits,
   outHandles: GpuDispatchHandle[],
+  outFallbackIds: number[],
 ): void {
   const runSlice = (slice: readonly T[]): void => {
     if (slice.length === 0) return;
@@ -95,6 +102,10 @@ function dispatchKindWithSplit<T, P extends PackedSummary>(
     }
     if (packed.fallbackIndices.length > 0) {
       console.warn(`[useGpuParametricDrain] ${packed.fallbackIndices.length} ${kindLabel} item(s) rejected by GPU packer`);
+      for (const idx of packed.fallbackIndices) {
+        const item = slice[idx];
+        if (item) outFallbackIds.push(item.entityId);
+      }
     }
     if (packed.count === 0) return;
     try {
@@ -107,6 +118,8 @@ function dispatchKindWithSplit<T, P extends PackedSummary>(
         return;
       }
       console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch threw:`, err);
+      const only = slice[0];
+      if (only) outFallbackIds.push(only.entityId);
     }
   };
   for (const chunk of chunkByByteBudget(items, estimateBytes, limits)) {
@@ -114,6 +127,7 @@ function dispatchKindWithSplit<T, P extends PackedSummary>(
       runSlice(chunk);
     } catch (err) {
       console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch chunk failed:`, err);
+      for (const item of chunk) outFallbackIds.push(item.entityId);
     }
   }
 }
@@ -137,8 +151,9 @@ export function dispatchColorBucket(
     | 'dispatchSurfaceCurveSweeps'
   >,
   limits: DispatchLimits,
-): GpuDispatchHandle[] {
+): ColorBucketDispatchResult {
   const handles: GpuDispatchHandle[] = [];
+  const fallbackEntityIds: number[] = [];
   if (bucket.parametric.length > 0) {
     dispatchKindWithSplit(
       bucket.parametric,
@@ -148,6 +163,7 @@ export function dispatchColorBucket(
       'parametric',
       limits,
       handles,
+      fallbackEntityIds,
     );
   }
   if (bucket.arbitrary.length > 0) {
@@ -159,6 +175,7 @@ export function dispatchColorBucket(
       'arbitrary',
       limits,
       handles,
+      fallbackEntityIds,
     );
   }
   if (bucket.sweptDisk.length > 0) {
@@ -170,6 +187,7 @@ export function dispatchColorBucket(
       'swept-disk',
       limits,
       handles,
+      fallbackEntityIds,
     );
   }
   if (bucket.revolved.length > 0) {
@@ -181,6 +199,7 @@ export function dispatchColorBucket(
       'revolved',
       limits,
       handles,
+      fallbackEntityIds,
     );
   }
   if (bucket.surfaceSweep.length > 0) {
@@ -192,7 +211,8 @@ export function dispatchColorBucket(
       'surface-sweep',
       limits,
       handles,
+      fallbackEntityIds,
     );
   }
-  return handles;
+  return { handles, fallbackEntityIds };
 }

@@ -44,7 +44,7 @@ import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
-import { hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
+import { hasFailedGpuParametricEntities, hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
@@ -305,13 +305,14 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
 export async function withReleasedExportGeometry<T>(run: (context: ReleasedExportContext) => T | Promise<T>, modelIds?: Iterable<string>,
   /** The resident geometry the export supplies, so an owner the store does not know is judged as the collector judges it. */
   residentGeometry?: GeometryResult,
-  options?: { includeGpuTessellated?: boolean }): Promise<T> {
+  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });
   await previous;
   try {
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     const renderer = getGlobalRenderer();
     const scene = renderer?.getScene();
     const includeGpu = options?.includeGpuTessellated !== false;
@@ -320,24 +321,39 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
       const scopeHasRetainedGpu = scope
         ? scope.some((id) => hasRetainedGpuParametricBlobs(id))
         : hasRetainedGpuParametricBlobs();
-      const hasSceneBatches = Boolean(scene?.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedBatches);
-      if (hasSceneBatches || scopeHasRetainedGpu) {
+      const scopeHasFailedGpu = scope
+        ? scope.some((id) => hasFailedGpuParametricEntities(id))
+        : hasFailedGpuParametricEntities();
+      const indices = modelIndices(getViewerState().models);
+      const scopeIndices = scope
+        ? new Set(scope.map((id) => indices.get(id)).filter((idx): idx is number => idx !== undefined))
+        : undefined;
+      const allBatches = scene?.getGpuTessellatedBatches?.() ?? [];
+      const scopeHasSceneBatches = scopeIndices
+        ? allBatches.some((b) => {
+            const idx = b.modelIndices?.[0];
+            return idx !== undefined && scopeIndices.has(idx);
+          })
+        : Boolean(scene?.hasGpuTessellatedBatches?.() && allBatches.length > 0);
+      if (scopeHasFailedGpu) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is incomplete for export (one or more elements failed GPU tessellation)');
+      }
+      if (scopeHasSceneBatches || scopeHasRetainedGpu) {
         const device = renderer?.getGPUDevice();
-        if (!device || !hasSceneBatches || !scene?.getGpuTessellatedBatches) {
+        if (!device || !scopeHasSceneBatches || !scene?.getGpuTessellatedBatches) {
           throw new GeometryUnavailableError('GPU-tessellated geometry is unavailable for readback (WebGPU device lost or recovering)');
         }
-        const indices = modelIndices(getViewerState().models);
-        const scopeIndices = scope
-          ? new Set(scope.map((id) => indices.get(id)).filter((idx): idx is number => idx !== undefined))
-          : undefined;
         if (!scopeIndices || scopeIndices.size > 0) {
           const { readbackGpuBatchesAsMeshData } = await import('@ifc-lite/renderer/gpu-tessellation');
-          gpuMeshes = await readbackGpuBatchesAsMeshData(device, scene.getGpuTessellatedBatches(), scopeIndices ? { modelIndices: scopeIndices } : {});
+          if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+          gpuMeshes = await readbackGpuBatchesAsMeshData(device, allBatches, scopeIndices ? { modelIndices: scopeIndices } : {});
         }
       }
     }
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope, gpuMeshes });
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     return await run({ prepared: await prepareReleasedExport(getViewerState(), scene, scope), scope, gpuMeshes });
   } finally {
     finish();

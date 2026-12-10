@@ -16,11 +16,13 @@ import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import {
+  clearGpuParametricFailed,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
   hasPendingGpuParametricBlobs,
   markGpuParametricInFlight,
   noteGpuParametricDrained,
+  noteGpuParametricFailed,
   replayRetainedGpuParametricBlobs,
   requeueGpuParametricBlobs,
   subscribeGpuParametricBlobs,
@@ -31,6 +33,8 @@ import { dispatchColorBucket, resolveDispatchLimits } from './gpu-parametric-dis
 import { captureCameraFit, unionBounds, userMovedCamera, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 
 const MAX_READINESS_RETRIES = 40;
+/** Monotonic owner token so a disposed drain's late rejection never drops blobs owned by its replacement. */
+let activeDrainOwner = 0;
 
 export interface GpuParametricDrainParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -52,7 +56,8 @@ export function useGpuParametricDrain(params: GpuParametricDrainParams): void {
   const { isInitialized, gpuRecoveryEpoch, modelIdToIndex, modelIdToOffset } = params;
 
   useLayoutEffect(() => {
-    if (hasPendingGpuParametricBlobs()) schedule.current?.();
+    // Always wake on mapping commit even if blobs waiting on this mapping are held outside the shared queue.
+    schedule.current?.();
   }, [modelIdToIndex, modelIdToOffset]);
 
   useEffect(() => {
@@ -61,7 +66,7 @@ export function useGpuParametricDrain(params: GpuParametricDrainParams): void {
       const liveIds = new Set(useViewerStore.getState().models.keys());
       replayRetainedGpuParametricBlobs(liveIds);
     }
-    return subscribeDrain(latest, schedule);
+    return subscribeGpuParametricDrain(latest, schedule);
   }, [isInitialized, gpuRecoveryEpoch]);
 }
 
@@ -80,22 +85,84 @@ function dropPendingTerminal(reason: string): void {
   for (const modelId of models) noteGpuParametricDrained(modelId);
 }
 
-function subscribeDrain(
+/** Lazily re-mesh GPU-rejected/failed entities on the CPU worker so unsupported solids never disappear silently. */
+function triggerCpuFallbackRemesh(
+  modelId: string,
+  globalIds: readonly number[],
+  genAtStart: number,
+  modelGenAtStart: number,
+): void {
+  const uniqueGlobal = [...new Set(globalIds)];
+  if (uniqueGlobal.length === 0) return;
+  const isStillCurrent = () => genAtStart === gpuParametricGeneration() && modelGenAtStart === gpuParametricModelGeneration(modelId);
+  const runRemesh = async () => {
+    if (!isStillCurrent()) return;
+    const state = useViewerStore.getState();
+    const localIds: number[] = [];
+    for (const gid of uniqueGlobal) {
+      const ref = state.resolveGlobalIdFromModels(gid);
+      if (ref && ref.modelId === modelId) localIds.push(ref.expressId);
+      else if (state.models.size <= 1) localIds.push(gid);
+    }
+    if (localIds.length === 0) return;
+    const { requestRemesh } = await import('@/lib/remesh/remesh-service');
+    if (!isStillCurrent()) return;
+    const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'shape');
+    if (isStillCurrent() && outcome.status === 'applied') {
+      clearGpuParametricFailed(modelId, outcome.globalIds);
+    } else if (isStillCurrent() && outcome.status !== 'stale') {
+      console.warn(`[useGpuParametricDrain] CPU fallback remesh for ${modelId} did not apply (${outcome.status})`);
+    }
+  };
+  markGpuParametricInFlight(modelId, 1);
+  const startOrWait = async () => {
+    try {
+      const state = useViewerStore.getState();
+      if (!state.models.get(modelId)?.ifcDataStore && (state.loading || state.geometryStreamingActive)) {
+        await new Promise<void>((resolve) => {
+          const finish = () => { unsub(); resolve(); };
+          const unsub = useViewerStore.subscribe((next) => {
+            if (!isStillCurrent() || next.models.get(modelId)?.ifcDataStore || (!next.loading && !next.geometryStreamingActive)) finish();
+          });
+          const cur = useViewerStore.getState();
+          if (!isStillCurrent() || cur.models.get(modelId)?.ifcDataStore || (!cur.loading && !cur.geometryStreamingActive)) finish();
+        });
+      }
+      await runRemesh();
+    } catch (err) {
+      console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
+    } finally {
+      markGpuParametricInFlight(modelId, -1);
+      if (isStillCurrent()) noteGpuParametricDrained(modelId);
+    }
+  };
+  void startOrWait();
+}
+
+export function subscribeGpuParametricDrain(
   latest: MutableRefObject<GpuParametricDrainParams>,
   schedule: MutableRefObject<(() => void) | null>,
 ): () => void {
+  const ownerToken = ++activeDrainOwner;
   let disposed = false;
   let running = false;
+  let wakePending = false;
   let readinessRetries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const later = (delayMs = 0) => {
-    if (!disposed && timer === undefined) timer = setTimeout(() => { void pump(); }, delayMs);
+  const requestWake = (delayMs = 0) => {
+    if (disposed) return;
+    wakePending = true;
+    if (!running && timer === undefined) {
+      timer = setTimeout(() => { void pump(); }, delayMs);
+    }
   };
 
   const pump = async () => {
     timer = undefined;
-    if (disposed || running || !hasPendingGpuParametricBlobs()) return;
+    if (disposed || running) return;
+    wakePending = false;
+    if (!hasPendingGpuParametricBlobs()) return;
     const p = latest.current;
     const renderer = p.rendererRef.current;
     const device = renderer?.getGPUDevice();
@@ -105,7 +172,7 @@ function subscribeDrain(
       // then settle terminally if no WebGPU device ever becomes available.
       if (p.isInitialized && readinessRetries < MAX_READINESS_RETRIES) {
         readinessRetries++;
-        later(50);
+        requestWake(50);
       } else {
         dropPendingTerminal('WebGPU device/pipeline unavailable');
       }
@@ -156,12 +223,14 @@ function subscribeDrain(
           }
           markGpuParametricInFlight(item.modelId, 1);
           const adoptedIds: number[] = [];
+          const failedIds: number[] = [];
           try {
             // Do not inject exploded-view levelY prior to packing so far-world f32 bounds match Rust validation 1:1.
             // Any active exploded lift is applied post-adoption per newly adopted batch via `translateGpuTessellatedBatchEntity`.
             const buckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
             for (const bucket of buckets) {
-              const handles = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
+              const { handles, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
+              if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
               if (handles.length === 0) continue;
 
               // Await all dispatched compute passes for this bucket together to avoid GPU pipeline stalls;
@@ -182,7 +251,10 @@ function subscribeDrain(
                 const handle = handles[hi]!;
                 const gpuErr = errors[hi] ?? null;
                 if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
-                  if (!stale && gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
+                  if (!stale && gpuErr) {
+                    console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
+                    for (const sp of handle.result.spans) failedIds.push(sp.entityId);
+                  }
                   destroyHandle(handle);
                   continue;
                 }
@@ -209,6 +281,7 @@ function subscribeDrain(
                   uploaded++;
                 } catch (err) {
                   console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
+                  for (const sp of handle.result.spans) failedIds.push(sp.entityId);
                   destroyHandle(handle);
                 }
               }
@@ -218,6 +291,10 @@ function subscribeDrain(
           } finally {
             markGpuParametricInFlight(item.modelId, -1);
             if (!disposed && genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId)) {
+              if (failedIds.length > 0) {
+                noteGpuParametricFailed(item.modelId, failedIds);
+                triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration);
+              }
               noteGpuParametricDrained(item.modelId, adoptedIds);
             }
           }
@@ -250,21 +327,32 @@ function subscribeDrain(
           }
           activeRenderer.requestRender();
         }
-        if (waiting.length > 0 && uploaded === 0) break;
+        if (waiting.length > 0 && uploaded === 0) {
+          if (wakePending) {
+            wakePending = false;
+            continue;
+          }
+          break;
+        }
       }
     } catch (err) {
       console.warn('[useGpuParametricDrain] drain failed:', err);
-      dropPendingTerminal('drain initialization threw');
+      if (ownerToken === activeDrainOwner) {
+        dropPendingTerminal('drain initialization threw');
+      }
     } finally {
       running = false;
+      if (!disposed && wakePending && hasPendingGpuParametricBlobs()) {
+        requestWake(0);
+      }
     }
   };
 
-  schedule.current = () => { readinessRetries = 0; later(0); };
+  schedule.current = () => { readinessRetries = 0; requestWake(0); };
   const unsubscribe = subscribeGpuParametricBlobs((event) => {
-    if (event.kind === 'enqueued') { readinessRetries = 0; later(0); }
+    if (event.kind === 'enqueued') { readinessRetries = 0; requestWake(0); }
   });
-  if (hasPendingGpuParametricBlobs()) later(0);
+  if (hasPendingGpuParametricBlobs()) requestWake(0);
 
   return () => {
     disposed = true;

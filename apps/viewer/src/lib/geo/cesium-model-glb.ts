@@ -164,7 +164,7 @@ export function buildCesiumModelGLBParts(input: CesiumModelGLBInput, globe?: Ces
  * backing cannot refuse or skew this build. `undefined` (unscoped, as before) when an owner cannot be told.
  */
 export function cesiumModelScope(geometryResult: GeometryResult,
-  models: ReadonlyMap<string, { geometryResult?: { meshes: readonly MeshData[] } | null }> = useViewerStore.getState().models): string[] | undefined {
+  models: ReadonlyMap<string, { visible?: boolean; geometryResult?: { meshes: readonly MeshData[] } | null }> = useViewerStore.getState().models): string[] | undefined {
   if (models.size === 0) return undefined;
   const byIndex = new Map([...modelIndices(models as never)].map(([id, index]) => [index, id]));
   const sole = models.size === 1 ? [...models.keys()][0] : undefined;
@@ -174,7 +174,10 @@ export function cesiumModelScope(geometryResult: GeometryResult,
     if (owner === undefined) return undefined;
     scope.add(owner);
   }
-  for (const [id, model] of models) if (!model.geometryResult?.meshes.length || hasRetainedGpuParametricBlobs(id)) scope.add(id);
+  for (const [id, model] of models) {
+    if (model.visible === false) continue;
+    if (!model.geometryResult?.meshes.length || hasRetainedGpuParametricBlobs(id)) scope.add(id);
+  }
   return [...scope];
 }
 

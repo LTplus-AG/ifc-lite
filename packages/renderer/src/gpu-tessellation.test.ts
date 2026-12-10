@@ -1133,7 +1133,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     // also verify model-scoped getGpuTessellatedEntityBounds isolates overlapping-id collab models.
     const scene = new Scene();
     let destroyed = 0;
-    const mkBatch = (eid: number, modelIndex: number, minX: number) => ({
+    const mkBatch = (eid: number, modelIndex: number, minX: number): BatchedMesh => ({
       id: 0, colorKey: 'k', color: [1, 1, 1, 1] as [number, number, number, number],
       vertexBuffer: { destroy() { destroyed++; } } as unknown as GPUBuffer,
       indexBuffer: { destroy() { destroyed++; } } as unknown as GPUBuffer,
@@ -1151,8 +1151,14 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.x, 0);
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.x, 50);
     assert.equal(scene.translateGpuTessellatedBatchEntity(b10b, 10, [0, 3, 0]), true, 'per-batch lift moves only the newly adopted batch');
+    assert.deepEqual(b10b.origin, [0, 3, 0], 'lifted single-entity batch origin reflects lift');
+    assert.equal(b10a.origin, undefined, 'earlier batch origin stays unchanged');
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.y, 0, 'earlier batch must not be double-lifted');
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.y, 3);
+    scene.setModelTranslation(1, [10, 0, 0]);
+    assert.deepEqual(b10b.origin, [10, 3, 0], 'later model translation preserves the per-batch lift');
+    scene.setModelTranslation(1, [0, 0, 0]);
+    assert.deepEqual(b10b.origin, [0, 3, 0]);
     assert.equal(scene.translateMeshesForEntity(20, [0, 5, 0]), true, 'exploded/gizmo move must translate GPU-tessellated entity');
     assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.min.y, 5);
     assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.max.y, 6);

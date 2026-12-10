@@ -29,6 +29,7 @@ type Listener = (event: GpuParametricQueueEvent) => void;
 let pending: PendingGpuParametricBlob[] = [];
 const retainedByModel = new Map<string, ArrayBuffer[]>();
 const entityIdsByModel = new Map<string, Set<number>>();
+const failedEntityIdsByModel = new Map<string, Set<number>>();
 const inFlightByModel = new Map<string, number>();
 const modelGenerations = new Map<string, number>();
 const modelRevisions = new Map<string, number>();
@@ -81,6 +82,7 @@ export function enqueueGpuParametricBlobs(
     list.push(bytes);
     pending.push({ modelId, bytes, modelGeneration: currentModelGen });
   }
+  globalRevision++;
   emit({ kind: 'enqueued', modelId });
 }
 
@@ -106,6 +108,40 @@ export function noteGpuParametricDrained(modelId: string, entityIds?: readonly n
 
 export function getGpuParametricEntityIds(modelId: string): ReadonlySet<number> | undefined {
   return entityIdsByModel.get(modelId);
+}
+
+/** Record entities whose GPU packing/dispatch failed so callers never mistake missing geometry for success. */
+export function noteGpuParametricFailed(modelId: string, entityIds: readonly number[]): void {
+  if (entityIds.length === 0) return;
+  let set = failedEntityIdsByModel.get(modelId);
+  if (!set) {
+    set = new Set<number>();
+    failedEntityIdsByModel.set(modelId, set);
+  }
+  for (const id of entityIds) set.add(id);
+  globalRevision++;
+}
+
+/** Clear failed GPU entity ids once a CPU fallback remesh has produced their meshes. */
+export function clearGpuParametricFailed(modelId: string, entityIds?: readonly number[]): void {
+  const set = failedEntityIdsByModel.get(modelId);
+  if (!set) return;
+  if (!entityIds) {
+    failedEntityIdsByModel.delete(modelId);
+  } else {
+    for (const id of entityIds) set.delete(id);
+    if (set.size === 0) failedEntityIdsByModel.delete(modelId);
+  }
+  globalRevision++;
+}
+
+export function getGpuParametricFailedEntityIds(modelId: string): ReadonlySet<number> | undefined {
+  return failedEntityIdsByModel.get(modelId);
+}
+
+export function hasFailedGpuParametricEntities(modelId?: string): boolean {
+  if (modelId !== undefined) return (failedEntityIdsByModel.get(modelId)?.size ?? 0) > 0;
+  return failedEntityIdsByModel.size > 0;
 }
 
 export function hasPendingGpuParametricBlobs(modelId?: string): boolean {
@@ -148,7 +184,10 @@ export function replayRetainedGpuParametricBlobs(liveModelIds: ReadonlySet<strin
       count++;
     }
   }
-  if (count > 0) emit({ kind: 'enqueued', modelId: '*' });
+  if (count > 0) {
+    globalRevision++;
+    emit({ kind: 'enqueued', modelId: '*' });
+  }
   return count;
 }
 
@@ -159,6 +198,7 @@ export function discardGpuParametricBlobs(modelId?: string): void {
     pending = [];
     retainedByModel.clear();
     entityIdsByModel.clear();
+    failedEntityIdsByModel.clear();
     inFlightByModel.clear();
     modelGenerations.clear();
     modelRevisions.clear();
@@ -168,6 +208,7 @@ export function discardGpuParametricBlobs(modelId?: string): void {
     pending = pending.filter((b) => b.modelId !== modelId);
     retainedByModel.delete(modelId);
     entityIdsByModel.delete(modelId);
+    failedEntityIdsByModel.delete(modelId);
     inFlightByModel.delete(modelId);
   }
   globalRevision++;

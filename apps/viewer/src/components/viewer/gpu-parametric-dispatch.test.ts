@@ -56,7 +56,7 @@ describe('gpu-parametric-dispatch', () => {
     };
 
     const paramSizes: number[] = [];
-    const handles = dispatchColorBucket(
+    const { handles, fallbackEntityIds } = dispatchColorBucket(
       bucket,
       {
         packParametricExtrusions: (slice) => ({
@@ -92,5 +92,46 @@ describe('gpu-parametric-dispatch', () => {
 
     assert.deepEqual(paramSizes, [2, 2], '4-item batch exceeding byte budget binary-splits into [2, 2]');
     assert.equal(handles.length, 2, 'arbitrary failure must not discard parametric handles in same color bucket');
+    assert.deepEqual(fallbackEntityIds, [99], 'single-item dispatch throw reports rejected entityId for CPU fallback');
+  });
+
+  it('reports packer-rejected entityIds in fallbackEntityIds when count is 0', () => {
+    const bucket: DecodedGpuParametricBucket = {
+      colorKey: '255_255_255_255',
+      color: [1, 1, 1, 1],
+      parametric: [{
+        entityId: 42,
+        kind: 0,
+        depth: 1,
+        params: [1, 1, 0, 0, 0, 0, 0, 0],
+        transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      }],
+      arbitrary: [],
+      sweptDisk: [],
+      revolved: [],
+      surfaceSweep: [],
+    };
+    let dispatched = 0;
+    const result = dispatchColorBucket(
+      bucket,
+      {
+        packParametricExtrusions: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [0] } as never),
+        packArbitraryExtrusions: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packSweptDisks: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packRevolvedSolids: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packSurfaceCurveSweeps: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+      },
+      {
+        dispatchParametricExtrusions: () => { dispatched++; throw new Error('must not dispatch'); },
+        dispatchArbitraryExtrusions: () => { throw new Error('unused'); },
+        dispatchSweptDisks: () => { throw new Error('unused'); },
+        dispatchRevolvedSolids: () => { throw new Error('unused'); },
+        dispatchSurfaceCurveSweeps: () => { throw new Error('unused'); },
+      },
+      { maxStorageBytes: 60_000, maxItems: 100 },
+    );
+    assert.equal(dispatched, 0);
+    assert.deepEqual(result.handles, []);
+    assert.deepEqual(result.fallbackEntityIds, [42], 'packer rejection surfaces entityId rather than reading as success');
   });
 });

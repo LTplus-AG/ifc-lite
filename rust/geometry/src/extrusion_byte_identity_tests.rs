@@ -13,6 +13,7 @@
 //! loudly instead of silently invalidating every geometry golden in the repo.
 
 use super::*;
+use nalgebra::Point2;
 use crate::profile::Profile2D;
 
 mod reference {

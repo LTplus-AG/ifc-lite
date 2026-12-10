@@ -68,13 +68,13 @@
 # step_text_tests.rs (ratchet-exempt via the _tests.rs suffix), leaving
 # step_text.rs at 196 lines of production code (under 400, no row needed).
 # +45: reject non-positive SegmentLength/HorizontalLength (malformed-input NaN guard) + regression test.
-    1061 rust/geometry/src/alignment.rs
+# alignment.rs row removed: decomposed into alignment.rs + alignment/{segments,parse}.rs (all <= 400 lines, 0 positional reads).
 # +19: split_on_edge now sets a failed flag and bails to the ear-clip fallback instead of the lone .expect() panic.
 # +48: triangulate_pslg — conforming CDT over an arbitrary PSLG (open seam
 # polylines as constraints, all hull triangles emitted, caller classifies);
 # the prism-cut path's cap/decompose triangulator. Skips the ring depth-parity
 # flood that open segments would corrupt.
-     1617 rust/geometry/src/cdt.rs
+# cdt.rs row removed: decomposed into cdt.rs + cdt/{build,flip,constrain,refine}.rs alongside enc_grid/incircle/insertion/predicates (all <= 400 lines).
 # -159: inline `mod tests` split out to csg/csg_tests.rs (ratchet-exempt) to make room for the
 # degenerate-triangle NaN-normal fix and its two regression tests; budget refreshed downward.
 # -117: the vertex-vs-plane classification epsilon (per-axis f32 rounding noise
@@ -93,9 +93,9 @@
 # +9: #1806 review — extrude_profile_watertight rejects < 3-vertex hole rings before
 # triangulation (triangulate_constrained drops them from the cap while create_side_walls
 # still emits their walls → cracked mesh); erroring defers the cut to the exact kernel.
-    1078 rust/geometry/src/extrusion.rs
+# extrusion.rs row removed: lofted extrusion extracted to extrusion_loft.rs and inline tests to extrusion_tests.rs (<= 400 lines).
 # #10511 moved cut vertex canonicalization into facet_weld/cut_vertices.rs.
-          449 rust/geometry/src/facet_weld.rs
+# facet_weld.rs row removed: deterministic clustering stages extracted to facet_weld/cluster.rs (<= 400 lines).
 # +87: the #3341 far-endpoint soundness guarantee (`sound_far`) and the argument
 # it rests on, which has to be local because the comment it replaces asserted a
 # safety property that is FALSE for non-convex operands. All +75 is NEW code and
@@ -244,7 +244,7 @@
 # facing vote and a footprint restriction; both were measured to decline pushes
 # the pre-fix code made, and both were deleted.
      504 rust/geometry/src/router/voids/synthesis.rs
-    1472 rust/geometry/src/space_dcel/mod.rs
+# space_dcel/mod.rs row removed: decomposed into build.rs, edits.rs, queries.rs alongside arrangement/remove/walk/geom2d (all <= 400 lines).
      782 rust/geometry/src/triangulation.rs
 # -40 (C4-15, #8341): the RelVoids/RelAggregates scans fold through the shared
 # geometry kernel in void_rels.rs; 745 -> 642.

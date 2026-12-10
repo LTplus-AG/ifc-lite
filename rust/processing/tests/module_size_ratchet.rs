@@ -59,7 +59,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
     ("apps/server", 4104424009168246343),
     ("rust/core", 12047162731621104476),
-    ("rust/geometry", 888569664944178835),
+    ("rust/geometry", 3139176537637997466),
     ("rust/processing", 17280176202079189016),
     ("rust/wasm-bindings", 2938203718511825757),
 ];

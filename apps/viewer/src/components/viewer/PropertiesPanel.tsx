@@ -30,7 +30,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, extractLengthUnitScale, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
+import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
 import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { ZoneVolumeBreakdown } from './ZoneVolumeBreakdown';
@@ -40,7 +40,7 @@ import { useInheritedTypeQuantities } from './properties/useInheritedTypeQuantit
 import { useCurrentProjectUnits } from './properties/useCurrentProjectUnits';
 import { renderToWorldViewer } from './tools/measure-modes/coordinates';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
-import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { PropertySetCard } from './properties/PropertySetCard';
@@ -738,12 +738,11 @@ export function PropertiesPanel() {
     );
   }, [model, ifcDataStore, geometryResult, selectedEntity?.modelId, georefMutations, mutationVersion]);
 
-  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft)
-  const lengthUnitScale = useMemo(() => {
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    if (!dataStore?.source?.length || !dataStore?.entityIndex) return 1;
-    return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
-  }, [model, ifcDataStore]);
+  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft) — honors store.lengthUnitScale when source is empty (#13194).
+  const lengthUnitScale = useMemo(
+    () => getIfcLengthUnitScale((model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null),
+    [model, ifcDataStore],
+  );
 
   // Native edits to UnitsInContext and its dependencies determine current
   // quantity units. Preserve unavailable coverage rather than interpreting

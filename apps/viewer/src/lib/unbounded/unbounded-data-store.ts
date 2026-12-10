@@ -19,7 +19,7 @@ import {
   RelationshipGraphBuilder, StringTable,
   type IfcEntity, type PropertySet, type QuantitySet, type SpatialHierarchy, type SpatialNode,
 } from '@ifc-lite/data';
-import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
+import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import { findStepRecordInBlock, findStepRecordsInBlock, type DecodedStepRecord } from './step-record-decode.js';
@@ -101,7 +101,8 @@ export class UnboundedDataStore implements IfcDataStore {
     this.blocks = initialBlocks;
     this.opfs = opfs;
     this.schemaVersion = schemaVersion.startsWith('IFC2X3') ? 'IFC2X3' : (schemaVersion.startsWith('IFC4X3') ? 'IFC4X3' : 'IFC4');
-    this.lengthUnitScale = lengthUnitScale;
+    this.lengthUnitScale = Number.isFinite(lengthUnitScale) && lengthUnitScale > 0 ? lengthUnitScale : 1.0;
+    declareLengthUnitScale(this.entityIndex, this.lengthUnitScale, 'declared');
     this.indexReadyPromise = new Promise<void>((res) => { this.indexReadyResolve = res; });
 
     const baseEntities = new EntityTableBuilder(0, this.strings).build();

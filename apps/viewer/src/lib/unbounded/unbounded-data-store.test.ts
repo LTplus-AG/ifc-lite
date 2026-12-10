@@ -17,7 +17,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { collectAnnotationEntityIds } from '../../components/viewer/hierarchy/hierarchyGeometry.js';
+import { getIfcLengthUnitScale } from '../geo/effective-georef.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
@@ -590,7 +592,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
     assert.equal((await ctrl.checkWarm({ key, fileSize: fileSize + 1, lastModified })).hit, false);
 
-    // Cold re-scan without optional hlod/spatialTree must clear stale files & truncate reused ring segments.
+    // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
+    host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
     await ctrl.beginCold({ key });
     await ctrl.finalizeCold({
       manifestBase: makeManifestBase(fileSize, lastModified),
@@ -601,6 +604,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     const warm2 = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm2.hit, true);
     assert.equal(warm2.hlodBuf, undefined, 'stale hlod.bin must be cleared on cold re-scan');
+    assert.equal(warm2.protosBuf, undefined, 'stale protos.bin must be cleared on cold re-scan');
     assert.equal(warm2.spatialTreeBuf, undefined, 'stale spatial_tree.bin must be cleared on cold re-scan');
     assert.equal(ctrl.readCachedTile(1), null, 'reused ring segments must start empty on cold re-scan');
     assert.deepEqual(warm2.manifest?.tileRing.segSizes, [0, 0, 0]);
@@ -745,6 +749,8 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
       `#9205=IFCPROPERTYSET('0PsetDefS0000000000001',$,'Pset_Grouped',$,(#9204));`,
       `#9203=IFCPROPERTYSETDEFINITIONSET((#9205));`,
       `#9210=IFCWALLTYPE('0WallType0000000000001',$,'WallTypeA',$,$,(#9202),$,$,$,.STANDARD.);`,
+      `#9220=IFCDOORLININGPROPERTIES('0DoorLin00000000000001',$,'DoorLining',$,50.,70.,$,$,$,$,$,$,$,$,$,$);`,
+      `#9221=IFCDOORTYPE('0DoorType0000000000001',$,'DoorTypeA',$,$,(#9202,#9220),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);`,
     ].join('\n');
     const len6 = file.put(OFFSET_6G, block6);
 
@@ -759,7 +765,7 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
       );
     };
     pushBlock(9001, 9150, OFFSET_52G, len52);
-    pushBlock(9200, 9210, OFFSET_6G, len6);
+    pushBlock(9200, 9221, OFFSET_6G, len6);
     blocks.finalize();
 
     const opfs: UnboundedOpfsLookup = {
@@ -767,8 +773,10 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
       lookupEntityRels: async (id) => (id === 9001 ? { psetIds: [9101, 9111, 9203], typeIds: [9210] } : { psetIds: [], typeIds: [] }),
     };
 
-    const store = new UnboundedDataStore(file, blocks, opfs, 'IFC4', 1.0);
+    const store = new UnboundedDataStore(file, blocks, opfs, 'IFC4', 0.001);
     assert.equal(isUnboundedDataStore(store), true);
+    assert.equal(extractLengthUnitScale(store.source, store.entityIndex), 0.001, 'declared lengthUnitScale must resolve even when source is empty (#13194)');
+    assert.equal(getIfcLengthUnitScale(store), 0.001, 'getIfcLengthUnitScale must preserve millimetre scale on unbounded stores (#13194)');
     assert.equal(store.entities.getTypeName(9001), 'Unknown', 'unhydrated IDs must report Unknown, never fabricated IfcProduct');
 
     // Spatial hierarchy provides storey names/types immediately before hydration.
@@ -868,6 +876,14 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.equal(typePset.properties.find((p) => p.name === 'FireRating')?.value, 'REI 60');
     assert.equal(typePset.properties.find((p) => p.name === 'IsExternal')?.value, true);
     assert.equal(store.properties.getForEntity(9210).find((p) => p.name === 'Pset_WallCommon')?.properties.length, 2);
+    assert.equal(store.isEntitySetsTruncated(9210), false);
+
+    // Regression (#13194): predefined sets (e.g. IfcDoorLiningProperties) on a type keep ordinary
+    // sets intact and mark setsTruncated rather than silently omitting them.
+    const doorTypeHydrated = await store.hydrateEntityAsync(9221);
+    assert.equal(doorTypeHydrated?.propertySets.find((p) => p.name === 'Pset_WallCommon')?.properties.length, 2);
+    assert.equal(doorTypeHydrated?.setsTruncated, true);
+    assert.equal(store.isEntitySetsTruncated(9221), true);
     assert.equal(store.entities.getGlobalId(9001), wallGuid);
 
     // Regression (#13194): GUID lookup verifies exact GlobalId against colliding candidates & rejects non-matching 22-char GUIDs.

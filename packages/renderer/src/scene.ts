@@ -2821,17 +2821,10 @@ export class Scene {
   }
 
   /** Drop the colour table's GPU buffer (device-loss recovery host); `setColorOverrides` re-uploads it. */
-  releaseColorOverrideGpu(): void {
-    this.entityColorTable.releaseGpu();
-  }
+  releaseColorOverrideGpu(): void { this.entityColorTable.releaseGpu(); }
 
-  /**
-   * Clear scene
-   */
   /** Textured meshes (#961) for the renderer's dedicated textured sub-pass. */
-  getTexturedMeshes(): readonly TexturedMesh[] {
-    return this.texturedMeshes;
-  }
+  getTexturedMeshes(): readonly TexturedMesh[] { return this.texturedMeshes; }
 
   /**
    * GPU bytes currently held by the scene's mesh collections (issue #1682
@@ -2843,9 +2836,11 @@ export class Scene {
    * view: hiding does not free their buffers. O(collections) walk with no GPU
    * calls, intended for on-demand telemetry, not per-frame use.
    */
+  private externalGpuBytesProvider: (() => number) | null = null;
+  setExternalGpuBytesProvider(fn: (() => number) | null): void { this.externalGpuBytesProvider = fn; }
   getResidentGpuBytes(): ResidentGpuBytes {
     // GPU-driven instancing: the pool's source, state and compacted tables are instanced bytes too.
-    const pool = this.instancePool.gpuBytes();
+    const pool = this.instancePool.gpuBytes(); const ext = this.externalGpuBytesProvider?.() ?? 0;
     const live = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
     const batches = this.gpuBatches.appendTo(this.snapshots.withAllSnapshotBatches(live));
     const sum = sumResidentGpuBytes({
@@ -2858,7 +2853,7 @@ export class Scene {
       // Live templates only — freed slots are holes with destroyed buffers.
       instanced: this.liveInstancedTemplates,
     });
-    return pool > 0 ? { ...sum, instanced: sum.instanced + pool, total: sum.total + pool } : sum;
+    return (pool > 0 || ext > 0) ? { ...sum, instanced: sum.instanced + pool, batches: sum.batches + ext, total: sum.total + pool + ext } : sum;
   }
 
   /**

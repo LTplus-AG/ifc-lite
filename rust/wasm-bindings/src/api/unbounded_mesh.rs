@@ -367,7 +367,9 @@ fn pack_tile_instances(
                 new_protos.push(packed);
             }
         }
-        let rows = zup_world_to_yup_tile_rows(&occ.world_transform, eff_rtc, tile_origin_yup);
+        let rows = zup_world_to_yup_tile_rows(
+            &occ.world_transform, src_mesh.origin, eff_rtc, tile_origin_yup,
+        );
         if let Some(&(lmin, lmax)) = proto_bounds.get(&rep_id) {
             bounds.expand_transformed_box(&rows, tile_origin_yup, lmin, lmax);
         }

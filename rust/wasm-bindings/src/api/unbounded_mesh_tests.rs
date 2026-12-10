@@ -2,10 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::IfcAPI;
+use super::{pack_tile_instances, IfcAPI};
 use crate::api::unbounded_mesh_pack::{
     append_flat_mesh_paged, encode_oct_normal, pack_canonical_prototype,
-    zup_world_to_yup_tile_rows, Bounds3, MAX_PAGE_VERTICES,
+    zup_to_yup, zup_world_to_yup_tile_rows, Bounds3, MAX_PAGE_VERTICES,
 };
 
 const STYLED_AND_INSTANCED_IFC: &str = "\
@@ -172,7 +172,7 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
         0.0, 0.0, 1.0, 30.0,
         0.0, 0.0, 0.0, 1.0,
     ];
-    let rows = zup_world_to_yup_tile_rows(&id_m, [0.0; 3], [1.0, 2.0, 3.0]);
+    let rows = zup_world_to_yup_tile_rows(&id_m, [0.0; 3], [0.0; 3], [1.0, 2.0, 3.0]);
     assert_eq!(rows, [1.0, 0.0, 0.0, 9.0, 0.0, 1.0, 0.0, 28.0, 0.0, 0.0, 1.0, -23.0]);
 
     let rot_z = [
@@ -181,7 +181,7 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
         0.0, 0.0, 1.0, 0.0,
         0.0, 0.0, 0.0, 1.0,
     ];
-    let r = zup_world_to_yup_tile_rows(&rot_z, [0.0; 3], [0.0; 3]);
+    let r = zup_world_to_yup_tile_rows(&rot_z, [0.0; 3], [0.0; 3], [0.0; 3]);
     assert!((r[0]).abs() < 1e-6 && (r[4]).abs() < 1e-6 && (r[8] - (-1.0)).abs() < 1e-6);
     assert_ne!(encode_oct_normal(0.0, 1.0, 0.0), encode_oct_normal(0.0, -1.0, 0.0));
 
@@ -235,4 +235,85 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
     let proto = pack_canonical_prototype(99, &[f32::NAN, f32::INFINITY, 0.0], &[], &[0, 0, 0]);
     assert_eq!(proto.local_min, [0.0; 3]);
     assert_eq!(proto.local_max, [0.0; 3]);
+}
+
+#[test]
+fn instanced_source_with_nonzero_origin_matches_baked_world_geometry_and_bounds() {
+    use ifc_lite_geometry::{bake_source_at_world, Mesh, SharedMappedItemCache};
+    use ifc_lite_processing::RawInstanceOccurrence;
+    use rustc_hash::FxHashMap;
+    use std::sync::{Arc, Mutex};
+
+    // Mapped source carrying a large LV95-style f64 origin (#7690).
+    let mut src = Mesh::new();
+    src.positions = vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 3.0];
+    src.normals = vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+    src.indices = vec![0, 1, 2];
+    src.origin = [2_600_000.0, 1_200_000.0, 400.0];
+
+    let mut map = FxHashMap::default();
+    map.insert(77u32, Arc::new(src.clone()));
+    let cache: SharedMappedItemCache = Arc::new(Mutex::new(map));
+
+    // +90° Z rotation plus translation, with RTC offsetting the rotated origin so world coords stay small.
+    let world_transform = [
+        0.0, -1.0, 0.0, 10.0,
+        1.0, 0.0, 0.0, 20.0,
+        0.0, 0.0, 1.0, 30.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let eff_rtc = [-1_200_000.0, 2_600_000.0, 400.0];
+    let tile_origin_yup = [5.0, 15.0, -10.0];
+
+    let occ = RawInstanceOccurrence {
+        express_id: 500,
+        ifc_type: "IfcFurnishingElement".to_string(),
+        global_id: None,
+        name: None,
+        presentation_layer: None,
+        color: [0.5, 0.6, 0.7, 1.0],
+        rep_identity: 77,
+        world_transform,
+        geometry_item_id: None,
+    };
+
+    let mut bounds = Bounds3::empty();
+    let (protos, inst_by_rep, count) = pack_tile_instances(
+        &cache, &[occ], &[], eff_rtc, tile_origin_yup, &mut bounds,
+    );
+    assert_eq!(count, 1);
+    assert_eq!(protos.len(), 1);
+    let inst_bytes = inst_by_rep.get(&77).expect("instance record for rep 77");
+    assert_eq!(inst_bytes.len(), 56);
+    let mut rows = [0.0f32; 12];
+    for (i, slot) in rows.iter_mut().enumerate() {
+        *slot = f32::from_le_bytes(inst_bytes[i * 4..(i + 1) * 4].try_into().unwrap());
+    }
+
+    // Compare packed prototype * rows + tile_origin_yup against canonical bake_source_at_world.
+    let (baked_pos, _, _) = bake_source_at_world(&src, &world_transform, eff_rtc);
+    let mut expected_bounds = Bounds3::empty();
+    for v in 0..3 {
+        let [ex, ey, ez] = zup_to_yup(
+            f64::from(baked_pos[v * 3]),
+            f64::from(baked_pos[v * 3 + 1]),
+            f64::from(baked_pos[v * 3 + 2]),
+        );
+        expected_bounds.expand(ex, ey, ez);
+
+        let base = v * 16;
+        let lx = f32::from_le_bytes(protos[0].vertices[base..base + 4].try_into().unwrap());
+        let ly = f32::from_le_bytes(protos[0].vertices[base + 4..base + 8].try_into().unwrap());
+        let lz = f32::from_le_bytes(protos[0].vertices[base + 8..base + 12].try_into().unwrap());
+        let wx = f64::from(rows[0] * lx + rows[1] * ly + rows[2] * lz + rows[3]) + tile_origin_yup[0];
+        let wy = f64::from(rows[4] * lx + rows[5] * ly + rows[6] * lz + rows[7]) + tile_origin_yup[1];
+        let wz = f64::from(rows[8] * lx + rows[9] * ly + rows[10] * lz + rows[11]) + tile_origin_yup[2];
+        assert!((wx - ex).abs() < 1e-3, "v{v} x mismatch: {wx} vs {ex}");
+        assert!((wy - ey).abs() < 1e-3, "v{v} y mismatch: {wy} vs {ey}");
+        assert!((wz - ez).abs() < 1e-3, "v{v} z mismatch: {wz} vs {ez}");
+    }
+    for axis in 0..3 {
+        assert!((bounds.min[axis] - expected_bounds.min[axis]).abs() < 1e-3);
+        assert!((bounds.max[axis] - expected_bounds.max[axis]).abs() < 1e-3);
+    }
 }

@@ -70,16 +70,19 @@ pub(super) fn zup_to_yup(x: f64, y: f64, z: f64) -> [f64; 3] {
 }
 
 /// Conjugate a row-major 4x4 IFC Z-up affine matrix `M` into Y-up: `S * M * S^-1`
-/// where `S(x, y, z) = (x, z, -y)` and `S^-1(x, y, z) = (x, -z, y)`, then subtract
-/// `rtc_zup` before rotation and `tile_origin_yup` after rotation.
+/// where `S(x, y, z) = (x, z, -y)` and `S^-1(x, y, z) = (x, -z, y)`, folding
+/// `src_origin_zup` (`M * (p + origin) = M_lin * p + (M_lin * origin + t_M)`) in
+/// `f64` so mapped sources with large national-grid `origin` retain full precision,
+/// then subtracting `rtc_zup` before rotation and `tile_origin_yup` after rotation.
 pub(super) fn zup_world_to_yup_tile_rows(
     m: &[f64; 16],
+    src_origin_zup: [f64; 3],
     rtc_zup: [f64; 3],
     tile_origin_yup: [f64; 3],
 ) -> [f32; 12] {
-    let tx = m[3] - rtc_zup[0];
-    let ty = m[7] - rtc_zup[1];
-    let tz = m[11] - rtc_zup[2];
+    let tx = m[0] * src_origin_zup[0] + m[1] * src_origin_zup[1] + m[2] * src_origin_zup[2] + m[3] - rtc_zup[0];
+    let ty = m[4] * src_origin_zup[0] + m[5] * src_origin_zup[1] + m[6] * src_origin_zup[2] + m[7] - rtc_zup[1];
+    let tz = m[8] * src_origin_zup[0] + m[9] * src_origin_zup[1] + m[10] * src_origin_zup[2] + m[11] - rtc_zup[2];
     // S(x,y,z) = (x, z, -y); S^-1(vx,vy,vz) = (vx, -vz, vy)
     // Row 0 (X_y =  X_z): [ m00,  m02, -m01,  tx - ox]
     // Row 1 (Y_y =  Z_z): [ m20,  m22, -m21,  tz - oy]

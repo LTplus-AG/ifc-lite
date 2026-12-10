@@ -63,7 +63,7 @@ export interface ParseIfcxOptions {
    * collab is M1c (#13035).
    */
   paramEvaluation?: boolean;
-  /** False once a newer load replaced this one. */
+  /** False once the load is no longer wanted (a newer load replaced it). */
   isCurrent?: () => boolean;
 }
 

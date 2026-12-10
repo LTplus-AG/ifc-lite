@@ -11,7 +11,7 @@
  */
 
 import { mkdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
 import { openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
@@ -34,20 +34,50 @@ export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
 }
 
 /**
+ * Verify whether a picked entity satisfies the late-offset locality and
+ * property-hydration requirements for `runLateOffsetPickCheck`.
+ */
+export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = null, focused = null, allowNoPsets = false }) {
+  if (!picked || !(picked.id > 0)) return { ok: false, reason: 'no entity picked' };
+  const minLateByteOffset = targetByteOffset !== null
+    ? (targetByteOffset >= 4.5 * 1024 ** 3
+      ? Math.max(4.5 * 1024 ** 3, targetByteOffset - 512 * 1024 ** 2)
+      : Math.floor(targetByteOffset * 0.5))
+    : 0;
+  const idInTargetRange = picked.id === targetId
+    || (Number.isInteger(focused?.minExpressId) && Number.isInteger(focused?.maxExpressId)
+      && picked.id >= focused.minExpressId && picked.id <= focused.maxExpressId);
+  const offsetMatchesLate = targetByteOffset !== null
+    ? (Number.isFinite(picked.byteOffset) && picked.byteOffset >= minLateByteOffset)
+    : (idInTargetRange || (Number.isFinite(picked.byteOffset) && picked.byteOffset > 0 && picked.id >= Math.floor(targetId * 0.5)));
+  const hasHydratedMeta = Boolean(picked.type);
+  const hasHydratedProps = allowNoPsets || (picked.propSetCount ?? 0) > 0 || (picked.quantitySetCount ?? 0) > 0;
+  const ok = (picked.id === targetId || offsetMatchesLate) && hasHydratedMeta && hasHydratedProps;
+  return { ok, offsetMatchesLate, hasHydratedMeta, hasHydratedProps, minLateByteOffset };
+}
+
+/**
  * Focus the camera on a late-offset manifest sample entity via
  * `focusEntityForPick`, perform a real canvas mouse click at its projected
- * screen center, and verify a real GPU pick + hydrated properties.
+ * screen center, and verify a real GPU pick + hydrated properties in the
+ * focused late region.
  */
-export async function runLateOffsetPickCheck(page, sampleIds) {
-  if (!Array.isArray(sampleIds) || sampleIds.length === 0) return null;
+export async function runLateOffsetPickCheck(page, sampleIds, {
+  targetSample = null, allowNoPsets = false, requireSamples = false,
+} = {}) {
   const hasFocus = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.focusEntityForPick === 'function').catch(() => false);
   if (!hasFocus) return null;
-  const targetId = sampleIds[sampleIds.length - 1];
+  if (!Array.isArray(sampleIds) || sampleIds.length === 0) {
+    return requireSamples ? { ok: false, reason: 'manifest yielded no late-offset sample entities' } : null;
+  }
+  const targetId = targetSample?.expressId ?? sampleIds[sampleIds.length - 1];
+  const targetByteOffset = Number.isFinite(targetSample?.byteOffset) ? targetSample.byteOffset : null;
   const focused = await page.evaluate((id) => globalThis.__ifc_lite_unbounded__.focusEntityForPick(id), targetId).catch(() => null);
-  if (!focused) return { ok: false, targetId, reason: 'focusEntityForPick returned null' };
+  if (!focused) return { ok: false, targetId, targetByteOffset, reason: 'focusEntityForPick returned null' };
   const box = await page.locator('canvas').first().boundingBox({ timeout: 5000 }).catch(() => null);
-  if (!box) return { ok: false, targetId, reason: 'canvas not visible' };
+  if (!box) return { ok: false, targetId, targetByteOffset, reason: 'canvas not visible' };
   const offsets = [[0, 0], [0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]];
+  let lastMismatch = null;
   for (const [dx, dy] of offsets) {
     await page.evaluate(() => {
       const s = globalThis.__ifc_lite_viewer_store__;
@@ -61,25 +91,67 @@ export async function runLateOffsetPickCheck(page, sampleIds) {
       const id = st?.selectedEntity?.expressId ?? st?.selectedEntityId ?? null;
       if (id == null) return null;
       const ds = st?.ifcDataStore ?? [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore;
-      const ent = typeof ds?.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : null;
-      return { id, type: ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '', guid: ent?.guid ?? ds?.entities?.getGlobalId?.(id) ?? '' };
+      const ent = typeof ds?.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : ds?.getEntity?.(id);
+      const props = typeof ds?.getPropertiesAsync === 'function'
+        ? await ds.getPropertiesAsync(id)
+        : (ds?.getProperties?.(id) ?? []);
+      const qtys = typeof ds?.getQuantitiesAsync === 'function'
+        ? await ds.getQuantitiesAsync(id)
+        : (ds?.getQuantities?.(id) ?? []);
+      return {
+        id,
+        type: ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '',
+        guid: ent?.globalId ?? ent?.guid ?? ds?.entities?.getGlobalId?.(id) ?? '',
+        byteOffset: Number.isFinite(ent?.byteOffset) ? ent.byteOffset : null,
+        propSetCount: Array.isArray(props) ? props.length : 0,
+        quantitySetCount: Array.isArray(qtys) ? qtys.length : 0,
+      };
     }).catch(() => null);
     if (picked && picked.id > 0) {
-      return { ok: true, targetId, tileId: focused.tileId, pickedId: picked.id, pickedType: picked.type, pickedGuid: picked.guid };
+      const verdict = evaluateLateOffsetPick(picked, { targetId, targetByteOffset, focused, allowNoPsets });
+      if (verdict.ok) {
+        return {
+          ok: true, targetId, targetByteOffset, tileId: focused.tileId,
+          pickedId: picked.id, pickedType: picked.type, pickedGuid: picked.guid,
+          pickedByteOffset: picked.byteOffset,
+          propSetCount: picked.propSetCount, quantitySetCount: picked.quantitySetCount,
+        };
+      }
+      lastMismatch = { ...picked, ...verdict };
     }
   }
-  return { ok: false, targetId, tileId: focused.tileId, reason: 'no canvas click hit entity in focused late tile' };
+  return {
+    ok: false, targetId, targetByteOffset, tileId: focused.tileId,
+    ...(lastMismatch ? { lastMismatch } : {}),
+    reason: lastMismatch
+      ? 'canvas click did not match late-offset entity with hydrated properties'
+      : 'no canvas click hit entity in focused late tile',
+  };
 }
 
 /**
- * Load a tiler manifest JSON (`tile-real-ifc.mjs --manifest`) and select up to
- * 6 probe entities spanning tile 0, >4.5 GiB, >50 GiB, and EOF.
+ * Load a tiler or huge-geometry manifest JSON and select up to 6 probe
+ * entities spanning tile 0, >4.5 GiB, >50 GiB, and EOF for `fixturePath`.
  */
-export function loadManifestSamples(manifestPath) {
+export function loadManifestSamples(manifestPath, fixturePath = null) {
   const raw = JSON.parse(readFileSync(resolve(manifestPath), 'utf8'));
+  let selectedModel = null;
+  if (Array.isArray(raw.models) && raw.models.length > 0) {
+    if (fixturePath) {
+      const resolvedFixture = resolve(fixturePath);
+      const fixtureBase = basename(resolvedFixture);
+      selectedModel = raw.models.find((m) => typeof m?.file === 'string' && resolve(m.file) === resolvedFixture)
+        ?? raw.models.find((m) => typeof m?.file === 'string' && basename(m.file) === fixtureBase)
+        ?? null;
+      if (!selectedModel && raw.models.length > 1) {
+        throw new Error(`Manifest ${manifestPath} lists ${raw.models.length} models, none matching fixture ${fixtureBase}`);
+      }
+    }
+    selectedModel ??= raw.models[0];
+  }
   const all = Array.isArray(raw.samples)
     ? raw.samples
-    : (Array.isArray(raw.models?.[0]?.samples) ? raw.models[0].samples : []);
+    : (Array.isArray(selectedModel?.samples) ? selectedModel.samples : []);
   const chosen = [];
   const seen = new Set();
   const pickFirst = (pred) => {
@@ -94,7 +166,9 @@ export function loadManifestSamples(manifestPath) {
   pickFirst((s) => s.byteOffset >= 50 * 1024 ** 3 && okProp(s));
   if (all.length > 0) pickFirst((s) => s === all[all.length - 1] && okProp(s));
   if (chosen.length === 0 && all.length > 0) pickFirst(() => true);
-  const totalEntities = raw.totalEntities ?? raw.totals?.entities ?? null;
+  const totalEntities = raw.totalEntities
+    ?? (selectedModel ? selectedModel.entities : raw.totals?.entities)
+    ?? null;
   return {
     expectedEntities: Number.isInteger(totalEntities) ? totalEntities : null,
     samples: chosen,
@@ -232,6 +306,17 @@ export async function captureMultiAngleScreenshots(page, screenshotsDir) {
   return { ok: out.every((s) => s.ok), shots: out };
 }
 
+/** Evaluate warm-reopen acceptance: checks + screenshots + OPFS cache hit + < 1 s paint. */
+export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warmStats, timings }) {
+  const warmPaintMs = warmStats?.firstPaintMs
+    ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
+  const warmHit = warmStats?.warmHit ?? null;
+  const warmUnder1s = Number.isFinite(warmPaintMs) && warmPaintMs < 1000;
+  const warmHitOk = hasUnboundedHook ? warmHit === true : true;
+  const ok = Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok) && warmHitOk && warmUnder1s;
+  return { ok, warmPaintMs, warmHit, warmUnder1s };
+}
+
 /**
  * Reopen the same file in a fresh page on the same browser context (shared OPFS)
  * and measure warm-reopen latency, memory, and interactivity.
@@ -268,14 +353,19 @@ export async function runWarmReopenCheck({
     const shots = screenshotsDir
       ? await captureMultiAngleScreenshots(warmPage, join(resolve(screenshotsDir), 'warm-reopen'))
       : null;
-    const warmStats = await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
-    const warmPaintMs = warmStats?.firstPaintMs ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
+    const hasUnboundedHook = await warmPage.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.getStats === 'function').catch(() => false);
+    const warmStats = hasUnboundedHook
+      ? await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__.getStats()).catch(() => null)
+      : null;
+    const { ok, warmPaintMs, warmHit, warmUnder1s } = evaluateWarmReopenResult({
+      checks, shots, hasUnboundedHook, warmStats, timings,
+    });
     return {
-      ok: Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok),
+      ok,
       wallMs,
       warmPaintMs,
-      warmHit: warmStats?.warmHit ?? null,
-      warmUnder1s: warmPaintMs < 1000,
+      warmHit,
+      warmUnder1s,
       firstFrameMs: timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : null,
       interactiveMs: Math.round(timings.interactiveMs),
       loadPaths: timings.loadPaths,

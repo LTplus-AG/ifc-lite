@@ -251,6 +251,11 @@ describe('gigabyte-memory-probe helpers', () => {
     assert.throws(() => validateProbeOptions({ ...baseOpts, port: parseStrictNumber('') }), /--port/);
     assert.throws(() => validateProbeOptions({ ...baseOpts, cores: 2.5 }), /--cores/);
     assert.throws(() => validateProbeOptions({ ...baseOpts, cdpUrl: 'ws://127.0.0.1:9222' }), /--cdp-url/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, zoomFrames: parseStrictNumber('abc') }), /--zoom-frames/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, zoomFrames: -1 }), /--zoom-frames/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, expectedEntities: 0 }), /--expected-entities/);
+    assert.throws(() => validateProbeOptions({ ...baseOpts, sampleIds: [10, Number.NaN] }), /--sample-ids/);
+    assert.doesNotThrow(() => validateProbeOptions({ ...baseOpts, zoomFrames: 12, expectedEntities: 500, sampleIds: [10, 42] }));
 
     const consoleLines = ['[error] [Memory] 120 MiB', '[error] RangeError: Invalid typed array length'];
     const oom = classifyProbeFailure({ crashed: false, deviceLost: null, storeError: null, pageErrors: [], timedOut: null, console: consoleLines });
@@ -538,12 +543,27 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(res.entityCountMatch, true);
       assert.equal(res.samples.length, 1);
       assert.equal(res.samples[0].byteOffset, 60 * 1024 ** 3);
+
+      // Duplicate ID mapping for a distinct second GUID must fail rather than skipping the GUID check.
+      ds.findByGlobalIdAsync = async () => 2_500_000_042;
+      const dupRes = await VERIFY_PROPERTIES_ASYNC({
+        requestedGuids: ['2QuYkH5Hn1oOlgk0OYiOp8', '3QuYkH5Hn1oOlgk0OYiOp9'],
+        requestedIds: [],
+        selectedId: 2_500_000_042,
+        expectedEntities: 1_500_000_000,
+      });
+      assert.equal(dupRes.ok, false, 'mismatched second GUID mapped to same ID must fail verification');
+      assert.deepEqual(dupRes.missingGuids, ['3QuYkH5Hn1oOlgk0OYiOp9']);
     } finally {
       if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
       else globalThis.__ifc_lite_viewer_store__ = prevStore;
     }
 
-    const { loadManifestSamples } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
+    const {
+      evaluateLateOffsetPick,
+      evaluateWarmReopenResult,
+      loadManifestSamples,
+    } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
     const dir = mkdtempSync(join(tmpdir(), 'manifest-samples-'));
     try {
       const mp = join(dir, 'm.json');
@@ -558,6 +578,48 @@ describe('gigabyte-memory-probe helpers', () => {
       const loaded = loadManifestSamples(mp);
       assert.equal(loaded.expectedEntities, 1_600_000_000);
       assert.deepEqual(loaded.sampleIds, [10, 30000010, 320000010]);
+
+      // Multi-model huge-geometry manifest must select per-file entity count and samples, never totals.entities.
+      const mp2 = join(dir, 'federated.json');
+      writeFileSync(mp2, JSON.stringify({
+        totals: { entities: 1100 },
+        models: [
+          { file: join(dir, 'campus-m0.ifc'), entities: 500, samples: [{ expressId: 11, guid: 'GM0', byteOffset: 100, propSetCount: 0 }] },
+          { file: join(dir, 'campus-m1.ifc'), entities: 600, samples: [{ expressId: 22, guid: 'GM1', byteOffset: 200, propSetCount: 0 }] },
+        ],
+      }));
+      const m0 = loadManifestSamples(mp2, join(dir, 'campus-m0.ifc'));
+      assert.equal(m0.expectedEntities, 500);
+      assert.deepEqual(m0.sampleIds, [11]);
+      const m1 = loadManifestSamples(mp2, join(dir, 'campus-m1.ifc'));
+      assert.equal(m1.expectedEntities, 600);
+      assert.deepEqual(m1.sampleIds, [22]);
+      assert.throws(() => loadManifestSamples(mp2, join(dir, 'other.ifc')), /none matching fixture/);
+
+      // Late-offset pick validation rejects early-tile picks and unhydrated properties.
+      const targetByteOffset = 55 * 1024 ** 3;
+      assert.equal(evaluateLateOffsetPick({ id: 10, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false);
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, false);
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, true);
+      assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: true }).ok, true);
+
+      // Warm reopen must fail on cache miss or >= 1000 ms paint.
+      const passChecks = { orbit: { ok: true }, pick: { ok: true }, properties: { ok: true } };
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: false, firstPaintMs: 250 }, timings: { firstFrameMs: 250, interactiveMs: 300 } }).ok, false);
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 1200 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } }).ok, false);
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);
+
+      // Pre-samples huge-geometry-gen manifest must regenerate rather than being reused without samples.
+      const { generateScenario } = await import(pathToFileURL(fileURLToPath(new URL('./huge-geometry-gen.mjs', import.meta.url))).href);
+      const genDir = join(dir, 'gen-reuse');
+      const first = generateScenario(genDir, { scenario: 'mixed', elements: 4, layout: 'tower', seed: 1, name: 'tiny' });
+      assert.ok(first.models[0].samples.length > 0);
+      const stale = structuredClone(first);
+      delete stale.models[0].samples;
+      writeFileSync(join(genDir, 'tiny.json'), `${JSON.stringify(stale, null, 2)}\n`);
+      const regen = generateScenario(genDir, { scenario: 'mixed', elements: 4, layout: 'tower', seed: 1, name: 'tiny' });
+      assert.equal(Boolean(regen.reused), false, 'manifest missing samples must not be reused');
+      assert.ok(regen.models[0].samples.length > 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

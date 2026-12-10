@@ -229,8 +229,12 @@ export function generateScenario(dir, options) {
     try {
       const prev = JSON.parse(readFileSync(manifestPath, 'utf8'));
       // Reuse only bytes from this generator version: bump GENERATOR when the emitted STEP changes.
+      // Also require per-model samples on non-showcase manifests so older pre-samples manifests regenerate.
       // Paths come from the current directory: the models may have been moved since they were generated.
-      if (prev.generator === GENERATOR && JSON.stringify(prev.scenario) === JSON.stringify(s)) {
+      const hasSamples = s.look === 'showcase'
+        || (Array.isArray(prev.models) && prev.models.length === files.length
+          && prev.models.every((m) => Array.isArray(m.samples) && (m.elements === 0 || m.samples.length > 0)));
+      if (prev.generator === GENERATOR && hasSamples && JSON.stringify(prev.scenario) === JSON.stringify(s)) {
         return { ...prev, files, models: prev.models?.map((m, i) => ({ ...m, file: files[i] })), reused: true };
       }
     } catch (err) { console.warn(`huge-geometry-gen: ignoring unreadable manifest ${manifestPath}: ${err.message}`); }

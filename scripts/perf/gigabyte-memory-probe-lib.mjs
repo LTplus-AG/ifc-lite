@@ -64,6 +64,17 @@ export function validateProbeOptions(opts) {
   for (const [flag, val] of [['--timeout-sec', opts.timeoutSec], ['--sample-ms', opts.sampleMs], ['--orbit-frames', opts.orbitFrames]]) {
     if (!Number.isInteger(val) || val <= 0) throw new Error(`${flag} must be a positive integer, got ${val}`);
   }
+  if (opts.zoomFrames !== undefined && (!Number.isInteger(opts.zoomFrames) || opts.zoomFrames < 0)) {
+    throw new Error(`--zoom-frames must be a non-negative integer, got ${opts.zoomFrames}`);
+  }
+  if (opts.expectedEntities !== undefined && opts.expectedEntities !== null && (!Number.isInteger(opts.expectedEntities) || opts.expectedEntities <= 0)) {
+    throw new Error(`--expected-entities must be a positive integer, got ${opts.expectedEntities}`);
+  }
+  if (opts.sampleIds !== undefined) {
+    if (!Array.isArray(opts.sampleIds) || opts.sampleIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      throw new Error(`--sample-ids must be positive integers, got ${opts.sampleIds}`);
+    }
+  }
   if (opts.deviceMemory !== null && (!Number.isFinite(opts.deviceMemory) || opts.deviceMemory <= 0)) {
     throw new Error(`--device-memory must be "auto" or a positive number, got ${opts.deviceMemory}`);
   }
@@ -196,7 +207,7 @@ export function parseProbeCliArgs() {
     orbitFrames: parseStrictNumber(v['orbit-frames'] ?? '12'),
     zoomFrames: v['zoom-frames'] !== undefined ? parseStrictNumber(v['zoom-frames']) : 0,
     guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
-    sampleIds: v['sample-ids'] ? v['sample-ids'].split(',').map((s) => parseStrictNumber(s)).filter(Number.isInteger) : [],
+    sampleIds: v['sample-ids'] ? v['sample-ids'].split(',').map((s) => parseStrictNumber(s)) : [],
     manifest: v.manifest ?? null,
     expectedEntities: v['expected-entities'] !== undefined ? parseStrictNumber(v['expected-entities']) : null,
     allowNoPsets: Boolean(v['allow-no-psets']),

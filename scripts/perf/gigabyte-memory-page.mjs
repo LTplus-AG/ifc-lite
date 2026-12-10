@@ -148,12 +148,13 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
   const samples = [];
   const missingGuids = [];
   const missingIds = [];
-  const seenIds = new Set();
+  const seenById = new Map();
 
   for (const id of requestedIds) {
+    if (seenById.has(id)) continue;
     const rec = await readOne(id);
     if (!rec.type && !rec.guid && rec.propertySets.length === 0) missingIds.push(id);
-    else { samples.push(rec); seenIds.add(id); }
+    else { samples.push(rec); seenById.set(id, rec); }
   }
 
   for (const guid of requestedGuids) {
@@ -170,10 +171,16 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
     }
     if (id == null) {
       missingGuids.push(guid);
-    } else if (!seenIds.has(id)) {
-      const rec = await readOne(id);
+      continue;
+    }
+    let rec = seenById.get(id);
+    if (!rec) {
+      rec = await readOne(id);
       samples.push(rec);
-      seenIds.add(id);
+      seenById.set(id, rec);
+    }
+    if (rec.guid !== guid) {
+      missingGuids.push(guid);
     }
   }
 

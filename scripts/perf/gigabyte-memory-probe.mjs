@@ -216,7 +216,7 @@ export async function runGigabyteProbe(opts) {
       .then((timings) => { settled = true; return { ok: true, timings }; })
       .catch((err) => { settled = true; return { ok: false, error: err }; });
 
-    const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest) : null;
+    const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest, fixturePath) : null;
     const effectiveGuids = opts.guids?.length ? opts.guids : (manifestInfo?.sampleGuids ?? []);
     const effectiveSampleIds = opts.sampleIds?.length ? opts.sampleIds : (manifestInfo?.sampleIds ?? []);
     const effectiveExpectedEntities = opts.expectedEntities ?? manifestInfo?.expectedEntities ?? null;
@@ -312,7 +312,14 @@ export async function runGigabyteProbe(opts) {
         guids: effectiveGuids, sampleIds: effectiveSampleIds,
         expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
       });
-      const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds);
+      const targetSample = opts.sampleIds?.length
+        ? (manifestInfo?.samples?.find((s) => s.expressId === effectiveSampleIds.at(-1)) ?? null)
+        : (manifestInfo?.samples?.at(-1) ?? null);
+      const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds, {
+        targetSample,
+        allowNoPsets: Boolean(opts.allowNoPsets),
+        requireSamples: Boolean(opts.manifest),
+      });
       if (latePick) result.checks.lateOffsetPick = latePick;
       result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]|\[unbounded\]|WebGPU|validation/i.test(l)).slice(-80);
       const coldClosed = events.closed;

@@ -477,5 +477,34 @@ describe('tile-real-ifc CLI', () => {
     const alloc = new BijectiveGuidAllocator(reserved);
     const g0 = alloc.allocate(1, 0);
     assert.notEqual(g0, encodeGuidWords(w[0], w[1], w[2], w[3]));
+
+    // Streaming fallback (>512 MiB input path) must also use BijectiveGuidAllocator without growing guidTable.
+    const { emitTiledStreamingFallback } = await import('./tile-real-ifc-emit.mjs');
+    const { getIfcRootTypes } = await import('./tile-real-ifc-schema.mjs');
+    const { readHeaderSection } = await import('./tile-real-ifc-step.mjs');
+    const fbDir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-fallback-'));
+    try {
+      const fbIn = join(fbDir, 'mini.ifc');
+      const fbOut = join(fbDir, 'mini-fb-3x.ifc');
+      writeFileSync(fbIn, SCIENTIFIC_UNIT_IFC, 'latin1');
+      const headerText = await readHeaderSection(fbIn);
+      const rootTypes = getIfcRootTypes(['IFC4']);
+      const guidTable = new GuidTable(16, 64);
+      guidTable.add('033Ij_6zrF1A$9VrCZJBVg');
+      guidTable.add('1agYHi$sn9YRZHYv5blz1H');
+      guidTable.add('2QuYkH5Hn1oOlgk0OYiOp8');
+      const sourceGuidCount = guidTable.size;
+      await emitTiledStreamingFallback({
+        input: fbIn, tmpOutput: fbOut, headerText, tiles: 3, gridCols: 2, tileSpacing: 200,
+        info: { maxId: 15, stride: 1000, projectId: 1, projectAggIds: new Set([15]), guidTable, rootPlacementCount: 1 },
+        rootEntityTypes: rootTypes, useBijectiveGuids: true, formatStepReal: (v) => `${v}.0`,
+      });
+      assert.equal(guidTable.size, sourceGuidCount, 'streaming fallback must not mutate source guidTable when useBijectiveGuids is enabled');
+      const fbGraph = parseAndValidateStepGraph(readFileSync(fbOut, 'latin1'));
+      const fbSiteGuids = [14, 1014, 2014].map((id) => extractRequiredGuid(fbGraph.byId, id));
+      assert.equal(new Set(fbSiteGuids).size, 3, 'streaming fallback bijective GUIDs must be unique across tiles');
+    } finally {
+      rmSync(fbDir, { recursive: true, force: true });
+    }
   });
 });

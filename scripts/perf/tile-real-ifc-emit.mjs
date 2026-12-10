@@ -204,10 +204,12 @@ function createSafeWriter(stream) {
 }
 
 export async function emitTiledStreamingFallback({
-  input, tmpOutput, headerText, tiles, gridCols, tileSpacing, info, rootEntityTypes, formatStepReal,
+  input, tmpOutput, headerText, tiles, gridCols, tileSpacing, info, rootEntityTypes,
+  useBijectiveGuids = false, formatStepReal,
 }) {
   const out = createWriteStream(tmpOutput, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
   const writer = createSafeWriter(out);
+  const bijectiveAlloc = useBijectiveGuids ? new BijectiveGuidAllocator(info.guidTable) : null;
   let totalLines = 0, totalEntities = 0;
   try {
     await writer.write(headerText);
@@ -230,7 +232,7 @@ export async function emitTiledStreamingFallback({
         let rewritten;
         if (tile === 0 && info.projectAggIds.has(origId)) rewritten = expandProjectAggregate(record, tiles, info.stride);
         else {
-          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, rootEntityTypes, info.guidTable);
+          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, rootEntityTypes, info.guidTable, bijectiveAlloc);
           if (tile > 0 && hdr?.type === 'IFCLOCALPLACEMENT') {
             const attached = attachRootPlacementParent(rewritten, tileParentId);
             rewritten = attached.rewritten;

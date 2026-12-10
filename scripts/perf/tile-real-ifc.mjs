@@ -330,7 +330,7 @@ export async function tileRealIfc({
     } else {
       const emitted = await emitTiledStreamingFallback({
         input, tmpOutput, headerText: rewrittenHeader, tiles, gridCols: effectiveCols,
-        tileSpacing, info, rootEntityTypes, formatStepReal,
+        tileSpacing, info, rootEntityTypes, useBijectiveGuids, formatStepReal,
       });
       totalLines = emitted.totalLines;
       totalEntities = emitted.totalEntities;

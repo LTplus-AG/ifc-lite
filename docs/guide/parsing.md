@@ -70,7 +70,7 @@ try {
 }
 ```
 
-`IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
+`IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. `MISSING_DATA` covers both a file with no DATA section and one whose DATA section has content but no record the parser can read; an empty DATA section is an empty model, not an error. `assertParsedEntities(store, bytes, label)` applies that second check to a store from the tolerant parser. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
 
 `report.completeness` describes record scanning only: `complete` means the scanner reported no refused records, `incomplete` means known records were refused or malformed, and `unknown` means the producer omitted a refusal counter or supplied an invalid count. Unknown is never promoted to complete. `oversizedIdCount` is a count or `null`; `malformedRecordDetected` is a boolean or `null`, because that scanner signal is not an exact malformed-record count. Neither a complete scan nor an empty diagnostic list certifies valid attributes, relationships, or geometry.
 
@@ -549,6 +549,11 @@ interface ParseOptions {
   // Keep property-set containers indexed but defer individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
 
+  // Opt in to lazy index shapes for out-of-core loads: with pre-pass columns,
+  // byType becomes a LazyByTypeMap (and, through WorkerParser, the on-demand
+  // relationship maps LazyPackedIdListMaps). Default false: plain Maps.
+  lazyIndexes?: boolean;
+
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
 
@@ -830,8 +835,8 @@ try {
   // IFC4, and malformed records are dropped and reported through onDiagnostic /
   // onScanReport rather than thrown. parseModel() adds an input check first: it
   // throws IfcInputError for empty input, a bad IFCZIP archive, a file with no
-  // STEP header, a truncated file (no END-ISO-10303-21;) or no DATA section. Records inside a valid envelope are still
-  // parsed tolerantly; read the returned scan report to judge coverage.
+  // STEP header, a truncated file (no END-ISO-10303-21;), no DATA section, or a DATA section whose content holds
+  // no readable record. Records inside a valid envelope are still parsed tolerantly; read the returned scan report to judge coverage.
   if (error instanceof Error) {
     console.error(`Parse failed: ${error.message}`);
   } else {

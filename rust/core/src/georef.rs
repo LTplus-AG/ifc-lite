@@ -30,6 +30,9 @@ use georef_operation::{
 mod georef_details;
 pub use georef_details::{CoordinateOperationKind, GeoReferenceDetails};
 
+#[path = "georef_candidates.rs"]
+mod georef_candidates;
+
 #[path = "georef_site.rs"]
 mod georef_site;
 pub use georef_site::{model_true_north, site_ref_location, unit_xy, SiteRefLocation};
@@ -43,7 +46,9 @@ pub use georef_site::{model_true_north, site_ref_location, unit_xy, SiteRefLocat
 pub enum GeoRefSource {
     /// IFC4 `IfcMapConversion` (+ optional `IfcProjectedCRS`).
     MapConversion,
-    /// IFC2x3 `ePSet_MapConversion` property-set fallback.
+    /// Property-set fallback: IFC2x3 `ePSet_MapConversion`, or the
+    /// `ePSet_MapConversionScaled` / `ePSet_RigidOperation` carrying the
+    /// IFC4X3 operations into older schemas.
     EPSetMapConversion,
     /// Legacy `IfcSite.RefLatitude`/`RefLongitude` (WGS84 degrees).
     SiteLocation,
@@ -407,6 +412,14 @@ impl GeoRefExtractor {
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
     ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
+        Self::extract_details(decoder, entity_types, true)
+    }
+
+    fn extract_details(
+        decoder: &mut EntityDecoder,
+        entity_types: &[(u32, IfcType)],
+        property_sets: bool,
+    ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
         // FIRST of each kind wins (same pick as the TS parser, which reads
         // `mapConversionIds[0]`) — last-wins silently flipped the served
         // conversion on files with several authored conversions (alignment
@@ -469,9 +482,13 @@ impl GeoRefExtractor {
         // (TS parity, #4695). A refused operation left `georef` untouched, so
         // it counts as no operation here.
         if !georef.has_georef() {
-            if let Some(georef) = Self::extract_from_pset(decoder, entity_types)? {
-                // An ePSet MapUnit is a label: resolved when the label table knows it.
-                details.map_unit_resolved = georef.map_unit.as_deref().map(|l| crate::unit_labels::infer_map_unit_scale(l).is_some());
+            let pset = if property_sets {
+                Self::extract_from_pset(decoder, entity_types, &mut details.well_known_text)?
+            } else {
+                None
+            };
+            if let Some((georef, map_unit_resolved)) = pset {
+                details.map_unit_resolved = map_unit_resolved;
                 return Ok(Some((georef, details)));
             }
             return Self::extract_from_site(decoder, entity_types)

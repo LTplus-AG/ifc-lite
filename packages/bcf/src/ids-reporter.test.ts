@@ -307,6 +307,14 @@ describe('IDS BCF Reporter', () => {
       expect(topic.comments[0].author).toBe('tester@example.com');
     });
 
+    it.each(['', '   ', '\t\n'])('treats blank author %j as absent and uses the default', (author) => {
+      const project = createBCFFromIDSReport(createMockReport(), { author });
+
+      const topic = [...project.topics.values()][0];
+      expect(topic.creationAuthor).toBe('ids-validator@ifc-lite');
+      expect(topic.comments[0].author).toBe('ids-validator@ifc-lite');
+    });
+
     it('should link comments to viewpoint via viewpointGuid', () => {
       const report = createMockReport();
       const project = createBCFFromIDSReport(report);

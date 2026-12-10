@@ -66,6 +66,10 @@ export const analyticsControlInventory = [
 
 /** Native input/workflow boundaries and presentation equivalents in the finite audit. */
 export const analyticsControlBoundaries = [
+  { panel: 'render', control: 'Path-traced preview, quality, grading, lighting, background, ground and focus settings',
+    classification: 'human-observation', native: 'The preview and its controls use the browser’s WebGPU render session.' },
+  { panel: 'render', control: 'Select, replace or remove a Radiance HDRI',
+    classification: 'native-input-boundary', native: 'The browser file picker and IndexedDB own the local HDRI.' },
   { panel: 'gantt', control: 'Replace source-backed/edited schedule from an imported file', classification: 'native-confirmation-boundary', native: 'useScheduleFileImport.shouldConfirmClobber; operation refuses replacement' },
   { panel: 'appearance', control: 'Local image/PDF/scan chooser, encrypted PDF password prompt and reference image relink chooser', classification: 'native-input-boundary', native: 'useAppearancePanel.upload and usePdfAppearanceSource' },
   { panel: 'drawing', control: 'Browser Print dialog', classification: 'native-user-gesture-boundary', native: 'useDrawingExport.handlePrint; file artifacts are exposed independently' },

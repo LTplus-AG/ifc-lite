@@ -25,7 +25,7 @@ const MAX_TICKS_PER_FRAME = 12;
 export const WALK_SPEED = 2.5;
 export const RUN_SPEED = 6;
 const CROUCH_SPEED = 1.2;
-/** Physics off: the walker floats through everything at these speeds, Space / Z for up and down. */
+/** Physics off: the walker floats through everything at this speed, Space or Shift up, Z or C down. */
 const FLOAT_SPEED = 3;
 /** Floor-like contacts only, the same threshold the character uses. */
 const FLOOR_NORMAL = 0.7;
@@ -66,7 +66,10 @@ export interface Vec3 { x: number; y: number; z: number }
 export const NO_INPUT: WalkInput = { forward: 0, right: 0, run: false, jump: false, crouch: false };
 
 /** Where a spawn put the walker, for the HUD and the tests. */
-export type WalkSpawn = 'floor-below' | 'view-target' | 'ground-plane' | 'free';
+export type WalkSpawn = 'floor-below' | 'view-target' | 'ground-plane' | 'free' | 'placed';
+
+/** How far a placed start backs off a wall it was put on, toward the viewer (m). */
+const PLACED_WALL_BACKOFF = 0.5;
 
 export class WalkSession {
   readonly character: WalkCharacter;
@@ -76,6 +79,8 @@ export class WalkSession {
   private visualY = 0;
   private eyeHeight = WALK_STAND_EYE;
   private jumpQueued = false;
+  /** Crouch as of the last physics step: a release wakes frames until one steps. */
+  private crouchHeld = false;
 
   constructor(private readonly world: WalkCollisionWorld) {
     this.character = new WalkCharacter(world);
@@ -138,6 +143,31 @@ export class WalkSession {
 
     this.place(eye.x, this.character.groundY, eye.z);
     return 'ground-plane';
+  }
+
+  /**
+   * Put the walker down at a spot the user picked on the model. A floor-like
+   * pick stands on it; a pick on a wall (or anything steep) backs off along
+   * its normal and stands on the floor below that; a ceiling pick stands on
+   * the floor under the ceiling. No search for a covered floor: the user
+   * chose this spot, a roof included. `normal` faces the viewer.
+   */
+  spawnAt(point: Vec3, normal: Vec3): WalkSpawn {
+    let { x, z } = point;
+    if (Math.abs(normal.y) <= FLOOR_NORMAL) {
+      const len = Math.hypot(normal.x, normal.z);
+      if (len > 1e-9) {
+        x += (normal.x / len) * PLACED_WALL_BACKOFF;
+        z += (normal.z / len) * PLACED_WALL_BACKOFF;
+      }
+    }
+    // Probe from just above a floor pick, at a wall pick's height and from
+    // just under a ceiling pick: any higher could find the slab over the spot.
+    const lift = normal.y > FLOOR_NORMAL ? 0.1 : normal.y < -FLOOR_NORMAL ? -0.05 : 0;
+    const floor = this.floorBelow(x, point.y + lift, z);
+    if (floor === null) this.place(x, point.y, z);
+    else this.placeFitting(x, floor, z);
+    return 'placed';
   }
 
   /**
@@ -312,11 +342,14 @@ export class WalkSession {
         const speed = c.crouching ? CROUCH_SPEED : input.run ? RUN_SPEED : WALK_SPEED;
         c.step(WALK_TICK, { wishX: wx * speed, wishZ: wz * speed, jump: input.jump || this.jumpQueued, crouch: input.crouch });
       } else {
-        const speed = FLOAT_SPEED * (input.run ? 2.5 : 1);
-        const up = (input.jump ? 1 : 0) - (input.crouch ? 1 : 0);
-        c.teleport(c.feetX + wx * speed * WALK_TICK, c.feetY + up * speed * WALK_TICK, c.feetZ + wz * speed * WALK_TICK);
+        // Floating has no run: Shift goes up, like Space (#12224).
+        const up = (input.jump || input.run ? 1 : 0) - (input.crouch ? 1 : 0);
+        const step = FLOAT_SPEED * WALK_TICK;
+        c.teleport(c.feetX + wx * step, c.feetY + up * step, c.feetZ + wz * step);
       }
       this.jumpQueued = false;
+      // Cleared only by a step that saw the release: a frame shorter than a tick takes none.
+      this.crouchHeld = input.crouch;
     }
 
     const alpha = this.accumulator / WALK_TICK;
@@ -332,6 +365,17 @@ export class WalkSession {
     const targetEye = c.crouching && this.physics ? WALK_CROUCH_EYE : WALK_STAND_EYE;
     this.eyeHeight += (targetEye - this.eyeHeight) * (1 - Math.exp(-12 * elapsed));
     return { x, y: this.visualY + this.eyeHeight, z };
+  }
+
+  /**
+   * True when this input moves the walker. Floating, Shift alone goes up.
+   * Releasing crouch counts once: the step is what stands the walker back up,
+   * and a walker kept crouched by a low ceiling may then rest.
+   */
+  moves(input: WalkInput): boolean {
+    return input.forward !== 0 || input.right !== 0 || input.jump || input.crouch
+      || (input.run && !this.physics)
+      || this.crouchHeld;
   }
 
   /** True when nothing would change without input: grounded, still, eye settled. */

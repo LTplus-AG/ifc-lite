@@ -1,0 +1,9 @@
+{
+  "about": "#12720: downgrade work-control durations to IFC2X3 for emission, comparing repeated records in seconds.",
+  "primary": "PT600S",
+  "cases": [
+    { "secondary": "PT600S", "plans": 1 },
+    { "secondary": "PT10M", "plans": 1 },
+    { "secondary": "PT10S", "plans": 2 }
+  ]
+}

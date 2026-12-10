@@ -94,8 +94,8 @@ IFC/STEP parser producing a columnar `IfcDataStore`.
 
 ```typescript
 class IfcParser {
-  // Columnar parse (recommended). Accepts ArrayBuffer or SharedArrayBuffer.
-  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer, options?: ParseOptions): Promise<IfcDataStore>;
+  // Columnar parse (recommended). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
+  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes, options?: ParseOptions): Promise<IfcDataStore>;
 
   // Legacy eager parse into a ParseResult (deprecated, kept as a compatibility adapter)
   parse(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult>;
@@ -116,6 +116,8 @@ interface ParseOptions {
   yieldIntervalMs?: number;
   // Defer indexing of individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
+  // Opt in to lazy index shapes (LazyByTypeMap / LazyPackedIdListMap); default plain Maps
+  lazyIndexes?: boolean;
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
   // Called when the spatial hierarchy is ready, before property parsing completes
@@ -261,7 +263,7 @@ class GeometryProcessor {
 }
 ```
 
-Rhino `.3dm` scenes and CityJSON are standalone functions exported from the package, not processor methods: `exportRhinoScene` and `exportCityJson` load the separate `@ifc-lite/wasm/rhino` module on first use (see the `@ifc-lite/wasm` section below).
+Rhino `.3dm` scenes and CityJSON are standalone functions exported from the package, not processor methods: `exportRhinoScene` and `exportCityJson` load the separate `@ifc-lite/wasm/rhino` module on first use, and `exportGeoParquet` loads `@ifc-lite/wasm/geoparquet` (see the `@ifc-lite/wasm` section below).
 
 `extractSweptDiskDescriptions` returns `null` until `init()` completes. Omit
 `ids` to inspect every product, or pass an empty `Uint32Array` to select none.
@@ -1190,7 +1192,7 @@ Model Context Protocol server for ifc-lite: agent-native BIM via MCP over stdio 
 
 ## @ifc-lite/cli
 
-CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
+CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/GeoParquet/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
 
 ## @ifc-lite/collab
 
@@ -1242,6 +1244,13 @@ outside the default engine. `@ifc-lite/geometry`'s `exportRhinoScene` loads it o
 first use; `@ifc-lite/rhino3dm` writes the returned scene to a .3dm archive.
 It also holds the CityJSON 2.0 writer (`exportCityJson`), which
 `@ifc-lite/geometry`'s `exportCityJson` loads the same way.
+
+### Independent GeoParquet WASM module
+
+`@ifc-lite/wasm/geoparquet` holds the GeoParquet footprint writer
+(`exportGeoParquet`, Arrow + Parquet) in its own module, so neither the default
+engine nor the Rhino/CityJSON module carries it. `@ifc-lite/geometry`'s
+`exportGeoParquet` loads it on first use.
 
 ### Independent diff WASM module
 

@@ -39,8 +39,6 @@ END-ISO-10303-21;
 `;
 
 describe('convertCommand', () => {
-  let stderrSpy: ReturnType<typeof vi.spyOn>;
-  let stdoutSpy: ReturnType<typeof vi.spyOn>;
   let stdoutBuf: string;
   let stderrBuf: string;
   const tempDirs: string[] = [];
@@ -52,7 +50,7 @@ describe('convertCommand', () => {
 
   function captureStdout() {
     stdoutBuf = '';
-    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
       stdoutBuf += chunk;
       return true;
     }) as typeof process.stdout.write);
@@ -60,7 +58,7 @@ describe('convertCommand', () => {
 
   function captureStderr() {
     stderrBuf = '';
-    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
       stderrBuf += chunk;
       return true;
     }) as typeof process.stderr.write);
@@ -262,6 +260,145 @@ END-ISO-10303-21;`);
       expressIds: expected?.expressIds,
       droppedAttributes: expected?.droppedAttributes,
       recordGroups: expected?.recordGroups,
+    });
+  });
+  describe('exporter warnings (#5365)', () => {
+    // IFC4 OwnerHistory.ChangeAction .NOTDEFINED. has no IFC2X3 spelling: the
+    // exporter keeps it and says so in `stats.warnings`.
+    const WARNED = MODEL.replace("FILE_SCHEMA(('IFC2X3'))", "FILE_SCHEMA(('IFC4'))")
+      .replace('.ADDED.,$,$,$,0', '.NOTDEFINED.,$,$,$,0');
+    const WARNING = 'IFCOWNERHISTORY.ChangeAction .NOTDEFINED.';
+
+    async function run(content: string, target: string, extra: string[] = []) {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      await writeFile(src, content);
+      await convertCommand([src, '--schema', target, '--out', join(dir, 'out.ifc'), ...extra]);
+    }
+
+    it('prints each exporter warning on stderr as "Warning: ..." and leaves stdout empty', async () => {
+      await run(WARNED, 'IFC2X3');
+      expect(stderrBuf).toMatch(new RegExp(`^Warning: .*${WARNING.replace(/\./g, '\\.')}`, 'm'));
+      expect(stdoutBuf).toBe('');
+    });
+
+    it('reports the warnings as a field of the --json output', async () => {
+      await run(WARNED, 'IFC2X3', ['--json']);
+      const report = JSON.parse(stdoutBuf);
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]).toContain(WARNING);
+      expect(stderrBuf).not.toMatch(/^Warning: /m);
+    });
+
+    it('control: a conversion with nothing to warn about prints no warning', async () => {
+      await run(MODEL, 'IFC4');
+      expect(stderrBuf).not.toMatch(/^Warning: /m);
+      expect(stderrBuf).toContain('Converted to');
+    });
+
+    it('reports an empty warnings list in --json when there is nothing to warn about', async () => {
+      await run(MODEL, 'IFC4', ['--json']);
+      expect(JSON.parse(stdoutBuf).warnings).toEqual([]);
+    });
+  });
+
+  describe('IFC4 <-> IFC5 (IFCX) conversion', () => {
+    it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
+      const { dir } = await makeInput();
+      const ifc4Src = join(dir, 'in-ifc4.ifc');
+      const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace(
+        'ENDSEC;\nEND-ISO-10303-21;',
+        "#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);\n#51=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);\n#52=IFCPROPERTYSINGLEVALUE('CustomTag',$,IFCLABEL('TAG1'),$);\n#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#52));\n#54=IFCPROPERTYSET('012345678901234567890B',#45,'Pset_B',$,(#51));\n#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);\n#56=IFCRELDEFINESBYPROPERTIES('012345678901234567890D',#45,$,$,(#1),#54);\nENDSEC;\nEND-ISO-10303-21;",
+      );
+      await writeFile(ifc4Src, ifc4Content);
+
+      const ifcxOut = join(dir, 'model.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4Src, '--schema', 'IFC5', '--out', ifcxOut, '--json']);
+      const toIfcxReport = JSON.parse(stdoutBuf);
+      expect(toIfcxReport).toMatchObject({ file: ifcxOut, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      expect(toIfcxReport.warnings.some((w: string) => w.includes('IsExternal'))).toBe(true);
+      const ifcxText = await readFile(ifcxOut, 'utf-8');
+      expect(ifcxText).toContain('bsi::ifc::v5a::Pset_A::CustomTag');
+      expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
+      expect(ifcxText.trimStart().startsWith('{')).toBe(true);
+      const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };
+      expect(ifcxDoc.header.ifcxVersion).toContain('ifcx');
+
+      const backIfc4 = join(dir, 'back-ifc4.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC4', '--out', backIfc4, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: backIfc4, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      expect(await readFile(backIfc4, 'utf-8')).toBe(ifc4Content.replace(/^(#\d+)=\s+/gm, '$1='));
+
+      const downgraded = join(dir, 'downgraded-ifc2x3.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC2X3', '--out', downgraded, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
+      expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
+
+      const bomIfcx = join(dir, 'bom.ifcx');
+      await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(' '.repeat(128) + ifcxText, 'utf-8')]));
+      const sameIfcx = join(dir, 'same.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([bomIfcx, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
+      expect(Buffer.compare(await readFile(sameIfcx), await readFile(bomIfcx))).toBe(0);
+
+      const badVersion = join(dir, 'bad-ver.ifcx');
+      await writeFile(badVersion, '{"header":{"ifcxVersion":123},"data":[]}');
+      captureStderr();
+      await expect(convertCommand([badVersion, '--schema', 'IFC5', '--out', join(dir, 'nope.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
+
+      const badAttributes = join(dir, 'bad-attrs.ifcx');
+      await writeFile(badAttributes, '{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":[]}]}');
+      await expect(convertCommand([badAttributes, '--schema', 'IFC5', '--out', join(dir, 'nope3.ifcx')])).rejects.toThrow();
+
+      const badUtf8 = join(dir, 'bad-utf8.ifcx');
+      await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+      captureStderr();
+      await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
+    });
+
+    it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {
+      const { dir } = await makeInput();
+      const nativeDoc = {
+        header: { id: 'cli-native', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'cli', timestamp: '2026-06-01T00:00:00Z' },
+        imports: [], schemas: {},
+        data: [
+          { path: 'proj', children: { wall: 'w1' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject', uri: 'u' }, 'bsi::ifc::prop::Name': 'CLI Proj' } },
+          { path: 'w1', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'CLI Wall', 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        ],
+      };
+      const nativeSrc = join(dir, 'native.ifcx');
+      await writeFile(nativeSrc, JSON.stringify(nativeDoc));
+
+      const ifc4Out = join(dir, 'native-ifc4.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([nativeSrc, '--schema', 'IFC4', '--out', ifc4Out, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: ifc4Out, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      const ifc4Text = await readFile(ifc4Out, 'utf-8');
+      expect(ifc4Text).toContain('IFCWALL(');
+      expect(ifc4Text).toContain('IFCTRIANGULATEDFACESET(');
+
+      const backIfcx = join(dir, 'native-back.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4Out, '--schema', 'IFC5', '--out', backIfcx, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: backIfcx, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      expect(JSON.parse(await readFile(backIfcx, 'utf-8'))).toEqual(nativeDoc);
+
+      const ifc4x3Out = join(dir, 'native-ifc4x3.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([nativeSrc, '--schema', 'IFC4X3', '--out', ifc4x3Out, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: ifc4x3Out, sourceSchema: 'IFC5', targetSchema: 'IFC4X3' });
+      expect(await readFile(ifc4x3Out, 'utf-8')).toContain("FILE_SCHEMA(('IFC4X3_ADD2'))");
+
+      const backFrom4x3 = join(dir, 'native-back-4x3.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4x3Out, '--schema', 'IFC5', '--out', backFrom4x3, '--json']);
+      expect(JSON.parse(await readFile(backFrom4x3, 'utf-8'))).toEqual(nativeDoc);
     });
   });
 });

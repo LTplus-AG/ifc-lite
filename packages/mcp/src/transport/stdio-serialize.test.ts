@@ -56,7 +56,7 @@ describe('StdioTransport serialization failures', () => {
       name: 'throws_null',
       description: 'returns a value whose toJSON throws null',
       inputSchema: { type: 'object' },
-      // eslint-disable-next-line no-throw-literal -- the case under test: a non-Error throw
+      // the case under test: a non-Error throw
       handler: () => ({ content: [], structuredContent: { bad: { toJSON() { throw null; } } } }),
     });
     expect(reply).toMatchObject({ id: 2, error: { code: -32603, message: 'Response could not be serialized: a thrown null' } });

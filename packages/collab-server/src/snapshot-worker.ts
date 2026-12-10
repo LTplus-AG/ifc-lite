@@ -63,7 +63,6 @@ export class SnapshotWorker {
     if (this.timer) return;
     this.timer = setInterval(() => {
       void this.runOnce().catch((err) => {
-        // eslint-disable-next-line no-console
         console.error('[snapshot-worker] run failed:', err);
       });
     }, this.options.intervalMs);

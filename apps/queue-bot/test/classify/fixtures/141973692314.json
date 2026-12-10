@@ -1,0 +1,17 @@
+{
+  "id": "141973692314",
+  "runId": 46452463828,
+  "date": "2026-11-30",
+  "queuePr": 12105,
+  "job": "Node scripts tests (shard 2/2)",
+  "failedStep": "Run every scripts/ test file (glob catch-all)",
+  "conclusion": "failure",
+  "logExcerpt": "  ...\n# Subtest: \\#12078: a package still missing when the budget ends the polling is unverified, not \"NOT found\"\nnot ok 5485 - \\#12078: a package still missing when the budget ends the polling is unverified, not \"NOT found\"\n  ---\n  duration_ms: 1587.931903\n  type: 'test'\n  location: '<repo>/scripts/verify-npm-publish.test.mjs:605:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    The input did not match the regular expression /::error title=npm package unverified::@x\\/p3@1\\.0\\.0 — not verified: the --budget was spent while still polling \\(last answer: npm error code E404\\)\n    '\\n' +\n      'Verifying 25 package(s) on npm: 0 published this run (polled for up to 50 round(s), 0.2s apart), 25 checked once (a miss joins the same polling deadline).\\n' +\n      '\\n' +\n      '  ✅  @x/<email>\\n' +\n      '  ✅  @x/<email>\\n' +\n      '  ✅  @x/<email>\\n' +\n      '  ✅  @x/<email>\\n' +\n      '  ✅  @x/<email>\\n' +\n      '  ✅  @x/<email>\\n' +\n…\n  ---\n  duration_ms: 0.224885\n  type: 'test'\n  ...\n# Subtest: a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\nok 5609 - a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\n  ---\n  duration_ms: 0.491702\n  type: 'test'\n  ...\n1..5609\n# tests 5743\n# suites 30\n# pass 5723\n# fail 1\n# cancelled 0\n# skipped 19\n# todo 0\n# duration_ms 313586.028187\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "unknown",
+  "reason": "Test of a wall-clock polling budget (0.2 s rounds) fails on two PRs within hours; could be load or a regression from the PR that added it; the log does not decide.",
+  "evidence": "budget test, two PRs"
+}

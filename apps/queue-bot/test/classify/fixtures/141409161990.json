@@ -1,0 +1,17 @@
+{
+  "id": "141409161990",
+  "runId": 46281715470,
+  "date": "2026-11-29",
+  "queuePr": 11229,
+  "job": "Viewer E2E smoke (4/8)",
+  "failedStep": "Download build artifacts",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\nDownloading single artifact\n##[error]Unable to download artifact(s): Failed to ListArtifacts: Unable to make request: ETIMEDOUT\nIf you are using self-hosted runners, please make sure your runner has access to all GitHub endpoints: https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-se\n##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n##[error]No files were found with the provided path: test-results/. No artifacts will be uploaded.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "infra",
+  "reason": "Artifact download from the Actions service timed out (ETIMEDOUT); the step is set-up work, no test ran.",
+  "evidence": "actions service timeout"
+}

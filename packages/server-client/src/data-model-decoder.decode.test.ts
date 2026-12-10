@@ -18,15 +18,40 @@
  * empty (zero-row) required tables — still decodes real content end-to-end.
  */
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { decodeDataModel } from './data-model-decoder.js';
 
+// Record every file the decoder opens through `ParquetFile`, in order, with
+// the row groups of each read.
+const parquetSpy = vi.hoisted(() => ({
+  files: [] as { byteLength: number; reads: (number[] | undefined)[] }[],
+}));
+vi.mock('parquet-wasm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('parquet-wasm')>();
+  return {
+    ...actual,
+    ParquetFile: {
+      fromFile: async (blob: Blob) => {
+        const file = await actual.ParquetFile.fromFile(blob);
+        const opened = { byteLength: blob.size, reads: [] as (number[] | undefined)[] };
+        parquetSpy.files.push(opened);
+        return {
+          metadata: () => file.metadata(),
+          free: () => file.free(),
+          read: (options?: { rowGroups?: number[] }) => {
+            opened.reads.push(options?.rowGroups);
+            return file.read(options);
+          },
+        };
+      },
+    },
+  };
+});
+
 // apache-arrow's browser export map hides the `.d.ts` from TS5's strict
 // resolver, same as data-model-decoder.ts itself.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let arrow: any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let parquet: any;
 
 beforeAll(async () => {
@@ -53,22 +78,23 @@ beforeAll(async () => {
 function nullableTable(columns: Record<string, unknown>) {
   const table = new arrow.Table(columns);
   const schema = new arrow.Schema(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     table.schema.fields.map((f: any) => arrow.Field.new(f.name, f.type, true))
   );
   return new arrow.Table(
     schema,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     table.batches.map((b: any) => new arrow.RecordBatch(schema, b.data))
   );
 }
 
 /** Serialize an Arrow-JS Table to Parquet bytes via parquet-wasm, mirroring
  *  the server's writer path (packages/export/src/parquet-exporter.ts). */
-function toParquetBytes(table: unknown): Uint8Array {
+function toParquetBytes(table: unknown, maxRowGroupSize?: number): Uint8Array {
   const ipc = arrow.tableToIPC(table, 'stream');
   const wasmTable = parquet.Table.fromIPCStream(ipc);
-  return new Uint8Array(parquet.writeParquet(wasmTable));
+  const props = maxRowGroupSize
+    ? new parquet.WriterPropertiesBuilder().setMaxRowGroupSize(maxRowGroupSize).build()
+    : undefined;
+  return new Uint8Array(parquet.writeParquet(wasmTable, props));
 }
 
 function u32le(n: number): Uint8Array {
@@ -146,7 +172,9 @@ function relationshipsTable(
   });
 }
 
-function spatialNodesTable(rows: { id: number; parentId: number; level: number; path: string; type: string }[]) {
+function spatialNodesTable(
+  rows: { id: number; parentId: number; level: number; path: string; type: string; elevation?: number }[]
+) {
   const listType = new arrow.List(arrow.Field.new('item', new arrow.Uint32(), true));
   return nullableTable({
     entity_id: arrow.vectorFromArray(rows.map((r) => r.id), new arrow.Uint32()),
@@ -159,7 +187,7 @@ function spatialNodesTable(rows: { id: number; parentId: number; level: number; 
       new arrow.Utf8()
     ),
     elevation: arrow.vectorFromArray(
-      rows.map(() => null),
+      rows.map((r) => r.elevation ?? null),
       new arrow.Float64()
     ),
     children_ids: arrow.vectorFromArray(
@@ -260,11 +288,13 @@ function buildDataModelBuffer(
     withRelId?: boolean;
     /** Replace the empty properties table. */
     propertiesTable?: ReturnType<typeof emptyPropertiesTable>;
+    /** Raw Parquet bytes for the entities table, replacing the one-wall default. */
+    entitiesBytes?: Uint8Array;
   } = {}
 ): ArrayBuffer {
-  const entities = toParquetBytes(
-    entitiesTable([{ id: 1, type: 'IfcWall', globalId: 'GUID-1', name: 'Wall 1' }])
-  );
+  const entities =
+    opts.entitiesBytes ??
+    toParquetBytes(entitiesTable([{ id: 1, type: 'IfcWall', globalId: 'GUID-1', name: 'Wall 1' }]));
   const properties = toParquetBytes(opts.propertiesTable ?? emptyPropertiesTable());
   const quantities = toParquetBytes(emptyQuantitiesTable());
   const relationships = toParquetBytes(
@@ -561,5 +591,49 @@ describe('decodeDataModel — data_type_mixed (#5224)', () => {
 
     const older = await decodeDataModel(buildDataModelBuffer());
     expect(older.propertySets.size).toBe(0);
+  });
+});
+
+describe('decodeDataModel — multi-row-group tables', () => {
+  // A whole-file `readParquet` on a 16.8M-entity table took the wasm32 heap
+  // past 4 GiB (`RuntimeError: unreachable`). Reading one row group at a time
+  // bounds it; the rows must come out the same.
+  const rows = Array.from({ length: 5 }, (_, i) => ({
+    id: i + 1,
+    type: i % 2 ? 'IfcDoor' : 'IfcWall',
+    globalId: `GUID-${i + 1}`,
+    name: `Element ${i + 1}`,
+  }));
+
+  it('reads the entities table one row group at a time and keeps every row', async () => {
+    const entitiesBytes = toParquetBytes(entitiesTable(rows), 2);
+    const metadata = parquet.readMetadata(entitiesBytes);
+    expect(metadata.numRowGroups()).toBe(3);
+    metadata.free();
+
+    parquetSpy.files.length = 0;
+    const model = await decodeDataModel(buildDataModelBuffer({ entitiesBytes }));
+    // Entities is the first table the decoder opens.
+    expect(parquetSpy.files[0]).toEqual({ byteLength: entitiesBytes.byteLength, reads: [[0], [1], [2]] });
+    expect(model.entities.size).toBe(rows.length);
+    expect(rows.map((r) => model.entities.get(r.id))).toEqual(
+      rows.map((r) => expect.objectContaining({
+        entity_id: r.id, type_name: r.type, global_id: r.globalId, name: r.name,
+      })),
+    );
+  });
+
+  it('keeps nulls in a nullable column whose rows span several row groups', async () => {
+    // The two full groups have opposite null masks, so a null bitmap misread
+    // at a batch offset, or reused from the previous group, shows as a real 0.
+    const elevations = [1.5, undefined, undefined, 3.5, 5.5];
+    const nodesBytes = toParquetBytes(
+      spatialNodesTable(elevations.map((elevation, i) => ({
+        id: i + 1, parentId: 0, level: 1, path: `/${i + 1}`, type: 'IfcBuildingStorey', elevation,
+      }))),
+      2,
+    );
+    const model = await decodeDataModel(buildDataModelBuffer({ nodesBytes }));
+    expect(model.spatialHierarchy.nodes.map((n) => n.elevation)).toEqual(elevations);
   });
 });

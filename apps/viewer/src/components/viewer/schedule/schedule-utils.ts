@@ -10,7 +10,6 @@
 import type { ScheduleExtraction, ScheduleTaskInfo, WorkScheduleInfo } from '@ifc-lite/parser';
 import { deterministicGlobalId, serializeScheduleToStep } from '@ifc-lite/parser';
 import type { GanttTimeScale } from '@/store';
-import { taskStartEpoch, taskFinishEpoch } from '@/store';
 
 export interface FlattenedTask {
   task: ScheduleTaskInfo;
@@ -248,26 +247,6 @@ export function timeToX(t: number, start: number, end: number, pixelWidth: numbe
 }
 
 /**
- * Utility for task bars — returns their horizontal start/width in pixels.
- */
-export function taskBarGeometry(
-  task: ScheduleTaskInfo,
-  rangeStart: number,
-  rangeEnd: number,
-  pixelWidth: number,
-): { x: number; width: number } | null {
-  const start = taskStartEpoch(task);
-  const finish = taskFinishEpoch(task);
-  if (start === undefined || finish === undefined) return null;
-  const x = timeToX(start, rangeStart, rangeEnd, pixelWidth);
-  const x2 = timeToX(finish, rangeStart, rangeEnd, pixelWidth);
-  // Milestones have zero width — render as a diamond 10px wide; other tasks
-  // get at least 2px so they don't disappear at very wide zoom-outs.
-  const width = Math.max(task.isMilestone ? 0 : 2, x2 - x);
-  return { x, width };
-}
-
-/**
  * Produce a short "5d" / "3h" / "2w" label from an ISO 8601 duration string.
  */
 /**
@@ -318,7 +297,6 @@ export function logGeneratedScheduleDebug(extraction: ScheduleExtraction, option
       // them to the host file's ID space at injection time.
       nextId: 1_000_000,
     });
-    /* eslint-disable no-console */
     console.groupCollapsed(
       `%c[IfcTask] Generated schedule — ${extraction.tasks.length} task(s), ${stepPreview.lines.length} STEP line(s)`,
       'color:#6ea2ff;font-weight:bold',
@@ -336,9 +314,7 @@ export function logGeneratedScheduleDebug(extraction: ScheduleExtraction, option
     }
     console.log('raw extraction (JSON)', JSON.stringify(extraction, null, 2));
     console.groupEnd();
-    /* eslint-enable no-console */
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[IfcTask] Debug log failed (non-fatal):', err);
   }
 }

@@ -13,6 +13,7 @@ import { swapCesiumModel } from '@/lib/geo/cesium-model-swap';
 import type { CesiumModelPrimitive } from './cesium-model-renderable';
 import { createCesiumModelOwner, type CesiumModelOwner } from './cesium-model-owner';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
+import { yieldForPaint } from '@ifc-lite/data';
 
 export type CesiumModelGlbCache = { key: string; parts: CesiumModelGLBPart[] } | null;
 type ModelOwnership = 'standalone' | 'collection' | 'released';
@@ -77,7 +78,7 @@ export async function loadCesiumModel({
       glbCacheRef.current = built;
     }
     if (isSuperseded()) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldForPaint();
     if (isSuperseded()) return;
 
     model = createCesiumModelOwner(Cesium, buildCesiumModelMatrix(Cesium, bridge, coordinateInfo));

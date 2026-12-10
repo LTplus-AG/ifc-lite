@@ -1,4 +1,16 @@
 {
+  "renderPanel.quality.standard": {
+    "value": "Standard",
+    "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."
+  },
+  "renderPanel.look.saturation": {
+    "value": "Saturation",
+    "reason": "renderPanel.look.saturation: “Saturation” is the French colour-grading term, spelled the same as in English."
+  },
+  "renderPanel.scene.background.transparent": {
+    "value": "Transparent",
+    "reason": "renderPanel.scene.background.transparent: “Transparent” is the French adjective for a see-through background, spelled the same as in English."
+  },
   "agentBridge.panel.duration": {
     "value": "{ms} ms",
     "reason": "Runtime placeholder with a unit symbol (milliseconds); no English prose."
@@ -2250,5 +2262,13 @@
   "a2ui.card.classifications": {
     "value": "Classifications",
     "reason": "The French word for classification systems is spelled the same as the English one."
+  },
+  "geometryExport.renderStill.size.1080p": {
+    "value": "1080p (1920 × 1080)",
+    "reason": "geometryExport.renderStill.size.1080p: French uses the same video resolution name and pixel dimensions."
+  },
+  "geometryExport.renderStill.size.4k": {
+    "value": "4K (3840 × 2160)",
+    "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
   }
 }

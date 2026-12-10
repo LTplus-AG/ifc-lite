@@ -26,6 +26,19 @@ import type {
 } from './gaussian-backend.js';
 import { shBasisCount, shWords } from './gaussian-pack.js';
 
+/** KHR_gaussian_splatting defines one sorting method, `cameraDistance`: back to front by distance to the camera. */
+const SORT_METRIC = 'camera-distance';
+
+/**
+ * The spec's `cameraDistance` is defined for its `perspective` projection. An orthographic
+ * view has no eye point (its near plane can sit behind `cameraPosition`), and there
+ * projected depth is the exact back-to-front order. Orthographic: clip w ignores position.
+ */
+export function sortMetricFor(modelViewProjection: ArrayLike<number>): 'camera-distance' | 'projected-depth' {
+  const orthographic = modelViewProjection[3] === 0 && modelViewProjection[7] === 0 && modelViewProjection[11] === 0;
+  return orthographic ? 'projected-depth' : SORT_METRIC;
+}
+
 export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, adapter, onError) => {
   const info = adapter?.info;
   if (!adapter || !info) {
@@ -33,11 +46,12 @@ export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, ada
   }
   // Returning true marks the error handled, so luma does not log it a second time.
   const device = new WebGPUDevice({ id: 'ifc-lite-gaussian-borrowed', onError: (error) => { onError(error); return true; } }, raw, adapter, info);
-  // The installed renderer must order reverse-Z depth back to front (luma.gl #3619,
-  // applied as patches/@luma.gl__splats@9.4.2.patch). Unpatched builds ignore the prop.
+  // The installed renderer must order reverse-Z depth back to front (luma.gl #3619) and
+  // sort by KHR_gaussian_splatting `cameraDistance`, both applied as
+  // patches/@luma.gl__splats@9.4.2.patch. Unpatched builds ignore the props.
   // The nearest-glass split also needs the depth-interval hook of that patch (#8564).
-  const probe = new SplatRenderer(device, { depthConvention: 'reverse', depthIntervalSamples: 4 });
-  const upstreamReverseZ = probe.props.depthConvention === 'reverse';
+  const probe = new SplatRenderer(device, { depthConvention: 'reverse', depthIntervalSamples: 4, sortMetric: SORT_METRIC });
+  const upstreamReverseZ = probe.props.depthConvention === 'reverse' && probe.props.sortMetric === SORT_METRIC;
   const upstreamDepthInterval = probe.props.depthIntervalSamples === 4;
   probe.destroy();
   return { upstreamReverseZ, upstreamDepthInterval, createScene: () => new LumaGaussianScene(device, raw) };
@@ -124,7 +138,7 @@ class LumaGaussianScene implements GaussianBackendScene {
     } else {
       this.renderer = new SplatRenderer(this.device, {
         data: next, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
-        toneMapping: 'none', sortMode: 'global', semanticFilter: this.filter,
+        toneMapping: 'none', sortMode: 'global', sortMetric: SORT_METRIC, semanticFilter: this.filter,
       });
     }
     this.data?.destroy();
@@ -171,6 +185,7 @@ class LumaGaussianScene implements GaussianBackendScene {
       modelViewProjectionMatrix: camera.modelViewProjection,
       viewportSize: [target.width, target.height],
       cameraPosition: camera.cameraPosition,
+      sortMetric: sortMetricFor(camera.modelViewProjection),
       ...(interval && { depthInterval: { bound: this.wrap(interval.bound), compare: interval.compare } }),
     });
     const model = renderer.model;
@@ -212,7 +227,7 @@ class LumaGaussianScene implements GaussianBackendScene {
     if (this.interval && this.interval.props.depthIntervalSamples !== samples) { this.interval.destroy(); this.interval = null; }
     return this.interval ??= new SplatRenderer(this.device, {
       data: this.data, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
-      toneMapping: 'none', sortMode: 'global', semanticFilter: this.filter, depthIntervalSamples: samples,
+      toneMapping: 'none', sortMode: 'global', sortMetric: SORT_METRIC, semanticFilter: this.filter, depthIntervalSamples: samples,
     });
   }
 

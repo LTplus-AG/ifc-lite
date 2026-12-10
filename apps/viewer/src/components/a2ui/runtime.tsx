@@ -80,7 +80,7 @@ export function useQueryResult(query: unknown): { result: QueryResult | null; re
   const { host } = useA2uiRuntime();
   const evaluation = useSharedEvaluation();
   const key = query === undefined ? '' : JSON.stringify(query);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `query`
+  // `key` stands for `query`
   const result = useMemo(() => {
     if (query === undefined) return null;
     const hit = evaluation.results.get(key);

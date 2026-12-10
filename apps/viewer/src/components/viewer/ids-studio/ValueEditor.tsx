@@ -10,7 +10,8 @@
  * validator's own matcher.
  */
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, X } from 'lucide-react';
 import { formatConstraint, type IDSConstraint } from '@ifc-lite/ids';
 import type { ValueInput } from '@ifc-lite/ids-authoring';
@@ -54,7 +55,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
   const [form, setForm] = useState(stored);
   const [problem, setProblem] = useState<keyof typeof PROBLEM | null>(null);
   const [sample, setSample] = useState('');
-  useEffect(() => { setForm(stored); setProblem(null); }, [stored]);
+  if (useChanged([stored])) { setForm(stored); setProblem(null); }
   const dirty = !sameForm(form, stored);
   const kinds = VALUE_KINDS.filter((kind) => !(required && kind === 'any'));
   const apply = () => {
@@ -76,7 +77,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
   return <fieldset className="space-y-1.5 rounded border border-border p-2">
     <legend className="px-1 text-2xs text-muted-foreground">{label}</legend>
     <div className="flex items-center gap-1.5">
-      <label htmlFor={`${id}-kind`} className="text-2xs text-muted-foreground">{t('idsStudio.value.kindLabel')}</label>
+      <label htmlFor={`${id}-kind`} className="text-2xs text-muted-foreground">{t('common.value')}</label>
       <select id={`${id}-kind`} className="h-7 rounded border border-input bg-background px-1 text-xs" value={form.kind}
         onChange={(event) => setKind(event.target.value as ValueKind)}>
         {kinds.map((kind) => <option key={kind} value={kind}>{t(KIND_LABEL[kind])}</option>)}
@@ -84,7 +85,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
       </select>
     </div>
     {form.kind === 'equals' && <div className="space-y-0.5">
-      <label htmlFor={`${id}-equals`} className="block text-2xs text-muted-foreground">{t('idsStudio.value.exactValue')}</label>
+      <label htmlFor={`${id}-equals`} className="block text-2xs text-muted-foreground">{t('common.value')}</label>
       <input id={`${id}-equals`} className="h-7 w-full rounded border border-input bg-background px-2 text-xs font-mono" value={form.text}
         onChange={(event) => setForm({ ...form, text: event.target.value })}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); apply(); } }} />
@@ -98,7 +99,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
     {form.kind === 'raw' && form.raw && <p className="rounded bg-muted/50 px-2 py-1 text-xs font-mono break-words">{formatConstraint(form.raw)}</p>}
     {problem && <p role="alert" className="text-2xs text-destructive">{t(PROBLEM[problem])}</p>}
     {dirty && form.kind !== 'any' && <div className="flex gap-1">
-      <Button size="sm" className="h-7" onClick={apply}>{t('idsStudio.value.apply')}</Button>
+      <Button size="sm" className="h-7" onClick={apply}>{t('common.apply')}</Button>
       <Button size="sm" variant="ghost" className="h-7" onClick={() => { setForm(stored); setProblem(null); }}>{t('idsStudio.value.revert')}</Button>
     </div>}
     {constraint && <div className="flex items-center gap-1.5">

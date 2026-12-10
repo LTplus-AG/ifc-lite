@@ -69,7 +69,7 @@ export function BulkActionConfig({
   const found = (count: number): ReactNode =>
     count > 0 ? <span className="ml-1 text-muted-foreground">{t('bulkPropertyEditor.found', { count, countDisplay: formatLocaleNumber(locale, count) })}</span> : null;
 
-  const propertyLabel = actionType === 'SET_ATTRIBUTE' ? t('bulkPropertyEditor.attribute') : t('bulkPropertyEditor.propertyNameLabel');
+  const propertyLabel = actionType === 'SET_ATTRIBUTE' ? t('common.attribute') : t('bulkPropertyEditor.propertyNameLabel');
 
   return (
     <Fragment>
@@ -165,7 +165,7 @@ export function BulkActionConfig({
           <div className="space-y-2">
             <Field label={t('bulkPropertyEditor.newValue')}>
               <Input
-                placeholder={t('bulkPropertyEditor.value')}
+                placeholder={t('common.value')}
                 value={targetValue}
                 onChange={(e) => onTargetValueChange(e.target.value)}
               />

@@ -117,7 +117,6 @@ export function createRoomClaims(opts: {
     try {
       found = opts.hasContent(room);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.warn('[collab-server] could not check a pending claim for room data; keeping it:', err);
       found = true;
     }

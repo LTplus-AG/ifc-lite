@@ -171,7 +171,7 @@ export function useAnonymizedExportSet(active: boolean): AnonymizedExportSetResu
   const related = useMemo(() => {
     if (!targetModel?.ifcDataStore || seeds.length === 0) return null;
     return collectRelatedEntities(targetModel.ifcDataStore, seeds, options);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `options` is a plain object recreated on every setOption; its own identity is the intended dependency, not a deep-equality trap
+    // `options` is a plain object recreated on every setOption; its own identity is the intended dependency, not a deep-equality trap
   }, [targetModel, seeds, options]);
 
   const lockedIds = useMemo(() => lockedAnonymizedIds(related, seeds), [related, seeds]);
@@ -179,18 +179,10 @@ export function useAnonymizedExportSet(active: boolean): AnonymizedExportSetResu
   // Prune exclusions that no longer apply: an id dropped from the related set
   // by a toggle, or an id that BECAME locked (e.g. also reached via the
   // spatial chain), cannot stay in the exclusion set.
-  useEffect(() => {
-    setExcludedIds((prev) => {
-      if (prev.size === 0) return prev;
-      let changed = false;
-      const next = new Set<number>();
-      for (const id of prev) {
-        if (related && related.all.has(id) && !lockedIds.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [related, lockedIds]);
+  if (excludedIds.size > 0) {
+    const applicable = new Set([...excludedIds].filter(id => related?.all.has(id) && !lockedIds.has(id)));
+    if (applicable.size !== excludedIds.size) setExcludedIds(applicable);
+  }
 
   const setExcluded = useCallback((id: number, excluded: boolean) => {
     setExcludedIds((prev) => {

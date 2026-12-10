@@ -80,7 +80,6 @@ export async function confirmRelayHoldsState(input: ConfirmRelayInput): Promise<
     interval = Math.min(interval * 2, maxInterval);
   }
   if (isCurrent() && lastError) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] relay confirmation probe kept failing:', lastError);
   }
   return false;

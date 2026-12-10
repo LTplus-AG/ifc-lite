@@ -9,7 +9,6 @@ export function safeSend(ws: WebSocket, data: Uint8Array): void {
   try {
     if (ws.readyState === ws.OPEN) ws.send(data);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[collab-server] ws send error:', err);
   }
 }

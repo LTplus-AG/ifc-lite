@@ -647,7 +647,7 @@ test('WIRING: entry is the last step of `changes` and reads its final outputs', 
   assert.ok(TESTS.steps.indexOf(rerun) < TESTS.steps.findIndex((s) => s.id === 'select'), 'before any test runs'); // @source-text-assertion-ok subject is the parsed step order
   assert.equal(rerun.if, undefined, 'on every attempt');
   for (const [env, output] of [['LANE', 'lane'], ['BATCH', 'batch'], ['NOOP', 'noop'], ['FRONTEND', 'frontend'], ['RUST', 'rust']]) {
-    assert.equal(rerun.env[env], `\${{ needs.changes.outputs.${output} }}`, env); // eslint-disable-line no-template-curly-in-string
+    assert.equal(rerun.env[env], `\${{ needs.changes.outputs.${output} }}`, env);
   }
 });
 

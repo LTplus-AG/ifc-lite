@@ -200,7 +200,6 @@ export async function seedGeometryToRoom(
     error: firstError,
   };
   if (skippedNoPath > 0 || skippedEmpty > 0 || skippedNoEntity > 0 || failed > 0) {
-    // eslint-disable-next-line no-console
     console.warn(
       `[collab] seedGeometryToRoom: seeded ${report.seeded}/${meshes.length} meshes, ` +
         `${failed} upload(s) failed${abandoned ? ' (stopped early: the blob store is refusing uploads)' : ''}, ` +
@@ -291,7 +290,6 @@ export async function hydrateGeometryFromRoom(
           cache?.set(job.geomId, base);
         } catch (err) {
           failures++;
-          // eslint-disable-next-line no-console
           console.warn(`[collab] skipping geometry blob ${job.blobHash} (fetch/decode failed):`, err);
           continue;
         }

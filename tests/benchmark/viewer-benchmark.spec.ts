@@ -9,6 +9,7 @@ import { ViewerBenchmarkPage, ViewerBenchmarkMetrics } from './viewer-benchmark-
 import { readGpuHealth, type GpuHealth } from './gpu-health';
 import { withBenchmarkFailureDiagnostics } from './benchmark-failure-diagnostics';
 import { measureInteractionCommits, type InteractionCommits } from './interaction-commits';
+import { firstBatchComparable, firstBatchSource } from '../../scripts/lib/benchmark-first-batch.js';
 
 interface ViewerBenchmarkResult {
   file: string;
@@ -21,6 +22,7 @@ interface ViewerBenchmarkResult {
     uploadMode: 'timed' | 'count';
   };
   metrics: ViewerBenchmarkMetrics;
+  firstBatchWaitSource: 'geometry-pool' | 'fast-path-claim' | 'not-applicable' | null;
   /** #7005: whether each metric had a canonical load span. */
   loadTrace: {
     sources: Partial<Record<string, string>>;
@@ -44,6 +46,7 @@ interface Baseline {
   [fileName: string]: {
     metrics: ViewerBenchmarkMetrics;
     timestamp: string;
+    firstBatchWaitSource?: 'geometry-pool' | 'fast-path-claim' | 'not-applicable' | null;
   };
 }
 
@@ -81,7 +84,9 @@ function loadBaseline(): Baseline {
 function checkThresholds(
   metrics: ViewerBenchmarkMetrics,
   baseline: ViewerBenchmarkMetrics | null,
-  thresholds: ThresholdConfig
+  thresholds: ThresholdConfig,
+  firstBatchWaitSource: ViewerBenchmarkResult['firstBatchWaitSource'],
+  baselineFirstBatchWaitSource: NonNullable<Baseline[string]>['firstBatchWaitSource'],
 ): { passed: boolean; violations: string[] } {
   const violations: string[] = [];
 
@@ -100,9 +105,13 @@ function checkThresholds(
   ];
 
   for (const metricName of kpiMetrics) {
+    if (metricName === 'firstBatchWaitMs' && (
+      firstBatchWaitSource === 'not-applicable' ||
+      !firstBatchComparable(firstBatchWaitSource, baselineFirstBatchWaitSource ?? null)
+    )) continue;
     const currentValue = metrics[metricName];
     const baselineValue = baseline[metricName];
-    if (currentValue === null || baselineValue === null || baselineValue <= 0) {
+    if (typeof currentValue !== 'number' || typeof baselineValue !== 'number' || baselineValue <= 0) {
       continue;
     }
     const increase = ((currentValue - baselineValue) / baselineValue) * 100;
@@ -184,13 +193,41 @@ test.describe('Viewer Performance Benchmarks', () => {
         await benchmarkPage.settleLoadCounters();
         return metrics;
       });
+      const loadTrace = benchmarkPage.getLoadTrace();
+      const fastPathClaimed = benchmarkPage.getConsoleLogs().some((line) => line.includes('[fast-path] run claimed'));
+      const geometryPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.pool') ?? false;
+      const fastPathFirstBatchObserved = loadTrace?.spans.some((span) => span.name === 'geometry.fastPathFirstBatch') ?? false;
+      const noWorkerPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.noWorkerPool') ?? false;
+      // The trace milestone is the structural claim signal; the log line is a fallback for untraced loads.
+      const fastPathClaimObserved = (loadTrace?.spans.some((span) => span.name === 'geometry.fastPathClaim') ?? false) || fastPathClaimed;
+      const firstBatchWaitSource: ViewerBenchmarkResult['firstBatchWaitSource'] = geometryPoolObserved
+        ? metrics.firstBatchWaitMs === null ? null : 'geometry-pool'
+        : fastPathFirstBatchObserved
+          ? 'fast-path-claim'
+          // A claimed fast path that fell back lost its first batch: keep it comparable (null), not N/A.
+          : noWorkerPoolObserved && !fastPathClaimObserved
+            ? 'not-applicable'
+            : null;
+      const metadataFailureMarker = metrics.metadataFailedMs !== null
+        ? `${metrics.metadataFailedMs.toFixed(0)} ms`
+        : metrics.metadataCompleteMs !== null
+          ? 'not observed (metadata completed)'
+          : 'not observed (completion unconfirmed)';
 
       // Get baseline for this file
       const countCohort = benchmarkPage.getUploadMode() === 'count';
-      const baselineMetrics = countCohort ? null : baseline[fileName]?.metrics || null;
+      const baselineEntry = baseline[fileName];
+      const baselineMetrics = countCohort ? null : baselineEntry?.metrics || null;
+      const baselineFirstBatchWaitSource = firstBatchSource(baselineEntry);
 
       // Check thresholds
-      const thresholdResult = checkThresholds(metrics, baselineMetrics, thresholds);
+      const thresholdResult = checkThresholds(
+        metrics,
+        baselineMetrics,
+        thresholds,
+        firstBatchWaitSource,
+        baselineFirstBatchWaitSource,
+      );
 
       // Log results
       console.log(`\n${'='.repeat(80)}`);
@@ -205,6 +242,7 @@ test.describe('Viewer Performance Benchmarks', () => {
       console.log(`\n--- Geometry Streaming ---`);
       console.log(`  Model Open: ${metrics.modelOpenMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  First Batch Wait: ${metrics.firstBatchWaitMs?.toFixed(0) || 'N/A'} ms`);
+      console.log(`  First Batch Wait Source: ${firstBatchWaitSource ?? 'unknown'}`);
       console.log(`  First Append Batch: ${metrics.firstAppendGeometryBatchMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  First Visible Geometry: ${metrics.firstVisibleGeometryMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Stream Complete: ${metrics.streamCompleteMs?.toFixed(0) || 'N/A'} ms`);
@@ -219,7 +257,7 @@ test.describe('Viewer Performance Benchmarks', () => {
       console.log(`  Metadata Start: ${metrics.metadataStartMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Spatial Ready: ${metrics.spatialReadyMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Metadata Complete: ${metrics.metadataCompleteMs?.toFixed(0) || 'N/A'} ms`);
-      console.log(`  Metadata Failed: ${metrics.metadataFailedMs?.toFixed(0) || 'N/A'} ms`);
+      console.log(`  Metadata Failure Marker: ${metadataFailureMarker}`);
       console.log(`  Entity Scan: ${metrics.entityScanMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Entity Count: ${metrics.entityCount?.toLocaleString() || 'N/A'}`);
       console.log(`  Data Model Parse: ${metrics.dataModelParseMs?.toFixed(0) || 'N/A'} ms`);
@@ -244,6 +282,13 @@ test.describe('Viewer Performance Benchmarks', () => {
           'totalWallClockMs',
         ];
         for (const metricName of comparisonMetrics) {
+          if (metricName === 'firstBatchWaitMs' && (
+            firstBatchWaitSource === 'not-applicable' ||
+            !firstBatchComparable(firstBatchWaitSource, baselineFirstBatchWaitSource ?? null)
+          )) {
+            console.log(`  ${metricName}: NOT COMPARED (${firstBatchWaitSource ?? 'unknown'} vs ${baselineFirstBatchWaitSource ?? 'unknown'})`);
+            continue;
+          }
           const currentValue = metrics[metricName];
           const baselineValue = baselineMetrics[metricName];
           if (currentValue !== null && baselineValue !== null && baselineValue > 0) {
@@ -305,6 +350,7 @@ test.describe('Viewer Performance Benchmarks', () => {
           uploadMode: benchmarkPage.getUploadMode(),
         },
         metrics,
+        firstBatchWaitSource,
         loadTrace: {
           sources: benchmarkPage.getMetricSources(),
         },
@@ -338,9 +384,16 @@ test.describe('Viewer Performance Benchmarks', () => {
         expect(benchmarkPage.getMetricSources().streamCompleteMs).toBe('span');
         // #6957: the load carried its structural counters and frame summary.
         const { counters } = benchmarkPage.getLoadCounters();
-        // GPU counters are not asserted: they need a WebGPU device, which a
-        // software-rendered runner may lose; the worker and store paths do not.
-        expect(counters?.structural['msg.geometry.out.count'] ?? 0, 'no geometry worker messages counted').toBeGreaterThan(0);
+        // Small IFCs can use the already-warmed fast-path worker. That route
+        // produces geometry without dispatching jobs through the normal
+        // geometry pool, so require either real pool traffic or an explicit
+        // fast-path claim. Stream completion and mesh assertions above verify
+        // that the selected route actually produced geometry.
+        const geometryPoolMessages = counters?.structural['msg.geometry.out.count'] ?? 0;
+        expect(
+          geometryPoolMessages > 0 || fastPathClaimObserved,
+          'geometry used neither the worker pool nor the small-file fast path',
+        ).toBe(true);
         expect(counters?.scheduling['store.setState'] ?? 0, 'no store writes counted').toBeGreaterThan(0);
         expect(counters?.mainThread, 'no long-frame summary recorded').not.toBeNull();
         // #7022, #7035: one full-source hash pass per primary load, the loader's

@@ -4,7 +4,8 @@
 
 /** Settings → Collaboration: the identity already used by live presence. */
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
@@ -17,7 +18,7 @@ export function CollaborationSection() {
   const name = useViewerStore((state) => state.collabIdentity.name);
   const setCollabIdentity = useViewerStore((state) => state.setCollabIdentity);
   const [draft, setDraft] = useState(name);
-  useEffect(() => setDraft(name), [name]);
+  if (useChanged([name])) setDraft(name);
 
   const normalized = normalizeCollabDisplayName(draft);
   const empty = normalized === null;

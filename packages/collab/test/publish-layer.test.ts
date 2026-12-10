@@ -92,6 +92,13 @@ describe('publishLayer', () => {
     expect(manifest?.scope_claim).toEqual(['model.mutate:Pset_FireSafety*@IfcWall']);
   });
 
+  it('records a blank principal as unknown in both the header and the manifest (PR #12203)', () => {
+    const { doc, baseline } = draftWithEdits();
+    const published = publishLayer(doc, { intent: 'x', author: { kind: 'human', principal: '   ' }, baseline });
+    expect(getProvenance(published.file)?.author.principal).toBe('unknown');
+    expect(published.file.header.author).toBe('unknown');
+  });
+
   it('structured-branch edits publish into the layer and the content address (#1031)', () => {
     const doc = createCollabDoc();
     createEntity(doc, 'wall', { ifcClass: 'IfcWall' });

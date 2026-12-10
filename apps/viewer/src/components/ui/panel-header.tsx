@@ -68,6 +68,8 @@ export interface PanelHeaderProps {
   closeLabel?: string;
   /** Hide the icon and title (a host panel's header already names it). */
   untitled?: boolean;
+  /** Keep a view-specific title when the host only names the panel. */
+  showHostedTitle?: boolean;
   className?: string;
 }
 
@@ -79,14 +81,13 @@ const SLOT_PX = 32;
 const CHROME_PX = 32;
 
 export function PanelHeader({
-  icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, className,
+  icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, showHostedTitle = false, className,
 }: PanelHeaderProps) {
   const { t } = useTranslation();
-  // Inside the bottom dock or the phone sheet the host already shows the
-  // title and Close (its tab or sheet header), so the panel keeps only its
-  // actions, right-aligned in the same row, and shows nothing if it has none.
+  // The dock and phone sheet own the panel title and Close. A view can
+  // keep its own heading when it conveys state beyond the panel name.
   const hosted = useHostShowsPanelTitle();
-  const titled = !untitled && !hosted;
+  const titled = !untitled && (!hosted || showHostedTitle);
   const closable = Boolean(onClose) && !hosted;
   const tourAnchor = useTourStore((s) => (
     !s.tourId || s.status === 'idle' ? null : getTour(s.tourId)?.steps[s.stepIndex]?.anchor ?? null
@@ -100,7 +101,7 @@ export function PanelHeader({
   const inline = present.slice(0, inlineShown);
   const overflow = present.slice(inlineShown);
 
-  if (hosted && !leading && !meta && present.length === 0) return null;
+  if (hosted && !titled && !leading && !meta && present.length === 0) return null;
 
   return (
     <div
@@ -116,7 +117,7 @@ export function PanelHeader({
         </div>
       )}
       {/* Hosted, the title goes but its data (a result count) stays. */}
-      {hosted && meta && <span className="flex min-w-0 items-center">{meta}</span>}
+      {hosted && !titled && meta && <span className="flex min-w-0 items-center">{meta}</span>}
       <div ref={inlineCount.actionsRef} className="ml-auto flex shrink-0 items-center gap-1">
         {leading}
         {inline.map((action) => (
@@ -136,7 +137,7 @@ export function PanelHeader({
         ))}
         {overflow.length > 0 && <PanelHeaderOverflow actions={overflow} label={t('panelHeader.moreActions')} />}
         {closable && (
-          <IconButton label={closeLabel ?? t('panelHeader.close')} size="icon-xs" onClick={onClose} data-panel-close="">
+          <IconButton label={closeLabel ?? t('common.close')} size="icon-xs" onClick={onClose} data-panel-close="">
             <X />
           </IconButton>
         )}

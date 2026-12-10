@@ -1,5 +1,41 @@
 # @ifc-lite/ids-authoring
 
+## 0.3.18
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.10
+
+## 0.3.17
+
+### Patch Changes
+
+- Updated dependencies [[`bf4887c`](https://github.com/LTplus-AG/ifc-lite/commit/bf4887ccd151213a9e6d08e24f3a6fb3fde71dc7)]:
+  - @ifc-lite/ids@4.0.9
+
+## 0.3.16
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102)]:
+  - @ifc-lite/ids@4.0.8
+
+## 0.3.15
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.7
+
+## 0.3.14
+
+### Patch Changes
+
+- Updated dependencies [[`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/ids@4.0.6
+
 ## 0.3.13
 
 ### Patch Changes

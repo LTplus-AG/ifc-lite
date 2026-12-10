@@ -17,6 +17,7 @@
 
 import '@/i18n/catalogues/landxml-georef-assumptions.register';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { TriangleAlert } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
@@ -69,8 +70,8 @@ export function LandXmlAssumptionRefusalPrompt({ HudNotice, Checkbox }: {
   // A new refusal (another file) starts from its own offer, all pre-checked,
   // never from the previous file's choice; and focus moves to it, since the
   // load the user just started now waits on this decision.
+  if (useChanged([refusal])) setChecked(allOffered(refusal?.offer ?? []));
   useEffect(() => {
-    setChecked(allOffered(refusal?.offer ?? []));
     if (refusal) firstControl.current?.focus();
   }, [refusal]);
 

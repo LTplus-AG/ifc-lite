@@ -41,6 +41,51 @@ impl EntityJob {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "scan_parallel.rs"]
+mod parallel;
+
+/// Cheap length-guarded check for `IfcIndexedTriangleTextureMap` so untextured
+/// large files skip `build_texture_index`'s full-file scan (#961).
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+pub(super) fn is_texture_map_keyword(type_name: &str) -> bool {
+    type_name.len() == 28 && ifc_lite_core::keyword_eq(type_name, "IFCINDEXEDTRIANGLETEXTUREMAP")
+}
+
+/// High-frequency IFC leaf keywords that never carry geometry jobs, type
+/// products, prepass spans, georeferencing, quick spatial nodes, or texture
+/// maps. Skipping them right after entity indexing avoids full classification
+/// and global schema-table lookups on ~85-95% of entities in real models.
+#[inline(always)]
+pub(super) fn is_boring_leaf(type_name: &str) -> bool {
+    let raw = type_name.as_bytes();
+    match raw.len() {
+        7 => raw.eq_ignore_ascii_case(b"IFCFACE"),
+        11 => raw.eq_ignore_ascii_case(b"IFCPOLYLOOP")
+            || raw.eq_ignore_ascii_case(b"IFCPOLYLINE"),
+        12 => raw.eq_ignore_ascii_case(b"IFCDIRECTION")
+            || raw.eq_ignore_ascii_case(b"IFCCOLOURRGB"),
+        14 => raw.eq_ignore_ascii_case(b"IFCFACETEDBREP")
+            || raw.eq_ignore_ascii_case(b"IFCCLOSEDSHELL"),
+        15 => raw.eq_ignore_ascii_case(b"IFCOWNERHISTORY"),
+        17 => raw.eq_ignore_ascii_case(b"IFCCARTESIANPOINT")
+            || raw.eq_ignore_ascii_case(b"IFCFACEOUTERBOUND")
+            || raw.eq_ignore_ascii_case(b"IFCLOCALPLACEMENT"),
+        19 => raw.eq_ignore_ascii_case(b"IFCAXIS2PLACEMENT3D")
+            || raw.eq_ignore_ascii_case(b"IFCAXIS2PLACEMENT2D")
+            || raw.eq_ignore_ascii_case(b"IFCPOLYGONALFACESET"),
+        20 => raw.eq_ignore_ascii_case(b"IFCEXTRUDEDAREASOLID"),
+        22 => raw.eq_ignore_ascii_case(b"IFCPROPERTYSINGLEVALUE")
+            || raw.eq_ignore_ascii_case(b"IFCSHAPEREPRESENTATION")
+            || raw.eq_ignore_ascii_case(b"IFCTRIANGULATEDFACESET"),
+        23 => raw.eq_ignore_ascii_case(b"IFCINDEXEDPOLYGONALFACE")
+            || raw.eq_ignore_ascii_case(b"IFCCARTESIANPOINTLIST3D"),
+        25 => raw.eq_ignore_ascii_case(b"IFCPRODUCTDEFINITIONSHAPE"),
+        _ => false,
+    }
+}
+
 /// What the scan hands to the phases after it.
 pub(super) struct ScanOutput {
     pub(super) entity_jobs: Vec<EntityJob>,
@@ -57,6 +102,9 @@ pub(super) struct ScanOutput {
     pub(super) building_entity_pos: Option<(usize, usize)>,
     /// F2 (#8341): type records dropped from the type plan, distinct, ascending.
     pub(super) omitted_type_records: Vec<u32>,
+    /// Whether the parallel large-file scan observed any `IfcIndexedTriangleTextureMap`.
+    /// `None` on the serial `< 8 MiB` scan (delegates to `build_texture_index`).
+    pub(super) has_texture_maps: Option<bool>,
 }
 
 /// The scan loop's state: what it reads, what it fills, and the inline index.
@@ -77,46 +125,38 @@ pub(super) fn scan_entities(
     decoder: &mut EntityDecoder,
     inline_index: Option<IndexBuilder>,
 ) -> (ScanOutput, Option<ProcessingIndex>) {
-    let out = ScanOutput {
-        entity_jobs: Vec::with_capacity(2000),
-        // Styled items / indexed colour maps / material chain / voids / fills /
-        // aggregates are span-stashed during the scan and resolved afterwards by
-        // the SHARED resolver (`crate::prepass::resolve_prepass`) — the exact code
-        // the browser prepasses run, so the #858/#913-class resolution drift
-        // cannot recur.
-        prepass_spans: crate::prepass::PrepassSpans::default(),
-        project_id: None,
-        presentation_layer_by_assigned_id: FxHashMap::default(),
-        rel_defines_spans: Vec::new(),
-        georeferencing_candidates: Vec::new(),
-        // #1623 Phase 2 don't-bake plan (built only when `enable_instancing`):
-        // `IfcRepresentationMap` id ⇒ (occurrence count, min IfcMappedItem express id).
-        // The min-id occurrence is the deterministic template that materializes; the
-        // rest instance against it. Filtered to count >= 2 after the scan.
-        mapped_item_plan: FxHashMap::default(),
-        quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
-        total_entities: 0,
-        site_entity_pos: None,
-        building_entity_pos: None,
-        omitted_type_records: Vec::new(),
-    };
-    let mut scan = Scan {
-        content,
-        req,
-        decoder,
-        inline_index,
-        out,
-        discovery: crate::discovery::Discovery::new(req.instancing),
-    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if parallel::eligible(content, req.features.quick_metadata_bootstrap) {
+        if let Some(batch) = parallel::scan_shards(content, inline_index.is_some()) {
+            let mut scan = Scan::new(content, req, decoder, None, Some(batch.has_texture_maps));
+            scan.out.total_entities = batch.skipped_entities;
+            for (id, type_name, start, end) in batch.events {
+                scan.out.total_entities += 1;
+                scan.visit_non_boring(id, type_name, start, end);
+            }
+            return finish_scan(scan, batch.index);
+        }
+    }
 
+    let mut scan = Scan::new(content, req, decoder, inline_index, None);
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         scan.visit(id, type_name, start, end);
     }
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
-    ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
-
+    ifc_lite_core::report_scan_diagnostics(
+        scanner.skipped_oversized_ids(),
+        scanner.malformed_record_start().is_some(),
+    );
     let index = scan.inline_index.take().map(IndexBuilder::finish);
+    finish_scan(scan, index)
+}
+
+#[inline(always)]
+fn finish_scan(
+    mut scan: Scan<'_, '_>,
+    index: Option<ProcessingIndex>,
+) -> (ScanOutput, Option<ProcessingIndex>) {
     if let Some(index) = &index {
         index.install(scan.decoder);
     }
@@ -151,17 +191,60 @@ pub(super) fn scan_entities(
     (scan.out, index)
 }
 
-impl Scan<'_, '_> {
-    /// One record: index it, feed the quick collector, then either stash its
-    /// span for a later phase or schedule it.
+impl<'a, 'd> Scan<'a, 'd> {
+    #[inline(always)]
+    fn new(
+        content: &'a [u8],
+        req: &'a ProcessingRequest,
+        decoder: &'a mut EntityDecoder<'d>,
+        inline_index: Option<IndexBuilder>,
+        has_texture_maps: Option<bool>,
+    ) -> Self {
+        let out = ScanOutput {
+            entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
+            prepass_spans: crate::prepass::PrepassSpans::default(),
+            project_id: None,
+            presentation_layer_by_assigned_id: FxHashMap::default(),
+            rel_defines_spans: Vec::new(),
+            georeferencing_candidates: Vec::new(),
+            mapped_item_plan: FxHashMap::default(),
+            quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
+            total_entities: 0,
+            site_entity_pos: None,
+            building_entity_pos: None,
+            omitted_type_records: Vec::new(),
+            has_texture_maps,
+        };
+        Self {
+            content,
+            req,
+            decoder,
+            inline_index,
+            out,
+            discovery: crate::discovery::Discovery::new(req.instancing),
+        }
+    }
+
+    /// One record: index it, skip boring leaf primitives, otherwise classify
+    /// and stash or schedule it.
     #[inline(always)]
     fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
-        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
-            self.out.georeferencing_candidates.push((id, ifc_type));
-        }
         if let Some(index) = &mut self.inline_index {
             index.insert(id, (start, end));
+        }
+        if is_boring_leaf(type_name) {
+            return;
+        }
+        self.visit_non_boring(id, type_name, start, end);
+    }
+
+    /// Classification and span-stashing for non-boring records. Shared by both
+    /// serial and parallel scans so `ScanClass::classify`, `is_geometry_job`,
+    /// and `type_product_ifc_type` retain a single call site in the native pass.
+    fn visit_non_boring(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
+        if let Some(ifc_type) = ifc_lite_core::GeoRefExtractor::candidate_type(type_name) {
+            self.out.georeferencing_candidates.push((id, ifc_type));
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);

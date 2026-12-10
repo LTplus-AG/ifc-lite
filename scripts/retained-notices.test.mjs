@@ -34,7 +34,7 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   put('Cargo.toml', '[workspace]\n[workspace.package]\nversion="0.1.0"\n');
-  const roots = [['wasm', 'ifc-lite-wasm'], ['diff', 'ifc-lite-diff-wasm'], ['rhino', 'ifc-lite-rhino-wasm']];
+  const roots = [['wasm', 'ifc-lite-wasm'], ['diff', 'ifc-lite-diff-wasm'], ['rhino', 'ifc-lite-rhino-wasm'], ['geoparquet', 'ifc-lite-geoparquet-wasm'], ['semantic', 'ifc-lite-semantic-wasm']];
   for (const [dir, name] of roots) {
     put(`rust/${dir}/Cargo.toml`, `[package]\nname="${name}"\nversion.workspace=true\n[dependencies]\nexternal="1"\n`);
   }
@@ -97,13 +97,15 @@ test('Refs #7955 notice check rejects an external dependency version or checksum
   assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
 });
 
-test('Refs #7955 diff-only and rhino-only dependencies are bound to their own closures', t => {
+test('Refs #7955 diff-, rhino- and geoparquet-only dependencies are bound to their own closures', t => {
   const f = fixture(t);
   f.change('rust/wasm/Cargo.toml', text => text.replace('[dependencies]', '[dev-dependencies]'));
   const inputs = inventoryInputs(f.root);
   assert.deepEqual(inputs.cargoClosures['ifc-lite-wasm'], []);
   assert.equal(inputs.cargoClosures['ifc-lite-diff-wasm'][0].name, 'external');
   assert.equal(inputs.cargoClosures['ifc-lite-rhino-wasm'][0].name, 'external');
+  assert.equal(inputs.cargoClosures['ifc-lite-geoparquet-wasm'][0].name, 'external');
+  assert.equal(inputs.cargoClosures['ifc-lite-semantic-wasm'][0].name, 'external');
   assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
 });
 

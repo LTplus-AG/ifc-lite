@@ -4,6 +4,7 @@
 
 import { CLASH_REVIEW_CHOICES, reviewOfChoice, type ClashReviewChoice } from '@/lib/clash/review-choice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import {
   X,
   Play,
@@ -46,6 +47,8 @@ import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeade
 import { ClashQualityGates } from './ClashQualityGates';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
+import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
+import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
@@ -77,11 +80,6 @@ interface ClashPanelProps {
   onClose?: () => void;
 }
 type ClashSection = ClashDisplaySection;
-const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
-const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string }> = {
-  critical: { labelKey: 'clashPanel.severity.critical', color: '#f7768e' }, major: { labelKey: 'clashPanel.severity.major', color: '#ff9e64' },
-  minor: { labelKey: 'clashPanel.severity.minor', color: '#e0af68' }, info: { labelKey: 'clashPanel.severity.info', color: '#7aa2f7' },
-};
 
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
@@ -132,7 +130,7 @@ function ClashReviewControls({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(comment);
   // Re-sync if the stored comment changes from elsewhere (e.g. a status reset).
-  useEffect(() => setDraft(comment), [comment]);
+  if (useChanged([comment])) setDraft(comment);
   const commit = () => {
     if (draft.trim() !== comment.trim()) onComment(draft);
   };
@@ -260,10 +258,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     setTolerance,
     setClearance,
     setGroupBy,
-    runAll,
-    runMatrix,
-    runPreset,
-    runDuplicates,
+    runAll, runMatrix, runHostRules, runPreset, runDuplicates,
     cancelRun,
     focusClash,
     focusClashes,
@@ -640,7 +635,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   );
 
   const lastRun = runRequestOf(result);
-  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runPreset, runDuplicates }); };
+  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runHostRules, runPreset, runDuplicates }); };
   const progressState = running && progress
     ? progress.total > 0
       ? {
@@ -709,6 +704,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
         {controlsOpen && (
           <>
+            <ClashHostRules run={runHostRules} running={running} shapeOnlyReason={shapeOnlyReason} />
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
                 {(['hard', 'clearance'] as const).map((m) => (
@@ -901,7 +897,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                   type="button"
                   onClick={() => toggleStatusFilter(s)}
                   aria-pressed={on}
-                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'clashPanel.action.hide' : 'clashPanel.action.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
+                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
                     on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
@@ -922,7 +918,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               <div className="inline-flex rounded-md border border-border overflow-hidden">
                 {([
                   ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
-                  ['isolate', 'clashPanel.focusMode.isolateLabel', 'clashPanel.focusMode.isolateTooltip'],
+                  ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
                   ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
                 ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
                   <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}

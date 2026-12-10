@@ -65,7 +65,7 @@ const bursts = new WeakMap<object, Set<number>>();
 /** A synchronous bulk loop may amortize a complete inventory. Separate UI
  * turns never accumulate toward this threshold, so the 33rd user click cannot
  * unexpectedly pay for the model. An existing bulk inventory remains reusable. */
-export function useFullSelectionInventory(cache: { has(id: number): boolean } | undefined, subject: number | undefined): boolean {
+export function wantsFullSelectionInventory(cache: { has(id: number): boolean } | undefined, subject: number | undefined): boolean {
   if (!cache) return subject === undefined;
   if (cache.has(-1) || subject === undefined) return true;
   let seen = bursts.get(cache);
@@ -83,5 +83,5 @@ export function selectionRelationshipCacheKey(store: IfcDataStore, view: Selecti
   if (subject === undefined || !store.source?.length || store.relationshipsPending
     || !store.relationships?.forward?.edgeRelIds || typeof store.relationships.inverse?.getEdges !== 'function'
     || (!view.getAttributeOverrideEntityIds && !view.getEffectiveChanges)) return -1;
-  return useFullSelectionInventory(cache, primary) ? -1 : subject;
+  return wantsFullSelectionInventory(cache, primary) ? -1 : subject;
 }

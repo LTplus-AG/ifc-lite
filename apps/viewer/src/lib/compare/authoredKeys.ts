@@ -18,6 +18,7 @@ import {
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { EntityFingerprint } from '@ifc-lite/diff';
 import type { CompareRef } from './buildFingerprints.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 export type ExtractedPropertySets = ReturnType<typeof extractPropertiesOnDemand>;
 
@@ -60,7 +61,7 @@ export async function resolveAuthoredKeys(
     }
     // Authored-key extraction is a full-model pre-pass. Keep the same
     // responsiveness contract as fingerprint assembly on large files.
-    if (++scanned % 1500 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (++scanned % 1500 === 0) await yieldForPaint();
     if (value === undefined) continue;
     const list = owners.get(value);
     if (list) list.push(localId);

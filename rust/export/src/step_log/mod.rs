@@ -34,6 +34,7 @@ mod cow;
 mod created;
 mod effective;
 mod entities;
+mod enumerated;
 pub(crate) use entities::is_entity_name;
 pub(crate) use nominal::{canonical_literal, check_literal_measure, check_real_measure, MeasureNumber};
 pub(crate) use retype::predefined_type_members;
@@ -54,6 +55,7 @@ mod readers;
 mod record;
 mod refilter;
 mod refs;
+mod live_members;
 mod retype;
 mod replay;
 mod source;
@@ -96,7 +98,7 @@ pub(crate) fn scrub_boundaries(line: String, id: u32, schema: &str, left_out: &s
 pub(super) fn boundaries_left_out(pass: &pass::Pass<'_, '_>, src: &source::Source<'_>, collected: &collect::Collected, from: &str, to: &str) -> std::collections::HashSet<u32> {
     let edited: std::collections::HashSet<u32> = pass.modified_attributes.iter().map(|(id, _)| *id)
         .chain(pass.overlay.positional.keys().copied()).chain(pass.overlay.retype_order.iter().copied())
-        .chain(collected.new_psets.iter().map(|(host, ..)| *host)).chain(collected.new_qsets.iter().map(|(host, _)| *host)).collect();
+        .chain(collected.new_psets.iter().map(|(host, ..)| *host)).chain(collected.new_qsets.iter().map(|(host, ..)| *host)).collect();
     crate::schema_space_boundary::left_out(
         src.order.iter().filter(|id| !edited.contains(id) && pass.has(**id) && !pass.is_overlay_created(**id)).filter_map(|id| src.line(*id).map(|l| (*id, l))),
         crate::schema_convert::canon(from), crate::schema_convert::canon(to))

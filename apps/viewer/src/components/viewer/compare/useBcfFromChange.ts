@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useBCF } from '@/hooks/useBCF';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -56,10 +57,10 @@ export function useBcfFromChange(
   const submitFlight = useAsyncRun();
 
   // Reset the affordance whenever the focused change changes.
-  useEffect(() => {
+  if (useChanged([selectedKey])) {
     setFormOpen(false);
     setCreatedTitle(null);
-  }, [selectedKey]);
+  }
 
   // Capture the framed element's viewpoint for the form's preview / attachment.
   const runCapture = captureFlight.start;
@@ -78,15 +79,15 @@ export function useBcfFromChange(
     });
   }, [runCapture, createViewpointFromState]);
 
-  // Grab a viewpoint when the create form opens (so the snapshot preview is
-  // ready); drop it when the form closes.
+  if (!formOpen && viewpoint !== null) setViewpoint(null);
+
+  // Grab a viewpoint when the form opens and cancel pending work on close.
   useEffect(() => {
     if (formOpen) {
       void captureViewpoint();
     } else {
       captureFlight.reset();
       submitFlight.reset();
-      setViewpoint(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formOpen]);

@@ -59,6 +59,11 @@ export interface OutlineFrameParams {
   hoverColor?: readonly number[];
 }
 
+/** `color` when it carries an rgb triple, else `fallback`: a short array would pack `undefined` → NaN. */
+function rgbOr(color: readonly number[] | undefined, fallback: readonly [number, number, number]): readonly number[] {
+  return color && color.length >= 3 ? color : fallback;
+}
+
 /** Pack one frame's `OutlineParams` into `out` (`OUTLINE_UNIFORM_BYTES / 4` floats). */
 export function packOutlineUniforms(out: Float32Array, frame: OutlineFrameParams): void {
   const L = OUTLINE_UNIFORM_LAYOUT;
@@ -66,8 +71,8 @@ export function packOutlineUniforms(out: Float32Array, frame: OutlineFrameParams
   out[L.viewport + 1] = frame.height;
   out[L.viewport + 2] = 0;
   out[L.viewport + 3] = 0;
-  const selection = frame.selectionColor ?? SELECTION_OUTLINE_COLOR;
-  const hover = frame.hoverColor ?? HOVER_OUTLINE_COLOR;
+  const selection = rgbOr(frame.selectionColor, SELECTION_OUTLINE_COLOR);
+  const hover = rgbOr(frame.hoverColor, HOVER_OUTLINE_COLOR);
   out.set([selection[0], selection[1], selection[2], SELECTION_VISIBLE_ALPHA], L.selectionColor);
   out.set([hover[0], hover[1], hover[2], HOVER_VISIBLE_ALPHA], L.hoverColor);
 }

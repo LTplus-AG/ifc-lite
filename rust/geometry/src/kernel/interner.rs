@@ -15,25 +15,35 @@
 
 use super::predicates::cmp_lex;
 use super::{fixed, interval, ImplicitPoint, Sign};
+use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 /// Stable, append-only vertex identifier.
 pub type Vid = u32;
 
+#[inline]
+fn explicit_key(e: [f64; 3]) -> Option<[u64; 3]> {
+    if !(e[0].is_finite() && e[1].is_finite() && e[2].is_finite()) {
+        return None;
+    }
+    let norm = |x: f64| if x == 0.0 { 0.0_f64.to_bits() } else { x.to_bits() };
+    Some([norm(e[0]), norm(e[1]), norm(e[2])])
+}
+
 #[derive(Default)]
 pub struct Interner {
     points: Vec<ImplicitPoint>, // indexed by Vid
     sorted: Vec<Vid>,           // Vids in cmp_lex (lexicographic) order
-    // Per-Vid cached I512 homogeneous lambda (computed once at intern). The hot
-    // re-triangulation predicates evaluate exactly from this instead of
-    // recomputing the LPI/TPI cross products every call. `None` = off-grid /
-    // overflow ⇒ predicates fall back to the exact BigRational cascade.
-    lambdas: Vec<Option<fixed::Lam>>,
-    // Per-Vid cached f64-INTERVAL homogeneous lambda (also computed once). The hot
-    // predicates run a directed-rounding f64 determinant from this FIRST and only
-    // fall to the I512 `lambdas` on a zero-straddle — so the non-degenerate
-    // majority never touches wasm-emulated wide integers. Always present (f64 is
-    // always computable, even where the I512 lambda overflows to `None`).
+    // O(1) exact-hit fast path for repeated Explicit vertices (every mesh
+    // vertex is shared by ~6 triangles). Misses still run the full symbolic
+    // binary search so Explicit↔LPI/TPI coincidence always welds to one Vid.
+    explicit_map: FxHashMap<[u64; 3], Vid>,
+    // Per-Vid LAZY cached I512 homogeneous lambda: computed on first interval
+    // straddle rather than eagerly at intern time (most points resolve purely
+    // in the f64-interval tier and never need 512-bit arithmetic).
+    lambdas: Vec<OnceCell<Option<fixed::Lam>>>,
+    // Per-Vid cached f64-INTERVAL homogeneous lambda (computed once at intern).
     lambdas_iv: Vec<interval::IvLam>,
 }
 
@@ -46,22 +56,31 @@ impl Interner {
     /// or assign and return a new stable `Vid`. O(log n) search + O(n) insert
     /// (n is small per the operand census).
     pub fn intern(&mut self, p: ImplicitPoint) -> Vid {
-        // Compute the new point's cached lambda once; the binary-search compares
-        // use it (fast exact) and fall back to the ImplicitPoint cmp_lex only on
-        // off-grid/overflow.
-        let new_lam = fixed::cached_lambda(&p);
+        let exp_key = match p {
+            ImplicitPoint::Explicit(e) => explicit_key(e),
+            _ => None,
+        };
+        if let Some(key) = exp_key {
+            if !self.explicit_map.is_empty() {
+                if let Some(&vid) = self.explicit_map.get(&key) {
+                    return vid;
+                }
+            }
+        }
         let new_lam_iv = interval::ilambda_cached(&p);
+        let new_lam: OnceCell<Option<fixed::Lam>> = OnceCell::new();
         let search = self.sorted.binary_search_by(|&vid| {
-            // f64 interval compare from the cached lambdas first (pure f64, no
-            // wide-int) → cached-I512 compare → ImplicitPoint cascade. Each tier
-            // gives the SAME exact order; the interval just carries the
-            // distinct-coordinate majority off the wasm-emulated I512 path.
-            let s = interval::cmp_lex_from_lam_iv(&self.lambdas_iv[vid as usize], &new_lam_iv)
-                .or_else(|| match (&self.lambdas[vid as usize], &new_lam) {
-                    (Some(le), Some(ln)) => fixed::cmp_lex_from_lam(le, ln),
-                    _ => None,
+            let vi = vid as usize;
+            let s = interval::cmp_lex_from_lam_iv(&self.lambdas_iv[vi], &new_lam_iv)
+                .or_else(|| {
+                    let le = self.lambdas[vi].get_or_init(|| fixed::cached_lambda(&self.points[vi]));
+                    let ln = new_lam.get_or_init(|| fixed::cached_lambda(&p));
+                    match (le, ln) {
+                        (Some(le), Some(ln)) => fixed::cmp_lex_from_lam(le, ln),
+                        _ => None,
+                    }
                 })
-                .unwrap_or_else(|| cmp_lex(&self.points[vid as usize], &p));
+                .unwrap_or_else(|| cmp_lex(&self.points[vi], &p));
             match s {
                 Sign::Negative => Ordering::Less,
                 Sign::Positive => Ordering::Greater,
@@ -69,13 +88,26 @@ impl Interner {
             }
         });
         match search {
-            Ok(idx) => self.sorted[idx],
+            Ok(idx) => {
+                let vid = self.sorted[idx];
+                if let Some(key) = exp_key {
+                    if self.points.len() >= 16 {
+                        self.explicit_map.insert(key, vid);
+                    }
+                }
+                vid
+            }
             Err(idx) => {
                 let vid = self.points.len() as Vid;
                 self.points.push(p);
                 self.lambdas.push(new_lam);
                 self.lambdas_iv.push(new_lam_iv);
                 self.sorted.insert(idx, vid);
+                if let Some(key) = exp_key {
+                    if self.points.len() >= 16 {
+                        self.explicit_map.insert(key, vid);
+                    }
+                }
                 vid
             }
         }
@@ -85,10 +117,11 @@ impl Interner {
         &self.points[v as usize]
     }
 
-    /// The cached I512 lambda for a Vid (`None` if off-grid/overflow).
+    /// The cached I512 lambda for a Vid (`None` if off-grid/overflow), computed lazily.
     #[inline]
     pub fn lam(&self, v: Vid) -> &Option<fixed::Lam> {
-        &self.lambdas[v as usize]
+        let vi = v as usize;
+        self.lambdas[vi].get_or_init(|| fixed::cached_lambda(&self.points[vi]))
     }
 
     /// The cached f64-interval lambda for a Vid (always present).

@@ -1,0 +1,17 @@
+{
+  "id": "141345967394",
+  "runId": 46261517825,
+  "date": "2026-11-29",
+  "queuePr": 11920,
+  "job": "Node tests (shard 1/4)",
+  "failedStep": "Package tests (shard 1/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ a cancelled initialize leaves the connection uninitialized, not half open 1ms\n     ✓ says what params were wrong in one line 1ms\n     × lets a client retry with the id of a request it just cancelled 15ms\n     ✓ refuses a request pipelined behind an initialize that fails validation 0ms\n ✓ src/tools/hosted-place.test.ts (18 tests) 461ms\n ✓ src/safe-path.test.ts (25 tests) 92ms\n ✓ src/bridge/bridge-robustness.test.ts (15 tests) 1787ms\n   ✓ item 3: the comparison rate is really bounded (4)\n     ✓ counts an attempt whose peer left before its comparison as a failure 310ms\n ✓ src/tools/model-scope.test.ts (16 tests) 159ms\nstdout | src/tools/review-findings-information-native.test.ts:24 > #7372 actual MCP native information validation across both revision models is readable as Review facts\n[7372-native-prerequisites-complete] {\"host\":\"mcp\",\"caseId\":\"mcp:information:all-models:2\",\"caseTitle\":\"#7372 actual MCP native information validation across both revision models is readable as Review\nstdout | src/tools/review-findings-information-native.test.ts:24 > #7372 actual MCP native information validation across both revision models is readable as Review facts\n[7372-readonly-invariants-complete] {\"host\":\"mcp\",\"caseId\":\"mcp:information:all-models:2\",\"caseTitle\":\"#7372 actual MCP native information validation across both revision models is readable as Review\n[7372-observed-public-review-response] {\"host\":\"mcp\",\"caseId\":\"mcp:information:all-models:2\",\"caseTitle\":\"#7372 actual MCP native information validation across both revision models is readable as Revi\n ✓ src/tools/review-findings-information-native.test.ts (1 test) 174ms\n ✓ src/tools/layer.test.ts (9 tests) 163ms\n ✓ src/bridge/bridge-stdio.test.ts (6 tests) 8113ms\n   ✓ ifc-lite-mcp --bridge binary (5)\n…\n     Import  345 modules were evaluated 993 times · 111.05s total, 29% of tracked time\n             ~11.67s faster with isolate: false — shared modules are evaluated once per worker instead of once per file\n             learn more: https://vitest.dev/guide/improving-performance#test-isolation\n##[error]AssertionError: expected null to match object { id: 5, result: Anything }\n- Expected:\n{\n  \"id\": 5,\n  \"result\": Anything,\n}\n+ Received:\nnull\n ❯ src/sdk/protocol-session.test.ts:240:19\n⎯⎯⎯⎯⎯⎯⎯ Mergify Test Engine ⎯⎯⎯⎯⎯⎯⎯\nTest run ID: 18f16142adc3085c (use it when contacting Mergify support)\n ELIFECYCLE  Test failed. See above for more details.\n Tasks:    2 successful, 3 total\nCached:    0 cached, 3 total\n  Time:    3m52.56s\nFailed:    @ifc-lite/mcp#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "flake-suspect",
+  "reason": "Protocol test sees no response for a retried id after a cancel (expected null to match object): a timing race; single occurrence and the later queue run of the PR is green.",
+  "evidence": "race, single occurrence"
+}

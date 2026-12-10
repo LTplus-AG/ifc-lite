@@ -159,7 +159,6 @@ describe('isMaterialDefinition vs the EXPRESS schemas', () => {
       expect(line).toContain('OLD startsWith says true');
     }
     expect(disagreements.length, JSON.stringify(disagreements, null, 2)).toBeGreaterThan(0);
-    // eslint-disable-next-line no-console
     console.log(`OLD-vs-schema disagreements (${disagreements.length}):\n${disagreements.join('\n')}`);
   });
 

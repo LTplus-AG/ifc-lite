@@ -1,0 +1,30 @@
+# Production TypeScript files allowed to do `idOffset` arithmetic. Enforced by
+# scripts/check-federation-id-math.mjs (issue #12215); its failure message names
+# the canonical calls to use instead.
+#
+# Format, one per line:
+#   <count> <path>  # reason
+# A file's site count must EQUAL its row: a new site fails, and a removed site
+# fails as stale until the row is lowered or deleted.
+
+# The canonical helpers themselves.
+3 apps/viewer/src/store/globalId.ts  # toGlobalIdFromModels, localIdInParseRange, localIdInOverlay: the single home
+
+# Ingest: assigning the offset is what creates the global id space.
+2 apps/viewer/src/hooks/useIfcLoader.ts  # offsets point clouds and mesh provenance at load
+5 apps/viewer/src/hooks/ingest/federationOffset.ts  # offsets flat mesh references and instanced map keys at load
+2 apps/viewer/src/components/viewer/instancedFederationOffset.ts  # offsets instanced occurrence entity/item ids at drain
+1 apps/viewer/src/hooks/ingest/landXmlLoad.ts  # offsets LandXML provenance by the registry-reserved offset at commit
+
+# Inverse or forward over ids the model's own ingest offset produced: the owner
+# is known, so the subtraction is the exact inverse of federationOffset.ts.
+5 apps/viewer/src/lib/compare/buildFingerprints.ts  # the model's own meshes and instanced maps, and its fingerprint refs; pure, handed idOffset
+1 apps/viewer/src/components/viewer/schedule/generate-schedule.ts  # the model's own meshes to local ids; pure, handed idOffset
+1 apps/viewer/src/lib/compare/saved-analysis-run-binding.ts  # a clash ref's renderer id to the express id of its named model
+2 apps/viewer/src/lib/loadReport.ts  # forward map of the model's own diagnostics product ids; toGlobalIdFromModels is map-keyed and only the model is in hand
+1 packages/export/src/ifc5-exporter.ts  # the exported model's own meshes to local ids; caller-supplied offset, no viewer store here
+
+# Not id translation.
+1 packages/export/src/merged-inverse-claims.ts  # merged-STEP output id remap, the export's own id space, not the viewer federation
+1 apps/viewer/src/lib/export/model-ifcx-export.ts  # Number.MAX_SAFE_INTEGER - idOffset, an upper bound for an unknown maxExpressId
+1 apps/viewer/src/lib/commands/modeling/ghost.ts  # highest parse-range id, to place the command-ghost id band above every model

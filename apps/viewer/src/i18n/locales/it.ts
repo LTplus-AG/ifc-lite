@@ -3,342 +3,114 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
-import { registryIt } from './it/registry';
-import { agentBridgeIt } from './it/agent-bridge';
-import { a2uiIt } from './it/a2ui';
-import { storeyManagerIt } from './it/storey-manager';
-import { activityTrayIt } from './it/activity-tray';
-import { aiReportsIt } from './it/ai-reports';
-import { alignmentSectionIt } from './it/alignment-section';
-import { analysisPanelIt } from './it/analysis-panel';
-import { annotationsIt } from './it/annotations';
-import { anonymizedExportIt } from './it/anonymized-export';
-import { appearanceAssignmentListIt } from './it/appearance-assignment-list';
-import { appearanceAssignmentMembersIt } from './it/appearance-assignment-members';
-import { appearancePanelIt } from './it/appearance-panel';
-import { appearancePickersIt } from './it/appearance-pickers';
+import { pack01It } from './it/pack-01';
+import { pack02It } from './it/pack-02';
 import { appearanceWorkflowsIt } from './it/appearance-workflows';
-import { assistantArtifactsIt } from './it/assistant-artifacts';
-import { assistantPackAutomationIt } from './it/assistant-pack-automation';
-import { assistantPackChecksIt } from './it/assistant-pack-checks';
-import { assistantPackCoordinationIt } from './it/assistant-pack-coordination';
-import { assistantPackMeasureIt } from './it/assistant-pack-measure';
-import { assistantPackSiteIt } from './it/assistant-pack-site';
-import { assistantPackTablesIt } from './it/assistant-pack-tables';
-import { assistantReuseIt } from './it/assistant-reuse';
-import { assistantSourcesIt } from './it/assistant-sources';
-import { assistantUsageIt } from './it/assistant-usage';
-import { assistantWorkbenchIt } from './it/assistant-workbench';
-import { attributeEditorIt } from './it/attribute-editor';
-import { automationEditorIt } from './it/automation-editor';
-import { bcfDraftsIt } from './it/bcf-drafts';
-import { bcfIt } from './it/bcf';
-import { bulkPropertyEditorIt } from './it/bulk-property-editor';
-import { capturedArtifactsIt } from './it/captured-artifacts';
-import { cesiumGeoIt } from './it/cesium-geo';
-import { changeSetsIt } from './it/change-sets';
-import { changesPanelIt } from './it/changes-panel';
-import { chartsIt } from './it/charts';
-import { chatByokIt } from './it/chat-byok';
-import { chatIt } from './it/chat';
-import { checkAuthoringIt } from './it/check-authoring';
-import { clashGroupApplyIt } from './it/clash-group-apply';
-import { clashGroupsIt } from './it/clash-groups';
-import { clashPanelIt } from './it/clash-panel';
-import { clashQualityIt } from './it/clash-quality';
-import { clashToolsIt } from './it/clash-tools';
-import { commandPaletteIt } from './it/command-palette';
-import { commandsIt } from './it/commands';
-import { compareAnalysisIt } from './it/compare-analysis';
-import { compareKeyPropertyIt } from './it/compare-key-property';
-import { comparePanelIt } from './it/compare-panel';
-import { copyArrayIt } from './it/copy-array';
-import { costPanelIt } from './it/cost-panel';
-import { costReviewIt } from './it/cost-review';
-import { curtainGridIt } from './it/curtain-grid';
-import { customGroupingIt } from './it/custom-grouping';
-import { dataConnectorIt } from './it/data-connector';
-import { deviationStatsIt } from './it/deviation-stats';
-import { documentMenuIt } from './it/document-menu';
-import { documentIt } from './it/document';
-import { drawingUnderlayIt } from './it/drawing-underlay';
-import { errorReportIt } from './it/error-report';
-import { exportDialogIt } from './it/export-dialog';
-import { extensionsFlavorsIt } from './it/extensions-flavors';
-import { extensionsPanelsIt } from './it/extensions-panels';
-import { extrusionInspectionIt } from './it/extrusion-inspection';
-import { filterGroupsIt } from './it/filter-groups';
-import { filterOperatorsIt } from './it/filter-operators';
-import { flowAssistantIt } from './it/flow-assistant';
-import { flowPanelIt } from './it/flow-panel';
-import { flowReviewIt } from './it/flow-review';
-import { flowStartupIt } from './it/flow-startup';
-import { ganttWorkCalendarIt } from './it/gantt-work-calendar';
-import { gaussianCaptureIt } from './it/gaussian-capture';
-import { geometryExportDialogsIt } from './it/geometry-export-dialogs';
+import { pack03It } from './it/pack-03';
+import { pack04It } from './it/pack-04';
+import { pack05It } from './it/pack-05';
+import { pack06It } from './it/pack-06';
+import { pack07It } from './it/pack-07';
+import { pack08It } from './it/pack-08';
+import { pack09It } from './it/pack-09';
+import { pack10It } from './it/pack-10';
+import { pack11It } from './it/pack-11';
+import { pack12It } from './it/pack-12';
+import { pack13It } from './it/pack-13';
+import { pack14It } from './it/pack-14';
+import { pack15It } from './it/pack-15';
+import { pack16It } from './it/pack-16';
+import { pack17It } from './it/pack-17';
+import { pack18It } from './it/pack-18';
+import { pack19It } from './it/pack-19';
+import { pack20It } from './it/pack-20';
+import { pack21It } from './it/pack-21';
+import { pack22It } from './it/pack-22';
+import { pack23It } from './it/pack-23';
 import { georeferencingIt } from './it/georeferencing';
-import { groupReviewIt } from './it/group-review';
-import { hierarchyIt } from './it/hierarchy';
-import { hostedPlaceIt } from './it/hosted-place';
-import { idsAgentIt } from './it/ids-agent';
-import { idsPanelIt } from './it/ids-panel';
-import { idsStudioIt } from './it/ids-studio';
-import { ifcFederationAssumptionsIt } from './it/ifc-federation-assumptions';
-import { influxIt } from './it/influx';
-import { ionUploadIt } from './it/ion-upload';
-import { keyboardShortcutsIt } from './it/keyboard-shortcuts';
-import { landXmlGeorefAssumptionsIt } from './it/landxml-georef-assumptions';
-import { landXmlTerrainExportIt } from './it/landxml-terrain-export';
-import { rhinoExportIt } from './it/rhino-export';
-import { landXmlIt } from './it/landxml';
-import { layersPanelIt } from './it/layers-panel';
-import { lensPanelIt } from './it/lens-panel';
-import { listsIt } from './it/lists';
-import { manualValidationIt } from './it/manual-validation';
-import { mcpPlaygroundIt } from './it/mcp-playground';
-import { mcpIt } from './it/mcp';
-import { measureIt } from './it/measure';
-import { mergeLayersBannerIt } from './it/merge-layers-banner';
-import { miscPanelsAIt } from './it/misc-panels-a';
-import { miscPanelsBIt } from './it/misc-panels-b';
-import { modelAuthoringIt } from './it/model-authoring';
-import { modelChangesIt } from './it/model-changes';
-import { modelInspectorIt } from './it/model-inspector';
-import { modelWorkspaceIt } from './it/model-workspace';
-import { modelingCommandIt } from './it/modeling-command';
-import { moveRotateIt } from './it/move-rotate';
-import { multiSplitIt } from './it/multi-split';
-import { mutationPermissionIt } from './it/mutation-permission';
-import { newIfcIt } from './it/new-ifc';
-import { panelNoModelIt } from './it/panel-no-model';
-import { placementPanelIt } from './it/placement-panel';
-import { planHandlesIt } from './it/plan-handles';
-import { profileSectionIt } from './it/profile-section';
-import { propertiesPanelIt } from './it/properties-panel';
-import { propertiesSelectionIt } from './it/properties-selection';
+import { pack24It } from './it/pack-24';
+import { pack25It } from './it/pack-25';
+import { pack26It } from './it/pack-26';
+import { pack27It } from './it/pack-27';
+import { pack28It } from './it/pack-28';
+import { pack29It } from './it/pack-29';
+import { pack30It } from './it/pack-30';
+import { pack31It } from './it/pack-31';
+import { pack32It } from './it/pack-32';
+import { pack33It } from './it/pack-33';
+import { pack34It } from './it/pack-34';
 import { propertiesIt } from './it/properties';
-import { propertyEditorIt } from './it/property-editor';
-import { pushPullAlignIt } from './it/push-pull-align';
-import { relationshipCardIt } from './it/relationship-card';
-import { remeshIt } from './it/remesh';
-import { repositionPanelIt } from './it/reposition-panel';
-import { resultViewIt } from './it/result-view';
-import { retainedGeometryIt } from './it/retained-geometry';
-import { reviewWorkspaceIt } from './it/review-workspace';
-import { ribbonToolbarIt } from './it/ribbon-toolbar';
-import { roomLayoutIt } from './it/room-layout';
-import { roomReviewIt } from './it/room-review';
-import { roomToolIt } from './it/room-tool';
-import { scanToBimIt } from './it/scan-to-bim';
-import { sceneActionsIt } from './it/scene-actions';
-import { scheduleIt } from './it/schedule';
-import { scriptPanelIt } from './it/script-panel';
-import { searchFiltersIt } from './it/search-filters';
-import { searchModalIt } from './it/search-modal';
-import { section2dIt } from './it/section-2d';
-import { sectionPlanesIt } from './it/section-planes';
-import { sectionToolIt } from './it/section-tool';
-import { semanticAssistIt } from './it/semantic-assist';
-import { semanticIdentityIt } from './it/semantic-identity';
-import { semanticResultsIt } from './it/semantic-results';
-import { semanticIt } from './it/semantic';
-import { settingsIt } from './it/settings';
-import { sharedCommandsIt } from './it/shared-commands';
-import { sheetsPdfIt } from './it/sheets-pdf';
-import { shellChromeIt } from './it/shell-chrome';
-import { sourcesIt } from './it/sources';
-import { spaceEnvelopeIt } from './it/space-envelope';
-import { splitToolIt } from './it/split-tool';
-import { stairRailingIt } from './it/stair-railing';
-import { storeyContextIt } from './it/storey-context';
-import { structuralGlyphsIt } from './it/structural-glyphs';
-import { structuralPropertiesIt } from './it/structural-properties';
-import { structuralReviewIt } from './it/structural-review';
-import { structuralDeriveIt } from './it/structural-derive';
-import { sweptDiskInspectionIt } from './it/swept-disk-inspection';
-import { tableCorrectionsIt } from './it/table-corrections';
-import { terrainImageryIt } from './it/terrain-imagery';
-import { siteContextIt } from './it/site-context';
-import { floodCheckIt } from './it/flood-check';
-import { toursIt } from './it/tours';
-import { trimExtendIt } from './it/trim-extend';
-import { validationEditorIt } from './it/validation-editor';
-import { validationPanelIt } from './it/validation-panel';
-import { viewerShellIt } from './it/viewer-shell';
+import { pack35It } from './it/pack-35';
+import { pack36It } from './it/pack-36';
+import { pack37It } from './it/pack-37';
+import { pack38It } from './it/pack-38';
+import { pack39It } from './it/pack-39';
+import { pack40It } from './it/pack-40';
+import { pack41It } from './it/pack-41';
+import { pack42It } from './it/pack-42';
+import { pack43It } from './it/pack-43';
+import { pack44It } from './it/pack-44';
+import { pack45It } from './it/pack-45';
+import { pack46It } from './it/pack-46';
+import { pack47It } from './it/pack-47';
 import { viewportLightingIt } from './it/viewport-lighting';
-import { visibilityReasonsIt } from './it/visibility-reasons';
-import { webgpuTroubleshootingIt } from './it/webgpu-troubleshooting';
-import { workspaceMigrationIt } from './it/workspace-migration';
-import { zoneEmissionIt } from './it/zone-emission';
-import { zonesPanelIt } from './it/zones-panel';
+import { pack48It } from './it/pack-48';
+import { pack49It } from './it/pack-49';
+import { storeyManagerIt } from './it/storey-manager';
 
 export default {
-  ...activityTrayIt,
-  ...aiReportsIt,
-  ...alignmentSectionIt,
-  ...analysisPanelIt,
-  ...annotationsIt,
-  ...anonymizedExportIt,
-  ...appearanceAssignmentListIt,
-  ...appearanceAssignmentMembersIt,
-  ...appearancePanelIt,
-  ...appearancePickersIt,
+  ...pack01It,
+  ...pack02It,
   ...appearanceWorkflowsIt,
-  ...assistantArtifactsIt,
-  ...assistantPackAutomationIt,
-  ...assistantPackChecksIt,
-  ...assistantPackCoordinationIt,
-  ...assistantPackMeasureIt,
-  ...assistantPackSiteIt,
-  ...assistantPackTablesIt,
-  ...assistantReuseIt,
-  ...assistantSourcesIt,
-  ...assistantUsageIt,
-  ...assistantWorkbenchIt,
-  ...attributeEditorIt,
-  ...automationEditorIt,
-  ...bcfDraftsIt,
-  ...bcfIt,
-  ...bulkPropertyEditorIt,
-  ...capturedArtifactsIt,
-  ...cesiumGeoIt,
-  ...changeSetsIt,
-  ...changesPanelIt,
-  ...chartsIt,
-  ...chatByokIt,
-  ...chatIt,
-  ...checkAuthoringIt,
-  ...clashGroupApplyIt,
-  ...clashGroupsIt,
-  ...clashPanelIt,
-  ...clashQualityIt,
-  ...clashToolsIt,
-  ...commandPaletteIt,
-  ...commandsIt,
-  ...compareAnalysisIt,
-  ...compareKeyPropertyIt,
-  ...comparePanelIt,
-  ...copyArrayIt,
-  ...costPanelIt,
-  ...costReviewIt,
-  ...curtainGridIt,
-  ...customGroupingIt,
-  ...dataConnectorIt,
-  ...deviationStatsIt,
-  ...documentMenuIt,
-  ...documentIt,
-  ...drawingUnderlayIt,
-  ...errorReportIt,
-  ...exportDialogIt,
-  ...extensionsFlavorsIt,
-  ...extensionsPanelsIt,
-  ...extrusionInspectionIt,
-  ...filterGroupsIt,
-  ...filterOperatorsIt,
-  ...flowAssistantIt,
-  ...flowPanelIt,
-  ...flowReviewIt,
-  ...flowStartupIt,
-  ...ganttWorkCalendarIt,
-  ...gaussianCaptureIt,
-  ...geometryExportDialogsIt,
+  ...pack03It,
+  ...pack04It,
+  ...pack05It,
+  ...pack06It,
+  ...pack07It,
+  ...pack08It,
+  ...pack09It,
+  ...pack10It,
+  ...pack11It,
+  ...pack12It,
+  ...pack13It,
+  ...pack14It,
+  ...pack15It,
+  ...pack16It,
+  ...pack17It,
+  ...pack18It,
+  ...pack19It,
+  ...pack20It,
+  ...pack21It,
+  ...pack22It,
+  ...pack23It,
   ...georeferencingIt,
-  ...groupReviewIt,
-  ...hierarchyIt,
-  ...hostedPlaceIt,
-  ...idsAgentIt,
-  ...idsPanelIt,
-  ...idsStudioIt,
-  ...ifcFederationAssumptionsIt,
-  ...influxIt,
-  ...ionUploadIt,
-  ...keyboardShortcutsIt,
-  ...landXmlGeorefAssumptionsIt,
-  ...landXmlTerrainExportIt,
-  ...rhinoExportIt,
-  ...landXmlIt,
-  ...layersPanelIt,
-  ...lensPanelIt,
-  ...listsIt,
-  ...manualValidationIt,
-  ...mcpPlaygroundIt,
-  ...mcpIt,
-  ...measureIt,
-  ...mergeLayersBannerIt,
-  ...miscPanelsAIt,
-  ...miscPanelsBIt,
-  ...modelAuthoringIt,
-  ...modelChangesIt,
-  ...modelInspectorIt,
-  ...modelWorkspaceIt,
-  ...modelingCommandIt,
-  ...moveRotateIt,
-  ...multiSplitIt,
-  ...mutationPermissionIt,
-  ...newIfcIt,
-  ...panelNoModelIt,
-  ...placementPanelIt,
-  ...planHandlesIt,
-  ...profileSectionIt,
-  ...propertiesPanelIt,
-  ...propertiesSelectionIt,
+  ...pack24It,
+  ...pack25It,
+  ...pack26It,
+  ...pack27It,
+  ...pack28It,
+  ...pack29It,
+  ...pack30It,
+  ...pack31It,
+  ...pack32It,
+  ...pack33It,
+  ...pack34It,
   ...propertiesIt,
-  ...propertyEditorIt,
-  ...pushPullAlignIt,
-  ...relationshipCardIt,
-  ...remeshIt,
-  ...repositionPanelIt,
-  ...resultViewIt,
-  ...retainedGeometryIt,
-  ...reviewWorkspaceIt,
-  ...ribbonToolbarIt,
-  ...roomLayoutIt,
-  ...roomReviewIt,
-  ...roomToolIt,
-  ...scanToBimIt,
-  ...sceneActionsIt,
-  ...scheduleIt,
-  ...scriptPanelIt,
-  ...searchFiltersIt,
-  ...searchModalIt,
-  ...section2dIt,
-  ...sectionPlanesIt,
-  ...sectionToolIt,
-  ...semanticAssistIt,
-  ...semanticIdentityIt,
-  ...semanticResultsIt,
-  ...semanticIt,
-  ...settingsIt,
-  ...sharedCommandsIt,
-  ...sheetsPdfIt,
-  ...shellChromeIt,
-  ...sourcesIt,
-  ...spaceEnvelopeIt,
-  ...splitToolIt,
-  ...stairRailingIt,
-  ...storeyContextIt,
-  ...structuralGlyphsIt,
-  ...structuralPropertiesIt,
-  ...structuralReviewIt,
-  ...structuralDeriveIt,
-  ...sweptDiskInspectionIt,
-  ...tableCorrectionsIt,
-  ...terrainImageryIt,
-  ...siteContextIt,
-  ...floodCheckIt,
-  ...toursIt,
-  ...trimExtendIt,
-  ...validationEditorIt,
-  ...validationPanelIt,
-  ...viewerShellIt,
+  ...pack35It,
+  ...pack36It,
+  ...pack37It,
+  ...pack38It,
+  ...pack39It,
+  ...pack40It,
+  ...pack41It,
+  ...pack42It,
+  ...pack43It,
+  ...pack44It,
+  ...pack45It,
+  ...pack46It,
+  ...pack47It,
   ...viewportLightingIt,
-  ...visibilityReasonsIt,
-  ...webgpuTroubleshootingIt,
-  ...workspaceMigrationIt,
-  ...zoneEmissionIt,
-  ...zonesPanelIt,
-  ...registryIt,
-  ...agentBridgeIt,
-  ...a2uiIt,
+  ...pack48It,
+  ...pack49It,
   ...storeyManagerIt,
 } satisfies Catalogue;

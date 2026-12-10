@@ -22,6 +22,7 @@
 // `~icons/viewer/*` virtual modules (#6315 broke that build).
 import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
+import { RenderPanelIcon } from '@/components/viewer/render-panel-icon';
 
 /** Every panel reachable from the unified sidebar rail. `properties` is the
  *  Properties panel (the right pane's default fallback). Each panel opens in
@@ -51,6 +52,7 @@ export type WorkspacePanelId =
   | 'document'
   | 'cost'
   | 'environment'
+  | 'render'
   | 'drawing'
   | 'pointclouds'
   | 'measurements'
@@ -214,6 +216,7 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   // authored before any model is loaded.
   { id: 'influx', titleKey: 'influx.title', Icon: ChartLine, group: 'site', region: 'side' },
   { id: 'idsStudio', titleKey: 'idsStudio.title', Icon: ClipboardPen, group: 'check', region: 'side', prefersWide: true },
+  { id: 'render', titleKey: 'ribbon.view.render', Icon: RenderPanelIcon, group: 'site', region: 'side' },
 ];
 
 /** How a panel opened on an empty viewer offers a way to a model
@@ -239,6 +242,7 @@ const PANEL_MODEL_GATE: Partial<Record<WorkspacePanelId, PanelModelGateMode>> = 
   lens: 'takeover',
   charts: 'takeover',
   environment: 'takeover',
+  render: 'takeover',
   presentation: 'takeover',
   drawing: 'takeover',
   model: 'takeover',
@@ -342,7 +346,5 @@ export function isAnalysisPanel(id: WorkspacePanelId): id is AnalysisPanelId {
   return id !== 'properties';
 }
 
-/** Default docked-sidebar width as a % of the viewport, and the wider default
- *  used when a `prefersWide` panel (Script / Gantt / Lists) is active. */
+/** Default docked-sidebar width as a % of the viewport. */
 export const SIDEBAR_DEFAULT_WIDTH_PCT = 22;
-export const SIDEBAR_WIDE_WIDTH_PCT = 40;

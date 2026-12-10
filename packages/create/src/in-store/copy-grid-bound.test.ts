@@ -274,12 +274,39 @@ describe('copying an element on a grid crossing (#9199)', () => {
   it('on another storey it comes free when no grid reaches it, at its height above that floor', async () => {
     const s = await session();
     const { columnId } = gridColumn(s, 0, 0);
-    const [elsewhere] = copyBatchInStore(s.store, s.editor, [columnId], [{ offset: [6, 0, 0], targetStoreyId: s.upperId }]);
+    // A storey in a separate building has no grid reaching it (sibling storeys
+    // in the same building share a storey-contained grid per #12775).
+    const { expressId: siteId } = [...iterateEffectiveEntityIds(s.store, s.view, ['IFCSITE'])][0];
+    const sitePlacement = asRef(createCopyContext(s.store, s.editor).read(siteId)!.attributes[5])!;
+    const ptB = s.editor.addEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId;
+    const axB = s.editor.addEntity('IfcAxis2Placement3D', [`#${ptB}`, null, null]).expressId;
+    const bPlacement = s.editor.addEntity('IfcLocalPlacement', [`#${sitePlacement}`, `#${axB}`]).expressId;
+    const otherBuilding = s.editor.addEntity('IfcBuilding', [generateIfcGuid(), null, 'Annex', null, null, `#${bPlacement}`, null, null, '.ELEMENT.', null, null, null]).expressId;
+    const ptS = s.editor.addEntity('IfcCartesianPoint', [[0, 0, 3]]).expressId;
+    const axS = s.editor.addEntity('IfcAxis2Placement3D', [`#${ptS}`, null, null]).expressId;
+    const otherPlacement = s.editor.addEntity('IfcLocalPlacement', [`#${bPlacement}`, `#${axS}`]).expressId;
+    const otherStorey = s.editor.addEntity('IfcBuildingStorey', [generateIfcGuid(), null, 'Annex L1', null, null, `#${otherPlacement}`, null, null, '.ELEMENT.', 3]).expressId;
+    s.editor.addEntity('IfcRelAggregates', [generateIfcGuid(), null, null, null, `#${siteId}`, [`#${otherBuilding}`]]);
+    s.editor.addEntity('IfcRelAggregates', [generateIfcGuid(), null, null, null, `#${otherBuilding}`, [`#${otherStorey}`]]);
+
+    const [elsewhere] = copyBatchInStore(s.store, s.editor, [columnId], [{ offset: [6, 0, 0], targetStoreyId: otherStorey }]);
     const ctx = createCopyContext(s.store, s.editor);
     expect(elsewhere.cameFree).toEqual([elsewhere.copyId]);
-    expect(elsewhere.storeyId).toBe(s.upperId);
-    expect(parentOf(ctx, elsewhere.copyId)).toBe(asRef(ctx.read(s.upperId)!.attributes[5]));
+    expect(elsewhere.storeyId).toBe(otherStorey);
+    expect(parentOf(ctx, elsewhere.copyId)).toBe(otherPlacement);
     near(productStoreyOrigin(ctx, elsewhere.copyId)!.origin, [6, 0, 0]);
+  });
+
+  it('a grid contained in one storey reaches sibling storeys of the same building: the copy binds there (#12775)', async () => {
+    const s = await session();
+    const { columnId } = gridColumn(s, 0, 0);
+    const [upper] = copyBatchInStore(s.store, s.editor, [columnId], [{ offset: [6, 0, 0], targetStoreyId: s.upperId }]);
+    const ctx = createCopyContext(s.store, s.editor);
+    expect(upper.boundToGrid).toEqual([upper.copyId]);
+    expect(upper.cameFree).toEqual([]);
+    expect(upper.storeyId).toBe(s.upperId);
+    expect(boundAxes(ctx, upper.copyId)).toEqual([s.grid.uAxisIds[1], s.grid.vAxisIds[0]]);
+    near(productStoreyOrigin(ctx, upper.copyId)!.origin, [6, 0, 0]);
   });
 
   it('a grid in the building reaches every storey: the copy binds there, at the same height above its floor', async () => {

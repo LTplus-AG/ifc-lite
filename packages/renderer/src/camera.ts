@@ -282,6 +282,16 @@ export class Camera {
   }
 
   /**
+   * Time timed tweens (`animateTo*`) by `now` rather than the wall clock, so a
+   * caller can sample a camera path offline by setting the time and calling
+   * `update()` (#12438). Replacing it during a tween keeps the tween's elapsed
+   * time.
+   */
+  setAnimationClock(now: () => number): void {
+    this.animator.setClock(now);
+  }
+
+  /**
    * Whether a timed pose tween (preset view, frame, home) has started and its
    * final pose has not yet been applied by `update()`. Independent of whether
    * any frame has run since, so it is safe for a host to wait on.
@@ -618,12 +628,11 @@ export class Camera {
     this.updateMatrices();
   }
 
-  /**
-   * Set scene bounds for tight orthographic near/far plane computation.
-   * Call this when geometry is loaded or changed.
-   */
-  setSceneBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null): void {
+  /** Set scene bounds for orthographic near/far fit; ignores non-finite/inverted boxes (#12878). */
+  setSceneBounds(bounds: Bounds3 | null, options?: { preservePerspectivePick?: boolean }): void {
+    if (bounds !== null && !isUsableBounds(bounds.min, bounds.max)) return;
     this.state.sceneBounds = bounds;
+    if (options?.preservePerspectivePick && this.state.projectionMode !== 'orthographic') return;
     this.updateMatrices();
   }
 
@@ -639,6 +648,7 @@ export class Camera {
 
   /** Widen only the orthographic depth range by this extent (never fitting or pivots); null clears it. */
   setDepthOnlyBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null): void {
+    if (bounds !== null && !isUsableBounds(bounds.min, bounds.max)) return;
     this.state.depthOnlyBounds = bounds;
     this.updateMatrices();
   }

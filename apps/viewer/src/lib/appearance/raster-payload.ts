@@ -5,6 +5,7 @@ import { useViewerStore } from '@/store';
 import { appearanceAssets } from './model-assets';
 import type { AppearanceAssetOwner } from './assets';
 import type { AppearanceRaster } from './planner-types';
+import { yieldForPaint } from '@ifc-lite/data';
 const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 
 /** Read retained image pixels only; Rust owns all projection and sampling. */
@@ -57,7 +58,7 @@ export async function prepareAppearanceRasterPayload(modelId: string, productIds
       const texture = mesh.texture;
       images.set(uri, add(texture.width, texture.height, () => new Uint8Array(texture.rgba)));
     } else throw new Error(`The surface image ${uri.slice(0, 120)} is not loaded. Wait for textures before preparing appearance.`);
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await yieldForPaint();
   }
   signal.throwIfAborted(); validate();
   const rgba = new Uint8Array(byteLength);

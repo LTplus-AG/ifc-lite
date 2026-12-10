@@ -22,9 +22,8 @@
  * `var(--name` references (see scripts/lib/css-vars.mjs for the detection
  * logic and its rationale, including why a `var(--x, fallback)` reference is
  * always safe and skipped). "Defined" means declared anywhere in a tracked
- * `.css` file under `apps/viewer/src` — `:root`, `.dark`, or a
- * Tailwind v4 `@theme` block; the gate does not care which selector, only
- * that some rule in the viewer's CSS declares it.
+ * `.css` file under `apps/viewer/src` or in `packages/brand/tokens.css`.
+ * Declarations in any selector or a Tailwind v4 `@theme` block count.
  *
  * RUNTIME-WRITER ALLOWLIST. A var set by JS at runtime (never in a
  * stylesheet) is legitimate and cannot be seen by a scan of `.css` files.
@@ -47,13 +46,14 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { extractDefinedCssVars, findUndefinedCssVarRefs } from './lib/css-vars.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIR = 'apps/viewer/src';
+const BRAND_TOKENS = 'packages/brand/tokens.css';
 
 // See the file-header comment above for what each row is claiming and why
 // it is scoped the way it is.
@@ -84,10 +84,6 @@ const PREFIX_ALLOWLIST = [
     prefix: '--overlay-',
     reason: 'The viewport overlay palette (#5483) is written onto <html> at runtime by applyOverlayTheme in apps/viewer/src/lib/viewport-ui/useOverlayThemeSync.ts, one value set per theme, from lib/viewport-ui/overlay-theme.ts; index.css only aliases these to Tailwind names.',
   },
-  {
-    prefix: '--ifl-',
-    reason: 'The IFClite design tokens are declared by packages/brand/tokens.css (@ifc-lite/brand), which apps/viewer/src/index.css imports; the package\'s own contract test pins every name, so they are declared, just not under apps/viewer/src.',
-  },
 ];
 
 function git(args) {
@@ -109,7 +105,13 @@ if (cssFiles.length === 0) {
 }
 
 const definedVars = new Set();
-for (const p of cssFiles) {
+// The viewer imports these shared token declarations in index.css.
+if (!existsSync(join(ROOT, BRAND_TOKENS))) {
+  console.error(`❌ Missing ${BRAND_TOKENS}. Restore the shared brand stylesheet, or update BRAND_TOKENS in scripts/check-css-vars.mjs if it moved.`);
+  process.exit(1);
+}
+const definitionFiles = [...cssFiles, BRAND_TOKENS];
+for (const p of definitionFiles) {
   const content = readFileSync(join(ROOT, p), 'utf-8');
   for (const name of extractDefinedCssVars(content)) definedVars.add(name);
 }
@@ -141,13 +143,13 @@ ${staleRows.map((r) => `   - ${r.file}: ${r.names.join(', ')}`).join('\n')}`);
 
 if (violations.length === 0) {
   console.log(`✅ Every fallback-less var(--name) reference across ${tsFiles.length} viewer TS/TSX file(s) resolves` +
-    ` to a var declared in ${cssFiles.length} viewer CSS file(s) (${definedVars.size} declared)` +
+    ` to a var declared in ${definitionFiles.length} CSS file(s) (${definedVars.size} declared)` +
     (FILE_ALLOWLIST.length > 0 ? `, or a documented runtime writer (${FILE_ALLOWLIST.reduce((n, r) => n + r.names.length, 0)} allowlisted name(s) across ${FILE_ALLOWLIST.length} file(s)).` : '.'));
   process.exit(0);
 }
 
 console.error(`❌ ${violations.length} var(--name) reference(s) with no fallback resolve to a custom property
-that is declared nowhere in ${SCAN_DIR}/**/*.css and is not a documented runtime writer:
+that is declared neither in ${SCAN_DIR}/**/*.css nor in ${BRAND_TOKENS} and has no documented runtime writer:
 ${violations.map((v) => `   - ${v.file}:${v.line}  var(${v.name})`).join('\n')}
 
 Either point the reference at a real token (this is what #5479 did: 16 sites

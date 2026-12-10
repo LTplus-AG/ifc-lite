@@ -1,6 +1,6 @@
 # `.ifclite` binary cache format
 
-> - **Current format version: 28** (`FORMAT_VERSION`, `src/types.ts:165`).
+> - **Current format version: 29** (`FORMAT_VERSION`, `src/types.ts:165`).
 > - **Status:** descriptive contract of the format as written and read by `@ifc-lite/cache` on `main`.
 >   Where this document and the code disagree, the code is the bug report: fix one of them in the same PR.
 > - **Change policy:** bump `FORMAT_VERSION` and update this file (§13 history, §11 gates) in the same PR
@@ -303,16 +303,18 @@ file order). A chunk whose `[byteOffset, byteOffset + byteLength)` runs past the
 
 ### Geometry chunk flags
 
-`GeometryChunkFlags` (`src/types.ts:179-183`). The reader tests only `DeflateRaw`; other bits are ignored
-(`src/sections/geometry-chunks.ts:301`).
+`GeometryChunkFlags` (`src/types.ts`). The reader tests `DeflateRaw` and `CompactRows`; other bits are ignored
+(`src/sections/geometry-chunks.ts`, `decodeGeometryChunk`).
 
 | Bit | Mask | Name | Meaning |
 |---|---|---|---|
 | 0 | `0x0001` | `DeflateRaw` | Stored bytes are a raw DEFLATE stream (RFC 1951, no zlib/gzip wrapper) of the record. |
+| 1 | `0x0002` | `CompactRows` | v29+: the mesh records are followed by the compact rows of the chunk's compact meshes (§9.4.1). Set only on a chunk that holds one; a v < 29 chunk with it set throws. |
 
 ### 9.4 Chunk records and compression
 
-A chunk record is the concatenation of `meshCount` mesh records (§9.5), stored raw or deflate-raw.
+A chunk record is the concatenation of `meshCount` mesh records (§9.5), followed by the compact rows block
+(§9.4.1) when `CompactRows` is set, stored raw or deflate-raw.
 
 Decode (`src/sections/geometry-chunks.ts:293-330`): inflate if flagged; throw unless the inflated length equals
 `uncompressedLength` (`:302-304`); decode `meshCount` records; throw unless they consume the record exactly
@@ -341,6 +343,33 @@ without a version bump (`src/types.ts:168-171`). The TS writer, for reproducibil
   original insertion position**. A mesh never splits.
 - Output order: chunks in the order they were closed, then the still-open chunks in cell-key first-insertion
   order. `onGeometryOrder` receives the meshes in this order (`:159`).
+
+#### 9.4.1 Compact rows (v29, `src/sections/geometry-compact.ts`)
+
+A compact mesh (`MeshData.compact`: the renderer's 12-byte quantized vertex records and mesh-local u16
+indices, written by the browser geometry workers) is stored as those records, never as f32 arrays: its mesh
+record has `vertexCount = indexCount = 0` and no arrays, and its triangles are a row of this block. A reader
+returns it as a compact mesh again (`@ifc-lite/geometry/compact` `adoptCompactMeshes`), whose f32 arrays
+decode from the records on first read. The native writer never writes one.
+
+| Type | Field |
+|---|---|
+| `u32` | `payloadCount` (≥ 1, ≤ `meshCount`) |
+| per payload: `u32` | `flags`: `1` normal modes, `2` anchors, `4` LOD normals (others throw) |
+| `u32` ×3 | `rowCount`, `vertexCount`, `indexCount` |
+| `u8[vertexCount × 12]` | records |
+| `u16[indexCount]` | indices, mesh-local |
+| `u32[rowCount × 7]` | rows: mesh index in this chunk, vertex start, vertex count, index start, index count, lattice level, source vertex count |
+| `f64[rowCount × 3]`, `f64[rowCount × 6]`, `i32[rowCount × 3]` | lattice windows, boxes (`origin + position`), cells |
+| `f64[rowCount × 3]` | anchors (flag `2`) |
+| `f32[vertexCount × 3]` | LOD normals (flag `4`) |
+
+A row naming a mesh twice, a mesh with f32 geometry, a range past its arrays, an index at or past its vertex
+count, a non-finite window, box or anchor, or a NaN LOD normal throws. An infinite LOD normal is valid: the encoder
+seeds each node with `+Infinity` and keeps it for a node no triangle names.
+
+A writer stores a compact mesh as rows only while its `origin` is the one its records were adopted under; a mesh
+moved since (its rows stay in the adopted frame) is stored as f32 arrays instead.
 
 ### 9.5 Mesh record (`src/sections/geometry.ts:58-115`, read `:205-300`)
 
@@ -434,7 +463,7 @@ pinned in `src/cache.test.ts:471` and `src/sections/*.test.ts`.
 
 ## 11. Reader compatibility (current reader)
 
-`readHeader` accepts any `version <= 28` (`src/sections/header.ts:82`). `read()` then decodes each section with
+`readHeader` accepts any `version <= 29` (`src/sections/header.ts:82`). `read()` then decodes each section with
 the current layout plus the version gates below. Only `read()`'s geometry path refuses old versions outright:
 `version < 13` with `HasGeometry`, a Geometry section and `!skipGeometry` throws
 `… geometry is no longer readable (v13+ only); discard and rebuild` (`src/reader.ts:153-161`). The viewer refuses
@@ -446,6 +475,7 @@ any `version < 13` before decoding (`apps/viewer/src/hooks/ifcCacheDecode.ts:141
 | `Entities.rawTypeName` | v15 | `src/sections/entities.ts:125` | absent; enum-only type names |
 | Relationship shadow trailer | v18 | `src/sections/relationships.ts:261` | no `shadowedRelationshipIds` |
 | Entity-index coverage trailer | v28 | `src/reader.ts:146` | `selectionRelationshipIndex` undefined |
+| Compact rows (`CompactRows`) | v29 | `src/sections/geometry-chunks.ts` (`decodeGeometryChunk`) | never set before v29; set on an older chunk throws |
 | Mesh `geometryItemId`/`materialId` | v14 | `src/sections/geometry.ts:243` | both undefined |
 | Provenance + head pool | v19 | `src/sections/geometry.ts:296`, `src/sections/geometry-chunks.ts:254` | no `appearanceSource` |
 | Finish trailer | v22 | `src/sections/geometry.ts:297` | no `material` |
@@ -520,3 +550,4 @@ Every bump changes the viewer's cache key, so entries written by an older versio
 | 26 | Keys miss v25 graphs with a misread relationship edge (#9192) | no | `src/types.ts:166` |
 | 27 | CoordinateInfo `siteOrigin` (#9480) | yes | `src/types.ts:166` |
 | 28 | Parser relationship-coverage trailer in the EntityIndex section (#9947) | yes | `src/types.ts:165` |
+| 29 | Compact GPU-record rows in a chunk flagged `CompactRows` (§9.4.1); other chunks unchanged | flagged chunks | `src/types.ts:165` |

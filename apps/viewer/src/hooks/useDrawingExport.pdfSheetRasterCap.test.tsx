@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The Drawing Sheet PDF path rasterizes the sheet SVG at a fixed 300 dpi and
- * sizes the canvas to the sheet's own paper. On the largest papers that asks
+ * The Drawing Sheet PDF is vector; only when the vector writer cannot draw the
+ * sheet does it fall back to rasterizing the sheet SVG at a fixed 300 dpi, sizing the canvas to the sheet's own paper. On the largest papers that asks
  * the browser for a canvas far past what WebKit will allocate:
  *
  *   ARCH E  1219.2 x 914.4 mm -> 14400 x 10800 px = 155,520,000 px
@@ -234,6 +234,8 @@ function stubWebKitCanvas(maxArea: number): CanvasStub {
   };
 }
 
+const VECTOR_FALLBACK_NOTICE = /could not be written as vector/;
+
 interface ExportOutcome {
   /** `doc.addImage(...)` arguments, or null when the export never got there. */
   addImageArgs: unknown[] | null;
@@ -241,16 +243,29 @@ interface ExportOutcome {
   errorMessage: string | null;
   /** Every `toast.info` message raised during the export. */
   infoToasts: string[];
+  /** The notice that the vector writer failed and the sheet was rasterized. */
+  vectorFallbackToasts: string[];
   /** Canvas sizes the exporter asked the browser for. */
   requested: Array<{ width: number; height: number }>;
 }
 
-async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutcome> {
+async function exportSheet(paperId: string, maxArea: number, addImageThrows = false): Promise<ExportOutcome> {
   const canvas = stubWebKitCanvas(maxArea);
+  // The sheet is written as vector first; this file is about the RASTER
+  // fallback, so make the vector writer fail the way a malformed SVG would.
+  const originalParse = DOMParser.prototype.parseFromString;
+  DOMParser.prototype.parseFromString = function (this: DOMParser, _text: string, type: DOMParserSupportedType) {
+    return originalParse.call(this, '<svg xmlns="http://www.w3.org/2000/svg"><parsererror>forced for the raster fallback</parsererror></svg>', type);
+  };
   const infoToasts: string[] = [];
+  const vectorFallbackToasts: string[] = [];
   const originalInfo = toast.info;
   toast.info = (message: string) => {
-    infoToasts.push(message);
+    // The "could not be written as vector" notice is forced by this file's own
+    // setup and has its own test below; the cap assertions are about the
+    // resolution notice.
+    if (VECTOR_FALLBACK_NOTICE.test(message)) vectorFallbackToasts.push(message);
+    else infoToasts.push(message);
   };
 
   let errorMessage: string | null = null;
@@ -267,11 +282,12 @@ async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutc
   };
 
   const { jsPDF } = await import('jspdf');
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- jsPDF copies plugin methods off `API` onto each instance at construction; patching the prototype patches nothing a real instance calls.
+  // jsPDF copies plugin methods off `API` onto each instance at construction; patching the prototype patches nothing a real instance calls.
   const jsPDFApi = jsPDF.API as any;
   const originalAddImage = jsPDFApi.addImage;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- capturing jsPDF's variadic addImage overloads
+  // capturing jsPDF's variadic addImage overloads
   jsPDFApi.addImage = function (...args: any[]) {
+    if (addImageThrows) throw new Error('forced addImage failure');
     addImageArgs = args;
     const out = originalAddImage.apply(this, args);
     settle();
@@ -298,9 +314,10 @@ async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutc
         new Promise<void>((r) => setTimeout(r, 5000)),
       ]);
     });
-    return { addImageArgs, errorMessage, infoToasts, requested: canvas.requested };
+    return { addImageArgs, errorMessage, infoToasts, vectorFallbackToasts, requested: canvas.requested };
   } finally {
     jsPDFApi.addImage = originalAddImage;
+    DOMParser.prototype.parseFromString = originalParse;
     toast.info = originalInfo;
     toast.error = originalError;
     canvas.restore();
@@ -402,6 +419,20 @@ describe('Drawing Sheet PDF — canvas pixel ceiling', () => {
     const [, , , , widthMm, heightMm] = addImageArgs as [unknown, unknown, unknown, unknown, number, number];
     assert.equal(widthMm, a0.widthMm, 'a capped raster must still print at full paper width');
     assert.equal(heightMm, a0.heightMm, 'a capped raster must still print at full paper height');
+  });
+
+  it('says so when the vector writer failed and the sheet fell back to a raster', async () => {
+    const { vectorFallbackToasts, addImageArgs } = await exportSheet('A3_LANDSCAPE', Infinity);
+    assert.ok(addImageArgs, 'the fallback still delivers a raster sheet');
+    assert.equal(vectorFallbackToasts.length, 1, `one notice that the sheet is a raster; got ${JSON.stringify(vectorFallbackToasts)}`);
+    assert.match(vectorFallbackToasts[0], /rasterized instead/);
+  });
+
+  it('does not announce the raster when the raster fallback itself fails', async () => {
+    const { vectorFallbackToasts, addImageArgs, errorMessage } = await exportSheet('A3_LANDSCAPE', Infinity, true);
+    assert.equal(addImageArgs, null, 'no raster was delivered');
+    assert.match(String(errorMessage), /forced addImage failure/, 'the user sees the failure');
+    assert.deepEqual(vectorFallbackToasts, [], 'and no notice claiming a raster sheet was produced');
   });
 
   it('tells the user the resolution dropped — a capped export is never silent', async () => {

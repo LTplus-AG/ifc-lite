@@ -13,7 +13,7 @@ export { LEGACY_MUTATION_MODEL_ID };
 
 export { isLegacyMutationRef, normalizeMutationModelId } from './model-compat.js';
 
-export function getMutationViewForModel(store: StoreApi, modelId: string): MutablePropertyView | null {
+export function getMutationViewForModel(store: Pick<StoreApi, 'getState'>, modelId: string): MutablePropertyView | null {
   const state = store.getState();
   return state.getMutationView?.(normalizeMutationModelId(state, modelId)) ?? null;
 }

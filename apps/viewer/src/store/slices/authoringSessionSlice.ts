@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
+import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { getSplitWidth, splitFits } from '@/components/viewer/model/model-layout';
 
 /**
@@ -20,6 +21,7 @@ import { getSplitWidth, splitFits } from '@/components/viewer/model/model-layout
  */
 
 import type { StateCreator, StoreApi } from 'zustand';
+import { shallow } from 'zustand/shallow';
 import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { isFeatureEnabled } from '@/lib/features';
@@ -160,6 +162,15 @@ function launch(set: Set, get: Get, api: StoreApi<ViewerState>, id: CommandId): 
   );
 }
 
+/** A layout pick changes the session object without changing the drawing context. */
+function sameCommandContext(before: AuthoringSession | null, after: AuthoringSession | null): boolean {
+  if (before === after) return true;
+  if (!before || !after) return false;
+  const { layoutPicked: _beforeLayout, ...beforeContext } = before;
+  const { layoutPicked: _afterLayout, ...afterContext } = after;
+  return shallow(beforeContext, afterContext);
+}
+
 /** Keep the runtime in step with the tool and the session, whoever changed them. */
 function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
@@ -258,7 +269,8 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
 
     startCommand: (id) => {
       ++editCommandGeneration;
-      if (!getModelingCommand(id) && isLazyEditCommand(id)) {
+      const command = getModelingCommand(id);
+      if ((!command && isLazyEditCommand(id)) || (command && !isMutationAuthoringRuntimeLoaded())) {
         if (!get().session && !get().enterModelWorkspace()) return;
         get().endCommand('switch');
         const generation = ++editCommandGeneration;
@@ -268,7 +280,7 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
         const ownsPending = () => generation === editCommandGeneration && get().activeTool === 'command';
         return loadEditCommand(id).then(() => {
           if (!ownsPending()) return;
-          if (get().session !== session) { get().endCommand('cancel'); return; }
+          if (!sameCommandContext(session, get().session)) { get().endCommand('cancel'); return; }
           get().startCommand(id);
         }).catch((error: unknown) => {
           if (ownsPending()) get().endCommand('cancel');

@@ -10,6 +10,7 @@
  */
 
 import type { IfcEntity, PropertySet, PropertyValue } from './types.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 export class PropertyExtractor {
   private entities: Map<number, IfcEntity>;
@@ -36,7 +37,7 @@ export class PropertyExtractor {
       processed++;
       // Yield to event loop every 2000 entities to prevent blocking
       if (processed % 2000 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
     }
 

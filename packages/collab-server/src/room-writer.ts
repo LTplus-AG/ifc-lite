@@ -61,12 +61,10 @@ export class RoomWriter {
     try {
       await persistence.compact(roomId, state);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error(`[collab-server] compact-on-destroy error for ${roomId}; appending full state instead:`, err);
       try {
         await persistence.append(roomId, state);
       } catch (appendErr) {
-        // eslint-disable-next-line no-console
         console.error(`[collab-server] fallback append failed for ${roomId}; recent updates are not on disk:`, appendErr);
       }
     }
@@ -99,7 +97,6 @@ export class RoomWriter {
       // Persistence failures are logged but never block sync — the
       // in-memory state is still consistent across peers, and the next
       // successful append/compact catches up.
-      // eslint-disable-next-line no-console
       console.error(`[collab-server] persistence error for room ${roomId}:`, err);
     }
   }

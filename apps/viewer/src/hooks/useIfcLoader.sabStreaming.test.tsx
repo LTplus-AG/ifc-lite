@@ -39,11 +39,13 @@
  */
 
 import '@/test/setup-dom.js';
+import { withFileSizedSharedArrayBuffer } from '@/test/file-sized-shared-array-buffer.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
+import { posthog } from '@/lib/analytics';
 import { useIfcLoader } from './useIfcLoader.js';
 import { click, waitFor } from '@/test/render.js';
 import { loadDialogs } from '@/test/dialog-host.js';
@@ -108,34 +110,6 @@ function probedStepFile(probe: FileProbe, size = ABOVE_SAB_THRESHOLD, name = 'sa
   return file;
 }
 
-/**
- * Records every `new SharedArrayBuffer(n)` and returns one sized to the real
- * fixture bytes. `acquireFileBuffer` throws on a short read, so the substitute
- * has to be big enough to hold what the stream actually yields — and small
- * enough that the run stays free.
- */
-function withRecordedSharedArrayBuffer<T>(sizes: number[], body: () => Promise<T>): Promise<T> {
-  const holder = globalThis as { SharedArrayBuffer?: unknown };
-  const real = holder.SharedArrayBuffer as SharedArrayBufferConstructor;
-  holder.SharedArrayBuffer = function RecordingSharedArrayBuffer(byteLength: number): SharedArrayBuffer {
-    sizes.push(byteLength);
-    return new real(Math.min(byteLength, STEP_BYTES.byteLength));
-  } as unknown as SharedArrayBufferConstructor;
-  return body().finally(() => {
-    holder.SharedArrayBuffer = real;
-  });
-}
-
-/**
- * Only a FILE-SIZED allocation is the one under test. The pipeline takes a
- * handful of small bookkeeping SABs (an 8-byte Atomics handshake); asserting
- * "exactly one SAB" would fail on those and tempt the next maintainer to
- * loosen the assertion rather than read it.
- */
-function fileSized(sizes: number[]): number[] {
-  return sizes.filter((n) => n >= 1024 * 1024);
-}
-
 let hookApi: ReturnType<typeof useIfcLoader> | null = null;
 
 function Probe(): null {
@@ -173,18 +147,18 @@ describe('useIfcLoader - the IFC/STEP path keeps SAB streaming (#600)', () => {
     const sabSizes: number[] = [];
     const file = probedStepFile(probe);
 
-    await withRecordedSharedArrayBuffer(sabSizes, async () => {
+    await withFileSizedSharedArrayBuffer(sabSizes, STEP_BYTES.byteLength, async () => {
       await act(async () => {
         await hookApi!.loadFile(file);
       });
     });
 
     // Reachability: an assertion about how a load read its bytes is worthless
-    // if `loadFile` returned before it got that far.
-    assert.equal(
-      useViewerStore.getState().models.size,
-      1,
-      'loadFile must have registered the model - otherwise it never reached byte acquisition and the counters below are vacuous',
+    // if `loadFile` returned before it got that far. (The load fails later here,
+    // without a wasm engine, so its placeholder row is gone and cannot be the witness.)
+    assert.ok(
+      probe.stream + probe.arrayBuffer > 0,
+      'loadFile must have read the file - otherwise it never reached byte acquisition and the counters below are vacuous',
     );
 
     assert.equal(
@@ -198,11 +172,41 @@ describe('useIfcLoader - the IFC/STEP path keeps SAB streaming (#600)', () => {
       'the IFC/STEP path must not take a whole-file file.arrayBuffer() above the threshold - that is the doubled peak this streaming exists to avoid',
     );
     assert.deepEqual(
-      fileSized(sabSizes),
+      sabSizes,
       [ABOVE_SAB_THRESHOLD],
       'exactly one SharedArrayBuffer must be allocated at the file size, i.e. the destination the file streamed into',
     );
   });
+});
+
+it('#12577 reports a truncated large-file read as unreadable and asks the user to reopen it', async (t) => {
+  const probe: FileProbe = { arrayBuffer: 0, stream: 0 };
+  const file = probedStepFile(probe);
+  const stream = file.slice(0, STEP_BYTES.byteLength - 1).stream();
+  t.mock.method(file, 'stream', () => {
+    probe.stream++;
+    return stream;
+  });
+  const capture = t.mock.method(posthog, 'captureException', () => undefined);
+  const errors: string[] = [];
+  const sabSizes: number[] = [];
+
+  await withFileSizedSharedArrayBuffer(sabSizes, STEP_BYTES.byteLength, async () => {
+    await act(async () => {
+      await hookApi!.loadFile(file, { kind: 'primary' }, { onLoadError: message => errors.push(message) });
+    });
+  });
+
+  assert.deepEqual(sabSizes, [ABOVE_SAB_THRESHOLD]);
+  assert.deepEqual(probe, { arrayBuffer: 0, stream: 1 }, 'the failed stream is not retried');
+  assert.equal(stream.locked, false, 'early EOF releases the reader');
+  const props = capture.mock.calls.map(call => call.arguments[1] as Record<string, unknown>)
+    .find(event => event?.context === 'ifc_model_load');
+  assert.equal(props?.load_stage, 'read-file');
+  assert.equal(props?.error_kind, 'file_unreadable');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /open it again from its current location/);
+  assert.equal(useViewerStore.getState().loading, false);
 });
 
 // #10264: exercise the real loader, including header detection for renamed IFC
@@ -220,7 +224,7 @@ for (const name of ['large.ifc', 'renamed.bin']) {
       if (kind === 'federated') useViewerStore.setState(fixtureModels(fixtureModel('already-loaded')));
       const existingModels = new Map(useViewerStore.getState().models);
       try {
-        await withRecordedSharedArrayBuffer(sizes, async () => {
+        await withFileSizedSharedArrayBuffer(sizes, STEP_BYTES.byteLength, async () => {
           await act(async () => {
             await hookApi!.loadFile(probedStepFile(probe, 1.26e9, name),
               { kind, modelId: 'memory-refusal' }, { onLoadError: (message) => errors.push(message) });
@@ -230,7 +234,7 @@ for (const name of ['large.ifc', 'renamed.bin']) {
         assert.match(errors[0], /local processing memory budget/);
         assert.match(errors[0], /smaller model|native CLI\/server/);
         assert.deepEqual(probe, { arrayBuffer: 0, stream: 0 }, 'no whole-source read started');
-        assert.deepEqual(fileSized(sizes), [], 'no file-sized shared source was allocated');
+        assert.deepEqual(sizes, [], 'no file-sized shared source was allocated');
         assert.equal(useViewerStore.getState().loading, false, 'the refusal settles the load UI');
         if (kind === 'federated') {
           const models = useViewerStore.getState().models;
@@ -255,19 +259,19 @@ for (const kind of ['primary', 'federated'] as const) {
     useViewerStore.setState(fixtureModels(fixtureModel('existing')));
     const before = new Map(useViewerStore.getState().models);
     try {
-      await withRecordedSharedArrayBuffer(sizes, async () => {
+      await withFileSizedSharedArrayBuffer(sizes, STEP_BYTES.byteLength, async () => {
         let pending: Promise<void> | undefined;
         await act(async () => { pending = hookApi!.loadFile(probedStepFile(probe, 1.26e9), { kind, modelId: 'memory-consent' }); });
         await waitFor(() => !!document.querySelector('[role="alertdialog"]'), 'memory consent opens before any source allocation');
         assert.deepEqual(probe, { arrayBuffer: 0, stream: 0 });
-        assert.deepEqual(fileSized(sizes), []);
+        assert.deepEqual(sizes, []);
         const dialog = document.querySelector('[role="alertdialog"]')!;
         assert.match(dialog.textContent ?? '', /about 9.9 GiB/);
         const buttons = dialog.querySelectorAll('button');
         click(buttons[proceed ? 1 : 0]);
         await act(async () => { await pending; });
         assert.equal(probe.stream, proceed ? 1 : 0);
-        assert.equal(fileSized(sizes).length, proceed ? 1 : 0);
+        assert.equal(sizes.length, proceed ? 1 : 0);
         if (!proceed) {
           assert.deepEqual([...useViewerStore.getState().models], [...before], 'Cancel preserves the loaded scene');
           assert.equal(useViewerStore.getState().error, null, 'Cancel is not a load failure');

@@ -118,7 +118,6 @@ function runSymbolicParse(
     collection.free();
   }
   if (debug) {
-    // eslint-disable-next-line no-console
     console.log(
       `[annotations] parsed ${source.byteLength} bytes → ${flat.polyOwner.length} polylines, `
       + `${flat.circleOwner.length} circles, ${flat.textOwner.length} texts, `

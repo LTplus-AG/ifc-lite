@@ -25,7 +25,7 @@ import { findCoveringClaim, parseScopeClaims } from '@ifc-lite/extensions';
 import { getAllFlags, getFlag, hasFlag, printJson } from '../output.js';
 import {
   deleteDraft,
-  defaultPrincipal,
+  defaultPrincipal, principalFlag,
   loadRefLayers,
   storeEvidence,
   readDraft,
@@ -314,7 +314,7 @@ export async function layerPublishCommand(args: string[]): Promise<void> {
       baseRef: baseFlag === '-' ? null : baseFlag,
       intent,
       scope,
-      principal: getFlag(args, '--principal'),
+      principal: principalFlag(args),
       kind: parseKind(getFlag(args, '--kind')),
       strictScope: hasFlag(args, '--strict-scope'),
       checks: parseCheckEvidence(getAllFlags(args, '--check'), store),

@@ -5,7 +5,8 @@
 /// One polygon: exterior ring first, then holes, each closed.
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 
-/// Parse ISO WKB (little endian, 2D Polygon / MultiPolygon).
+/// Parse ISO WKB (little endian, 2D MultiPolygon: the column writes no bare
+/// Polygon).
 pub fn parse_wkb(b: &[u8]) -> Vec<Polygon> {
     let mut at = 0;
     let u32_next = |at: &mut usize| {
@@ -40,17 +41,14 @@ pub fn parse_wkb(b: &[u8]) -> Vec<Polygon> {
             .collect()
     };
     let (kind, count) = header(&mut at);
-    let polys = match kind {
-        3 => vec![polygon(&mut at, count)],
-        6 => (0..count)
-            .map(|_| {
-                let (k, rings) = header(&mut at);
-                assert_eq!(k, 3, "MultiPolygon member is a Polygon");
-                polygon(&mut at, rings)
-            })
-            .collect(),
-        other => panic!("WKB type {other}"),
-    };
+    assert_eq!(kind, 6, "WKB type {kind}: every footprint is a MultiPolygon");
+    let polys = (0..count)
+        .map(|_| {
+            let (k, rings) = header(&mut at);
+            assert_eq!(k, 3, "MultiPolygon member is a Polygon");
+            polygon(&mut at, rings)
+        })
+        .collect();
     assert_eq!(at, b.len(), "no trailing bytes");
     polys
 }

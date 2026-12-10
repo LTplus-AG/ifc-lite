@@ -22,7 +22,6 @@ import type { DeviceRecoveryResult, RendererRecoveryHost, ownsLifecycle } from '
 import type { RenderPipeline } from './pipeline.js';
 import type { Scene } from './scene.js';
 import type { SceneRecoveryHost } from './scene-device-recovery.js';
-import type { releaseInstanceVertices } from './scene-model-translation.js';
 import { forgetReleasedMembership, keepReleasedMembership, keptReleasedMembership, releasedMembershipHooks, releasedMembershipRevision } from './released-template-membership.js';
 
 /**
@@ -32,14 +31,13 @@ import { forgetReleasedMembership, keepReleasedMembership, keptReleasedMembershi
 export interface ReleasedRecoveryDeps {
   WebGPUDevice: typeof WebGPUDevice;
   ownsLifecycle: typeof ownsLifecycle;
-  releaseInstanceVertices: typeof releaseInstanceVertices;
 }
 
 /** What a released-scene rebuild runs against: the replacement device, before readiness. */
 export interface ReleasedSceneRebuildContext {
   readonly device: GPUDevice;
   readonly pipeline: RenderPipeline;
-  /** Model indices that had instanced templates before the loss: restage exactly these, no others. */
+  /** Model indices that had instanced templates before the loss or gained them since (during device init), less any removed or reshaped away since: restage exactly these. */
   readonly instancedModelIndices: ReadonlySet<number>;
   readonly scene: Scene;
   /** False once this recovery is superseded (newer init/destroy, replacement device lost). */
@@ -53,17 +51,21 @@ export type ReleasedSceneRebuild = (context: ReleasedSceneRebuildContext) => Pro
 export async function recoverReleasedScene(
   host: RendererRecoveryHost, generation: number, rebuild: ReleasedSceneRebuild, deps: ReleasedRecoveryDeps,
 ): Promise<DeviceRecoveryResult> {
-  const { WebGPUDevice, ownsLifecycle, releaseInstanceVertices } = deps;
+  const { WebGPUDevice, ownsLifecycle } = deps;
   const lossSequence = host.deviceLossSequence;
   const scene = host.scene;
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
   (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
   // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
-  // replaces the content it restores (same object, device and init), so the rebuild is stale.
+  // replaces the content it restores (same object, device and init), so the rebuild is stale. Before the
+  // reset, only a clear() (new content) is: the membership hooks apply a removal or reshape to the kept set.
   let contentAt: number | undefined, membershipAt: number | undefined;
   const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
+  const clearEpoch = () => (scene as unknown as { clearEpoch: number }).clearEpoch;
+  const clearedAt = clearEpoch();
   const current = () => generation === host.initGeneration && !host.destroyed
-    && host.deviceLossSequence === lossSequence && host.scene === scene && (contentAt === undefined || contentEpoch() === contentAt)
+    && host.deviceLossSequence === lossSequence && host.scene === scene && clearEpoch() === clearedAt
+    && (contentAt === undefined || contentEpoch() === contentAt)
     && (membershipAt === undefined || releasedMembershipRevision(scene) === membershipAt);
   const failed = (error?: unknown): DeviceRecoveryResult => {
     if (!ownsLifecycle(host, generation)) return { ok: false, reason: 'renderer-destroyed', superseded: true };
@@ -77,6 +79,7 @@ export async function recoverReleasedScene(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
   // A newer init/destroy owns the lifecycle: hand it an empty scene, as the ordinary recovery does.
   const superseded = () => generation !== host.initGeneration || host.destroyed;
   const invalidated = (): DeviceRecoveryResult => {
@@ -86,27 +89,36 @@ export async function recoverReleasedScene(
   const pointCloudOptions = host.pointCloudRenderer?.getOptions() ?? host.recovery.pointCloudOptions;
   host.recovery.pointCloudOptions = pointCloudOptions ?? null;
   try {
-    // Captured before the discard empties the template list: the rebuild restores exactly this membership.
-    // An unsuccessful attempt already reset the templates, so a retry keeps the pre-loss set, as every
-    // reshape since has updated it (`released-template-membership.ts`); a clear() (new content) drops it.
-    const instancedModelIndices = new Set(keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
-    keepReleasedMembership(scene, instancedModelIndices);
+    // Kept before the discard empties the template list: the rebuild restores this membership, as every
+    // removal or reshape since has updated it (`released-template-membership.ts`), so it is read back only
+    // after the awaits below. An unsuccessful attempt already reset the templates, so a retry keeps the
+    // pre-loss set, plus any template added since (a previous attempt that failed before its reset kept those).
+    // A clear() (new content) drops it.
+    keepReleasedMembership(scene, [...keptReleasedMembership(scene) ?? [], ...scene.getInstancedModelIndices()]);
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
     if (superseded()) return invalidated();
-    if (!current()) return failed(new Error('Replacement GPU device was lost during initialization'));
+    if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during initialization'));
+    const restoredPointCloudOptions = host.recovery.pointCloudOptions;
+    if (restoredPointCloudOptions) {
+      if (host.pointCloudRenderer) host.pointCloudRenderer.setOptions(restoredPointCloudOptions);
+      else host.setPointCloudOptions?.(restoredPointCloudOptions);
+    }
     let pipeline = host.pipeline;
     if (!pipeline) throw new Error('Replacement render pipeline was not initialized');
     if (host.recovery.quantizedBatchesRequested) {
       const quantized = await pipeline.ensureQuantizedPipelines();
       if (superseded() || host.pipeline !== pipeline) return invalidated();
-      if (!current()) return failed(new Error('Replacement GPU device was lost during quantized pipeline validation'));
+      if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during quantized pipeline validation'));
       scene.setQuantizedBatches(quantized);
       pipeline = host.pipeline;
     }
+    // The discard emptied the template list, so any template now was added since (a shard drained during
+    // device init): the reset drops it too, so it is restaged with the kept ones, on this attempt and a retry.
+    const instancedModelIndices: ReadonlySet<number> = new Set([...keptReleasedMembership(scene) ?? [], ...scene.getInstancedModelIndices()]);
+    keepReleasedMembership(scene, instancedModelIndices);
     // Placements, ids and per-model translations stay; every GPU-derived flat and instanced piece goes.
     scene.resetReleasedForRebuild();
     contentAt = contentEpoch();
@@ -115,7 +127,11 @@ export async function recoverReleasedScene(
     if (superseded()) return invalidated();
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));
     // Restaged templates carry CPU vertices; a released scene keeps only occurrence transforms.
-    releaseInstanceVertices((scene as unknown as SceneRecoveryHost).instancedTemplateCpu);
+    scene.releaseInstancedCpuGeometry();
+    const rebuilt = scene as unknown as SceneRecoveryHost & { meshDataMap: ReadonlyMap<number, unknown> };
+    // A replay with no flat fragment never finishes released, and the reset cleared the flag: with no CPU piece
+    // kept, the scene is released again, so the next loss rebuilds instead of restoring vertex-less templates.
+    if (rebuilt.meshDataMap.size === 0) rebuilt.geometryReleased = true;
     host.refreshPlacementBounds();
     host.deviceLost = false;
     host.deviceLostInfo = null;

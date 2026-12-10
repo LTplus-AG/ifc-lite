@@ -13,7 +13,6 @@ import { sameReportEvidence } from '@/lib/flow/report-provenance';
 import { readOnlyModelEditLease } from './model-authoring-read-target';
 import { parseGroupProposal, type GroupProposal } from './group-lifecycle-proposal';
 import { writeGroupOperations, type GroupWriteRow } from './group-lifecycle-native';
-import { batchDigest } from './model-change-preview';
 
 export interface GroupDelta { expressId: number; before: { type: string; attributes: unknown[] } | null; after: { type: string; attributes: unknown[] } | null }
 export interface GroupReview {
@@ -98,4 +97,3 @@ export function prepareGroupReview(store: StoreApi<ViewerState>, input: GroupPro
     used = true; return { rows, batchId };
   } };
 }
-export function groupReviewDigest(review: GroupReview): string { return batchDigest({ proposal: review.proposal, approved: [...review.approved], snapshot: review.snapshot, delta: review.delta }); }

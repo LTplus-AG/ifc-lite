@@ -220,7 +220,7 @@ export function publishViewerDraft(init: PublishDraftInit): PublishDraftResult {
       id: '',
       ifcxVersion: IFCX_VERSION,
       dataVersion: '1.0.0',
-      author: init.authorPrincipal,
+      author: manifest.author.principal,
       timestamp: manifest.created,
     },
     imports: [],

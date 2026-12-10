@@ -56,7 +56,7 @@ export function AnalysisRerunAction({ running, busy = false, onRerun, onCancel, 
       {running
         ? <Square className="h-3.5 w-3.5" aria-hidden="true" />
         : busy ? <Spinner size="sm" /> : <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />}
-      {t(running ? 'analysisPanel.cancel' : 'analysisPanel.rerun')}
+      {t(running ? 'common.cancel' : 'analysisPanel.rerun')}
     </Button>
   );
 }

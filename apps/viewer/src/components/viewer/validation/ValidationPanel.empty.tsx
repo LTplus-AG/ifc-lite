@@ -16,14 +16,13 @@
  * state reuses this exact content rather than a second copy of it.
  */
 
-import { useRef } from 'react';
-import { ClipboardCheck, FileJson, ListChecks, Plus, Upload } from 'lucide-react';
+import { ClipboardCheck, ListChecks, Plus, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
 import type { RecentRuleSet } from '@/lib/validation/recent-rule-sets';
 import { ManualValidationEntry, type ManualValidationEntryProps } from './ManualValidationEntry';
-import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, ENTRY_LINK } from './ValidationEntryHeading';
+import { EntryFileLink, EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, RecentEntryList } from './ValidationEntryHeading';
 
 export interface InformationValidationEntryProps {
   onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
@@ -43,20 +42,6 @@ export function InformationValidationEntry({
   onOpenRuleSetFile, onImportIds, onNewRuleSet, onLoadRecent, recentRuleSets, error = null,
 }: InformationValidationEntryProps) {
   const { t } = useTranslation();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const idsInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) await onOpenRuleSetFile(file);
-  };
-
-  const handleIdsSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) await onImportIds(file);
-  };
 
   return (
     <div>
@@ -66,50 +51,20 @@ export function InformationValidationEntry({
           <Plus className="h-3.5 w-3.5" />
           {t('validationPanel.entry.newRuleSet')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => fileInputRef.current?.click()}>
-          {t('validationPanel.entry.openRuleSet')}
-        </Button>
-        <input
-          ref={fileInputRef}
-          type="file"
+        <EntryFileLink
+          label={t('validationPanel.entry.openRuleSet')}
           accept=".rules.json,.json"
-          className="hidden"
-          onChange={(e) => { void handleFileSelect(e); }}
+          onSelect={onOpenRuleSetFile}
         />
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => idsInputRef.current?.click()}>
-          {t('validationPanel.entry.importIds')}
-        </Button>
-        <input
-          ref={idsInputRef}
-          type="file"
+        <EntryFileLink
+          label={t('validationPanel.entry.importIds')}
           accept=".ids,.xml"
-          className="hidden"
-          data-testid="validation-import-ids-input"
-          onChange={(e) => { void handleIdsSelect(e); }}
+          testId="validation-import-ids-input"
+          onSelect={onImportIds}
         />
       </div>
-      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
-      {recentRuleSets.length > 0 && (
-        <div className="mt-3">
-          <h4 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
-            {t('validationPanel.entry.recent')}
-          </h4>
-          <ul className="flex flex-col gap-1">
-            {recentRuleSets.map((entry) => (
-              <li key={entry.name}>
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-muted/60 truncate"
-                  onClick={() => onLoadRecent(entry)}
-                >
-                  <FileJson className="h-3 w-3 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{entry.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+      <RecentEntryList heading={t('validationPanel.entry.recent')} entries={recentRuleSets} onLoad={onLoadRecent} />
     </div>
   );
 }

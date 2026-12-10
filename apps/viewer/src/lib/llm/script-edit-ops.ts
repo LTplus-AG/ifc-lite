@@ -119,8 +119,10 @@ function stableHash(value: string): string {
 function addParseDiagnostic(
   parseErrors: string[],
   parseDiagnostics: PatchScriptDiagnostic[],
-  diagnostic: PatchScriptDiagnostic,
+  message: string,
+  details: Record<string, unknown>,
 ) {
+  const diagnostic = createPatchDiagnostic('patch_semantic_error', message, 'error', details);
   parseErrors.push(diagnostic.message);
   parseDiagnostics.push(diagnostic);
 }
@@ -136,63 +138,35 @@ function parseJsonFence(
   try {
     parsed = JSON.parse(body) as RawEditsEnvelope;
   } catch (error) {
-    addParseDiagnostic(
-      parseErrors,
-      parseDiagnostics,
-      createPatchDiagnostic(
-        'patch_semantic_error',
-        `Invalid JSON in ifc-script-edits block: ${error instanceof Error ? error.message : String(error)}`,
-        'error',
-        {
-          failureKind: 'parse_error',
-          fixHint: 'Return one valid `ifc-script-edits` fence. For broad model compatibility, prefer exact SEARCH/REPLACE blocks instead of raw JSON ops.',
-          rootCauseKey: 'malformed_repair_reply',
-        },
-      ),
-    );
+    addParseDiagnostic(parseErrors, parseDiagnostics, `Invalid JSON in ifc-script-edits block: ${error instanceof Error ? error.message : String(error)}`, {
+      failureKind: 'parse_error',
+      fixHint: 'Return one valid `ifc-script-edits` fence. For broad model compatibility, prefer exact SEARCH/REPLACE blocks instead of raw JSON ops.',
+      rootCauseKey: 'malformed_repair_reply',
+    });
     return false;
   }
 
-  const rawOps = Array.isArray(parsed.scriptEdits)
-    ? parsed.scriptEdits
-    : Array.isArray(parsed.ops)
-      ? parsed.ops
-      : null;
-
+  const rawOps = Array.isArray(parsed.scriptEdits) ? parsed.scriptEdits : Array.isArray(parsed.ops) ? parsed.ops : null;
   if (!rawOps) {
-    addParseDiagnostic(
-      parseErrors,
-      parseDiagnostics,
-      createPatchDiagnostic(
-        'patch_semantic_error',
-        'No "scriptEdits" array found in ifc-script-edits block.',
-        'error',
-        {
-          failureKind: 'parse_error',
-          fixHint: 'Return either a JSON `scriptEdits` array or one or more exact SEARCH/REPLACE blocks inside the fence.',
-          rootCauseKey: 'malformed_repair_reply',
-        },
-      ),
-    );
+    addParseDiagnostic(parseErrors, parseDiagnostics, 'No "scriptEdits" array found in ifc-script-edits block.', {
+      failureKind: 'parse_error',
+      fixHint: 'Return either a JSON `scriptEdits` array or one or more exact SEARCH/REPLACE blocks inside the fence.',
+      rootCauseKey: 'malformed_repair_reply',
+    });
     return false;
   }
 
   rawOps.forEach((raw, index) => {
     const { op, error } = parseOperation(raw, index);
     if (error) {
-      addParseDiagnostic(
-        parseErrors,
-        parseDiagnostics,
-        createPatchDiagnostic('patch_semantic_error', error, 'error', {
-          failureKind: 'parse_error',
-          fixHint: 'Return valid edit objects for every entry in `scriptEdits`.',
-          rootCauseKey: 'malformed_repair_reply',
-        }),
-      );
+      addParseDiagnostic(parseErrors, parseDiagnostics, error, {
+        failureKind: 'parse_error',
+        fixHint: 'Return valid edit objects for every entry in `scriptEdits`.',
+        rootCauseKey: 'malformed_repair_reply',
+      });
       return;
     }
-    if (!op) return;
-    if (seenIds.has(op.opId)) return;
+    if (!op || seenIds.has(op.opId)) return;
     seenIds.add(op.opId);
     operations.push(op);
   });
@@ -221,26 +195,20 @@ function parseSearchReplaceFence(
   parseDiagnostics: PatchScriptDiagnostic[],
 ) {
   const normalizedBody = body.replace(/\r\n/g, '\n');
-  const hasSearchMarkers = normalizedBody.includes(SEARCH_REPLACE_START)
-    || normalizedBody.includes(SEARCH_REPLACE_SEPARATOR)
-    || normalizedBody.includes(SEARCH_REPLACE_END);
-  if (!hasSearchMarkers) return false;
+  if (
+    !normalizedBody.includes(SEARCH_REPLACE_START)
+    && !normalizedBody.includes(SEARCH_REPLACE_SEPARATOR)
+    && !normalizedBody.includes(SEARCH_REPLACE_END)
+  ) {
+    return false;
+  }
 
   if (typeof options?.baseContent !== 'string' || !Number.isInteger(options.baseRevision)) {
-    addParseDiagnostic(
-      parseErrors,
-      parseDiagnostics,
-      createPatchDiagnostic(
-        'patch_semantic_error',
-        'SEARCH/REPLACE edits require the current script content and revision context.',
-        'error',
-        {
-          failureKind: 'missing_editor_context',
-          fixHint: 'Only emit SEARCH/REPLACE edits when SCRIPT EDITOR CONTEXT is present.',
-          rootCauseKey: 'malformed_repair_reply',
-        },
-      ),
-    );
+    addParseDiagnostic(parseErrors, parseDiagnostics, 'SEARCH/REPLACE edits require the current script content and revision context.', {
+      failureKind: 'missing_editor_context',
+      fixHint: 'Only emit SEARCH/REPLACE edits when SCRIPT EDITOR CONTEXT is present.',
+      rootCauseKey: 'malformed_repair_reply',
+    });
     return true;
   }
   const baseRevision = options.baseRevision as number;
@@ -252,21 +220,12 @@ function parseSearchReplaceFence(
   while ((match = blockRegex.exec(normalizedBody)) !== null) {
     const gap = normalizedBody.slice(cursor, match.index).trim();
     if (gap.length > 0) {
-      addParseDiagnostic(
-        parseErrors,
-        parseDiagnostics,
-        createPatchDiagnostic(
-          'patch_semantic_error',
-          'Unexpected text appeared between SEARCH/REPLACE blocks.',
-          'error',
-          {
-            failureKind: 'parse_error',
-            fixHint: 'Return only SEARCH/REPLACE blocks inside the `ifc-script-edits` fence.',
-            snippet: gap,
-            rootCauseKey: 'malformed_repair_reply',
-          },
-        ),
-      );
+      addParseDiagnostic(parseErrors, parseDiagnostics, 'Unexpected text appeared between SEARCH/REPLACE blocks.', {
+        failureKind: 'parse_error',
+        fixHint: 'Return only SEARCH/REPLACE blocks inside the `ifc-script-edits` fence.',
+        snippet: gap,
+        rootCauseKey: 'malformed_repair_reply',
+      });
       return true;
     }
     matches.push({ search: match[1], replace: match[2], index: matches.length });
@@ -278,19 +237,15 @@ function parseSearchReplaceFence(
     addParseDiagnostic(
       parseErrors,
       parseDiagnostics,
-      createPatchDiagnostic(
-        'patch_semantic_error',
-        matches.length === 0
-          ? 'Malformed SEARCH/REPLACE block in ifc-script-edits fence.'
-          : 'Unexpected trailing text after SEARCH/REPLACE blocks.',
-        'error',
-        {
-          failureKind: 'parse_error',
-          fixHint: 'Each block must use `<<<<<<< SEARCH`, `=======`, and `>>>>>>> REPLACE` exactly, with no extra prose in the fence.',
-          snippet: trailing,
-          rootCauseKey: 'malformed_repair_reply',
-        },
-      ),
+      matches.length === 0
+        ? 'Malformed SEARCH/REPLACE block in ifc-script-edits fence.'
+        : 'Unexpected trailing text after SEARCH/REPLACE blocks.',
+      {
+        failureKind: 'parse_error',
+        fixHint: 'Each block must use `<<<<<<< SEARCH`, `=======`, and `>>>>>>> REPLACE` exactly, with no extra prose in the fence.',
+        snippet: trailing,
+        rootCauseKey: 'malformed_repair_reply',
+      },
     );
     return true;
   }
@@ -304,59 +259,32 @@ function parseSearchReplaceFence(
 
   for (const block of matches) {
     if (block.search.length === 0) {
-      addParseDiagnostic(
-        parseErrors,
-        parseDiagnostics,
-        createPatchDiagnostic(
-          'patch_semantic_error',
-          'SEARCH/REPLACE blocks must include a non-empty SEARCH section copied from the current script.',
-          'error',
-          {
-            failureKind: 'empty_search_block',
-            fixHint: 'To insert new code, include unchanged surrounding context in SEARCH and add the new text inside REPLACE.',
-            rootCauseKey: 'malformed_repair_reply',
-          },
-        ),
-      );
+      addParseDiagnostic(parseErrors, parseDiagnostics, 'SEARCH/REPLACE blocks must include a non-empty SEARCH section copied from the current script.', {
+        failureKind: 'empty_search_block',
+        fixHint: 'To insert new code, include unchanged surrounding context in SEARCH and add the new text inside REPLACE.',
+        rootCauseKey: 'malformed_repair_reply',
+      });
       continue;
     }
 
     const occurrences = findAllOccurrences(options.baseContent, block.search);
     if (occurrences.length === 0) {
-      addParseDiagnostic(
-        parseErrors,
-        parseDiagnostics,
-        createPatchDiagnostic(
-          'patch_semantic_error',
-          `SEARCH block ${block.index + 1} does not match the current script.`,
-          'error',
-          {
-            failureKind: 'no_unique_match',
-            snippet: block.search,
-            expectedBaseRevision: options.baseRevision,
-            fixHint: 'Copy the SEARCH text exactly from the CURRENT script revision before replacing it.',
-            rootCauseKey: 'stale_patch_target',
-          },
-        ),
-      );
+      addParseDiagnostic(parseErrors, parseDiagnostics, `SEARCH block ${block.index + 1} does not match the current script.`, {
+        failureKind: 'no_unique_match',
+        snippet: block.search,
+        expectedBaseRevision: options.baseRevision,
+        fixHint: 'Copy the SEARCH text exactly from the CURRENT script revision before replacing it.',
+        rootCauseKey: 'stale_patch_target',
+      });
       continue;
     }
     if (occurrences.length > 1) {
-      addParseDiagnostic(
-        parseErrors,
-        parseDiagnostics,
-        createPatchDiagnostic(
-          'patch_semantic_error',
-          `SEARCH block ${block.index + 1} matches multiple locations in the current script.`,
-          'error',
-          {
-            failureKind: 'multiple_matches',
-            snippet: block.search,
-            fixHint: 'Include more unchanged surrounding context in SEARCH so it matches exactly one location.',
-            rootCauseKey: 'malformed_repair_reply',
-          },
-        ),
-      );
+      addParseDiagnostic(parseErrors, parseDiagnostics, `SEARCH block ${block.index + 1} matches multiple locations in the current script.`, {
+        failureKind: 'multiple_matches',
+        snippet: block.search,
+        fixHint: 'Include more unchanged surrounding context in SEARCH so it matches exactly one location.',
+        rootCauseKey: 'malformed_repair_reply',
+      });
       continue;
     }
 
@@ -466,74 +394,61 @@ export function applyScriptEditOperations(params: {
     (op) => op.type === 'replaceSelection' || op.type === 'replaceAll',
   );
 
+  const failWith = (
+    status: Exclude<ApplyScriptEditOpsResult['status'], 'ok'>,
+    diagnostic?: PatchScriptDiagnostic,
+  ): ApplyScriptEditOpsResult => ({
+    ok: false,
+    content: params.content,
+    selection: params.selection,
+    revision,
+    appliedOpIds: [],
+    status,
+    error: diagnostic?.message,
+    diagnostic,
+  });
+  const failDiag = (
+    status: Exclude<ApplyScriptEditOpsResult['status'], 'ok'>,
+    code: PatchScriptDiagnostic['code'],
+    message: string,
+    details?: Record<string, unknown>,
+  ): ApplyScriptEditOpsResult => failWith(status, createPatchDiagnostic(code, message, 'error', details));
+
   if (operations.length === 0) {
     return { ok: true, content, selection, revision, appliedOpIds, changes, status: 'ok' };
   }
 
   if (operations.length > 1 && operations.some((op) => op.type === 'replaceAll')) {
-    const diagnostic = createPatchDiagnostic(
+    return failDiag(
+      'semantic_error',
       'patch_semantic_error',
       'A replaceAll edit must be the only operation in its batch; it cannot be combined with positional ops.',
-      'error',
       {
         failureKind: 'mixed_repair_scopes',
-        fixHint:
-          'Emit replaceAll on its own, or use only positional ops (insert/replaceRange/append) in one batch.',
+        fixHint: 'Emit replaceAll on its own, or use only positional ops (insert/replaceRange/append) in one batch.',
       },
     );
-    return {
-      ok: false,
-      content: params.content,
-      selection: params.selection,
-      revision,
-      appliedOpIds: [],
-      status: 'semantic_error',
-      error: diagnostic.message,
-      diagnostic,
-    };
   }
 
   if (params.intent === 'repair') {
     const metadataError = validateRepairBatchMetadata(operations);
-    if (metadataError) {
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'semantic_error',
-        error: metadataError.message,
-        diagnostic: metadataError,
-      };
-    }
+    if (metadataError) return failWith('semantic_error', metadataError);
   }
 
   for (const op of operations) {
     if (op.baseRevision !== expectedBaseRevision) {
-      const attemptedOpIds = operations.map((candidate) => candidate.opId);
-      const diagnostic = createPatchDiagnostic(
+      return failDiag(
+        'revision_conflict',
         'patch_revision_conflict',
         `Edit op "${op.opId}" targets revision ${op.baseRevision}, but expected base revision is ${expectedBaseRevision}.`,
-        'error',
         {
-          attemptedOpIds,
+          attemptedOpIds: operations.map((candidate) => candidate.opId),
           opBaseRevision: op.baseRevision,
           currentEditorRevision: revision,
           expectedBaseRevision,
           appliedOpIds: [...appliedOpIds],
         },
       );
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'revision_conflict',
-        error: diagnostic.message,
-        diagnostic,
-      };
     }
 
     if (op.type === 'replaceAll') {
@@ -543,18 +458,7 @@ export function applyScriptEditOperations(params: {
         intent: params.intent ?? 'create',
         source: 'replaceAll',
       });
-      if (!replacementCheck.ok) {
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'semantic_error',
-          error: replacementCheck.diagnostic?.message,
-          diagnostic: replacementCheck.diagnostic,
-        };
-      }
+      if (!replacementCheck.ok) return failWith('semantic_error', replacementCheck.diagnostic);
       content = op.text;
       selection = { from: op.text.length, to: op.text.length };
       appliedOpIds.push(op.opId);
@@ -568,59 +472,29 @@ export function applyScriptEditOperations(params: {
       selection = { from: at + op.text.length, to: at + op.text.length };
       appliedOpIds.push(op.opId);
       changes.push({ from: at, to: at, insert: op.text });
-      baseMutations.push({
-        from: baseContent.length,
-        to: baseContent.length,
-        delta: op.text.length,
-        opId: op.opId,
-      });
+      baseMutations.push({ from: baseContent.length, to: baseContent.length, delta: op.text.length, opId: op.opId });
       continue;
     }
 
     if (op.type === 'replaceSelection') {
       if (params.intent === 'repair') {
-        const diagnostic = createPatchDiagnostic(
+        return failDiag(
+          'semantic_error',
           'patch_semantic_error',
           `replaceSelection op "${op.opId}" is not allowed for automated repair turns.`,
-          'error',
           {
             opId: op.opId,
             fixHint: 'Use replaceRange with the exact failing range and include `expectedText` from the current script.',
           },
         );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'semantic_error',
-          error: diagnostic.message,
-          diagnostic,
-        };
       }
       const issue = validateRange(selection.from, selection.to, content.length);
       if (issue) {
-        const diagnostic = createPatchDiagnostic(
-          'patch_range_error',
-          `replaceSelection failed: ${issue}`,
-          'error',
-          {
-            opId: op.opId,
-            range: { from: selection.from, to: selection.to },
-            contentLength: content.length,
-          },
-        );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'range_error',
-          error: diagnostic.message,
-          diagnostic,
-        };
+        return failDiag('range_error', 'patch_range_error', `replaceSelection failed: ${issue}`, {
+          opId: op.opId,
+          range: { from: selection.from, to: selection.to },
+          contentLength: content.length,
+        });
       }
       content = replaceRange(content, selection.from, selection.to, op.text);
       const cursor = selection.from + op.text.length;
@@ -633,161 +507,86 @@ export function applyScriptEditOperations(params: {
 
     if (op.type === 'insert') {
       if (contentReplacedSeen) {
-        const diagnostic = createPatchDiagnostic(
+        return failDiag(
+          'semantic_error',
           'patch_semantic_error',
           `insert op "${op.opId}" cannot follow a whole-content edit (replaceSelection or replaceAll) in the same patch set.`,
-          'error',
           {
             opId: op.opId,
             fixHint: 'Use only positional ops from the same base snapshot, or emit a single replaceSelection patch.',
           },
         );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'semantic_error',
-          error: diagnostic.message,
-          diagnostic,
-        };
       }
       const issue = validateRange(op.at, op.at, baseContent.length);
       if (issue) {
-        const diagnostic = createPatchDiagnostic(
-          'patch_range_error',
-          `insert failed against base snapshot: ${issue}`,
-          'error',
-          {
-            opId: op.opId,
-            at: op.at,
-            baseContentLength: baseContent.length,
-          },
-        );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'range_error',
-          error: diagnostic.message,
-          diagnostic,
-        };
+        return failDiag('range_error', 'patch_range_error', `insert failed against base snapshot: ${issue}`, {
+          opId: op.opId,
+          at: op.at,
+          baseContentLength: baseContent.length,
+        });
       }
       const rebasedAt = rebaseIndex(op.at, baseMutations);
       if (rebasedAt === null) {
-        const diagnostic = createPatchDiagnostic(
+        return failDiag(
+          'revision_conflict',
           'patch_revision_conflict',
           `insert op "${op.opId}" targets a stale location in the original script snapshot.`,
-          'error',
           {
             opId: op.opId,
             at: op.at,
             fixHint: 'Re-read the current script and regenerate ops against the latest unchanged base snapshot.',
           },
         );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'revision_conflict',
-          error: diagnostic.message,
-          diagnostic,
-        };
       }
       content = replaceRange(content, rebasedAt, rebasedAt, op.text);
       const cursor = rebasedAt + op.text.length;
       changes.push({ from: rebasedAt, to: rebasedAt, insert: op.text });
       selection = { from: cursor, to: cursor };
       appliedOpIds.push(op.opId);
-      baseMutations.push({
-        from: op.at,
-        to: op.at,
-        delta: op.text.length,
-        opId: op.opId,
-      });
+      baseMutations.push({ from: op.at, to: op.at, delta: op.text.length, opId: op.opId });
       continue;
     }
 
     if (contentReplacedSeen) {
-      const diagnostic = createPatchDiagnostic(
+      return failDiag(
+        'semantic_error',
         'patch_semantic_error',
         `replaceRange op "${op.opId}" cannot follow a whole-content edit (replaceSelection or replaceAll) in the same patch set.`,
-        'error',
         {
           opId: op.opId,
           range: { from: op.from, to: op.to },
           fixHint: 'Use positional ops only, or emit a single replaceSelection patch for the selected region.',
         },
       );
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'semantic_error',
-        error: diagnostic.message,
-        diagnostic,
-      };
     }
 
     const issue = validateRange(op.from, op.to, baseContent.length);
     if (issue) {
-      const diagnostic = createPatchDiagnostic(
-        'patch_range_error',
-        `replaceRange failed against base snapshot: ${issue}`,
-        'error',
-        {
-          opId: op.opId,
-          range: { from: op.from, to: op.to },
-          baseContentLength: baseContent.length,
-        },
-      );
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'range_error',
-        error: diagnostic.message,
-        diagnostic,
-      };
+      return failDiag('range_error', 'patch_range_error', `replaceRange failed against base snapshot: ${issue}`, {
+        opId: op.opId,
+        range: { from: op.from, to: op.to },
+        baseContentLength: baseContent.length,
+      });
     }
     if (params.intent === 'repair') {
       if (typeof op.expectedText !== 'string') {
-        const diagnostic = createPatchDiagnostic(
+        return failDiag(
+          'semantic_error',
           'patch_semantic_error',
           `replaceRange op "${op.opId}" must include \`expectedText\` for repair turns.`,
-          'error',
           {
             opId: op.opId,
             range: { from: op.from, to: op.to },
             fixHint: 'Copy the exact current text from the failing range into `expectedText` before replacing it.',
           },
         );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'semantic_error',
-          error: diagnostic.message,
-          diagnostic,
-        };
       }
       const actualText = baseContent.slice(op.from, op.to);
       if (actualText !== op.expectedText) {
-        const diagnostic = createPatchDiagnostic(
+        return failDiag(
+          'revision_conflict',
           'patch_revision_conflict',
           `replaceRange op "${op.opId}" no longer matches the expected text in the base snapshot.`,
-          'error',
           {
             opId: op.opId,
             range: { from: op.from, to: op.to },
@@ -796,23 +595,13 @@ export function applyScriptEditOperations(params: {
             fixHint: 'Re-read the latest script and regenerate the repair patch against the exact current text.',
           },
         );
-        return {
-          ok: false,
-          content: params.content,
-          selection: params.selection,
-          revision,
-          appliedOpIds: [],
-          status: 'revision_conflict',
-          error: diagnostic.message,
-          diagnostic,
-        };
       }
     }
     if (hasOverlappingBaseMutation(op.from, op.to, baseMutations)) {
-      const diagnostic = createPatchDiagnostic(
+      return failDiag(
+        'revision_conflict',
         'patch_revision_conflict',
         `replaceRange op "${op.opId}" overlaps an earlier edit against the same base snapshot.`,
-        'error',
         {
           opId: op.opId,
           range: { from: op.from, to: op.to },
@@ -820,25 +609,15 @@ export function applyScriptEditOperations(params: {
           fixHint: 'Regenerate non-overlapping ops in order from the latest script snapshot.',
         },
       );
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'revision_conflict',
-        error: diagnostic.message,
-        diagnostic,
-      };
     }
 
     const rebasedFrom = rebaseIndex(op.from, baseMutations);
     const rebasedTo = rebaseIndex(op.to, baseMutations);
     if (rebasedFrom === null || rebasedTo === null) {
-      const diagnostic = createPatchDiagnostic(
+      return failDiag(
+        'revision_conflict',
         'patch_revision_conflict',
         `replaceRange op "${op.opId}" targets stale text in the original script snapshot.`,
-        'error',
         {
           opId: op.opId,
           range: { from: op.from, to: op.to },
@@ -846,16 +625,6 @@ export function applyScriptEditOperations(params: {
           fixHint: 'Re-read the current script and regenerate ops against the latest unchanged base snapshot.',
         },
       );
-      return {
-        ok: false,
-        content: params.content,
-        selection: params.selection,
-        revision,
-        appliedOpIds: [],
-        status: 'revision_conflict',
-        error: diagnostic.message,
-        diagnostic,
-      };
     }
 
     content = replaceRange(content, rebasedFrom, rebasedTo, op.text);
@@ -863,78 +632,49 @@ export function applyScriptEditOperations(params: {
     changes.push({ from: rebasedFrom, to: rebasedTo, insert: op.text });
     selection = { from: cursor, to: cursor };
     appliedOpIds.push(op.opId);
-    baseMutations.push({
-      from: op.from,
-      to: op.to,
-      delta: op.text.length - (op.to - op.from),
-      opId: op.opId,
-    });
+    baseMutations.push({ from: op.from, to: op.to, delta: op.text.length - (op.to - op.from), opId: op.opId });
   }
 
-  return {
-    ok: true,
-    content,
-    selection,
-    revision: revision + 1,
-    appliedOpIds,
-    changes,
-    status: 'ok',
-  };
+  return { ok: true, content, selection, revision: revision + 1, appliedOpIds, changes, status: 'ok' };
 }
 
 function validateRepairBatchMetadata(operations: ScriptEditOperation[]): PatchScriptDiagnostic | null {
   const nonLocalOps = operations.filter((op) => op.scope && op.scope !== 'local');
   const scopes = new Set(nonLocalOps.map((op) => op.scope));
   const targetRootCauses = new Set(operations.map((op) => op.targetRootCause).filter((value): value is string => Boolean(value)));
+  const semanticError = (message: string, failureKind: string, fixHint: string) =>
+    createPatchDiagnostic('patch_semantic_error', message, 'error', { failureKind, fixHint });
 
   if (scopes.size > 1) {
-    return createPatchDiagnostic(
-      'patch_semantic_error',
+    return semanticError(
       'Repair patch mixes incompatible scopes in one batch. Use one coordinated scope per repair response.',
-      'error',
-      {
-        failureKind: 'mixed_repair_scopes',
-        fixHint: 'Emit one local/block/structural repair batch at a time.',
-      },
+      'mixed_repair_scopes',
+      'Emit one local/block/structural repair batch at a time.',
     );
   }
-
   if (targetRootCauses.size > 1) {
-    return createPatchDiagnostic(
-      'patch_semantic_error',
+    return semanticError(
       'Repair patch targets multiple root causes in one batch. Focus on one grouped root cause per response.',
-      'error',
-      {
-        failureKind: 'mixed_root_causes',
-        fixHint: 'Choose one root cause and patch only the related evidence spans in this response.',
-      },
+      'mixed_root_causes',
+      'Choose one root cause and patch only the related evidence spans in this response.',
     );
   }
 
   const sharedScope = nonLocalOps[0]?.scope;
   if (sharedScope === 'block' || sharedScope === 'structural') {
     if (targetRootCauses.size === 0) {
-      return createPatchDiagnostic(
-        'patch_semantic_error',
+      return semanticError(
         `A ${sharedScope} repair batch must declare \`targetRootCause\` so the system can track the broader fix session.`,
-        'error',
-        {
-          failureKind: 'missing_root_cause_metadata',
-          fixHint: 'Set the same `targetRootCause` on each coordinated repair op.',
-        },
+        'missing_root_cause_metadata',
+        'Set the same `targetRootCause` on each coordinated repair op.',
       );
     }
-
     const groupIds = new Set(nonLocalOps.map((op) => op.groupId).filter((value): value is string => Boolean(value)));
     if (groupIds.size !== 1) {
-      return createPatchDiagnostic(
-        'patch_semantic_error',
+      return semanticError(
         `A ${sharedScope} repair batch must use one shared \`groupId\` across its coordinated ops.`,
-        'error',
-        {
-          failureKind: 'missing_group_metadata',
-          fixHint: 'Assign the same `groupId` to every coordinated op in the batch.',
-        },
+        'missing_group_metadata',
+        'Assign the same `groupId` to every coordinated op in the batch.',
       );
     }
   }

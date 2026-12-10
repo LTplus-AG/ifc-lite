@@ -224,10 +224,11 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // replace their file's store with the room's.
       // Every overlay map is keyed by the previous snapshot's dense numeric
       // ids. The room document already contains both local and remote edits,
-      // so the replacement snapshot is the new base and retaining ANY old
+      // so the replacement snapshot is the new base and retaining any old
       // view state (properties, positional attrs, types, creates, tombstones)
       // can apply it to an unrelated path after ids shift. Cleared before the swap.
-      deps.get().clearMutationView(modelId);
+      // Model-keyed georeference edits must survive changes to the entity ids.
+      deps.get().clearMutationView(modelId, { keepGeoref: true });
       applyRoomModelData(deps.get(), modelId, { ifcDataStore: payload.dataStore });
       // `applyRoomModelData`'s ifcDataStore write leaves `maxExpressId` at
       // whatever the FIRST reconstruct captured (#2719). The re-derive
@@ -358,7 +359,6 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       });
       if (missing && live()) {
         warnedMissingGeometry = true;
-        // eslint-disable-next-line no-console
         console.warn(`[collab] recipient: ${missing}`);
         deps.notify(missing);
       }

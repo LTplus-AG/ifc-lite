@@ -123,7 +123,6 @@ export const ColorLegendImpl = createComponentImplementation(ColorLegendApi, ({ 
     }
     previous.current = { claimKey, entries, hidden };
   });
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- state setters are stable
   useEffect(() => onViewReset(host, clearViewState), [host]);
   // Another legend or a colorize action painted over these colours: no longer applied (and not re-applied).
   useEffect(() => onColouringChange(host, () => {

@@ -4,6 +4,7 @@
 import { isFeatureEnabled } from '../../lib/features/index.js';
 import type { StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
+import { transientMutationDenialReason } from '../mutation-permission.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { beginPlacement, cancelPlacement, commitPlacement, emptyPlacementState, previewPlacement,
   rebasePlacementPivots, replayPlacement, resetPlacements, retainLoadedPlacements, placementFor, importPlacements,
@@ -105,8 +106,14 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   // every read, so there is nothing here to keep warm, and nothing that could
   // go stale under a later RTC convergence or a model leaving the federation.
   applyModelTranslation: () => set((state) => ({ modelPlacement: commitPlacement(state.modelPlacement) })),
-  undoModelTranslation: () => set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'undo') })),
-  redoModelTranslation: () => set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'redo') })),
+  undoModelTranslation: () => {
+    if (transientMutationDenialReason()) return;
+    set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'undo') }));
+  },
+  redoModelTranslation: () => {
+    if (transientMutationDenialReason()) return;
+    set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'redo') }));
+  },
   resetModelTranslations: (ids) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
     return { modelPlacement: resetPlacements(state.modelPlacement, ids) };

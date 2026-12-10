@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFile, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { isExpressId, filterWorstHosts, diagnoseGeometryCommand } from './diagnose-geometry.js';
 import { logger } from '../logger.js';
@@ -175,4 +176,54 @@ describe('diagnoseGeometryCommand', () => {
       disposeSpy.mockRestore();
     }
   }, 30_000);
+
+  describe('a model the geometry pass reports nothing for (diagnostics are null)', () => {
+    // No geometry, so `readGeometryDiagnostics` returns null. --product must
+    // still be checked: answering `null` / the no-diagnostics line for a
+    // GlobalId that names nothing hides a mistyped id.
+    const NO_GEOMETRY = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('m','2024',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC2X3'));",
+      'ENDSEC;',
+      'DATA;',
+      "#70= IFCFURNISHINGELEMENT('CHAIR000000000000000X',$,'Chair',$,$,$,$,'tag');",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+    let dir: string;
+    let model: string;
+
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'ifc-diag-nogeom-'));
+      model = join(dir, 'm.ifc');
+      await writeFile(model, NO_GEOMETRY, 'latin1');
+    });
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    it.each([[['--json']], [[]]])('--product with an unknown GlobalId is refused (%j)', async (extra) => {
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((): never => {
+        throw new Error('process.exit called');
+      });
+      try {
+        await expect(
+          diagnoseGeometryCommand([model, '--product', 'NOPE', ...extra]),
+        ).rejects.toThrow('process.exit called');
+        expect(stderrSpy.mock.calls.some((c) => String(c[0]).includes('no entity found with GlobalId "NOPE"'))).toBe(true);
+        expect(stdoutText()).toBe('');
+      } finally {
+        exitSpy.mockRestore();
+      }
+    }, 30_000);
+
+    it('--product with a GlobalId that exists still prints the null payload', async () => {
+      await diagnoseGeometryCommand([model, '--product', 'CHAIR000000000000000X', '--json']);
+      expect(stdoutText().trim()).toBe('null');
+    }, 30_000);
+  });
 });

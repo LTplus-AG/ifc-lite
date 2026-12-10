@@ -5,14 +5,14 @@
 /** `layer bake|revert|log|diff` and `ref` command suites (split from layer.test.ts). */
 
 import { initDiff } from '@ifc-lite/diff';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { IFCLITE_ATTR, computeStackHash } from '@ifc-lite/ifcx';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { IFCLITE_ATTR, PROVENANCE_KEY, computeLayerId, computeStackHash, getProvenance } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import { getRef, loadLayer, loadRefLayers } from './layer-store.js';
+import { getRef, loadLayer, loadRefLayers, setRef, storeLayer } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
 import { diffLayerStacks } from './layer-diff.js';
 import { mergeIntoRef } from './layer-merge.js';
-import { bakeRef, layerBakeCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
+import { bakeRef, layerBakeCommand, layerLogCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
 import { createRef, listRefs, protectRef } from './ref.js';
 import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
@@ -121,6 +121,47 @@ describe('log', () => {
     expect(entries[0]).toMatchObject({ authorKind: 'agent', principal: 'bob', hasManifest: true });
     expect(entries[0].created).toBeTruthy();
   });
+  it('prints layers from another tool whatever their manifest lacks, never crashing (#12203)', async () => {
+    const store = tmpStore();
+    setupMain(store);
+    const bare = makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]);
+    const created = '2026-01-01T00:00:00.000Z';
+    const manifests: unknown[] = [
+      { v: 1, intent: 'No author', created, base: null },
+      { v: 1, intent: 'Blank principal', created, base: null, author: { kind: 'human', principal: '  ' } },
+      { v: 1, intent: 'Numeric principal', created, base: null, author: { kind: 'agent', principal: 42 } },
+      { v: 1, base: null, author: { kind: 'human', principal: 'bob' } }, // no intent, no created
+      null,
+    ];
+    const stored = manifests.map((manifest, i) => {
+      const file = { ...bare, header: { ...bare.header, dataVersion: `1.0.${i}`, [PROVENANCE_KEY]: manifest } };
+      return storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } });
+    });
+    const main = getRef(store, 'main')!;
+    setRef(store, 'main', { ...main, layers: [...main.layers, ...stored] });
+
+    expect(logRef(store, 'main').slice(0, 5).reverse()).toMatchObject([
+      { hasManifest: true, authorKind: undefined, principal: undefined, intent: 'No author' },
+      { hasManifest: true, authorKind: 'human', principal: undefined },
+      { hasManifest: true, authorKind: 'agent', principal: undefined },
+      { hasManifest: true, principal: 'bob', intent: undefined, created: undefined },
+      { hasManifest: false },
+    ]);
+    const out: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { out.push(String(chunk)); return true; });
+    try {
+      await layerLogCommand(['main', '--store', store.dir]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(out.slice(0, 5).reverse().map((line) => line.slice(line.indexOf('  ') + 2))).toEqual([
+      `unknown  ${created}  No author\n`,
+      `human:unknown  ${created}  Blank principal\n`,
+      `agent:unknown  ${created}  Numeric principal\n`,
+      'human:bob  -  -\n',
+      '(no manifest)\n',
+    ]);
+  });
 });
 
 describe('diff', () => {
@@ -143,6 +184,28 @@ describe('diff', () => {
 });
 
 describe('rebase', () => {
+  it('preserves the stored author record when rebasing a layer (PR #12404)', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    const author = { ...manifest.author, 'vendor:role': 'reviewer' };
+    const candidate = {
+      ...original,
+      header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author } },
+    };
+    const id = storeLayer(store, { ...candidate, header: { ...candidate.header, id: computeLayerId(candidate) } });
+
+    const outcome = rebaseLayerOnto(store, id, 'main');
+    if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author).toEqual(author);
+  });
+
   it('re-verifies a carried scope claim against the rebased delta and flags a violation', () => {
     const store = tmpStore();
     setupMain(store);
@@ -252,5 +315,57 @@ describe('refs', () => {
       approvedBy: 'alice',
     });
     expect(approved.status).toBe('fast-forward');
+  });
+});
+
+describe('rebase of a layer with a blank stored principal', () => {
+  it('authors the rebased layer as the rebasing principal instead of failing', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    // A layer stored with a blank principal (legacy or hand-built).
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    const blank = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author: { ...manifest.author, principal: '   ' } } } };
+    const legacyId = storeLayer(store, { ...blank, header: { ...blank.header, id: computeLayerId(blank) } });
+
+    const outcome = rebaseLayerOnto(store, legacyId, 'main', { principal: 'carol' });
+    if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
+  });
+  it('skips a blank USER when choosing the default principal (PR #12203 review)', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    // A legacy manifest with no author object at all must not crash the rebase either.
+    const authorless: Record<string, unknown> = { ...manifest };
+    delete authorless.author;
+    const legacy = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author: { ...manifest.author, principal: '   ' } } } };
+    const legacyId = storeLayer(store, { ...legacy, header: { ...legacy.header, id: computeLayerId(legacy) } });
+    const bare = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: authorless } };
+    const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
+
+    const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };
+    process.env.USERNAME = 'carol';
+    try {
+      for (const [id, user] of [[legacyId, ' '], [bareId, '   ']]) {
+        process.env.USER = user;
+        const outcome = rebaseLayerOnto(store, id, 'main');
+        if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+        expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
+      }
+    } finally {
+      for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
   });
 });

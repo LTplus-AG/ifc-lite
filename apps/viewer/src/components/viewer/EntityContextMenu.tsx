@@ -6,8 +6,8 @@
  * Context menu for entity interactions
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react';
-import { useViewerStore, resolveEntityRef, resolveGlobalId, toGlobalIdFromModels } from '@/store';
+import { useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
+import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { useContextMutationAccess } from './useContextMutationAccess';
 import { effectiveTreeEntityName } from './hierarchy/effectiveTypeEntities';
@@ -22,6 +22,7 @@ import {
 import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
+import { useCopyGlobalId } from './properties/useCopyValue';
 import {
   ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
@@ -34,6 +35,7 @@ import { runSurfaceCommand } from './surface-command-run';
 
 export function EntityContextMenu() {
   const { t } = useTranslation();
+  const copyGlobalId = useCopyGlobalId();
   const contextMenu = useViewerStore((s) => s.contextMenu);
   const closeContextMenu = useViewerStore((s) => s.closeContextMenu);
   const hideEntity = useViewerStore((s) => s.hideEntity);
@@ -48,6 +50,7 @@ export function EntityContextMenu() {
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const [radixOpen, setRadixOpen] = useState(false);
+  if (!contextMenu.isOpen && radixOpen) setRadixOpen(false);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const mutationViewFor = useCallback((modelId: string): MutablePropertyView | null => {
     const view = getMutationView(modelId);
@@ -90,7 +93,6 @@ export function EntityContextMenu() {
   useLayoutEffect(() => {
     if (!contextMenu.isOpen) {
       wasOpenRef.current = false;
-      setRadixOpen(false);
       return;
     }
     if (!wasOpenRef.current) {
@@ -104,25 +106,6 @@ export function EntityContextMenu() {
       clientY: contextMenu.screenY,
     }));
   }, [contextMenu]);
-
-  // The pointer/keyboard outside dismissal belongs to Radix. Keep the scene
-  // movement guards: a wheel or viewport resize invalidates the anchor. A
-  // wheel over the menu itself (or its submenu) scrolls a menu capped to a
-  // short window, so it must not close it.
-  useEffect(() => {
-    if (!contextMenu.isOpen) return;
-    const handleDismiss = () => closeContextMenu();
-    const handleWheel = (event: WheelEvent) => {
-      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
-      closeContextMenu();
-    };
-    window.addEventListener('resize', handleDismiss);
-    window.addEventListener('wheel', handleWheel, { passive: true });
-    return () => {
-      window.removeEventListener('resize', handleDismiss);
-      window.removeEventListener('wheel', handleWheel);
-    };
-  }, [contextMenu.isOpen, closeContextMenu]);
 
   // Frame like F/search do (#5597): drop the multi-selection `frameSelection` prefers; defer so Viewport's refs catch up.
   const handleFrameSelection = useCallback(() => {
@@ -226,11 +209,10 @@ export function EntityContextMenu() {
 
   const handleCopyId = useCallback(() => {
     if (contextMenu.entityId !== null) {
-      const globalId = resolveGlobalId(contextMenu.entityId);
-      if (globalId) void navigator.clipboard.writeText(globalId);
+      copyGlobalId(contextMenu.entityId);
     }
     closeContextMenu();
-  }, [contextMenu.entityId, closeContextMenu]);
+  }, [contextMenu.entityId, closeContextMenu, copyGlobalId]);
 
   // Right-clicked entity's name and class for the header and toasts, read
   // through the session's mutation view so an element authored this session

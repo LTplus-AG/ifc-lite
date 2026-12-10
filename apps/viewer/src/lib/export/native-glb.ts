@@ -44,7 +44,6 @@ async function assembleNativeGlb(
       //
       // Include this model's GPU-instanced occurrences, which are absent from its flat mesh list.
       const federatedModel = state.models.get(selectedModelId);
-      const idOffset = federatedModel?.idOffset ?? 0;
 
       // Re-mesh the model's STEP bytes when that can express this export exactly,
       // else assemble from the meshes the viewer already holds.
@@ -57,18 +56,12 @@ async function assembleNativeGlb(
         // `null`/`undefined` (no filter) must stay distinct from an empty-but-active
         // filter all the way to the wasm boundary — collapsing them here silently
         // exported the whole model when isolation matched nothing (#4328 follow-up).
-        const toLocal = (set: Set<number> | null | undefined): Uint32Array | undefined => {
-          if (set == null) return undefined;
-          const out: number[] = [];
-          for (const g of set) {
-            const local = g - idOffset;
-            if (local > 0) out.push(local);
-          }
-          return new Uint32Array(out);
-        };
+        // The local ids are already scoped to this model, overlay ids included (#12215).
+        const toArray = (set: Set<number> | null | undefined): Uint32Array | undefined =>
+          set == null ? undefined : Uint32Array.from([...set].filter((local) => local > 0));
         const visibility = visibleOnly ? resolveExportVisibility(state, selectedModelId) : undefined;
-        const hidden = (visibility && toLocal(visibility.hiddenGlobalIds)) ?? new Uint32Array();
-        const isolated = visibility ? toLocal(visibility.isolatedGlobalIds) : undefined;
+        const hidden = (visibility && toArray(visibility.hiddenLocalIds)) ?? new Uint32Array();
+        const isolated = visibility ? toArray(visibility.isolatedLocalIds) : undefined;
         const hiddenTypesCsv = visibleOnly
           ? [...buildHiddenIfcTypes(typeVisibility)].join(',')
           : '';

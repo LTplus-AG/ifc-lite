@@ -103,6 +103,7 @@ export const propertiesEn = {
   'properties.propertySetCard.newPsetTooltip': 'New property set (not in original model)',
   'properties.propertySetCard.hasMutationsTooltip': 'Has modified properties',
   'properties.propertySetCard.inheritedFromTypeTooltip': 'Inherited from type — edits apply to all instances of this type',
+  'properties.propertySetCard.predefinedTooltip': 'Predefined set (lining or panel): its values are attributes of the IFC record and cannot be edited here',
   'properties.propertySetCard.editedBadge': 'edited',
   'properties.propertySetCard.propertyModifiedTooltip': 'This property has been modified',
 
@@ -233,6 +234,8 @@ export const propertiesEn = {
   // ModelMetadataPanel
   'properties.modelMetadata.ifcModel': 'IFC Model',
   'properties.modelMetadata.sourceModel': 'Source Model',
+  'properties.modelMetadata.loadingModel': 'Loading model',
+  'properties.modelMetadata.unknownModel': 'Model',
   'properties.modelMetadata.fileInformationHeading': 'File Information',
   'properties.modelMetadata.fileSize': 'File Size',
   'properties.modelMetadata.fileSizeAsLoaded': 'File Size (as loaded)',
@@ -281,6 +284,10 @@ export const propertiesEn = {
   'properties.taskEdit.removeButton': 'Remove',
   'properties.taskEdit.removeButtonWithCount': 'Remove ({countDisplay})',
   'properties.taskEdit.removeTooltip': 'Remove the selected 3D objects from this task.',
+  'properties.taskEdit.foreignProductsSkipped': {
+    one: '{countDisplay} selected object belongs to another model and was skipped. A task can only reference objects in its own model.',
+    other: '{countDisplay} selected objects belong to another model and were skipped. A task can only reference objects in its own model.',
+  },
   'properties.taskEdit.detailsToggle': 'Details',
   'properties.taskEdit.globalIdLabel': 'Global ID',
   'properties.taskEdit.deleteTaskButton': 'Delete task',

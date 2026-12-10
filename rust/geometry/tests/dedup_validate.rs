@@ -940,10 +940,12 @@ fn shared_face_set_dedup_preserves_the_local_frame_policy_10835() {
 // #7911 / review 4330063641: the extra-family cache must not hide the
 // newly recoverable absent-face refusal on a subsequent independent rebuild.
 fn polygonal_dedup_model_7911(face_refs: &str) -> String {
+    // A signed STEP integer sends this face through the full decoder, so
+    // its cache entry can witness a rebuild independently of mesh equality.
     format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n\
         #1=IFCPOLYGONALFACESET(#2,.F.,({face_refs}),$);\n\
         #2=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n\
-        #3=IFCINDEXEDPOLYGONALFACE((1,2,3));\n\
+        #3=IFCINDEXEDPOLYGONALFACE((+1,2,3));\n\
         ENDSEC;END-ISO-10303-21;")
 }
 

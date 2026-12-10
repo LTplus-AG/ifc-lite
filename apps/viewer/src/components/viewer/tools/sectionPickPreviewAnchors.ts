@@ -35,7 +35,7 @@
  * unrelated orientation — so the finiteness screen belongs on this side.
  */
 
-import { planeBasis } from '@ifc-lite/renderer';
+import { planeBasis } from '@ifc-lite/renderer/core';
 
 export type Vec3Tuple = readonly [number, number, number];
 

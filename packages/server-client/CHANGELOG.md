@@ -1,5 +1,11 @@
 # @ifc-lite/server-client
 
+## 6.2.2
+
+### Patch Changes
+
+- [#12532](https://github.com/LTplus-AG/ifc-lite/pull/12532) [`f14a399`](https://github.com/LTplus-AG/ifc-lite/commit/f14a3996597def47398118fdef20ba749a8ab162) Thanks [@louistrue](https://github.com/louistrue)! - `decodeDataModel` reads each Parquet table one row group at a time through `ParquetFile`, instead of decoding the whole file at once. On a 16.8M-entity model the whole-file read took the wasm32 heap past 4 GiB and trapped with `RuntimeError: unreachable`, so the viewer showed no IFC types or properties. Works with every parquet-wasm version in the peer range (0.7, 0.8, 0.9).
+
 ## 6.2.1
 
 ### Patch Changes

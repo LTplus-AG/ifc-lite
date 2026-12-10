@@ -214,7 +214,7 @@ export function useTreeKeyboard({
       if (document.activeElement !== el) el.focus();
       pendingFocusRef.current = false;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- renderedKey IS the "rows changed" signal; recomputing it isn't a real new dep
+    // renderedKey IS the "rows changed" signal; recomputing it isn't a real new dep
   }, [activeNodeId, requestedActiveId, renderedKey, virtualizer, containerRef]);
 
   // Type-ahead buffer's timer must not fire (or leak) after the tree unmounts.

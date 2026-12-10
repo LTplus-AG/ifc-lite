@@ -17,7 +17,7 @@ import { buildShareSeed } from './share-scope.js';
 import { buildGeometryResultFromMeshes } from './geometry-sync.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { createRoomSpatialContext, decodeRoomSpatialContext } from './room-spatial-context.js';
-import { ownerShare, joiner, roomYjs as Y } from '@/test/collab-room-harness.js';
+import { ownerShare, joiner, geomApi, sweepApi, roomYjs as Y } from '@/test/collab-room-harness.js';
 import type { FederatedModel } from '@/store/types.js';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { createStore } from 'zustand/vanilla';
@@ -28,6 +28,8 @@ import { createCollabSlice } from '@/store/slices/collabSlice.js';
 import { StepExporter } from '@ifc-lite/export';
 import type { Mutation } from '@ifc-lite/mutations';
 import { attachRoomSpatialContextMirror } from './room-spatial-context-mirror.js';
+import { createRoomReconstructor } from './room-reconstruct.js';
+import { parseIfcxViewerModel } from '@/hooks/ingest/viewerModelIngest.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { render, cleanup, settle } from '@/test/render.js';
 import { fixtureModels } from '@/test/store-fixture.js';
@@ -220,6 +222,51 @@ describe('room spatial context (#6499)', () => {
     }
   });
 
+  it('#13037 keeps an editor’s published georeference during an entity reconstruction', async () => {
+    const source = await model('A');
+    const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    const seed = buildShareSeed(new Map([[source.id, source]]), source.id, 'all');
+    await ownerShare(doc, blobs, seed.models, new Map([[source.id, roomSlotRef(0)]]));
+    const roomId = 'reconstruct-georeference';
+    const session = await collab.createCollabSession({ roomId, provider: 'memory', doc,
+      user: { id: 'writer', name: 'Writer', color: '#654321' } });
+    const writer = createStore<ViewerState>()((set, get, api) => ({ ...useViewerStore.getInitialState(),
+      ...createModelSlice(set, get, api), ...createDataSlice(set, get, api),
+      ...createMutationSlice(set, get, api), ...createCollabSlice(set, get, api) }));
+    writer.setState({ collabRoomId: roomId, collabRole: 'editor', collabSession: session, editEnabled: true });
+    const reconstructor = createRoomReconstructor({
+      roomId, session, collab, geomApi, sweepApi, blobStore: blobs,
+      parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+      get: writer.getState, setRoomModels: (models) => writer.setState({ collabRoomModels: models }),
+      notify: (message) => assert.fail(message), applied: () => ({ loc: new Map(), yaw: new Map() }), reconcile: () => {},
+    });
+    const detach = attachRoomSpatialContextMirror(writer, session);
+    try {
+      await reconstructor.reconstruct();
+      const [loaded] = writer.getState().models.values();
+      assert.ok(loaded?.ifcDataStore);
+      const original = extractGeoreferencingOnDemand(loaded.ifcDataStore)!.mapConversion!.eastings;
+      const edited = original + 2500;
+      writer.getState().setGeorefField(loaded.id, 'mapConversion', 'eastings', edited, original);
+      const publishedEastings = () => decodeRoomSpatialContext(collab.getModelSlot(doc, 'm0')?.spatialContext)
+        ?.georeferencing?.mapConversion?.eastings;
+      assert.equal(publishedEastings(), edited);
+
+      const [path] = [...collab.iterEntities(doc)][0];
+      collab.setAttribute(doc, path, 'bsi::ifc::prop::Name', 'Edited by a peer');
+      await reconstructor.reconstruct();
+      const refreshed = writer.getState().models.get(loaded.id)?.ifcDataStore;
+      assert.ok(refreshed);
+      assert.notEqual(refreshed, loaded.ifcDataStore, 'a peer edit replaced the dense entity table');
+      assert.equal(publishedEastings(), edited, 'the reconstruction must not republish the old baseline');
+      assert.equal(extractGeoreferencingOnDemand(refreshed)?.mapConversion?.eastings, edited);
+      assert.equal(writer.getState().getGeorefMutations(loaded.id)?.mapConversion?.eastings, edited);
+      assert.equal(writer.getState().canUndo(loaded.id), true);
+    } finally {
+      detach(); reconstructor.teardown(); session.dispose();
+    }
+  });
+
   it('writer metadata reaches the native owner and later owner edits replace the writer overlay without echo', async () => {
     const a = await model('A');
     const sourceGeo = extractGeoreferencingOnDemand(a.ifcDataStore!)!;
@@ -371,7 +418,10 @@ describe('room spatial context (#6499)', () => {
     const valid = createRoomSpatialContext(a.ifcDataStore!, frame);
     for (const bad of [null, [], { ...valid, version: 2 }, { ...valid, lengthUnitScale: -1 },
       { ...valid, coordinateInfo: { ...frame, originShift: { x: Infinity, y: 0, z: 0 } } },
-      { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:32760', mapUnitScale: NaN } } }]) {
+      { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:32760', mapUnitScale: NaN } } },
+      // #12262: an ePSet_RigidOperation reports the ePSet source; it is refused like an IfcRigidOperation.
+      { ...valid, georeferencing: { hasGeoreference: true, source: 'ePSetMapConversion',
+        mapConversion: { id: 1, operation: 'rigidOperation', sourceCRS: 0, targetCRS: 0, eastings: 8.5, northings: 47.25, orthogonalHeight: 0 } } }]) {
       assert.throws(() => decodeRoomSpatialContext(bad), /invalid or unsupported spatial metadata/);
     }
   });

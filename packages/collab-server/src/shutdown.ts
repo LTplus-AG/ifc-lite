@@ -69,7 +69,6 @@ async function runShutdown(deps: ShutdownDeps): Promise<void> {
   try {
     await roomManager.shutdown();
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[collab-server] room unload failed during shutdown:', err);
     unloadError = err ?? new Error('room unload failed');
   }
@@ -83,21 +82,18 @@ async function runShutdown(deps: ShutdownDeps): Promise<void> {
     try {
       ws.close(1001, 'server shutting down');
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] close during shutdown failed:', err);
     }
   }
   if (!(await settlesWithin(wssClosed, graceMs))) {
     for (const ws of Array.from(wss.clients)) ws.terminate();
     if (!(await settlesWithin(wssClosed, graceMs))) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] websocket server still open after terminate; continuing shutdown');
     }
   }
   if (ownsHttpServer && !(await settlesWithin(httpClosed, graceMs))) {
     httpServer.closeAllConnections();
     if (!(await settlesWithin(httpClosed, graceMs))) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] http server still open after closeAllConnections; continuing shutdown');
     }
   }

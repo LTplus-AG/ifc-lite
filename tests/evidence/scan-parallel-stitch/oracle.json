@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop stitching shards after shard 0 in scan_parallel.rs so parallel_large_file_scan_matches_serial_entity_job_and_georef fails on missing entities, jobs, and georeferencing.",
+  "key": "rust/processing/src/processor/scan_parallel.rs",
+  "mutation": "tests/evidence/scan-parallel-stitch/behaviour.oracle.patch",
+  "test": "rust/processing/tests/scan_parallel_parity.rs"
+}

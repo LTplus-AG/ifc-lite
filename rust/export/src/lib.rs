@@ -21,6 +21,11 @@ mod collada_document;
 mod collada_fmt;
 mod color_space;
 mod constructions;
+// The EPSG resolver: CityJSON and the GeoParquet footprints only. The
+// LandXML terrain export (in the default engine) keeps its own Name-only
+// `epsgCode` rule, which its LandXML -> IFC round trip depends on (#7604).
+#[cfg(feature = "cityjson")]
+mod crs_epsg;
 mod csv;
 /// The single CSV cell escaper for this crate — RFC 4180 quoting plus the
 /// CWE-1236 formula-injection guard, pinned to the TypeScript half by
@@ -64,29 +69,40 @@ pub mod rooted_type;
 mod scene_input;
 mod schema_attr_maps;
 mod schema_convert;
+mod schema_type_maps;
 mod schema_structural;
 mod schema_structural_diagnostics;
 mod schema_structural_axes;
 mod schema_structural_axis_carriers;
 mod schema_structural_values;
+mod schema_port_links;
 mod schema_structural_carriers;
 mod schema_structural_links;
 mod schema_document_links;
+mod schema_georef_psets;
+mod schema_georef_records;
 mod schema_project_time_unit;
 mod schema_value_forms;
+mod schema_port_nesting;
 mod schema_material_referent;
 mod schema_space_boundary;
 mod schema_structural_varying;
 mod schema_structural_varying_constant;
 mod schema_mep;
+mod schema_indexed_curves;
 mod schema_detect;
 mod schema_ifc2x3_body;
 mod schema_ifc2x3_placements;
 mod schema_ifc2x3_records;
 mod schema_ifc2x3_slots;
 mod schema_enum;
+mod schema_conversion_sources;
 mod schema_ifc4_slots;
 mod schema_ifc4x3_upgrade;
+mod schema_tessellation;
+mod schema_tessellation_omit;
+mod schema_tessellation_plan;
+mod schema_tessellation_read;
 mod schema_owner_history;
 mod schema_grid_frames;
 mod schema_plan;
@@ -192,7 +208,7 @@ pub use quantity_analysis::{analyze_authored_quantities, AuthoredQuantity,
     AuthoredQuantityAnalysis, ProductQuantities, QuantityConflict, QuantityUnit};
 pub use obj::{export_obj, export_obj_with_stats, ObjOptions, ObjStats};
 #[cfg(feature = "parquet-bos")]
-pub use parquet_bos::{export_bos, export_bos_with_footprints, ParquetBosOptions};
+pub use parquet_bos::{export_bos, export_bos_with_footprints, export_geoparquet, GeoParquetExport, ParquetBosOptions};
 pub use step::{
     export_step, export_step_to_writer, export_step_with_stats, export_step_with_diagnostics,
     export_step_to_writer_with_diagnostics, AttrMutation, CopyOnWriteMutation,

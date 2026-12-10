@@ -13,6 +13,7 @@ import { HlodTree, nodeKey, proxySlotKey, type HlodNode } from './draw-stream-hl
 import type { MeshData } from '@ifc-lite/geometry';
 import { PROXY_WORKER_SOURCE } from './draw-stream-proxy-worker.js';
 import { resolveDrawStreamConfig } from './draw-stream-config.js';
+import { STREAM_LOD1_BIT } from './shaders/main-stream.wgsl.js';
 import { BASE_OPAQUE_MODE } from './opaque-draw-variants.js';
 import { cellOf, MemberPick, orthoSlot, pxPerMetre, type StreamFrameInputs, type StreamFrameStats } from './draw-stream-types.js';
 
@@ -121,7 +122,7 @@ describe('draw stream culling', () => {
     const drawn: number[] = [];
     const px = (min: number[]) => ({ 0: 400, 2: 20, 6: 0.2 })[min[0]!] ?? 0;
     const s = stream.encode(fake({ pass: pass as unknown as GPURenderPassEncoder, projectedPx: px, contribPx: 0.5, lodPx: 48 }), (b) => drawn.push(b.id));
-    assert.deepEqual(draws, [[0, 0], [1, 1]], 'member 0 at LOD0, member 1 at LOD1, member 2 culled');
+    assert.deepEqual(draws, [[0, 0], [1, 1 | STREAM_LOD1_BIT]], 'member 0 at LOD0, member 1 at LOD1 (its record index with the LOD1 signal), member 2 culled');
     assert.deepEqual(drawn, [1, 2]);
     assert.deepEqual([s.draws, s.tris], [2, 10 + 2], 'stats count the drawn members at their LOD');
   });
@@ -192,6 +193,59 @@ describe('renderer draw stream glue', () => {
     assert.equal(glue.begin(device, pipeline, batches, 0, 'e', 32, inputs, BASE_OPAQUE_MODE), batches);
     assert.equal(glue.engaged, false);
     assert.throws(() => glue.encode(new Float32Array(4), {} as Parameters<RendererDrawStream['encode']>[1], frame(), () => {}));
+  });
+
+  it('hoists StreamPipelines across dropStream, masks unused vertex layouts, and skips engage when allowEngage is false', async () => {
+    const g = globalThis as Record<string, unknown>;
+    g.GPUBufferUsage ??= { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
+    g.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
+    const asyncBuilds: string[] = [];
+    const settle: (() => void)[] = [];
+    const mockDevice = {
+      createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createShaderModule: () => ({}),
+      createBuffer: (d: GPUBufferDescriptor) => ({ size: d.size, destroy() {} }), queue: { writeBuffer() {} },
+      createRenderBundleEncoder: () => ({ setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, drawIndexed() {}, finish: () => ({}) }),
+    } as unknown as GPUDevice;
+    const mockPipeline = {
+      getStreamBase: () => ({ environmentLayout: {}, descriptor: { fragment: { targets: [] } }, colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1 }),
+      visibility: {
+        create: (d: GPURenderPipelineDescriptor) => ({ label: d.label, how: 'sync' }),
+        createAsync: (d: GPURenderPipelineDescriptor) => { asyncBuilds.push(d.label!); return new Promise((resolve) => settle.push(() => resolve({ label: d.label, how: 'async' }))); },
+      },
+      getEnvironmentBindGroup: () => ({}),
+    } as unknown as Parameters<RendererDrawStream['begin']>[1];
+    const finish = async () => { for (const s of settle.splice(0)) s(); await new Promise((r) => setTimeout(r, 0)); };
+
+    const ds = new RendererDrawStream();
+    const discardFree = { discardFree: true, objectId: true };
+    const f32Batches = [batch(1, 0), batch(2, 2)];
+
+    // Active load (`allowEngage = false`): never compiles or engages draw-stream pipelines.
+    ds.configure(resolveDrawStreamConfig({ settleMs: 1 }));
+    const deferred = ds.begin(mockDevice, mockPipeline, f32Batches, 0, 'e', 32, inputs, discardFree, false);
+    assert.equal(deferred.length, 2);
+    assert.equal(ds.engaged, false);
+    assert.deepEqual(asyncBuilds, [], 'zero async shader compiles while loading');
+
+    // Settled f32-only scene: compiles only the f32 pipeline (`draw-stream-3`), not the unused quantized slot (`draw-stream-7`).
+    ds.begin(mockDevice, mockPipeline, f32Batches, 0, 'e', 32, inputs, discardFree, true);
+    await new Promise((r) => setTimeout(r, 10));
+    ds.begin(mockDevice, mockPipeline, f32Batches, 0, 'e', 32, inputs, discardFree, true);
+    assert.deepEqual(asyncBuilds, ['draw-stream-3'], 'only the active vertex layout is compiled');
+    await finish();
+    ds.begin(mockDevice, mockPipeline, f32Batches, 0, 'e', 32, inputs, discardFree, true);
+    assert.equal(ds.engaged, true);
+    await finish();
+    const asyncCountAfterWarm = asyncBuilds.length;
+
+    // Revision change triggers dropStream() while unsettled, then re-settle reuses hoisted pipelines.
+    ds.begin(mockDevice, mockPipeline, f32Batches, 1, 'e', 32, inputs, discardFree, true);
+    assert.equal(ds.engaged, false, 'unsettled revision drops stream');
+    await new Promise((r) => setTimeout(r, 10));
+    ds.begin(mockDevice, mockPipeline, f32Batches, 1, 'e', 32, inputs, discardFree, true);
+    assert.equal(ds.engaged, true, 'hoisted pipelines stay ready across dropStream');
+    assert.equal(asyncBuilds.length, asyncCountAfterWarm, 'no redundant pipeline recompile after dropStream');
+    ds.destroy();
   });
 });
 

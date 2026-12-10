@@ -88,7 +88,7 @@ ifc-lite export model.ifc --format csv --type IfcWall \
 ifc-lite export model.ifc --format ifc --schema IFC4 --out filtered.ifc
 ```
 
-Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq` ·
+Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet` ·
 `--type <T>` · `--where <Pset.Prop=Value>` · `--storey <S>` · `--columns <a,b,Pset.Prop>` ·
 `--separator <sep>` · `--schema IFC2X3|IFC4|IFC4X3` · `--limit <N>` · `--name <Model>` ·
 `--name-by-global-id` (glb/gltf) · `--out <file>`. 3DM adds `--units`, `--coordinates`,
@@ -98,11 +98,22 @@ default 0.001) and `--blocks-only`. Experimental `--kernel exact|retained` defau
 Retained export requires `--format obj` and an engine directory from `--retained-engine DIR`
 or `IFCLITE_RETAINED_ENGINE`; `--retained-report FILE` writes an optional report.
 
-`ifcx`, `usd`, `hbjson`, `dfjson`, `cityjson` and `cityjsonseq` always export
+`ifcx`, `usd`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq` and `geoparquet` always export
 the whole model: they ignore `--type`, `--where`, `--storey` and `--limit`.
 `glb` and `gltf` both write binary GLB and require `--out`.
 
-(For Parquet export use the SDK `@ifc-lite/export` package or `eval`.)
+`geoparquet` writes a GeoParquet 1.1 file (requires `--out`): one row per entity
+with its plan footprint as WKB (`Footprint`, primary geometry) and `FootprintBbox`,
+in map coordinates when the model's `IfcMapConversion` resolves to an EPSG CRS, else
+IFC world metres. The CRS is printed on stderr and written as PROJJSON in `geo.columns.Footprint.crs`
+(UTM zones and common national grids; `null` with a warning otherwise):
+
+```bash
+ifc-lite export model.ifc --format geoparquet --out footprints.parquet
+ogrinfo -so footprints.parquet footprints
+```
+
+(For the full BOS Parquet tables use the SDK `@ifc-lite/export` package or `eval`.)
 
 ## schedule
 

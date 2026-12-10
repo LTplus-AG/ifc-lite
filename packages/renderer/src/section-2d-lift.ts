@@ -60,6 +60,12 @@ export interface CutPolygon2D {
     /** Hatch line colour (RGBA 0–1); defaults to `capStyle.strokeColor`. */
     strokeColor?: [number, number, number, number];
   };
+  /**
+   * The lines to stroke instead of the rings, when the polygon's outline is not its rings: a cut joined with a like
+   * neighbour (drawing-2d's `DrawingPolygon.outline`), or `[]` for a fill drawn under polygons that stroke its
+   * outline. Absent ⇒ every ring is stroked, closed.
+   */
+  outline?: Array<{ points: Array<{ x: number; y: number }>; closed: boolean }>;
 }
 
 export interface DrawingLine2D {
@@ -340,9 +346,10 @@ export function buildCapFillGeometry(
 }
 
 /**
- * Enumerate the cut outline as a line-list: every polygon's outer ring, every
- * hole ring, then the extra drawing lines (hatching etc.), each lifted onto the
- * section plane. Rings close back onto their first point.
+ * Enumerate the cut outline as a line-list: every polygon's outer ring and
+ * hole rings (or its `outline` runs, when it has them), then the extra drawing
+ * lines (hatching etc.), each lifted onto the section plane. Rings, and closed
+ * runs, close back onto their first point.
  *
  * Returns `null` when there is nothing to draw.
  */
@@ -355,44 +362,26 @@ export function buildDrawingOutlineVertices(
 ): Float32Array | null {
   const lineVertices: number[] = [];
 
-  // Polygon outlines
-  for (const polygon of polygons) {
-    const outer = polygon.polygon.outer;
-    for (let i = 0; i < outer.length; i++) {
-      const p1 = outer[i];
-      const p2 = outer[(i + 1) % outer.length];
-      const [x1, y1, z1] = lift(p1.x, p1.y);
-      const [x2, y2, z2] = lift(p2.x, p2.y);
-      lineVertices.push(
-        origin ? x1 - origin[0] : x1, origin ? y1 - origin[1] : y1, origin ? z1 - origin[2] : z1,
-        origin ? x2 - origin[0] : x2, origin ? y2 - origin[1] : y2, origin ? z2 - origin[2] : z2,
-      );
-    }
-
-    // Hole outlines
-    for (const hole of polygon.polygon.holes) {
-      for (let i = 0; i < hole.length; i++) {
-        const p1 = hole[i];
-        const p2 = hole[(i + 1) % hole.length];
-        const [x1, y1, z1] = lift(p1.x, p1.y);
-        const [x2, y2, z2] = lift(p2.x, p2.y);
-        lineVertices.push(
-          origin ? x1 - origin[0] : x1, origin ? y1 - origin[1] : y1, origin ? z1 - origin[2] : z1,
-          origin ? x2 - origin[0] : x2, origin ? y2 - origin[1] : y2, origin ? z2 - origin[2] : z2,
-        );
-      }
-    }
-  }
-
-  // Additional drawing lines (hatching, etc.)
-  for (const line of lines) {
-    const [x1, y1, z1] = lift(line.line.start.x, line.line.start.y);
-    const [x2, y2, z2] = lift(line.line.end.x, line.line.end.y);
+  const segment = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
+    const [x1, y1, z1] = lift(p1.x, p1.y);
+    const [x2, y2, z2] = lift(p2.x, p2.y);
     lineVertices.push(
       origin ? x1 - origin[0] : x1, origin ? y1 - origin[1] : y1, origin ? z1 - origin[2] : z1,
       origin ? x2 - origin[0] : x2, origin ? y2 - origin[1] : y2, origin ? z2 - origin[2] : z2,
     );
+  };
+
+  // Polygon outlines: the outer ring and every hole, closed, or the polygon's own `outline` runs.
+  for (const polygon of polygons) {
+    const runs = polygon.outline ?? [polygon.polygon.outer, ...polygon.polygon.holes].map((points) => ({ points, closed: true }));
+    for (const { points, closed } of runs) {
+      for (let i = 0; i + 1 < points.length; i++) segment(points[i], points[i + 1]);
+      if (closed && points.length > 0) segment(points[points.length - 1], points[0]);
+    }
   }
+
+  // Additional drawing lines (hatching, etc.)
+  for (const line of lines) segment(line.line.start, line.line.end);
 
   if (lineVertices.length === 0) return null;
   return new Float32Array(lineVertices);

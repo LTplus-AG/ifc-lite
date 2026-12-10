@@ -8,7 +8,7 @@
  * (and in a test) exactly as in the browser. One chart per SVG: ECharts'
  * connected-canvas export is not available on the SVG renderer.
  */
-import { init, use } from 'echarts/core';
+import { init, use as installEChartsModules } from 'echarts/core';
 import { BarChart, PieChart, TreemapChart } from 'echarts/charts';
 import { GraphicComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
@@ -18,7 +18,7 @@ let registered = false;
 /** Register the chart types and components this package uses, once. */
 export function registerEChartsModules(): void {
   if (registered) return;
-  use([BarChart, PieChart, TreemapChart, GraphicComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent, SVGRenderer]);
+  installEChartsModules([BarChart, PieChart, TreemapChart, GraphicComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent, SVGRenderer]);
   registered = true;
 }
 

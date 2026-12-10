@@ -53,6 +53,14 @@ describe('main() applies the --out rule to what the user typed (#12143)', () => 
     expect(result.written).toEqual([]);
   }, 90_000);
 
+  // #12231 review: GeoParquet relies on this check rather than its own copy.
+  it('an option where the GeoParquet path belongs is refused, and nothing is written', () => {
+    const result = run('export', SAMPLE, '--format', 'geoparquet', '--out', '--type', 'IfcDoor');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/--out needs a file path, but is followed by --type/);
+    expect(result.written).toEqual([]);
+  }, 90_000);
+
   it('a help request is still answered by a command that writes its own help', () => {
     const result = run('georef', SAMPLE, '--out', '-h');
     expect(result.status).toBe(0);

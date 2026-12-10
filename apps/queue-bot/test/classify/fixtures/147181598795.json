@@ -1,0 +1,14 @@
+{
+  "id": "147181598795",
+  "runId": 47976535292,
+  "date": "2026-12-08",
+  "queuePr": 13038,
+  "job": "Viewer E2E smoke (1/8)",
+  "failedStep": "Retry the failed E2E tests once",
+  "conclusion": "failure",
+  "logExcerpt": "  1 interrupted\n    [viewer-e2e-ci] › tests/e2e/mobile-journey.e2e.spec.ts:203:1 › one finger orbits, two fingers pinch, taps select and measure, and hold opens the entity menu (#5865)\n  3 did not run\n  14 passed (13.0m)\n\nMergify Test Engine ────────\n\nTest run ID: 69ee5f3c1ad5cf49 (use it when contacting Mergify support)\n##[error]Process completed with exit code 137.\n…\n## Shard retry (`CI_SHARD_RETRY=on`): e2e shard 1/8\n\nThe first attempt failed. Not retried: the first attempt ended `interrupted`; only `failed` is retried.\n\n…\n##[error]The first attempt failed and the retry did not pass (retry step: failure).\n##[error]Process completed with exit code 1.",
+  "aggregate": null,
+  "label": "infra",
+  "reason": "The mobile-journey shard was interrupted and the runner reported exit 137 before the retry step. The retry declined the interrupted report and exited 1.",
+  "evidence": "Batch b-0109, runner exit 137 before retry and cleanup"
+}

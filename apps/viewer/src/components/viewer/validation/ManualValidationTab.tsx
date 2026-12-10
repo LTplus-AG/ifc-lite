@@ -60,7 +60,7 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
         {saveError && <p role="alert" className="text-xs text-danger">{saveErrorMessage}</p>}
         <ManualValidationEntry
           onNew={() => { manual.newChecklist(); setEditing(true); }}
-          onOpenFile={async (file) => { await manual.openFromFile(file); setEditing(false); }}
+          onOpenFile={async (file) => { const opened = await manual.openFromFile(file); if (!opened.superseded) setEditing(false); }}
           onLoadRecent={(entry) => { manual.loadFromRecent(entry); setEditing(false); }}
           recent={manual.recent}
           error={manual.error}
@@ -107,9 +107,9 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
       {controls}
       {(models.length > 1 || (!!preferredFingerprint && !activeModel && models.length > 0)) && (
         <label className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{t('manualValidation.model.label')}</span>
+          <span className="text-muted-foreground">{t('common.model')}</span>
           <select
-            aria-label={t('manualValidation.model.label')}
+            aria-label={t('common.model')}
             className="h-7 flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
             value={activeModel?.id ?? ''}
             onChange={(e) => setPickedModelId(e.target.value)}

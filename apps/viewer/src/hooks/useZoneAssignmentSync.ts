@@ -29,7 +29,7 @@
 import { useEffect, useRef } from 'react';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { assignElementsToZoneSets, type ElementAABB } from '../lib/zones/index.js';
 
 const RECOMPUTE_DEBOUNCE_MS = 200;
@@ -98,6 +98,5 @@ export function useZoneAssignmentSync(): void {
     return () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, geometryUpdateTick, zoneSets]);
 }

@@ -10,12 +10,21 @@ import { applyThemeToRoot, subscribeSystemTheme } from '@/lib/theme-preference';
  * Keep the document root's theme (the `dark` class and `data-theme`) in step
  * with the store, and re-resolve a `system` preference when the operating
  * system switches theme. The initial theme is set by the inline script in
- * index.html, so this only follows changes.
+ * index.html. The subscription reconciles the current system preference on mount.
  */
 export function useThemeDocumentClass(): void {
-  const theme = useViewerStore((s) => s.theme);
   useEffect(() => {
-    applyThemeToRoot(document.documentElement, theme);
-  }, [theme]);
-  useEffect(() => subscribeSystemTheme((prefersDark) => useViewerStore.getState().syncSystemTheme(prefersDark)), []);
+    const root = document.documentElement;
+    const unsubscribeSystem = subscribeSystemTheme((prefersDark) =>
+      useViewerStore.getState().syncSystemTheme(prefersDark));
+    applyThemeToRoot(root, useViewerStore.getState().theme);
+
+    const unsubscribeStore = useViewerStore.subscribe((state, previous) => {
+      if (state.theme !== previous.theme) applyThemeToRoot(root, state.theme);
+    });
+    return () => {
+      unsubscribeStore();
+      unsubscribeSystem();
+    };
+  }, []);
 }

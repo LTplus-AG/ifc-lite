@@ -7,17 +7,19 @@
 
 use super::GeometryRouter;
 use crate::coord_is_large;
+use crate::processors::structural_edge;
 use crate::representation::{is_drawing_camera_annotation, product_shape, Select};
-use ifc_lite_core::{is_geometry_job, DecodedEntity, EntityDecoder, IfcType, RtcVerdict};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 mod mapped_vote;
 pub(in crate::router) mod raw_coordinate;
+mod sample_window;
 
 impl GeometryRouter {
     /// Compute median-based RTC offset from sampled translations.
     /// Returns `(0,0,0)` if the median is within
     /// [`LARGE_COORD_THRESHOLD_METERS`](crate::LARGE_COORD_THRESHOLD_METERS) of the origin.
-    fn rtc_offset_from_translations(translations: &[(f64, f64, f64)]) -> (f64, f64, f64) {
+    pub(super) fn rtc_offset_from_translations(translations: &[(f64, f64, f64)]) -> (f64, f64, f64) {
         let mut x: Vec<f64> = translations.iter().map(|(x, _, _)| *x).collect();
         let mut y: Vec<f64> = translations.iter().map(|(_, y, _)| *y).collect();
         let mut z: Vec<f64> = translations.iter().map(|(_, _, z)| *z).collect();
@@ -52,7 +54,7 @@ impl GeometryRouter {
     // Keep geometry probing out of the RTC record scan: refusal diagnostics in
     // the probe must not enlarge the loop that filters every model record.
     #[inline(never)]
-    fn sample_element_translation(
+    pub(super) fn sample_element_translation(
         &self,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
@@ -126,7 +128,7 @@ impl GeometryRouter {
     }
 
     /// True when the element carries at least one RTC-votable body shape or
-    /// structural Face topology representation, as opposed to only
+    /// structural Face or Edge topology representation, as opposed to only
     /// curve/axis/footprint reps (e.g. an IfcAlignmentSegment) or surface
     /// reps or surface items whose coordinates the vertex probe cannot read. Used to decide
     /// whether an origin-placed element with no cheaply-samplable vertex may
@@ -183,7 +185,7 @@ impl GeometryRouter {
                     Err(_) => continue,
                 };
                 let vertex = if item.ifc_type == IfcType::IfcMappedItem {
-                    self.mapped_item_first_vertex(&item, decoder)
+                    self.mapped_item_first_vertex(&item, entity, decoder)
                 } else if item.ifc_type == IfcType::IfcFace && self.member_face_selected(&item, entity) {
                     // A structural member's bare IfcFace meshes (#9668), so it
                     // votes like a face surface; elsewhere it stays unread. The
@@ -228,10 +230,9 @@ impl GeometryRouter {
                 let shell = decoder.decode_by_id(shell_id).ok()?;
                 self.shell_first_vertex(&shell, decoder)
             }
-            // Structural topology
-            IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => {
-                self.face_first_vertex(item, decoder)
-            }
+            // Structural topology: faces, and a member's edges (#12087).
+            IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
+            IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => structural_edge::first_vertex(item, decoder),
             _ => None,
         }
     }
@@ -313,86 +314,6 @@ impl GeometryRouter {
         let z = first_triple.get(2)?.as_float()?;
         Some((x, y, z))
     }
-
-    /// [`Self::detect_rtc_offset_for_file`]'s window with no placement-bounds
-    /// fallback. `None` when no usable translation sample was found, so a caller
-    /// can tell "no shift needed" from "detection had no data" — the distinction
-    /// the streaming ladder in `ifc_lite_processing::stream_meta` climbs.
-    pub fn detect_rtc_anchor_for_file(
-        &self,
-        content: &[u8],
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        self.sample_rtc_offset(content, decoder)
-    }
-
-    /// The median sampler behind both detectors here, over the canonical window.
-    fn sample_rtc_offset(
-        &self,
-        content: &[u8],
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        const MAX_SAMPLES: usize = 50;
-        // Cap on USABLE samples, not raw jobs: `take` follows `filter_map` so
-        // elements that abstain (origin-placed curve/axis-only reps such as
-        // IfcAlignmentSegment, which return None) do not consume the sample
-        // budget. Otherwise a file that emits 50+ alignment segments before its
-        // real large-coordinate solids would fill the window with abstentions,
-        // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(id, start, end)| {
-                let entity = decoder.decode_at_with_id(id, start, end).ok()?;
-                self.sample_element_translation(&entity, decoder)
-            })
-            .take(MAX_SAMPLES)
-            .collect();
-        (!translations.is_empty()).then(|| Self::rtc_offset_from_translations(&translations))
-    }
-
-    /// The RTC verdict for `content`: the median over the canonical sample
-    /// window, or the full-file placement-bounds scan when that window yielded
-    /// no usable translation.
-    ///
-    /// Single shared entry point for the server processing path, the wasm
-    /// prepasses and the overlays, so every one of them makes the identical
-    /// needs-shift decision: a model whose sampled placements fail to decode
-    /// while raw geometry carries coordinates past
-    /// [`crate::LARGE_COORD_THRESHOLD_METERS`] (1 km, was 10 km before
-    /// #4934) must be re-based
-    /// identically everywhere (previously the wasm prepasses silently fell
-    /// back to (0,0,0) and the browser rendered f32 vertex jitter that the
-    /// server never saw).
-    ///
-    /// The spans are [`file_geometry_spans`] — every geometry-bearing entity of
-    /// `content`, in file order, sampled lazily to the sampler's usable-sample
-    /// cap. They are deliberately NOT a job list the caller passes in: a job
-    /// list is a SCHEDULE, and every pipeline schedules differently, so a
-    /// caller-supplied window made the median anchor a function of the
-    /// scheduler rather than of the model and one file resolved to several
-    /// anchors (#4611, pinned by
-    /// `wasm-bindings/src/api/gpu_meshes/prepass_tests.rs`).
-    ///
-    /// `None` means neither ladder found a coordinate to judge; `MeshFrame::select`
-    /// in `ifc_lite_processing` decides what that means.
-    pub fn detect_rtc_offset_for_file(&self, content: &[u8], decoder: &mut EntityDecoder) -> Option<RtcVerdict> {
-        let scale = self.unit_scale();
-        self.detect_rtc_anchor_for_file(content, decoder)
-            .map(RtcVerdict::of_anchor)
-            .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
-    }
-}
-
-/// The `(id, start, end)` span of every entity the mesh pre-passes schedule,
-/// in file order: the canonical `geometry_flags_by_name` check, plus (#1910) a
-/// spatial container it blocks by name (`IfcBuilding` et al.) whose instance
-/// carries a non-null Representation, mirroring the entity-job scans in
-/// `rust/processing/src/processor/mod.rs` and
-/// `rust/wasm-bindings/src/api/gpu_meshes/prepass.rs`.
-fn file_geometry_spans(content: &[u8]) -> impl Iterator<Item = (u32, usize, usize)> + '_ {
-    let mut scanner = ifc_lite_core::EntityScanner::new(content);
-    std::iter::from_fn(move || scanner.next_entity()).filter_map(move |(id, type_name, start, end)| {
-        is_geometry_job(type_name, &content[start..end]).then_some((id, start, end))
-    })
 }
 
 #[cfg(test)]

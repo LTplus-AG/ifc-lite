@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { encodeDxfCp1252 } from './encoding.js';
+import { encodeDxfCp1252, truncateDxfText } from './encoding.js';
 import { DxfWriter } from './writer.js';
 import { parseDxf } from './parser.js';
 
@@ -113,5 +113,18 @@ describe('encodeDxfCp1252', () => {
     const { bytes, hadUnmappable } = encodeDxfCp1252('');
     expect(bytes.length).toBe(0);
     expect(hadUnmappable).toBe(false);
+  });
+});
+
+describe('truncateDxfText (#12704)', () => {
+  it('cuts the encoded value to 255 bytes between whole characters, codes and escapes', () => {
+    expect(truncateDxfText('a'.repeat(300)).text).toBe('a'.repeat(255));
+    expect(truncateDxfText('\\a'.repeat(200)).text).toBe('\\a'.repeat(127) + '\\'); // a plain backslash is one byte
+    expect(truncateDxfText('%%%'.repeat(100)).text).toBe('%%%'.repeat(85));
+    expect(truncateDxfText('\\U+'.repeat(100)).text).toBe('\\U+'.repeat(28)); // `\U+005C` + `U+` = 9 bytes
+    expect(truncateDxfText('ș'.repeat(100)).text).toBe('ș'.repeat(36)); // `\U+0219` = 7 bytes
+    expect(truncateDxfText('short ș')).toEqual({ text: 'short ș', cut: false });
+    expect(truncateDxfText(' '.repeat(300) + 'x')).toEqual({ text: 'x', cut: false }); // only padding dropped
+    expect(truncateDxfText('a'.repeat(300)).cut).toBe(true);
   });
 });

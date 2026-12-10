@@ -27,6 +27,7 @@ import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { isLegacyMutationRef } from '@/sdk/adapters/model-compat';
+import { transientMutationDenialReason } from '../mutation-permission.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 
 type Get = () => ViewerState;
@@ -82,6 +83,7 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
 
 /** One undo or redo: the top mutation, or the whole batch it belongs to. */
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
+  if (transientMutationDenialReason()) return;
   const state = get();
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
   const replay = () => replayHistoryBatch(get, set, api, modelId, direction);

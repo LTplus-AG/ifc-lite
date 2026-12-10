@@ -14,9 +14,8 @@
 //! asserts the current (narrower) table set explicitly so this gap can't widen
 //! further without a test failure.
 //!
-//! Native-only (feature `parquet-bos`): parquet's native compression and the zip writer
-//! don't target wasm32 cleanly, and `.bos` isn't a browser-exposed format, so this stays
-//! out of the wasm bundle. Server / CLI builds opt in.
+//! Feature `parquet-bos` (off by default, uncompressed Parquet so it builds for wasm32):
+//! its own wasm payload (`rust/geoparquet-wasm`) carries it, the default engine never does.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -38,7 +37,9 @@ use crate::model::{build_export_model, fmt_num, ExportModel};
 
 #[path = "parquet_bos_footprints.rs"]
 mod footprints;
-use footprints::Footprints;
+#[path = "parquet_bos_geoparquet.rs"]
+mod geoparquet;
+pub use geoparquet::{export_geoparquet, GeoParquetExport};
 
 /// Wrap a downstream encoder error (Arrow/Parquet/zip/serde_json) as
 /// [`ExportError::Serialization`], tagged with the stage that failed.
@@ -84,7 +85,7 @@ fn to_parquet_with(batch: &RecordBatch, props: Option<WriterProperties>) -> Resu
     Ok(buf)
 }
 
-fn entities_table(model: &ExportModel, footprints: Option<&Footprints>) -> Result<Vec<u8>, ExportError> {
+fn entities_table(model: &ExportModel, footprints: Option<&footprints::Footprints>) -> Result<Vec<u8>, ExportError> {
     let n = model.entities.len();
     let mut express = Vec::with_capacity(n);
     let mut global = Vec::with_capacity(n);
@@ -328,7 +329,7 @@ fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) ->
     // property tables, so no geometry is held while those encode.
     let mut pass = with_footprints.then(run);
     let footprints =
-        pass.as_ref().map(|r| Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
+        pass.as_ref().map(|r| footprints::Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
     pass = pass.filter(|_| opts.include_geometry);
 
     let cursor = std::io::Cursor::new(Vec::new());

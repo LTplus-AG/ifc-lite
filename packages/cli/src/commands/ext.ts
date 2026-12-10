@@ -32,6 +32,7 @@ import {
 } from '@ifc-lite/extensions';
 import { loadBundleFromDirectory } from '@ifc-lite/extensions/node';
 import { hasFlag, fatal } from '../output.js';
+import { extInitTarget } from './ext-init-args.js';
 import {
   extKeygenCommand,
   extPackCommand,
@@ -174,8 +175,7 @@ async function runValidate(path: string): Promise<ValidationError[]> {
 // ---------------------------------------------------------------------------
 
 async function extInitCommand(args: string[]): Promise<void> {
-  const target = args.find((a) => !a.startsWith('-'));
-  if (!target) fatal('Usage: ifc-lite ext init <directory> [--id <id>] [--name <name>]');
+  const target = extInitTarget(args);
   const dir = resolve(target);
 
   const id = getArg(args, '--id') ?? defaultIdFromPath(target);

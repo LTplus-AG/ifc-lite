@@ -4,7 +4,7 @@
 
 /** Static Tools palette family. The key-command table remains the chord source. */
 import {
-  AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, Crosshair, GitFork, MousePointer2, PenLine, PersonStanding, Ruler, Scissors, ScissorsLineDashed,
+  AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, Crosshair, GitFork, MapPin, MousePointer2, PenLine, PersonStanding, Ruler, Scissors, ScissorsLineDashed,
   Slice, StickyNote,
 } from 'lucide-react';
 import { openRepositionModels } from '@/lib/model-placement/commands';
@@ -12,6 +12,7 @@ import { launchModelCommand, launchSlabTool } from '@/lib/commands/modeling/keys
 import { BeamIcon, ColumnIcon, CurtainWallIcon, DoorIcon, GridIcon, OpeningIcon, RoofIcon, RoomIcon, SlabIcon, WallIcon, WindowIcon } from './model/model-icons';
 import { RailingIcon, StairIcon } from './model/stair-railing-icons';
 import { useViewerStore } from '@/store';
+import { toggleWalkStartPick } from './walk/walkStart';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteOnly = ['palette'] as const;
@@ -36,6 +37,13 @@ export const TOOL_SURFACE_COMMANDS = [
       const state = useViewerStore.getState();
       state.setActiveTool(surface === 'mobile' && state.activeTool === 'walk' ? 'select' : 'walk');
     },
+  },
+  {
+    // Pick a spot on the model, then walk from there (#12224).
+    id: 'tool:walkFromPoint', labelKey: 'commandPalette.tool.walkFromPoint.label', ribbonLabelKey: 'ribbon.home.walkFromPoint', ribbonTooltipKey: 'ribbon.home.walkFromPointTooltip',
+    searchLabel: 'Walk from a point', keywords: 'first person place start spot click walkthrough', category: 'Tools', icon: MapPin,
+    surfaces: ['palette', 'ribbon'], enabled: alwaysEnabled,
+    run: () => { toggleWalkStartPick(); },
   },
   {
     id: 'model:reposition', labelKey: 'commandPalette.tool.reposition.label', ribbonLabelKey: 'ribbon.home.reposition', ribbonTooltipKey: 'ribbon.home.repositionTooltip',

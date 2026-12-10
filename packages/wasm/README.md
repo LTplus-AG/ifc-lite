@@ -186,15 +186,18 @@ All classes implement `free()` and `[Symbol.dispose]()` — call `free()` (or us
 
 ### Compact GPU records
 
-`MeshCollection.encodeCompact(cellSize)` writes every eligible mesh of a batch as quantized vertex
-records a renderer can upload without reading a vertex, and returns them as a `CompactBatch`. Call it
-before reading the meshes: an encoded mesh's `positions`, `normals` and `indices` come back empty.
+`MeshCollection.encodeCompact(cellSize, format)` writes every eligible mesh of a batch as quantized
+vertex records a renderer can upload without reading a vertex, and returns them as a `CompactBatch`.
+Call it before reading the meshes: an encoded mesh's `positions`, `normals` and `indices` come back
+empty. `format` must be the record format your reader understands, currently `2`. Any other value,
+including leaving it out, encodes nothing and leaves the meshes as they are, so an older reader never
+gets records it would misread.
 
 ```ts
 import type { MeshCollection } from '@ifc-lite/wasm';
 
 function encodeBatch(collection: MeshCollection) {
-  const batch = collection.encodeCompact(32); // cell size in metres, 2^-9 to 32
+  const batch = collection.encodeCompact(32, 2); // cell size in metres, 2^-9 to 32
   try {
     // Each getter copies its column out of wasm memory.
     // table: 7 u32 per mesh: mesh index, vertex start, vertex count, index start, index count, level,

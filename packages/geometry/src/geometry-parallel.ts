@@ -35,7 +35,7 @@ import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostic
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
 import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
-import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
+import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
@@ -43,6 +43,7 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
+import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
@@ -171,7 +172,7 @@ export async function* processParallel(
   // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
   // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
-    accountWorkerMessages(spawnGeometryWorker(), role), trace, thread);
+    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass', options?.wasmUrls?.wasm) ?? spawnGeometryWorker(), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
   const makePrepassWorker = () => acquireWorker('prepass', 'prepass');
 
@@ -195,7 +196,7 @@ export async function* processParallel(
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
   let prepassJobsTotal = 0;
-  let omittedTypeRecords: number | undefined; // F2 #8341, from the prepass worker's `complete`
+  let omittedTypeRecords: number | undefined, globalPlanSkipped: GlobalPlanSkip | undefined; // F2 #8341, from the prepass worker's `complete`; why the pre-pass skipped the plan (`prepass-columns`)
   let prepassDone = false;
   let prepassError: Error | null = null;
 
@@ -479,46 +480,46 @@ export async function* processParallel(
   const { cores, ...workerCountResult } = planLoadWorkerCount(fileSizeMB, options?.workerCountOverride);
   const workerCount = workerCountResult.count;
 
-  // Await the ONE shared compile (started up-front) so every worker instantiates
-  // the SAME module via `initSync` instead of recompiling the binary N+1 times.
-  // `null` (URL unresolved / compile failed) keeps the legacy per-worker `init`.
-  const sharedWasmModule = await wasmModulePromise;
-  if (sharedWasmModule) {
-    console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
-  }
-
   const workers: Worker[] = [];
-  // Hung-call recovery (#4884): unfinished slices per worker, and every per-load
-  // state message in order (never per-worker work) to rebuild a replacement.
-  // Opt-in: without a budget nothing is recorded, so the pool costs what it did.
   const hungJobTimeoutMs = Math.max(0, options?.hungJobTimeoutMs ?? 0);
   const ledger = new WorkerJobLedger(workerCount, performance.now(), hungJobTimeoutMs > 0);
-  // Always recorded (#4902 review): a pre-worker phase bound below may need
-  // to replace a worker regardless of whether #4884's in-call recovery is
-  // enabled, and replaying this log is how a replacement reaches the same
-  // state every other worker is in.
   const setupLog = new PoolSetupBroadcast(workers, holdsPoolUntilPrepassEnds(sharedBuffer.byteLength, workerCount));
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
-  let heldPlanReport: boolean | null = null; // the plan's outcome while its columns wait in a held setup
-  let prepassColumnsFailed = false; // a worker never received the plan's columns: the load is not armed
+  let heldPlanReport: boolean | null = null;
+  let prepassColumnsFailed = false;
+  // Spawn workers BEFORE awaiting wasmModulePromise so Worker thread creation
+  // and JS bundle load overlap the shared WASM download/compile.
+  let sharedWasmModule: WebAssembly.Module | null = null;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  setupLog.record(postInitMessages);
-  // This loop runs BEFORE the try/finally below (which owns teardown for the
-  // rest of the pipeline), so it needs its own: `postInitMessages` can throw
-  // (e.g. a `wasmModule` structured-clone failure — the same class of error
-  // `dispatchJobsChunkInternal` already guards against further down), and
-  // without this try/catch any worker already pushed to `workers` before the
-  // throw would never be terminated — a spawned-worker-per-failed-load leak.
+  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
+  const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  let initDone = false;
+  options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
+    if (options?.signal?.aborted) return;
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();
       workers.push(worker);
       installWorkerHandlers(worker, i);
-      postInitMessages(worker);
     }
-  } catch (err) {
-    for (const w of workers) terminateWorkerQuietly(w, 'process worker (init)');
-    throw err;
+    sharedWasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+      const sig = options?.signal;
+      if (sig?.aborted) { resolve(null); return; }
+      const onSigAbort = () => resolve(null);
+      sig?.addEventListener('abort', onSigAbort, { once: true });
+      wasmModulePromise.then(
+        (m) => { sig?.removeEventListener('abort', onSigAbort); resolve(m); },
+        (e) => { sig?.removeEventListener('abort', onSigAbort); reject(e); },
+      );
+    });
+    if (options?.signal?.aborted) return;
+    if (sharedWasmModule) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
+    setupLog.record(postInitMessages);
+    for (const worker of workers) postInitMessages(worker);
+    initDone = true;
+  } finally {
+    options?.signal?.removeEventListener('abort', abortInit);
+    if (!initDone) abortInit();
   }
 
   /**
@@ -1212,6 +1213,8 @@ export async function* processParallel(
             (evt.oversizedIdCount as number | undefined) ?? 0,
             evt.malformedRecordCount as number | undefined);
         }
+      } else if (evt.type === 'global-key-plan-complete') { // the pre-pass's staged content-key plan finished (profile only)
+        trace.milestone('prepass.keyPlan'); console.log(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         sparse?.offerFacts(evt);
       } else if (evt.type === 'prepass-columns') {
@@ -1272,15 +1275,15 @@ export async function* processParallel(
             console.warn('[stream] set-prepass-columns dispatch failed:', err);
           }
         });
-        if (globalPlan) { // armed, or counts that do not match the plan; a held pool hears it when the columns are released
-          const armed = globalPlanCountsMatch(evt);
+        if (globalPlan) { // armed, or counts that do not match the plan, or skipped past the job cap; a held pool hears it when the columns are released
+          globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); console.log(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
+          const armed = globalPlanArmed(evt);
           heldPlanReport = setupLog.holding ? armed : null;
           if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
         }
 
-        // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this
-        // before the first jobs chunk, so drain here only for symmetry with the
-        // other post-scan events in case chunks were queued behind styles/index.
+        // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this before the first jobs chunk, so drain
+        // here only for symmetry with the other post-scan events in case chunks were queued behind styles/index.
         drainQueuedChunksIfReady();
       } else if (evt.type === 'complete') {
         prepassJobsTotal = evt.totalJobs as number;
@@ -1480,7 +1483,7 @@ export async function* processParallel(
         terminateWorkerQuietly(w, 'process worker');
       }
       const coordinateInfo = coordinator.getFinalCoordinateInfo();
-      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
+      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped) };
       return;
     }
 
@@ -1518,7 +1521,7 @@ export async function* processParallel(
     coordinateInfo,
     ...(loadDiagnostics ? { diagnostics: loadDiagnostics } : {}),
     ...(skippedReport ? { skippedHungElements: skippedReport } : {}),
-    ...omittedTypeRecordsField(omittedTypeRecords),
+    ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped),
   };
   } finally {
     trace.end(poolSpan);
@@ -1527,9 +1530,7 @@ export async function* processParallel(
     // live reader closes over `gateTracker`, and transitively this whole
     // generator's scope (including `sharedBuffer`) — the caller may still
     // hold the handle long after this teardown runs.
-    if (options?.stallPhaseHandle) {
-      options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
-    }
+    freezeStallPhase();
     stopHungJobMonitor();
     options?.signal?.removeEventListener('abort', onAbort);
     for (const w of workers) {

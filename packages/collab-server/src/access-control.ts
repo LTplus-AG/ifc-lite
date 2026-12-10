@@ -137,7 +137,6 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
     // minting via their still-valid admin bearer tokens.
     loadedRooms = listPersistedRoomIds(dir);
     if (loadedRooms.length > 0) {
-      // eslint-disable-next-line no-console
       console.warn(
         `[collab-server] access-control state missing but ${loadedRooms.length} persisted room(s) found; ` +
           'marking them claimed (their admins re-mint links with existing admin bearers)',
@@ -253,7 +252,6 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
     try {
       await flush();
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.warn(`[collab-server] refusing a join: the room's claim could not be persisted:`, err);
       return null;
     }
@@ -336,7 +334,6 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
         if (outcome === 'claimed' && !pendingUntilJoin) roomClaims.confirm(room);
         if (expired > 0 || outcome === 'claimed') persist();
         if (outcome === 'full') {
-          // eslint-disable-next-line no-console
           console.warn(
             `[collab-server] claimedRooms cap (${maxClaimedRooms}) reached; refusing new fresh-room claim`,
           );

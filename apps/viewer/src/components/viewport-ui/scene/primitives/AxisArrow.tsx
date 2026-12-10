@@ -102,7 +102,6 @@ export function AxisArrow({ foot, tip, lengthPx = 60, variant = 'accent', classN
       unregisterFoot();
       unregisterTip();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projector, baseId, lengthPx]);
 
   // Registration (above) only wakes the projector once, at mount. With a

@@ -18,12 +18,16 @@ export const workspacePatchedShadersHash = 'f06eab7798dce5975f2373609006a975a989
 // exactly to recover the #8564 workspace bytes above, which then verify as before.
 export const workspace9018RendererHash = 'cbf3bfc038d3c7eb93df2926af0bd8b1555bdc14fcbf376d40daeb1b2cd2e607';
 export const workspace9018ShadersHash = 'b0177c1fe149a2e02638cc7cb040cd50a4b9e0c54ccb8ea2ac4725393072b4fa';
+// KHR_gaussian_splatting cameraDistance (#12188) extended the renderer again with marker-delimited blocks. All are
+// insertions except the sort key, which replaced two statements; reverting that one exactly and stripping the
+// rest gives back the #9018 workspace bytes above. The shaders were not touched.
+export const workspaceCameraDistanceRendererHash = 'c7d7eca1bfc26524af5f92e6d761f75c0f55ab5ba3c90355828a6300e491c827';
 const sha256 = source => createHash('sha256').update(source).digest('hex');
 
 /** Exact, unique replacements: any drift in the installed bytes fails the hash checks instead of passing silently. */
 function revertExactly(source, hunks) {
   for (const [patched, original] of hunks) {
-    if (source.split(patched).length !== 2) throw new Error('A #9018 workspace hunk is missing or repeated');
+    if (source.split(patched).length !== 2) throw new Error('A workspace patch hunk is missing or repeated');
     source = source.replace(patched, () => original);
   }
   return source;
@@ -85,9 +89,28 @@ fn splatHalfCoefficient(index : u32) -> f32 {
     );
 `],
 ];
-/** The installed file as the #8564 workspace patch produced it (the #9018 hunks reverted when present). */
+const CAMERA_DISTANCE_SORT_KEY = [[
+  `                // ifc-lite KHR cameraDistance >>>
+                let depth;
+                if (byCameraDistance) {
+                  depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
+                } else {
+                  const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
+                  depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
+                }
+                // <<< ifc-lite KHR cameraDistance
+`,
+  `                const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
+                const depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
+`,
+]];
+const CAMERA_DISTANCE_BLOCK = /^[ \t]*\/\/ ifc-lite KHR cameraDistance >>>\n[\s\S]*?^[ \t]*\/\/ <<< ifc-lite KHR cameraDistance\n/gm;
+/** The installed renderer as #9018 left it (the cameraDistance hunks reverted when present). */
+export const rendererBeforeCameraDistance = raw => (sha256(raw) === workspaceCameraDistanceRendererHash
+  ? revertExactly(raw, CAMERA_DISTANCE_SORT_KEY).replace(CAMERA_DISTANCE_BLOCK, '') : raw);
+/** The installed file as the #8564 workspace patch produced it (the later hunks reverted when present). */
 const before9018 = (raw, hash, hunks) => (sha256(raw) === hash ? revertExactly(raw, hunks) : raw);
-export const rendererBefore9018 = raw => before9018(raw, workspace9018RendererHash, RENDERER_9018);
+export const rendererBefore9018 = raw => before9018(rendererBeforeCameraDistance(raw), workspace9018RendererHash, RENDERER_9018);
 export const shadersBefore9018 = raw => before9018(raw, workspace9018ShadersHash, SHADERS_9018);
 const DEPTH_INTERVAL_BLOCK = /^[ \t]*\/\/ ifc-lite #8564 depth-interval >>>\n[\s\S]*?^[ \t]*\/\/ <<< ifc-lite #8564 depth-interval\n/gm;
 

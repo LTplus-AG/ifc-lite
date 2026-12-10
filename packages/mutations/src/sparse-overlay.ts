@@ -12,14 +12,24 @@ import { captureCompoundInverse, type CompoundInverse } from './compound-inverse
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { NewEntity } from './types.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
+import { cloneOverlay } from './clone-overlay.js';
 
 type Change = { before: unknown; after: unknown; apply(): void };
 const materializers = new WeakMap<object, () => object>();
 
-/** Snapshots may still be requested explicitly inside an incremental draft. */
+function materializeCollection(value: unknown): unknown {
+  return (value && typeof value === 'object' ? materializers.get(value)?.() : undefined) ?? value;
+}
+
+/** Materialize draft collections; cloning the result drops runtime indexes. */
 export function materializeOverlay(state: OverlaySnapshot): OverlaySnapshot {
-  return Object.fromEntries(Object.entries(state).map(([key, value]) =>
-    [key, key === 'mutationHistory' ? materializeHistory(value as OverlaySnapshot['mutationHistory']) : value && typeof value === 'object' ? materializers.get(value)?.() ?? value : value])) as OverlaySnapshot;
+  return Object.fromEntries(Object.entries(state).map(([key, value]) => [
+    key, key === 'mutationHistory' ? materializeHistory(state.mutationHistory) : materializeCollection(value),
+  ])) as OverlaySnapshot;
+}
+
+export function cloneMaterializedOverlay(state: OverlaySnapshot): OverlaySnapshot {
+  return withoutEntityExposure(() => cloneOverlay(materializeOverlay(state)));
 }
 
 function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): Change; dispose(): void } {
@@ -245,7 +255,8 @@ export function sparseOverlay(original: OverlaySnapshot) {
       tail = structuredClone(Array.from(nextHistory));
     }
     const publication = { ...original, nextAllocatedId: after.nextAllocatedId };
-    const replacements = changes.filter(c => after[c.key] !== state[c.key]).map(c => [c.key, structuredClone(after[c.key])] as const);
+    const replacements = changes.filter(c => after[c.key] !== state[c.key])
+      .map(c => [c.key, cloneOverlay(materializeCollection(after[c.key]), `overlay.${c.key}`)] as const);
     // The same sparse differences used for publication invalidate ID-only
     // read inventories, including edits through a draft's mutable arrays.
     const changedIds = replacements.length ? null : new Set<number>();

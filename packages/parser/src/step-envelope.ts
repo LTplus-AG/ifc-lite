@@ -4,13 +4,18 @@
 
 import { isKeywordLeadByte, isSpaceByte, opensLiteralOrComment, skipLexical, skipTrivia } from './step-lexing.js';
 
-/** Check section markers in their lexical context without decoding the whole file. */
-export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer: boolean } {
+/**
+ * Check section markers in their lexical context without decoding the whole file.
+ * `dataContent`: the DATA section holds something other than whitespace and comments.
+ */
+export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer: boolean; dataContent: boolean } {
   const len = bytes.length;
   let depth = 0;
   let header = false;
   let headerEnded = false;
   let data = false;
+  let inData = false;
+  let dataContent = false;
   let lastSyntax = 59;
   const keyword = (at: number, word: string): number => {
     if (at > 0 && (isKeywordLeadByte(bytes[at - 1]) || (bytes[at - 1] >= 48 && bytes[at - 1] <= 57) || bytes[at - 1] === 95)) return -1;
@@ -21,7 +26,8 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
   for (let i = 0; i < len;) {
     if (opensLiteralOrComment(bytes, i, len)) {
       const skip = skipLexical(bytes, i, len);
-      if (skip.stop) return { data, footer: false };
+      if (bytes[i] === 39 && inData) dataContent = true; // a quote is content, even one left unterminated
+      if (skip.stop) return { data, footer: false, dataContent };
       if (bytes[i] === 39) lastSyntax = 39;
       i = skip.next;
       continue;
@@ -31,22 +37,24 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
     else if (byte === 41) depth--;
     if (depth === 0 && lastSyntax === 59) {
       let end: number;
-      if (byte === 72 && (end = keyword(i, 'HEADER')) >= 0) { header = true; lastSyntax = 59; i = end; continue; }
+      if (byte === 72 && (end = keyword(i, 'HEADER')) >= 0) { if (inData) dataContent = true; header = true; lastSyntax = 59; i = end; continue; }
       if (byte === 69 && (end = keyword(i, 'ENDSEC')) >= 0) {
         if (header) { header = false; headerEnded = true; }
+        inData = false;
         lastSyntax = 59; i = end;
         continue;
       }
       if (byte === 68 && headerEnded && !header && (end = keyword(i, 'DATA')) >= 0) {
-        data = true; lastSyntax = 59; i = end; continue;
+        if (inData) dataContent = true; // a second section opener inside DATA is content, not an empty section
+        data = true; inData = true; lastSyntax = 59; i = end; continue;
       }
       if (byte === 69 && (end = keyword(i, 'END-ISO-10303-21')) >= 0) {
         const tail = skipTrivia(bytes, end, len);
-        return { data, footer: !tail.stop && tail.next === len };
+        return { data, footer: !tail.stop && tail.next === len, dataContent };
       }
     }
-    if (!isSpaceByte(byte)) lastSyntax = byte;
+    if (!isSpaceByte(byte)) { lastSyntax = byte; if (inData) dataContent = true; }
     i++;
   }
-  return { data, footer: false };
+  return { data, footer: false, dataContent };
 }

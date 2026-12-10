@@ -33,7 +33,7 @@ function RuleEditor({ rule, index, disabled, onChange }: { rule: InformationRule
       <label htmlFor={`${id}-severity`} className="text-2xs text-muted-foreground">{t('checkAuthoring.severity')}</label>
       <select id={`${id}-severity`} className="h-7 rounded border border-input bg-background px-1" disabled={disabled} value={rule.severity ?? 'error'}
         onChange={event => onChange({ ...rule, severity: event.target.value === 'warning' ? 'warning' : 'error' })}>
-        <option value="error">{t('checkAuthoring.severityError')}</option>
+        <option value="error">{t('common.error')}</option>
         <option value="warning">{t('checkAuthoring.severityWarning')}</option>
       </select>
     </div>

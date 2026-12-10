@@ -66,11 +66,14 @@ impl GeometryRouter {
     /// look the source up in the cache. A miss resolves the source's
     /// representation and items for the walk. The transform is resolved
     /// before the lookup, so a broken target is an error even on a hit.
+    /// `cached` false skips the lookup: the walk's source meshes differ from
+    /// the one the map alone keys.
     pub(crate) fn admit_mapped_occurrence(
         &self,
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
         budget: &mut LogicalBudget,
+        cached: bool,
     ) -> SourceResult<(u32, MappedOccurrence)> {
         // IfcMappedItem attributes:
         // 0: MappingSource (IfcRepresentationMap)
@@ -99,7 +102,7 @@ impl GeometryRouter {
         // lowered the way the caller's frame lowers it: no cache entry is
         // read or written there (see `publish_mapped_source`).
         let cached: Option<Arc<Mesh>> = match &self.shared_mapped_item_cache {
-            _ if self.in_cut_frame() => None,
+            _ if self.in_cut_frame() || !cached => None,
             Some(shared) => shared
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

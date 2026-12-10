@@ -37,11 +37,11 @@ the repository. Read the [licensing section](#licensing-and-attribution) before 
 Implement `DriverCamera` as a thin adapter over your camera, then connect:
 
 ```ts
-import type { DriverCamera } from '@/lib/spacemouse-driver';
+import type { DriverCamera } from '@/lib/spacemouse-driver/types';
 
 // Loaded lazily, after the user turns the setting on: without it nothing from the 3Dconnexion SDK is fetched or run.
 async function enableDriver(viewer: Viewer, canvas: HTMLCanvasElement) {
-  const { SpaceMouseDriver } = await import('@/lib/spacemouse-driver');
+  const { SpaceMouseDriver } = await import('@/lib/spacemouse-driver/driver');
 
   const cam = () => viewer.renderer.getCamera();
   const v = (p: { x: number; y: number; z: number }): [number, number, number] => [p.x, p.y, p.z];

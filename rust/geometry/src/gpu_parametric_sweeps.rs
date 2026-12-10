@@ -84,6 +84,33 @@ fn norm3_f64(c: &[f32]) -> f64 {
 }
 
 #[inline(never)]
+fn stations_within(a: &[f32], b: &[f32], eps: f64) -> bool {
+    ((a[0] - b[0]) as f64).abs() <= eps
+        && ((a[1] - b[1]) as f64).abs() <= eps
+        && ((a[2] - b[2]) as f64).abs() <= eps
+}
+
+#[inline(never)]
+pub(crate) fn has_distinct_f32_stations(points: &[f32], closed: bool) -> bool {
+    let n = points.len() / 3;
+    if n < 2 {
+        return false;
+    }
+    for i in 0..n - 1 {
+        if stations_within(&points[i * 3..i * 3 + 3], &points[(i + 1) * 3..(i + 1) * 3 + 3], tol::DIRECTION_MIN_LEN) {
+            return false;
+        }
+    }
+    if closed {
+        let wrap_eps = if n >= 4 { tol::CURVE_JUNCTION_EPS } else { tol::DIRECTION_MIN_LEN };
+        if stations_within(&points[(n - 1) * 3..n * 3], &points[0..3], wrap_eps) {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(never)]
 fn check_sweep_bounds(
     aff: &[f64; 12],
     points: &[f32],
@@ -105,10 +132,14 @@ fn check_sweep_bounds(
         max_reach = max_reach.max(norm3_f64(u) + norm3_f64(v));
     }
     let pad = base_pad * max_reach;
-    let Some((bmin, bmax)) = transform_aabb_finite(aff, mn_x - pad, mn_y - pad, mn_z - pad, mx_x + pad, mx_y + pad, mx_z + pad) else {
+    let local_min = [mn_x - pad, mn_y - pad, mn_z - pad];
+    let local_max = [mx_x + pad, mx_y + pad, mx_z + pad];
+    let Some((bmin, bmax)) = transform_aabb_finite(
+        aff, local_min[0], local_min[1], local_min[2], local_max[0], local_max[1], local_max[2],
+    ) else {
         return false;
     };
-    !far_world_exceeds_f32_tolerance(bmin, bmax)
+    !far_world_exceeds_f32_tolerance(local_min, local_max) && !far_world_exceeds_f32_tolerance(bmin, bmax)
 }
 
 #[inline(never)]
@@ -145,6 +176,7 @@ pub(super) fn emit_swept_disk(
             || ua.len() != points.len()
             || va.len() != points.len()
             || !all_f32_finite(&[&points, &ua, &va])
+            || !has_distinct_f32_stations(&points, closed)
         {
             return false;
         }
@@ -254,6 +286,9 @@ pub(super) fn emit_surface_sweep(
     ) else {
         return false;
     };
+    if !has_distinct_f32_stations(&points, closed) {
+        return false;
+    }
     let strips = if closed { stations } else { stations - 1 };
     for region in &plan.regions {
         if region.holes.iter().any(|h| !h.is_empty()) {

@@ -2,7 +2,7 @@ diff --git b/rust/geometry/src/gpu_parametric.rs a/rust/geometry/src/gpu_paramet
 index 3ad769259..a154e027a 100644
 --- b/rust/geometry/src/gpu_parametric.rs
 +++ a/rust/geometry/src/gpu_parametric.rs
-@@ -147,8 +147,6 @@ impl GeometryRouter {
+@@ -157,8 +157,6 @@ impl GeometryRouter {
          is_item_blocked: &dyn Fn(u32) -> bool,
          writer: &mut GpuParametricWriter,
      ) -> bool {

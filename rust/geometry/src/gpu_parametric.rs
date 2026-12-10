@@ -139,10 +139,20 @@ fn emit_extrusion(
 }
 
 impl GeometryRouter {
-    /// Attempt to extract compact GPU parametric descriptors for a standalone,
-    /// non-voided, non-layered `IfcProduct`. Returns `true` iff every admitted
-    /// representation item was encoded into `writer`; returns `false` with zero
-    /// records written on any unsupported item, refusal, or limit overflow.
+    /// Attempt to extract compact GPU parametric descriptors for a standalone
+    /// `IfcProduct`. Returns `true` iff every admitted representation item was
+    /// encoded into `writer`; returns `false` with zero records written on any
+    /// unsupported item, refusal, or limit overflow.
+    ///
+    /// # Host preconditions
+    /// Callers must exclude elements that require host-level post-processing
+    /// before invoking this method:
+    /// - elements with void openings requiring boolean subtraction
+    ///   (`opening_requires_subtraction`),
+    /// - elements eligible for material-layer slicing
+    ///   (`is_material_layer_sliceable`) or per-element material colours, and
+    /// - opening subtypes, class-toggled classes, and alignment/window/door
+    ///   entities that must remain on the CPU mesh pipeline.
     #[inline(never)]
     pub fn try_extract_gpu_parametric_element(
         &self,

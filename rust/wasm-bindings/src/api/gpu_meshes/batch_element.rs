@@ -177,17 +177,11 @@ impl IfcAPI {
         if !state.allow_gpu_parametric
             || !self.gpu_parametric.load(std::sync::atomic::Ordering::Relaxed)
             || setup.opts.geometry_hash.is_some()
+            || ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+            || super::batch_partition::is_class_toggled(ifc_type.name())
             || matches!(
                 ifc_type,
-                IfcType::IfcAlignment
-                    | IfcType::IfcAnnotation
-                    | IfcType::IfcWindow
-                    | IfcType::IfcDoor
-                    | IfcType::IfcSpace
-                    | IfcType::IfcSpatialZone
-                    | IfcType::IfcOpeningElement
-                    | IfcType::IfcVirtualElement
-                    | IfcType::IfcSite
+                IfcType::IfcAlignment | IfcType::IfcWindow | IfcType::IfcDoor
             )
             || setup.router.is_material_layer_sliceable(id)
             || setup.element_material_colors.contains_key(&id)

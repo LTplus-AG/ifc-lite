@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Lawson legalization flips non-Delaunay interior diagonals whenever the opposite vertex lies strictly inside the circumcircle (in_circle_sign > 0).",
+  "key": "rust/geometry/src/cdt/flip.rs",
+  "mutation": "tests/evidence/arch-w1-03a-cdt-flip/lawson-legalize.oracle.patch",
+  "test": "rust/geometry/src/cdt_tests.rs"
+}

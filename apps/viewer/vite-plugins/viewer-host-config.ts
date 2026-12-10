@@ -4,6 +4,7 @@
 
 import type { HtmlTagDescriptor, Logger, Plugin } from 'vite';
 import { featureCatalogueDocument } from '../src/lib/features/catalogue';
+import { HOSTED_VIEWER_INPUT } from '../vite-chunks';
 
 export const FEATURES_FILE = 'features.json';
 const STOCK_ENTRY = 'src="/src/main.tsx"';
@@ -42,7 +43,7 @@ export function viewerHostConfig(): Plugin[] {
       if (!hosted) return null;
       const { input } = options;
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('viewer-host-config: expected named build inputs');
-      return { ...options, input: { ...input, viewer: `${root}/src/bootstrap.tsx` } };
+      return { ...options, input: { ...input, viewer: `${root}/${HOSTED_VIEWER_INPUT}` } };
     },
     transformIndexHtml: {
       order: 'post',
@@ -56,8 +57,8 @@ export function viewerHostConfig(): Plugin[] {
           return html;
         }
         const chunks = Object.values(context.bundle).filter((output) => output.type === 'chunk');
-        const viewer = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/bootstrap.tsx'));
-        if (!viewer) throw new Error('viewer-host-config: no chunk for src/bootstrap.tsx in the hosted build');
+        const viewer = chunks.find((chunk) => chunk.facadeModuleId?.endsWith(`/${HOSTED_VIEWER_INPUT}`));
+        if (!viewer) throw new Error(`viewer-host-config: no chunk for ${HOSTED_VIEWER_INPUT} in the hosted build`);
         const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
         const files = new Set<string>();
         const styles = new Set<string>();

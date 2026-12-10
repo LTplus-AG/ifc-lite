@@ -24,20 +24,15 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { eagerJsFiles } from '../../../scripts/perf-ratchet/measure-bundle.mjs';
-import { staticImports } from '../../../scripts/check-viewer-retained-free.mjs';
 import { findRecursionCycles } from '../../../scripts/lib/refwalk-cycles.mjs';
-import { readIndexHtml, startupChunks } from './startup-chunks.mjs';
+import { chunkImports, readIndexHtml, startupChunks } from './startup-chunks.mjs';
 
-/** A stock build needs 5 and a hosted build 14; raise it only for a reason. */
+/** A stock build needs 5 and a hosted build 15; raise it only for a reason. */
 export const MAX_EAGER_JS_FILES = 16;
 
 /** Startup chunks (paths relative to `directory`) that sit on an import cycle, one array per cycle. */
 function startupCycles(directory, chunks) {
-  const graph = new Map([...chunks].map(([file, code]) => [file, new Set(staticImports(code)
-    .filter((specifier) => /^[./]/.test(specifier) && !specifier.startsWith('//'))
-    // Root-absolute specifiers (`/assets/x.js`) resolve against dist/, like index.html's.
-    .map((specifier) => (specifier.startsWith('/') ? resolve(directory, `.${specifier}`) : resolve(dirname(file), specifier)))
-    .filter((target) => chunks.has(target)))]));
+  const graph = new Map([...chunks].map(([file, code]) => [file, new Set(chunkImports(directory, file, code))]));
   // findRecursionCycles maps every member to its cycle; keep one entry per cycle.
   return [...new Set(findRecursionCycles(graph).values())].map((cycle) => cycle.map((file) => relative(directory, file)).sort());
 }

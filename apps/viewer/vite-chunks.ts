@@ -106,7 +106,8 @@ export const sandboxRuntimeChunkGroup = {
 /**
  * Vite's dynamic-import preload helper, claimed so it does not land in
  * whichever vendor chunk reaches it first. It did: the hosted entry
- * (`main-hosted.tsx`), whose only dynamic import is the viewer itself, pulled
+ * (`main-hosted.tsx`), whose dynamic imports are the viewer and its error
+ * screen's translator, pulled
  * the 3 MB `exporters` chunk in statically just for this helper, which held
  * back the configuration request it exists to start early.
  */
@@ -299,6 +300,9 @@ function staticClosure(graph: ModuleGraph, roots: readonly string[]): Set<string
   return seen;
 }
 
+/** The viewer's module, which the hosted build adds as a build input (viewer-host-config.ts). */
+export const HOSTED_VIEWER_INPUT = 'src/bootstrap.tsx';
+
 /**
  * The viewer's `codeSplitting.groups`, led by a boot group that puts every
  * module startup loads in one chunk (#13220). Without it Rolldown gave each
@@ -325,7 +329,8 @@ export function viewerCodeSplitting() {
       const entry = [...this.getModuleIds()].filter((id) => id.endsWith('/apps/viewer/src/main-hosted.tsx'));
       hostedEntry = staticClosure(this, entry);
       // The error screen's translator, imported on demand, apart from the viewer itself.
-      const loads = entry.flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? []).filter((id) => !id.endsWith('/src/bootstrap.tsx'));
+      const loads = [...hostedEntry].flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
+        .filter((id) => !id.endsWith(`/apps/viewer/${HOSTED_VIEWER_INPUT}`));
       hostedLoads = new Set([...staticClosure(this, loads)].filter((id) => !hostedEntry.has(id)));
     },
   };

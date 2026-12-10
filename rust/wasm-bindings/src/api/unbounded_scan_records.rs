@@ -7,7 +7,7 @@
 
 use super::unbounded_scan::{
     PendingProduct, UnboundedStreamScanner, BLOCK_TARGET_BYTES, MAX_PLACEMENT_HOPS,
-    MAX_SHARED_PLACEMENTS, MAX_SPATIAL_NODES,
+    MAX_SHARED_PLACEMENTS, MAX_SPATIAL_NAME_BYTES, MAX_SPATIAL_NODES,
 };
 use super::unbounded_scan_parse::{
     build_axis2_affine, compose_affine, count_refs_in_slice, default_rgba8_for_type,
@@ -140,10 +140,15 @@ impl UnboundedStreamScanner {
             if self.spatial_nodes_emitted < MAX_SPATIAL_NODES {
                 self.spatial_nodes_emitted += 1;
                 let long_slot = if sk == SPATIAL_PROJECT { 5 } else { 7 };
-                let name = parse_step_string_at(body, 2)
+                let mut name = parse_step_string_at(body, 2)
                     .filter(|s| !s.is_empty())
                     .or_else(|| parse_step_string_at(body, long_slot))
                     .unwrap_or_default();
+                if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES {
+                    name.clear();
+                } else {
+                    self.spatial_name_bytes_emitted += name.len();
+                }
                 let elevation = if sk == SPATIAL_STOREY {
                     parse_f64_at(body, 9).unwrap_or(f64::NAN)
                 } else {
@@ -166,15 +171,30 @@ impl UnboundedStreamScanner {
         }
     }
 
-    fn local_affine_for_axis(&self, axis_id: u32) -> [f64; 12] {
-        let Some(&(pt_id, ax_id, rd_id)) = self.chunk_axes.get(&axis_id) else { return IDENTITY_AFFINE; };
-        let origin = self.point_spans.get(&pt_id)
-            .and_then(|&(s, e)| parse_vec3_body(&self.point_slab[s as usize..e as usize])).unwrap_or([0.0; 3]);
-        let axis = self.dir_spans.get(&ax_id)
-            .and_then(|&(s, e)| parse_vec3_body(&self.dir_slab[s as usize..e as usize]));
-        let ref_dir = self.dir_spans.get(&rd_id)
-            .and_then(|&(s, e)| parse_vec3_body(&self.dir_slab[s as usize..e as usize]));
-        build_axis2_affine(origin, axis, ref_dir)
+    fn local_affine_for_axis(&self, axis_id: u32) -> Option<[f64; 12]> {
+        if axis_id == 0 {
+            return Some(IDENTITY_AFFINE);
+        }
+        let &(pt_id, ax_id, rd_id) = self.chunk_axes.get(&axis_id)?;
+        let origin = if pt_id == 0 {
+            [0.0; 3]
+        } else {
+            let &(s, e) = self.point_spans.get(&pt_id)?;
+            parse_vec3_body(&self.point_slab[s as usize..e as usize])?
+        };
+        let axis = if ax_id == 0 {
+            None
+        } else {
+            let &(s, e) = self.dir_spans.get(&ax_id)?;
+            Some(parse_vec3_body(&self.dir_slab[s as usize..e as usize])?)
+        };
+        let ref_dir = if rd_id == 0 {
+            None
+        } else {
+            let &(s, e) = self.dir_spans.get(&rd_id)?;
+            Some(parse_vec3_body(&self.dir_slab[s as usize..e as usize])?)
+        };
+        Some(build_axis2_affine(origin, axis, ref_dir))
     }
 
     pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
@@ -189,10 +209,11 @@ impl UnboundedStreamScanner {
         for pid in promote {
             if self.shared_placements.len() >= MAX_SHARED_PLACEMENTS { break; }
             if let Some(&(parent, axis_id)) = self.chunk_placements.get(&pid) {
-                let mat = self.local_affine_for_axis(axis_id);
-                if self.shared_placements.insert(pid, (parent, mat)).is_none() {
-                    out.shared_place_ids.push(pid); out.shared_place_parents.push(parent);
-                    out.shared_place_mats.extend_from_slice(&mat);
+                if let Some(mat) = self.local_affine_for_axis(axis_id) {
+                    if self.shared_placements.insert(pid, (parent, mat)).is_none() {
+                        out.shared_place_ids.push(pid); out.shared_place_parents.push(parent);
+                        out.shared_place_mats.extend_from_slice(&mat);
+                    }
                 }
             }
         }
@@ -202,7 +223,11 @@ impl UnboundedStreamScanner {
                 if cur == 0 { break; }
                 if let Some(&(parent, axis_id)) = self.chunk_placements.get(&cur) {
                     if parent == cur { unresolved = cur; break; }
-                    acc = compose_affine(&self.local_affine_for_axis(axis_id), &acc); cur = parent;
+                    let Some(local_mat) = self.local_affine_for_axis(axis_id) else {
+                        unresolved = cur;
+                        break;
+                    };
+                    acc = compose_affine(&local_mat, &acc); cur = parent;
                 } else if let Some(&(parent, mat)) = self.shared_placements.get(&cur) {
                     if parent == cur { unresolved = cur; break; }
                     acc = compose_affine(&mat, &acc); cur = parent;

@@ -180,4 +180,11 @@ fn detects_truncated_eof_and_placement_cycles() {
     let out = s3.process_chunk_internal(cyclic, 0, true);
     assert_eq!(out.prod_ids, vec![4]);
     assert_eq!(out.prod_unresolved_parent, vec![3]);
+
+    // 4. Local placement referencing an absent/evicted axis must report unresolved != 0, never silent identity.
+    let missing_axis = b"DATA;\n#3=IFCLOCALPLACEMENT($,#99999);\n#4=IFCWALL('0123456789abcdefghijkl',$,'W',$,$,#3,#99,$);\nENDSEC;\n";
+    let mut s4 = UnboundedStreamScanner::new(false);
+    let out4 = s4.process_chunk_internal(missing_axis, 0, true);
+    assert_eq!(out4.prod_ids, vec![4]);
+    assert_eq!(out4.prod_unresolved_parent, vec![3]);
 }

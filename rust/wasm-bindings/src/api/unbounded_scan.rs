@@ -16,6 +16,7 @@ use wasm_bindgen::prelude::*;
 pub(super) const BLOCK_TARGET_BYTES: u64 = 256 * 1024;
 pub(super) const MAX_SHARED_PLACEMENTS: usize = 65_536;
 pub(super) const MAX_SPATIAL_NODES: usize = 16_384;
+pub(super) const MAX_SPATIAL_NAME_BYTES: usize = 512 * 1024;
 pub(super) const MAX_PLACEMENT_HOPS: usize = 24;
 
 pub(super) struct PendingProduct {
@@ -58,6 +59,7 @@ pub struct UnboundedStreamScanner {
 
     pub(super) shared_placements: FxHashMap<u32, (u32, [f64; 12])>,
     pub(super) spatial_nodes_emitted: usize,
+    pub(super) spatial_name_bytes_emitted: usize,
 
     pub(super) point_slab: Vec<u8>,
     pub(super) point_spans: FxHashMap<u32, (u32, u32)>,
@@ -104,6 +106,7 @@ impl UnboundedStreamScanner {
             cur_block_end: 0,
             shared_placements: FxHashMap::default(),
             spatial_nodes_emitted: 0,
+            spatial_name_bytes_emitted: 0,
             point_slab: Vec::with_capacity(64 * 1024),
             point_spans: FxHashMap::default(),
             dir_slab: Vec::with_capacity(8 * 1024),

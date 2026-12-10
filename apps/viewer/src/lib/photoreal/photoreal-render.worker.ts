@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Engine, RenderLoop, type RenderLoopStatus } from '@meimu/mutracer';
+import { Engine, RenderLoop, type Render, type RenderLoopStatus } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
 import { PhotorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
@@ -52,8 +52,35 @@ function fail(error: unknown): void {
 
 /** Whether the canvas holds an image of the current scene at the current size. */
 let imageReady = false;
+/** The last Render instance successfully presented to the canvas, as fallback for PNG readback. */
+let lastPresented: Render | null = null;
+/** The worker's WebGPU OffscreenCanvas, used to snapshot each presented frame. */
+let renderCanvas: OffscreenCanvas | null = null;
+/** Independent 2D snapshot of the last presented frame so capture never reads a mutating target. */
+let snapshotCanvas: OffscreenCanvas | null = null;
+let snapshotReady = false;
 /** A new scene arrived since the last full setup committed it. */
 let sceneReplaced = false;
+
+function capturePresentedSnapshot(): void {
+  if (!renderCanvas || renderCanvas.width <= 0 || renderCanvas.height <= 0 || typeof OffscreenCanvas === 'undefined') {
+    snapshotReady = false;
+    return;
+  }
+  try {
+    if (!snapshotCanvas || snapshotCanvas.width !== renderCanvas.width || snapshotCanvas.height !== renderCanvas.height) {
+      snapshotCanvas = new OffscreenCanvas(renderCanvas.width, renderCanvas.height);
+    }
+    const ctx = snapshotCanvas.getContext('2d');
+    if (!ctx) { snapshotReady = false; return; }
+    ctx.clearRect(0, 0, snapshotCanvas.width, snapshotCanvas.height);
+    ctx.drawImage(renderCanvas, 0, 0);
+    snapshotReady = true;
+  } catch {
+    // swallow-ok: headless/mock OffscreenCanvas environments may not support 2D drawImage; fallback to Display.toBlob
+    snapshotReady = false;
+  }
+}
 
 /** Statuses that tell the viewer to show the canvas. */
 const SHOWS_IMAGE = new Set<RenderLoopStatus>(['previewing', 'converging', 'denoising', 'finished']);
@@ -70,6 +97,7 @@ self.addEventListener('unhandledrejection', (event) => {
 });
 
 async function initialize(canvas: OffscreenCanvas): Promise<void> {
+  renderCanvas = canvas;
   const next = new Engine({ canvas, backend: 'webgpu' });
   try {
     await next.init();
@@ -90,9 +118,13 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   const present = display.present.bind(display);
   display.present = (render) => {
     const shown = present(render);
-    if (shown && !imageReady) {
-      imageReady = true;
-      if (loop) postStatus(loop.status);
+    if (shown) {
+      lastPresented = shown;
+      capturePresentedSnapshot();
+      if (!imageReady) {
+        imageReady = true;
+        if (loop) postStatus(loop.status);
+      }
     }
     if (shown && loop && render === loop.preview && navigation?.active) {
       const scale = previewScale.presented(performance.now());
@@ -155,6 +187,8 @@ function run(view: PhotorealWorkerView): void {
     if (resized) {
       engine.display.setSize(view.width, view.height);
       imageReady = false;
+      lastPresented = null;
+      snapshotReady = false;
     }
     const environmentChanged = applyLighting(view);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
@@ -173,6 +207,8 @@ function run(view: PhotorealWorkerView): void {
     // presented from here on shows the new scene.
     if (sceneReplaced) {
       imageReady = false;
+      lastPresented = null;
+      snapshotReady = false;
       sceneReplaced = false;
     }
     revision = view.revision;
@@ -271,6 +307,8 @@ async function handle(data: PhotorealWorkerCommand): Promise<void> {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
           imageReady = false;
+          lastPresented = null;
+          snapshotReady = false;
           sceneReplaced = true;
           // One scene object, meshes replaced in place: MuTracer then builds
           // only the added meshes' BLASes. A new object is a full scene switch.
@@ -295,6 +333,25 @@ async function handle(data: PhotorealWorkerCommand): Promise<void> {
       case 'pause':
         paused = true;
         loop?.stop();
+        break;
+      case 'capture':
+        if (!engine || !imageReady || (!snapshotReady && !lastPresented)) {
+          post({ type: 'captured', requestId: data.requestId, blob: null });
+          break;
+        }
+        try {
+          const blob = snapshotReady && snapshotCanvas
+            ? await snapshotCanvas.convertToBlob({ type: 'image/png' })
+            : await engine.display.toBlob(lastPresented!, { type: 'image/png' });
+          post({ type: 'captured', requestId: data.requestId, blob });
+        } catch (captureError) {
+          post({
+            type: 'captured',
+            requestId: data.requestId,
+            blob: null,
+            error: captureError instanceof Error ? captureError.message : String(captureError),
+          });
+        }
         break;
       case 'export':
         await exportStill(data.request);

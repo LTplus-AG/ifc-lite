@@ -79,7 +79,8 @@ function sheet(): DrawingSheet {
   };
 }
 
-function paint(axis: 'down' | 'front', activeSheet: DrawingSheet = sheet()): { calls: Calls; placement: CachedSheetTransform } {
+/** Every markup kind by default; `onlyCloud` leaves the cloud as the canvas's only `arc` caller. */
+function paint(axis: 'down' | 'front', activeSheet: DrawingSheet = sheet(), onlyCloud = false): { calls: Calls; placement: CachedSheetTransform } {
   const stub = installCanvasStub();
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -92,8 +93,8 @@ function paint(axis: 'down' | 'front', activeSheet: DrawingSheet = sheet()): { c
         <Drawing2DCanvas drawing={drawing} transform={VIEW} showHiddenLines={false}
           overrideEngine={new GraphicOverrideEngine()} overridesEnabled={false} entityColorMap={new Map()}
           useIfcMaterials={false} sectionAxis={axis} sheetEnabled activeSheet={activeSheet} cachedSheetTransformRef={cachedSheetTransformRef}
-          measureResults={[{ id: 'm', start: { x: 2, y: 2 }, end: { x: 6, y: 2 }, distance: 4 }]}
-          polygonAreaResults={[{ id: 'p', points: [{ x: 3, y: 5 }, { x: 5, y: 5 }, { x: 5, y: 6 }], area: 1, perimeter: 4.24 }]}
+          measureResults={onlyCloud ? [] : [{ id: 'm', start: { x: 2, y: 2 }, end: { x: 6, y: 2 }, distance: 4 }]}
+          polygonAreaResults={onlyCloud ? [] : [{ id: 'p', points: [{ x: 3, y: 5 }, { x: 5, y: 5 }, { x: 5, y: 6 }], area: 1, perimeter: 4.24 }]}
           textAnnotations={[{ id: 't', position: { x: 4.25, y: 3.5 }, text: 'NOTE', fontSize: 14, color: '#000', backgroundColor: '#fff', borderColor: '#333' }]}
           cloudAnnotations={[{ id: 'c', points: [{ x: 6, y: 4 }, { x: 8, y: 6 }], color: '#E53935', label: 'REV' }]} />,
       );
@@ -139,7 +140,7 @@ describe('Drawing2DCanvas paints 2D markup through the sheet placement (#13212)'
     // `drawing.replaceSheet` accepts margins taller than the page; the viewport height then goes negative.
     const tooTall = sheet();
     tooTall.viewportBounds = { ...tooTall.viewportBounds, height: -60 };
-    const { calls, placement } = paint('down', tooTall);
+    const { calls, placement } = paint('down', tooTall, true);
     assert.ok(placement.scaleFactor < 0, `the fixture must resolve a negative scaleFactor, got ${placement.scaleFactor}`);
     assert.ok(calls.arcRadii.length > 0, 'the cloud scallops were drawn, none with a negative radius (the stub throws on one)');
   });

@@ -4,15 +4,17 @@
 
 /**
  * A consumer that stored the batches of a cross-batch stream (#5407) replays
- * them through the package index alone, without the SSE response the live
- * reader needs. The replay must give what the live reader gave on the same
- * server bytes (`__fixtures__/stream-cross-batch.sse`).
+ * them with the decoders the package index exports, without the SSE response
+ * the live reader needs. The replay must give what the live reader gave on
+ * the same server bytes (`__fixtures__/stream-cross-batch.sse`).
  */
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { decodeCrossBatch, decodeCrossBatchShapes, SharedShapeTracker, StreamShapeStore } from './index.js';
+import * as api from './index.js';
+import { SharedShapeTracker } from './parquet-shared-shapes.js';
 import { consumeParquetStream } from './parquet-stream-events.js';
+import { decodeCrossBatch, decodeCrossBatchShapes, StreamShapeStore } from './parquet-stream-shapes.js';
 import type { ParquetBatch } from './types.js';
 
 interface StoredBatch {
@@ -43,7 +45,14 @@ async function live(sharedShapes: boolean): Promise<ParquetBatch[]> {
   return batches;
 }
 
-describe('replaying stored cross-batch batches through the package index', () => {
+describe('replaying stored cross-batch batches', () => {
+  it('exposes the cross-batch decoders on the package index', () => {
+    expect(api.StreamShapeStore).toBe(StreamShapeStore);
+    expect(api.SharedShapeTracker).toBe(SharedShapeTracker);
+    expect(api.decodeCrossBatch).toBe(decodeCrossBatch);
+    expect(api.decodeCrossBatchShapes).toBe(decodeCrossBatchShapes);
+  });
+
   it('rebuilds the flat meshes the live reader gave', async () => {
     const store = new StreamShapeStore();
     const replayed = [];
@@ -68,6 +77,6 @@ describe('replaying stored cross-batch batches through the package index', () =>
 
   it('refuses a stored batch replayed out of order', async () => {
     const [, second] = storedBatches();
-    await expect(decodeCrossBatch(second.bytes, new StreamShapeStore(), second.vertexBase, second.indexBase, second.batchNumber)).rejects.toThrow();
+    await expect(decodeCrossBatch(second.bytes, new StreamShapeStore(), second.vertexBase, second.indexBase, second.batchNumber)).rejects.toThrow(/batch 2 arrived after batch 0/);
   });
 });

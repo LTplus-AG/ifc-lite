@@ -135,7 +135,12 @@ export async function runClashScenario(page, memMonitor, events, opts) {
 
   await page.evaluate(() => globalThis.__clashOrbit?.start?.());
   const t0 = Date.now();
-  await btn.click({ timeout: 10_000 });
+  // Fire the real UI button click asynchronously so a main-thread freeze (e.g.
+  // baseline `main` synchronous gather/materialization) cannot time out the
+  // click command before OS memory & orbit monitoring starts sampling.
+  await btn.evaluate((el) => {
+    setTimeout(() => el.click(), 0);
+  });
 
   let started = false;
   let finished = false;

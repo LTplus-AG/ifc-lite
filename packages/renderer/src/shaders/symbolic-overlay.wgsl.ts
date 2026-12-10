@@ -10,6 +10,7 @@
  * would mean two near-identical vertex inputs and duplicate camera structs.
  */
 
+import { colorTransferWgsl } from './color-transfer.wgsl.js';
 import { GLYPH_HALO_PX } from '../symbolic-text-atlas.js';
 import { overlayDepthLiftWgsl } from './depth-nudge.wgsl.js';
 import { MAX_CAP_CLIP_PLANES, extraClipWgslFor } from '../extra-clip-planes.js';
@@ -27,6 +28,7 @@ export const SYMBOLIC_FILL_UNIFORM_FLOATS = 40 + 4 + MAX_CAP_CLIP_PLANES * 4;
  */
 function symbolicFillWgsl(clipped: boolean): string {
   return /* wgsl */ `
+${colorTransferWgsl}
 ${clipped ? extraClipWgslFor(MAX_CAP_CLIP_PLANES) : ''}
 struct Camera {
   viewProj: mat4x4<f32>,
@@ -68,7 +70,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {${clipped ? `
   if (extraClipClipped(camera.clip, in.clipSpacePos)) { discard; }` : ''}
   // Premultiply alpha so the standard "src * 1 + dst * (1-src.a)" blend
   // produces the correct composite on top of the existing scene.
-  return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
+  return vec4<f32>(rasterDisplayColor(in.color.rgb) * in.color.a, in.color.a);
 }
 `;
 }
@@ -78,6 +80,7 @@ export const SYMBOLIC_FILL_WGSL = symbolicFillWgsl(false);
 export const SYMBOLIC_FILL_CLIPPED_WGSL = symbolicFillWgsl(true);
 
 export const SYMBOLIC_TEXT_WGSL = /* wgsl */ `
+${colorTransferWgsl}
 ${overlayDepthLiftWgsl}
 struct Camera {
   viewProj: mat4x4<f32>,
@@ -297,6 +300,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   // Glyph over halo, premultiplied for the standard composite.
   let glyphA = coverage * in.color.a;
   let haloA = dilated * HALO_OPACITY * in.color.a * (1.0 - glyphA);
-  return vec4<f32>(in.color.rgb * glyphA + haloRgb * haloA, glyphA + haloA);
+  return vec4<f32>(rasterDisplayColor(in.color.rgb) * glyphA + rasterDisplayColor(haloRgb) * haloA, glyphA + haloA);
 }
 `;

@@ -14,6 +14,7 @@
  * the result is ear-clipped.
  */
 
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import type { AnnotationPickGlyph } from './annotation-picking.js';
 import { haloGlyphQuad, SymbolicTextAtlas } from './symbolic-text-atlas.js';
 import {
@@ -156,7 +157,7 @@ export class SymbolicTextPipeline {
 
     const module = this.device.createShaderModule({
       label: 'symbolic-text-shader',
-      code: SYMBOLIC_TEXT_WGSL,
+      code: rasterSceneShader(SYMBOLIC_TEXT_WGSL, this.format),
     });
 
     this.pipeline = this.device.createRenderPipeline({

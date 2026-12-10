@@ -54,6 +54,11 @@ export const colorTransferWgsl = `
         }
         const rasterSceneLinear = false;
 
+        fn rasterDisplayColor(color: vec3<f32>) -> vec3<f32> {
+          if (rasterSceneLinear) { return srgbToLinear(color); }
+          return color;
+        }
+
         fn rasterSceneColor(color: vec3<f32>) -> vec3<f32> {
           if (rasterSceneLinear) { return color; }
           return linearToSrgb(clamp(neutralCompress(color), vec3<f32>(0.0), vec3<f32>(1.0)));

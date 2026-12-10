@@ -193,6 +193,23 @@ describe('Adaptive 1:1 surface panning invariants', () => {
     camera.pan(200, 0, false, { canvasWidth: W, canvasHeight: H });
     assert.ok(camera.getPosition().x < before.pos.x, 'inward pan must still move');
     assert.equal(camera.getRelativeToEyeFrame().isAvailable(), true);
+
+    // Pose well inside envelope (LIMIT - 20) with orbitCenter near boundary (LIMIT - 1):
+    // a -50 px pan (~+6.9 m) keeps position/target inside LIMIT while pushing orbitCenter past LIMIT (#13195).
+    const pivoted = new Camera();
+    pivoted.setAspect(W / H);
+    pivoted.setPosition(LIMIT - 20, 0, 100); pivoted.setTarget(LIMIT - 20, 0, 0);
+    pivoted.setOrbitCenter({ x: LIMIT - 1, y: 0, z: 0 });
+    const pBefore = { pos: pivoted.getPosition(), target: pivoted.getTarget() };
+    pivoted.pan(-50, 0, true, { canvasWidth: W, canvasHeight: H });
+    assert.deepEqual(pivoted.getPosition(), pBefore.pos, 'pan pushing orbitCenter past RTE limit must be refused');
+    assert.deepEqual(pivoted.getTarget(), pBefore.target);
+    assert.equal(pivoted.update(16), false, 'refused orbitCenter-boundary pan must not seed inertia');
+    pivoted.setOrbitCenter(null);
+    pivoted.pan(-50, 0, false, { canvasWidth: W, canvasHeight: H });
+    const controlDx = pivoted.getPosition().x - pBefore.pos.x;
+    assert.ok(controlDx > 1 && controlDx < 15, `control pan must stay inside LIMIT (dx=${controlDx.toFixed(2)} m)`);
+    assert.ok(pivoted.getPosition().x < LIMIT, 'position stays strictly inside LIMIT without orbitCenter');
   });
 
   it('5,000 randomized adversarial pan/orbit/zoom/projection sequences: <= 0.5 px surface drift, 0 non-finite/RTE violations', () => {

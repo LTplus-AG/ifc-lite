@@ -31,6 +31,7 @@ import {
   usableOrthoSize,
 } from './camera-guards.js';
 import { targetDepthFloor } from './camera-zoom.js';
+import { MAX_RTE_SOURCE_ABS_METRES } from './relative-to-eye.js';
 
 export interface PanOptions {
   /** Viewport height in CSS pixels (`rect.height`, #5383) for exact 1:1 cursor tracking. */
@@ -193,4 +194,32 @@ export function computePanOffset(
     z: -basis.right.z * worldDx + basis.up.z * worldDy,
   };
   return areFiniteNumbers(offset.x, offset.y, offset.z) ? offset : null;
+}
+
+function pointMagnitude(p: Vec3): number {
+  return areFiniteNumbers(p.x, p.y, p.z)
+    ? Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z))
+    : Infinity;
+}
+
+function canAdmitTranslatedPoint(before: Vec3, offset: Vec3): boolean {
+  const nextMag = pointMagnitude({ x: before.x + offset.x, y: before.y + offset.y, z: before.z + offset.z });
+  if (nextMag <= MAX_RTE_SOURCE_ABS_METRES) return true;
+  const beforeMag = pointMagnitude(before);
+  return Number.isFinite(nextMag) && Number.isFinite(beforeMag) && nextMag < beforeMag;
+}
+
+/**
+ * Atomic `#7493` RTE envelope gate for `CameraControls.pan`: verifies every
+ * point `translateAll` moves (`position`, `target`, and `orbitCenter` when set)
+ * stays within `MAX_RTE_SOURCE_ABS_METRES` or strictly recovers inward.
+ */
+export function canAdmitPanTranslation(
+  camera: { position: Vec3; target: Vec3 },
+  orbitCenter: Vec3 | null,
+  offset: Vec3,
+): boolean {
+  return canAdmitTranslatedPoint(camera.position, offset)
+    && canAdmitTranslatedPoint(camera.target, offset)
+    && (!orbitCenter || canAdmitTranslatedPoint(orbitCenter, offset));
 }

@@ -15,7 +15,6 @@
 import type { Vec3 } from './types.js';
 import {
   acceptZoomStep,
-  canAdmitZoomPose,
   captureZoomState,
   computeOrthoZoomSize,
   computePerspectiveZoomStep,
@@ -24,7 +23,7 @@ import {
   zoomPerspective,
 } from './camera-zoom.js';
 import { computeOrbitStep } from './camera-orbit-frame.js';
-import { computePanOffset, type PanOptions } from './camera-pan.js';
+import { canAdmitPanTranslation, computePanOffset, type PanOptions } from './camera-pan.js';
 import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { CameraInternalState } from './camera-state.js';
 import {
@@ -143,19 +142,7 @@ export class CameraControls {
     if (this.interactionMode === 'orbit' || this.interactionMode === 'none') return false;
 
     const offset = computePanOffset(this.state, deltaX, deltaY, options);
-    if (!offset) return false;
-
-    const nextPosition = {
-      x: this.state.camera.position.x + offset.x,
-      y: this.state.camera.position.y + offset.y,
-      z: this.state.camera.position.z + offset.z,
-    };
-    const nextTarget = {
-      x: this.state.camera.target.x + offset.x,
-      y: this.state.camera.target.y + offset.y,
-      z: this.state.camera.target.z + offset.z,
-    };
-    if (!canAdmitZoomPose({ position: nextPosition, target: nextTarget }, this.state.camera)) {
+    if (!offset || !canAdmitPanTranslation(this.state.camera, this.orbitCenter, offset)) {
       return false;
     }
 

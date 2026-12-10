@@ -8,10 +8,11 @@
  * {@link runClashWithWorkers}.
  */
 
+import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
 import { yieldSlice } from './clash-catalog';
 import {
+  appendFlatElementToArena,
   computeExactElementAabb,
-  decodeFlatElementGeometry,
   type ClashCatalog,
 } from './clash-catalog-geom';
 import {
@@ -24,7 +25,8 @@ import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const INST_BIT = 0x8000_0000;
 export const CHUNK_MAX_PAIRS = 2_048;
-export const CHUNK_MAX_FLAT_BYTES = 4 * 1024 * 1024;
+const IS_FIREFOX = typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent ?? '');
+export const CHUNK_MAX_FLAT_BYTES = (IS_FIREFOX ? 2 : 4) * 1024 * 1024;
 const PACK_SLICE_MS = 2;
 
 export interface ChunkSpec {
@@ -126,7 +128,13 @@ export async function partitionPageIntoChunks(
   signal?: AbortSignal,
 ): Promise<PartitionedPage> {
   const pairCount = pairs.length >>> 1;
-  const filtered: Array<{ a: number; b: number; ord: number; lo: number; hi: number; cellKey: number }> = [];
+  const fA = new Uint32Array(pairCount);
+  const fB = new Uint32Array(pairCount);
+  const fOrd = new Uint32Array(pairCount);
+  const fLo = new Uint32Array(pairCount);
+  const fHi = new Uint32Array(pairCount);
+  const fCell = new Uint32Array(pairCount);
+  let fCount = 0;
   const exactBoxCache = new Map<number, Float64Array | null>();
   let excludedExactExamined = 0;
   let sliceStart = performance.now();
@@ -182,8 +190,13 @@ export async function partitionPageIntoChunks(
     const cx = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa] + aabbs[oa + 3]) * 0.5 - baseX) * invCell) || 0));
     const cy = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 1] + aabbs[oa + 4]) * 0.5 - baseY) * invCell) || 0));
     const cz = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 2] + aabbs[oa + 5]) * 0.5 - baseZ) * invCell) || 0));
-    const cellKey = cz * 1_048_576 + cy * 1024 + cx;
-    filtered.push({ a, b, ord: startOrdinal + k, lo, hi, cellKey });
+    fA[fCount] = a;
+    fB[fCount] = b;
+    fOrd[fCount] = startOrdinal + k;
+    fLo[fCount] = lo;
+    fHi[fCount] = hi;
+    fCell[fCount] = (cz << 20) | (cy << 10) | cx;
+    fCount += 1;
   }
 
   if (performance.now() - sliceStart >= PACK_SLICE_MS) {
@@ -191,7 +204,9 @@ export async function partitionPageIntoChunks(
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     sliceStart = performance.now();
   }
-  filtered.sort((x, y) => (x.cellKey - y.cellKey) || (x.lo - y.lo) || (x.hi - y.hi));
+  const order = new Uint32Array(fCount);
+  for (let i = 0; i < fCount; i += 1) order[i] = i;
+  order.sort((x, y) => (fCell[x] - fCell[y]) || (fLo[x] - fLo[y]) || (fHi[x] - fHi[y]));
 
   const chunks: ChunkSpec[] = [];
   let curA: number[] = [];
@@ -214,14 +229,17 @@ export async function partitionPageIntoChunks(
     seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0;
   };
 
-  for (let i = 0; i < filtered.length; i += 1) {
+  for (let i = 0; i < fCount; i += 1) {
     if ((i & 2047) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
       await yieldSlice();
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
       sliceStart = performance.now();
     }
-    const item = filtered[i];
-    const pairBytes = estimatePairBytes(catalog, item.a, item.b);
+    const idx = order[i];
+    const ia = fA[idx];
+    const ib = fB[idx];
+    const iOrd = fOrd[idx];
+    const pairBytes = estimatePairBytes(catalog, ia, ib);
     if (pairBytes > MAX_SINGLE_PAIR_BYTES) {
       throw new Error(
         `Element pair exceeds the ${Math.round(MAX_SINGLE_PAIR_BYTES / (1024 * 1024))} MiB single-pair memory budget (${Math.round(pairBytes / (1024 * 1024))} MiB estimated).`,
@@ -230,9 +248,9 @@ export async function partitionPageIntoChunks(
     if (pairBytes > OVERSIZED_PAIR_THRESHOLD_BYTES) {
       flush();
       chunks.push({
-        pairsA: [item.a],
-        pairsB: [item.b],
-        origIdxs: [item.ord],
+        pairsA: [ia],
+        pairsB: [ib],
+        origIdxs: [iOrd],
         estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + pairBytes,
         oversized: true,
       });
@@ -240,33 +258,34 @@ export async function partitionPageIntoChunks(
     }
 
     let addedFlat = 0;
-    if (catalog.kind[item.a] === 0 && !seenFlat.has(item.a)) addedFlat += catalog.approxTris[item.a] * 48;
-    if (catalog.kind[item.b] === 0 && !seenFlat.has(item.b) && item.b !== item.a) addedFlat += catalog.approxTris[item.b] * 48;
+    if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) addedFlat += catalog.approxTris[ia] * 48;
+    if (catalog.kind[ib] === 0 && !seenFlat.has(ib) && ib !== ia) addedFlat += catalog.approxTris[ib] * 48;
 
     if (curA.length > 0 && (curA.length >= CHUNK_MAX_PAIRS || curFlatBytes + addedFlat > CHUNK_MAX_FLAT_BYTES)) {
       flush();
     }
-    if (catalog.kind[item.a] === 0 && !seenFlat.has(item.a)) {
-      seenFlat.add(item.a);
-      curFlatBytes += catalog.approxTris[item.a] * 48;
+    if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) {
+      seenFlat.add(ia);
+      curFlatBytes += catalog.approxTris[ia] * 48;
     }
-    if (catalog.kind[item.b] === 0 && !seenFlat.has(item.b)) {
-      seenFlat.add(item.b);
-      curFlatBytes += catalog.approxTris[item.b] * 48;
+    if (catalog.kind[ib] === 0 && !seenFlat.has(ib)) {
+      seenFlat.add(ib);
+      curFlatBytes += catalog.approxTris[ib] * 48;
     }
     if (pairBytes > curMaxPairBytes) curMaxPairBytes = pairBytes;
-    curA.push(item.a);
-    curB.push(item.b);
-    curOrd.push(item.ord);
+    curA.push(ia);
+    curB.push(ib);
+    curOrd.push(iOrd);
   }
   flush();
   return { chunks, excludedExactExamined };
 }
 
-/** Time-sliced chunk geometry packer (transfers only unique flat meshes & 68 B inst records). */
+/** Time-sliced chunk geometry packer (reuses one decode arena -> zero per-mesh GC garbage). */
 export async function packChunkBuffers(
   catalog: ClashCatalog,
   chunk: ChunkSpec,
+  arena: CompactDecodeArena,
   signal?: AbortSignal,
 ) {
   const localMap = new Map<number, number>();
@@ -294,9 +313,14 @@ export async function packChunkBuffers(
 
   const m = globalElems.length;
   const elemSlots = new Uint32Array(m);
-  const decodedFlats: Array<{ positions: Float32Array; indices: Uint32Array }> = [];
+  let flatCount = 0;
+  for (let i = 0; i < m; i += 1) if (catalog.kind[globalElems[i]] === 0) flatCount += 1;
+  const flatPosRanges = new Uint32Array(flatCount * 2);
+  const flatIdxRanges = new Uint32Array(flatCount * 2);
   const instList: number[] = [];
-  let totalFlatPos = 0, totalFlatIdx = 0;
+  arena.posLen = 0;
+  arena.idxLen = 0;
+  let flatSlot = 0;
   let sliceStart = performance.now();
 
   for (let i = 0; i < m; i += 1) {
@@ -307,13 +331,21 @@ export async function packChunkBuffers(
     }
     const g = globalElems[i];
     if (catalog.kind[g] === 0) {
-      const flatSlot = decodedFlats.length;
       elemSlots[i] = flatSlot;
       const parts = catalog.flatParts[g];
-      const geom = parts ? decodeFlatElementGeometry(parts) : { positions: new Float32Array(0), indices: new Uint32Array(0) };
-      decodedFlats.push(geom);
-      totalFlatPos += geom.positions.length;
-      totalFlatIdx += geom.indices.length;
+      if (parts) {
+        const span = appendFlatElementToArena(parts, arena);
+        flatPosRanges[flatSlot * 2] = span.posStart;
+        flatPosRanges[flatSlot * 2 + 1] = span.posLen;
+        flatIdxRanges[flatSlot * 2] = span.idxStart;
+        flatIdxRanges[flatSlot * 2 + 1] = span.idxLen;
+      } else {
+        flatPosRanges[flatSlot * 2] = arena.posLen;
+        flatPosRanges[flatSlot * 2 + 1] = 0;
+        flatIdxRanges[flatSlot * 2] = arena.idxLen;
+        flatIdxRanges[flatSlot * 2 + 1] = 0;
+      }
+      flatSlot += 1;
     } else {
       const instSlot = instList.length;
       elemSlots[i] = (INST_BIT | instSlot) >>> 0;
@@ -321,18 +353,8 @@ export async function packChunkBuffers(
     }
   }
 
-  const flatPositions = new Float32Array(totalFlatPos);
-  const flatPosRanges = new Uint32Array(decodedFlats.length * 2);
-  const flatIndices = new Uint32Array(totalFlatIdx);
-  const flatIdxRanges = new Uint32Array(decodedFlats.length * 2);
-  let pOff = 0, iOff = 0;
-  for (let f = 0; f < decodedFlats.length; f += 1) {
-    const g = decodedFlats[f];
-    flatPosRanges[f * 2] = pOff; flatPosRanges[f * 2 + 1] = g.positions.length;
-    flatPositions.set(g.positions, pOff); pOff += g.positions.length;
-    flatIdxRanges[f * 2] = iOff; flatIdxRanges[f * 2 + 1] = g.indices.length;
-    flatIndices.set(g.indices, iOff); iOff += g.indices.length;
-  }
+  const flatPositions = arena.positions.slice(0, arena.posLen);
+  const flatIndices = arena.indices.slice(0, arena.idxLen);
 
   const instProtoIds = new Uint32Array(instList.length);
   const instMat3 = new Float32Array(instList.length * 9);

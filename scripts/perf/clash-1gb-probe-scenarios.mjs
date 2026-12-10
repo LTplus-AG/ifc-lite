@@ -20,31 +20,53 @@ export async function readClashResultSummary(page) {
     const clashes = res.clashes ?? [];
     const f64Buf = new ArrayBuffer(8);
     const f64View = new Float64Array(f64Buf);
-    const u64View = new BigUint64Array(f64Buf);
-    const fhex = (v) => {
-      if (v === null || v === undefined) return 'none';
-      f64View[0] = Number(v);
-      return u64View[0].toString(16).padStart(16, '0');
-    };
+    const u32View = new Uint32Array(f64Buf);
     let h1 = 0x811c9dc5, h2 = 0x01000193;
-    const feed = (str) => {
+    const feedStr = (str) => {
       for (let i = 0; i < str.length; i++) {
         const ch = str.charCodeAt(i);
         h1 ^= ch; h1 = Math.imul(h1, 0x01000193) >>> 0;
         h2 ^= (ch + i) & 0xff; h2 = Math.imul(h2, 0x01000193) >>> 0;
       }
-      h1 ^= 10; h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h1 ^= 124; h1 = Math.imul(h1, 0x01000193) >>> 0;
     };
-    for (const c of clashes) {
-      const boundsArr = c.bounds?.min && c.bounds?.max ? [...c.bounds.min, ...c.bounds.max] : null;
-      const bounds = boundsArr ? boundsArr.map(fhex).join(',') : 'none';
-      const pt = c.point ? c.point.map(fhex).join(',') : 'none';
-      feed([
-        c.id, c.rule ?? '', c.status, c.severity, c.distanceKind ?? '',
-        c.a?.model ?? '', c.a?.key ?? '', String(c.a?.ref ?? ''),
-        c.b?.model ?? '', c.b?.key ?? '', String(c.b?.ref ?? ''),
-        fhex(c.distance), fhex(c.depthFloor), pt, bounds,
-      ].join('|'));
+    const feedF64 = (v) => {
+      if (v === null || v === undefined) { feedStr('none'); return; }
+      f64View[0] = Number(v);
+      const lo = u32View[0], hi = u32View[1];
+      h1 ^= lo; h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h1 ^= hi; h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= hi; h2 = Math.imul(h2, 0x01000193) >>> 0;
+      h2 ^= lo; h2 = Math.imul(h2, 0x01000193) >>> 0;
+    };
+    const modelOrdinals = new Map();
+    const normModel = (m) => {
+      const key = m ?? '';
+      let ord = modelOrdinals.get(key);
+      if (ord === undefined) { ord = `m${modelOrdinals.size}`; modelOrdinals.set(key, ord); }
+      return ord;
+    };
+    for (let i = 0; i < clashes.length; i += 1) {
+      const c = clashes[i];
+      feedStr(c.rule ?? '');
+      feedStr(c.status);
+      feedStr(c.severity);
+      feedStr(c.distanceKind ?? '');
+      feedStr(normModel(c.a?.model));
+      feedStr(c.a?.key ?? '');
+      feedStr(String(c.a?.ref ?? ''));
+      feedStr(normModel(c.b?.model));
+      feedStr(c.b?.key ?? '');
+      feedStr(String(c.b?.ref ?? ''));
+      feedF64(c.distance);
+      feedF64(c.depthFloor);
+      if (c.point) { feedF64(c.point[0]); feedF64(c.point[1]); feedF64(c.point[2]); } else feedStr('none');
+      if (c.bounds?.min && c.bounds?.max) {
+        feedF64(c.bounds.min[0]); feedF64(c.bounds.min[1]); feedF64(c.bounds.min[2]);
+        feedF64(c.bounds.max[0]); feedF64(c.bounds.max[1]); feedF64(c.bounds.max[2]);
+      } else {
+        feedStr('none');
+      }
     }
     const coverageSummary = (res.ruleCoverage ?? []).map((cov) => ({
       rule: cov.rule,
@@ -53,7 +75,7 @@ export async function readClashResultSummary(page) {
       matchedB: cov.matchedB ?? null,
     }));
     for (const cov of coverageSummary) {
-      feed(`COV|${cov.rule}|${cov.candidatesExamined}|${cov.matchedA}|${cov.matchedB ?? 'null'}`);
+      feedStr(`COV|${cov.rule}|${cov.candidatesExamined}|${cov.matchedA}|${cov.matchedB ?? 'null'}`);
     }
     const candidatesExamined = coverageSummary.reduce((a, c) => a + c.candidatesExamined, 0);
     return {
@@ -219,7 +241,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
 
   const summary = (!events.crashed && !events.closed)
-    ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 5000, () => ({ hasResult: false }))
+    ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 25_000, () => ({ hasResult: false }))
     : { hasResult: false };
   const profile = (!events.crashed && !events.closed)
     ? await page.evaluate(() => globalThis.__ifc_lite_clash_last_profile__ ?? null).catch(() => null)

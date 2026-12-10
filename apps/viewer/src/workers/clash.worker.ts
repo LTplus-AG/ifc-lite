@@ -80,9 +80,16 @@ export type ClashWorkerRequest =
       idxRanges: Uint32Array;
     }
   | {
-      type: 'broadInit';
+      type: 'broadSetCatalog';
       id: number;
       aabbsF64: Float64Array;
+      objectIds?: Uint32Array;
+    }
+  | { type: 'broadClearCatalog'; id: number }
+  | {
+      type: 'broadInit';
+      id: number;
+      aabbsF64?: Float64Array;
       objectIds?: Uint32Array;
       groupA: Uint32Array;
       groupB?: Uint32Array;
@@ -152,6 +159,8 @@ export type ClashWorkerResponse =
 const wasmExports = IfcWasm as ClashWasmExports;
 let wasmMemory: WebAssembly.Memory | null = null;
 let chunkWorker: ClashChunkWorkerLike | null = null;
+let cachedBroadAabbs: Float64Array | null = null;
+let cachedBroadObjectIds: Uint32Array | undefined;
 
 function currentWasmBytes(): number {
   return wasmMemory ? wasmMemory.buffer.byteLength : 0;
@@ -202,10 +211,26 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         return;
       }
 
+      if (req.type === 'broadSetCatalog') {
+        cachedBroadAabbs = req.aabbsF64;
+        cachedBroadObjectIds = req.objectIds;
+        send({ type: 'ack', id: req.id, wasmMemoryBytes: currentWasmBytes() });
+        return;
+      }
+
+      if (req.type === 'broadClearCatalog') {
+        cachedBroadAabbs = null;
+        cachedBroadObjectIds = undefined;
+        send({ type: 'ack', id: req.id, wasmMemoryBytes: currentWasmBytes() });
+        return;
+      }
+
       if (req.type === 'broadInit') {
+        const aabbs = req.aabbsF64 ?? cachedBroadAabbs;
+        if (!aabbs) throw new Error('Broad-phase catalog bounds not loaded');
         chunkWorker.broadInit(
-          req.aabbsF64,
-          req.objectIds,
+          aabbs,
+          req.objectIds ?? cachedBroadObjectIds,
           req.groupA,
           req.groupB,
           req.margin,

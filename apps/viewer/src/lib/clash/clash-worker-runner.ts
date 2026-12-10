@@ -14,6 +14,7 @@
  *   to keep peak OS RAM delta strictly under 512 MiB on 1 GB+ models.
  */
 
+import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
 import {
   DEFAULT_CLASH_SETTINGS,
   NonFiniteToleranceError,
@@ -45,14 +46,14 @@ import {
   withoutMembership,
   type RawFinding,
 } from './clash-page-reduce';
-import { ClashWorkerPool, WORKER_RECYCLE_BYTES } from './clash-worker-pool';
+import { ClashWorkerPool, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
 const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
 const U32_MAX = 0xffff_ffff;
-const BROAD_PAGE_PAIRS = 65_536;
+const BROAD_PAGE_PAIRS = 32_768;
 const PROGRESS_MIN_INTERVAL_MS = 60;
 
 export interface WorkerClashRunOutput {
@@ -113,6 +114,9 @@ export async function runClashWithWorkers(opts: {
   let droppedPairs = 0;
   let poolInitMs = 0, broadMs = 0, partitionMs = 0, packMs = 0, reduceMs = 0, chunkTotal = 0;
 
+  const chunkArena: CompactDecodeArena = { positions: new Float32Array(0), posLen: 0, indices: new Uint32Array(0), idxLen: 0 };
+  let broadCatalogOwner: ClashWorkerHandle | null = null;
+
   try {
     const tPool = performance.now();
     await pool.init(signal);
@@ -147,17 +151,23 @@ export async function runClashWithWorkers(opts: {
         ? Math.min(U32_MAX - 1, Math.max(0, Math.floor(remainingGlobal)))
         : U32_MAX;
 
-      const aabbsCopy = new Float64Array(catalog.aabbs);
-      const objIdsCopy = new Uint32Array(catalog.objectIds);
-      const gACopy = new Uint32Array(groupA);
-      const gBCopy = groupB ? new Uint32Array(groupB) : undefined;
-      const broadTransfers: Transferable[] = [aabbsCopy.buffer, objIdsCopy.buffer, gACopy.buffer];
-      if (gBCopy) broadTransfers.push(gBCopy.buffer);
-
       const broadWorker = pool.getWorker(0);
       const tBInit = performance.now();
+      if (broadCatalogOwner !== broadWorker) {
+        const aabbsCopy = new Float64Array(catalog.aabbs);
+        const objIdsCopy = new Uint32Array(catalog.objectIds);
+        await broadWorker.send(
+          { type: 'broadSetCatalog', id: 0, aabbsF64: aabbsCopy, objectIds: objIdsCopy },
+          [aabbsCopy.buffer, objIdsCopy.buffer],
+        );
+        broadCatalogOwner = broadWorker;
+      }
+      const gACopy = new Uint32Array(groupA);
+      const gBCopy = groupB ? new Uint32Array(groupB) : undefined;
+      const broadTransfers: Transferable[] = [gACopy.buffer];
+      if (gBCopy) broadTransfers.push(gBCopy.buffer);
       await broadWorker.send(
-        { type: 'broadInit', id: 0, aabbsF64: aabbsCopy, objectIds: objIdsCopy, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 },
+        { type: 'broadInit', id: 0, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 },
         broadTransfers,
       );
       broadMs += performance.now() - tBInit;
@@ -232,7 +242,7 @@ export async function runClashWithWorkers(opts: {
                 pool.reserve(spec.estimatedBytes);
 
                 const tPack = performance.now();
-                const packed = await packChunkBuffers(catalog, spec, signal);
+                const packed = await packChunkBuffers(catalog, spec, chunkArena, signal);
                 packMs += performance.now() - tPack;
                 if (signal?.aborted || pool.isDisposed() || settled) {
                   pool.release(spec.estimatedBytes);
@@ -344,6 +354,8 @@ export async function runClashWithWorkers(opts: {
   } finally {
     signal?.removeEventListener('abort', onAbort);
     pool.dispose();
+    chunkArena.positions = new Float32Array(0);
+    chunkArena.indices = new Uint32Array(0);
   }
 
   seen.clear();

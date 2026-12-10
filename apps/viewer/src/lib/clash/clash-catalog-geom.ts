@@ -7,7 +7,12 @@
  * shared-table `ClashRuleCoverage` for {@link ClashCatalog}.
  */
 
-import { absorbCompactExactBounds, decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
+import {
+  absorbCompactExactBounds,
+  decodeCompactPositionsIndices,
+  decodeCompactPositionsIndicesInto,
+  type CompactDecodeArena,
+} from '@ifc-lite/geometry/compact-shell';
 import type { CompactRef, MeshData } from '@ifc-lite/geometry';
 import type { ClashElementRef, ClashRuleCoverage } from '@ifc-lite/clash';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -71,45 +76,62 @@ export function decodeFlatElementGeometry(
   if (parts.length === 1) {
     const { mesh, placedOrigin } = parts[0];
     if (mesh.compact) {
-      const decodeOrigin = mesh.compact.origin ?? ([0, 0, 0] as const);
-      return decodeCompactPositionsIndices(mesh.compact as CompactRef, decodeOrigin, placedOrigin);
+      return decodeCompactPositionsIndices(mesh.compact as CompactRef, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin);
     }
     const apply = placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0;
-    if (!apply) {
-      return { positions: mesh.positions, indices: mesh.indices };
-    }
-    const src = mesh.positions;
-    const out = new Float32Array(src.length);
-    const ox = placedOrigin[0], oy = placedOrigin[1], oz = placedOrigin[2];
-    for (let i = 0; i + 2 < src.length; i += 3) {
-      out[i] = src[i] + ox;
-      out[i + 1] = src[i + 1] + oy;
-      out[i + 2] = src[i + 2] + oz;
-    }
-    return { positions: out, indices: mesh.indices };
+    if (!apply) return { positions: mesh.positions, indices: mesh.indices };
   }
+  const arena: CompactDecodeArena = { positions: new Float32Array(0), posLen: 0, indices: new Uint32Array(0), idxLen: 0 };
+  appendFlatElementToArena(parts, arena);
+  return { positions: arena.positions.slice(0, arena.posLen), indices: arena.indices.slice(0, arena.idxLen) };
+}
 
-  const decoded: Array<{ positions: Float32Array; indices: Uint32Array }> = [];
-  let totalPos = 0, totalIdx = 0;
-  for (const part of parts) {
-    const piece = decodeFlatElementGeometry([part]);
-    decoded.push(piece);
-    totalPos += piece.positions.length;
-    totalIdx += piece.indices.length;
-  }
-  const positions = new Float32Array(totalPos);
-  const indices = new Uint32Array(totalIdx);
-  let posOff = 0, idxOff = 0, vertBase = 0;
-  for (const piece of decoded) {
-    positions.set(piece.positions, posOff);
-    for (let i = 0; i < piece.indices.length; i += 1) {
-      indices[idxOff + i] = piece.indices[i] + vertBase;
+/**
+ * Append ONE flat element (1+ compact or f32 sub-meshes) directly into a reusable
+ * `CompactDecodeArena` with zero per-mesh `Float32Array`/`Uint32Array` allocations.
+ */
+export function appendFlatElementToArena(
+  parts: readonly FlatPartRef[],
+  arena: CompactDecodeArena,
+): { posStart: number; posLen: number; idxStart: number; idxLen: number } {
+  const posStart = arena.posLen;
+  const idxStart = arena.idxLen;
+  let vertBase = 0;
+  for (let p = 0; p < parts.length; p += 1) {
+    const { mesh, placedOrigin } = parts[p];
+    if (mesh.compact) {
+      vertBase += decodeCompactPositionsIndicesInto(mesh.compact as CompactRef, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, arena, vertBase);
+      continue;
     }
-    posOff += piece.positions.length;
-    idxOff += piece.indices.length;
-    vertBase += piece.positions.length / 3;
+    const srcPos = mesh.positions, srcIdx = mesh.indices;
+    if (arena.positions.length < arena.posLen + srcPos.length) {
+      const next = new Float32Array(Math.max(arena.posLen + srcPos.length, arena.positions.length * 2, 65536));
+      if (arena.posLen > 0) next.set(arena.positions.subarray(0, arena.posLen));
+      arena.positions = next;
+    }
+    if (arena.indices.length < arena.idxLen + srcIdx.length) {
+      const next = new Uint32Array(Math.max(arena.idxLen + srcIdx.length, arena.indices.length * 2, 65536));
+      if (arena.idxLen > 0) next.set(arena.indices.subarray(0, arena.idxLen));
+      arena.indices = next;
+    }
+    const pOff = arena.posLen, iOff = arena.idxLen;
+    if (placedOrigin[0] === 0 && placedOrigin[1] === 0 && placedOrigin[2] === 0) {
+      arena.positions.set(srcPos, pOff);
+    } else {
+      const ox = placedOrigin[0], oy = placedOrigin[1], oz = placedOrigin[2];
+      for (let i = 0; i + 2 < srcPos.length; i += 3) {
+        arena.positions[pOff + i] = srcPos[i] + ox;
+        arena.positions[pOff + i + 1] = srcPos[i + 1] + oy;
+        arena.positions[pOff + i + 2] = srcPos[i + 2] + oz;
+      }
+    }
+    if (vertBase === 0) arena.indices.set(srcIdx, iOff);
+    else for (let i = 0; i < srcIdx.length; i += 1) arena.indices[iOff + i] = srcIdx[i] + vertBase;
+    arena.posLen += srcPos.length;
+    arena.idxLen += srcIdx.length;
+    vertBase += Math.floor(srcPos.length / 3);
   }
-  return { positions, indices };
+  return { posStart, posLen: arena.posLen - posStart, idxStart, idxLen: arena.idxLen - idxStart };
 }
 
 /** Decode ONE catalog element (flat OR instanced) into exact world f32 triangles. */

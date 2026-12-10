@@ -253,6 +253,50 @@ describe('unbounded external storage primitives', () => {
     assert.equal(restored.has(998), false);
     assert.equal(restored.has(997), false);
     assert.equal(restored.has(5), true);
+
+    // Regression (#13194): stale manifest pointing into a segment whose bytes were later
+    // overwritten by a wrap-around rotation must be rejected via segment generation mismatch.
+    const staleSegs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const liveRing = new SegmentedTileCacheRing(staleSegs, 64);
+    assert.equal(liveRing.write(10, Uint8Array.from({ length: 40 }, () => 0xaa).buffer), true);
+    const staleSnapshot = liveRing.serialize();
+    // Wrap around all 3 segments so seg 0 is truncated and reused for a different tile (gen 1 -> gen 2).
+    for (let t = 11; t <= 13; t++) {
+      assert.equal(liveRing.write(t, Uint8Array.from({ length: 40 }, () => t).buffer), true);
+    }
+    const reopened = new SegmentedTileCacheRing(staleSegs, 64);
+    reopened.restore(staleSnapshot);
+    assert.equal(reopened.has(10), false, 'stale manifest entry in rotated segment must not survive restore');
+    assert.equal(reopened.read(10), null, 'must never return another tile payload for a stale manifest entry');
+
+    // Regression (#13194): short header write during rotation after truncate(0) must still evict
+    // the truncated victim's index entries, and reopening a corrupt header must preserve savedGen
+    // as a generation lower bound so a subsequent rotation never collides with the stale manifest.
+    const shortSegs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const shortRing = new SegmentedTileCacheRing(shortSegs, 64);
+    assert.equal(shortRing.write(10, Uint8Array.from({ length: 40 }, () => 0x10).buffer), true);
+    assert.equal(shortRing.write(11, Uint8Array.from({ length: 40 }, () => 0x11).buffer), true);
+    assert.equal(shortRing.write(12, Uint8Array.from({ length: 40 }, () => 0x12).buffer), true);
+    const committedSnap = shortRing.serialize();
+    const realWrite0 = shortSegs[0]!.write.bind(shortSegs[0]!);
+    shortSegs[0]!.write = () => 4; // short header write after truncate(0)
+    assert.equal(shortRing.write(13, Uint8Array.from({ length: 40 }, () => 0x13).buffer), false);
+    assert.equal(shortRing.has(10), false, 'truncated victim entry must be evicted even when header write is short');
+    assert.equal(shortRing.tileCount, 2);
+    assert.equal(shortRing.serialize().entries.some(([id]) => id === 10), false);
+    shortSegs[0]!.write = realWrite0;
+
+    // Reopen with the old committedSnap while seg 0 has no valid header on disk -> savedGen=1 preserved as floor.
+    const recovered = new SegmentedTileCacheRing(shortSegs, 64);
+    recovered.restore(committedSnap);
+    assert.equal(recovered.has(10), false, 'corrupt segment entries must be rejected on restore');
+    assert.equal(recovered.write(13, Uint8Array.from({ length: 40 }, () => 0x13).buffer), true);
+    const nextSnap = recovered.serialize();
+    assert.ok((nextSnap.segGens?.[0] ?? 0) > (committedSnap.segGens?.[0] ?? 0), 'next generation must advance past savedGen floor');
+    // Even if manifest.json still holds committedSnap, diskGen(2) != savedGen(1) must reject tile 10.
+    const staleReopen = new SegmentedTileCacheRing(shortSegs, 64);
+    staleReopen.restore(committedSnap);
+    assert.equal(staleReopen.has(10), false, 'stale manifest must never accept new tile 13 bytes as tile 10');
   });
 
   it('tile-codec roundtrips metadata/payloads and safely returns null on truncated blobs', () => {

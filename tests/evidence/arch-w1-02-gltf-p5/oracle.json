@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Count unchecked material buckets instead of distinct representation identities so the single-shape, two-colour witness reports two.",
+  "key": "rust/export/src/gltf/bounded_plan.rs",
+  "mutation": "tests/evidence/arch-w1-02-gltf-p5/distinct-unverified-identities.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

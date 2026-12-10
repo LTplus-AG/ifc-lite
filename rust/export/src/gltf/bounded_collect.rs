@@ -10,7 +10,7 @@ use crate::material_key::MaterialKey;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_processing::{process, ProcessingResult};
 
-use super::{streamed_request, Retention, StreamedMeshMeta};
+use super::bounded::{streamed_request, Retention, StreamedMeshMeta};
 use super::finish::{with_finishes, OnFinishedBatch, SparseFinishes};
 use super::material::{geom_color_key, FlatKey};
 use super::matrix::{affine_inverse, compose_world_meta};

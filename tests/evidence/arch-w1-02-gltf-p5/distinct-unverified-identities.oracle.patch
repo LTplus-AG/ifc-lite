@@ -1,0 +1,16 @@
+diff --git a/rust/export/src/gltf/bounded_plan.rs b/rust/export/src/gltf/bounded_plan.rs
+--- a/rust/export/src/gltf/bounded_plan.rs
++++ b/rust/export/src/gltf/bounded_plan.rs
+@@ -126,7 +126,11 @@
+     let mut materials = Vec::new();
+     let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
+     let mut stats = GltfStats {
+-        unverified_instance_groups: rep_groups.len(),
++        unverified_instance_groups: rep_groups
++            .keys()
++            .map(|&(rid, _)| rid)
++            .collect::<FxHashSet<u128>>()
++            .len(),
+         ..GltfStats::default()
+     };
+     let (mut pos_len, mut norm_len, mut idx_len) = (0u64, 0u64, 0u64);

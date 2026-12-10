@@ -196,18 +196,30 @@ describe('nothing shown (#11813 review)', () => {
     assert.deepEqual(fit({ boundsOf: () => null }), WHOLE);
   });
 
-  it('frames only visible GPU-tessellated entities when a distant GPU entity is hidden', () => {
+  it('frames only visible GPU-tessellated entities when a distant GPU entity is hidden, and hides them in Types view', () => {
     const gpuBoxes = new Map<number, ReturnType<typeof box>>([[501, box(0, 10)], [502, box(50_000, 1)]]);
     assert.deepEqual(
       fit({
         meshes: [],
         instancedIds: [],
-        instancedDrawn: false,
+        instancedDrawn: true,
         gpuEntityIds: [501, 502],
         boundsOf: (id) => gpuBoxes.get(id) ?? null,
         visibility: { hidden: new Set([502]), isolated: null },
       }),
       box(0, 10),
+    );
+    // Types view (`instancedDrawn: false`) hides class-0 GPU entities alongside instanced occurrences.
+    assert.deepEqual(
+      fit({
+        meshes: [{ expressId: 1, ifcType: 'IfcWallType' }],
+        instancedIds: [],
+        instancedDrawn: false,
+        gpuEntityIds: [501, 502],
+        boundsOf: (id) => (id === 1 ? box(20, 2) : gpuBoxes.get(id) ?? null),
+        visibility: { hidden: new Set(), isolated: null },
+      }),
+      box(20, 2),
     );
   });
 });

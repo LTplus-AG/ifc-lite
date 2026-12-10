@@ -1148,6 +1148,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     scene.clearFlatGeometry();
     assert.equal(scene.hasGpuTessellatedBatches(), true, 'flat reshape must preserve surviving GPU-tessellated batches');
     assert.equal(destroyed, 0);
+    assert.equal(scene.getBatchedMeshes().length, 3);
+    scene.setInstancedVisible(false);
+    assert.equal(scene.getBatchedMeshes().length, 0, 'Types view hides GPU-tessellated class-0 batches from draw');
+    scene.setInstancedVisible(true);
+    assert.equal(scene.getBatchedMeshes().length, 3);
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.x, 0);
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.x, 50);
     assert.equal(scene.translateGpuTessellatedBatchEntity(b10b, 10, [0, 3, 0]), true, 'per-batch lift moves only the newly adopted batch');

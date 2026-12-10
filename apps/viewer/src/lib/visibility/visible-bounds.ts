@@ -58,7 +58,7 @@ export interface FitAllInput {
   instancedIds: Iterable<number>;
   /** False in the Types view, where the instanced pass is not drawn. */
   instancedDrawn: boolean;
-  /** Ids of GPU-tessellated entities (global ids), always drawn independently of instancing. */
+  /** Ids of GPU-tessellated class-0 entities (global ids); hidden alongside instanced pass in Types view. */
   gpuEntityIds?: Iterable<number>;
   /** IFC class of an instanced occurrence (they carry none): the #5633
    *  marker rule drops a detached cluster made only of proxies. */
@@ -116,8 +116,10 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D | null {
   let shownCandidates = 0, hiddenCandidates = 0;
   const shown = (id: number) => { const hidden = !!input.inHiddenModel?.(id); if (hidden) hiddenCandidates++; else shownCandidates++; return !hidden; }; // flat and instanced alike
   for (const mesh of input.meshes) if (shown(mesh.expressId)) take(mesh.expressId, mesh.ifcType);
-  if (input.instancedDrawn) for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
-  if (input.gpuEntityIds) for (const id of input.gpuEntityIds) if (shown(id)) take(id, input.typeOf(id));
+  if (input.instancedDrawn) {
+    for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
+    if (input.gpuEntityIds) for (const id of input.gpuEntityIds) if (shown(id)) take(id, input.typeOf(id));
+  }
   const fit = robustFitBoundsFull(boxes, { quiet: true });
   const sane = (b: BoundingBox3D | null | undefined) => (b && isSaneBounds(b) ? b : null);
   // Untrimmed (Home on a federation) past the sane span falls back to the trimmed box, never to the load-time one alone.

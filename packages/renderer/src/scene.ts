@@ -427,7 +427,7 @@ export class Scene {
 
   getBatchedMeshes(): BatchedMesh[] {
     const live = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
-    return this.gpuBatches.appendTo(this.snapshots.withAdoptedCompact(live));
+    return this.instancedVisible ? this.gpuBatches.appendTo(this.snapshots.withAdoptedCompact(live)) : this.snapshots.withAdoptedCompact(live);
   }
   addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds, this.modelTranslations)) this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.hasBatches(); }
@@ -3877,7 +3877,7 @@ export class Scene {
     if (this.geometryReleased) {
       const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
       const cpu = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, boxes, hiddenIds, isolatedIds, clip);
-      return this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+      return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpu;
     }
 
     // Full triangle-level raycast with bounding-box pre-filter
@@ -3923,7 +3923,7 @@ export class Scene {
     }
 
     const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
-    return this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+    return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;
   }
 
   /**
@@ -3974,7 +3974,7 @@ export class Scene {
     const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
     const rect = { x0, y0, x1, y1 };
     const selected = selectBoundingBoxesInRect(boxes, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
-    this.gpuBatches.selectRectInto(selected, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
+    if (this.instancedVisible) this.gpuBatches.selectRectInto(selected, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
     return selected;
   }
 }

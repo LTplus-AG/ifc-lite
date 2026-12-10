@@ -948,16 +948,24 @@ export function Viewport({
           // where global === express and the active store is the right one).
           if (scene) {
             const state = useViewerStore.getState();
-            for (const id of scene.getInstancedEntityIds()) {
-              const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
-              if (type && EXCLUDE.has(type)) continue;
-              const b = scene.getInstancedEntityBounds(id);
-              if (!b) continue;
-              if (!bounds) {
-                bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
-              } else {
-                bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
-                bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+            const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
+              for (const id of ids) {
+                const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
+                if (type && EXCLUDE.has(type)) continue;
+                const b = getBox(id);
+                if (!b) continue;
+                if (!bounds) {
+                  bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+                } else {
+                  bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
+                  bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+                }
+              }
+            };
+            if (instancedPassDrawn(state)) {
+              mergeEntityBounds(scene.getInstancedEntityIds(), (id) => scene.getInstancedEntityBounds(id));
+              if (scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+                mergeEntityBounds(scene.getGpuTessellatedEntityIds(), (id) => scene.getGpuTessellatedEntityBounds!(id));
               }
             }
           }

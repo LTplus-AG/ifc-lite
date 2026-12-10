@@ -186,7 +186,7 @@ export const geometryExportDialogsRu = {
   "geometryExport.renderVideo.fpsLabel": "Частота кадров",
   "geometryExport.renderVideo.fps": "{fps} кадров в секунду",
   "geometryExport.renderVideo.sequence": "Сохранённых видов: {views}. Кадров: {frames}, {seconds} с.",
-  "geometryExport.renderVideo.tooLong": "В последовательности больше {{max}} кадров. Сократите её или уменьшите частоту кадров.",
+  "geometryExport.renderVideo.tooLong": "В последовательности больше {max} кадров. Сократите её или уменьшите частоту кадров.",
   "geometryExport.renderVideo.noViews": "Сначала сохраните виды презентации с камерой.",
   "geometryExport.renderVideo.progress": "Кадр {frame} из {frames}: {status}",
   "geometryExport.renderVideo.exported": "Рендер-видео сохранено.",

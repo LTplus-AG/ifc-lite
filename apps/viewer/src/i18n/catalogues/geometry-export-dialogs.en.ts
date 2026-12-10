@@ -226,7 +226,7 @@ export const geometryExportDialogsEn = {
   'geometryExport.renderVideo.fpsLabel': 'Frame rate',
   'geometryExport.renderVideo.fps': '{fps} frames per second',
   'geometryExport.renderVideo.sequence': 'Saved views: {views}. Frames: {frames}, {seconds} s.',
-  'geometryExport.renderVideo.tooLong': 'The sequence exceeds {{max}} frames. Shorten it or lower the frame rate.',
+  'geometryExport.renderVideo.tooLong': 'The sequence exceeds {max} frames. Shorten it or lower the frame rate.',
   'geometryExport.renderVideo.noViews': 'Save presentation views with a camera first.',
   'geometryExport.renderVideo.progress': 'Frame {frame} of {frames}: {status}',
   'geometryExport.renderVideo.exported': 'Rendered video saved.',

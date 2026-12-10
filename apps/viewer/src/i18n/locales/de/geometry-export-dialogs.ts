@@ -179,7 +179,7 @@ export const geometryExportDialogsDe = {
   "geometryExport.renderVideo.fpsLabel": "Bildrate",
   "geometryExport.renderVideo.fps": "{fps} Bilder pro Sekunde",
   "geometryExport.renderVideo.sequence": "Gespeicherte Ansichten: {views}. Bilder: {frames}, {seconds} s.",
-  "geometryExport.renderVideo.tooLong": "Die Sequenz überschreitet {{max}} Bilder. Kürzen Sie sie oder senken Sie die Bildrate.",
+  "geometryExport.renderVideo.tooLong": "Die Sequenz überschreitet {max} Bilder. Kürzen Sie sie oder senken Sie die Bildrate.",
   "geometryExport.renderVideo.noViews": "Speichern Sie zuerst Präsentationsansichten mit einer Kamera.",
   "geometryExport.renderVideo.progress": "Bild {frame} von {frames}: {status}",
   "geometryExport.renderVideo.exported": "Gerendertes Video gespeichert.",

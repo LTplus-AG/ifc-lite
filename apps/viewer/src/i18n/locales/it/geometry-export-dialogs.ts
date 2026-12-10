@@ -180,7 +180,7 @@ export const geometryExportDialogsIt = {
   "geometryExport.renderVideo.fpsLabel": "Frequenza fotogrammi",
   "geometryExport.renderVideo.fps": "{fps} fotogrammi al secondo",
   "geometryExport.renderVideo.sequence": "Viste salvate: {views}. Fotogrammi: {frames}, {seconds} s.",
-  "geometryExport.renderVideo.tooLong": "La sequenza supera {{max}} fotogrammi. Accorciala o riduci la frequenza dei fotogrammi.",
+  "geometryExport.renderVideo.tooLong": "La sequenza supera {max} fotogrammi. Accorciala o riduci la frequenza dei fotogrammi.",
   "geometryExport.renderVideo.noViews": "Salva prima delle viste di presentazione con una camera.",
   "geometryExport.renderVideo.progress": "Fotogramma {frame} di {frames}: {status}",
   "geometryExport.renderVideo.exported": "Video renderizzato salvato.",

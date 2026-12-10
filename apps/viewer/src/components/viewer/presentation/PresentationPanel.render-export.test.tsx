@@ -55,3 +55,15 @@ it('counts every view the video plays, with the length it plays them for (#12438
   assert.equal(shown[2], String(frames), 'one frame per 1/30 s of the three steps');
   assert.equal(shown[3], (frames / 30).toFixed(1), 'the length is all three steps');
 });
+
+it('shows the interpolated frame limit for an oversized video (#12438)', async () => {
+  useViewerStore.setState({
+    ...fixtureModels(fixtureModel('model')),
+    basketViews: [{ ...view('long', camera), transitionMs: 120_000 }],
+  });
+  const [button] = videoButtons(render(<PresentationPanel />));
+  assert.ok(button && !button.disabled);
+  click(button);
+  const message = 'The sequence exceeds 1800 frames. Shorten it or lower the frame rate.';
+  await waitFor(() => document.body.textContent?.includes(message) === true, 'the dialog shows the frame limit without braces');
+});

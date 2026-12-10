@@ -35,15 +35,17 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`);
   const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
-  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } };
   const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
   const wall: MeshData = {
     expressId: 1, ifcType: 'IFCWALL', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
   };
   const door = { ...wall, expressId: 2, ifcType: 'IFCDOOR' };
-  const geometry: GeometryResult = { meshes: [wall], coordinateInfo, totalTriangles: 1, totalVertices: 3 };
-  const cpu = await encodeOpfsCpuGeometry([wall], coordinateInfo);
+  const secondWallPiece: MeshData = { ...wall, origin: [10, 0, 0] };
+  const flat = [wall, secondWallPiece];
+  const geometry: GeometryResult = { meshes: flat, coordinateInfo, totalTriangles: 2, totalVertices: 6 };
+  const cpu = await encodeOpfsCpuGeometry(flat, coordinateInfo);
   const before = useViewerStore.getState();
   t.after(() => { setGlobalRendererRef(null); useViewerStore.setState(before, true); });
   setGlobalRendererRef({ current: { getScene: () => ({ getAllInstancedMeshData: () => [door] }) } as unknown as Renderer });
@@ -67,12 +69,13 @@ END-ISO-10303-21;`);
     flatEvidence: [{ expressId: wall.expressId }],
     async readMeshes() {
       await beforeRead;
-      return decodeOpfsCpuGeometry(cpu, 1);
+      return decodeOpfsCpuGeometry(cpu, flat.length);
     },
   });
   useViewerStore.setState(fixtureModels({ ...model, geometryResult: reopened }));
   const warm = await gatherClashElements();
   assert.deepEqual(warm.elements, cold.elements);
+  assert.equal(warm.elements.find(element => element.ref === 1)?.bounds.max[0], 11);
   assert.deepEqual(warm.exclusions, cold.exclusions);
   assert.equal(reopened.meshes.length, 0, 'analysis does not replace the displayed GPU snapshot');
 
@@ -112,5 +115,14 @@ END-ISO-10303-21;`);
     assert.equal(jobPlacementIsCurrent(gathered.federationIdentity, state()), true);
     roundTripPreview();
     assert.equal(jobPlacementIsCurrent(gathered.federationIdentity, state()), false);
+  });
+
+  await t.test('a complete one-piece remesh supersedes both cached pieces of the wall', async () => {
+    const replacement: MeshData = { ...wall, origin: [20, 0, 0] };
+    state().replaceEntityMeshes(modelId, new Map([[wall.expressId, [replacement]]]));
+    const live = await gatherClashElements();
+    assert.deepEqual(live.elements.find(element => element.ref === 1)?.positions,
+      new Float32Array([20, 0, 0, 21, 0, 0, 20, 1, 0]));
+    assert.deepEqual(live.elements.find(element => element.ref === 2), warm.elements.find(element => element.ref === 2));
   });
 });

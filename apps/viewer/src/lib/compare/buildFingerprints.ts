@@ -232,8 +232,8 @@ export async function buildEntityFingerprints(
       volumeByLocalId.set(localId, mesh.geometryVolume);
     }
   }
-  // A GPU-only reopen stores the original flat and instanced evidence without
-  // reading triangle data. Live pieces win when an edited entity has new geometry.
+  // A GPU-only reopen stores the original evidence without reading triangle
+  // data. Map.has preserves resident evidence even when hashing is disabled.
   if (model.cachedFlatGeometry) for (const mesh of model.cachedFlatGeometry) {
     const localId = mesh.expressId;
     if (geometryByLocalId.has(localId) || store.entities.getTypeName(localId) === 'Unknown') continue;

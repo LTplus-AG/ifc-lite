@@ -1059,3 +1059,20 @@ it('#12980 matches resident multi-piece and instanced fingerprints after an OPFS
   assert.deepStrictEqual(federatedWarm.find(entity => entity.geometryHash === 0n)?.ref,
     { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
 });
+
+it('#12980 retains resident bounds and volume without a hash when OPFS evidence exists', async () => {
+  const store = await storeFromStep("#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);");
+  const liveBounds: EntityWorldAabb = { min: [20, 0, 0], max: [21, 1, 1] };
+  const cachedBounds: EntityWorldAabb = { min: [0, 0, 0], max: [11, 1, 1] };
+  const [wall] = await buildEntityFingerprints({
+    modelId: 'm',
+    store,
+    idOffset: 1_000_000,
+    meshes: [{ ...meshes(1_000_001, 0n)[0], geometryHash: undefined, geometryAabb: liveBounds, geometryVolume: 2 }],
+    cachedFlatGeometry: [{ expressId: 1, geometryHash: 9n, geometryAabb: cachedBounds, geometryVolume: 6 }],
+  });
+  assert.deepEqual(wall.ref, { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
+  assert.equal(wall.geometryHash, undefined);
+  assert.deepEqual(wall.aabb, liveBounds);
+  assert.equal(wall.volume, 2);
+});

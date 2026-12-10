@@ -42,8 +42,8 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       }) : geometryResult.meshes;
       let flatMeshes = resident;
       if (flat) {
-        // The backing describes the original load. Keep a newer resident
-        // piece for an edited entity and exclude entities deleted since then.
+        // Remesh publishes all replacement pieces for an entity in one update.
+        // Resident geometry supersedes that entity's cached pieces as a group.
         const edited = new Set(resident.map(mesh => mesh.expressId));
         const edits = state.getMutationView(modelId);
         flatMeshes = [];

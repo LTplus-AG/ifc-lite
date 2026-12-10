@@ -583,9 +583,9 @@ DXF exports include the visible mapped CAD vectors. Vertical section exports use
 local section coordinates; they are not map-georeferenced IFC XY drawings. DXF
 cannot embed the PDF/image raster references in this workflow, so the export
 menu lists their omission before continuing. Area, text and cloud markups are
-exported to SVG, Print, DXF and every sheet output, including the sheet PDF;
-a sheet clips them to its viewport like the drawing. Only the PDF without an
-active sheet lists them as omitted before continuing. When a sheet is active, its scale governs PDF export and the
+exported to SVG, Print, DXF and every sheet output, including the sheet PDF.
+A sheet clips them to its viewport. The PDF without an active sheet lists them
+as omitted before continuing. When a sheet is active, its scale governs PDF export and the
 dialog explains why the scale cannot be changed there.
 
 ### Choosing a drawing export

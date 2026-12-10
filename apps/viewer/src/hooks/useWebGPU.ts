@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useSyncExternalStore } from 'react';
-import { prewarmAdapterWithTimeout } from '@ifc-lite/renderer';
+import { prewarmAdapterWithTimeout } from '@ifc-lite/renderer/core';
 
 /**
  * Why WebGPU is unavailable, grouped by the remedy that actually applies —

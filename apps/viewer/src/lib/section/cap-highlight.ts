@@ -9,7 +9,7 @@
  * the element's `expressId`; the renderer recolours them from this map.
  */
 
-import { capHighlightKey, type RenderOptions } from '@ifc-lite/renderer';
+import { capHighlightKey, type RenderOptions } from '@ifc-lite/renderer/core';
 
 type Rgba = readonly [number, number, number, number];
 

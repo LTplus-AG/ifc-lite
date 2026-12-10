@@ -1329,14 +1329,14 @@ export class Renderer {
         }, (error) => this.reportUploadLoss(error));
     }
 
-    /** Model bounds for camera fitting. */
     getModelBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
         return this.modelBounds;
     }
 
     /** Bounds used by the raster and photoreal section sliders. */
     getSectionRangeBounds(options: RenderOptions): ReturnType<typeof resolveSectionPlaneFrame>['bounds'] {
-        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(), meshes: this.scene.getMeshes(),
+        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(),
+            meshes: this.scene.getMeshes().filter((mesh) => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds)),
             pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds: false, spendLogLatch: () => undefined }).bounds;
     }
     private sectionOverlayBounds() {

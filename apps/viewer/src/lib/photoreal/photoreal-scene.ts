@@ -19,7 +19,7 @@ import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
-import { clipGroupByPlanes, type PhotorealClipPlane } from './photoreal-clip.js';
+import { clipGroupByPlanes, sectionExclusionKey, type PhotorealClipPlane } from './photoreal-clip.js';
 import { instancedAnchorSample } from './photoreal-instanced-copy.js';
 import { copyPhotorealGroup } from './photoreal-group-copy.js';
 import type { PhotorealPresetId } from './photoreal-material-presets.js';
@@ -73,6 +73,7 @@ export interface PhotorealVisibility {
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
   colorOverrides?: ReadonlyMap<number, readonly [number, number, number, number]> | null;
+  sectionExcludedIds?: ReadonlySet<number>;
   clipPlanes?: readonly PhotorealClipPlane[];
   /**
    * The name-based preset for one piece (#12436). Never asked about a
@@ -263,6 +264,7 @@ function* collectSteps(
       resolved = [ov ? { ...piece, color: [ov[0], ov[1], ov[2], ov[3]] } : piece];
     }
     for (const md of resolved) {
+      if (visibility.clipPlanes?.length && visibility.sectionExcludedIds?.size && md.entityIds) yield* fingerprint.addClipOwners(md.entityIds);
       pieces.push(md);
       piecePresets.push(preset);
       pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
@@ -291,7 +293,8 @@ function* collectSteps(
 
   fingerprint.addClipPlanes(visibility.clipPlanes);
   // The walk is done: the caller may stop here when nothing changed.
-  const signature = fingerprint.value();
+  const hasClip = Boolean(visibility.clipPlanes?.length);
+  const signature = hasClip ? `${fingerprint.value()}|${sectionExclusionKey(visibility.sectionExcludedIds)}` : fingerprint.value();
   yield signature;
 
   const materials = new MaterialTable();
@@ -339,7 +342,7 @@ function* collectSteps(
     }
   }
   let triangles = 0;
-  const hasClip = Boolean(visibility.clipPlanes?.length);
+  let survivingPieces = 0;
   let bx0 = Infinity, by0 = Infinity, bz0 = Infinity;
   let bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   const include = (bounds: Bounds | null) => {
@@ -361,8 +364,9 @@ function* collectSteps(
       }
       const rawGroup = yield* copyPhotorealGroup(chunk, id, anchor, COPY_WORDS_PER_STEP, WORK_PER_STEP, PIECE_WORK);
       if (hasClip) {
-        const clipped = clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!);
+        const clipped = clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!, chunk.pieces, visibility.sectionExcludedIds);
         if (!clipped) continue;
+        survivingPieces += clipped.pieces;
         include(clipped.group.bounds);
         triangles += clipped.group.triangles;
         groups.push(clipped.group);
@@ -374,5 +378,5 @@ function* collectSteps(
     }
   }
   const bounds: Bounds | null = (hasClip ? groups.length > 0 : bx0 <= bx1) ? { min: [bx0, by0, bz0], max: [bx1, by1, bz1] } : null;
-  return { anchor, groups, signature, bounds, triangles, pieces: hasClip && triangles === 0 ? 0 : pieces.length, skippedPieces };
+  return { anchor, groups, signature, bounds, triangles, pieces: hasClip ? survivingPieces : pieces.length, skippedPieces };
 }

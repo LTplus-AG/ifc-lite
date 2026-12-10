@@ -283,3 +283,18 @@ it('includes mesh, point-cloud and Gaussian bounds in the Render section range (
     const range = renderer.getSectionRangeBounds({ sectionPlane: { axis: 'down', position: 50, enabled: true } });
     assert.deepEqual(range, { min: { x: 0, y: -20, z: 0 }, max: { x: 10, y: 30, z: 10 } });
 });
+
+
+it('uses only visible individual meshes for the fallback section range (#13025)', () => {
+    const mesh = (expressId: number, x: number) => ({ expressId, bounds: { min: [x, 0, 0], max: [x + 10, 10, 10] } });
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [], getMeshes: () => [mesh(1, 0), mesh(2, 100)] },
+        pointCloudRenderer: null,
+        gaussianLayer: { getBounds: () => null },
+    });
+    const range = renderer.getSectionRangeBounds({
+        sectionPlane: { axis: 'side', position: 50, enabled: true },
+        isolatedIds: new Set([1]),
+    });
+    assert.deepEqual(range, { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } });
+});

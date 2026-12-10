@@ -58,6 +58,7 @@ export function* visibleMergedMesh(mesh: MeshData, visibility: PhotorealVisibili
   const positions = new Float32Array(Math.min(mesh.positions.length, visible * 3));
   const normals = new Float32Array(positions.length);
   const filtered = new Uint32Array(visible);
+  const filteredOwners = new Uint32Array(positions.length / 3);
   let vertices = 0;
   let written = 0;
   for (let i = 0; i < indices.length; i += 3) {
@@ -71,6 +72,7 @@ export function* visibleMergedMesh(mesh: MeshData, visibility: PhotorealVisibili
             positions[target + axis] = mesh.positions[source + axis];
             normals[target + axis] = mesh.normals[source + axis];
           }
+          filteredOwners[vertices] = entityIds[v];
           remap[v] = ++vertices;
         }
         filtered[written++] = remap[v] - 1;
@@ -78,7 +80,7 @@ export function* visibleMergedMesh(mesh: MeshData, visibility: PhotorealVisibili
     }
     if (i % 24_576 === 24_573) yield;
   }
-  return { ...mesh, positions: positions.subarray(0, vertices * 3), normals: normals.subarray(0, vertices * 3), indices: filtered };
+  return { ...mesh, positions: positions.subarray(0, vertices * 3), normals: normals.subarray(0, vertices * 3), indices: filtered, entityIds: filteredOwners.subarray(0, vertices) };
 }
 
 function colorBucketKey(c: readonly [number, number, number, number]): string {
@@ -146,6 +148,7 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
     const positions = new Float32Array(Math.min(mesh.positions.length, tris.length * 3));
     const normals = new Float32Array(positions.length);
     const filtered = new Uint32Array(tris.length);
+    const filteredOwners = new Uint32Array(positions.length / 3);
     let vertices = 0;
     for (let k = 0; k < tris.length; k++) {
       const v = tris[k];
@@ -158,6 +161,7 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
         normals[target] = mesh.normals[source];
         normals[target + 1] = mesh.normals[source + 1];
         normals[target + 2] = mesh.normals[source + 2];
+        filteredOwners[vertices] = entityIds[v];
         remap[v] = ++vertices;
       }
       filtered[k] = remap[v] - 1;
@@ -165,7 +169,7 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
     out.push({
       ...mesh,
       color,
-      entityIds: undefined,
+      entityIds: filteredOwners.subarray(0, vertices),
       positions: positions.subarray(0, vertices * 3),
       normals: normals.subarray(0, vertices * 3),
       indices: filtered,

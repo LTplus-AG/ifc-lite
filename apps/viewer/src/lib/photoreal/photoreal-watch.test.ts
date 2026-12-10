@@ -68,6 +68,11 @@ describe('photorealBlocker', () => {
     assert.notEqual(photorealContentKey({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }, 7), base);
     const boxKey = (x: number) => photorealContentKey({ clipBox: { min: [x, 0, 0], max: [1, 1, 1], enabled: true } }, 7);
     assert.notEqual(boxKey(0), boxKey(0.00004), 'submillimetre clip-box edits invalidate Render (#13025)');
+    const section = { sectionPlane: plane(true), sectionExcludedIds: new Set([42]) };
+    const sectionKey = photorealContentKey(section, 7);
+    section.sectionExcludedIds.add(43);
+    assert.notEqual(photorealContentKey(section, 7), sectionKey, 'editing section exemptions invalidates the image (#13025)');
+
 
     assert.notEqual(photorealContentKey({ terrainClipY: 0 }, 7), base);
     const overrides = new Map<number, readonly [number, number, number, number]>([[1, [1, 0, 0, 1]]]);

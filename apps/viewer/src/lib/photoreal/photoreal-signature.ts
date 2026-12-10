@@ -123,10 +123,16 @@ export class PhotorealSignature {
     return this.end(md, scene);
   }
 
+  *addClipOwners(owners: Uint32Array): Generator<void> {
+    this.mix(owners.length);
+    yield* this.mixLarge(owners);
+  }
+
   addClipPlanes(planes: readonly PhotorealClipPlane[] | undefined): void {
     if (!planes?.length) return;
     this.mix(planes.length);
     for (const p of planes) {
+      this.mix(p.box ? 1 : 0);
       this.mix(p.normal[0]);
       this.hash ^= this.hash >>> 16;
       this.mix(p.normal[1]);

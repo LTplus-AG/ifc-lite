@@ -25,7 +25,7 @@ import { photorealClipKey } from './photoreal-clip.js';
  */
 export type PhotorealBlocker = 'section' | 'world' | 'empty';
 
-type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY' | 'buildingRotation'>;
+type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY' | 'buildingRotation' | 'sectionExcludedIds'>;
 type ColorOverrides = ReadonlyMap<number, readonly [number, number, number, number]> | null | undefined;
 
 const SMALL_VISIBILITY_LIMIT = 32;

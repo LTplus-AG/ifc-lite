@@ -295,6 +295,32 @@ describe('collectPhotorealScene', () => {
     assert.equal(empty.bounds, null);
   });
 
+  it('keeps section-excluded owners and reports only surviving pieces (#13025)', () => {
+    const outside = triangle(42, [3, 0, 0], grey);
+    const inside = triangle(7, [-3, 0, 0], grey);
+    const plane = { normal: [1, 0, 0], distance: 0 } as const;
+    const source = sourceOf([inside, outside]);
+    const clipped = collectPhotorealScene(source, { clipPlanes: [plane] });
+    assert.equal(clipped.pieces, 1, 'the clipped-out piece shared the surviving material group');
+    const excluded = { clipPlanes: [plane], sectionExcludedIds: new Set([42]) };
+    const exempted = collectPhotorealScene(source, excluded, clipped);
+    assert.equal(exempted.pieces, 2);
+    assert.notEqual(exempted.signature, clipped.signature);
+    assert.equal(collectPhotorealScene(source, { ...excluded, clipPlanes: [{ ...plane, box: true }] }).pieces, 1);
+
+    const merged: MeshData = {
+      ...outside,
+      expressId: 7,
+      entityIds: new Uint32Array([42, 42, 42]),
+    };
+    const mergedScene = collectPhotorealScene(sourceOf([merged]), {
+      ...excluded,
+      isolatedIds: new Set([42]),
+      colorOverrides: new Map([[42, red]]),
+    });
+    assert.equal(mergedScene.triangles, 1, 'the merged triangle keeps its owner after visibility and colour splitting');
+  });
+
   it('drops a triangle clipped down to an edge (#13025)', () => {
     const tri = triangle(1, [0, 0, 0], grey, { positions: new Float32Array([0, 0, 0, 0, 1, 0, 1, 0, 0]) });
     const result = collectPhotorealScene(sourceOf([tri]), { clipPlanes: [{ normal: [1, 0, 0], distance: 0 }] });

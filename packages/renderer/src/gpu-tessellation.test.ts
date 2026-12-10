@@ -859,6 +859,169 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     }
   });
 
+  it('packs swept disks, revolved solids, and surface-curve sweeps with bounds, frame modes, and fallback guards', () => {
+    assert.equal(typeof gpuTess.packSweptDisks, 'function');
+    assert.equal(typeof gpuTess.packRevolvedSolids, 'function');
+    assert.equal(typeof gpuTess.packSurfaceCurveSweeps, 'function');
+
+    const disks = gpuTess.packSweptDisks([
+      // Solid open tube (3 stations, 12 segs -> 3*12 + 2 = 38 verts, (2*12*2 + 2*12)*3 = 216 indices)
+      { entityId: 900, points: [0, 0, 0, 0, 0, 2, 1, 0, 4], radius: 0.1, segments: 12, transform: IDENTITY_3X4 },
+      // Hollow closed preframed torus-like run with closing duplicate & mitre-stretched axes (5 raw -> 4 stations)
+      {
+        entityId: 901, points: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0], radius: 0.2, innerRadius: 0.1, segments: 8, closed: true,
+        uAxes: [0, 0, 3, 0, 0, 1, 0, 0, 1, 0, 0, 1], vAxes: [0, 1, 0, -1, 0, 0, 0, -1, 0, 1, 0, 0], transform: IDENTITY_3X4,
+      },
+      // Fallbacks: < 2 stations, inner >= outer, odd coords, singular transform, non-finite radius, closed 2-station, subnormal innerR
+      { entityId: 910, points: [0, 0, 0], radius: 0.1, segments: 8, transform: IDENTITY_3X4 },
+      { entityId: 911, points: [0, 0, 0, 0, 0, 1], radius: 0.1, innerRadius: 0.1, segments: 8, transform: IDENTITY_3X4 },
+      { entityId: 912, points: [0, 0, 0, 1, 2], radius: 0.1, segments: 8, transform: IDENTITY_3X4 },
+      { entityId: 913, points: [0, 0, 0, 0, 0, 1], radius: 0.1, segments: 8, transform: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
+      { entityId: 914, points: [0, 0, 0, 0, 0, 1], radius: Number.NaN, segments: 8, transform: IDENTITY_3X4 },
+      { entityId: 915, points: [0, 0, 0, 1, 0, 0], radius: 0.1, segments: 8, closed: true, transform: IDENTITY_3X4 },
+      { entityId: 916, points: [0, 0, 0, 0, 0, 1], radius: 0.1, innerRadius: 1e-40, segments: 8, transform: IDENTITY_3X4 },
+    ]);
+    assert.equal(disks.count, 2);
+    assert.equal(disks.totalStations, 7);
+    assert.equal(disks.totalRingWork, 36 + 64);
+    assert.equal(disks.spans[0]!.vertexCount, 38);
+    assert.equal(disks.spans[0]!.indexCount, 216);
+    assert.equal(disks.spans[1]!.vertexCount, 64);
+    // Stretched uAxis length 3 + vAxis length 1 pads radius 0.2 by at least 0.8 (exceeding old 1.5x = 0.3).
+    assert.ok(disks.spans[1]!.boundsMax[2] >= 0.79);
+    // Explicit hollow flag bit (4) + preframed (2) + closed (1) = 7 on second descriptor.
+    assert.equal(new Uint32Array(disks.descriptors)[28 + 8], 7);
+    assert.deepEqual(disks.fallbackIndices, [2, 3, 4, 5, 6, 7, 8]);
+
+    const rev = gpuTess.packRevolvedSolids([
+      // Partial revolution (90 deg, 8 segs, 4-vert square)
+      { entityId: 920, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 2, 0], angle: Math.PI / 2, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      // Full revolution with 1 hole (unit-normalized axisDirection)
+      { entityId: 921, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 },
+      // Fallbacks: zero axisDir, zero angle partial, partial with hole, out-of-XY axis, TDR segments > 512, hole outside outer
+      { entityId: 930, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 931, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 0, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 932, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 933, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 1], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 934, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 600, fullCircle: true, transform: IDENTITY_3X4 },
+      { entityId: 935, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[5, 5, 6, 5, 6, 6, 5, 6]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
+    ]);
+    assert.equal(rev.count, 2);
+    assert.deepEqual(rev.fallbackIndices, [2, 3, 4, 5, 6, 7]);
+    const rf = new Float32Array(rev.descriptors);
+    assert.ok(Math.abs(rf[17]! - 1) < 1e-6); // axisDirection normalized from [0,2,0] to [0,1,0]
+
+    const surf = gpuTess.packSurfaceCurveSweeps([
+      // Open projected-roll sweep
+      { entityId: 940, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 0, 5, 0], rollMode: 'projected', rollVector: [1, 0, 0], transform: IDENTITY_3X4 },
+      // Closed 90° square frame with closing duplicate (5 raw -> 4 stations, mitre corners stretched by sqrt(2))
+      { entityId: 941, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0], rollMode: 'projected', rollVector: [0, 0, 1], closed: true, transform: IDENTITY_3X4 },
+      // Fallbacks: < 2 stations, non-empty hole, non-finite point, closed 2-station
+      { entityId: 950, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0], transform: IDENTITY_3X4 },
+      { entityId: 951, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
+      { entityId: 952, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, Number.POSITIVE_INFINITY, 0, 1], transform: IDENTITY_3X4 },
+      { entityId: 953, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, 1, 0, 0], closed: true, transform: IDENTITY_3X4 },
+    ]);
+    assert.equal(surf.count, 2);
+    assert.deepEqual(surf.fallbackIndices, [2, 3, 4, 5]);
+    // Projected roll along +Y with ref +X puts perp1 = +X, perp2 = +Y x +X = -Z.
+    assert.ok(Math.abs(surf.frames3d[4]! - 1) < 1e-6 && Math.abs(surf.frames3d[10]! + 1) < 1e-6);
+    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2).
+    const st2Off = 2 * 12;
+    assert.equal(surf.frames3d.length, 6 * 12);
+    assert.ok(Math.abs(Math.hypot(surf.frames3d[st2Off + 8]!, surf.frames3d[st2Off + 9]!, surf.frames3d[st2Off + 10]!) - Math.SQRT2) < 1e-4);
+
+    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in both packers.
+    const ringCircle = (n: number, r: number, cx = 0) => Array.from({ length: n * 2 }, (_, k) => {
+      const a = (2 * Math.PI * Math.floor(k / 2)) / n;
+      return k % 2 === 0 ? cx + r * Math.cos(a) : r * Math.sin(a);
+    });
+    const bigOuter = ringCircle(2000, 10, 15);
+    const bigHole = ringCircle(2000, 5, 15);
+    const arbBig = gpuTess.packArbitraryExtrusions([{ entityId: 960, outer: bigOuter, holes: [bigHole], depth: 1, transform: IDENTITY_3X4 }]);
+    assert.equal(arbBig.count, 0);
+    assert.deepEqual(arbBig.fallbackIndices, [0]);
+    const revBig = gpuTess.packRevolvedSolids([{ entityId: 961, outer: bigOuter, holes: [bigHole], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 }]);
+    assert.equal(revBig.count, 0);
+    assert.deepEqual(revBig.fallbackIndices, [0]);
+  });
+
+  it('dispatches swept disks, revolved solids, and surface-curve sweeps with error-scope cleanup', async () => {
+    assert.equal(typeof gpuTess.packSweptDisks, 'function');
+    assert.equal(typeof gpuTess.packRevolvedSolids, 'function');
+    assert.equal(typeof gpuTess.packSurfaceCurveSweeps, 'function');
+    const prevUsage = (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage;
+    const prevMap = (globalThis as { GPUMapMode?: unknown }).GPUMapMode;
+    const usage = { STORAGE: 0x80, VERTEX: 0x20, INDEX: 0x10, COPY_SRC: 0x04, COPY_DST: 0x08, MAP_READ: 0x01, UNIFORM: 0x40, QUERY_RESOLVE: 0x200 };
+    (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = usage;
+    (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
+    try {
+      let liveBuffers = 0;
+      const makeDevice = (opts?: { scopeError?: Record<string, GPUError | null>; maxBind?: number }) => {
+        const scopes: string[] = [];
+        const dispatched: string[] = [];
+        const dev = {
+          features: new Set<string>(),
+          limits: opts?.maxBind ? { maxStorageBufferBindingSize: opts.maxBind } : {},
+          pushErrorScope: (filter: string) => { scopes.push(filter); },
+          popErrorScope: async () => opts?.scopeError?.[scopes.pop() ?? ''] ?? null,
+          createBuffer: () => {
+            liveBuffers++; let d = false;
+            return { destroy: () => { if (!d) { d = true; liveBuffers--; } } } as unknown as GPUBuffer;
+          },
+          createShaderModule: (s: { label: string }) => ({ label: s.label }),
+          createComputePipeline: (s: { label: string }) => ({ label: s.label, getBindGroupLayout: () => ({}) }),
+          createBindGroup: () => ({}),
+          createCommandEncoder: () => ({
+            beginComputePass: () => ({
+              setPipeline: (p: { label: string }) => { dispatched.push(p.label); },
+              setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {},
+            }),
+            finish: () => ({}),
+          }),
+          queue: { writeBuffer: () => {}, submit: () => {} },
+        } as unknown as GPUDevice;
+        return { dev, dispatched };
+      };
+
+      const { dev, dispatched } = makeDevice();
+      const tess = new GpuTessellator(dev);
+      assert.equal(typeof tess.dispatchSweptDisks, 'function');
+      assert.equal(typeof tess.dispatchRevolvedSolids, 'function');
+      assert.equal(typeof tess.dispatchSurfaceCurveSweeps, 'function');
+
+      const dBatch = gpuTess.packSweptDisks([{ entityId: 1, points: [0, 0, 0, 0, 0, 3], radius: 0.1, segments: 8, transform: IDENTITY_3X4 }]);
+      const rBatch = gpuTess.packRevolvedSolids([{ entityId: 2, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 }]);
+      const sBatch = gpuTess.packSurfaceCurveSweeps([{ entityId: 3, outer: [0, 0, 1, 0, 1, 1, 0, 1], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 }]);
+
+      const dh = tess.dispatchSweptDisks(dBatch);
+      const rh = tess.dispatchRevolvedSolids(rBatch);
+      const sh = tess.dispatchSurfaceCurveSweeps(sBatch);
+      assert.equal(await dh.ready, null);
+      assert.equal(await rh.ready, null);
+      assert.equal(await sh.ready, null);
+      assert.deepEqual(dispatched, ['gpu-tess-disk-frames', 'gpu-tess-disk-tube', 'gpu-tess-revolved', 'gpu-tess-surface-sweep']);
+      dh.result.destroy(); rh.result.destroy(); sh.result.destroy();
+      assert.equal(liveBuffers, 0);
+
+      // Async WebGPU OOM rolls back buffers cleanly across all 3 sweep dispatchers.
+      for (const run of [
+        (t: GpuTessellator) => t.dispatchSweptDisks(dBatch),
+        (t: GpuTessellator) => t.dispatchRevolvedSolids(rBatch),
+        (t: GpuTessellator) => t.dispatchSurfaceCurveSweeps(sBatch),
+      ]) {
+        const h = run(new GpuTessellator(makeDevice({ scopeError: { 'out-of-memory': { message: 'sweep oom' } as GPUError } }).dev));
+        assert.equal((await h.ready)?.message, 'sweep oom');
+        assert.equal(liveBuffers, 0);
+      }
+      assert.throws(() => new GpuTessellator(makeDevice({ maxBind: 16 }).dev).dispatchSweptDisks(dBatch), RangeError);
+      assert.equal(liveBuffers, 0);
+    } finally {
+      (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
+      (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;
+    }
+  });
+
   it('exports WGSL compute shader entry points and expected layout constants', () => {
     assert.ok(meshPlacementWgsl.includes('fn placeVertices') && meshPlacementWgsl.includes('fn placeTriangles'));
     assert.ok(meshPlacementWgsl.includes('maxLocalV') && meshPlacementWgsl.includes('0x00FFFFFFu') && extrusionFastWgsl.includes('@compute') && extrusionFastWgsl.includes('floor(rawN + 0.5)') && extrusionFastWgsl.includes('floor(p2 + 0.5)'));

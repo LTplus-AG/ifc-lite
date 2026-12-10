@@ -20,7 +20,8 @@
  * everything it imports load only when the panel shows.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { AlertTriangle, CircleAlert, Info, Stethoscope } from 'lucide-react';
 import type { GeorefFindingCode, Severity } from '@ifc-lite/sdk/georef-doctor';
 import { Button } from '@/components/ui/button';
@@ -134,6 +135,22 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   // @raw-entity-enumeration-ok reads only the index's kind (lazy out-of-core or eager), never its members
   const deferToSettle = store?.entityIndex?.byType instanceof LazyByTypeMap;
   const relationshipsPending = deferToSettle && (store?.relationshipsPending ?? false);
+  const diagnosisDeps = useMemo(
+    () => [store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey] as const,
+    [store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey],
+  );
+  // Track the latest committed dependency tuple synchronously at commit time so a prior
+  // diagnosis settling between commit and passive effect cleanup cannot overwrite `running`.
+  const committedDiagnosis = useRef<readonly unknown[] | null>(diagnosisDeps);
+  useLayoutEffect(() => {
+    committedDiagnosis.current = diagnosisDeps;
+    return () => {
+      committedDiagnosis.current = null;
+    };
+  }, [diagnosisDeps]);
+  if (useChanged([diagnosisDeps]) && store) {
+    setState({ status: 'running', previous: state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous : undefined });
+  }
 
   useEffect(() => {
     // Out of core, defer the whole-model STEP scan until streaming/finalization settles
@@ -141,25 +158,25 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     // diagnostics never stall `scene.finalize` or run on a partial store.
     if (!store || relationshipsPending) return;
     let live = true;
+    const isCurrent = () => live && committedDiagnosis.current === diagnosisDeps;
     const run = () => {
-      if (!live) return;
+      if (!isCurrent()) return;
       diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
-        (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
+        (diagnosis) => { if (isCurrent()) setState({ status: 'done', diagnosis }); },
         (error) => {
           console.warn('[georef check] diagnosis failed', error);
-          if (live) setState({ status: 'failed' });
+          if (isCurrent()) setState({ status: 'failed' });
         },
       );
     };
-    setState((prev) => ({ status: 'running', previous: prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined }));
     if (!deferToSettle || isSceneSettled()) {
       run();
       return () => { live = false; };
     }
     // Run on settle OR after the settle timeout so the section never wedges on "Checking…".
-    const cancel = afterSceneSettled(() => { if (live) run(); }, () => live);
+    const cancel = afterSceneSettled(() => { if (isCurrent()) run(); }, isCurrent);
     return () => { live = false; cancel(); };
-  }, [store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey]);
+  }, [diagnosisDeps, store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId]);
 
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;

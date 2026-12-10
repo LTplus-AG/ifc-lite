@@ -17,6 +17,7 @@
  * hidden. It needs no WebHID, so the switch shows in every browser.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import { useEffect, useId, useState } from 'react';
 import { Activity, ChevronDown, ChevronUp, Copy, Unplug } from 'lucide-react';
 import { useViewerStore } from '@/store';
@@ -130,14 +131,13 @@ function WebHidOptions() {
   // visible. Reports stream at ~125Hz; pushing each one through the store
   // would be waste, so the panel pulls instead.
   const diagActive = diagOpen && !!getDiagnostics;
+  if (useChanged([diagActive, getDiagnostics])) setDiag(null);
   useEffect(() => {
-    if (!diagActive || !getDiagnostics) {
-      setDiag(null);
-      return;
-    }
-    setDiag(getDiagnostics());
-    const timer = setInterval(() => setDiag(getDiagnostics()), 100);
-    return () => clearInterval(timer);
+    if (!diagActive || !getDiagnostics) return;
+    const sample = () => setDiag(getDiagnostics());
+    const firstFrame = requestAnimationFrame(sample);
+    const timer = setInterval(sample, 100);
+    return () => { cancelAnimationFrame(firstFrame); clearInterval(timer); };
   }, [diagActive, getDiagnostics]);
 
   const copyDump = async () => {

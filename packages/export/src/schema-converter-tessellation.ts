@@ -18,7 +18,7 @@
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
  *   that loses a face or hole naming three or more distinct points (a dropped
- *   face takes its holes), or loses any loop and keeps faces that do not meet
+ *   face takes its holes), or has kept faces that do not meet
  *   every edge exactly twice: its shell is open. So is a closed set whose faces
  *   fall into patches that share no point: an IfcClosedShell is one connected
  *   shell, so each patch is a face set of the surface model;
@@ -49,7 +49,7 @@ import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-con
 import { replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
+import { indexList, loopArea, planFaces, readPoints, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -87,7 +87,7 @@ export class TessellationConversion {
   private readonly retyped = new Map<number, string>();
   private source: SourceRecords | undefined;
   private readonly pointIds = new Map<number, Map<number, number>>();
-  private readonly pointLists = new Map<number, readonly string[] | string>();
+  private readonly pointLists = new Map<number, readonly Point[] | string>();
   private readonly pending: string[] = [];
   private normals = 0;
   private tagLists = 0;
@@ -145,8 +145,8 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
-        const opened = closed === '.T.' && (why.opened || ((why.left > 0 || why.innerLeft > 0) && !sealed(why.faces, (this.points(points) as readonly string[]).length)));
+        // A declared closed set must still meet each edge twice.
+        const opened = closed === '.T.' && (why.opened || !sealed(why.faces, (this.points(points) as readonly Point[]).length));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
         this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
@@ -222,7 +222,7 @@ export class TessellationConversion {
   }
 
   /** The point list `list` as written points, or why it is not one. */
-  private points(list: number): readonly string[] | string {
+  private points(list: number): readonly Point[] | string {
     let points = this.pointLists.get(list);
     if (points === undefined) {
       points = readPoints(this.source!.slots(list)?.[0]);
@@ -260,7 +260,7 @@ export class TessellationConversion {
   private write(id: number, set: FaceSet): string {
     const slots = this.source!.slots(id)!;
     const list = slotRef(slots[0])!;
-    const points = this.points(list) as readonly string[];
+    const points = this.points(list) as readonly Point[];
     const plan = this.plan(id, this.source!.type(id)!, slots);
     if (typeof plan === 'string') throw new Error(`Cannot convert #${id} to IFC2X3: ${plan}.`);
     // The point a face's 1-based index names; the cache is per point list, so sets over one list share points.
@@ -272,20 +272,29 @@ export class TessellationConversion {
       if (pid === undefined) {
         pid = this.ids();
         used.set(at, pid);
-        lines.push(`#${pid}=IFCCARTESIANPOINT(${points[at - 1]});`);
+        lines.push(`#${pid}=IFCCARTESIANPOINT(${points[at - 1].token});`);
       }
       return pid;
     };
-    const bound = (indices: number[], outer: boolean): number => {
+    const bound = (indices: number[], outer: boolean, orientation = true): number => {
       const refs = indices.map((i) => `#${point(i)}`).join(',');
       const lid = this.ids();
       lines.push(`#${lid}=IFCPOLYLOOP((${refs}));`);
       const bid = this.ids();
-      lines.push(`#${bid}=${outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.T.);`);
+      lines.push(`#${bid}=${outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.${orientation ? 'T' : 'F'}.);`);
       return bid;
     };
     const faceIds = plan.faces.map(({ outer, inner }) => {
-      const bounds = [bound(outer, true), ...inner.map((i) => bound(i, false))];
+      const bounds = [bound(outer, true)];
+      if (inner.length > 0) {
+        const normal = loopArea(outer, points);
+        for (const hole of inner) {
+          // A hole's effective winding must oppose the outer loop.
+          const area = loopArea(hole, points);
+          const sameWinding = normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0;
+          bounds.push(bound(hole, false, !sameWinding));
+        }
+      }
       const fid = this.ids();
       lines.push(`#${fid}=IFCFACE((${bounds.map((b) => `#${b}`).join(',')}));`);
       return fid;

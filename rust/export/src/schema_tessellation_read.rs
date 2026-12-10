@@ -13,7 +13,7 @@ use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_tessellation_omit::{
     COLOUR_MAP, POLYGONAL_TEXTURE_MAP, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS, TEXTURE_MAP,
 };
-use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan};
+use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan, Point};
 
 pub(crate) const TRIANGULATED: &str = "IFCTRIANGULATEDFACESET";
 pub(crate) const POLYGONAL: &str = "IFCPOLYGONALFACESET";
@@ -41,7 +41,7 @@ pub(crate) struct Set {
     pub(crate) points: u32,
     /// The polygonal face records it names; empty for a triangulated set.
     pub(crate) face_records: Vec<u32>,
-    pub(crate) list: Rc<Vec<String>>,
+    pub(crate) list: Rc<Vec<Point>>,
     pub(crate) plan: Plan,
 }
 
@@ -157,7 +157,7 @@ impl<'a> Index<'a> {
 
     /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces.
     pub(crate) fn sets(&self) -> Vec<Set> {
-        let mut lists: HashMap<u32, Option<Rc<Vec<String>>>> = HashMap::new();
+        let mut lists: HashMap<u32, Option<Rc<Vec<Point>>>> = HashMap::new();
         let mut sets: Vec<Set> = Vec::new();
         for &id in &self.order {
             let Some((ty, slots)) = self.read_record(id) else {
@@ -194,13 +194,11 @@ impl<'a> Index<'a> {
             let Some(list) = list else { continue };
             let plan = self
                 .raw_faces(triangles, &slots)
-                .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
+                .and_then(|raw| plan_faces(&list, &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
-            // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
+            // A declared closed set must still meet each edge twice.
             let opened = closed == ".T."
-                && (plan.opened
-                    || ((plan.left > 0 || plan.inner_left > 0)
-                        && !crate::schema_tessellation::sealed(&plan.faces)));
+                && (plan.opened || !crate::schema_tessellation::sealed(&plan.faces));
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;

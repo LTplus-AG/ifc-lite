@@ -1021,10 +1021,15 @@ it('#12980 matches resident multi-piece and instanced fingerprints after an OPFS
   const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 1 } };
   const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
   const otherBox: EntityWorldAabb = { min: [500004, 19, 3000002], max: [500006, 21, 3000004] };
+  const piece: MeshData = {
+    expressId: 1,
+    positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0),
+    normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1],
+  };
   const flat: MeshData[] = [
-    { ...meshes(1, 0n)[0], geometryHash: undefined },
-    { ...meshes(1, 0n)[0], geometryAabb: box, geometryVolume: 3.125 },
-    { ...meshes(1, 9n)[0], geometryAabb: otherBox, geometryVolume: 3.125 },
+    piece,
+    { ...piece, geometryHash: 0n, geometryAabb: box, geometryVolume: 3.125 },
+    { ...piece, geometryHash: 9n, geometryAabb: otherBox, geometryVolume: 3.125 },
   ];
   const instanced = {
     instancedGeometryHashes: new Map([[2, (1n << 63n) + 7n]]),

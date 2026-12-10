@@ -78,65 +78,53 @@ export function GanttPanel() {
     seekSchedule: s.seekSchedule,
   })));
 
-  /** Last schedule-extraction error message (surfaced in the empty state). */
-  const [extractionError, setExtractionError] = useState<string | null>(null);
-  const [pendingSourceSchedule, setPendingSourceSchedule] = useState(false);
-
-  // Extract schedule data whenever the resolved data store changes.
-  useEffect(() => {
-    setPendingSourceSchedule(false);
-    if (!activeStore) {
-      if (scheduleData) setScheduleData(null);
-      setExtractionError(null);
-      return;
-    }
+  // Read the model and effective records once per source revision. Publishing
+  // to the workspace happens after commit so other schedule tools share it.
+  const extracted = useMemo(() => {
+    if (!activeStore) return null;
     const modelId = [...models].find(([, model]) => model.ifcDataStore === activeStore)?.[0]
       ?? resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
     const state = useViewerStore.getState();
     const hasPendingSchedule = !!state.scheduleData
-      && (state.scheduleIsEdited || state.scheduleData.tasks.some(t => !t.expressId || t.expressId <= 0));
+      && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
     const keepPending = hasPendingSchedule && state.scheduleSourceModelId === modelId;
     try {
       const view = getMutationViewForModel(useViewerStore, modelId);
       const extraction = extractScheduleOnDemand(activeStore, view
         ? { overlay: createEffectiveRecordOverlay(view, activeStore) } : undefined);
-
-      // CRITICAL guard: do NOT overwrite an in-memory user-edited /
-      // generated schedule with null just because the underlying
-      // IfcDataStore reference shifted (this effect re-runs when
-      // geometry finishes streaming, spatial hierarchy rebuilds, or
-      // any other store mutation changes the activeStore identity).
-      // Earlier revisions did `setScheduleData(hasSchedule ? extraction
-      // : null)` unconditionally, which silently wiped the generated
-      // schedule moments before the user clicked Export — leading to
-      // an exported IFC with no task entities and an empty Gantt on
-      // re-import. Only replace when the extraction actually has data,
-      // or when we've previously had no schedule in memory.
-      if (keepPending) {
-        setPendingSourceSchedule(extraction.hasSchedule);
-        setExtractionError(null);
-        return;
-      }
-      if (shouldApplyExtractedSchedule(extraction, hasPendingSchedule)) {
-        // New extraction wins — this is the "fresh file with a real
-        // schedule" case. Any generated tail in memory is replaced;
-        // that's intentional because we can't reconcile it with a
-        // different source.
-        setScheduleData(extraction);
-      } else if (!hasPendingSchedule) {
-        // No extraction + no pending edits → fine to clear.
-        setScheduleData(null);
-      } // else: keep whatever's in memory (generated / edited).
-      setExtractionError(null);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn('[GanttPanel] Failed to extract schedule', err);
-      if (keepPending) setPendingSourceSchedule(true);
-      else setScheduleData(null);
-      setExtractionError(message);
+      return { status: 'ready' as const, extraction, keepPending, hasPendingSchedule, mutationVersion };
+    } catch (cause) {
+      const error = cause instanceof Error ? cause.message : String(cause);
+      return { status: 'failed' as const, error, keepPending };
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeStore, activeModelId, models, mutationVersion]);
+  const extractionError = extracted?.status === 'failed' ? extracted.error : null;
+  const pendingSourceSchedule = !!extracted?.keepPending
+    && (extracted.status === 'failed' || extracted.extraction.hasSchedule);
+
+  useEffect(() => {
+    const state = useViewerStore.getState();
+    if (!extracted) {
+      if (state.scheduleData) setScheduleData(null);
+      return;
+    }
+    const modelId = [...state.models].find(([, model]) => model.ifcDataStore === activeStore)?.[0]
+      ?? resolveScheduleSourceModelId(state.models, activeModelId, '__legacy__');
+    const hasPendingSchedule = !!state.scheduleData
+      && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
+    const keepPending = hasPendingSchedule && state.scheduleSourceModelId === modelId;
+    // A commit that landed after this extraction was computed still owns the schedule.
+    if (extracted.status === 'failed') {
+      console.warn('[GanttPanel] Failed to extract schedule', extracted.error);
+      if (!keepPending) setScheduleData(null);
+    } else if (!keepPending) {
+      if (shouldApplyExtractedSchedule(extracted.extraction, hasPendingSchedule)) {
+        setScheduleData(extracted.extraction);
+      } else if (!hasPendingSchedule) {
+        setScheduleData(null);
+      }
+    }
+  }, [extracted, setScheduleData, activeStore, activeModelId]);
 
   // Drive the 3D viewport's hidden-entity set from the playback clock.
   // Registers the 'animation' overlay layer; the single compositor mounted

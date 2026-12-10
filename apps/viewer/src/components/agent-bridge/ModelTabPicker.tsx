@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { openModelTabPort } from '@/lib/agent-bridge/model-tabs';
@@ -14,13 +15,16 @@ export function ModelTabPicker({ fragment }: { fragment: string }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [waiting, setWaiting] = useState(false);
   const [tabs, setTabs] = useState<Record<string, string>>({});
-  const [available, setAvailable] = useState(false);
   const [received, setReceived] = useState(false);
-  useEffect(() => {
+  if (useChanged([fragment])) {
+    setTabs({});
+    setWaiting(false);
+    setReceived(false);
+  }
+  const subscribe = useCallback((_notify: () => void) => {
     const connection = openModelTabPort();
-    if (!connection) return;
+    if (!connection) return () => {};
     port.current = connection;
-    setAvailable(true);
     connection.onmessage = ({ data }) => {
       if (data.type === 'offer') setTabs((prev) => ({ ...prev, [data.from]: data.name }));
       const pending = attempt.current;
@@ -32,8 +36,15 @@ export function ModelTabPicker({ fragment }: { fragment: string }) {
       }
     };
     connection.postMessage({ type: 'discover' });
-    return () => { clearTimeout(timer.current); connection.postMessage({ type: 'leave' }); connection.close(); };
+    return () => {
+      clearTimeout(timer.current);
+      attempt.current = null;
+      port.current = undefined;
+      connection.postMessage({ type: 'leave' });
+      connection.close();
+    };
   }, [fragment]);
+  const available = useSyncExternalStore(subscribe, () => port.current !== undefined, () => false);
   function deliver(to: string) {
     if (attempt.current || !port.current) return;
     const id = crypto.randomUUID();

@@ -50,6 +50,7 @@ export function EntityContextMenu() {
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const [radixOpen, setRadixOpen] = useState(false);
+  if (!contextMenu.isOpen && radixOpen) setRadixOpen(false);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const mutationViewFor = useCallback((modelId: string): MutablePropertyView | null => {
     const view = getMutationView(modelId);
@@ -92,7 +93,6 @@ export function EntityContextMenu() {
   useLayoutEffect(() => {
     if (!contextMenu.isOpen) {
       wasOpenRef.current = false;
-      setRadixOpen(false);
       return;
     }
     if (!wasOpenRef.current) {

@@ -3,25 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RenderOptions } from '@ifc-lite/renderer';
-import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
-import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { photorealCollectVisibility } from './photoreal-clip.js';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
-import {
-  hasPhotorealEntity, PhotorealBlockedError, photorealBlocker, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
-} from './photoreal-watch.js';
+import { photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
+import { PhotorealSceneSync } from './photoreal-scene-sync.js';
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
 import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
 import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
+import { PhotorealFramePeriod } from './photoreal-preview-scale.js';
 
 type Vec3 = [number, number, number];
-
-/** Geometry / visibility edits within this window re-collect the scene once. */
-const REBUILD_DEBOUNCE_MS = 150;
 
 /**
  * Worker statuses whose canvas holds a presentable, denoised image: a preview
@@ -49,21 +43,35 @@ export class PhotorealSession {
   private width = 1;
   private height = 1;
   private watchFrame = 0;
-  private readonly content = new PhotorealContentWatch();
   private invalidated = false;
-  private rebuilding = false;
-  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly framePeriod = new PhotorealFramePeriod();
   private readonly abort = new AbortController();
-  private geometryEvents = 0; // scene geometry events seen; part of the content key
-  private unsubscribeGeometry: (() => void) | null = null;
-  private traced: PhotorealSceneData | undefined; // the scene the worker holds; its arrays are detached
+  private readonly scene: PhotorealSceneSync;
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
   /** When the traced view last changed: camera, light, quality, geometry or size. */
   private traceChangedAt = 0;
   private readonly stats = initialPhotorealStats();
+  /** start() completed; only a started, healthy session can be parked and resumed. */
+  private started = false;
+  /** The worker reported an error (a lost device, a failed trace). */
+  private failed = false;
+  /** Stopped but kept warm (PhotorealParking): no tracing, no overlay, no stats. */
+  private parked = false;
 
-  constructor(private readonly options: PhotorealSessionOptions) {}
+  constructor(private readonly options: PhotorealSessionOptions) {
+    this.scene = new PhotorealSceneSync({
+      options, signal: this.abort.signal, stats: this.stats,
+      disposed: () => this.disposed,
+      worker: () => this.worker,
+      blocker: (frame) => this.readBlocker(frame),
+      hide: () => { this.pauseTracing(); this.hideOverlay(); },
+      checkInvalidated: () => this.checkInvalidated(),
+      invalidate: (reason) => this.invalidate(reason),
+      fail: (error) => { this.invalidated = true; options.onError?.(error); },
+      emit: () => this.emit(),
+    });
+  }
 
   getStats(): PhotorealStats {
     const sunClamped = this.settings.sunSource === 'lighting'
@@ -76,20 +84,27 @@ export class PhotorealSession {
     const { renderer } = this.options;
     const host = renderer.getCanvas();
     const startedAt = performance.now();
-    const sceneSource = renderer.getScene();
-    this.unsubscribeGeometry = sceneSource.onGeometryChange?.(() => { this.geometryEvents++; }) ?? null;
+    this.scene.subscribe();
     const presenter = new PhotorealPresenter(host);
     this.presenter = presenter;
 
-    let scene = await this.collectInitialScene();
-    if (!scene) return;
-    let collectMs = performance.now() - startedAt;
+    // The worker loads MuTracer and opens its GPU device while the scene is
+    // collected: neither waits for the other.
     const worker = new PhotorealWorkerClient(
       presenter.canvas,
       (event) => this.onWorkerUpdate(event, startedAt),
-      (error) => this.options.onError?.(error),
+      (error) => {
+        this.failed = true;
+        this.options.onError?.(error);
+      },
     );
     this.worker = worker;
+    worker.ready.catch(() => {
+      // swallow-ok: a failed collect throws below and the caller disposes; `await worker.ready` reports startup failure
+    });
+    let scene = await this.scene.collectInitial();
+    if (!scene) return;
+    let collectMs = performance.now() - startedAt;
     try {
       await worker.ready;
     } catch (error) {
@@ -98,14 +113,14 @@ export class PhotorealSession {
     }
     if (this.disposed) return;
 
-    if (this.content.key !== this.readContentKey()) {
+    if (this.scene.content.key !== this.scene.readKey()) {
       const recollectAt = performance.now();
-      scene = await this.collectInitialScene();
+      scene = await this.scene.collectInitial();
       collectMs += performance.now() - recollectAt;
     }
     if (!scene) return;
 
-    this.setScene(worker, scene, collectMs);
+    this.scene.set(worker, scene, collectMs);
     this.stats.completedScans++;
     this.settings = this.options.settings();
     this.refreshEnvironment();
@@ -123,39 +138,56 @@ export class PhotorealSession {
     if (this.checkInvalidated()) return;
     this.syncTracing(camera);
     this.watchCamera();
+    this.started = true;
   }
 
-  private async collectInitialScene(): Promise<PhotorealSceneData | null> {
-    while (!this.disposed) {
-      const frame = this.options.renderOptions();
-      const blocker = this.readBlocker(frame);
-      if (blocker) throw new PhotorealBlockedError(blocker);
-      const revision = this.readContentRevision();
-      const sceneSource = this.options.renderer.getScene();
-      const overrides = sceneSource.getColorOverrides?.();
-      const key = photorealContentKey(frame, revision, overrides);
-      const scene = await collectPhotorealSceneAsync(sceneSource, photorealCollectVisibility(frame, sceneSource, viewerEntityType), {
-        signal: this.abort.signal, readGeometryRevision: () => this.geometryEvents,
-      });
-      if (this.disposed) return null;
-      if (key !== this.readContentKey()) continue;
-      const currentBlocker = this.readBlocker(this.options.renderOptions());
-      if (currentBlocker) throw new PhotorealBlockedError(currentBlocker);
-      if (!scene?.pieces) throw new PhotorealBlockedError('empty');
-      this.content.update(frame, revision, () => true, overrides);
-      return scene;
-    }
-    return null;
+  /** Whether park() keeps this session usable for resume(). */
+  get parkable(): boolean {
+    return this.started && !this.disposed && !this.invalidated && !this.failed;
   }
 
-  private setScene(worker: PhotorealWorkerClient, scene: PhotorealSceneData, collectMs: number): void {
-    worker.setScene(scene);
-    this.traced = scene;
-    this.stats.collectMs = collectMs;
-    this.stats.triangles = scene.triangles;
-    this.stats.groups = scene.groups.length;
-    this.stats.pieces = scene.pieces;
-    this.stats.sceneRevision++;
+  /**
+   * Stop tracing but keep the worker, its GPU device and the traced scene,
+   * so resume() can show an image again without rebuilding them. Geometry
+   * events are still counted and a scheduled rebuild completes. A scene
+   * that changes while parked is not resumed: a fresh start checks it.
+   */
+  park(): void {
+    this.parked = true;
+    if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
+    this.watchFrame = 0;
+    this.resizeObserver?.disconnect();
+    // A scheduled rebuild still runs: the content watch already took its
+    // key, so resume() would not notice the change again.
+    this.pauseTracing();
+    this.hideOverlay();
+  }
+
+  /**
+   * Trace again after park(). False when the session cannot continue (it
+   * failed, or something now blocks Render): the caller starts a new one,
+   * which reports the reason.
+   */
+  resume(): boolean {
+    if (!this.parked || !this.parkable) return false;
+    const { renderer } = this.options;
+    if (this.readBlocker(this.options.renderOptions())) return false;
+    // Geometry or visibility changed while parked: a fresh start collects
+    // the scene and rejects an empty one before Render turns on.
+    if (this.scene.rebuilding || this.scene.content.key !== this.scene.readKey()) return false;
+    this.parked = false;
+    // Settings, light and size may have changed while parked.
+    this.applySettings();
+    this.resize();
+    this.resizeObserver?.observe(renderer.getCanvas());
+    const camera = readViewerCamera(renderer);
+    this.lastCameraKey = camera.key;
+    // An unchanged view shows its finished image again at once.
+    if (this.checkInvalidated()) return false;
+    this.syncTracing(camera);
+    this.watchCamera();
+    this.emit();
+    return true;
   }
 
   private onWorkerUpdate(event: PhotorealWorkerUpdate, startedAt: number): void {
@@ -170,9 +202,9 @@ export class PhotorealSession {
       this.stats.status = event.status;
       if (PRESENTABLE.has(event.status)) {
         this.presentedKey = this.traceKey;
-        if (this.running && !this.rebuilding
+        if (this.running && !this.scene.rebuilding
             && !this.presenter?.canvas.ownerDocument.hidden && !this.readBlocker(this.options.renderOptions())
-            && this.readContentKey() === this.content.key) {
+            && this.scene.readKey() === this.scene.content.key) {
           this.showOverlay();
         }
         if (event.status === 'finished') this.stats.settleToSmoothMs = performance.now() - this.traceChangedAt;
@@ -182,8 +214,10 @@ export class PhotorealSession {
   }
 
   private watchCamera(): void {
-    const tick = () => {
+    this.framePeriod.pause();
+    const tick = (now: number) => {
       if (this.disposed || !this.worker || this.checkInvalidated()) return;
+      this.framePeriod.frame(now);
       const camera = readViewerCamera(this.options.renderer);
       if (camera.key !== this.lastCameraKey) this.lastCameraKey = camera.key;
       // Every camera change goes to the worker at once: its preview follows
@@ -202,7 +236,7 @@ export class PhotorealSession {
 
   private syncTracing(camera: ViewerCameraSnapshot): void {
     const worker = this.worker;
-    if (!worker || this.invalidated || this.rebuilding || this.presenter?.canvas.ownerDocument.hidden) return;
+    if (!worker || this.invalidated || this.scene.rebuilding || this.presenter?.canvas.ownerDocument.hidden) return;
     const key = this.imageKey();
     if (key === this.traceKey && this.running) {
       if (this.presentedKey === key && !this.presenter?.shown) this.showOverlay();
@@ -232,22 +266,9 @@ export class PhotorealSession {
     this.running = true;
     worker.run({
       revision: this.traceRevision, epoch: this.traceEpoch, camera, sun: this.lightingSun.direction, settings: this.settings,
-      width: this.width, height: this.height,
+      width: this.width, height: this.height, framePeriodMs: this.framePeriod.ms,
     });
     this.emit();
-  }
-
-  /**
-   * Scene geometry events, not the renderer's pick revision: that one also
-   * counts pick-only sources (snap curves follow the selection), which would
-   * re-collect the whole model on every click.
-   */
-  private readContentKey(frame = this.options.renderOptions()): string {
-    return photorealContentKey(frame, this.readContentRevision(), this.options.renderer.getScene().getColorOverrides?.());
-  }
-
-  private readContentRevision(): number {
-    return this.unsubscribeGeometry ? this.geometryEvents : this.options.renderer.getPickGeometryRevision();
   }
 
   private readBlocker(frame: RenderOptions): PhotorealBlocker | null {
@@ -262,15 +283,7 @@ export class PhotorealSession {
       this.invalidate(blocker);
       return true;
     }
-    const key = this.readContentKey(frame);
-    if (key !== this.content.key) {
-      const scene = this.options.renderer.getScene();
-      if (!this.content.update(frame, this.readContentRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType), scene.getColorOverrides?.())) {
-        this.pauseTracing();
-        this.hideOverlay();
-      }
-      this.scheduleRebuild();
-    }
+    this.scene.check(frame);
     return false;
   }
 
@@ -281,51 +294,6 @@ export class PhotorealSession {
     this.options.onInvalidated?.(reason);
   }
 
-  /** Coalesce edits from the first change without resetting the timer on every edit. */
-  private scheduleRebuild(): void {
-    if (this.rebuilding) return;
-    this.rebuilding = true;
-    this.rebuildTimer = setTimeout(() => { this.rebuildTimer = null; void this.rebuildScene(); }, REBUILD_DEBOUNCE_MS);
-    this.emit();
-  }
-
-  private async rebuildScene(): Promise<void> {
-    const frame = this.options.renderOptions();
-    const key = this.readContentKey(frame);
-    const startedAt = performance.now();
-    const worker = this.worker;
-    if (!worker) return;
-    let retry = false;
-    try {
-      // A geometry event that changed nothing visible (GPU paging, a count
-      // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const sceneSource = this.options.renderer.getScene();
-      const data = await collectPhotorealSceneAsync(sceneSource, photorealCollectVisibility(frame, sceneSource, viewerEntityType), {
-        signal: this.abort.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
-        readGeometryRevision: () => this.readContentRevision(),
-        onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
-      });
-      if (this.disposed || this.checkInvalidated()) return;
-      retry = key !== this.content.key;
-      if (retry) return;
-      if (data) {
-        if (data.pieces === 0) {
-          this.invalidate('empty');
-          return;
-        }
-        this.setScene(worker, data, performance.now() - startedAt);
-      }
-      this.stats.completedScans++;
-    } catch (error) {
-      if (this.disposed) return;
-      this.invalidated = true;
-      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      this.rebuilding = false;
-      if (retry) this.scheduleRebuild();
-      else if (!this.disposed) this.emit();
-    }
-  }
 
   private epochKey(): string {
     return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
@@ -367,8 +335,7 @@ export class PhotorealSession {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
-    this.unsubscribeGeometry?.();
-    if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
+    this.scene.dispose();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
     this.hideOverlay();
     this.resizeObserver?.disconnect();
@@ -378,12 +345,16 @@ export class PhotorealSession {
     this.presenter = null;
   }
 
-  private emit(): void { this.options.onStats?.(this.getStats()); }
+  private emit(): void {
+    if (!this.parked) this.options.onStats?.(this.getStats());
+  }
+
   private showOverlay(): void {
     if (!this.presenter) return;
     this.presenter.present(this.presentedKey, this.backdrop());
     this.stats.presentedSceneRevision = this.stats.sceneRevision;
   }
+
   private hideOverlay(): void { this.presenter?.hide(); }
 
   private resize(): void {

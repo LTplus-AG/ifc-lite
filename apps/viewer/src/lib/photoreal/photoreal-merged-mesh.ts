@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { photorealMaterialKey } from './photoreal-materials.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 
 /**
@@ -81,7 +82,7 @@ export function* visibleMergedMesh(mesh: MeshData, visibility: PhotorealVisibili
 }
 
 function colorBucketKey(c: readonly [number, number, number, number]): string {
-  return `${Math.round(c[0] * 1000)},${Math.round(c[1] * 1000)},${Math.round(c[2] * 1000)},${Math.round(c[3] * 1000)}`;
+  return photorealMaterialKey({ color: c });
 }
 
 /**

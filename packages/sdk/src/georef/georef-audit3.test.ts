@@ -168,6 +168,140 @@ describe('session: convention-set values are decoded the way the reader decodes 
   });
 });
 
+describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => {
+  const editDescription = (m: Awaited<ReturnType<typeof open>>) =>
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'Description', 'Survey', PropertyValueType.Label);
+
+  it.each(['', '  '])('uses the site fallback for zero offsets and a blank CRS name (%j)', async (name) => {
+    const site = BASE.replace('.ELEMENT.,$,$,$,$,$)', '.ELEMENT.,(51,0,0),(5,0,0),$,$,$)');
+    const pair = sets(100, 0).replace('1200000.', '0.').replace('400.', '0.').replace('EPSG:2056', name);
+    const m = await open('IFC2X3', `${site}\n${pair}\n${attach(100, 6)}`);
+    editDescription(m);
+    const live = m.bim.georef.get();
+    expect(live.source).toBe('IfcSite');
+    const reopened = await reparsed(m.bim);
+    expect(live.site).toEqual(reopened.site);
+    expect(comparable(live)).toEqual(comparable(reopened));
+  });
+
+  it('reads TargetCRS when there is no projected set', async () => {
+    const pair = sets(100, 0).split('\n').slice(0, 4).join('\n')
+      .replace('#100,#101,#102', '#100,#101,#102,#109');
+    const target = "#109=IFCPROPERTYSINGLEVALUE('TargetCRS',$,IFCLABEL('EPSG:2056'),$);";
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${target}\n${attach(100, 6).split('\n')[0]}`);
+    m.view().setProperty(6, 'ePSet_MapConversion', 'Eastings', 2700000, PropertyValueType.Real);
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('keeps the reader’s zero for an omitted offset when updating after an edit', async () => {
+    const pair = sets(100, 2600000).replace(',#102', '').replace('EPSG:2056', '');
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
+    editDescription(m);
+    expect(m.bim.georef.get().MapConversion?.OrthogonalHeight).toBe(0);
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
+    m.bim.georef.update({ ProjectedCRS: { Name: '' }, MapConversion: { Eastings: 2700000 } });
+    expect(m.bim.georef.get().MapConversion?.Eastings).toBe(2700000);
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('preserves an existing unnamed CRS on replace with nonzero offsets', async () => {
+    const pair = sets(100, 2600000).replace('EPSG:2056', '');
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
+    const replacement = { ...SET, ProjectedCRS: { Name: '', MapUnit: 'METRE' }, replace: true };
+    m.bim.georef.set(replacement);
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+    expect(refusal(() => m.bim.georef.set({
+      ...replacement,
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    })).code).toBe('INVALID_INPUT');
+    for (const crsUpdate of [{ Name: '' }, { Name: '', MapUnit: 'METRE' }, undefined]) {
+      const err = refusal(() => m.bim.georef.update({
+        ...(crsUpdate ? { ProjectedCRS: crsUpdate } : {}),
+        MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+      }));
+      expect(err.code).toBe('INVALID_INPUT');
+      expect(err.missing).toEqual(['ProjectedCRS.Name']);
+    }
+    m.bim.georef.update({
+      ProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    });
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('resolves a map unit label as the exported ePSet reads it', async () => {
+    const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000)}\n${attach(100, 6)}`);
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'MapUnit', 'INCH', PropertyValueType.Label);
+    expect(m.bim.georef.get().ProjectedCRS).toMatchObject({ MapUnit: 'INCH', mapUnitResolved: true });
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it.each([
+    ['ePSet_ProjectedCRS', '#109,#100,#101,#102'],
+    ['ePSet_MapConversion', '#100,#109,#101,#102'],
+  ])('refuses an overflowing offset beside a finite copy after editing %s', async (editedSet, members) => {
+    const pair = sets(100, 2600000).replace('#100,#101,#102', members);
+    const overflow = "#109=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(1.0E400),$);";
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${overflow}\n${attach(100, 6)}`);
+    m.view().setProperty(6, editedSet, 'Description', 'Survey', PropertyValueType.Label);
+    const live = m.bim.georef.get();
+    const reopened = await reparsed(m.bim);
+    expect(live.untrusted?.join(' ')).toContain('Eastings');
+    expect(live.MapConversion).toBeNull();
+    expect(reopened.MapConversion).toBeNull();
+    expect(live.ProjectedCRS?.Name).toBe('EPSG:2056');
+    expect(live.ProjectedCRS?.Name).toBe(reopened.ProjectedCRS?.Name);
+    expect(live.source).toBe(reopened.source);
+  });
+
+  it('ignores an IfcPropertyListValue aggregate in ePSet_MapConversion like the file parser', async () => {
+    const pair = sets(100, 2600000).replace(
+      "#100=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(2600000.),$);",
+      "#100=IFCPROPERTYLISTVALUE('Eastings',$,(IFCREAL(10.),IFCREAL(20.)),$);",
+    );
+    expect(pair).toContain('IFCPROPERTYLISTVALUE');
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
+    editDescription(m);
+    const live = m.bim.georef.get();
+    const reopened = await reparsed(m.bim);
+    expect(live.MapConversion?.Eastings).toBe(0);
+    expect(reopened.MapConversion?.Eastings).toBe(0);
+    expect(comparable(live)).toEqual(comparable(reopened));
+  });
+
+  it('allows updating when an earlier nonnumeric Eastings copy is overwritten by a later finite copy', async () => {
+    const pair = sets(100, 2600000).replace('#100,#101,#102', '#109,#100,#101,#102');
+    const earlierLabel = "#109=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLABEL('abc'),$);";
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${earlierLabel}\n${attach(100, 6)}`);
+    editDescription(m);
+    expect(m.bim.georef.get().untrusted).toBeUndefined();
+    expect(m.bim.georef.get().MapConversion?.Eastings).toBe(2600000);
+    m.bim.georef.update({ ProjectedCRS: { Description: 'Updated' } });
+    expect(m.bim.georef.get().ProjectedCRS?.Description).toBe('Updated');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('retains pending=true when blanking CRS Name after an IFC2X3 georef write, while generic-only edits stay pending=false', async () => {
+    const withWrite = await open('IFC2X3', BASE);
+    withWrite.bim.georef.set({
+      ProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    });
+    withWrite.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(withWrite.bim.georef.get().hasGeoreference).toBe(false);
+    expect(withWrite.bim.georef.get().pending).toBe(true);
+
+    const genericOnly = await open('IFC2X3', `${BASE}\n${sets(100, 0).replace('1200000.', '0.').replace('400.', '0.')}\n${attach(100, 6)}`);
+    genericOnly.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(genericOnly.bim.georef.get().hasGeoreference).toBe(false);
+    expect(genericOnly.bim.georef.get().pending).toBe(false);
+  });
+});
+
 describe('trust: an atom of a convention set renamed through the generic API', () => {
   it('the Eastings atom becomes `X`: get() agrees with the file or says it is untrusted, and update refuses', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 1000000)}\n${attach(100, 6)}`);

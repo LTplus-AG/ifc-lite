@@ -29,8 +29,9 @@ type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'section
 type ColorOverrides = ReadonlyMap<number, readonly [number, number, number, number]> | null | undefined;
 
 const SMALL_VISIBILITY_LIMIT = 32;
+type OverrideSnapshot = Map<number, readonly [number, number, number, number]>;
 const versions = new WeakMap<ReadonlySet<number>, { token: number; size: number; snapshot?: ReadonlySet<number> }>();
-const overrideVersions = new WeakMap<ReadonlyMap<number, readonly [number, number, number, number]>, { token: number; size: number }>();
+const overrideVersions = new WeakMap<ReadonlyMap<number, readonly [number, number, number, number]>, { token: number; snapshot: OverrideSnapshot }>();
 let nextToken = 1;
 
 function sameMembers(ids: ReadonlySet<number>, snapshot: ReadonlySet<number>): boolean {
@@ -61,12 +62,22 @@ function visibilityKey(ids: ReadonlySet<number> | null | undefined): number {
   return token;
 }
 
+function sameOverrides(overrides: ReadonlyMap<number, readonly [number, number, number, number]>, snapshot: OverrideSnapshot): boolean {
+  for (const [id, c] of overrides) {
+    const prev = snapshot.get(id);
+    if (!prev || prev[0] !== c[0] || prev[1] !== c[1] || prev[2] !== c[2] || prev[3] !== c[3]) return false;
+  }
+  return true;
+}
+
 function overrideKey(overrides: ColorOverrides): number {
   if (!overrides || overrides.size === 0) return 0;
   const previous = overrideVersions.get(overrides);
-  if (previous?.size === overrides.size) return previous.token;
+  if (previous?.snapshot.size === overrides.size && sameOverrides(overrides, previous.snapshot)) return previous.token;
   const token = nextToken++;
-  overrideVersions.set(overrides, { token, size: overrides.size });
+  const snapshot: OverrideSnapshot = new Map();
+  for (const [id, c] of overrides) snapshot.set(id, [c[0], c[1], c[2], c[3]]);
+  overrideVersions.set(overrides, { token, snapshot });
   return token;
 }
 

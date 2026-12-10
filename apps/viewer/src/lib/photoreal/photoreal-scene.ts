@@ -19,6 +19,7 @@ import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
 import { clipGroupByPlanes, type PhotorealClipPlane } from './photoreal-clip.js';
+import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
 export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
@@ -68,6 +69,7 @@ export interface PhotorealVisibility {
   ownerType?: (id: number) => string | undefined;
   colorOverrides?: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   clipPlanes?: readonly PhotorealClipPlane[];
+  materialPreset?: (md: MeshData) => PhotorealPresetId | undefined;
 }
 
 interface PendingGroup {
@@ -93,6 +95,7 @@ interface MaterialEntry {
   r: number; g: number; b: number; a: number;
   metallic: number | undefined;
   roughness: number | undefined;
+  preset: PhotorealPresetId | undefined;
   material: PhotorealMaterialInput;
   key: string;
 }
@@ -106,17 +109,17 @@ interface MaterialEntry {
 class MaterialTable {
   private readonly entries = new Map<number, MaterialEntry[]>();
 
-  get(md: MeshData): MaterialEntry {
+  get(md: MeshData, preset?: PhotorealPresetId): MaterialEntry {
     const color = md.color;
     const r = color[0], g = color[1], b = color[2], a = color[3];
     const metallic = md.material?.metallic, roughness = md.material?.roughness;
     const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
     let bucket = this.entries.get(hash);
     if (bucket) for (const e of bucket) {
-      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness) return e;
+      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness && e.preset === preset) return e;
     }
-    const material: PhotorealMaterialInput = { color, metallic, roughness };
-    const entry = { r, g, b, a, metallic, roughness, material, key: photorealMaterialKey(material) };
+    const material: PhotorealMaterialInput = { color, metallic, roughness, preset };
+    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
     if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
     bucket.push(entry);
     return entry;
@@ -219,6 +222,7 @@ function* collectSteps(
   reuse: PhotorealSceneData | undefined,
 ): Generator<string | void, PhotorealSceneData> {
   const pieces: MeshData[] = [];
+  const piecePresets: Array<PhotorealPresetId | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -232,6 +236,7 @@ function* collectSteps(
     if (!isPhotorealVisible(piece, visibility)) continue;
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
     let resolved: MeshData[];
+    const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
     if (piece.entityIds?.length) {
       resolved = yield* visibleMergedMeshes(piece, visibility);
     } else {
@@ -240,7 +245,8 @@ function* collectSteps(
     }
     for (const md of resolved) {
       pieces.push(md);
-      pieceHashes.push(fingerprint.tryAdd(md) ?? (yield* fingerprint.add(md)));
+      piecePresets.push(preset);
+      pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
       const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
       minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
       minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
@@ -259,7 +265,7 @@ function* collectSteps(
     const md = pieces[p];
     work += PIECE_WORK;
     if (work >= WORK_PER_STEP) { work = 0; yield; }
-    const { material, key } = materials.get(md);
+    const { material, key } = materials.get(md, piecePresets[p]);
     let chunks = pending.get(key);
     if (!chunks) { chunks = []; pending.set(key, chunks); }
     let chunk = chunks[chunks.length - 1];
@@ -287,9 +293,12 @@ function* collectSteps(
   const ids = new Set<string>();
   // A repeated id would make retention depend on walk order: never retain one.
   const repeated = new Set<string>();
+  const clipSuffix = visibility.clipPlanes?.length
+    ? `|clip:${visibility.clipPlanes.map((p) => `${p.normal[0]},${p.normal[1]},${p.normal[2]},${p.distance}`).join(';')}`
+    : '';
   for (const chunks of pending.values()) {
     for (const chunk of chunks) {
-      chunk.id = `${chunk.key}|${chunk.pieces.length}:${chunk.vertices}:${chunk.indices}:${chunk.hash}`;
+      chunk.id = `${chunk.key}|${chunk.pieces.length}:${chunk.vertices}:${chunk.indices}:${chunk.hash}${clipSuffix}`;
       if (ids.has(chunk.id)) repeated.add(chunk.id);
       ids.add(chunk.id);
     }

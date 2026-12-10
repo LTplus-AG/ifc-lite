@@ -86,6 +86,25 @@ test('a model present when the clock was armed is stale even when its trace fall
   assert.ok(!interactiveProbeIfcx(1)?.error, 'an empty page accepts one composed load');
 });
 
+test('an overlay commit waits while the model it replaces is still open, then takes the recomposed model\'s mark', () => {
+  const store = (ids, extra = {}) => ({ getState: () => ({ loading: false, models: new Map(ids.map((id) => [id, { loadState: 'complete' }])), ...extra }) });
+  const commit = (spans) => {
+    page({ spans, hook: () => true });
+    Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
+  };
+  commit([]);
+  globalThis.__ifc_lite_viewer_store__ = store(['old']);
+  assert.equal(interactiveProbeIfcx(1), null, 'before the loader\'s reset the old model is expected');
+  // `addIfcxOverlays` can refuse with a store error and no load (a file that is not IFCX): no wait for the timeout.
+  globalThis.__ifc_lite_viewer_store__ = store(['old'], { error: 'refused' });
+  globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [] };
+  assert.match(interactiveProbeIfcx(1).error, /overlay commit failed: refused/);
+  commit([span('finalize.publish', 290, 300), span('camera.fit', 330, 345)]);
+  assert.equal(interactiveProbeIfcx(1).interactiveMs, 410);
+  globalThis.__ifc_lite_viewer_store__ = store(['old', 'm']);
+  assert.match(interactiveProbeIfcx(1).error, /needs a fresh page/, 'published, yet the old model was not replaced');
+});
+
 // #12753: several .ifcx files open as one composed load (useFileCommands.tsx routeOpenedFiles), not one per file.
 test('several IFCX files open as one composed stack: the clock and the rule wait for one load', async () => {
   const counts = [];
@@ -95,10 +114,10 @@ test('several IFCX files open as one composed stack: the clock and the rule wait
     waitForFunction: async (fn, arg) => { counts.push([fn.name, arg]); return { jsonValue: async () => ({ interactiveMs: 1 }) }; },
   };
   await openAndWaitInteractive(fake, ['a.ifcx', 'b.ifcx']);
-  assert.deepEqual(counts, [['arm', 1], ['interactiveProbeIfcx', 1]]);
+  assert.deepEqual(counts, [['arm', { count: 1, replaces: false, inputId: 'file-input-open' }], ['interactiveProbeIfcx', 1]]);
   counts.length = 0;
   await openAndWaitInteractive(fake, ['a.ifc', 'b.ifc']);
-  assert.deepEqual(counts, [['arm', 2], ['interactiveProbe', 2]]);
+  assert.deepEqual(counts, [['arm', { count: 2, replaces: false, inputId: 'file-input-open' }], ['interactiveProbe', 2]]);
 });
 
 test('the open picks the IFCX rule only when every file is IFCX', () => {

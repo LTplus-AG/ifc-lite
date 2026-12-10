@@ -280,6 +280,12 @@ describe('collectPhotorealScene', () => {
     assert.ok(Math.abs((flipped.anchor[0] + flipped.bounds.max[0]) - 2) < 1e-5);
     assert.notEqual(clipped.signature, flipped.signature);
 
+    const uncut = collectPhotorealScene(sourceOf([tri]), {}, clipped);
+    assert.equal(uncut.triangles, 1, 'disabling clipping rebuilds the original triangle');
+    assert.ok(uncut.bounds);
+    assert.equal(uncut.anchor[0] + uncut.bounds.max[0], 2);
+
+
     // Clip plane completely excluding the triangle yields an empty scene.
     const empty = collectPhotorealScene(sourceOf([tri]), {
       clipPlanes: [{ normal: [1, 0, 0], distance: -5 }],

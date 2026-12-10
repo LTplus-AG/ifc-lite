@@ -69,6 +69,14 @@ describe('photorealBlocker', () => {
     assert.notEqual(photorealContentKey({ terrainClipY: 0 }, 7), base);
     const overrides = new Map<number, readonly [number, number, number, number]>([[1, [1, 0, 0, 1]]]);
     assert.notEqual(photorealContentKey({}, 7, overrides), base);
+    const initialOverrideKey = photorealContentKey({}, 7, overrides);
+    overrides.set(1, [1, 0, 0, 0.95]);
+    const updatedOverrideKey = photorealContentKey({}, 7, overrides);
+    assert.notEqual(updatedOverrideKey, initialOverrideKey);
+    overrides.delete(1);
+    overrides.set(2, [1, 0, 0, 0.95]);
+    assert.notEqual(photorealContentKey({}, 7, overrides), updatedOverrideKey);
+
     const watch = new PhotorealContentWatch();
     watch.update({}, 7, () => true);
     assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true), false);

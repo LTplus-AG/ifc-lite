@@ -221,8 +221,9 @@ function batchSources(git, o) {
   if (!chain.length) throw new Unevaluable(`Mergify draft #${o.pr} has no commits over ${o.base}, so no queued PR can declare anything`);
   return chain.map((line) => {
     const [sha, parents, subject] = line.split('\x1f');
-    const number = /^Merge of #(\d+)$/.exec(subject)?.[1];
-    if (!number) throw new Unevaluable(`Mergify draft #${o.pr} carries ${sha.slice(0, 10)} "${subject}", not a \`Merge of #N\` commit, so its source PR is unknown`);
+    // Mergify has written `Merge of #N`, `Merge of PR N` and `Merge of PR #N`; a bare number is refused.
+    const number = /^Merge of (?:#|PR #?)(\d+)$/.exec(subject)?.[1];
+    if (!number) throw new Unevaluable(`Mergify draft #${o.pr} carries ${sha.slice(0, 10)} "${subject}", not a \`Merge of PR N\` or \`Merge of #N\` commit, so its source PR is unknown`);
     const pr = readPr(o, Number(number));
     const declarations = parseDeclarations({ title: pr.title, body: pr.body ?? '', labels: pr.labels.map((l) => l.name) });
     const changes = commitChanges(git, { sha, firstParent: parents.split(' ')[0] });

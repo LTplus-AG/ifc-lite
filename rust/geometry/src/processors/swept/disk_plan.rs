@@ -57,7 +57,11 @@ impl SweptDiskPlan {
     }
 
     #[inline(never)]
-    pub(crate) fn extract_gpu_runs(&self) -> Vec<(Vec<f32>, Option<Vec<f32>>, Option<Vec<f32>>, bool)> {
+    pub(crate) fn extract_gpu_runs(&self) -> Vec<(Vec<f32>, Vec<f32>, Vec<f32>, bool)> {
+        #[inline(never)]
+        fn push_xyz(out: &mut Vec<f32>, x: f64, y: f64, z: f64) {
+            out.extend_from_slice(&[x as f32, y as f32, z as f32]);
+        }
         if self.miter_chords && self.curve_points.len() > 2 {
             let sections = super::miter::MiterSections::build(
                 &self.curve_points,
@@ -65,43 +69,40 @@ impl SweptDiskPlan {
                 &self.arc_tangents,
                 self.segments,
             );
-            return sections
-                .into_iter()
-                .map(|run| {
-                    let mut points = Vec::with_capacity(run.points.len() * 3);
-                    let mut u_axes = Vec::with_capacity(run.axes.len() * 3);
-                    let mut v_axes = Vec::with_capacity(run.axes.len() * 3);
-                    for p in &run.points {
-                        points.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-                    }
-                    for (u, v) in &run.axes {
-                        u_axes.extend_from_slice(&[u.x as f32, u.y as f32, u.z as f32]);
-                        v_axes.extend_from_slice(&[v.x as f32, v.y as f32, v.z as f32]);
-                    }
-                    (points, Some(u_axes), Some(v_axes), run.closed)
-                })
-                .collect();
+            let mut out = Vec::with_capacity(sections.len());
+            for run in sections {
+                let (mut pts, mut ua, mut va) = (
+                    Vec::with_capacity(run.points.len() * 3),
+                    Vec::with_capacity(run.axes.len() * 3),
+                    Vec::with_capacity(run.axes.len() * 3),
+                );
+                for p in &run.points {
+                    push_xyz(&mut pts, p.x, p.y, p.z);
+                }
+                for (u, v) in &run.axes {
+                    push_xyz(&mut ua, u.x, u.y, u.z);
+                    push_xyz(&mut va, v.x, v.y, v.z);
+                }
+                out.push((pts, ua, va, run.closed));
+            }
+            return out;
         }
-        let mut points = Vec::with_capacity(self.curve_points.len() * 3);
+        let mut pts = Vec::with_capacity(self.curve_points.len() * 3);
         for p in &self.curve_points {
-            points.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+            push_xyz(&mut pts, p.x, p.y, p.z);
         }
         let (us, vs) = match &self.tangents {
             Some(t) if t.len() == self.curve_points.len() => super::curve_frames(t, &Vector3::z()),
-            _ => {
-                let ts = super::tube_tangents(&self.curve_points);
-                super::rmf_along(&ts)
-            }
+            _ => super::rmf_along(&super::tube_tangents(&self.curve_points)),
         };
-        let mut ua = Vec::with_capacity(us.len() * 3);
-        let mut va = Vec::with_capacity(vs.len() * 3);
+        let (mut ua, mut va) = (Vec::with_capacity(us.len() * 3), Vec::with_capacity(vs.len() * 3));
         for u in &us {
-            ua.extend_from_slice(&[u.x as f32, u.y as f32, u.z as f32]);
+            push_xyz(&mut ua, u.x, u.y, u.z);
         }
         for v in &vs {
-            va.extend_from_slice(&[v.x as f32, v.y as f32, v.z as f32]);
+            push_xyz(&mut va, v.x, v.y, v.z);
         }
-        vec![(points, Some(ua), Some(va), false)]
+        vec![(pts, ua, va, false)]
     }
 }
 

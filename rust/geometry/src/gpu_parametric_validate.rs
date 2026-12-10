@@ -6,6 +6,7 @@
 //! so no item admitted into `IFGP` is ever rejected by downstream TS packers.
 
 use crate::gpu_parametric_wire::GpuParametricKind;
+use crate::math::tol;
 use crate::profile::Profile2D;
 use nalgebra::{Matrix4, Point2};
 
@@ -18,6 +19,11 @@ pub(crate) const GPU_SWEEP_MAX_STATIONS: usize = 512;
 pub(crate) const GPU_SWEEP_MAX_WORK: usize = 16_384;
 pub(crate) const GPU_DISK_MAX_VERTS: usize = 65_536;
 
+/// f32 positive dimension floor (`tol::DIRECTION_MIN_LEN` = 1e-12 in f32).
+pub(crate) const GPU_F32_POS_EPS: f32 = tol::DIRECTION_MIN_LEN as f32;
+const GPU_DET_EPS_F64: f64 = tol::DIRECTION_MIN_LEN * tol::DIRECTION_MIN_LEN;
+const GPU_DET_EPS_F32: f32 = GPU_DET_EPS_F64 as f32;
+
 #[inline(never)]
 pub(crate) fn is_f32_finite(x: f64) -> bool {
     x.is_finite() && (x as f32).is_finite()
@@ -25,12 +31,7 @@ pub(crate) fn is_f32_finite(x: f64) -> bool {
 
 #[inline(never)]
 pub(crate) fn is_f32_pos(x: f64) -> bool {
-    is_f32_finite(x) && (x as f32) > 1e-12
-}
-
-#[inline(never)]
-pub(crate) fn is_f32_non_neg(x: f64) -> bool {
-    is_f32_finite(x) && (x as f32) >= 0.0
+    is_f32_finite(x) && (x as f32) > GPU_F32_POS_EPS
 }
 
 #[inline(never)]
@@ -83,7 +84,7 @@ pub(crate) fn is_affine_invertible_f32(m: &[f64; 12]) -> bool {
             return false;
         }
     }
-    det32.abs() > 1e-24 && det64.abs() > 1e-24 && det32.signum() == (det64.signum() as f32)
+    det32.abs() > GPU_DET_EPS_F32 && det64.abs() > GPU_DET_EPS_F64 && det32.signum() == (det64.signum() as f32)
 }
 
 #[inline(never)]
@@ -97,38 +98,39 @@ pub(crate) fn rebase_affine_translation_2d(m: &[f64; 12], cx: f64, cy: f64) -> [
 
 #[inline(never)]
 pub(crate) fn eval_placed_f32(m: &[f64; 12], x: f64, y: f64, z: f64) -> [f32; 3] {
-    let m32 = m.map(|v| v as f32);
     let (x32, y32, z32) = (x as f32, y as f32, z as f32);
-    let ax = |r: usize| -> f32 {
-        let t_lo = (m[r + 3] - (m32[r + 3] as f64)) as f32;
-        (((m32[r] * x32 + m32[r + 1] * y32) + m32[r + 2] * z32) + t_lo) + m32[r + 3]
-    };
-    [ax(0), ax(4), ax(8)]
+    let mut out = [0.0f32; 3];
+    for (o, row) in out.iter_mut().zip(m.chunks_exact(4)) {
+        let t_hi = row[3] as f32;
+        let t_lo = (row[3] - (t_hi as f64)) as f32;
+        *o = ((((row[0] as f32) * x32 + (row[1] as f32) * y32) + (row[2] as f32) * z32) + t_lo) + t_hi;
+    }
+    out
 }
 
 #[inline(never)]
 pub(crate) fn transform_aabb_finite(
     m: &[f64; 12],
-    min_x: f64,
-    min_y: f64,
-    min_z: f64,
-    max_x: f64,
-    max_y: f64,
-    max_z: f64,
+    min_x: f64, min_y: f64, min_z: f64,
+    max_x: f64, max_y: f64, max_z: f64,
 ) -> Option<([f64; 3], [f64; 3])> {
+    let xs = [min_x, max_x];
+    let ys = [min_y, max_y];
+    let zs = [min_z, max_z];
     let mut bmin = [f64::INFINITY; 3];
     let mut bmax = [f64::NEG_INFINITY; 3];
-    for c in 0..8 {
-        let x = if (c & 1) != 0 { max_x } else { min_x };
-        let y = if (c & 2) != 0 { max_y } else { min_y };
-        let z = if (c & 4) != 0 { max_z } else { min_z };
-        for r in 0..3 {
-            let v = m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3];
-            if !is_f32_finite(v) {
-                return None;
+    for &x in &xs {
+        for &y in &ys {
+            for &z in &zs {
+                for ((mn, mx), row) in bmin.iter_mut().zip(bmax.iter_mut()).zip(m.chunks_exact(4)) {
+                    let v = row[0] * x + row[1] * y + row[2] * z + row[3];
+                    if !is_f32_finite(v) {
+                        return None;
+                    }
+                    *mn = mn.min(v);
+                    *mx = mx.max(v);
+                }
             }
-            bmin[r] = bmin[r].min(v);
-            bmax[r] = bmax[r].max(v);
         }
     }
     Some((bmin, bmax))
@@ -141,21 +143,16 @@ pub(crate) fn far_world_exceeds_f32_tolerance(bmin: [f64; 3], bmax: [f64; 3]) ->
         return false;
     }
     let mut max_abs = 0.0f64;
-    for i in 0..3 {
-        max_abs = max_abs.max(bmin[i].abs()).max(bmax[i].abs());
+    for (&mn, &mx) in bmin.iter().zip(bmax.iter()) {
+        max_abs = max_abs.max(mn.abs()).max(mx.abs());
     }
     // Conservative 1.05x safety margin so TS ERR_SCALE expansion never flips the check.
-    max_abs * 1.1920928955078125e-7 * 1.05 > min_ext * 0.01
+    max_abs * tol::F32_ULP_REL * 1.05 > min_ext * 0.01
 }
 
 #[inline(never)]
 pub(crate) fn is_placed_box_non_degenerate_in_f32(
-    m: &[f64; 12],
-    min_x: f64,
-    max_x: f64,
-    min_y: f64,
-    max_y: f64,
-    depth: f64,
+    m: &[f64; 12], min_x: f64, max_x: f64, min_y: f64, max_y: f64, depth: f64,
 ) -> bool {
     let (cx, cy, z_mid) = ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5, depth * 0.5);
     let (px0, px1) = (eval_placed_f32(m, min_x, cy, z_mid), eval_placed_f32(m, max_x, cy, z_mid));
@@ -172,12 +169,7 @@ pub(crate) fn is_placed_box_non_degenerate_in_f32(
 
 #[inline(never)]
 pub(crate) fn is_placed_parametric_non_degenerate_in_f32(
-    m: &[f64; 12],
-    hx: f64,
-    hy: f64,
-    depth: f64,
-    kind: GpuParametricKind,
-    p: &[f32; 8],
+    m: &[f64; 12], hx: f64, hy: f64, depth: f64, kind: GpuParametricKind, p: &[f32; 8],
 ) -> bool {
     let Some((bmin, bmax)) = transform_aabb_finite(m, -hx, -hy, 0.0, hx, hy, depth) else {
         return false;
@@ -218,8 +210,8 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
         mn_y = mn_y.min(p.y);
         mx_y = mx_y.max(p.y);
     }
-    let span = (mx_x - mn_x).max(mx_y - mn_y).max(1e-6);
-    let dup_sq = (span * 1e-6) * (span * 1e-6);
+    let span = (mx_x - mn_x).max(mx_y - mn_y).max(tol::CURVE_JUNCTION_EPS);
+    let dup_sq = (span * tol::CURVE_JUNCTION_EPS) * (span * tol::CURVE_JUNCTION_EPS);
     let mut dedup: Vec<Point2<f64>> = Vec::with_capacity(raw.len());
     for &p in raw {
         if let Some(&prev) = dedup.last() {
@@ -231,7 +223,7 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
         dedup.push(p);
     }
     while dedup.len() >= 3 {
-        let last = *dedup.last().unwrap();
+        let Some(&last) = dedup.last() else { break; };
         let (dx, dy) = (last.x - dedup[0].x, last.y - dedup[0].y);
         if dx * dx + dy * dy <= dup_sq {
             dedup.pop();
@@ -245,12 +237,13 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
     }
     let mut out = Vec::with_capacity(m);
     for i in 0..m {
-        let a = dedup[(i + m - 1) % m];
+        let a = dedup[if i == 0 { m - 1 } else { i - 1 }];
         let b = dedup[i];
-        let c = dedup[(i + 1) % m];
+        let c = dedup[if i + 1 == m { 0 } else { i + 1 }];
         let (e1x, e1y, e2x, e2y) = (b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y);
-        let (l1, l2) = (e1x.hypot(e1y), e2x.hypot(e2y));
-        if l1 > 0.0 && l2 > 0.0 && (e1x * e2y - e1y * e2x).abs() <= 1e-6 * l1 * l2 && e1x * e2x + e1y * e2y > 0.0 {
+        let l1 = (e1x * e1x + e1y * e1y).sqrt();
+        let l2 = (e2x * e2x + e2y * e2y).sqrt();
+        if l1 > 0.0 && l2 > 0.0 && (e1x * e2y - e1y * e2x).abs() <= tol::CURVE_JUNCTION_EPS * l1 * l2 && e1x * e2x + e1y * e2y > 0.0 {
             continue;
         }
         out.push(b);
@@ -260,11 +253,12 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
 
 #[inline(never)]
 fn ring_area2_f64(pts: &[Point2<f64>]) -> f64 {
+    let Some(&last) = pts.last() else { return 0.0; };
+    let mut prev = last;
     let mut area2 = 0.0f64;
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
-        area2 += a.x * b.y - b.x * a.y;
+    for &cur in pts {
+        area2 += prev.x * cur.y - cur.x * prev.y;
+        prev = cur;
     }
     area2
 }
@@ -283,43 +277,44 @@ fn ring_bounds(pts: &[Point2<f64>]) -> [f64; 4] {
 
 #[inline(never)]
 fn has_non_degenerate_ring_area_f32(pts: &[Point2<f64>], cx: f64, cy: f64) -> bool {
-    let n = pts.len();
-    if n < 3 {
+    let Some(&last) = pts.last() else { return false; };
+    if pts.len() < 3 {
         return false;
     }
     let (mut mn_x, mut mn_y, mut mx_x, mut mx_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut px = ((last.x - cx) as f32) as f64;
+    let mut py = ((last.y - cy) as f32) as f64;
     let mut area2 = 0.0f64;
-    for i in 0..n {
-        let (xi, yi) = ((pts[i].x - cx) as f32 as f64, (pts[i].y - cy) as f32 as f64);
-        let j = (i + 1) % n;
-        let (xj, yj) = ((pts[j].x - cx) as f32 as f64, (pts[j].y - cy) as f32 as f64);
-        if !xi.is_finite() || !yi.is_finite() {
+    for &pt in pts {
+        let (qx, qy) = (((pt.x - cx) as f32) as f64, ((pt.y - cy) as f32) as f64);
+        if !qx.is_finite() || !qy.is_finite() {
             return false;
         }
-        mn_x = mn_x.min(xi);
-        mx_x = mx_x.max(xi);
-        mn_y = mn_y.min(yi);
-        mx_y = mx_y.max(yi);
-        area2 += xi * yj - xj * yi;
+        mn_x = mn_x.min(qx);
+        mx_x = mx_x.max(qx);
+        mn_y = mn_y.min(qy);
+        mx_y = mx_y.max(qy);
+        area2 += px * qy - qx * py;
+        px = qx;
+        py = qy;
     }
     let span = (mx_x - mn_x).max(mx_y - mn_y);
-    span > 0.0 && area2.abs() > (span * span * 1e-6).max(1e-24)
+    span > 0.0 && area2.abs() > (span * span * tol::CURVE_JUNCTION_EPS).max(GPU_DET_EPS_F64)
 }
 
 #[inline(never)]
 fn is_hole_strictly_inside_outer(hole: &[Point2<f64>], outer: &[Point2<f64>], ob: [f64; 4]) -> bool {
+    let Some(&last) = outer.last() else { return false; };
     let span = (ob[2] - ob[0]).max(ob[3] - ob[1]);
-    let eps = (span * 1e-7).max(1e-12);
+    let eps = (span * tol::SURFACE_BOUNDARY_JOIN_EPS).max(tol::DIRECTION_MIN_LEN);
     let eps_sq = eps * eps;
-    let n = outer.len();
     for pt in hole {
         if pt.x <= ob[0] + eps || pt.x >= ob[2] - eps || pt.y <= ob[1] + eps || pt.y >= ob[3] - eps {
             return false;
         }
         let mut inside = false;
-        for i in 0..n {
-            let a = outer[i];
-            let b = outer[(i + 1) % n];
+        let mut a = last;
+        for &b in outer {
             let (dx, dy) = (b.x - a.x, b.y - a.y);
             let len_sq = dx * dx + dy * dy;
             if len_sq > 0.0 {
@@ -332,6 +327,7 @@ fn is_hole_strictly_inside_outer(hole: &[Point2<f64>], outer: &[Point2<f64>], ob
             if (a.y > pt.y) != (b.y > pt.y) && pt.x < a.x + ((pt.y - a.y) * (b.x - a.x)) / (b.y - a.y) {
                 inside = !inside;
             }
+            a = b;
         }
         if !inside {
             return false;

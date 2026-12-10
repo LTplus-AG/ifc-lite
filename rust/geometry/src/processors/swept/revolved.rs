@@ -29,6 +29,7 @@ impl RevolvedAreaSolidProcessor {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn lower(
         &self,
         entity: &DecodedEntity,

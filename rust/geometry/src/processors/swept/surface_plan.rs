@@ -142,6 +142,7 @@ impl SurfaceCurveSweepPlan {
     /// Compute exact per-station sweep frames `(stations, closed, perp1s, perp2s)`
     /// matching CPU `evaluate()` (including corner mitres, curve tangents, reference
     /// surface roll, closing seam detection, and `check_sweep_vertices` budget).
+    #[inline(never)]
     pub(crate) fn compute_frames(&self) -> Result<(usize, bool, Vec<Vector3<f64>>, Vec<Vector3<f64>>)> {
         // --- Sweep the profile along the placed directrix --------------------------
         // The curve's own tangents when it has them, for the reference roll

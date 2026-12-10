@@ -229,6 +229,29 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(slice).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+    slice.mockRestore();
+  });
+
+  it('runWithMaterializedSab calls nothing further once the load is cancelled mid-read or by onMaterialized', async () => {
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'model.ifc');
+    // A read that rejects after cancellation does not reach onError.
+    let cancelled = false;
+    const failing = new File([new Uint8Array(4)], 'gone.ifc');
+    vi.spyOn(failing, 'slice').mockImplementation(() => {
+      cancelled = true;
+      return { arrayBuffer: () => Promise.reject(new Error('NotReadableError')) } as unknown as Blob;
+    });
+    const calls: string[] = [];
+    runWithMaterializedSab(failing, null, () => calls.push('sab'), () => calls.push('error'), () => calls.push('materialized'), () => cancelled);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual([]);
+
+    // onMaterialized cancelling the load stops onSab.
+    let stop = false;
+    const seen: string[] = [];
+    runWithMaterializedSab(file, null, () => seen.push('sab'), () => seen.push('error'), () => { seen.push('materialized'); stop = true; }, () => stop);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(seen).toEqual(['materialized']);
   });
 
   it('dispatchWorkerShardScans returns actual shard count when fileRanges has fewer shards than workers', () => {
@@ -406,6 +429,8 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       if (trim) vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
       const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
       const bytes = new Uint8Array(10 * 1024 * 1024);
+      const sentinels: Array<[number, number]> = [[0, 0x23], [5 * 1024 * 1024 + 7, 0x7f], [bytes.length - 1, 0x55]];
+      for (const [at, value] of sentinels) bytes[at] = value; // a zero-filled stand-in for the source must fail below
       const file = mode === 'file' ? new File([bytes], 'unsupported.ifc') : undefined;
       const decisions: boolean[] = [];
       const onEntityIndex = vi.fn();
@@ -506,6 +531,12 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       const prepassMsgs = created[pool].received.filter((m) => m.type === 'prepass-streaming-sparse' || m.type === 'prepass-streaming');
       expect(prepassMsgs.map((m) => m.type)).toEqual(['prepass-streaming-sparse', 'prepass-streaming']);
       expect(prepassMsgs[1].emitSparseFacts).toBeUndefined();
+      // The whole-file restart reads the real source bytes, and a File load hands the host that same SAB.
+      const restartSab = prepassMsgs[1].sharedBuffer as SharedArrayBuffer;
+      expect(restartSab).toBeInstanceOf(SharedArrayBuffer);
+      expect(restartSab.byteLength).toBe(bytes.length);
+      for (const [at, value] of sentinels) expect(new Uint8Array(restartSab)[at]).toBe(value);
+      if (mode === 'file') expect(onBlockedSource.mock.calls[1][0]).toBe(restartSab);
 
       // The refusal trims the pool to the whole-file plan before the whole-file index reaches a worker (#13010).
       for (const w of created.slice(kept, pool)) {
@@ -539,6 +570,57 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
 
     await runFallbackCase('file');
     await runFallbackCase('file', true);
+  });
+
+  it('a File load with no outOfCore option honours perf.ooc=0 and the shard-scan kill switch: one whole-file read, no shard scans', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('__IFC_LITE_OOC', 0); // restored by afterEach's unstubAllGlobals, even when this test times out
+    vi.stubGlobal('__IFC_LITE_SHARD_SCAN', 0);
+    type Msg = { type: string; [k: string]: unknown };
+    const created: Array<{ received: Msg[] }> = [];
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          const reply = (data: unknown) => worker.onmessage?.({ data });
+          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
+          if (message.type === 'prepass-streaming') {
+            queueMicrotask(() => {
+              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
+              emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(4) });
+              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+              emit({ type: 'complete', totalJobs: 0 });
+            });
+          } else if (message.type === 'stream-end') {
+            queueMicrotask(() => reply({ type: 'complete' }));
+          }
+        },
+      };
+      created.push(worker);
+      return worker;
+    }));
+    const bytes = new Uint8Array(10 * 1024 * 1024);
+    bytes[3 * 1024 * 1024] = 0x42;
+    const decisions: boolean[] = [];
+    const events: string[] = [];
+    for await (const ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+      file: new File([bytes], 'big.ifc'), workerCountOverride: 2, globalInstancing: false,
+      onOutOfCoreDecision: (ran) => { decisions.push(ran); },
+    })) events.push(ev.type);
+
+    expect(events.at(-1)).toBe('complete');
+    expect(decisions).toEqual([false]); // perf.ooc=0 overrides the File default
+    const all = created.flatMap((w) => w.received);
+    expect(all.map((m) => m.type)).not.toContain('scan-file-shard'); // the kill switch holds for File inputs
+    const prepass = all.filter((m) => m.type === 'prepass-streaming');
+    expect(prepass).toHaveLength(1);
+    expect(prepass[0].emitSparseFacts).toBeUndefined();
+    expect(new Uint8Array(prepass[0].sharedBuffer as SharedArrayBuffer)[3 * 1024 * 1024]).toBe(0x42);
   });
 
   it('keeps a SAB-backed out-of-core load on the sharded whole-file pre-pass, whose affinity column per-batch instancing needs (#13010)', async () => {

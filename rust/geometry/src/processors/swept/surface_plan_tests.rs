@@ -837,3 +837,114 @@ fn sweeps_up_to_a_vertical_profile_end_stay_finite_and_continuous() {
     assert!(mesh.normals.iter().all(|c| c.is_finite()), "non-finite sweep normal");
     assert_rings_continuous(&mesh.positions, round.regions[0].outer.len(), round.points.len());
 }
+
+fn signed_volume_and_boundary_defects(mesh: &Mesh) -> (f64, usize) {
+    use std::collections::HashMap;
+    let mut vol = 0.0;
+    let mut weld_map: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut weld = |id: u32| -> u32 {
+        let base = id as usize * 3;
+        let key = (
+            (mesh.positions[base] as f64 * 1e5).round() as i64,
+            (mesh.positions[base + 1] as f64 * 1e5).round() as i64,
+            (mesh.positions[base + 2] as f64 * 1e5).round() as i64,
+        );
+        let next = weld_map.len() as u32;
+        *weld_map.entry(key).or_insert(next)
+    };
+    let mut directed_edges: HashMap<(u32, u32), usize> = HashMap::new();
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+        let p = |id: u32| {
+            nalgebra::Vector3::new(
+                mesh.positions[id as usize * 3] as f64,
+                mesh.positions[id as usize * 3 + 1] as f64,
+                mesh.positions[id as usize * 3 + 2] as f64,
+            )
+        };
+        let (v0, v1, v2) = (p(i0), p(i1), p(i2));
+        if (v1 - v0).cross(&(v2 - v0)).norm_squared() <= 1e-18 {
+            continue;
+        }
+        vol += v0.dot(&v1.cross(&v2)) / 6.0;
+        let (w0, w1, w2) = (weld(i0), weld(i1), weld(i2));
+        for (a, b) in [(w0, w1), (w1, w2), (w2, w0)] {
+            *directed_edges.entry((a, b)).or_insert(0) += 1;
+        }
+    }
+    let defects = directed_edges
+        .iter()
+        .filter(|&(&(a, b), &count)| count != 1 || directed_edges.get(&(b, a)).copied() != Some(1))
+        .count();
+    (vol, defects)
+}
+
+#[test]
+fn cw_arbitrary_profile_sweep_emits_watertight_positive_volume() {
+    for kind in [
+        "IFCSURFACECURVESWEPTAREASOLID",
+        "IFCFIXEDREFERENCESWEPTAREASOLID",
+    ] {
+        // CW 2x4 outer loop along directrix Z in [0, 3] => exact signed volume +24.0.
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+            #2=IFCCARTESIANPOINT((0.,0.,3.));\n\
+            #3=IFCPOLYLINE((#1,#2));\n\
+            #10=IFCCARTESIANPOINT((-1.,-2.));\n\
+            #11=IFCCARTESIANPOINT((-1.,2.));\n\
+            #12=IFCCARTESIANPOINT((1.,2.));\n\
+            #13=IFCCARTESIANPOINT((1.,-2.));\n\
+            #14=IFCPOLYLINE((#10,#11,#12,#13,#10));\n\
+            #4=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#14);\n\
+            #7={kind}(#4,$,#3,$,$,$);"
+        );
+        let mut decoder = EntityDecoder::new(&source);
+        let entity = decoder.decode_by_id(7).unwrap();
+        let mesh = SurfaceCurveSweptAreaSolidProcessor::new(IfcSchema::new())
+            .lower(&entity, &mut decoder, TessellationQuality::Medium)
+            .unwrap()
+            .unwrap()
+            .evaluate()
+            .unwrap();
+        let (vol, defects) = signed_volume_and_boundary_defects(&mesh);
+        assert!(
+            (vol - 24.0).abs() < 1e-4,
+            "{kind} CW profile expected signed volume +24.0, got {vol}"
+        );
+        assert_eq!(defects, 0, "{kind} CW profile must have 0 open/non-manifold half-edges");
+    }
+}
+
+#[test]
+fn cw_outer_with_ccw_hole_profile_sweep_emits_watertight_positive_volume() {
+    // CW 4x4 outer + CCW 2x2 inner hole along directrix Z in [0, 3] => +(16 - 4) * 3 = +36.0.
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #2=IFCCARTESIANPOINT((0.,0.,3.));\n\
+        #3=IFCPOLYLINE((#1,#2));\n\
+        #10=IFCCARTESIANPOINT((-2.,-2.));\n\
+        #11=IFCCARTESIANPOINT((-2.,2.));\n\
+        #12=IFCCARTESIANPOINT((2.,2.));\n\
+        #13=IFCCARTESIANPOINT((2.,-2.));\n\
+        #14=IFCPOLYLINE((#10,#11,#12,#13,#10));\n\
+        #20=IFCCARTESIANPOINT((-1.,-1.));\n\
+        #21=IFCCARTESIANPOINT((1.,-1.));\n\
+        #22=IFCCARTESIANPOINT((1.,1.));\n\
+        #23=IFCCARTESIANPOINT((-1.,1.));\n\
+        #24=IFCPOLYLINE((#20,#21,#22,#23,#20));\n\
+        #4=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#14,(#24));\n\
+        #7=IFCSURFACECURVESWEPTAREASOLID(#4,$,#3,$,$,$);";
+    let mut decoder = EntityDecoder::new(source);
+    let entity = decoder.decode_by_id(7).unwrap();
+    let mesh = SurfaceCurveSweptAreaSolidProcessor::new(IfcSchema::new())
+        .lower(&entity, &mut decoder, TessellationQuality::Medium)
+        .unwrap()
+        .unwrap()
+        .evaluate()
+        .unwrap();
+    let (vol, defects) = signed_volume_and_boundary_defects(&mesh);
+    assert!(
+        (vol - 36.0).abs() < 1e-4,
+        "CW outer + CCW hole expected signed volume +36.0, got {vol}"
+    );
+    assert_eq!(defects, 0, "CW outer + CCW hole sweep must have 0 open/non-manifold half-edges");
+}

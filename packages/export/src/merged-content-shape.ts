@@ -70,11 +70,11 @@ const typeOf = (text: string): string => {
 };
 
 /** One model's records, as a digest reads them: `line` resolves an id, `owned` holds the placements a product owns ({@link ownedPlacements}), `memo` the digests so far. */
-export interface ShapeModel { line: (id: number) => string | undefined; owned: ReadonlySet<number>; memo: ShapeDigests }
+export interface ShapeModel { line: (id: number) => string | undefined; normalize?: (id: number) => string | null; owned: ReadonlySet<number>; memo: ShapeDigests }
 
 const products = new Map<string, boolean>();
 /** Whether a record of `type` (as written, any case or alias) is a product. Rust: `is_product`. */
-function isProduct(type: string): boolean {
+export function isProduct(type: string): boolean {
   let product = products.get(type);
   if (product === undefined) products.set(type, product = getProductTypes().has(resolveEntityNameAlias(type).toUpperCase()));
   return product;
@@ -136,6 +136,12 @@ export function shapeSlots(record: string, model: ShapeModel): ShapeSlots | null
 export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
   a.every((x, i) => x === undefined || b[i] === undefined || x === b[i]);
 
+/** Fill unset placement / representation slots of `earlier` from an adopted `later` product (#13132). */
+export function adoptShapeSlots(earlier: ShapeSlots, later: ShapeSlots, adoptPlacement: boolean): ShapeSlots {
+  if (earlier[1] !== undefined || later[1] === undefined) return earlier;
+  return [adoptPlacement && earlier[0] === undefined ? later[0] : earlier[0], later[1]];
+}
+
 /** A record being digested: its own key, what it references in order (`null` for `$`), and what those read as. */
 interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }
 
@@ -153,12 +159,13 @@ function digestOf(root: number, model: ShapeModel): string | null {
     if (text === undefined) return MISSING;
     const type = typeOf(text);
     if (isRootedType(type) || inherits(type, 'IfcRepresentationContext')) return POSITION;
-    const key = stepRecordKey(text);
-    if (key === null) {
+    const normalized = model.normalize === undefined ? text : model.normalize(id);
+    const key = normalized === null ? null : stepRecordKey(normalized);
+    if (normalized === null || key === null) {
       memo.set(id, null);
       return null;
     }
-    const refs = refsOf(text);
+    const refs = refsOf(normalized);
     onPath.add(id);
     // `PlacementRelTo`, a placement's first attribute, when a product owns it.
     // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.

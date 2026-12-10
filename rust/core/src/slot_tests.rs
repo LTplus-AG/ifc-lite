@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 /// How a generated slot lays out, as the tests read it back from the consts.
 pub(crate) enum Shape {
     Fixed(usize),
-    Moving([u8; 5]),
+    Moving([u8; 5], [bool; 5]),
 }
 
 /// One generated slot, bound to its const (see `generated::slots::table`).
@@ -33,7 +33,8 @@ pub(crate) fn fixed<K>(entity: &'static str, attribute: &'static str, slot: Slot
 }
 
 pub(crate) fn moving<K>(entity: &'static str, attribute: &'static str, slot: SchemaSlot<K>) -> Row {
-    Row { entity, attribute, kind: kind_name::<K>(), shape: Shape::Moving(slot.by_schema) }
+    let declared_in = ALL_SCHEMAS.map(|schema| slot.entity_declared_in(schema));
+    Row { entity, attribute, kind: kind_name::<K>(), shape: Shape::Moving(slot.by_schema, declared_in) }
 }
 
 const RENAMES: &str = include_str!("../../../packages/codegen/schemas/attribute-renames.json");
@@ -101,12 +102,19 @@ fn every_slot_matches_every_schemas_attribute_names() {
             let names = names_in(schema, entity);
             let claim = match &shape {
                 Shape::Fixed(index) => Some(*index),
-                Shape::Moving(by) if by[ordinal] == ABSENT => None,
-                Shape::Moving(by) => Some(by[ordinal] as usize),
+                Shape::Moving(by, _) if by[ordinal] == ABSENT => None,
+                Shape::Moving(by, _) => Some(by[ordinal] as usize),
             };
+            if let Shape::Moving(_, declared_in) = &shape {
+                assert_eq!(
+                    declared_in[ordinal],
+                    names.is_some(),
+                    "{entity}.{attribute}: entity_declared_in({schema:?}) disagrees with schema registry"
+                );
+            }
             let Some(names) = names else {
                 assert!(
-                    !matches!(&shape, Shape::Moving(by) if by[ordinal] != ABSENT),
+                    !matches!(&shape, Shape::Moving(by, _) if by[ordinal] != ABSENT),
                     "{entity}.{attribute}: claims a position in {schema:?}, which does not declare it"
                 );
                 continue;
@@ -132,7 +140,7 @@ fn every_slot_matches_every_schemas_attribute_names() {
                 ),
             }
         }
-        if matches!(shape, Shape::Moving(_)) {
+        if matches!(shape, Shape::Moving(_, _)) {
             moving_rows += 1;
             // A moving slot must actually move: more than one distinct claim
             // among the schemas that declare the entity.
@@ -176,7 +184,7 @@ fn every_declared_attribute_has_a_slot_at_its_position() {
                     .filter(|row| {
                         let at = match row.shape {
                             Shape::Fixed(i) => Some(i),
-                            Shape::Moving(by) => (by[ordinal] != ABSENT).then_some(by[ordinal] as usize),
+                            Shape::Moving(by, _) => (by[ordinal] != ABSENT).then_some(by[ordinal] as usize),
                         };
                         at == Some(index) && renames.spellings(express, row.attribute).iter().any(|s| s == name)
                     })
@@ -204,7 +212,7 @@ fn slot_kinds_match_the_attribute_flags() {
             .enumerate()
             .filter_map(|(ordinal, schema)| match shape {
                 Shape::Fixed(i) => Some((schema, i)),
-                Shape::Moving(by) => (by[ordinal] != ABSENT).then_some((schema, by[ordinal] as usize)),
+                Shape::Moving(by, _) => (by[ordinal] != ABSENT).then_some((schema, by[ordinal] as usize)),
             })
             .collect();
         let kinds: HashSet<String> = positions.iter().filter_map(|&(s, i)| allowed(s, i)).collect();
@@ -410,5 +418,19 @@ impl Slot<kind::Ref> {
 fn schema_slot_is_const_constructible() {
     const AT: Option<Slot<kind::Ref>> = slot::IfcLinearPlacement::CARTESIAN_POSITION.at(SchemaVersion::Ifc4x2);
     assert_eq!(AT.map(Slot::index), Some(4));
+    const LEGACY_WALL: SchemaSlot<kind::Ref> = SchemaSlot::new([0; 5], crate::generated::IFCWALL);
+    assert!(LEGACY_WALL.entity_declared_in(SchemaVersion::Ifc4x3));
+    // Two-arg SchemaSlot::new preserves owner-derived schema membership and slot_or fallback
+    // for entities absent from IFC4 (such as IfcLinearPlacement).
+    const LEGACY_LINEAR: SchemaSlot<kind::Ref> =
+        SchemaSlot::new([ABSENT, ABSENT, 3, 4, 2], crate::generated::IFCLINEARPLACEMENT);
+    assert!(!LEGACY_LINEAR.entity_declared_in(SchemaVersion::Ifc4));
+    assert!(LEGACY_LINEAR.entity_declared_in(SchemaVersion::Ifc4x1));
+    let ifc4 = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    let mut decoder = EntityDecoder::new(ifc4);
+    assert_eq!(
+        decoder.slot_or(LEGACY_LINEAR, SchemaVersion::Ifc4x3).map(Slot::index),
+        Some(2),
+    );
     let _: SchemaSlot<kind::Enum> = slot::IfcAlignment::PREDEFINED_TYPE;
 }

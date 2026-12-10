@@ -13,7 +13,9 @@ import { openSelectedEntityActions, selectedEntityActionTarget } from '../../sel
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useCopyGlobalId } from '../../properties/useCopyValue';
-import { BimReactContext } from '@/sdk/BimProvider';
+import { BimReactContext } from '@/sdk/bim-context';
+import { ViewerRuntimeActivationContext } from '@/sdk/extension-host-context';
+import { toast } from '@/components/ui/toast';
 import { surfaceCommand } from '../../surface-command-registry';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
 import {
@@ -27,6 +29,7 @@ export function ElementsTab() {
   const { t } = useTranslation();
   const copyGlobalId = useCopyGlobalId();
   const bim = useContext(BimReactContext);
+  const activateRuntime = useContext(ViewerRuntimeActivationContext);
   const toggleCollection = surfaceCommand('vis:toggle-iso', 'ribbon');
   const resetColors = surfaceCommand('vis:reset-colors', 'ribbon');
   const collabRole = useViewerStore((s) => s.collabRole);
@@ -186,8 +189,15 @@ export function ElementsTab() {
               disabled={!command.enabled({ canEditInSession })}
               commandContext={{
                 resetColors: () => {
-                  if (!bim) throw new Error('Reset Colors requires a BimProvider');
-                  bim.viewer.resetColors();
+                  if (bim) return bim.viewer.resetColors();
+                  if (!activateRuntime) throw new Error('Reset Colors requires a BimProvider');
+                  void activateRuntime().then((runtime) => {
+                    if (!runtime) throw new Error('Reset Colors requires a BimProvider');
+                    runtime.viewer.resetColors();
+                  }).catch((error: unknown) => {
+                    console.warn('[ElementsTab] Reset Colors failed:', error);
+                    toast.error(t('viewerShell.chunkError.loadFailed', { label: t(command.labelKey) }));
+                  });
                 },
               }}
             />

@@ -72,7 +72,9 @@ export interface ProcessParallelOptions {
   onGlobalInstancingDecision?: (applies: boolean) => void;
   /**
    * Out-of-core ingest for this load (`geometry-parallel-sparse.ts`), as the host decided it (a staged rollout);
-   * unset, the explicit global or URL param (`?perf.ooc`). The pool decides once per load.
+   * unset, the explicit global or URL param (`?perf.ooc`). A `file` source is the exception: unset, it runs out of
+   * core (a `File` input exists to avoid one whole-file buffer) unless that param is explicitly off (`perf.ooc=0`),
+   * which reads it whole. The pool decides once per load.
    */
   outOfCore?: boolean;
   /** Hears whether this load's pool meshed out of core (the host's telemetry arm): `false` at the start when it does

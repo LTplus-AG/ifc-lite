@@ -368,8 +368,8 @@ export function sparseLaunchRestarts(err: unknown, hasSharedBuffer: boolean): bo
 /**
  * Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first and hand the new SAB to
  * `onMaterialized` (the host's parser reads it rather than the file a second time). On the materialised path a read
- * or an `onSab` throw goes to `onError` and a `cancelled()` load stops reading and calls neither; the synchronous
- * `existingSab` path lets an `onSab` throw reach the caller, as before.
+ * or an `onSab` throw goes to `onError`, and a `cancelled()` load (checked again around each callback) stops reading and
+ * calls nothing further; the synchronous `existingSab` path lets an `onSab` throw reach the caller, as before.
  */
 export function runWithMaterializedSab(
   file: File | undefined, existingSab: SharedArrayBuffer | null, onSab: (sab: SharedArrayBuffer) => void,
@@ -377,10 +377,11 @@ export function runWithMaterializedSab(
 ): void {
   if (existingSab) return onSab(existingSab);
   if (!file) return onError(new Error('Parallel geometry fallback requires a SharedArrayBuffer or File source'));
-  const fail = (err: unknown) => onError(err instanceof Error ? err : new Error(String(err)));
+  const fail = (err: unknown) => { if (!cancelled()) onError(err instanceof Error ? err : new Error(String(err))); };
   void materializeFileToSab(file, cancelled).then((sab) => {
-    if (!sab) return;
+    if (!sab || cancelled()) return;
     try { onMaterialized?.(sab); } catch (err) { console.warn('[stream][ooc] materialised-source callback failed:', err); }
+    if (cancelled()) return; // onMaterialized may cancel the load
     try { onSab(sab); } catch (err) { fail(err); }
   }, fail);
 }

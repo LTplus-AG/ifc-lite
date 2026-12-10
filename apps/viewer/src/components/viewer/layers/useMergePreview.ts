@@ -39,15 +39,18 @@ export function useMergePreview({ candidateId, targetKey, target, onStart, setRe
   const preview = useCallback(async () => {
     if (!target || !candidateId) return;
     onStart();
+    const pair = pairKey;
     const outcome = await start(async ({ isCurrent }) => {
       const store = await getBrowserLayerStore();
       const plan = await previewMergeInto(target, store, candidateId);
-      if (!isCurrent()) return;
+      if (!isCurrent() || pairRef.current !== pair) return;
       setResult(plan);
       const checks = await requiredCheckStatus(target, store, candidateId);
-      if (isCurrent()) setRequiredChecks(checks);
+      if (isCurrent() && pairRef.current === pair) setRequiredChecks(checks);
     });
-    if (outcome.kind === 'failed') toast.error(outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
-  }, [target, candidateId, onStart, start, setResult, setRequiredChecks]);
+    if (outcome.kind === 'failed' && pairRef.current === pair) {
+      toast.error(outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
+    }
+  }, [target, candidateId, pairKey, pairRef, onStart, start, setResult, setRequiredChecks]);
   return { preview, busy: run.busy, pairKey, pairRef };
 }

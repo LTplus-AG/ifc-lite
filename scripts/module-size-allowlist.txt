@@ -105,13 +105,11 @@
    989 apps/viewer/src/hooks/useDrawingGeneration.ts
    525 apps/viewer/src/hooks/useIfcFederation.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
-   456 apps/viewer/src/hooks/useSymbolicAnnotations.ts
    431 apps/viewer/src/lib/analytics-scrub.ts
    431 apps/viewer/src/lib/compare/worldPlacement.ts
    501 apps/viewer/src/lib/geo/cesium-bridge.ts
    461 apps/viewer/src/lib/geo/custom-basemap.ts
    405 apps/viewer/src/lib/geo/map-webgl-support.ts
-   621 apps/viewer/src/lib/ifc4-pset-definitions.ts
    417 apps/viewer/src/lib/lists/adapter.ts
    445 apps/viewer/src/lib/llm/script-diagnostics.ts
    991 apps/viewer/src/lib/llm/script-edit-ops.ts
@@ -147,7 +145,7 @@
    547 packages/cli/src/commands/ask.ts
    499 packages/cli/src/commands/create.ts
    501 packages/cli/src/commands/query.ts
-   660 packages/codegen/src/rust-generator.ts
+   482 packages/codegen/src/rust-generator.ts
    640 packages/codegen/src/typescript-generator.ts
    805 packages/collab-server/src/layer-registry-route.ts
    691 packages/collab-server/src/room-manager.ts
@@ -165,7 +163,7 @@
    432 packages/data/src/property-table.ts
    457 packages/data/src/step-serializers.ts
    508 packages/data/src/types.ts
-   502 packages/drawing-2d/src/dxf/convert.ts
+   478 packages/drawing-2d/src/dxf/convert.ts
    706 packages/drawing-2d/src/dxf/parser.ts
    411 packages/drawing-2d/src/dxf/writer.ts
    421 packages/drawing-2d/src/edge-extractor.ts

@@ -44,6 +44,7 @@ import {
   isBotComment,
   isQueueCommand,
   toPrState,
+  admissionLabels,
   type RawComment,
   type RawContexts,
   type RawContextsBatchPage,
@@ -140,6 +141,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await completeAllContexts(client, repo, eligiblePrs);
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
+    state.labels = admissionLabels(raw, policy.labels.queue, policy.maintainers);
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);

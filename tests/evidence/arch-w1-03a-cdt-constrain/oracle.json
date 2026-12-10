@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Cdt::enforce_constraints_with_progress fails only when segment recovery returns false, preserving all recovered constraint segments.",
+  "key": "rust/geometry/src/cdt/constrain.rs",
+  "mutation": "tests/evidence/arch-w1-03a-cdt-constrain/enforce-constraints.oracle.patch",
+  "test": "rust/geometry/src/cdt_tests.rs"
+}

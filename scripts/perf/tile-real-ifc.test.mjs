@@ -561,6 +561,11 @@ describe('tile-real-ifc CLI', () => {
         { id: 105, type: 'IFCWALL', approxOffset: 105 * 1024 ** 3 },
       ], new Map([[1, 2], [55, 2]]));
       assert.ok(keepEof.has(1) && keepEof.has(55) && keepEof.has(105), 'unhydrated EOF tail must stay alongside earlier hydrated >50 GiB sample');
+      const unhydratedTile0 = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 2, type: 'IFCWALL', approxOffset: 2 * 1024 ** 3 },
+      ], new Map([[2, 2]]));
+      assert.ok(unhydratedTile0.has(1) && unhydratedTile0.has(2), 'unhydrated tile-0 product must stay alongside hydrated >1 GiB product');
 
       // Retry under explicit maxGuidSlots must restore source-only GUID reservations so discarded attempt GUIDs do not inflate slot demand.
       const retryIn = join(fbDir, 'retry-guid-cap.ifc');

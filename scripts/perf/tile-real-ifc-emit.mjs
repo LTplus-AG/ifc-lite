@@ -47,10 +47,8 @@ export function selectProbeMetaById(candidates, propCountByProduct) {
   };
   const pickAt = (pred) => candidates.find((c) => !out.has(c.id) && isHydrated(c) && pred(c))
     ?? candidates.find((c) => !out.has(c.id) && pred(c));
-  add(pickAt(() => true));
   for (let i = 0; i < SAMPLE_BYTE_MILESTONES.length; i++) {
     const lo = SAMPLE_BYTE_MILESTONES[i];
-    if (lo <= 0) continue;
     const hi = SAMPLE_BYTE_MILESTONES[i + 1] ?? Infinity;
     add(pickAt((c) => c.approxOffset >= lo && c.approxOffset < hi));
   }

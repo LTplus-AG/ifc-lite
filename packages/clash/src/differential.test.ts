@@ -631,4 +631,56 @@ describe('differential: WASM kernel === TS kernel', () => {
     expect(a.clashes).toHaveLength(1);
     expect(a.clashes[0].distanceKind).toBe('estimate');
   });
+
+  it('agrees on maxCandidatePairs truncation, candidatesExamined, and droppedPairs', async () => {
+    const els = Array.from({ length: 12 }, (_, i) => box(`B${i}`, 'IfcWall', [i * 0.2, 0, 0], 1));
+    const rules: ClashRule[] = [{ id: 'self', name: 'self', a: 'IfcWall', mode: 'hard' }];
+    const a = await ts.run(els, rules, { maxCandidatePairs: 7 });
+    const b = await wasm.run(els, rules, { maxCandidatePairs: 7 });
+    assertParity(a, b);
+    expect(b.truncated).toEqual(a.truncated);
+    expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(a.ruleCoverage?.[0]?.candidatesExamined);
+    expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(7);
+    expect(b.truncated?.droppedPairs).toBeGreaterThan(0);
+  });
+
+  it('agrees on asymmetric self-rule vs cross-rule f64 margin inflation (0.5 vs 1.5, margin = 1 - 2^-53)', async () => {
+    const margin = 1 - Number.EPSILON / 2;
+    const ptBox = (key: string, tag: string, x: number): ClashElement => ({
+      key, ref: refCounter++, model: 'm', tag,
+      positions: new Float32Array([x, 0, 0, x, 0, 0, x, 0, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      bounds: { min: [x, 0, 0], max: [x, 0, 0] },
+    });
+    const els = [ptBox('A', 'IfcWall', 0.5), ptBox('B', 'IfcWall', 1.5)];
+    const selfRules: ClashRule[] = [{ id: 'self', name: 'self', a: 'IfcWall', mode: 'clearance', clearance: margin }];
+    const crossRules: ClashRule[] = [{ id: 'cross', name: 'cross', a: 'IfcWall', b: 'IfcWall', mode: 'clearance', clearance: margin }];
+    const sa = await ts.run(els, selfRules, { tolerance: 0 });
+    const sb = await wasm.run(els, selfRules, { tolerance: 0 });
+    assertParity(sa, sb);
+    expect(sb.ruleCoverage?.[0]?.candidatesExamined).toBe(sa.ruleCoverage?.[0]?.candidatesExamined);
+
+    const ca = await ts.run(els, crossRules, { tolerance: 0 });
+    const cb = await wasm.run(els, crossRules, { tolerance: 0 });
+    assertParity(ca, cb);
+    expect(cb.ruleCoverage?.[0]?.candidatesExamined).toBe(ca.ruleCoverage?.[0]?.candidatesExamined);
+  });
+
+  it('agrees across federated models with repeated GlobalIds and split sub-prims', async () => {
+    const a1 = box('DUP_GUID', 'IfcWall', [0, 0, 0], 1);
+    a1.model = 'm1';
+    const a2 = box('DUP_GUID', 'IfcWall', [0.3, 0, 0], 1);
+    a2.model = 'm1';
+    a2.ref = a1.ref; // same object split sub-prim
+    const b1 = box('DUP_GUID', 'IfcDuctSegment', [0.4, 0, 0], 1);
+    b1.model = 'm2'; // different model, same GlobalId!
+    const b2 = box('DUP_GUID', 'IfcPipeSegment', [0.5, 0, 0], 1);
+    b2.model = 'm1'; // same model, same GlobalId, DISTINCT ref!
+    const els = [a1, a2, b1, b2];
+    const rules: ClashRule[] = [{ id: 'all', name: 'all', a: '*', mode: 'hard' }];
+    const a = await ts.run(els, rules);
+    const b = await wasm.run(els, rules);
+    assertParity(a, b);
+    expect(a.clashes.length).toBeGreaterThanOrEqual(3);
+  });
 });

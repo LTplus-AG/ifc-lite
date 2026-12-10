@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
-import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
+import { adoptCompactMeshes, boundsView, decodeCompactMesh, decodeCompactPositionsIndices, processBatchBounds } from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
 import { compactDecodedArrays, compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
 import { CoordinateHandler } from './coordinate-handler.js';
@@ -366,5 +366,31 @@ describe('the eager part before the decoder is loaded', () => {
     compactMesh.adoptCompactMeshes(meshes, [payload]);
     expect(meshes[0].compact).toMatchObject({ payload, row: 0 });
     expect(meshTriangleCount(meshes[0])).toBe(12);
+  });
+
+  it('decodeCompactPositionsIndices matches decodeCompactMesh + world origin bit-for-bit without hydrating cells', async () => {
+    await loadCompactGeometry();
+    for (const normalModes of [undefined, true as const]) {
+      const [mesh] = adopted([testCompactBox(7, [100.25, -42.5, 13.75], 2)]);
+      if (normalModes) mesh.compact!.payload.normalModes = true;
+      const before = compactHydrationStats().meshes;
+      const placedOrigin: [number, number, number] = [100.5, -42.25, 14.0];
+
+      const fast = decodeCompactPositionsIndices(mesh.compact!, mesh.compact!.origin, placedOrigin);
+      // Must NOT hydrate the shell cache!
+      expect(compactHydrationStats().meshes).toBe(before);
+      expect(compactDecodedArrays(mesh)).toEqual([]);
+
+      // Compare bit-for-bit against decodeCompactMesh + worldFramePositions (f32 store)
+      const full = decodeCompactMesh(mesh.compact!, mesh.compact!.origin);
+      const expectedPos = new Float32Array(full.positions.length);
+      for (let i = 0; i < full.positions.length; i += 3) {
+        expectedPos[i] = full.positions[i] + placedOrigin[0];
+        expectedPos[i + 1] = full.positions[i + 1] + placedOrigin[1];
+        expectedPos[i + 2] = full.positions[i + 2] + placedOrigin[2];
+      }
+      expect(Array.from(fast.indices)).toEqual(Array.from(full.indices));
+      expect(Array.from(fast.positions)).toEqual(Array.from(expectedPos));
+    }
   });
 });

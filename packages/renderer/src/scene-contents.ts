@@ -53,6 +53,8 @@ import type { ColdGeometryProvider } from './residency.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { CompactSceneStats } from './scene-compact.js';
+import type { InstancedClashSnapshot } from './scene-instance-materialization.js';
+export type { InstancedClashOccurrence, InstancedClashSnapshot, InstancedClashTemplate } from './scene-instance-materialization.js';
 
 /** The measured external scene surface. See the module doc before widening. */
 /**
@@ -141,6 +143,8 @@ export interface SceneContents {
   getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
   translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
   removeGpuTessellatedModel?(modelIndex: number): boolean;
+  /** Zero-materialization snapshot of live GPU-instanced CPU templates & occurrences for clash detection. */
+  getInstancedClashSnapshot?(): InstancedClashSnapshot;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**
    * The single-mesh accessor: one representative mesh per entity, or

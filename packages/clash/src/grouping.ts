@@ -13,7 +13,7 @@
 
 import type { AABB } from '@ifc-lite/spatial';
 import { center } from './math/aabb.js';
-import { distSq } from './math/vec3.js';
+import { clusterBucketPoints } from './grouping-cluster.js';
 import { CLASH_RULE_PRESETS, DISCIPLINES } from './disciplines.js';
 import { qualifiedKey } from './exclude.js';
 import { createUnionFind } from './union-find.js';
@@ -57,33 +57,27 @@ function fnv1a(input: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
-/** Union of two axis-aligned boxes. */
-function unionBounds(a: AABB, b: AABB): AABB {
-  return {
-    min: [
-      Math.min(a.min[0], b.min[0]),
-      Math.min(a.min[1], b.min[1]),
-      Math.min(a.min[2], b.min[2]),
-    ],
-    max: [
-      Math.max(a.max[0], b.max[0]),
-      Math.max(a.max[1], b.max[1]),
-      Math.max(a.max[2], b.max[2]),
-    ],
-  };
-}
-
 /** Union of all member bounds. `members` is assumed non-empty. */
 function unionOfBounds(members: Clash[]): AABB {
   let acc = members[0].bounds;
+  if (members.length === 1) return acc;
+  let min0 = acc.min[0], min1 = acc.min[1], min2 = acc.min[2];
+  let max0 = acc.max[0], max1 = acc.max[1], max2 = acc.max[2];
   for (let i = 1; i < members.length; i += 1) {
-    acc = unionBounds(acc, members[i].bounds);
+    const b = members[i].bounds;
+    if (b.min[0] < min0) min0 = b.min[0];
+    if (b.min[1] < min1) min1 = b.min[1];
+    if (b.min[2] < min2) min2 = b.min[2];
+    if (b.max[0] > max0) max0 = b.max[0];
+    if (b.max[1] > max1) max1 = b.max[1];
+    if (b.max[2] > max2) max2 = b.max[2];
   }
-  return acc;
+  return { min: [min0, min1, min2], max: [max0, max1, max2] };
 }
 
 /** Mean of member points. `members` is assumed non-empty. */
 function meanPoint(members: Clash[]): Vec3 {
+  if (members.length === 1) return [members[0].point[0], members[0].point[1], members[0].point[2]];
   let x = 0;
   let y = 0;
   let z = 0;
@@ -109,6 +103,7 @@ function maxSeverity(members: Clash[]): ClashSeverity {
 
 /** Sorted, separator-joined member ids — the basis for the stable group id. */
 function memberIdSignature(members: Clash[]): string {
+  if (members.length === 1) return members[0].id;
   const ids = members.map((m) => m.id).sort();
   // Newline separates ids: it cannot occur inside an engine clash id (a single
   // line of space-separated GUID/path tokens), so the join stays injective even
@@ -199,14 +194,7 @@ function clusterGroups(clashes: Clash[], epsilon: number): ClashGroup[] {
   for (const bucket of partitions.values()) {
     const n = bucket.length;
     const { find, union } = createUnionFind(n);
-
-    for (let i = 0; i < n; i += 1) {
-      for (let j = i + 1; j < n; j += 1) {
-        if (distSq(bucket[i].point, bucket[j].point) <= epsilonSq) {
-          union(i, j);
-        }
-      }
-    }
+    clusterBucketPoints(bucket, epsilon, epsilonSq, find, union);
 
     const byRoot = new Map<number, Clash[]>();
     for (let i = 0; i < n; i += 1) {
@@ -219,10 +207,10 @@ function clusterGroups(clashes: Clash[], epsilon: number): ClashGroup[] {
       }
     }
 
+    const sample0 = bucket[0];
+    const discipline = disciplineForRule(sample0.rule);
+    const title = `${typePairKey(sample0).replaceAll('|', ' vs ')} (${sample0.rule})`;
     for (const members of byRoot.values()) {
-      const sample = members[0];
-      const discipline = disciplineForRule(sample.rule);
-      const title = `${typePairKey(sample).replaceAll('|', ' vs ')} (${sample.rule})`;
       groups.push(makeGroup(members, title, discipline));
     }
   }

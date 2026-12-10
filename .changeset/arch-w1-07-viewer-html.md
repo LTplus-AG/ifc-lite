@@ -2,4 +2,4 @@
 "@ifc-lite/viewer-core": patch
 ---
 
-Decompose the standalone WebGL 2 viewer HTML client script in `packages/viewer/src/viewer-html.ts` into dedicated shaders, scene, controls, commands, and runtime modules with no public API or rendered HTML output change.
+Extract the standalone WebGL 2 viewer shader/math and scene-buffer inline script sections from `packages/viewer/src/viewer-html.ts` into dedicated `viewer-html-shaders` and `viewer-html-scene` modules with no public API or rendered HTML output change.

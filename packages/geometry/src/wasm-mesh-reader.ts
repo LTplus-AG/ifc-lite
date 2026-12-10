@@ -130,27 +130,8 @@ export function readWasmMeshData(
       ownedWasmBuffer(normals),
       ownedWasmBuffer(indices),
     );
-    if (mesh.hasTexture || mesh.textureUrl) {
-      meshBytes += attachMeshTexture(mesh, meshData, options.transfers);
-    }
-  } else if (mesh.hasTexture && mesh.uvs && mesh.textureRgba) {
-    meshData.uvs = mesh.uvs;
-    meshData.texture = {
-      rgba: mesh.textureRgba,
-      width: mesh.textureWidth ?? 0,
-      height: mesh.textureHeight ?? 0,
-      repeatS: Boolean(mesh.textureRepeatS),
-      repeatT: Boolean(mesh.textureRepeatT),
-    };
-  } else if (mesh.textureUrl && mesh.uvs && mesh.textureId !== undefined) {
-    meshData.uvs = mesh.uvs;
-    meshData.textureRef = {
-      textureId: mesh.textureId,
-      url: mesh.textureUrl,
-      repeatS: Boolean(mesh.textureRepeatS),
-      repeatT: Boolean(mesh.textureRepeatT),
-    };
   }
+  meshBytes += attachMeshTexture(mesh, meshData, options.transfers);
 
   attachCanonicalMeshMetadata(meshData, options.fingerprint);
   return { meshData, meshBytes };

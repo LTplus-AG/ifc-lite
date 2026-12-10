@@ -312,16 +312,6 @@ function getViewerLoadWindow(): LoadWindow {
 // Created with this module: the status bar imports it at boot, before any load.
 getViewerLoadWindow();
 
-/**
- * The same process-wide window for non-React consumers (the after-load queue):
- * gate whole-viewer work on `isOpen()`, one model's work on `isHeld(modelId)`,
- * and re-check on `subscribe(listener)`. One definition of "settled" for the
- * whole viewer.
- */
-export function viewerLoadWindow(): LoadWindow {
-  return getViewerLoadWindow();
-}
-
 /** The models whose whole-model values wait for the load to settle; closed outside any load. */
 export function useLoadWindowHold(): LoadWindowHold {
   const loadWindow = getViewerLoadWindow();

@@ -143,7 +143,7 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
               autoFocus
             />
             <Button type="button" size="sm" className="h-8" disabled={!draft.trim()} onClick={() => addDraft()}>
-              {exact ? t('hierarchy.modelTagEditor.assign') : t('hierarchy.modelTagEditor.create')}
+              {exact ? t('hierarchy.modelTagEditor.assign') : t('common.create')}
             </Button>
           </div>
           {suggestions.length > 0 && (

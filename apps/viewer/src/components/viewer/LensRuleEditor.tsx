@@ -107,7 +107,7 @@ export function LensRuleEditor({
         >
           <option value="colorize">{t('lensPanel.action.colorize')}</option>
           <option value="transparent">{t('lensPanel.action.transparent')}</option>
-          <option value="hide">{t('lensPanel.action.hide')}</option>
+          <option value="hide">{t('common.hide')}</option>
         </select>
         <button type="button" onClick={onDuplicate} aria-label={t('lensPanel.ruleEditor.duplicateTooltip')} title={t('lensPanel.ruleEditor.duplicateTooltip')}>
           <Copy className="h-3.5 w-3.5" />

@@ -106,7 +106,7 @@ export function AnnotationDropInput({
         <div className="mt-2 flex items-center justify-end gap-1">
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onCancel}>
             <X className="h-3 w-3 mr-1" />
-            {t('annotations.dropInput.cancelButton')}
+            {t('common.cancel')}
           </Button>
           <Button
             size="sm"

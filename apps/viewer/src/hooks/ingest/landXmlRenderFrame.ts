@@ -19,8 +19,6 @@ import {
  * [-750 km, +750 km] component is valid relative to the shared frame.
  */
 export const MAX_RENDER_FRAME_LOCAL_EXTENT_METRES = 1_000_000;
-/** Current name retained by federation callers; see the local-extent note above. */
-export const MAX_RENDER_FRAME_ORIGIN_METRES = MAX_RENDER_FRAME_LOCAL_EXTENT_METRES;
 
 /** Canonical parse and streamed-completion diagnostic for frozen-frame drops. */
 export function landXmlRenderFrameWarning(droppedComponents: number): string {
@@ -163,16 +161,6 @@ export function placeComponentsInKnownRenderFrame<T extends RenderFrameComponent
     warnings.push(landXmlRenderFrameWarning(dropped.length));
   }
   return { placed, dropped, bounds, originShift, hasLargeCoordinates: frame.hasLargeCoordinates };
-}
-
-/** Derive the canonical dominant-component frame without allocating geometry. */
-export function deriveLandXmlRenderFrame<T extends RenderFrameComponent>(components: readonly T[]): LandXmlRenderFramePlan {
-  const sourceBounds = createEmptyBounds();
-  for (const component of components) mergeBounds(sourceBounds, component.bounds);
-  const dominant = components.reduce((best, component) => (
-    component.mesh.indices.length > best.mesh.indices.length ? component : best
-  ));
-  return deriveLandXmlRenderFrameFromMeasurement(sourceBounds, dominant.bounds);
 }
 
 /** Return one mesh's complete bounds in its current render frame. */

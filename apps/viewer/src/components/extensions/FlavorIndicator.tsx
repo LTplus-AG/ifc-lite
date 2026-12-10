@@ -56,7 +56,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
 
   const name = flavor ? localizedFlavorName(flavor, t) : undefined;
   const description = flavor ? localizedFlavorDescription(flavor, t) : undefined;
-  const label = name ?? t('extensionsFlavors.flavorIndicator.defaultLabel');
+  const label = name ?? t('common.default');
   // Slightly more emphasised treatment than the surrounding status
   // bar items so the entry to the flavor system is visible without
   // an animated walkthrough. Bordered chip + foreground text on

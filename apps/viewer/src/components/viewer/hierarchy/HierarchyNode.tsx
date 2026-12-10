@@ -328,7 +328,7 @@ export function HierarchyNode({
               </TooltipTrigger>
               <TooltipContent>
                 <p className="text-xs">
-                  {visibilityAction === 'hide' ? t('hierarchy.node.hide') : t('hierarchy.node.show')}
+                  {visibilityAction === 'hide' ? t('common.hide') : t('common.show')}
                 </p>
               </TooltipContent>
             </Tooltip>

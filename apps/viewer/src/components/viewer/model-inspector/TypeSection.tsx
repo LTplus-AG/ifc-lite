@@ -132,10 +132,10 @@ function NewTypeRow({ placeholder, onCreate, onCancel }: { placeholder: string; 
             className="h-7 flex-1 text-xs"
           />
           <Button type="submit" size="sm" variant="outline" disabled={!name.trim()} className="h-7 px-2 text-2xs">
-            {t('modelInspector.type.create')}
+            {t('common.create')}
           </Button>
           <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-2xs" onClick={onCancel}>
-            {t('modelInspector.type.cancel')}
+            {t('common.cancel')}
           </Button>
         </div>
       </InspectorRow>

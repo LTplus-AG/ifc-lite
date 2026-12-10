@@ -99,7 +99,7 @@ export function AppearancePdfPassword({ prompt, disabled }: { prompt: Appearance
         className="h-8 text-xs" onChange={event => setPassword(event.currentTarget.value)} />
     </label>
     <div className="flex justify-end gap-2">
-      {prompt.onCancel && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={prompt.onCancel}>{t('appearance.pdfFields.cancel')}</Button>}
+      {prompt.onCancel && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={prompt.onCancel}>{t('common.cancel')}</Button>}
       <Button type="submit" size="sm" disabled={disabled || prompt.busy || !password.length}>{prompt.busy ? t('appearance.pdfFields.unlocking') : t('appearance.pdfFields.unlockPdfHeading')}</Button>
     </div>
   </form>;

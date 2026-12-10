@@ -58,7 +58,7 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
             <p className="font-medium">{t('section2d.error.generation')}</p>
             <p className="text-sm text-muted-foreground">{vm.drawingError}</p>
             <Button variant="outline" size="sm" className="mt-4" onClick={() => vm.runtime.generateDrawing(false)}>
-              {t('section2d.error.retry')}
+              {t('common.retry')}
             </Button>
           </div>
         </div>

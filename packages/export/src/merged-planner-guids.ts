@@ -46,12 +46,14 @@
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { isTypeObject } from './merged-content-key.js';
-import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId, reservedGuids } from './merged-guid.js';
+import { adoptRecordShape, matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
+import { isProduct } from './merged-content-shape.js';
+import { canUnifyByGlobalId, isSharedContainerType, reservedGuids } from './merged-guid.js';
+import type { GuidShapeSource } from './merged-shared-shape.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
-type GuidRecord = ({ finalId: number; scale: number; container: boolean } & RecordOrigin) | null;
+type GuidRecord = ({ finalId: number; scale: number; container: boolean } & GuidShapeSource & RecordOrigin) | null;
 type KnownRecord = Exclude<GuidRecord, null>;
 
 /** One model as {@link PlannerGuids.plan} sees it, in merge order. */
@@ -69,6 +71,8 @@ export interface PlannerGuidModel {
   offset: number;
   /** Unit scale the model's entities are recorded with (`ModelMode.effectiveScale`). */
   effectiveScale: number;
+  /** Metres per raw length value as written (`lengthFactor * effectiveScale`). */
+  metres?: number;
   /** Written with its source GlobalId unchanged: false when exported across schemas. */
   keepsGuids: boolean;
   canUnify: (type: string) => boolean;
@@ -76,6 +80,8 @@ export interface PlannerGuidModel {
   unifiedEarlier: (localId: number) => boolean;
   /** In the output at all (visibility closure). */
   isIncluded: (localId: number) => boolean;
+  /** Shape-adoption check matching `SharedProductShapes` so the planner sees adopted shapes (#13132). */
+  adopt?: (localId: number, prior: { finalId: number } & GuidShapeSource) => { placement: boolean } | null;
 }
 
 /** The emit pass's GlobalId records, replayed conservatively across one merge. */
@@ -121,10 +127,18 @@ export class PlannerGuids {
       const later = recordOrigin(model.origin, id);
       const onto = matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
       // `isContainer` is the droppable set the plan decides on; `matchCopy` lets IfcProject and every spatial element unify without a content check.
-      if (onto !== undefined && onto !== 'apart' && firstLocal && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
-      else if (onto === 'apart' && !typeSets.has(id) && model.isIncluded(id) && model.keepsGuids
+      if (onto !== undefined && onto !== 'apart' && firstLocal && onto.container === this.isContainer(type)) {
+        if (!isSharedContainerType(type)) {
+          const adoption = model.adopt !== undefined ? model.adopt(id, onto) : (isProduct(type) ? { placement: true } : null);
+          if (adoption !== null) adoptRecordShape(onto, later, adoption.placement);
+        }
+        unified.set(id, onto.finalId);
+      } else if (onto === 'apart' && !typeSets.has(id) && model.isIncluded(id) && model.keepsGuids
         && canUnifyByGlobalId(type)) {
-        const copy: KnownRecord = { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later };
+        const copy: KnownRecord = {
+          finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type),
+          modelId: model.modelId, localId: id, metres: model.metres, ...later,
+        };
         copies.push([guid, copy]);
         copyById.set(id, copy);
       }
@@ -171,7 +185,10 @@ export class PlannerGuids {
       }
       const type = model.typeOf(id);
       const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
-      written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);
+      written.set(guid, known ? {
+        finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type),
+        modelId: model.modelId, localId: id, metres: model.metres, ...recordOrigin(model.origin, id),
+      } : null);
     }
     for (const [minted, copy] of mintedRecords) {
       if (!this.records.has(minted)) this.records.set(minted, copy);

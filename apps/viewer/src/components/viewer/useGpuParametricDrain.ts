@@ -255,7 +255,7 @@ export function subscribeGpuParametricDrain(
             // Any active exploded lift is applied post-adoption per newly adopted batch via `translateGpuTessellatedBatchEntity`.
             const buckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
             for (const bucket of buckets) {
-              const { handles, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
+              const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
               if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
               if (handles.length === 0) continue;
 
@@ -275,11 +275,13 @@ export function subscribeGpuParametricDrain(
               const levelY = latest.current.currentLevelY;
               for (let hi = 0; hi < handles.length; hi++) {
                 const handle = handles[hi]!;
+                const submitted = handleEntityIds[hi] ?? [];
                 const gpuErr = errors[hi] ?? null;
                 if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
-                  if (!stale && gpuErr) {
-                    console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
-                    for (const sp of handle.result.spans) failedIds.push(sp.entityId);
+                  if (!stale) {
+                    if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
+                    const miss = handle.result.spans.length > 0 ? handle.result.spans.map((sp) => sp.entityId) : submitted;
+                    failedIds.push(...miss);
                   }
                   destroyHandle(handle);
                   continue;

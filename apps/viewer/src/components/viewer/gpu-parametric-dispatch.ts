@@ -94,6 +94,8 @@ function exceedsStorageLimit(packed: PackedSummary, maxStorageBytes: number): bo
 
 export interface ColorBucketDispatchResult {
   readonly handles: GpuDispatchHandle[];
+  /** Entity IDs submitted in each corresponding handle (parallel to `handles`, used if a handle resolves with zero spans/indices). */
+  readonly handleEntityIds: readonly (readonly number[])[];
   /** Global entity IDs rejected by a GPU packer or failed during dispatch (need CPU fallback). */
   readonly fallbackEntityIds: number[];
 }
@@ -107,6 +109,7 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
   kindLabel: string,
   limits: DispatchLimits,
   outHandles: GpuDispatchHandle[],
+  outHandleEntityIds: number[][],
   outFallbackIds: number[],
 ): void {
   const runSlice = (slice: readonly T[]): void => {
@@ -118,6 +121,7 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
       runSlice(slice.slice(mid));
       return;
     }
+    const rejectedSet = packed.fallbackIndices.length > 0 ? new Set(packed.fallbackIndices) : null;
     if (packed.fallbackIndices.length > 0) {
       console.warn(`[useGpuParametricDrain] ${packed.fallbackIndices.length} ${kindLabel} item(s) rejected by GPU packer`);
       for (const idx of packed.fallbackIndices) {
@@ -127,7 +131,12 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
     }
     if (packed.count === 0) return;
     try {
+      const submittedIds: number[] = [];
+      for (let i = 0; i < slice.length; i++) {
+        if (!rejectedSet?.has(i)) submittedIds.push(slice[i]!.entityId);
+      }
       outHandles.push(dispatch(packed));
+      outHandleEntityIds.push(submittedIds);
     } catch (err) {
       if (slice.length > 1) {
         const mid = Math.ceil(slice.length / 2);
@@ -171,6 +180,7 @@ export function dispatchColorBucket(
   limits: DispatchLimits,
 ): ColorBucketDispatchResult {
   const handles: GpuDispatchHandle[] = [];
+  const handleEntityIds: number[][] = [];
   const fallbackEntityIds: number[] = [];
   if (bucket.parametric.length > 0) {
     dispatchKindWithSplit(
@@ -181,6 +191,7 @@ export function dispatchColorBucket(
       'parametric',
       limits,
       handles,
+      handleEntityIds,
       fallbackEntityIds,
     );
   }
@@ -193,6 +204,7 @@ export function dispatchColorBucket(
       'arbitrary',
       limits,
       handles,
+      handleEntityIds,
       fallbackEntityIds,
     );
   }
@@ -205,6 +217,7 @@ export function dispatchColorBucket(
       'swept-disk',
       limits,
       handles,
+      handleEntityIds,
       fallbackEntityIds,
     );
   }
@@ -217,6 +230,7 @@ export function dispatchColorBucket(
       'revolved',
       limits,
       handles,
+      handleEntityIds,
       fallbackEntityIds,
     );
   }
@@ -229,8 +243,9 @@ export function dispatchColorBucket(
       'surface-sweep',
       limits,
       handles,
+      handleEntityIds,
       fallbackEntityIds,
     );
   }
-  return { handles, fallbackEntityIds };
+  return { handles, handleEntityIds, fallbackEntityIds };
 }

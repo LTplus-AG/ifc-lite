@@ -339,5 +339,45 @@ describe('gpuParametricQueue', () => {
     assert.equal(hasFailedGpuParametricEntities('m1'), true, 'terminal drop with IFGP entity records failure instead of silent success');
     assert.ok(getGpuParametricFailedEntityIds('m1')?.has(77));
     dispose4();
+
+    // Dispatched handle resolving with zero spans / zero indices must record the submitted entity as failed
+    // rather than marking the blob drained as success with missing geometry.
+    discardGpuParametricBlobs();
+    const zeroSpanBlob = new ArrayBuffer(12 + 124 + 40);
+    const zdv = new DataView(zeroSpanBlob);
+    zdv.setUint32(0, 0x5047_4649, true);
+    zdv.setUint32(4, 1, true);
+    zdv.setUint32(8, 1, true);
+    zdv.setUint32(12, 0, true); // kind = parametric extrusion
+    zdv.setUint32(12 + 4, 88, true); // local entityId = 88
+    zdv.setFloat32(12 + 8, 1, true); zdv.setFloat32(12 + 12, 1, true); zdv.setFloat32(12 + 16, 1, true); zdv.setFloat32(12 + 20, 1, true);
+    zdv.setFloat64(12 + 24, 1, true); zdv.setFloat64(12 + 64, 1, true); zdv.setFloat64(12 + 104, 1, true); // identity 3x4
+    zdv.setUint32(12 + 120, 40, true); // payloadLen = 40
+    zdv.setUint32(12 + 124, 0, true); // profileKind = Rectangle
+    zdv.setFloat32(12 + 128, 2, true); // depth = 2
+    zdv.setFloat32(12 + 132, 1, true); // xDim = 1
+    zdv.setFloat32(12 + 136, 1, true); // yDim = 1
+    enqueueGpuParametricBlobs('m1', [zeroSpanBlob], gpuParametricGeneration());
+    const emptyTess = {
+      dispatchParametricExtrusions: () => ({
+        result: {
+          vertexBuffer: { destroy() {} } as unknown as GPUBuffer,
+          indexBuffer: { destroy() {} } as unknown as GPUBuffer,
+          vertexCount: 0,
+          indexCount: 0,
+          spans: [],
+          fallbackIndices: [],
+          destroy() {},
+        },
+        fallbackBuffer: null,
+        ready: Promise.resolve(null),
+      }),
+    };
+    const sched5: MutableRefObject<(() => void) | null> = { current: null };
+    const dispose5 = subscribeGpuParametricDrain(makeParams(() => Promise.resolve(emptyTess) as unknown as Promise<null>, true), sched5);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'zero-span resolved handle records submitted entity as failed');
+    assert.ok(getGpuParametricFailedEntityIds('m1')?.has(88));
+    dispose5();
   });
 });

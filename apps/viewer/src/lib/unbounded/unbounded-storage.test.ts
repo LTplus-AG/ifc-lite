@@ -435,5 +435,11 @@ describe('unbounded external storage primitives', () => {
     const capFinal = capBuilder.finalize();
     assert.equal(capFinal.nodes.length, 16_384);
     assert.equal(capFinal.truncated, true);
+    const capDecoded = deserializeSpatialTree(serializeSpatialTree(capFinal));
+    assert.ok(capDecoded);
+    assert.equal(capDecoded.nodes.length, 16_384);
+    assert.equal(capDecoded.truncated, true, 'truncated flag must survive spatial_tree.bin serialization');
+    assert.equal(buildSpatialHierarchyFacade(capDecoded).truncated, true);
+    assert.equal(decoded.truncated, undefined, 'untruncated tree must stay untruncated after roundtrip');
   });
 });

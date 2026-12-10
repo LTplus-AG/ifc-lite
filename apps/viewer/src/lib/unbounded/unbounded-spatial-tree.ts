@@ -30,7 +30,8 @@ const MAX_SPATIAL_NODES = 16_384;
 const MAX_SPATIAL_NAME_BYTES = 512 * 1024;
 const MAX_AGGREGATE_EDGES = 65_536;
 const MAX_STOREY_COUNT_ENTRIES = 65_536;
-const SPATIAL_TREE_MAGIC = 0x53505431; // 'SPT1'
+const SPATIAL_TREE_MAGIC = 0x53505432; // 'SPT2'
+const SPATIAL_TREE_FLAG_TRUNCATED = 1;
 
 export interface UnboundedSpatialNodeRecord {
   expressId: number;
@@ -49,6 +50,8 @@ export interface UnboundedSpatialTreeData {
 export interface UnboundedSpatialHierarchyFacade extends SpatialHierarchy {
   /** Per-storey (or spatial container) element counts without materializing element arrays. */
   containedCounts: Map<number, number>;
+  /** True when the spatial tree hit a node/edge/storey cap during streaming scan. */
+  truncated?: boolean;
 }
 
 const KIND_TO_IFC_TYPE: Record<number, IfcTypeEnum> = {
@@ -167,17 +170,17 @@ export class UnboundedSpatialTreeBuilder {
 export function serializeSpatialTree(data: UnboundedSpatialTreeData): ArrayBuffer {
   const enc = new TextEncoder();
   const encodedNames = data.nodes.map((n) => enc.encode(n.name));
-  let totalBytes = 8; // magic + count
+  let totalBytes = 12; // magic + count + flags
   for (let i = 0; i < data.nodes.length; i++) {
-    totalBytes += 24 + encodedNames[i]!.byteLength; // id(4)+parent(4)+kind(4)+count(4)+elev(8) + nameLen(2? -> pack in u32)
+    totalBytes += 28 + encodedNames[i]!.byteLength; // id(4)+parent(4)+kind(4)+count(4)+elev(8)+nameLen(4)
   }
-  totalBytes += data.nodes.length * 4; // nameLen u32 per node
   const buf = new ArrayBuffer(totalBytes);
   const dv = new DataView(buf);
   const u8 = new Uint8Array(buf);
   dv.setUint32(0, SPATIAL_TREE_MAGIC, true);
   dv.setUint32(4, data.nodes.length >>> 0, true);
-  let off = 8;
+  dv.setUint32(8, data.truncated ? SPATIAL_TREE_FLAG_TRUNCATED : 0, true);
+  let off = 12;
   for (let i = 0; i < data.nodes.length; i++) {
     const rec = data.nodes[i]!;
     const nameBytes = encodedNames[i]!;
@@ -193,14 +196,15 @@ export function serializeSpatialTree(data: UnboundedSpatialTreeData): ArrayBuffe
 }
 
 export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeData | null {
-  if (buf.byteLength < 8) return null;
+  if (buf.byteLength < 12) return null;
   const dv = new DataView(buf);
   if (dv.getUint32(0, true) !== SPATIAL_TREE_MAGIC) return null;
   const count = dv.getUint32(4, true);
-  if (count > MAX_SPATIAL_NODES || 8 + count * 28 > buf.byteLength) return null;
+  const flags = dv.getUint32(8, true);
+  if (count > MAX_SPATIAL_NODES || 12 + count * 28 > buf.byteLength) return null;
   const dec = new TextDecoder();
   const nodes: UnboundedSpatialNodeRecord[] = new Array(count);
-  let off = 8;
+  let off = 12;
   let totalNameBytes = 0;
   for (let i = 0; i < count; i++) {
     if (off + 28 > buf.byteLength) return null;
@@ -216,7 +220,7 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
     off += nameLen;
     nodes[i] = { expressId, parentId, kind, containedCount, elevation, name };
   }
-  return { nodes };
+  return (flags & SPATIAL_TREE_FLAG_TRUNCATED) !== 0 ? { nodes, truncated: true } : { nodes };
 }
 
 export function buildSpatialHierarchyFacade(
@@ -302,6 +306,7 @@ export function buildSpatialHierarchyFacade(
     elementToStorey,
     reachableSpatialNodes,
     containedCounts,
+    ...(data.truncated ? { truncated: true } : {}),
     getStoreyElements: (storeyId) => byStorey.get(storeyId) ?? [],
     getStoreyByElevation: (z) => findStoreyByElevation(storeyElevations, z),
     ...spatialLookups(project, bySpace),

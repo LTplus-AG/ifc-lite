@@ -820,12 +820,61 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(negWarm.warmPaintMs, null);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);
 
-      // Frame pacing must reject identical timestamps (no positive interval / fps: null) and insufficient frames.
-      const { summarizeFramePacing } = await import(pathToFileURL(PAGE_PATH).href);
+      // Frame pacing must reject identical timestamps, any NaN/backward timestamp, and insufficient frames.
+      const { runInteractivityChecks, summarizeFramePacing } = await import(pathToFileURL(PAGE_PATH).href);
       const dupTs = summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 10, cbMs: 0 }]);
       assert.equal(dupTs.ok, false, 'duplicate frame timestamps with fps=null must fail pacing check');
       assert.equal(dupTs.fps, null);
+      const nanTs = summarizeFramePacing([{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }, { ts: Number.NaN, cbMs: 2 }]);
+      assert.equal(nanTs.ok, false, 'any NaN frame timestamp must fail pacing check instead of being discarded');
+      const backTs = summarizeFramePacing([{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }, { ts: 16, cbMs: 2 }]);
+      assert.equal(backTs.ok, false, 'any non-positive interval must fail pacing check');
       assert.equal(summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 26, cbMs: 4 }]).ok, true);
+
+      // runInteractivityChecks with --guids alone on a 20M-row store exposing sync findByGlobalId must route to VERIFY_PROPERTIES_ASYNC without scanning.
+      let syncScanCalls = 0;
+      const prevSyncStore = globalThis.__ifc_lite_viewer_store__;
+      globalThis.__ifc_lite_viewer_store__ = {
+        getState: () => ({
+          models: new Map([['m1', {
+            ifcDataStore: {
+              entityCount: 20_000_000,
+              findByGlobalId: (g) => (g === 'GUID_SYNC_INDEXED_0001' ? 777 : null),
+              entities: {
+                count: 20_000_000,
+                expressId: new Proxy([], { get() { syncScanCalls++; return 1; } }),
+                getTypeName: () => 'IfcWall',
+                getName: () => 'IndexedWall',
+                getGlobalId: () => 'GUID_SYNC_INDEXED_0001',
+              },
+              getProperties: (id) => (id === 777 ? [{ name: 'Pset_WallCommon', properties: [{ name: 'LoadBearing', value: true }] }] : []),
+              getQuantities: () => [],
+            },
+          }]]),
+          ifcDataStore: null,
+        }),
+      };
+      try {
+        const { ARM_PICK, READ_PICK } = await import(pathToFileURL(fileURLToPath(new URL('./huge-geometry-page.mjs', import.meta.url))).href);
+        const mockSyncPage = {
+          evaluate: async (fn, arg) => {
+            if (arg && typeof arg === 'object' && 'kind' in arg) return [{ ts: 0, cbMs: 2 }, { ts: 16, cbMs: 2 }];
+            if (fn === ARM_PICK) return undefined;
+            if (fn === READ_PICK) return { hit: true, id: 777, ms: 1 };
+            return fn(arg);
+          },
+          locator: () => ({ first: () => ({ boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }) }) }),
+          mouse: { click: async () => {} },
+          waitForTimeout: async () => {},
+        };
+        const res = await runInteractivityChecks(mockSyncPage, { orbitFrames: 2, guids: ['GUID_SYNC_INDEXED_0001'] });
+        assert.equal(syncScanCalls, 0, 'store with sync findByGlobalId must route to async verifier and avoid 20M-row scan');
+        assert.equal(res.properties?.ok, true);
+        assert.equal(res.properties?.samples?.[0]?.id, 777);
+      } finally {
+        if (prevSyncStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+        else globalThis.__ifc_lite_viewer_store__ = prevSyncStore;
+      }
 
       // Pure smooth sky gradient spanning >6 quantized colors must fail non-blank geometry check, while faceted blocks over it must pass.
       const writeRgbPng = (filePath, w, h, paint) => {

@@ -240,12 +240,20 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
 
 export function summarizeFramePacing(frames, minFrames = 2) {
   if (!Array.isArray(frames) || frames.length === 0) return { ok: false, reason: 'no frames returned' };
-  const cbTimes = frames.map((f) => f.cbMs).filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
-  if (cbTimes.length !== frames.length) return { ok: false, reason: 'non-finite or negative frame callback duration' };
+  if (frames.some((f) => typeof f?.ts !== 'number' || !Number.isFinite(f.ts))) {
+    return { ok: false, reason: 'non-finite frame timestamp observed', frames: frames.length, fps: null };
+  }
+  const cbTimes = frames.map((f) => f.cbMs).filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (cbTimes.length !== frames.length) {
+    return { ok: false, reason: 'non-finite or negative frame callback duration', frames: frames.length, fps: null };
+  }
   const intervals = [];
   for (let i = 1; i < frames.length; i++) {
     const dt = frames[i].ts - frames[i - 1].ts;
-    if (Number.isFinite(dt) && dt > 0) intervals.push(dt);
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return { ok: false, reason: 'non-positive frame interval observed', frames: frames.length, fps: null };
+    }
+    intervals.push(dt);
   }
   intervals.sort((a, b) => a - b);
   const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
@@ -319,6 +327,7 @@ export async function runInteractivityChecks(page, {
           typeof ds.getEntityAsync === 'function'
           || typeof ds.getPropertiesAsync === 'function'
           || typeof ds.findByGlobalIdAsync === 'function'
+          || typeof ds.findByGlobalId === 'function'
         ));
       }).catch(() => false);
     const evalPromise = useAsyncVerifier

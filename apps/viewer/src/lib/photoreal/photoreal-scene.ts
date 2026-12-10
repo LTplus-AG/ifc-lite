@@ -362,18 +362,18 @@ function* collectSteps(
         include(kept.bounds);
         continue;
       }
-      const rawGroup = yield* copyPhotorealGroup(chunk, id, anchor, COPY_WORDS_PER_STEP, WORK_PER_STEP, PIECE_WORK);
+      const rawGroup = yield* copyPhotorealGroup(chunk, id, anchor, COPY_WORDS_PER_STEP, WORK_PER_STEP, PIECE_WORK, hasClip);
       if (hasClip) {
-        const clipped = clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!, chunk.pieces, visibility.sectionExcludedIds);
+        const clipped = yield* clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!, chunk.pieces, visibility.sectionExcludedIds);
         if (!clipped) continue;
         survivingPieces += clipped.pieces;
         include(clipped.group.bounds);
         triangles += clipped.group.triangles;
         groups.push(clipped.group);
-      } else {
+      } else if (rawGroup.positions instanceof Float32Array) {
         include(rawGroup.bounds);
         triangles += rawGroup.triangles;
-        groups.push(rawGroup);
+        groups.push({ ...rawGroup, positions: rawGroup.positions });
       }
     }
   }

@@ -68,6 +68,11 @@ describe('photorealBlocker', () => {
     assert.notEqual(photorealContentKey({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }, 7), base);
     const boxKey = (x: number) => photorealContentKey({ clipBox: { min: [x, 0, 0], max: [1, 1, 1], enabled: true } }, 7);
     assert.notEqual(boxKey(0), boxKey(0.00004), 'submillimetre clip-box edits invalidate Render (#13025)');
+    const box = { clipBox: { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number], enabled: true } };
+    assert.equal(photorealContentKey(box, 7), photorealContentKey({ ...box, buildingRotation: 1 }, 7));
+    const side = { sectionPlane: { ...plane(true), axis: 'side' as const } };
+    assert.notEqual(photorealContentKey(side, 7), photorealContentKey({ ...side, buildingRotation: 1 }, 7));
+
     const section = { sectionPlane: plane(true), sectionExcludedIds: new Set([42]) };
     const sectionKey = photorealContentKey(section, 7);
     section.sectionExcludedIds.add(43);

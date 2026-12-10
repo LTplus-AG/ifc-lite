@@ -6,6 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import { clipGroupByPlanes } from './photoreal-clip';
+import { visibleMergedMeshes } from './photoreal-merged-mesh';
 import { PhotorealSceneSync } from './photoreal-scene-sync';
 import { initialPhotorealStats } from './photoreal-types';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
@@ -356,6 +358,45 @@ describe('collectPhotorealScene', () => {
       colorOverrides: new Map([[42, red]]),
     });
     assert.equal(mergedScene.triangles, 1, 'the merged triangle keeps its owner after visibility and colour splitting');
+  });
+
+  it('slices clipping, reuses fully kept indices and rejects fully kept degenerates (#13025)', () => {
+    const mesh = triangle(1, [0, 0, 0], grey);
+    const indices = Uint32Array.from({ length: 3078 }, (_, i) => i >= 3075 ? 0 : i % 3);
+    const input = { ...mesh, indices, id: 'shared', triangles: indices.length / 3, material: { color: grey }, bounds: null };
+    const steps = clipGroupByPlanes(input, [0, 0, 0], [{ normal: [1, 0, 0], distance: 2 }], [input]);
+    let step = steps.next();
+    assert.equal(step.done, false, 'a large group yields before it finishes');
+    while (!step.done) step = steps.next();
+    assert.ok(step.value);
+    assert.equal(step.value.group.triangles, 1025, 'the repeated-index triangle contributes no area');
+    assert.equal(step.value.group.positions.length, 9, 'all kept triangles share the original three vertices');
+  });
+
+  it('classifies large-origin triangles before narrowing anchor-relative positions (#13025)', () => {
+    const near = triangle(1, [0, 0, 0], grey);
+    const far = triangle(2, [1_000_000, 0, 0], grey, {
+      positions: new Float32Array([0.005, 0, 0, 0.005, 1, 0, 0.005, 0, 1]),
+    });
+    const scene = collectPhotorealScene(sourceOf([near, far]), { clipPlanes: [{ normal: [1, 0, 0], distance: 1_000_000.001 }] });
+    assert.equal(scene.triangles, 1, 'the far triangle lies entirely past the cut');
+    assert.equal(scene.pieces, 1);
+  });
+
+  it('slices colour bucket compaction and keeps independent local indices and owners (#13025)', () => {
+    const mesh = triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 2, 1, 0]),
+      normals: new Float32Array(18),
+      indices: Uint32Array.from({ length: 8196 }, (_, i) => i >= 8193 ? 3 + i % 3 : i % 3),
+      entityIds: new Uint32Array([1, 1, 1, 2, 2, 2]),
+    });
+    const steps = visibleMergedMeshes(mesh, { colorOverrides: new Map([[1, red]]) });
+    let step = steps.next();
+    let yields = 0;
+    while (!step.done) { yields++; step = steps.next(); }
+    assert.equal(yields, 3, 'one yield during compaction plus one per finished bucket');
+    assert.deepEqual(step.value.map((bucket) => [...bucket.entityIds!]), [[1, 1, 1], [2, 2, 2]]);
+    assert.deepEqual(step.value.map((bucket) => [...bucket.indices.slice(-3)]), [[0, 1, 2], [0, 1, 2]]);
   });
 
   it('drops a triangle clipped down to an edge (#13025)', () => {

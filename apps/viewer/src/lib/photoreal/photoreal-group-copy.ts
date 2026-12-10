@@ -13,16 +13,18 @@ export function* copyPhotorealGroup(
   copyWordsPerStep: number,
   workPerStep: number,
   pieceWork: number,
-): Generator<void, PhotorealGroup> {
+  precise: boolean,
+): Generator<void, Omit<PhotorealGroup, 'positions'> & { positions: Float32Array | Float64Array }> {
   let gx0 = Infinity, gy0 = Infinity, gz0 = Infinity;
   let gx1 = -Infinity, gy1 = -Infinity, gz1 = -Infinity;
   const vertexWords = chunk.vertices * 3;
   const vertexBytes = vertexWords * Float32Array.BYTES_PER_ELEMENT;
   // One backing allocation per group, transferred with all three views.
-  const buffer = new ArrayBuffer(2 * vertexBytes + chunk.indices * Uint32Array.BYTES_PER_ELEMENT);
-  const positions = new Float32Array(buffer, 0, vertexWords);
-  const normals = new Float32Array(buffer, vertexBytes, vertexWords);
-  const indices = new Uint32Array(buffer, 2 * vertexBytes, chunk.indices);
+  const positionBytes = precise ? vertexWords * Float64Array.BYTES_PER_ELEMENT : vertexBytes;
+  const buffer = new ArrayBuffer(positionBytes + vertexBytes + chunk.indices * Uint32Array.BYTES_PER_ELEMENT);
+  const positions = precise ? new Float64Array(buffer, 0, vertexWords) : new Float32Array(buffer, 0, vertexWords);
+  const normals = new Float32Array(buffer, positionBytes, vertexWords);
+  const indices = new Uint32Array(buffer, positionBytes + vertexBytes, chunk.indices);
   let work = 0;
   let v = 0;
   let i = 0;

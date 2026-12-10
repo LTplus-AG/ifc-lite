@@ -142,9 +142,9 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
   }
 
   const out: MeshData[] = [];
-  const totalVerts = mesh.positions.length / 3;
+  const remap = new Map<number, number>();
   for (const { color, tris } of buckets.values()) {
-    const remap = new Uint32Array(totalVerts);
+    remap.clear();
     const positions = new Float32Array(Math.min(mesh.positions.length, tris.length * 3));
     const normals = new Float32Array(positions.length);
     const filtered = new Uint32Array(tris.length);
@@ -152,7 +152,8 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
     let vertices = 0;
     for (let k = 0; k < tris.length; k++) {
       const v = tris[k];
-      if (!remap[v]) {
+      let local = remap.get(v);
+      if (local === undefined) {
         const source = v * 3;
         const target = vertices * 3;
         positions[target] = mesh.positions[source];
@@ -162,9 +163,11 @@ export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibi
         normals[target + 1] = mesh.normals[source + 1];
         normals[target + 2] = mesh.normals[source + 2];
         filteredOwners[vertices] = entityIds[v];
-        remap[v] = ++vertices;
+        local = vertices++;
+        remap.set(v, local);
       }
-      filtered[k] = remap[v] - 1;
+      filtered[k] = local;
+      if (k % 8192 === 8191) yield;
     }
     out.push({
       ...mesh,

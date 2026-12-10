@@ -126,11 +126,12 @@ describe('re-deriving one of two quantity sets that share a name', () => {
   /** The export of a view whose base re-derives #60 alone, matched by GlobalId rather than by name. */
   async function exportWithOneSetRederived(): Promise<IfcDataStore> {
     const store = await parse(model);
-    const view = new MutablePropertyView(null, 'm');
+    const view = new MutablePropertyView(null, 'namesake');
     view.setQuantityExtractor((id) => extractQuantitiesOnDemand(store, id).map((set) => (id === WALL && set.globalId === DERIVED_GUID
       ? { ...set, quantities: [{ name: 'Height', type: QuantityType.Length, value: 3.5 }, { name: 'GrossVolume', type: QuantityType.Volume, value: 5.6 }] }
       : set)));
-    view.setQuantityBaseRevisions(() => [{ entityId: WALL, setName: SET }]);
+    const revised = [{ entityId: WALL, setName: SET }];
+    view.setQuantityBaseRevisions(() => revised);
     const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
     return parse(text);
   }

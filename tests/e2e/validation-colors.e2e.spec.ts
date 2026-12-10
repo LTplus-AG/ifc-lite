@@ -65,7 +65,7 @@ async function loadModels(page: Page, files: string[]): Promise<void> {
   await quantizedAdmitted;
   await page.waitForFunction(() => {
     const host = globalThis as typeof globalThis & { __ifc_lite_scene_settled__?: () => boolean };
-    return host.__ifc_lite_scene_settled__?.() !== false;
+    return typeof host.__ifc_lite_scene_settled__ === 'function' && host.__ifc_lite_scene_settled__();
   }, null, { timeout: SETTLE_TIMEOUT_MS });
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().typeVisibility.ifcGrid),
     'grid presentation remains off after loading every model').toBe(false);
@@ -90,7 +90,7 @@ async function frame(page: Page, info: TestInfo, name: string, expectedOverrides
       const state = globalThis.__ifc_lite_viewer_store__.getState();
       if (state.pendingColorUpdates !== null) return false;
       const host = globalThis as typeof globalThis & { __ifc_lite_scene_settled__?: () => boolean };
-      if (host.__ifc_lite_scene_settled__?.() === false) return false;
+      if (typeof host.__ifc_lite_scene_settled__ !== 'function' || !host.__ifc_lite_scene_settled__()) return false;
       const { getGlobalRenderer }: typeof import('../../apps/viewer/src/hooks/useBCF') = await import(rendererModule);
       const renderer = getGlobalRenderer();
       if (!renderer || renderer.getCamera().isTweening()) return false;

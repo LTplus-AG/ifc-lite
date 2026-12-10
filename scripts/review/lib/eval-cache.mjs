@@ -16,7 +16,11 @@ export function readEvalCache(dir, name, input, model, profile = 'high', promptM
   const calls = readFileSync(path('out.txt.telemetry.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   if (calls.some((call) => call.model !== model)) throw new Error(`Cached case ${name} belongs to a different model.`);
   if (calls.some((call) => JSON.stringify(call.reasoning ?? { effort: 'high' }) !== JSON.stringify(reviewReasoning(model, profile)))) throw new Error(`Cached case ${name} belongs to a different reasoning profile.`);
-  if (promptMode && calls.some((call) => String(call.promptMode ?? '') !== promptMode)) throw new Error(`Cached case ${name} belongs to a different prompt mode.`);
+  if (promptMode
+    ? calls.some((call) => String(call.promptMode ?? '') !== promptMode)
+    : calls.some((call) => call.promptMode != null && String(call.promptMode) !== 'split')) {
+    throw new Error(`Cached case ${name} belongs to a different prompt mode.`);
+  }
   if (![1, 2].includes(validation.attempts) || calls.length < validation.attempts) return null;
   // Receipts are cumulative; only the latest generation belongs to validation.
   if (calls.slice(-validation.attempts).some((call) => call.answered === false)) return null;

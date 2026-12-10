@@ -46,6 +46,8 @@ test('changing promptMode cannot reuse cached OpenAI or legacy unlabelled OpenRo
   assert.throws(() => readEvalCache(dir, 'case', input, 'gpt-6.1-terra', 'high', 'combined'), /different prompt mode/);
   writeFileSync(join(dir, 'case.out.txt.telemetry.jsonl'), '{"model":"anthropic/claude-opus-5.5"}\n');
   assert.throws(() => readEvalCache(dir, 'case', input, 'anthropic/claude-opus-5.5', 'high', 'split'), /different prompt mode/);
+  writeFileSync(join(dir, 'case.out.txt.telemetry.jsonl'), '{"model":"gpt-6.1-terra","promptMode":"combined"}\n');
+  assert.throws(() => readEvalCache(dir, 'case', input, 'gpt-6.1-terra', 'high', null), /different prompt mode/);
 });
 
 test('resume uses the recorded context tree and refuses missing or symbolic refs (#6706)', (t) => {

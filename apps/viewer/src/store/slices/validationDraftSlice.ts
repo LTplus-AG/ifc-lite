@@ -76,17 +76,33 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
             ids: touchedActive.ids ? s.validationDefinitions.active.ids : hydrated.library.active.ids,
           },
         };
-        const mergedRules = activeDefinition(merged, 'rules');
+        // Each provisional write fits by itself. Check the combined library
+        // before it can replace the saved entries or their active selections.
+        const mergeError = checkDefinitionLibrary(merged);
+        const library = mergeError ? hydrated.library : merged;
+        const rules = activeDefinition(library, 'rules');
+        if (mergeError && (touchedActive.rules || touchedActive.ids)) {
+          s.clearIdsValidationReport();
+          if (touchedActive.ids) {
+            const ids = activeDefinition(library, 'ids');
+            s.setIdsDocument(ids?.kind === 'ids' ? ids.document : null);
+          }
+        }
         set({
-          validationDefinitions: merged,
+          validationDefinitions: library,
           validationDefinitionsWritable: hydrated.writable,
           validationDefinitionsHydrating: false,
-          validationRuleSetDraft: touchedActive.rules
+          validationRuleSetDraft: !mergeError && touchedActive.rules
             ? s.validationRuleSetDraft
-            : (mergedRules?.kind === 'rules' ? mergedRules.file : null),
-          validationDefinitionsError: hydrated.writable
-            ? saveDefinitionLibrary(merged, true) ?? hydrated.error
-            : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.'),
+            : (rules?.kind === 'rules' ? rules.file : null),
+          ...(mergeError && {
+            validationDefinitionRevision: s.validationDefinitionRevision + 1,
+            ...(touchedActive.rules && { validationRuleSetEditing: false }),
+            ...(touchedActive.ids && { idsAuditing: false }),
+          }),
+          validationDefinitionsError: mergeError ?? (hydrated.writable
+            ? saveDefinitionLibrary(library, true) ?? hydrated.error
+            : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.')),
         });
       },
       (error: unknown) => {

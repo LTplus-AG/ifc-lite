@@ -34,7 +34,7 @@ export interface SheetPlacement {
 export interface DrawingViewMapping {
   toScreen(p: Point2D): Point2D;
   toDrawing(p: Point2D): Point2D;
-  /** Screen pixels per drawing metre. */
+  /** Screen pixels per drawing metre, as a magnitude: the axis signs live in `flip`, and callers size radii, fonts and tolerances with it. */
   pxPerMetre: number;
   flip: { flipX: boolean; flipY: boolean };
 }
@@ -50,7 +50,7 @@ export function drawingViewMapping(transform: ViewTransform, axis: SectionAxis, 
   return {
     toScreen: (p) => ({ x: (p.x * sx * k + tx) * s + transform.x, y: (p.y * sy * k + ty) * s + transform.y }),
     toDrawing: (p) => ({ x: (((p.x - transform.x) / s - tx) / k) * sx, y: (((p.y - transform.y) / s - ty) / k) * sy }),
-    pxPerMetre: s * k,
+    pxPerMetre: Math.abs(s * k), // a sheet whose margins exceed the page resolves a negative scaleFactor
     flip,
   };
 }

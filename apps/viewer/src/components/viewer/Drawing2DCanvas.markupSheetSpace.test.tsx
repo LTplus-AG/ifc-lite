@@ -28,10 +28,10 @@ installLayout();
 
 const VIEW = { x: 40, y: 30, scale: 2 };
 
-interface Calls { moveTo: Point2D[]; fillRect: Point2D[]; fillText: { text: string; at: Point2D }[] }
+interface Calls { moveTo: Point2D[]; fillRect: Point2D[]; fillText: { text: string; at: Point2D }[]; arcRadii: number[] }
 
 function installCanvasStub(): { calls: Calls; restore: () => void } {
-  const calls: Calls = { moveTo: [], fillRect: [], fillText: [] };
+  const calls: Calls = { moveTo: [], fillRect: [], fillText: [], arcRadii: [] };
   const ctx = new Proxy({}, {
     get(_target, prop) {
       if (prop === 'measureText') return (text: string) => ({ width: String(text).length * 7 });
@@ -41,6 +41,11 @@ function installCanvasStub(): { calls: Calls; restore: () => void } {
         if (prop === 'moveTo') calls.moveTo.push({ x: a, y: b });
         if (prop === 'fillRect') calls.fillRect.push({ x: a, y: b });
         if (prop === 'fillText') calls.fillText.push({ text: String(args[0]), at: { x: b, y: c } });
+        if (prop === 'arc') {
+          // A real 2D context throws IndexSizeError on a negative radius.
+          if ((args[2] as number) < 0) throw new DOMException(`arc radius ${String(args[2])} is negative`, 'IndexSizeError');
+          calls.arcRadii.push(args[2] as number);
+        }
       };
     },
     set() { return true; },
@@ -74,7 +79,7 @@ function sheet(): DrawingSheet {
   };
 }
 
-function paint(axis: 'down' | 'front'): { calls: Calls; placement: CachedSheetTransform } {
+function paint(axis: 'down' | 'front', activeSheet: DrawingSheet = sheet()): { calls: Calls; placement: CachedSheetTransform } {
   const stub = installCanvasStub();
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -86,7 +91,7 @@ function paint(axis: 'down' | 'front'): { calls: Calls; placement: CachedSheetTr
       root.render(
         <Drawing2DCanvas drawing={drawing} transform={VIEW} showHiddenLines={false}
           overrideEngine={new GraphicOverrideEngine()} overridesEnabled={false} entityColorMap={new Map()}
-          useIfcMaterials={false} sectionAxis={axis} sheetEnabled activeSheet={sheet()} cachedSheetTransformRef={cachedSheetTransformRef}
+          useIfcMaterials={false} sectionAxis={axis} sheetEnabled activeSheet={activeSheet} cachedSheetTransformRef={cachedSheetTransformRef}
           measureResults={[{ id: 'm', start: { x: 2, y: 2 }, end: { x: 6, y: 2 }, distance: 4 }]}
           polygonAreaResults={[{ id: 'p', points: [{ x: 3, y: 5 }, { x: 5, y: 5 }, { x: 5, y: 6 }], area: 1, perimeter: 4.24 }]}
           textAnnotations={[{ id: 't', position: { x: 4.25, y: 3.5 }, text: 'NOTE', fontSize: 14, color: '#000', backgroundColor: '#fff', borderColor: '#333' }]}
@@ -129,4 +134,14 @@ describe('Drawing2DCanvas paints 2D markup through the sheet placement (#13212)'
       assertDrawnAt([cloudLabel.at], onSheet({ x: 7, y: 5 }, axis, placement), 'cloud label');
     });
   }
+
+  it('a sheet whose margins exceed the page still draws revision clouds (negative scaleFactor)', () => {
+    // `drawing.replaceSheet` accepts margins taller than the page; the viewport height then goes negative.
+    const tooTall = sheet();
+    tooTall.viewportBounds = { ...tooTall.viewportBounds, height: -60 };
+    const { calls, placement } = paint('down', tooTall);
+    assert.ok(placement.scaleFactor < 0, `the fixture must resolve a negative scaleFactor, got ${placement.scaleFactor}`);
+    assert.ok(calls.arcRadii.length > 0, 'the cloud scallops were drawn');
+    assert.ok(calls.arcRadii.every((r) => r >= 0), `every arc radius is nonnegative: ${JSON.stringify(calls.arcRadii)}`);
+  });
 });

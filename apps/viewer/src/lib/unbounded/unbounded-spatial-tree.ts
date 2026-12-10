@@ -86,10 +86,13 @@ export class UnboundedSpatialTreeBuilder {
   ): void {
     const n = Math.min(ids.length, kinds.length, elevations.length, names.length);
     for (let i = 0; i < n; i++) {
-      if (this.nodesById.size >= MAX_SPATIAL_NODES) break;
       const expressId = ids[i]! >>> 0;
       const kind = kinds[i]!;
       if (expressId === 0 || !(kind in KIND_TO_IFC_TYPE) || this.nodesById.has(expressId)) continue;
+      if (this.nodesById.size >= MAX_SPATIAL_NODES) {
+        this.truncated = true;
+        break;
+      }
       let name = names[i] ?? '';
       const utf8Len = name.length * 3; // conservative upper bound in O(1)
       if (this.nameBytes + utf8Len > MAX_SPATIAL_NAME_BYTES) {

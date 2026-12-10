@@ -261,6 +261,13 @@ describe('unbounded external storage primitives', () => {
       productCount: 42, rgba8: 0xff112233, sampleProductId: 999999,
     }];
     assert.deepEqual(deserializeTilesMeta(serializeTilesMeta(metas)), metas);
+    assert.deepEqual(deserializeTilesMeta(serializeTilesMeta([])), []);
+    // Header declaring 1 tile with no body (or bad magic / short buffer) must return null, distinct from [].
+    const truncatedMeta = serializeTilesMeta(metas).slice(0, 8);
+    assert.equal(deserializeTilesMeta(truncatedMeta), null);
+    assert.equal(deserializeTilesMeta(new ArrayBuffer(4)), null);
+    const badMagicMeta = new Uint32Array([0xdeadbeef, 0]).buffer;
+    assert.equal(deserializeTilesMeta(badMagicMeta), null);
 
     const opaqueVerts = Uint8Array.from({ length: 40 }, (_, i) => (i * 7 + 3) & 0xff);
     const protoVerts = Uint8Array.from({ length: 32 }, (_, i) => (i * 11 + 5) & 0xff);
@@ -407,5 +414,26 @@ describe('unbounded external storage primitives', () => {
     assert.equal(facade.getStoreyByElevation(0.4), 5);
     assert.equal(facade.getStoreyByElevation(50), null, 'shared findStoreyByElevation respects 1m tolerance');
     assert.equal(facade.reachableSpatialNodes?.size, 5);
+
+    // 16,385th distinct valid spatial node must mark the builder & finalized tree as truncated.
+    const capBuilder = new UnboundedSpatialTreeBuilder();
+    const total = 16_385;
+    const ids = new Uint32Array(total);
+    const kinds = new Uint8Array(total);
+    const elevs = new Float64Array(total);
+    const names = new Array<string>(total);
+    for (let i = 0; i < total; i++) {
+      ids[i] = i + 1;
+      kinds[i] = SPATIAL_STOREY;
+      elevs[i] = i;
+      names[i] = '';
+    }
+    capBuilder.addNodes(ids.subarray(0, 16_384), kinds.subarray(0, 16_384), elevs.subarray(0, 16_384), names.slice(0, 16_384));
+    assert.equal(capBuilder.isTruncated, false);
+    capBuilder.addNodes(ids.subarray(16_384), kinds.subarray(16_384), elevs.subarray(16_384), names.slice(16_384));
+    assert.equal(capBuilder.isTruncated, true);
+    const capFinal = capBuilder.finalize();
+    assert.equal(capFinal.nodes.length, 16_384);
+    assert.equal(capFinal.truncated, true);
   });
 });

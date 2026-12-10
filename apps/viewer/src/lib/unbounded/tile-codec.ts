@@ -78,12 +78,12 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
   return buf;
 }
 
-export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] {
-  if (buf.byteLength < 8) return [];
+export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | null {
+  if (buf.byteLength < 8) return null;
   const u32 = new Uint32Array(buf, 0, 2);
-  if (u32[0] !== TILE_META_MAGIC) return [];
+  if (u32[0] !== TILE_META_MAGIC) return null;
   const n = u32[1]!;
-  if (8 + n * TILE_META_STRIDE > buf.byteLength) return [];
+  if (8 + n * TILE_META_STRIDE > buf.byteLength) return null;
   const bodyU32 = new Uint32Array(buf, 0, 2 + n * 10);
   const bodyF32 = new Float32Array(buf, 0, 2 + n * 10);
   const out: UnboundedTileMeta[] = new Array(n);

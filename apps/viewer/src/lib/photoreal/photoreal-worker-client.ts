@@ -67,7 +67,7 @@ export class PhotorealWorkerClient {
           const pending = this.pendingCaptures.get(data.requestId);
           if (pending) {
             this.pendingCaptures.delete(data.requestId);
-            if (data.error) pending.reject(new Error(data.error));
+            if (data.error !== undefined) pending.reject(new Error(data.error || 'Render PNG encoding failed.'));
             else pending.resolve(data.blob);
           }
         } else if (data.type === 'export-progress' || data.type === 'export-done' || data.type === 'export-error') {

@@ -233,6 +233,13 @@ it('Render follows the camera live, keeps its image through light edits and neve
   worker.reply({ type: 'captured', requestId: captureCmd.requestId, blob: fakePng });
   assert.equal(await capturePromise, fakePng);
 
+  // An empty worker error still means encoding failed, so Screenshot must not fall back (#12386).
+  const failedCapture = assert.rejects(photorealHost.capturePhotorealScreenshot(), /Render PNG encoding failed/);
+  const failedCaptureCommand = commands.at(-1);
+  assert.equal(failedCaptureCommand?.type, 'capture');
+  worker.reply({ type: 'captured', requestId: failedCaptureCommand.requestId, blob: null, error: '' });
+  await failedCapture;
+
   // Stopping mid-capture rejects cleanly with AbortError instead of hanging.
   const pendingCapture = assert.rejects(photorealHost.capturePhotorealPng(), { name: 'AbortError' });
   assert.equal(commands.at(-1)?.type, 'capture');

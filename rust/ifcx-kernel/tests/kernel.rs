@@ -51,7 +51,7 @@ fn the_viewer_sample_is_the_slice_file() {
     let committed = std::fs::read_to_string(sample).expect("the viewer sample is committed");
     assert!(
         committed == slice::write_slice(),
-        "{sample} is stale: rerun the bake_writer example"
+        "{sample} is stale: run `cargo run -p ifc-lite-ifcx-kernel --example bake_writer -- apps/viewer/public/samples/param-slice.ifcx` from the repo root"
     );
 }
 

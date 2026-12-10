@@ -1,12 +1,12 @@
 diff --git a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
 --- a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
 +++ b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
-@@ -49,7 +49,7 @@
- /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */
- export async function withIfcxParamEvaluation<T>(parse: (options: ParamOptions) => Promise<T>): Promise<T> {
-   const diagnostics: ParamDiagnostic[] = [];
+@@ -69,7 +69,7 @@ export async function withIfcxParamEvaluation<T>(
+       ? (await sessionEvaluator()).evaluate(request)
+       : { status: 'pending', message: 'A newer load replaced this one' },
+   };
 -  const result = await parse({ evaluator: { evaluate: async () => ({ status: "pending" as const, message: "no evaluator" }) }, onParamDiagnostic: (d) => diagnostics.push(d) });
-+  const result = await parse({ evaluator: await sessionEvaluator(), onParamDiagnostic: (d) => diagnostics.push(d) });
-   if (diagnostics.length > 0) {
-     for (const { path, status, message, code } of diagnostics) {
-       console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);
++  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
+   if (!isCurrent()) return result;
+   for (const { path, status, message, code } of diagnostics) {
+     console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);

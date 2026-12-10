@@ -646,7 +646,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           roomId,
           token,
           roomModels,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           isCurrent: current,
           onPhase: (phase) => {
             if (current()) set({ collabSeedPhase: phase });
@@ -677,7 +677,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           geomApi,
           sweepApi,
           blobStore,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           get,
           setRoomModels: (models) => {
             // The room's models are named here, from the doc, once the slots

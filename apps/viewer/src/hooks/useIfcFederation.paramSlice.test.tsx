@@ -20,11 +20,12 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { EvaluationRequest } from '@ifc-lite/ifcx';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
-import { configureIfcxParamEvaluator } from './ingest/ifcxParamEvaluation.js';
+import { configureIfcxParamEvaluator, withIfcxParamEvaluation } from './ingest/ifcxParamEvaluation.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SAMPLES = resolve(REPO_ROOT, 'apps/viewer/public/samples');
@@ -45,7 +46,10 @@ class InProcessWorker extends EventTarget {
     super();
   }
   postMessage(message: { type: 'init' } | { type: 'evaluate'; id: number; input: { definitionJson: string; valuesJson: string; profile: string[] } }) {
-    void this.answer(message).then((data) => this.dispatchEvent(new MessageEvent('message', { data })));
+    void this.answer(message).then(
+      (data) => this.dispatchEvent(new MessageEvent('message', { data })),
+      () => this.dispatchEvent(new Event('error')),
+    );
   }
   private async answer(message: Parameters<InProcessWorker['postMessage']>[0]) {
     const wasm = await import('@ifc-lite/wasm/ifcx-param');
@@ -117,26 +121,29 @@ function handleExtent(modelId: string): number[] {
 describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT && 'run `scripts/build-wasm.sh` to build packages/wasm/pkg-ifcx-param' }, () => {
   it('models.size 1: the sample loads its stored bake; its one-value layer re-evaluates the handle', async () => {
     const warn = mock.method(console, 'warn');
-    await act(async () => loader!.loadFile(ifcx(BASE, 'param-slice.ifcx')));
-    let state = useViewerStore.getState();
-    assert.equal(state.error, null);
-    const [base] = [...state.models.values()];
-    const stored = handleExtent(base.id);
-    assert.equal(InProcessWorker.evaluations, 0, 'matching stamps need no evaluation');
+    try {
+      await act(async () => loader!.loadFile(ifcx(BASE, 'param-slice.ifcx')));
+      let state = useViewerStore.getState();
+      assert.equal(state.error, null);
+      const [base] = [...state.models.values()];
+      const stored = handleExtent(base.id);
+      assert.equal(InProcessWorker.evaluations, 0, 'matching stamps need no evaluation');
 
-    await act(async () => federation!.addIfcxOverlays([ifcx(LAYER, 'param-slice-lever-length.ifcx')]));
-    state = useViewerStore.getState();
-    assert.equal(state.error, null);
-    assert.equal(state.models.size, 1);
-    const [composed] = [...state.models.values()];
-    assert.equal(InProcessWorker.evaluations, 1, 'only the handle is stale');
-    const evaluated = handleExtent(composed.id);
-    // leverLength 0.12 m -> 0.2 m: one axis grows by the difference, the others hold.
-    const grown = evaluated.map((v, i) => v - stored[i]);
-    assert.ok(grown.some((d) => Math.abs(d - 0.08) < 1e-6), `the lever grew by 0.08 m: ${grown.join(', ')}`);
-    assert.equal(grown.filter((d) => Math.abs(d) > 1e-9).length, 1, `only the lever axis changed: ${grown.join(', ')}`);
-    assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).startsWith('[ifcx-param]')).length, 0, 'no diagnostics');
-    warn.mock.restore();
+      await act(async () => federation!.addIfcxOverlays([ifcx(LAYER, 'param-slice-lever-length.ifcx')]));
+      state = useViewerStore.getState();
+      assert.equal(state.error, null);
+      assert.equal(state.models.size, 1);
+      const [composed] = [...state.models.values()];
+      assert.equal(InProcessWorker.evaluations, 1, 'only the handle is stale');
+      const evaluated = handleExtent(composed.id);
+      // leverLength 0.12 m -> 0.2 m: one axis grows by the difference, the others hold.
+      const grown = evaluated.map((v, i) => v - stored[i]);
+      assert.ok(grown.some((d) => Math.abs(d - 0.08) < 1e-6), `the lever grew by 0.08 m: ${grown.join(', ')}`);
+      assert.equal(grown.filter((d) => Math.abs(d) > 1e-9).length, 1, `only the lever axis changed: ${grown.join(', ')}`);
+      assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).startsWith('[ifcx-param]')).length, 0, 'no diagnostics');
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it('models.size 2: a stale file added after another model re-evaluates under its id offset', async () => {
@@ -174,6 +181,35 @@ describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT 
     } finally {
       warn.mock.restore();
       configureIfcxParamEvaluator({ createWorker: () => new InProcessWorker() });
+    }
+  });
+});
+
+describe('#13035 viewer diagnostics for parametric IFCX', () => {
+  const request = {
+    definitionJson: '{}', definitionDigest: 'sha256-d', valuesJson: '{}', profile: [],
+    occurrence: { expressId: 1, node: { path: 'p', attributes: new Map(), children: new Map() }, scene: new Map() },
+  } as unknown as EvaluationRequest;
+
+  it('a replaced load neither evaluates nor reports; a file without usable definitions only logs', async () => {
+    const warn = mock.method(console, 'warn');
+    const evaluations = InProcessWorker.evaluations;
+    try {
+      const replaced = await withIfcxParamEvaluation(async ({ evaluator, onParamDiagnostic }) => {
+        const result = await evaluator.evaluate(request);
+        onParamDiagnostic({ path: 'p', status: 'pending', message: 'late' });
+        return result;
+      }, { isCurrent: () => false });
+      assert.equal(replaced.status, 'pending');
+      assert.equal(InProcessWorker.evaluations, evaluations, 'no worker request for a replaced load');
+      assert.equal(warn.mock.calls.length, 0, 'a replaced load stays quiet');
+
+      await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
+        onParamDiagnostic({ path: 'p', status: 'unresolved', message: 'Pinned parametric definition is unavailable' });
+      });
+      assert.equal(warn.mock.calls.length, 1, 'unresolved is logged');
+    } finally {
+      warn.mock.restore();
     }
   });
 });

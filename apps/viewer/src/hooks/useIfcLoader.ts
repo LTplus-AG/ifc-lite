@@ -1005,8 +1005,8 @@ export function useIfcLoader() {
         const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
           const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
-          const result = composed ?? await parseIfcxViewerModel(source, setProgress);
+          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }, isCurrent) : null;
+          const result = composed ?? await parseIfcxViewerModel(source, setProgress, { isCurrent });
           // Stale-guard-after-await sweep: a newer load (or model removal) may
           // have superseded this one during the parse. IFCX acquires no
           // renderer/registry resource before this point: write nothing.

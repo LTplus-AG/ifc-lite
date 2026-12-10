@@ -20,46 +20,64 @@ type EvaluatorOptions = Parameters<typeof import('@ifc-lite/param-runtime').crea
 let session: Promise<SessionEvaluator> | undefined;
 let evaluatorOptions: EvaluatorOptions;
 
+function disposeSession(): void {
+  void session?.then((evaluator) => evaluator.dispose(), () => { /* swallow-ok: a failed import has nothing to dispose */ });
+  session = undefined;
+}
+
+// Teardown: a page restored from the back-forward cache starts a new evaluator.
+globalThis.addEventListener?.('pagehide', disposeSession);
+
 /** Options for the page's evaluator, such as a host's own worker transport. Replaces the current evaluator. */
 export function configureIfcxParamEvaluator(options: EvaluatorOptions): void {
-  void session?.then((evaluator) => evaluator.dispose(), () => { /* swallow-ok: a failed start has nothing to dispose */ });
-  session = undefined;
+  disposeSession();
   evaluatorOptions = options;
 }
 
 function sessionEvaluator(): Promise<SessionEvaluator> {
   if (session) return session;
-  const current: Promise<SessionEvaluator> = import('@ifc-lite/param-runtime').then(({ createIfcxEvaluator }) => {
-    const evaluator = createIfcxEvaluator(evaluatorOptions);
-    // Teardown: a page restored from the back-forward cache starts a new evaluator.
-    globalThis.addEventListener?.('pagehide', () => {
-      evaluator.dispose();
+  const current: Promise<SessionEvaluator> = import('@ifc-lite/param-runtime').then(
+    ({ createIfcxEvaluator }) => createIfcxEvaluator(evaluatorOptions),
+    (error: unknown) => {
+      // A failed chunk import is retried by the next evaluation.
       if (session === current) session = undefined;
-    }, { once: true });
-    return evaluator;
-  }, (error: unknown) => {
-    // A failed chunk load is retried by the next parse.
-    if (session === current) session = undefined;
-    throw error;
-  });
+      throw error;
+    },
+  );
   session = current;
   return current;
 }
 
-const lazyEvaluator: ParamOptions['evaluator'] = {
-  evaluate: async (request) => (await sessionEvaluator()).evaluate(request),
-};
+export interface IfcxParamEvaluationOptions {
+  /** False once a newer load replaced this one: stop evaluating and stay quiet. */
+  isCurrent?: () => boolean;
+}
+
+/** Statuses where an evaluation was tried; the others only mean the file carries no usable definition. */
+const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending']);
 
 /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */
-export async function withIfcxParamEvaluation<T>(parse: (options: ParamOptions) => Promise<T>): Promise<T> {
+export async function withIfcxParamEvaluation<T>(
+  parse: (options: ParamOptions) => Promise<T>,
+  { isCurrent = () => true }: IfcxParamEvaluationOptions = {},
+): Promise<T> {
   const diagnostics: ParamDiagnostic[] = [];
-  const result = await parse({ evaluator: lazyEvaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
-  if (diagnostics.length > 0) {
-    for (const { path, status, message, code } of diagnostics) {
-      console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);
-    }
-    const [first] = diagnostics;
-    const more = diagnostics.length > 1 ? ` (+${diagnostics.length - 1} more, see console)` : '';
+  const evaluator: ParamOptions['evaluator'] = {
+    // The chunk, worker and payload load on the first stale occurrence; a replaced load
+    // keeps its stored geometry instead of holding the page's one worker.
+    evaluate: async (request) => isCurrent()
+      ? (await sessionEvaluator()).evaluate(request)
+      : { status: 'pending', message: 'A newer load replaced this one' },
+  };
+  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
+  if (!isCurrent()) return result;
+  for (const { path, status, message, code } of diagnostics) {
+    console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);
+  }
+  const notified = diagnostics.filter(({ status }) => NOTIFIED.has(status));
+  if (notified.length > 0) {
+    const [first] = notified;
+    const more = notified.length > 1 ? ` (+${notified.length - 1} more, see console)` : '';
     toast.info(`Parametric geometry kept its stored shape: ${first.message}${more}`);
   }
   return result;

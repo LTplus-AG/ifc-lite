@@ -221,6 +221,28 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     cZero.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
     assert.ok(cZero.getPosition().z < wall.z, 'zoom(0) must preserve detent pressure');
 
+    // Nearby face belonging to a different expressId or modelIndex must NOT inherit
+    // accumulated detent pressure, whereas the same entity still breaks through (#13193).
+    const atIdentifiedDetent = () => {
+      const c = camera();
+      c.setPosition(0, 0, WALL_Z + 0.02);
+      c.setTarget(0, 0, 0);
+      const faceA = { x: 0, y: 0, z: WALL_Z, expressId: 10, modelIndex: 0 };
+      for (let i = 0; i < 3; i++) c.zoom(-100, false, undefined, undefined, undefined, undefined, false, faceA);
+      return c;
+    };
+    for (const [label, otherFace] of [
+      ['different expressId', { x: 0, y: 0, z: 2.005, expressId: 20, modelIndex: 0 }],
+      ['different modelIndex', { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 1 }],
+    ] as const) {
+      const cOther = atIdentifiedDetent();
+      cOther.zoom(-100, false, undefined, undefined, undefined, undefined, false, otherFace);
+      assert.ok(cOther.getPosition().z > otherFace.z, `${label} nearby face inherited detent pressure (z=${cOther.getPosition().z})`);
+    }
+    const cSame = atIdentifiedDetent();
+    cSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 0 });
+    assert.ok(cSame.getPosition().z < 2.005, `same entity nearby face should still break detent (z=${cSame.getPosition().z})`);
+
     // Large-scale entry traversal stops right past the entry face for a fresh pick,
     // then exits the wall without skipping a distinct column behind it (#13193).
     const half = 100 / Math.sqrt(3);

@@ -64,6 +64,8 @@ export interface SurfaceZoomState {
   /** Budget-charged post-detent speed (metres per unit budget) for slice invariance. */
   travSpeed: number;
   detentAnchor: Vec3 | null;
+  /** Element key (`modelIndex:expressId`) owning the active detent, when known. */
+  detentEntityKey: string | null;
   /** Pose committed by the previous surface step; any external pose/up change resets state. */
   lastEye: Vec3 | null;
   lastTarget: Vec3 | null;
@@ -100,6 +102,7 @@ export function createSurfaceZoomState(): SurfaceZoomState {
     travDir: null,
     travSpeed: 0,
     detentAnchor: null,
+    detentEntityKey: null,
     lastEye: null,
     lastTarget: null,
     lastUp: null,
@@ -114,6 +117,7 @@ export function resetSurfaceZoomState(tracker: SurfaceZoomState): void {
   tracker.travDir = null;
   tracker.travSpeed = 0;
   tracker.detentAnchor = null;
+  tracker.detentEntityKey = null;
   tracker.lastEye = null;
   tracker.lastTarget = null;
   tracker.lastUp = null;
@@ -152,6 +156,7 @@ export function reconcilePlainZoomState(
     if (remaining > 0) {
       tracker.pushPressure = 0;
       tracker.detentAnchor = null;
+      tracker.detentEntityKey = null;
       tracker.pushThroughGrace = remaining;
       tracker.pendingBudget = 0;
       tracker.lastEye = { ...pos };
@@ -228,11 +233,13 @@ export function advanceSurfaceZoom(
     }
   }
 
-  // Match detent surface before bypassing the stray near-plane pixel guard;
-  // cap cutoff at `standoff` so real visible walls (e.g. 1.05 m when near=1 m)
-  // never fall through to an unrestricted distant plain dolly.
+  // Match detent surface (both spatial anchor AND element identity when known)
+  // before bypassing the stray near-plane pixel guard; cap cutoff at `standoff`
+  // so real visible walls never fall through to an unrestricted distant plain dolly.
   const anchorMatchRadius = Math.max(standoff * 3, 0.15);
+  const detentEntityMatches = active.detentEntityKey === null || pointKey === null || pointKey === active.detentEntityKey;
   const sameDetentAnchor = active.detentAnchor !== null
+    && detentEntityMatches
     && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= anchorMatchRadius;
   const inSameDetent = active.pushPressure > 0 && sameDetentAnchor;
   const strayNearCutoff = Math.min(Math.max(state.camera.near, 0.011), standoff);
@@ -275,6 +282,7 @@ export function advanceSurfaceZoom(
         travDir: nextGrace > 0 ? { ...active.travDir } : null,
         travSpeed: nextGrace > 0 ? active.travSpeed : 0,
         detentAnchor: null,
+        detentEntityKey: null,
         lastEye: { ...position },
         lastTarget: { ...target },
         lastUp: { ...u },
@@ -320,6 +328,7 @@ export function advanceSurfaceZoom(
         ...createSurfaceZoomState(),
         pushPressure: nextPressure,
         detentAnchor: { x: point.x, y: point.y, z: point.z },
+        detentEntityKey: pointKey ?? (sameDetentAnchor ? active.detentEntityKey : null),
         lastEye: { ...eye },
         lastTarget: { ...target },
         lastUp: { ...u },
@@ -363,6 +372,7 @@ export function advanceSurfaceZoom(
       travDir,
       travSpeed,
       detentAnchor: null,
+      detentEntityKey: null,
       lastEye: { ...position },
       lastTarget: { ...target },
       lastUp: { ...u },

@@ -11,16 +11,16 @@
 import type { MeshData } from './types.js';
 import { ownedWasmBuffer } from './wasm-owned-buffer.js';
 
-/** The texture getters of a wasm `MeshDataJs`. */
-interface TexturedWasmMesh {
-  readonly hasTexture: boolean;
-  readonly uvs: Float32Array;
-  readonly textureRgba: Uint8Array;
-  readonly textureWidth: number;
-  readonly textureHeight: number;
-  readonly textureRepeatS: boolean;
-  readonly textureRepeatT: boolean;
-  readonly textureId: number;
+/** The texture getters of a wasm `MeshDataJs` (optional fields absorb older WASM builds). */
+export interface TexturedWasmMesh {
+  readonly hasTexture?: boolean;
+  readonly uvs?: Float32Array;
+  readonly textureRgba?: Uint8Array;
+  readonly textureWidth?: number;
+  readonly textureHeight?: number;
+  readonly textureRepeatS?: boolean;
+  readonly textureRepeatT?: boolean;
+  readonly textureId?: number;
   readonly textureUrl?: string;
 }
 
@@ -31,21 +31,21 @@ interface TexturedWasmMesh {
 export function attachMeshTexture(mesh: TexturedWasmMesh, meshData: MeshData, transfers: ArrayBuffer[]): number {
   // #961: surface texture + per-vertex UVs (decoded to RGBA8 in Rust). Carried
   // as transferables so there is no SAB→scratch copy (see SAB-streaming memo).
-  if (mesh.hasTexture) {
+  if (mesh.hasTexture && mesh.uvs && mesh.textureRgba) {
     const uvs = mesh.uvs;
     const rgba = mesh.textureRgba;
     meshData.uvs = uvs;
     meshData.texture = {
       rgba,
-      width: mesh.textureWidth,
-      height: mesh.textureHeight,
-      repeatS: mesh.textureRepeatS,
-      repeatT: mesh.textureRepeatT,
+      width: mesh.textureWidth ?? 0,
+      height: mesh.textureHeight ?? 0,
+      repeatS: Boolean(mesh.textureRepeatS),
+      repeatT: Boolean(mesh.textureRepeatT),
     };
     transfers.push(ownedWasmBuffer(uvs), ownedWasmBuffer(rgba));
     return uvs.byteLength + rgba.byteLength;
   }
-  if (mesh.textureUrl) {
+  if (mesh.textureUrl && mesh.uvs && mesh.textureId !== undefined) {
     // #1781: external image reference (`IfcImageTexture`) — UVs travel as
     // a transferable like #961, but the texture itself is only a URL +
     // repeat flags; the main thread resolves it against the `.ifcZIP`
@@ -55,8 +55,8 @@ export function attachMeshTexture(mesh: TexturedWasmMesh, meshData: MeshData, tr
     meshData.textureRef = {
       textureId: mesh.textureId,
       url: mesh.textureUrl,
-      repeatS: mesh.textureRepeatS,
-      repeatT: mesh.textureRepeatT,
+      repeatS: Boolean(mesh.textureRepeatS),
+      repeatT: Boolean(mesh.textureRepeatT),
     };
     transfers.push(ownedWasmBuffer(uvs));
     return uvs.byteLength;

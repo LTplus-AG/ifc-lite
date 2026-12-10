@@ -19,6 +19,9 @@
  * (all overridden) and a "remaining" sub-batch (all not), each routed
  * through its appropriate pipeline.
  *
+ * An entity the user faded (`transparencyOverrides`, #13179) is never
+ * promoted: it stays transparent and its draw paints the colour with the fade kept.
+ *
  * These helpers express the routing decision as pure functions so they
  * can be unit-tested without a GPU device. See issue #677.
  */
@@ -69,9 +72,12 @@ export function shouldRouteMeshTransparent(
   transparency: number,
   expressId: number,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): boolean {
   const nativelyTransparent = alpha < OPAQUE_ALPHA_CUTOFF || transparency > 0.01;
   if (!nativelyTransparent) return false;
+  // The user asked to see through it (#13179): never promote it back to opaque.
+  if (userFaded?.(expressId)) return true;
   // Lens / Pset override above the ghost threshold → promote to opaque,
   // the only draws the colour table paints (#6076).
   if (colorOverrides != null) {
@@ -92,11 +98,14 @@ export function shouldRouteMeshTransparent(
  * @param alpha          Resolved batch alpha (post `transparencyOverrides`).
  * @param expressIds     The (sub-)batch's expressIds.
  * @param colorOverrides Active lens / Pset override map, or null when none.
+ * @param userFaded      Whether the user faded an id (#13179). A batch holding
+ *                       one stays transparent; its draw paints with the fade kept.
  */
 export function shouldRouteBatchTransparent(
   alpha: number,
   expressIds: ReadonlyArray<number>,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): boolean {
   if (alpha >= OPAQUE_ALPHA_CUTOFF) return false;
   if (colorOverrides == null || colorOverrides.size === 0 || expressIds.length === 0) {
@@ -106,6 +115,7 @@ export function shouldRouteBatchTransparent(
   // must be split upstream — promoting them whole would turn non-overridden
   // batchmates opaque (regression flagged on PR #682).
   for (const eid of expressIds) {
+    if (userFaded?.(eid)) return true;
     const override = colorOverrides.get(eid);
     if (override == null || override[3] < OVERRIDE_PROMOTION_MIN_ALPHA) return true;
   }

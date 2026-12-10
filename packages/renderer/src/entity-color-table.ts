@@ -72,6 +72,8 @@ const DEFAULT_MAX_TABLE_BYTES = 128 * 1024 * 1024;
 export const OVERRIDE_PARAM_PAINT = 1;
 /** `overrideParams.y` bit: paint the override unlit and opaque (`RenderOptions.emphasizeOverrides`). */
 export const OVERRIDE_PARAM_EMPHASIZE = 2;
+/** `overrideParams.y` bit: keep the draw's own alpha under the paint, for a transparent draw the user faded (#13179). */
+export const OVERRIDE_PARAM_KEEP_ALPHA = 4;
 
 /** murmur3's 32-bit finalizer; `entityColorSlotHash` in the WGSL is the same function. */
 export function entityColorSlotHash(key: number): number {
@@ -244,11 +246,12 @@ export function batchHasColorOverride(
 /**
  * Write a draw's `overrideParams` lanes (x = anchor, y = mode bits). A null
  * anchor, or `paint = false`, writes zeros: the draw keeps its own colour.
+ * `keepAlpha` paints the colour but keeps the draw's alpha (a user fade, #13179).
  */
-export function packOverrideParams(out: Uint32Array, anchor: number | null, paint: boolean, emphasize: boolean): void {
+export function packOverrideParams(out: Uint32Array, anchor: number | null, paint: boolean, emphasize: boolean, keepAlpha = false): void {
   if (paint && anchor !== null) {
     out[0] = anchor;
-    out[1] = OVERRIDE_PARAM_PAINT | (emphasize ? OVERRIDE_PARAM_EMPHASIZE : 0);
+    out[1] = OVERRIDE_PARAM_PAINT | (emphasize ? OVERRIDE_PARAM_EMPHASIZE : 0) | (keepAlpha ? OVERRIDE_PARAM_KEEP_ALPHA : 0);
   } else {
     out[0] = 0;
     out[1] = 0;

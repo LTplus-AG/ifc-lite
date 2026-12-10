@@ -27,6 +27,14 @@ function groupAlphas(groups: { alpha: number; ids: Set<number> }[] | null): [num
     return groups.map((g) => [g.alpha, [...g.ids].sort((a, b) => a - b)]);
 }
 
+describe('XRayAlpha.fades (#13179)', () => {
+  it('is true only for an unselected id the overrides fade', () => {
+    const xray = new XRayAlpha({ transparencyOverrides: new Map([[1, 0.3], [2, 0.3], [3, 1]]) }, new Set([2]));
+    assert.deepEqual([1, 2, 3, 4].map(xray.fades), [true, false, false, false]);
+    assert.equal(new XRayAlpha({ ghostExceptIds: new Set([1]) }, NONE).fades(5), false, 'an X-Ray ghost is not a user fade');
+  });
+});
+
 describe('XRayAlpha resolves alpha per entity', () => {
     it('fades the named entity and leaves its colour batchmates alone (#4129)', () => {
         const xray = new XRayAlpha({ transparencyOverrides: new Map([[1, 0.18]]) }, NONE);

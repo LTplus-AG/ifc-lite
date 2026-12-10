@@ -152,3 +152,19 @@ it('renders report captures without the user\'s per-element transparency (#13179
     await h.dispose();
   }
 });
+
+it('leaves transparency to X-Ray while X-Ray is on (#13179)', async () => {
+  const h = await captureLifecycle(2);
+  try {
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9]]) });
+    h.params.ghostExceptEntitiesRef.current = new Set([7]);
+    h.renderer.requestRender(); h.step();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'the X-Ray focus stays solid and its context ghosts');
+    h.params.ghostExceptEntitiesRef.current = null;
+    h.renderer.requestRender(); h.step();
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.9]]), 'back once X-Ray is off');
+  } finally {
+    useViewerStore.setState({ elementOpacity: new Map() });
+    await h.dispose();
+  }
+});

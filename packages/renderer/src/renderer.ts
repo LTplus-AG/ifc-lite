@@ -1828,7 +1828,7 @@ export class Renderer {
                     alpha,
                     transparency,
                     mesh.expressId,
-                    colorOverrides,
+                    colorOverrides, xray.fades,
                 );
 
                 if (isTransparent) {
@@ -2283,7 +2283,7 @@ export class Renderer {
                 const route = (b: BatchedMesh, part: AlphaBatchLike | null): void => {
                     if (part) filtered.set(b, part);
                     const drawn = part ?? b;
-                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides) ? transparentBatches : opaqueBatches).push(b);
+                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides, xray.fades) ? transparentBatches : opaqueBatches).push(b);
                 };
 
                 // Discard-free / no-object-id twins when nothing clips (opaque-draw-variants.ts); clipBox.enabled = packClipBox's bit below.
@@ -2402,7 +2402,8 @@ export class Renderer {
                 // `paint` = a depth-writing opaque draw: colour overrides shade it from the
                 // entity colour table (#6076); transparent draws keep their own colour.
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                const renderBatch = (batch: typeof allBatchedMeshes[0], paint = false) => {
+                // 'faded': a transparent draw, painted only when the user faded an id in it (#13179).
+                const renderBatch = (batch: typeof allBatchedMeshes[0], paint: boolean | 'faded' = false) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 
                     // Patch the per-batch colour, and the material its AUTHORED
@@ -2432,8 +2433,10 @@ export class Renderer {
                     tpl[58] = qz ? qz.min[2] : 0;
                     tpl[59] = qz ? qz.step : 0;
 
-                    const painted = paint && batchHasColorOverride(batch, colorOverrides, colorOverrideGen);
-                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true);
+                    const keepAlpha = paint === 'faded';
+                    const painted = paint !== false && batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
+                        && (!keepAlpha || batchEntities(drawnPart(batch)).some(xray.fades));
+                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, keepAlpha);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit
                     this.uniformOverrideU32.fill(0);
@@ -2664,7 +2667,7 @@ export class Renderer {
                             const isTransparent = shouldRouteBatchTransparent(
                                 alphaForBatch(subBatch, color[3]),
                                 batchEntities(subBatch),
-                                colorOverrides,
+                                colorOverrides, xray.fades,
                             );
                             if (isTransparent) {
                                 transparentSubBatches.push(subBatch);
@@ -2682,7 +2685,7 @@ export class Renderer {
                     if (transparentSubBatches.length > 0) holdGlass(true);
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
-                        renderBatch(subBatch);
+                        renderBatch(subBatch, 'faded');
                     }
                 }
 
@@ -2728,7 +2731,7 @@ export class Renderer {
                 if (transparentBatches.length > 0) {
                     for (const batch of transparentBatches) {
                         bindPipeline(pipeFor(batch, 'transparent'));
-                        renderBatch(batch);
+                        renderBatch(batch, 'faded');
                     }
                 }
 

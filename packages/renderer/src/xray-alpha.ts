@@ -30,7 +30,7 @@
  */
 
 import type { RenderOptions } from './types.js';
-import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
+import { DEFAULT_GHOST_ALPHA, OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import { batchEntities, batchEntryStamp } from './batch-entities.js';
 
 /** The part of a batch (or sub-batch) alpha resolution reads. */
@@ -129,6 +129,12 @@ export class XRayAlpha {
     if (this.ghostExcept != null && !this.ghostExcept.has(expressId)) return this.ghostAlpha;
     return fallback;
   }
+
+  /** Whether a `transparencyOverrides` entry fades this unselected entity (#13179). */
+  readonly fades = (expressId: number): boolean => {
+    const a = this.overrides?.get(expressId);
+    return a !== undefined && a < OPAQUE_ALPHA_CUTOFF && !this.selected.has(expressId);
+  };
 
   /**
    * Alpha for a batch drawn WHOLE: the minimum override alpha across its

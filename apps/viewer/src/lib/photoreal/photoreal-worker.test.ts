@@ -348,7 +348,9 @@ it('Render follows the camera live, keeps its image through light edits and neve
   const dispatched = commands.at(-1);
   assert.equal(dispatched?.type, 'export');
   const parkedRejection = assert.rejects(parkedExport, { name: 'AbortError' });
+  assert.equal(photorealHost.photorealStats()?.presented, true);
   stopPhotoreal();
+  assert.equal(photorealHost.photorealStats()?.presented, false, 'parking clears the published image status (#12386)');
   await parkedRejection;
   assert.equal(await screenshot, null, 'Screenshot can proceed to raster after Render stops');
   releaseBitmap({ width: 1, height: 1, close() {} });

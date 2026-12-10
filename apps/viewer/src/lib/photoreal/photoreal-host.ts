@@ -190,6 +190,7 @@ function endSession(park: boolean): void {
       ended.dispose();
     }
   }
+  if (lastStats?.presented) lastStats = { ...lastStats, presented: false };
   notify();
 }
 

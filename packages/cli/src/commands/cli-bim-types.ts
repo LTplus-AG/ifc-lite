@@ -9,6 +9,7 @@
  */
 
 import type { EntityRef } from '@ifc-lite/sdk';
+import { firstNonBlank, isBlank } from '../output.js';
 
 /** Entity reference accepted by CLI command helpers (real SDK ref or stub scalar). */
 export type CliEntityRef = EntityRef | string | number;
@@ -120,4 +121,28 @@ export function extractFirstMaterialName(mat: CliMaterialLike | null | undefined
     return typeof name === 'string' ? name : undefined;
   }
   return undefined;
+}
+
+/** Resolve an element's canonical material label with consistent precedence across CLI commands. */
+export function resolveMaterialName(mat: CliMaterialLike | null | undefined): string | undefined {
+  if (!mat) return undefined;
+  return firstNonBlank(
+    mat.name,
+    extractFirstMaterialName(mat),
+    mat.layers?.find(l => !isBlank(l.materialName))?.materialName,
+    mat.profiles?.find(p => !isBlank(p.materialName))?.materialName,
+    mat.constituents?.find(c => !isBlank(c.materialName))?.materialName,
+  );
+}
+
+/** Format an unknown thrown value safely, preserving string `.message` even on null-prototype objects. */
+export function formatErrorMessage(err: unknown): string {
+  try {
+    if (typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string') {
+      return err.message;
+    }
+    return String(err);
+  } catch {
+    return Object.prototype.toString.call(err);
+  }
 }

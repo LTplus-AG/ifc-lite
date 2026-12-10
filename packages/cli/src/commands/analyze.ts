@@ -187,13 +187,12 @@ export function evaluateWhere(
 }
 
 async function sendViewerCommand(port: number, cmd: Record<string, unknown>): Promise<void> {
-  await fetch(viewerUrl(port, '/api/command'), {
+  const res = await fetch(viewerUrl(port, '/api/command'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cmd),
-  }).catch((err) => {
-    console.error('[analyze] Viewer command delivery failed:', err);
   });
+  if (!res.ok) throw new Error(`Viewer command delivery failed (HTTP ${res.status})`);
 }
 
 async function runRule(

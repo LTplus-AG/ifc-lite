@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcCreator } from '@ifc-lite/create';
-import { extractFirstMaterialName } from './cli-bim-types.js';
+import { extractFirstMaterialName, formatErrorMessage, resolveMaterialName } from './cli-bim-types.js';
 import { addElement } from './create-element-dispatch.js';
 
 describe('extractFirstMaterialName (W1-10)', () => {
@@ -26,10 +26,22 @@ describe('extractFirstMaterialName (W1-10)', () => {
     (material) => expect(extractFirstMaterialName(material)).toBeUndefined(),
   );
 
-  it('addElement rejects malformed Profile points and malformed Openings instead of silently dropping them', () => {
+  it('addElement rejects malformed Profile, Openings, nulls, oversized tuples, and non-string PredefinedType', () => {
     const creator = new IfcCreator({ Name: 'Validate' });
     const storey = creator.addIfcBuildingStorey({ Name: 'L1', Elevation: 0 });
     expect(() => addElement(creator, storey, 'slab', { Profile: [['bad', 0]] })).toThrow(/Profile must contain finite/);
+    expect(() => addElement(creator, storey, 'slab', { Profile: [[0, 0, 1]] })).toThrow(/Profile must contain finite/);
+    expect(() => addElement(creator, storey, 'wall', { Start: [0, 0, 0, 1] })).toThrow(/Start must contain finite/);
+    expect(() => addElement(creator, storey, 'slab', { Width: null })).toThrow(/Width must be a finite number/);
+    expect(() => addElement(creator, storey, 'slab', { PredefinedType: 42 })).toThrow(/PredefinedType must be a string/);
     expect(() => addElement(creator, storey, 'wall', { Openings: [{ Width: 'bad', Height: 2 }] })).toThrow(/Width must be a finite number/);
+    expect(addElement(creator, storey, 'slab', { PredefinedType: 'ROOF' })).toBeGreaterThan(0);
+  });
+
+  it('resolveMaterialName and formatErrorMessage handle precedence and null-prototype throws', () => {
+    expect(resolveMaterialName({ name: 'Assembly', materials: [{ name: 'Steel' }] })).toBe('Assembly');
+    expect(formatErrorMessage({ message: 'boom' })).toBe('boom');
+    expect(formatErrorMessage(Object.assign(Object.create(null), { message: 'null-proto' }))).toBe('null-proto');
+    expect(formatErrorMessage(Object.create(null))).toBe('[object Object]');
   });
 });

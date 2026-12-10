@@ -27,27 +27,37 @@ export const ELEMENT_TYPES = [
 function numOr(p: Record<string, unknown>, key: string, fallback: number): number { return optNum(p, key) ?? fallback; }
 function optNum(p: Record<string, unknown>, key: string): number | undefined {
   const value = p[key];
-  if (value == null) return undefined;
+  if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${key} must be a finite number`);
   return value;
 }
-function optStr(p: Record<string, unknown>, key: string): string | undefined { return typeof p[key] === 'string' ? p[key] : undefined; }
-function optBool(p: Record<string, unknown>, key: string): boolean | undefined { return typeof p[key] === 'boolean' ? p[key] : undefined; }
+function optStr(p: Record<string, unknown>, key: string): string | undefined {
+  const value = p[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`${key} must be a string`);
+  return value;
+}
+function optBool(p: Record<string, unknown>, key: string): boolean | undefined {
+  const value = p[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`${key} must be a boolean`);
+  return value;
+}
 
 function point3Or(p: Record<string, unknown>, key: string, fallback: Point3D): Point3D {
   const value = p[key];
-  if (value == null) return fallback;
-  if (!Array.isArray(value) || value.length < 3 || !value.every(Number.isFinite)) throw new Error(`${key} must contain finite X, Y, and Z coordinates`);
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) throw new Error(`${key} must contain finite X, Y, and Z coordinates`);
   return [value[0], value[1], value[2]];
 }
 
 function optPoint2List(p: Record<string, unknown>, key: string): Point2D[] | undefined {
   const value = p[key];
-  if (value == null) return undefined;
+  if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new Error(`${key} must be an array of [x, y] coordinates`);
   const out: Point2D[] = [];
   for (const item of value) {
-    if (!Array.isArray(item) || item.length < 2 || typeof item[0] !== 'number' || !Number.isFinite(item[0]) || typeof item[1] !== 'number' || !Number.isFinite(item[1])) {
+    if (!Array.isArray(item) || item.length !== 2 || !item.every(Number.isFinite)) {
       throw new Error(`${key} must contain finite [x, y] coordinates`);
     }
     out.push([item[0], item[1]]);
@@ -57,7 +67,7 @@ function optPoint2List(p: Record<string, unknown>, key: string): Point2D[] | und
 
 function optOpenings(p: Record<string, unknown>): RectangularOpening[] | undefined {
   const value = p.Openings;
-  if (value == null) return undefined;
+  if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new Error('Openings must be an array');
   const out: RectangularOpening[] = [];
   for (const item of value) {
@@ -72,17 +82,18 @@ function optOpenings(p: Record<string, unknown>): RectangularOpening[] | undefin
 }
 
 function baseAttrs(p: Record<string, unknown>, defaultName: string): ElementAttributes {
-  return {
-    Name: optStr(p, 'Name') ?? defaultName,
-    Description: optStr(p, 'Description'),
-    ObjectType: optStr(p, 'ObjectType'),
-    Tag: optStr(p, 'Tag'),
-  };
+  return { Name: optStr(p, 'Name') ?? defaultName, Description: optStr(p, 'Description'), ObjectType: optStr(p, 'ObjectType'), Tag: optStr(p, 'Tag') };
+}
+function posAttrs(p: Record<string, unknown>, name: string, pos: Point3D = [0, 0, 0]): ElementAttributes & { Position: Point3D } {
+  return { ...baseAttrs(p, name), Position: point3Or(p, 'Position', pos) };
+}
+function spanAttrs(p: Record<string, unknown>, name: string, start: Point3D, end: Point3D): ElementAttributes & { Start: Point3D; End: Point3D } {
+  return { ...baseAttrs(p, name), Start: point3Or(p, 'Start', start), End: point3Or(p, 'End', end) };
 }
 
 function optEnumOf<T extends string>(p: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
   const value = p[key];
-  if (value == null) return undefined;
+  if (value === undefined) return undefined;
   const match = allowed.find(option => option === value);
   if (!match) throw new Error(`${key} must be one of ${allowed.join(', ')}`);
   return match;
@@ -111,6 +122,29 @@ const FOOTING_PREDEFINED: readonly NonNullable<FootingParams['PredefinedType']>[
   'STRIP_FOOTING', 'PAD_FOOTING', 'PILE_CAP', 'NOTDEFINED',
 ];
 
+function doorParams(p: Record<string, unknown>, defaultPos: Point3D): DoorParams {
+  return {
+    ...baseAttrs(p, 'Door'),
+    Position: point3Or(p, 'Position', defaultPos),
+    Width: numOr(p, 'Width', 0.9),
+    Height: numOr(p, 'Height', 2.1),
+    Thickness: optNum(p, 'Thickness'),
+    PredefinedType: optEnumOf(p, 'PredefinedType', DOOR_PREDEFINED),
+    OperationType: optEnumOf(p, 'OperationType', DOOR_OPERATION),
+  };
+}
+
+function windowParams(p: Record<string, unknown>, defaultPos: Point3D): WindowParams {
+  return {
+    ...baseAttrs(p, 'Window'),
+    Position: point3Or(p, 'Position', defaultPos),
+    Width: numOr(p, 'Width', 1.2),
+    Height: numOr(p, 'Height', 1.5),
+    Thickness: optNum(p, 'Thickness'),
+    PartitioningType: optEnumOf(p, 'PartitioningType', WINDOW_PARTITIONING),
+  };
+}
+
 export function addElement(
   creator: IfcCreator,
   storey: number,
@@ -121,9 +155,7 @@ export function addElement(
   switch (elementType.toLowerCase()) {
     case 'wall':
       return creator.addIfcWall(storey, {
-        ...baseAttrs(p, 'Wall'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [5, 0, 0]),
+        ...spanAttrs(p, 'Wall', [0, 0, 0], [5, 0, 0]),
         Height: numOr(p, 'Height', 3),
         Thickness: numOr(p, 'Thickness', 0.2),
         Openings: optOpenings(p),
@@ -131,8 +163,7 @@ export function addElement(
       });
     case 'slab':
       return creator.addIfcSlab(storey, {
-        ...baseAttrs(p, 'Slab'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Slab'),
         Width: numOr(p, 'Width', 10),
         Depth: numOr(p, 'Depth', 8),
         Thickness: numOr(p, 'Thickness', 0.3),
@@ -142,8 +173,7 @@ export function addElement(
       });
     case 'column':
       return creator.addIfcColumn(storey, {
-        ...baseAttrs(p, 'Column'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Column'),
         Height: numOr(p, 'Height', 3),
         Width: numOr(p, 'Width', 0.3),
         Depth: numOr(p, 'Depth', 0.3),
@@ -151,17 +181,14 @@ export function addElement(
       });
     case 'beam':
       return creator.addIfcBeam(storey, {
-        ...baseAttrs(p, 'Beam'),
-        Start: point3Or(p, 'Start', [0, 0, 3]),
-        End: point3Or(p, 'End', [5, 0, 3]),
+        ...spanAttrs(p, 'Beam', [0, 0, 3], [5, 0, 3]),
         Width: numOr(p, 'Width', 0.2),
         Height: numOr(p, 'Height', 0.4),
         PredefinedType: optStr(p, 'PredefinedType'),
       });
     case 'stair':
       return creator.addIfcStair(storey, {
-        ...baseAttrs(p, 'Stair'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Stair'),
         NumberOfRisers: numOr(p, 'NumberOfRisers', 12),
         RiserHeight: numOr(p, 'RiserHeight', 0.175),
         TreadLength: numOr(p, 'TreadLength', 0.28),
@@ -170,8 +197,7 @@ export function addElement(
       });
     case 'roof':
       return creator.addIfcRoof(storey, {
-        ...baseAttrs(p, 'Roof'),
-        Position: point3Or(p, 'Position', [0, 0, 3]),
+        ...posAttrs(p, 'Roof', [0, 0, 3]),
         Width: numOr(p, 'Width', 10),
         Depth: numOr(p, 'Depth', 8),
         Thickness: numOr(p, 'Thickness', 0.25),
@@ -179,8 +205,7 @@ export function addElement(
       });
     case 'gable-roof':
       return creator.addIfcGableRoof(storey, {
-        ...baseAttrs(p, 'Gable Roof'),
-        Position: point3Or(p, 'Position', [0, 0, 3]),
+        ...posAttrs(p, 'Gable Roof', [0, 0, 3]),
         Width: numOr(p, 'Width', 10),
         Depth: numOr(p, 'Depth', 8),
         Thickness: numOr(p, 'Thickness', 0.25),
@@ -188,53 +213,22 @@ export function addElement(
         Overhang: optNum(p, 'Overhang'),
       });
     case 'door':
-      return creator.addIfcDoor(storey, {
-        ...baseAttrs(p, 'Door'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
-        Width: numOr(p, 'Width', 0.9),
-        Height: numOr(p, 'Height', 2.1),
-        Thickness: optNum(p, 'Thickness'),
-        PredefinedType: optEnumOf(p, 'PredefinedType', DOOR_PREDEFINED),
-        OperationType: optEnumOf(p, 'OperationType', DOOR_OPERATION),
-      });
+      return creator.addIfcDoor(storey, doorParams(p, [0, 0, 0]));
     case 'window':
-      return creator.addIfcWindow(storey, {
-        ...baseAttrs(p, 'Window'),
-        Position: point3Or(p, 'Position', [0, 0, 1]),
-        Width: numOr(p, 'Width', 1.2),
-        Height: numOr(p, 'Height', 1.5),
-        Thickness: optNum(p, 'Thickness'),
-        PartitioningType: optEnumOf(p, 'PartitioningType', WINDOW_PARTITIONING),
-      });
+      return creator.addIfcWindow(storey, windowParams(p, [0, 0, 1]));
     case 'wall-door': {
       const wallId = optNum(p, 'WallId');
       if (!wallId) fatal('wall-door requires --wall-id (expressId of the host wall)');
-      return creator.addIfcWallDoor(wallId, {
-        ...baseAttrs(p, 'Door'),
-        Position: point3Or(p, 'Position', [1, 0, 0]),
-        Width: numOr(p, 'Width', 0.9),
-        Height: numOr(p, 'Height', 2.1),
-        Thickness: optNum(p, 'Thickness'),
-        PredefinedType: optEnumOf(p, 'PredefinedType', DOOR_PREDEFINED),
-        OperationType: optEnumOf(p, 'OperationType', DOOR_OPERATION),
-      });
+      return creator.addIfcWallDoor(wallId, doorParams(p, [1, 0, 0]));
     }
     case 'wall-window': {
       const wallId = optNum(p, 'WallId');
       if (!wallId) fatal('wall-window requires --wall-id (expressId of the host wall)');
-      return creator.addIfcWallWindow(wallId, {
-        ...baseAttrs(p, 'Window'),
-        Position: point3Or(p, 'Position', [1, 0, 1]),
-        Width: numOr(p, 'Width', 1.2),
-        Height: numOr(p, 'Height', 1.5),
-        Thickness: optNum(p, 'Thickness'),
-        PartitioningType: optEnumOf(p, 'PartitioningType', WINDOW_PARTITIONING),
-      });
+      return creator.addIfcWallWindow(wallId, windowParams(p, [1, 0, 1]));
     }
     case 'ramp':
       return creator.addIfcRamp(storey, {
-        ...baseAttrs(p, 'Ramp'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Ramp'),
         Width: numOr(p, 'Width', 1.5),
         Length: numOr(p, 'Length', 5),
         Thickness: numOr(p, 'Thickness', 0.2),
@@ -242,16 +236,13 @@ export function addElement(
       });
     case 'railing':
       return creator.addIfcRailing(storey, {
-        ...baseAttrs(p, 'Railing'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [5, 0, 0]),
+        ...spanAttrs(p, 'Railing', [0, 0, 0], [5, 0, 0]),
         Height: numOr(p, 'Height', 1.0),
         Width: optNum(p, 'Width'),
       });
     case 'plate':
       return creator.addIfcPlate(storey, {
-        ...baseAttrs(p, 'Plate'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Plate'),
         Width: numOr(p, 'Width', 2),
         Depth: numOr(p, 'Depth', 1),
         Thickness: numOr(p, 'Thickness', 0.01),
@@ -259,16 +250,13 @@ export function addElement(
       });
     case 'member':
       return creator.addIfcMember(storey, {
-        ...baseAttrs(p, 'Member'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [3, 0, 3]),
+        ...spanAttrs(p, 'Member', [0, 0, 0], [3, 0, 3]),
         Width: numOr(p, 'Width', 0.1),
         Height: numOr(p, 'Height', 0.1),
       });
     case 'footing':
       return creator.addIfcFooting(storey, {
-        ...baseAttrs(p, 'Footing'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Footing'),
         Width: numOr(p, 'Width', 2),
         Depth: numOr(p, 'Depth', 2),
         Height: numOr(p, 'Height', 0.5),
@@ -276,8 +264,7 @@ export function addElement(
       });
     case 'pile':
       return creator.addIfcPile(storey, {
-        ...baseAttrs(p, 'Pile'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Pile'),
         Length: numOr(p, 'Length', 10),
         Diameter: numOr(p, 'Diameter', 0.6),
         IsRectangular: optBool(p, 'IsRectangular'),
@@ -285,8 +272,7 @@ export function addElement(
       });
     case 'space':
       return creator.addIfcSpace(storey, {
-        ...baseAttrs(p, 'Space'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Space'),
         Width: numOr(p, 'Width', 5),
         Depth: numOr(p, 'Depth', 4),
         Height: numOr(p, 'Height', 3),
@@ -296,16 +282,13 @@ export function addElement(
       });
     case 'curtain-wall':
       return creator.addIfcCurtainWall(storey, {
-        ...baseAttrs(p, 'Curtain Wall'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [10, 0, 0]),
+        ...spanAttrs(p, 'Curtain Wall', [0, 0, 0], [10, 0, 0]),
         Height: numOr(p, 'Height', 3),
         Thickness: optNum(p, 'Thickness'),
       });
     case 'furnishing':
       return creator.addIfcFurnishingElement(storey, {
-        ...baseAttrs(p, 'Furnishing'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Furnishing'),
         Width: numOr(p, 'Width', 1),
         Depth: numOr(p, 'Depth', 0.6),
         Height: numOr(p, 'Height', 0.8),
@@ -313,8 +296,7 @@ export function addElement(
       });
     case 'proxy':
       return creator.addIfcBuildingElementProxy(storey, {
-        ...baseAttrs(p, 'Proxy'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Proxy'),
         Width: numOr(p, 'Width', 1),
         Depth: numOr(p, 'Depth', 1),
         Height: numOr(p, 'Height', 1),
@@ -323,24 +305,20 @@ export function addElement(
       });
     case 'circular-column':
       return creator.addIfcCircularColumn(storey, {
-        ...baseAttrs(p, 'Circular Column'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Circular Column'),
         Radius: numOr(p, 'Radius', 0.15),
         Height: numOr(p, 'Height', 3),
       });
     case 'hollow-circular-column':
       return creator.addIfcHollowCircularColumn(storey, {
-        ...baseAttrs(p, 'Hollow Circular Column'),
-        Position: point3Or(p, 'Position', [0, 0, 0]),
+        ...posAttrs(p, 'Hollow Circular Column'),
         Radius: numOr(p, 'Radius', 0.3),
         WallThickness: numOr(p, 'WallThickness', 0.02),
         Height: numOr(p, 'Height', 3),
       });
     case 'i-shape-beam':
       return creator.addIfcIShapeBeam(storey, {
-        ...baseAttrs(p, 'I-Shape Beam'),
-        Start: point3Or(p, 'Start', [0, 0, 3]),
-        End: point3Or(p, 'End', [5, 0, 3]),
+        ...spanAttrs(p, 'I-Shape Beam', [0, 0, 3], [5, 0, 3]),
         OverallWidth: numOr(p, 'OverallWidth', 0.2),
         OverallDepth: numOr(p, 'OverallDepth', 0.4),
         WebThickness: numOr(p, 'WebThickness', 0.01),
@@ -349,9 +327,7 @@ export function addElement(
       });
     case 'l-shape-member':
       return creator.addIfcLShapeMember(storey, {
-        ...baseAttrs(p, 'L-Shape Member'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [3, 0, 3]),
+        ...spanAttrs(p, 'L-Shape Member', [0, 0, 0], [3, 0, 3]),
         Depth: numOr(p, 'Depth', 0.1),
         Width: numOr(p, 'Width', 0.1),
         Thickness: numOr(p, 'Thickness', 0.01),
@@ -359,9 +335,7 @@ export function addElement(
       });
     case 't-shape-member':
       return creator.addIfcTShapeMember(storey, {
-        ...baseAttrs(p, 'T-Shape Member'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [3, 0, 3]),
+        ...spanAttrs(p, 'T-Shape Member', [0, 0, 0], [3, 0, 3]),
         FlangeWidth: numOr(p, 'FlangeWidth', 0.15),
         Depth: numOr(p, 'Depth', 0.15),
         WebThickness: numOr(p, 'WebThickness', 0.008),
@@ -370,9 +344,7 @@ export function addElement(
       });
     case 'u-shape-member':
       return creator.addIfcUShapeMember(storey, {
-        ...baseAttrs(p, 'U-Shape Member'),
-        Start: point3Or(p, 'Start', [0, 0, 0]),
-        End: point3Or(p, 'End', [3, 0, 3]),
+        ...spanAttrs(p, 'U-Shape Member', [0, 0, 0], [3, 0, 3]),
         Depth: numOr(p, 'Depth', 0.15),
         FlangeWidth: numOr(p, 'FlangeWidth', 0.08),
         WebThickness: numOr(p, 'WebThickness', 0.008),
@@ -381,9 +353,7 @@ export function addElement(
       });
     case 'rectangle-hollow-beam':
       return creator.addIfcRectangleHollowBeam(storey, {
-        ...baseAttrs(p, 'Rectangle Hollow Beam'),
-        Start: point3Or(p, 'Start', [0, 0, 3]),
-        End: point3Or(p, 'End', [5, 0, 3]),
+        ...spanAttrs(p, 'Rectangle Hollow Beam', [0, 0, 3], [5, 0, 3]),
         XDim: numOr(p, 'XDim', 0.1),
         YDim: numOr(p, 'YDim', 0.2),
         WallThickness: numOr(p, 'WallThickness', 0.005),

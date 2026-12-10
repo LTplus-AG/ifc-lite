@@ -65,6 +65,12 @@ describe('analyzeCommand --out', () => {
     expect(stdoutCalls).toContain('"rule"');
     expect(fetchSpy).toHaveBeenCalledWith('http://127.0.0.1:3456/api/command', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('propagates failure when viewer command delivery disconnects', async () => {
+    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('viewer disconnected'));
+    await expect(analyzeCommand([SAMPLE_IFC, '--viewer', '3456', '--type', 'IfcWall', '--json'])).rejects.toThrow('viewer disconnected');
+  });
 });
 
 /**

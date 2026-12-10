@@ -46,7 +46,7 @@
  */
 
 import { createReadContext } from '../type-inherited-values.js';
-import { getFlag, fatal, printJson, firstNonBlank, isBlank, positionals } from '../output.js';
+import { getFlag, fatal, printJson, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
 import { resolveColumnValue } from './export.js';
 import { parseColumnSpec, type ScheduleColumn } from './schedule-columns.js';
@@ -63,7 +63,7 @@ import { parseSortSpec, parseGroupBySpec, orderRows } from './schedule-group.js'
 import { parseSubtotalsSpec, buildSubtotalPlan } from './schedule-aggregate.js';
 import { resolvePreset } from './schedule-presets.js';
 import { loadScheduleSpec, saveScheduleSpec, type ScheduleSpec } from './schedule-spec.js';
-import { extractFirstMaterialName, type CliEntityLike, type CliEntityRef, type CliScheduleBim } from './cli-bim-types.js';
+import { resolveMaterialName, type CliEntityLike, type CliEntityRef, type CliScheduleBim } from './cli-bim-types.js';
 
 const FORMATS = ['csv', 'json', 'md', 'html'] as const;
 type ScheduleFormat = (typeof FORMATS)[number];
@@ -98,17 +98,7 @@ export function resolveScheduleValue(entity: CliEntityLike, path: string, bim: C
   // group-by/subtotal on `Material` buckets blank elements together under a
   // readable label instead of splitting on `null` vs `''` vs whitespace.
   if (path === 'Material') {
-    const mat = bim.materials(entity.ref);
-    if (!mat) return '(no material)';
-    return (
-      firstNonBlank(
-        mat.name,
-        extractFirstMaterialName(mat),
-        mat.layers?.find(l => !isBlank(l.materialName))?.materialName,
-        mat.profiles?.find(p => !isBlank(p.materialName))?.materialName,
-        mat.constituents?.find(c => !isBlank(c.materialName))?.materialName,
-      ) ?? '(no material)'
-    );
+    return resolveMaterialName(bim.materials(entity.ref)) ?? '(no material)';
   }
 
   // A dot-free path checks the canonical entity-attribute list FIRST.

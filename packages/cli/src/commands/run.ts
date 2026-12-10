@@ -20,6 +20,7 @@
 import { readFile } from 'node:fs/promises';
 import { createHeadlessContext, createStreamingContext } from '../loader.js';
 import { fatal, getFlag, validateViewerPort } from '../output.js';
+import { formatErrorMessage } from './cli-bim-types.js';
 
 export async function runCommand(args: string[]): Promise<void> {
   const viewerPort = validateViewerPort(getFlag(args, '--viewer'));
@@ -47,6 +48,6 @@ export async function runCommand(args: string[]): Promise<void> {
     const fn = new Function('bim', 'console', wrappedScript);
     await fn(bim, console);
   } catch (err: unknown) {
-    fatal(`Script error: ${err instanceof Error ? err.message : String(err)}`);
+    fatal(`Script error: ${formatErrorMessage(err)}`);
   }
 }

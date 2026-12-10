@@ -11,7 +11,7 @@ import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
 import { getQuantityValue, aggregateFinite } from './query-aggregation.js';
 import {
-  extractFirstMaterialName,
+  resolveMaterialName,
   type CliDetailBim, type CliEntityLike, type CliGroupBim, type CliPropertyItem, type CliQuantityBim,
 } from './cli-bim-types.js';
 
@@ -208,7 +208,7 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
       groupValue = firstNonBlank(storey?.name) ?? '(no storey)';
     } else if (groupByKey === 'material') {
       const mat = bim.materials(e.ref);
-      groupValue = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
+      groupValue = resolveMaterialName(mat) ?? '(no material)';
     } else if (groupByKey.includes('.')) {
       // PsetName.PropName
       const [psetName, propName] = groupByKey.split('.', 2);
@@ -323,7 +323,7 @@ export function computeUniqueValues(entities: readonly CliEntityLike[], uniquePr
   if (uniqueProp === 'material') {
     for (const e of entities) {
       const mat = bim.materials(e.ref);
-      const val = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
+      const val = resolveMaterialName(mat) ?? '(no material)';
       valueCounts.set(val, (valueCounts.get(val) ?? 0) + 1);
     }
   } else if (uniqueProp === 'storey') {

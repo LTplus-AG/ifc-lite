@@ -19,6 +19,7 @@
 
 import { createHeadlessContext, createStreamingContext } from '../loader.js';
 import { printJson, fatal, hasFlag, getFlag, validateViewerPort, validateLimit } from '../output.js';
+import { formatErrorMessage } from './cli-bim-types.js';
 
 /** Known flags that take a value argument */
 const EVAL_VALUE_FLAGS = new Set(['--type', '--limit', '--viewer']);
@@ -107,7 +108,7 @@ export async function evalCommand(args: string[]): Promise<void> {
           Name: entity.name,
           Type: entity.type,
           GlobalId: entity.globalId,
-          error: err instanceof Error ? err.message : String(err),
+          error: formatErrorMessage(err),
         });
       }
     }
@@ -143,7 +144,7 @@ export async function evalCommand(args: string[]): Promise<void> {
       process.stdout.write(String(resolved) + '\n');
     }
   } catch (err: unknown) {
-    fatal(`Evaluation error: ${err instanceof Error ? err.message : String(err)}`);
+    fatal(`Evaluation error: ${formatErrorMessage(err)}`);
   }
 }
 

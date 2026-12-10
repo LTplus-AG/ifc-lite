@@ -374,6 +374,43 @@ describe('runTick', () => {
     await runTick(deps(storage, h, stubRead(() => ({ commands: [command] }))));
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [99] });
   });
+  describe('/queue release replies only after the hold label is gone (#13224)', () => {
+    const HELD = pr(42, { labels: ['queue', 'queue:hold'] });
+    const release = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: T0 };
+    const HOLD_URL = `${API}/issues/42/labels/queue%3Ahold`;
+
+    async function releaseTick(deleteResponse: { status: number; body?: unknown }) {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      const h = harness();
+      h.gh.on('DELETE', HOLD_URL, deleteResponse);
+      h.gh.on('POST', `${API}/issues/42/comments`, { status: 201, body: {} });
+      h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const { report } = await runTick(deps(storage, h, stubRead(() => ({ prs: [HELD], commands: [release] }))));
+      const replies = h.gh.calls('POST', `${API}/issues/42/comments`).map((r) => (r.body as { body: string }).body);
+      return { report, replies, deletes: h.gh.calls('DELETE', HOLD_URL).length };
+    }
+
+    it('reports the failure, not a release, when removing the label fails', async () => {
+      const { report, replies, deletes } = await releaseTick({ status: 502, body: { message: 'Server Error' } });
+      expect(deletes).toBe(1);
+      expect(report.actions.find((a) => a.kind === 'label')).toMatchObject({ status: 'failed' });
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).not.toContain('released from hold');
+      expect(replies[0]).toContain('`/queue release` did not take effect');
+      expect(replies[0]).toContain('502');
+    });
+
+    it('says released once the label is removed, and treats an already-removed label as removed', async () => {
+      for (const status of [204, 404]) {
+        const { report, replies } = await releaseTick({ status });
+        expect(report.actions.find((a) => a.kind === 'label')).toMatchObject({ status: 'done' });
+        expect(replies).toHaveLength(1);
+        expect(replies[0]).toContain('#42 is released from hold.');
+      }
+    });
+  });
+
   it('a pause accepted mid-tick stops new batches but lets a green batch merge (manual pause semantics)', async () => {
     const storage = new MemoryStorage();
     const h = harness();

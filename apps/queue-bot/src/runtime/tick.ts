@@ -17,6 +17,7 @@
  */
 
 import { step } from '../core/plan.js';
+import { safeReply } from '../core/plan-commands.js';
 import { activePause, type Action, type ActionKind, type Millis, type RunState, type World } from '../core/world.js';
 import { executeAction, prepareActions, type ExecuteContext } from '../github/apply.js';
 import { recoverAction } from '../github/apply-recover.js';
@@ -229,7 +230,8 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     let outcome: ApplyOutcome;
     let retryable = false;
     try {
-      outcome = resuming ? await recoverAction(p, ctx) : await executeAction(p, ctx);
+      const run = reportFailures(p, journal.items);
+      outcome = resuming ? await recoverAction(run, ctx) : await executeAction(run, ctx);
     } catch (error) {
       // Thrown before or instead of a decisive answer; nothing here resent a write.
       retryable = true;
@@ -264,6 +266,22 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
   state.journal = null;
   state.ledger = pruneLedger(state.ledger, deps.now());
   await deps.storage.put({ memory: state.memory, journal: null, ledger: state.ledger });
+}
+
+/**
+ * A command reply's `confirms` is the range `[from, to)` of the tick's action
+ * list holding the actions its body reports; the journal keeps that list in
+ * order, one item per action. If one of them failed, the reply reports the
+ * failure instead: a `/queue release` whose label removal failed must not say
+ * the PR is released (#13224). Items run in order, so the confirmed ones have
+ * finished by now.
+ */
+function reportFailures(p: PreparedAction, items: Journal['items']): PreparedAction {
+  const a = p.action;
+  if (a.kind !== 'comment' || !a.confirms) return p;
+  const errors = items.slice(a.confirms.from, a.confirms.to).flatMap((it) => (it.state === 'failed' ? [it.detail ?? 'failed'] : []));
+  if (errors.length === 0) return p;
+  return { ...p, action: { ...a, body: safeReply(`\`${a.confirms.command}\` did not take effect: ${errors.join('; ')}\n\nComment again to retry.`) } };
 }
 
 function followUp(action: Extract<Action, { kind: 'alert' }>): Journal['items'][number] {

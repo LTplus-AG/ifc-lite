@@ -98,7 +98,7 @@ export class Camera {
     if (!Number.isFinite(aspect) || aspect <= 0) return;
     // A redundant viewport update must not invalidate a pending pick snapshot (#6882).
     if (aspect === this.state.camera.aspect) return;
-    this.state.camera.aspect = aspect;
+    this.state.camera.aspect = aspect; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 
@@ -612,7 +612,7 @@ export class Camera {
     // into a saved viewpoint either.
     const next = usableOrthoSize(size);
     if (next === null) return;
-    this.state.orthoSize = next;
+    if (next !== this.state.orthoSize) resetSurfaceZoomState(this.surfaceZoom); this.state.orthoSize = next;
     this.updateMatrices();
   }
 

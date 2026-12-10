@@ -303,12 +303,15 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     assert.ok(cUnidCross.getPosition().z > unidBackCol.z, `unidentified back-facing column behind unidentified face must not inherit exit grace (z=${cUnidCross.getPosition().z})`);
 
     // Switching projection mode (perspective -> orthographic -> perspective) or changing
-    // FOV / lens shift / interaction mode without moving pose must reset detent pressure (#13193).
+    // aspect / FOV / lens shift / orthoSize / interaction mode without moving pose must reset detent pressure (#13193).
     for (const [label, mutate] of [
       ['projection round-trip', (c: Camera) => { c.setProjectionMode('orthographic'); c.setProjectionMode('perspective'); }],
       ['toggleProjectionMode round-trip', (c: Camera) => { c.toggleProjectionMode(); c.toggleProjectionMode(); }],
+      ['setAspect resize', (c: Camera) => { c.setAspect(16 / 9); }],
+      ['setAspect round-trip', (c: Camera) => { c.setAspect(16 / 9); c.setAspect(W / H); }],
       ['setFOV change', (c: Camera) => { c.setFOV(Math.PI / 3); }],
       ['setLensShift change', (c: Camera) => { c.setLensShift(0.1, 0); }],
+      ['setOrthoSize change', (c: Camera) => { c.setOrthoSize(25); }],
       ['setInteractionMode round-trip', (c: Camera) => { c.setInteractionMode('orbit'); c.setInteractionMode('all'); }],
     ] as const) {
       const cm = atDetent();
@@ -316,6 +319,12 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
       cm.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
       assert.ok(cm.getPosition().z > wall.z, `${label} must reset detent pressure (z=${cm.getPosition().z})`);
     }
+    // Redundant or rejected setAspect must preserve detent pressure (#6882, #13193).
+    const cSameAspect = atDetent();
+    cSameAspect.setAspect(W / H);
+    cSameAspect.setAspect(Number.NaN);
+    cSameAspect.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cSameAspect.getPosition().z < wall.z, 'redundant/rejected setAspect must preserve detent pressure');
 
     // Large-scale entry traversal stops right past the entry face for a fresh pick,
     // then exits the wall without skipping a distinct column behind it (#13193).

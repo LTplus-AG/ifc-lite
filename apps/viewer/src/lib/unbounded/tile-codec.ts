@@ -104,7 +104,12 @@ export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] {
 function align4(n: number): number { return (n + 3) & ~3; }
 
 export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
-  const prodN = Math.min(p.productIds.length, p.productColors.length);
+  if (p.productIds.length !== p.productColors.length) {
+    throw new RangeError(
+      `encodeTilePayload: productIds (${p.productIds.length}) and productColors (${p.productColors.length}) length mismatch`,
+    );
+  }
+  const prodN = p.productIds.length;
   let bytes = 4 + 4 + 9 * 8 + 7 * 4; // magic, tileId, origin+bounds (9 f64), counts/stats (7 u32)
   bytes += prodN * 8;
   const countPages = (pages: UnboundedTilePagePayload[]) => {

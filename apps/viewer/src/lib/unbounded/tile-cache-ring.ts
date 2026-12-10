@@ -26,6 +26,12 @@ export interface SerializedRingState {
   entries: Array<[number, number, number, number]>; // [tileId, seg, offset, length]
 }
 
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: unknown; code?: unknown };
+  return e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014;
+}
+
 export class SegmentedTileCacheRing {
   private readonly handles: SyncAccessHandleLike[];
   private readonly segSizes: number[];
@@ -44,12 +50,20 @@ export class SegmentedTileCacheRing {
   restore(state: SerializedRingState): void {
     this.activeSeg = Math.max(0, Math.min(this.handles.length - 1, state.activeSeg | 0));
     this.index.clear();
+    const validSeg = new Uint8Array(this.handles.length);
     for (let i = 0; i < this.handles.length; i++) {
-      this.segSizes[i] = Math.min(state.segSizes[i] ?? 0, this.handles[i]!.getSize());
+      const saved = state.segSizes[i];
+      if (typeof saved === 'number' && Number.isSafeInteger(saved) && saved >= 0) {
+        this.segSizes[i] = Math.min(saved, this.handles[i]!.getSize());
+        validSeg[i] = 1;
+      } else {
+        this.segSizes[i] = 0;
+        try { this.handles[i]!.truncate(0); } catch { /* swallow-ok: corrupted segment reset */ }
+      }
     }
     for (const [tileId, seg, offset, length] of state.entries) {
       if (
-        Number.isInteger(seg) && seg >= 0 && seg < this.handles.length
+        Number.isInteger(seg) && seg >= 0 && seg < this.handles.length && validSeg[seg] === 1
         && Number.isInteger(offset) && offset >= 0
         && Number.isInteger(length) && length > 0
         && offset + length <= this.segSizes[seg]!
@@ -82,7 +96,7 @@ export class SegmentedTileCacheRing {
     const len = payload.byteLength;
     if (len === 0 || len > this.segMaxBytes || this.handles.length === 0) return false;
     if (this.segSizes[this.activeSeg]! + len > this.segMaxBytes) {
-      this.rotateSegment();
+      if (!this.rotateSegment()) return false;
     }
     try {
       const seg = this.activeSeg;
@@ -92,10 +106,10 @@ export class SegmentedTileCacheRing {
       this.segSizes[seg] = offset + len;
       this.index.set(tileId, { seg, offset, length: len });
       return true;
-    } catch {
-      // swallow-ok: QuotaExceededError fallback — evict oldest segment once and retry cleanly
+    } catch (err) {
+      if (!isQuotaExceededError(err)) return false;
       try {
-        this.rotateSegment();
+        if (!this.rotateSegment()) return false;
         const seg = this.activeSeg;
         const written = this.handles[seg]!.write(payload, { at: 0 });
         if (written !== len) return false;
@@ -103,7 +117,7 @@ export class SegmentedTileCacheRing {
         this.index.set(tileId, { seg, offset: 0, length: len });
         return true;
       } catch {
-        // swallow-ok: OPFS quota exhausted; tile still renders from live GPU cache
+        // swallow-ok: OPFS quota exhausted after evicting oldest segment; tile stays live in GPU cache
         return false;
       }
     }
@@ -113,14 +127,25 @@ export class SegmentedTileCacheRing {
     for (const h of this.handles) h.flush();
   }
 
-  private rotateSegment(): void {
-    this.activeSeg = (this.activeSeg + 1) % this.handles.length;
-    const victim = this.activeSeg;
-    this.handles[victim]!.truncate(0);
-    this.handles[victim]!.flush();
+  private rotateSegment(): boolean {
+    const victim = (this.activeSeg + 1) % this.handles.length;
+    try {
+      this.handles[victim]!.truncate(0);
+    } catch {
+      // swallow-ok: preserve active segment and existing index entries if truncation fails
+      return false;
+    }
+    this.activeSeg = victim;
     this.segSizes[victim] = 0;
     for (const [id, loc] of this.index) {
       if (loc.seg === victim) this.index.delete(id);
     }
+    try {
+      this.handles[victim]!.flush();
+    } catch {
+      // swallow-ok: victim already truncated and cleared; report rotation failure to caller
+      return false;
+    }
+    return true;
   }
 }

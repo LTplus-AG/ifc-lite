@@ -112,8 +112,13 @@ export class SortedU32PairTable {
   /** Restore a read-only table from existing OPFS `.sst` file + persisted fence array. */
   loadExisting(totalRecords: number, fences: Uint32Array): void {
     const expectedBytes = totalRecords * SortedU32PairTable.RECORD_BYTES;
-    if (!Number.isInteger(totalRecords) || totalRecords < 0 || this.sstHandle.getSize() < expectedBytes) {
-      throw new Error(`SortedU32PairTable: corrupt SST size (${this.sstHandle.getSize()} < ${expectedBytes})`);
+    const expectedPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / SortedU32PairTable.RECORDS_PER_PAGE);
+    if (
+      !Number.isInteger(totalRecords) || totalRecords < 0
+      || this.sstHandle.getSize() < expectedBytes
+      || fences.length !== expectedPages
+    ) {
+      throw new Error(`SortedU32PairTable: corrupt SST or fence length (size=${this.sstHandle.getSize()}, expected=${expectedBytes}, fences=${fences.length}/${expectedPages})`);
     }
     this.totalRecords = totalRecords;
     this.fences = fences;
@@ -201,7 +206,7 @@ export class SortedU32PairTable {
     const bufs = group.map(() => new Uint32Array(chunkRecs * 2));
     const idx = new Int32Array(k);
     const len = new Int32Array(k);
-    const rem = new Int32Array(k);
+    const rem = new Float64Array(k);
     const off = new Float64Array(k);
     for (let i = 0; i < k; i++) { rem[i] = group[i]!.count; off[i] = group[i]!.offset; }
 

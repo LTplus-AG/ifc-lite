@@ -53,16 +53,16 @@ export class EntityBlockIndex {
   }
 
   static fromSerialized(s: SerializedEntityBlocks): EntityBlockIndex {
-    const idx = new EntityBlockIndex(Math.max(1, s.count));
+    const idx = new EntityBlockIndex(Math.max(64, s.count));
     idx.len = s.count;
     idx.disjoint = s.disjoint;
-    idx.minIds = s.minIds;
-    idx.maxIds = s.maxIds;
-    idx.startLo = s.startLo;
-    idx.startHi = s.startHi;
-    idx.byteLens = s.byteLens;
+    idx.minIds.set(s.minIds.subarray(0, s.count));
+    idx.maxIds.set(s.maxIds.subarray(0, s.count));
+    idx.startLo.set(s.startLo.subarray(0, s.count));
+    idx.startHi.set(s.startHi.subarray(0, s.count));
+    idx.byteLens.set(s.byteLens.subarray(0, s.count));
     if (s.prefixMaxIds.length >= s.count) {
-      idx.prefixMaxIds = s.prefixMaxIds;
+      idx.prefixMaxIds = s.prefixMaxIds.slice(0, s.count);
     } else {
       const pmax = new Uint32Array(s.count);
       let running = 0;
@@ -89,7 +89,7 @@ export class EntityBlockIndex {
     const n = Math.min(minIds.length, maxIds.length, startLo.length, startHi.length, byteLens.length);
     if (n === 0) return;
     if (this.len + n > this.cap) {
-      let next = this.cap * 2;
+      let next = Math.max(64, this.cap * 2);
       while (next < this.len + n) next *= 2;
       this.grow(next);
     }
@@ -205,9 +205,20 @@ export class EntityBlockIndex {
         }
       }
     }
-    if (raw.length <= 1) return raw;
+    const pushBounded = (out: EntityBlockSpan[], start: number, byteLength: number) => {
+      let off = start;
+      let rem = byteLength;
+      while (rem > MAX_COALESCED_READ_BYTES) {
+        out.push({ start: off, byteLength: MAX_COALESCED_READ_BYTES });
+        off += MAX_COALESCED_READ_BYTES;
+        rem -= MAX_COALESCED_READ_BYTES;
+      }
+      if (rem > 0) out.push({ start: off, byteLength: rem });
+    };
+    if (raw.length === 0) return [];
     raw.sort((a, b) => a.start - b.start);
-    const merged: EntityBlockSpan[] = [raw[0]!];
+    const merged: EntityBlockSpan[] = [];
+    pushBounded(merged, raw[0]!.start, raw[0]!.byteLength);
     for (let i = 1; i < raw.length; i++) {
       const cur = raw[i]!;
       const prev = merged[merged.length - 1]!;
@@ -216,7 +227,7 @@ export class EntityBlockIndex {
       if (cur.start <= prevEnd + COALESCE_GAP_BYTES && newEnd - prev.start <= MAX_COALESCED_READ_BYTES) {
         prev.byteLength = newEnd - prev.start;
       } else {
-        merged.push({ start: cur.start, byteLength: cur.byteLength });
+        pushBounded(merged, cur.start, cur.byteLength);
       }
     }
     return merged;

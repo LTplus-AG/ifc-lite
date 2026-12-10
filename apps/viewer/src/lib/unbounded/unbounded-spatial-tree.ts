@@ -11,7 +11,13 @@
  * contained element counts without materializing 1.5B element ID arrays in RAM.
  */
 
-import { IfcTypeEnum, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import {
+  findStoreyByElevation,
+  IfcTypeEnum,
+  spatialLookups,
+  type SpatialHierarchy,
+  type SpatialNode,
+} from '@ifc-lite/data';
 
 export const SPATIAL_PROJECT = 1;
 export const SPATIAL_SITE = 2;
@@ -23,6 +29,7 @@ export const SPATIAL_FACILITY_PART = 6;
 const MAX_SPATIAL_NODES = 16_384;
 const MAX_SPATIAL_NAME_BYTES = 512 * 1024;
 const MAX_AGGREGATE_EDGES = 65_536;
+const MAX_STOREY_COUNT_ENTRIES = 65_536;
 const SPATIAL_TREE_MAGIC = 0x53505431; // 'SPT1'
 
 export interface UnboundedSpatialNodeRecord {
@@ -36,6 +43,7 @@ export interface UnboundedSpatialNodeRecord {
 
 export interface UnboundedSpatialTreeData {
   nodes: UnboundedSpatialNodeRecord[];
+  truncated?: boolean;
 }
 
 export interface UnboundedSpatialHierarchyFacade extends SpatialHierarchy {
@@ -66,6 +74,9 @@ export class UnboundedSpatialTreeBuilder {
   private readonly rawEdges: Array<[number, number]> = [];
   private readonly containedCounts = new Map<number, number>();
   private nameBytes = 0;
+  private truncated = false;
+
+  get isTruncated(): boolean { return this.truncated; }
 
   addNodes(
     ids: Uint32Array,
@@ -100,10 +111,12 @@ export class UnboundedSpatialTreeBuilder {
   addAggregateEdges(parents: Uint32Array, children: Uint32Array): void {
     const n = Math.min(parents.length, children.length);
     for (let i = 0; i < n; i++) {
-      if (this.rawEdges.length >= MAX_AGGREGATE_EDGES) break;
       const p = parents[i]! >>> 0;
       const c = children[i]! >>> 0;
-      if (p > 0 && c > 0 && p !== c) this.rawEdges.push([p, c]);
+      if (p > 0 && c > 0 && p !== c) {
+        if (this.rawEdges.length >= MAX_AGGREGATE_EDGES) { this.truncated = true; break; }
+        this.rawEdges.push([p, c]);
+      }
     }
   }
 
@@ -113,6 +126,10 @@ export class UnboundedSpatialTreeBuilder {
       const sid = storeyIds[i]! >>> 0;
       const cnt = counts[i]! >>> 0;
       if (sid > 0 && cnt > 0) {
+        if (!this.containedCounts.has(sid) && this.containedCounts.size >= MAX_STOREY_COUNT_ENTRIES) {
+          this.truncated = true;
+          continue;
+        }
         this.containedCounts.set(sid, (this.containedCounts.get(sid) ?? 0) + cnt);
       }
     }
@@ -123,14 +140,14 @@ export class UnboundedSpatialTreeBuilder {
     for (const [parentId, childId] of this.rawEdges) {
       const child = this.nodesById.get(childId);
       if (!child || child.parentId !== 0 || !this.nodesById.has(parentId)) continue;
-      // Walk ancestors of parentId to guarantee acyclicity.
+      // Walk ancestors of parentId to root; reject edge if cycle found or hop limit leaves acyclicity unverified.
       let cur = parentId;
       let cycle = false;
       for (let hops = 0; hops < 64 && cur !== 0; hops++) {
         if (cur === childId) { cycle = true; break; }
         cur = this.nodesById.get(cur)?.parentId ?? 0;
       }
-      if (!cycle) child.parentId = parentId;
+      if (!cycle && cur === 0) child.parentId = parentId;
     }
     const nodes: UnboundedSpatialNodeRecord[] = [];
     for (const rec of this.nodesById.values()) {
@@ -140,7 +157,7 @@ export class UnboundedSpatialTreeBuilder {
       });
     }
     nodes.sort((a, b) => (a.kind - b.kind) || (a.expressId - b.expressId));
-    return { nodes };
+    return this.truncated ? { nodes, truncated: true } : { nodes };
   }
 }
 
@@ -181,6 +198,7 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
   const dec = new TextDecoder();
   const nodes: UnboundedSpatialNodeRecord[] = new Array(count);
   let off = 8;
+  let totalNameBytes = 0;
   for (let i = 0; i < count; i++) {
     if (off + 28 > buf.byteLength) return null;
     const expressId = dv.getUint32(off, true); off += 4;
@@ -189,7 +207,8 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
     const containedCount = dv.getUint32(off, true); off += 4;
     const elevation = dv.getFloat64(off, true); off += 8;
     const nameLen = dv.getUint32(off, true); off += 4;
-    if (nameLen > MAX_SPATIAL_NAME_BYTES || off + nameLen > buf.byteLength) return null;
+    if (totalNameBytes + nameLen > MAX_SPATIAL_NAME_BYTES || off + nameLen > buf.byteLength) return null;
+    totalNameBytes += nameLen;
     const name = dec.decode(new Uint8Array(buf, off, nameLen));
     off += nameLen;
     nodes[i] = { expressId, parentId, kind, containedCount, elevation, name };
@@ -281,17 +300,7 @@ export function buildSpatialHierarchyFacade(
     reachableSpatialNodes,
     containedCounts,
     getStoreyElements: (storeyId) => byStorey.get(storeyId) ?? [],
-    getStoreyByElevation: (z) => {
-      if (sortedStoreys.length === 0) return null;
-      let bestId = sortedStoreys[0]![0];
-      let bestDist = Math.abs(z - sortedStoreys[0]![1]);
-      for (let i = 1; i < sortedStoreys.length; i++) {
-        const d = Math.abs(z - sortedStoreys[i]![1]);
-        if (d < bestDist) { bestDist = d; bestId = sortedStoreys[i]![0]; }
-      }
-      return bestId;
-    },
-    getContainingSpace: () => null,
-    getPath: () => [project!],
+    getStoreyByElevation: (z) => findStoreyByElevation(storeyElevations, z),
+    ...spatialLookups(project, bySpace),
   };
 }

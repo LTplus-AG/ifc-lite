@@ -112,8 +112,13 @@ export class SortedGuidTable {
 
   loadExisting(totalRecords: number, fenceHi: Uint32Array, fenceLo: Uint32Array): void {
     const expectedBytes = totalRecords * SortedGuidTable.RECORD_BYTES;
-    if (!Number.isInteger(totalRecords) || totalRecords < 0 || this.sstHandle.getSize() < expectedBytes) {
-      throw new Error(`SortedGuidTable: corrupt SST size (${this.sstHandle.getSize()} < ${expectedBytes})`);
+    const expectedPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / SortedGuidTable.RECORDS_PER_PAGE);
+    if (
+      !Number.isInteger(totalRecords) || totalRecords < 0
+      || this.sstHandle.getSize() < expectedBytes
+      || fenceHi.length !== expectedPages || fenceLo.length !== expectedPages
+    ) {
+      throw new Error(`SortedGuidTable: corrupt SST or fence lengths (size=${this.sstHandle.getSize()}, expected=${expectedBytes}, fences=${fenceHi.length}/${fenceLo.length}/${expectedPages})`);
     }
     this.totalRecords = totalRecords; this.fenceHi = fenceHi; this.fenceLo = fenceLo;
   }
@@ -182,8 +187,8 @@ export class SortedGuidTable {
   ): number {
     const k = group.length, chunkRecs = 2048;
     const bufs = group.map(() => new Uint32Array(chunkRecs * 3));
-    const idx = new Int32Array(k), len = new Int32Array(k), rem = new Int32Array(k);
-    const off = new Float64Array(k);
+    const idx = new Int32Array(k), len = new Int32Array(k);
+    const rem = new Float64Array(k), off = new Float64Array(k);
     for (let i = 0; i < k; i++) { rem[i] = group[i]!.count; off[i] = group[i]!.offset; }
     const refill = (r: number) => {
       const take = Math.min(chunkRecs, rem[r]!);

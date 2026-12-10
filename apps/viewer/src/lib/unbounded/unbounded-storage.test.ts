@@ -149,14 +149,32 @@ describe('unbounded external storage primitives', () => {
 
     assert.equal(table.recordCount, 8000);
     assert.ok(table.fences.hi.length >= 2);
+    // Standard 64-bit FNV-1a test vector: fnv1a64("foobar") == 0x85944171f73967e8.
+    assert.deepEqual(fnv1a64Ascii('foobar'), { hi: 0x85944171, lo: 0xf73967e8 });
     const target = '2O2Fr$t4X7Zf8NOew31234';
     const th = fnv1a64Ascii(target);
     assert.deepEqual(Array.from(table.lookupCandidates(th.hi, th.lo)), [1244]);
     const missing = fnv1a64Ascii('0000000000000000000000');
     assert.deepEqual(Array.from(table.lookupCandidates(missing.hi, missing.lo)), []);
+    // loadExisting must reject empty or mismatched fence arrays for nonempty SSTs.
+    const reopened = new SortedGuidTable(null, sst);
+    assert.throws(() => reopened.loadExisting(table.recordCount, new Uint32Array(0), table.fences.lo));
+    assert.throws(() => reopened.loadExisting(table.recordCount, table.fences.hi, new Uint32Array(1)));
+    reopened.loadExisting(table.recordCount, table.fences.hi, table.fences.lo);
+    assert.deepEqual(Array.from(reopened.lookupCandidates(th.hi, th.lo)), [1244]);
   });
 
   it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', () => {
+    // Appending after finalizing an empty index must grow from positive capacity without looping.
+    const emptyIdx = new EntityBlockIndex();
+    emptyIdx.finalize();
+    emptyIdx.appendBatch(
+      Uint32Array.from([1]), Uint32Array.from([2]),
+      Uint32Array.from([0]), Uint32Array.from([0]), Uint32Array.from([64]),
+    );
+    emptyIdx.finalize();
+    assert.equal(emptyIdx.blockCount, 1);
+
     const idx = new EntityBlockIndex();
     const offset50GiB = 50 * 1024 * 1024 * 1024;
     const lo = (v: number) => (v % 0x100000000) >>> 0;
@@ -184,6 +202,17 @@ describe('unbounded external storage primitives', () => {
     assert.equal(coalesced[0]!.start, offset50GiB);
     assert.equal(coalesced[0]!.byteLength, 200_512);
 
+    // Oversized single block (> 2 MiB) is split into <= 2 MiB read spans.
+    const bigBlock = new EntityBlockIndex();
+    bigBlock.appendBatch(
+      Uint32Array.from([1]), Uint32Array.from([1]),
+      Uint32Array.from([0]), Uint32Array.from([0]), Uint32Array.from([10 * 1024 * 1024]),
+    );
+    bigBlock.finalize();
+    const bigSpans = bigBlock.coalesceSpansForSortedIds(Uint32Array.from([1]));
+    assert.equal(bigSpans.length, 5);
+    assert.ok(bigSpans.every((s) => s.byteLength <= 2 * 1024 * 1024));
+
     assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
   });
 
@@ -200,6 +229,21 @@ describe('unbounded external storage primitives', () => {
     const got = ring.read(5);
     assert.ok(got);
     assert.equal(new Uint8Array(got)[0], 6);
+
+    // Non-quota write exception must fail without evicting an existing segment.
+    const errSeg0 = new MemSyncHandle();
+    const errSeg1 = new MemSyncHandle();
+    const origWrite = errSeg0.write.bind(errSeg0);
+    let failNonQuota = false;
+    errSeg0.write = (buf, opts) => {
+      if (failNonQuota) throw new Error('IOError');
+      return origWrite(buf, opts);
+    };
+    const errRing = new SegmentedTileCacheRing([errSeg0, errSeg1], 64);
+    assert.equal(errRing.write(1, new Uint8Array(16).buffer), true);
+    failNonQuota = true;
+    assert.equal(errRing.write(2, new Uint8Array(16).buffer), false);
+    assert.equal(errRing.has(1), true, 'non-quota write failure must not evict existing segment');
 
     const state = ring.serialize();
     state.entries.push([999, 0, -4, 16], [998, 0, 0, 0], [997, 99, 0, 10]);
@@ -218,6 +262,9 @@ describe('unbounded external storage primitives', () => {
     }];
     assert.deepEqual(deserializeTilesMeta(serializeTilesMeta(metas)), metas);
 
+    const opaqueVerts = Uint8Array.from({ length: 40 }, (_, i) => (i * 7 + 3) & 0xff);
+    const protoVerts = Uint8Array.from({ length: 32 }, (_, i) => (i * 11 + 5) & 0xff);
+    const instBytes = Uint8Array.from({ length: 56 }, (_, i) => (i * 13 + 9) & 0xff);
     const payload = {
       tileId: 7,
       originYup: [10, 20, 30] as [number, number, number],
@@ -225,14 +272,14 @@ describe('unbounded external storage primitives', () => {
       boundsMax: [5, 5, 5] as [number, number, number],
       productIds: Uint32Array.from([101, 202]),
       productColors: Uint32Array.from([0xff8899aa, 0xff112233]),
-      opaquePages: [{ vertices: new Uint8Array(40), indices: Uint16Array.from([0, 1, 2]), vertexCount: 2 }],
+      opaquePages: [{ vertices: opaqueVerts, indices: Uint16Array.from([0, 1, 2]), vertexCount: 2 }],
       transparentPages: [],
       prototypes: [{
         repMapId: 77, hashLo: 0x11223344, hashHi: 0x55667788,
-        vertices: new Uint8Array(32), indices: Uint32Array.from([0, 1, 2]),
+        vertices: protoVerts, indices: Uint32Array.from([0, 1, 2]),
         localBounds: Float32Array.from([0, 0, 0, 1, 1, 1]),
       }],
-      instancedGroups: [{ repMapId: 77, protoKey: 0x11223344, instances: new Uint8Array(56) }],
+      instancedGroups: [{ repMapId: 77, protoKey: 0x11223344, instances: instBytes }],
       flatTriangles: 1,
       instanceCount: 1,
     };
@@ -241,8 +288,12 @@ describe('unbounded external storage primitives', () => {
     assert.ok(decoded);
     assert.equal(decoded.tileId, 7);
     assert.deepEqual(Array.from(decoded.productIds), [101, 202]);
+    assert.deepEqual(Array.from(decoded.opaquePages[0]!.vertices), Array.from(opaqueVerts));
+    assert.deepEqual(Array.from(decoded.opaquePages[0]!.indices), [0, 1, 2]);
     assert.equal(decoded.prototypes[0]?.hashLo, 0x11223344);
-    assert.equal(decoded.instancedGroups[0]?.instances.byteLength, 56);
+    assert.deepEqual(Array.from(decoded.prototypes[0]!.vertices), Array.from(protoVerts));
+    assert.deepEqual(Array.from(decoded.instancedGroups[0]!.instances), Array.from(instBytes));
+    assert.throws(() => encodeTilePayload({ ...payload, productColors: Uint32Array.from([0xff8899aa]) }), RangeError);
 
     // Truncated blobs at any byte boundary must return null instead of throwing RangeError.
     for (const cut of [0, 16, 108, encoded.byteLength - 12, encoded.byteLength - 1]) {
@@ -259,13 +310,23 @@ describe('unbounded external storage primitives', () => {
     const noOpfs = await checkUnboundedStorageSupport(4 * GiB, {
       hasOpfsDirectory: () => false,
       estimateStorage: async () => ({ quota: 20 * GiB, usage: 0 }),
+      probeSyncAccessHandle: async () => true,
     });
     assert.equal(noOpfs.supported, false);
     assert.equal(noOpfs.reason, 'opfs-unsupported');
 
+    const missingUsage = await checkUnboundedStorageSupport(4 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 20 * GiB }),
+      probeSyncAccessHandle: async () => true,
+    });
+    assert.equal(missingUsage.supported, false);
+    assert.equal(missingUsage.reason, 'quota-unavailable');
+
     const incognito = await checkUnboundedStorageSupport(4 * GiB, {
       hasOpfsDirectory: () => true,
       estimateStorage: async () => ({ quota: 120 * MiB, usage: 0 }),
+      probeSyncAccessHandle: async () => true,
     });
     assert.equal(incognito.supported, false);
     assert.equal(incognito.reason, 'private-browsing-or-tiny-quota');
@@ -273,9 +334,17 @@ describe('unbounded external storage primitives', () => {
     const lowDisk = await checkUnboundedStorageSupport(50 * GiB, {
       hasOpfsDirectory: () => true,
       estimateStorage: async () => ({ quota: 10 * GiB, usage: 9 * GiB }),
+      probeSyncAccessHandle: async () => true,
     });
     assert.equal(lowDisk.supported, false);
     assert.equal(lowDisk.reason, 'insufficient-disk-quota');
+
+    const omittedProbe = await checkUnboundedStorageSupport(4 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
+    });
+    assert.equal(omittedProbe.supported, false);
+    assert.equal(omittedProbe.reason, 'sync-access-unsupported');
 
     const noSyncHandle = await checkUnboundedStorageSupport(4 * GiB, {
       hasOpfsDirectory: () => true,
@@ -314,6 +383,7 @@ describe('unbounded external storage primitives', () => {
     const decoded = deserializeSpatialTree(bin);
     assert.ok(decoded);
     assert.equal(decoded.nodes.length, 5);
+    assert.equal(decoded.nodes.find((n) => n.expressId === 1)?.parentId, 0, 'cycle edge 4->1 must be rejected in decoded payload');
     assert.equal(deserializeSpatialTree(bin.slice(0, 12)), null, 'truncated spatial_tree.bin returns null');
 
     const facade = buildSpatialHierarchyFacade(decoded);
@@ -326,6 +396,8 @@ describe('unbounded external storage primitives', () => {
       facade.project.children[0]?.children[0]?.children.map((s) => s.expressId),
       [4, 5],
     );
+    assert.deepEqual(facade.getPath(4).map((n) => n.expressId), [1, 2, 3, 4], 'getPath(storey) must return full ancestor chain');
+    assert.deepEqual(facade.getPath(999_999), [], 'getPath(unknown) must return empty array');
     assert.equal(facade.containedCounts.get(4), 200);
     assert.equal(facade.containedCounts.get(5), 450);
     assert.equal(facade.storeyElevations.get(4), -3.5);
@@ -333,6 +405,7 @@ describe('unbounded external storage primitives', () => {
     assert.equal(facade.storeyHeights.get(4), 3.5);
     assert.equal(facade.getStoreyByElevation(-3.2), 4);
     assert.equal(facade.getStoreyByElevation(0.4), 5);
+    assert.equal(facade.getStoreyByElevation(50), null, 'shared findStoreyByElevation respects 1m tolerance');
     assert.equal(facade.reachableSpatialNodes?.size, 5);
   });
 });

@@ -64,9 +64,14 @@ describe('classifyEntityTypeConversion', () => {
     expect(info.droppedAttributes).toEqual(['Name', 'Values', 'Locations']);
   });
 
-  it('matches the known IFCTRIANGULATEDFACESET blocked case (existing resolveUnrepresentedEntity contract)', () => {
-    const info = classifyEntityTypeConversion('IFCTRIANGULATEDFACESET', 'IFC4', 'IFC2X3');
+  it('matches the known IFCCARTESIANPOINTLIST2D blocked case (existing resolveUnrepresentedEntity contract)', () => {
+    const info = classifyEntityTypeConversion('IFCCARTESIANPOINTLIST2D', 'IFC4', 'IFC2X3');
     expect(info.kind).toBe('blocked');
+  });
+
+  it('classifies a tessellated face set as written, not blocked (#12565)', () => {
+    expect(classifyEntityTypeConversion('IFCTRIANGULATEDFACESET', 'IFC4', 'IFC2X3')).toMatchObject({ targetType: 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL', kind: 'lossy', droppedAttributes: ['Normals'] }); // Closed is a value of the record, so a type alone names both
+    expect(classifyEntityTypeConversion('IFCCARTESIANPOINTLIST3D', 'IFC4X3', 'IFC2X3').kind).toBe('renamed');
   });
 
   it('is proxied via shouldSkipEntity (not the attribute-table branch) and names only what the product proxy drops', () => {
@@ -107,10 +112,10 @@ describe('analyzeConversionLoss', () => {
   }
 
   it('keeps blocking entries in a type-only preview with a source placeholder (#11007)', () => {
-    const store = { ...storeOf({ IFCTRIANGULATEDFACESET: [42] }), source: EMPTY_SOURCE_BYTES };
+    const store = { ...storeOf({ IFCCARTESIANPOINTLIST2D: [42] }), source: EMPTY_SOURCE_BYTES };
     const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
     expect(report.hasBlocking).toBe(true);
-    expect(report.entries).toMatchObject([{ sourceType: 'IFCTRIANGULATEDFACESET', kind: 'blocked', expressIds: [42] }]);
+    expect(report.entries).toMatchObject([{ sourceType: 'IFCCARTESIANPOINTLIST2D', kind: 'blocked', expressIds: [42] }]);
   });
 
   it('is empty when the schemas match', () => {

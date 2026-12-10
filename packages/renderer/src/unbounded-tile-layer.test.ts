@@ -17,7 +17,7 @@ import {
   VIS_FLAG_SECTION_EXEMPT,
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
-import { GPU_PAGE_BYTES, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
+import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
 import type { ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
@@ -2314,10 +2314,12 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const opaquePipeDesc = fake.pipelineDescs.find((p) => p.label === 'unbounded-instanced');
     const transPipeDesc = fake.pipelineDescs.find((p) => p.label === 'unbounded-instanced-transparent');
     assert.ok(opaquePipeDesc && transPipeDesc);
+    const opaqueTargets = opaquePipeDesc.fragment?.targets as GPUColorTargetState[] | undefined;
+    const transTargets = transPipeDesc.fragment?.targets as GPUColorTargetState[] | undefined;
     assert.equal(opaquePipeDesc.depthStencil?.depthWriteEnabled, true);
-    assert.equal((opaquePipeDesc.fragment?.targets as GPUColorTargetState[])[0]?.blend, undefined);
+    assert.equal(opaqueTargets?.[0]?.blend, undefined);
     assert.equal(transPipeDesc.depthStencil?.depthWriteEnabled, false);
-    assert.equal((transPipeDesc.fragment?.targets as GPUColorTargetState[])[0]?.blend?.color?.srcFactor, 'src-alpha');
+    assert.equal(transTargets?.[0]?.blend?.color?.srcFactor, 'src-alpha');
 
     // Transparent stage draws BOTH translucent instances (tile 1 far first, then tile 2 near) via `unbounded-instanced-transparent`.
     const trStart = fake.passes.length;
@@ -2343,17 +2345,17 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
     const snap = makeCameraFrame([0, 0, 20]);
 
-    // 1. Flat tiles from model 0 (farther z=8) and model 1 (nearer z=12) sharing expressId 42: nearer model 1 wins with modelIndex=1!
+    // 1. Flat tiles from model 0 (farther z=8, globalId 42) and model 1 (nearer z=12, globalId 10_042): nearer model 1 wins with modelIndex=1!
     assert.equal(layer.uploadTile({
       ...makeTilePayload(1, { originYup: [0, 0, 8], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
       modelIndex: 0,
     }), true);
     assert.equal(layer.uploadTile({
-      ...makeTilePayload(2, { originYup: [0, 0, 12], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      ...makeTilePayload(2, { originYup: [0, 0, 12], productIds: [10_042], flatVertices: makeFlatTriangleBytes(0, 0) }),
       modelIndex: 1,
     }), true);
     const flatHit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
-    assert.equal(flatHit?.expressId, 42);
+    assert.equal(flatHit?.expressId, 10_042);
     assert.equal(flatHit?.modelIndex, 1, 'pick must report owning modelIndex=1 instead of hardcoding 0');
 
     // Evict tile 2 -> model 0's tile 1 is exposed and reports modelIndex=0.
@@ -2533,5 +2535,117 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(runColor(null, new Set([999])).triangles, 0);
     assert.equal(await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }), null);
     layer.destroy();
+  });
+
+  it('rejects colliding entity IDs across federated models so pickRect never collapses distinct models (#13178)', async () => {
+    const { UnboundedHlodBoxes } = await import('./unbounded/unbounded-hlod-boxes.js');
+    const { UnboundedTilePicker } = await import('./unbounded/unbounded-picker.js');
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+
+    // Upload model 0 tile with globalId 42 on the left half of the viewport.
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(1, { originYup: [-2, 0, 12], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 0,
+    }), true);
+    const usedAfterTile1 = layer.getStats().tilePoolUsedBytes;
+
+    // Attempting to upload a flat tile for model 1 reusing local expressId 42 throws RangeError without leaking GPU bytes.
+    assert.throws(() => layer.uploadTile({
+      ...makeTilePayload(2, { originYup: [2, 0, 12], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 1,
+    }), RangeError);
+    assert.equal(layer.hasTile(2), false);
+    assert.equal(layer.getStats().tilePoolUsedBytes, usedAfterTile1, 'rejected federated collision must not leak pool pages');
+
+    // Instanced tile for model 1 reusing expressId 42 also throws RangeError without registering prototypes.
+    assert.throws(() => layer.uploadTile({
+      ...makeTilePayload(3, { originYup: [2, 0, 12], emptyFlat: true, productIds: [] }),
+      modelIndex: 1,
+      prototypes: [{
+        repMapId: 91, hashLo: 0xaa, hashHi: 0xbb,
+        vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+      }],
+      instancedGroups: [{ repMapId: 91, protoKey: 0, hashLo: 0xaa, hashHi: 0xbb, instances: makeInstanceBytes([42], [0]) }],
+      instanceCount: 1,
+    }), RangeError);
+    assert.equal(layer.hasPrototypeHash(0xaa, 0xbb), false, 'rejected instanced collision must not commit prototypes');
+
+    // HLOD boxes colliding with resident tile's model or with each other across models throw RangeError atomically.
+    assert.throws(() => layer.setHlodBoxes([
+      { tileId: 10, modelIndex: 1, min: [1, -1, 11], max: [3, 1, 13], rgba8: 0xff888888, sampleProductId: 42 },
+    ], [0, 0, 0]), RangeError);
+    assert.throws(() => layer.setHlodBoxes([
+      { tileId: 10, modelIndex: 0, min: [-3, -1, 11], max: [-1, 1, 13], rgba8: 0xff888888, sampleProductId: 77 },
+      { tileId: 11, modelIndex: 2, min: [1, -1, 11], max: [3, 1, 13], rgba8: 0xff888888, sampleProductId: 77 },
+    ], [0, 0, 0]), RangeError);
+    assert.equal(layer.getStats().hlodBoxCount, 0, 'rejected setHlodBoxes must leave prior HLOD state intact');
+
+    // Same-model tiles sharing expressId 42 (e.g., long wall spanning two spatial tiles) remain allowed.
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(4, { originYup: [-2, 0, 10], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 0,
+    }), true);
+
+    // Distinct globally offset IDs across model 0 (42) and model 1 (10_042) succeed and preserve both entries in marquee pickRect.
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(5, { originYup: [2, 0, 12], productIds: [10_042], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 1,
+    }), true);
+    const rectHits = await layer.pickRect({
+      device: fake.device, x0: 0, y0: 0, x1: 63, y1: 47, width: 64, height: 48, snapshot: snap,
+    });
+    assert.deepEqual([...rectHits].sort((a, b) => a - b), [42, 10_042]);
+
+    // Defense-in-depth: direct UnboundedTilePicker.pickRect rejects colliding IDs across models instead of collapsing to `{42}`.
+    const directPicker = new UnboundedTilePicker(fake.device);
+    const emptyHlod = new UnboundedHlodBoxes(fake.device);
+    const stubTile = (tileId: number, modelIndex: number) => ({
+      tileId, modelIndex, originYup: [0, 0, 12] as const, boundsMin: [-1, -1, 11] as const, boundsMax: [1, 1, 13] as const,
+      opaquePages: [], transparentPages: [], productBuffer: null,
+      productIds: Uint32Array.from([42]), productColors: Uint32Array.from([0xffffffff]), productCount: 1,
+      instancedGroups: [], flatTriangles: 0, instanceCount: 0, totalTriangles: 0, gpuBytes: 0, lastUsedFrame: 0, appliedVisVersion: 0,
+    });
+    await assert.rejects(() => directPicker.pickRect(
+      0, 0, 63, 47, 64, 48, snap,
+      () => ({ readyTiles: [stubTile(1, 0), stubTile(2, 1)], allowHlod: false, hiddenIds: null, isolatedIds: null }),
+      new Map(), emptyHlod, () => 0,
+    ), RangeError);
+    directPicker.destroy();
+    emptyHlod.destroy();
+    layer.destroy();
+  });
+
+  it('UnboundedGpuPagePool rejects NaN and non-finite byte lengths without allocating slabs or corrupting usedBytes (#13178)', () => {
+    const fake = createFakeGpuDevice();
+    const pool = new UnboundedGpuPagePool(fake.device, 4 * GPU_PAGE_BYTES, GPUBufferUsage.VERTEX, 'nonfinite-pool');
+
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -64]) {
+      assert.equal(pool.allocate(bad), null, `allocate(${String(bad)}) must return null`);
+    }
+    assert.equal(pool.capacityBytes, 0, 'invalid allocate calls must not create any slab');
+    assert.equal(pool.usedBytes, 0, 'usedBytes must remain 0, never NaN');
+    assert.equal(fake.buffers.length, 0, 'device.createBuffer must not be called for non-finite sizes');
+
+    assert.equal(pool.canAcceptUpload(Number.NaN), false);
+    assert.equal(pool.canAcceptUpload(Number.POSITIVE_INFINITY), false);
+    assert.equal(pool.canAcceptUpload(Number.NEGATIVE_INFINITY), false);
+    assert.equal(pageRoundedBytes(Number.NaN), Number.POSITIVE_INFINITY);
+    assert.equal(pageRoundedBytes(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY);
+    assert.equal(pageRoundedBytes(Number.NEGATIVE_INFINITY), Number.POSITIVE_INFINITY);
+
+    const nanBudgetPool = new UnboundedGpuPagePool(fake.device, Number.NaN, GPUBufferUsage.VERTEX, 'nan-budget');
+    assert.equal(nanBudgetPool.budgetBytes, GPU_PAGE_BYTES);
+    nanBudgetPool.destroy();
+
+    const valid = pool.allocate(1024);
+    assert.ok(valid !== null, 'valid allocation must still succeed after rejected non-finite calls');
+    assert.equal(valid.pageCount, 1);
+    assert.equal(pool.usedBytes, GPU_PAGE_BYTES);
+    assert.throws(() => pool.upload(valid, new Uint8Array(16), Number.NaN), RangeError);
+    assert.throws(() => pool.upload(valid, new Uint8Array(16), Number.POSITIVE_INFINITY), RangeError);
+    pool.destroy();
   });
 });

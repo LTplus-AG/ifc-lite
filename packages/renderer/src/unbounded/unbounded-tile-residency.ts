@@ -14,8 +14,9 @@ import {
   type VisibilityFilterState,
 } from './unbounded-clip.js';
 import type { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
+import { UNBOUNDED_INSTANCE_STRIDE } from './unbounded-pipelines.js';
 import type { UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
-import type { ResidentUnboundedTile } from './unbounded-tile-types.js';
+import type { ResidentUnboundedTile, UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
 export function buildProductTable(
   ids: Uint32Array,
@@ -153,4 +154,164 @@ export function selectLruEvictionCandidate(
     }
   }
   return oldestId;
+}
+
+function addTileOwners(tile: ResidentUnboundedTile, owners: Map<number, number>): void {
+  for (let i = 0; i < tile.productIds.length; i++) {
+    const eid = tile.productIds[i]! >>> 0;
+    if (eid !== 0) owners.set(eid, tile.modelIndex);
+  }
+  for (const g of tile.instancedGroups) {
+    for (let i = 0; i < g.expressIds.length; i++) {
+      const eid = g.expressIds[i]! >>> 0;
+      if (eid !== 0) owners.set(eid, tile.modelIndex);
+    }
+  }
+}
+
+/**
+ * Enforce that federated models in one `UnboundedTileLayer` use globally disjoint
+ * 32-bit entity IDs (e.g. via `toGlobalIdFromModels`) so marquee `pickRect` and
+ * visibility sets never collapse distinct models sharing a local expressId.
+ * O(tiles) zero-allocation fast path when all tiles/HLOD boxes share one `modelIndex`.
+ */
+export function assertTileIdsDisjointAcrossModels(
+  tileId: number,
+  tileModel: number,
+  productIds: Uint32Array,
+  activeGroups: ReadonlyArray<{ bytes: Uint8Array; count: number }>,
+  tiles: ReadonlyMap<number, ResidentUnboundedTile>,
+  stagedTiles: ReadonlyMap<number, ResidentUnboundedTile>,
+  hlodRecords: readonly UnboundedHlodBoxRecord[],
+  hlodUniformModel: number | null,
+  defaultModelIndex: number,
+): void {
+  let hasOther = hlodUniformModel !== null && hlodUniformModel !== tileModel;
+  if (!hasOther) {
+    for (const [id, t] of tiles) { if (id !== tileId && t.modelIndex !== tileModel) { hasOther = true; break; } }
+  }
+  if (!hasOther) {
+    for (const [id, t] of stagedTiles) { if (id !== tileId && t.modelIndex !== tileModel) { hasOther = true; break; } }
+  }
+  if (!hasOther) return;
+
+  const owners = new Map<number, number>();
+  for (const [id, t] of tiles) { if (id !== tileId && t.modelIndex !== tileModel) addTileOwners(t, owners); }
+  for (const [id, t] of stagedTiles) { if (id !== tileId && t.modelIndex !== tileModel) addTileOwners(t, owners); }
+  for (let i = 0; i < hlodRecords.length; i++) {
+    const b = hlodRecords[i]!;
+    const sid = (b.sampleProductId ?? 0) >>> 0;
+    if (sid === 0) continue;
+    const mi = (b.modelIndex ?? defaultModelIndex) >>> 0;
+    if (mi !== tileModel) owners.set(sid, mi);
+  }
+  if (owners.size === 0) return;
+
+  for (let i = 0; i < productIds.length; i++) {
+    const eid = productIds[i]! >>> 0;
+    if (eid === 0) continue;
+    const prev = owners.get(eid);
+    if (prev !== undefined) {
+      throw new RangeError(
+        `uploadTile: expressId ${eid} (modelIndex ${tileModel}) collides with modelIndex ${prev}; federated tiles must use globally unique IDs`,
+      );
+    }
+  }
+  for (const { bytes, count } of activeGroups) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < count; i++) {
+      const eid = dv.getUint32(i * UNBOUNDED_INSTANCE_STRIDE + 52, true);
+      if (eid === 0) continue;
+      const prev = owners.get(eid);
+      if (prev !== undefined) {
+        throw new RangeError(
+          `uploadTile: instanced expressId ${eid} (modelIndex ${tileModel}) collides with modelIndex ${prev}; federated tiles must use globally unique IDs`,
+        );
+      }
+    }
+  }
+}
+
+/** Validate that incoming HLOD boxes carry globally disjoint `sampleProductId`s across distinct `modelIndex` values. */
+export function assertHlodIdsDisjointAcrossModels(
+  boxes: readonly UnboundedHlodBoxRecord[],
+  defaultModelIndex: number,
+  tiles: ReadonlyMap<number, ResidentUnboundedTile>,
+  stagedTiles: ReadonlyMap<number, ResidentUnboundedTile>,
+): void {
+  let singleModel: number | null = null;
+  let multiModel = false;
+  const note = (mi: number) => {
+    if (singleModel === null) singleModel = mi;
+    else if (singleModel !== mi) multiModel = true;
+  };
+  for (const t of tiles.values()) note(t.modelIndex);
+  for (const t of stagedTiles.values()) note(t.modelIndex);
+  for (let i = 0; i < boxes.length && !multiModel; i++) {
+    if (((boxes[i]!.sampleProductId ?? 0) >>> 0) === 0) continue;
+    note((boxes[i]!.modelIndex ?? defaultModelIndex) >>> 0);
+  }
+  if (!multiModel) return;
+
+  const owners = new Map<number, number>();
+  for (const t of tiles.values()) addTileOwners(t, owners);
+  for (const t of stagedTiles.values()) addTileOwners(t, owners);
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i]!;
+    const sid = (b.sampleProductId ?? 0) >>> 0;
+    if (sid === 0) continue;
+    const mi = (b.modelIndex ?? defaultModelIndex) >>> 0;
+    const prev = owners.get(sid);
+    if (prev !== undefined && prev !== mi) {
+      throw new RangeError(
+        `setHlodBoxes: sampleProductId ${sid} (modelIndex ${mi}) collides with modelIndex ${prev}; federated models must use globally unique IDs`,
+      );
+    }
+    owners.set(sid, mi);
+  }
+}
+
+/** Defense-in-depth check ensuring `pickRect` never collapses distinct `modelIndex` entities sharing one `expressId`. */
+export function assertPickSourcesDisjoint(
+  readyTiles: readonly ResidentUnboundedTile[],
+  hlodRecords: readonly UnboundedHlodBoxRecord[],
+  hlodUniformModel: number | null,
+  defaultModelIndex: number,
+  useHlod: boolean,
+): void {
+  let singleModel: number | null = useHlod && hlodUniformModel !== null && hlodUniformModel >= 0 ? hlodUniformModel : null;
+  let multiModel = useHlod && hlodUniformModel === -1;
+  for (let i = 0; i < readyTiles.length && !multiModel; i++) {
+    const mi = readyTiles[i]!.modelIndex;
+    if (singleModel === null) singleModel = mi;
+    else if (singleModel !== mi) multiModel = true;
+  }
+  if (!multiModel) return;
+
+  const owners = new Map<number, number>();
+  const claim = (eid: number, mi: number) => {
+    if (eid === 0) return;
+    const prev = owners.get(eid);
+    if (prev !== undefined && prev !== mi) {
+      throw new RangeError(
+        `pickRect: expressId ${eid} collides across modelIndex ${prev} and ${mi}; federated models must use globally unique IDs`,
+      );
+    }
+    owners.set(eid, mi);
+  };
+  const readyIds = useHlod ? new Set<number>() : null;
+  for (const t of readyTiles) {
+    readyIds?.add(t.tileId);
+    for (let i = 0; i < t.productIds.length; i++) claim(t.productIds[i]! >>> 0, t.modelIndex);
+    for (const g of t.instancedGroups) {
+      for (let i = 0; i < g.expressIds.length; i++) claim(g.expressIds[i]! >>> 0, t.modelIndex);
+    }
+  }
+  if (useHlod) {
+    for (let i = 0; i < hlodRecords.length; i++) {
+      const b = hlodRecords[i]!;
+      if (readyIds!.has(b.tileId)) continue;
+      claim((b.sampleProductId ?? 0) >>> 0, (b.modelIndex ?? defaultModelIndex) >>> 0);
+    }
+  }
 }

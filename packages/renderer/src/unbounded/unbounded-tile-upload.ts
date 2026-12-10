@@ -35,6 +35,7 @@ export interface TileUploadContext {
   currentProductBytes: number;
   productBudgetBytes: number;
   defaultModelIndex: number;
+  validateFederatedIds?: (modelIndex: number, activeGroups: ReadonlyArray<{ bytes: Uint8Array; count: number }>) => void;
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
@@ -227,6 +228,8 @@ export function uploadTileToGpu(
     const count = grp.instances.byteLength / UNBOUNDED_INSTANCE_STRIDE;
     for (const part of partitionInstanceGroup(grp, count)) activeGroups.push(part);
   }
+  const tileModelIndex = (payload.modelIndex ?? ctx.defaultModelIndex) >>> 0;
+  ctx.validateFederatedIds?.(tileModelIndex, activeGroups);
 
   // Phase 0b: Impossible-size rejection (no eviction) + residency budget check.
   const neededProdBytes = payload.productIds.length > 0
@@ -360,7 +363,7 @@ export function uploadTileToGpu(
       productBufferVerify,
       tile: {
         tileId: payload.tileId,
-        modelIndex: (payload.modelIndex ?? ctx.defaultModelIndex) >>> 0,
+        modelIndex: tileModelIndex,
         originYup: payload.originYup,
         boundsMin: payload.boundsMin,
         boundsMax: payload.boundsMax,

@@ -52,6 +52,8 @@ export class UnboundedHlodBoxes {
   private destroyed = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
+  private defaultModel = 0;
+  private singleModelIndex: number | null = null;
   private lastSyncedIds = new Set<number>();
   private lastHiddenIds: Set<number> | null = null;
   private dirty = false;
@@ -72,9 +74,19 @@ export class UnboundedHlodBoxes {
     device.queue.writeBuffer(this.unitIb, 0, UNIT_BOX_INDICES);
   }
 
-  setBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void {
+  setBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number], defaultModelIndex = 0): void {
     this.boxes = boxes.length > MAX_HLOD_BOXES ? boxes.slice(0, MAX_HLOD_BOXES) : boxes;
     this.originYup = [originYup[0], originYup[1], originYup[2]];
+    this.defaultModel = defaultModelIndex >>> 0;
+    let uniform: number | null = null;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i]!;
+      if (((b.sampleProductId ?? 0) >>> 0) === 0) continue;
+      const mi = (b.modelIndex ?? this.defaultModel) >>> 0;
+      if (uniform === null) uniform = mi;
+      else if (uniform !== mi) { uniform = -1; break; }
+    }
+    this.singleModelIndex = uniform;
     this.dirty = true;
   }
 
@@ -88,6 +100,20 @@ export class UnboundedHlodBoxes {
 
   get totalBoxes(): number {
     return this.boxes.length;
+  }
+
+  get records(): readonly UnboundedHlodBoxRecord[] {
+    return this.boxes;
+  }
+
+  /** Resolved default modelIndex applied when an HLOD box omits `modelIndex`. */
+  get resolvedDefaultModelIndex(): number {
+    return this.defaultModel;
+  }
+
+  /** Uniform modelIndex across sampled boxes, `null` if none, or `-1` when multiple models coexist. */
+  get uniformModelIndex(): number | null {
+    return this.singleModelIndex;
   }
 
   get drawnBoxes(): number {
@@ -288,5 +314,6 @@ export class UnboundedHlodBoxes {
     this.pickDrawCount = 0;
     this.useDedicatedPickBuf = false;
     this.boxes = [];
+    this.singleModelIndex = null;
   }
 }

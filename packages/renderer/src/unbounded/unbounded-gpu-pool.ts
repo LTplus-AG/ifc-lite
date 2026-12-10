@@ -46,6 +46,7 @@ interface QueuedChunk {
 }
 
 export function pageRoundedBytes(byteLength: number): number {
+  if (!Number.isFinite(byteLength)) return Infinity;
   const aligned = Math.ceil(byteLength / 4) * 4;
   return Math.max(1, Math.ceil(aligned / GPU_PAGE_BYTES)) * GPU_PAGE_BYTES;
 }
@@ -76,8 +77,12 @@ export class UnboundedGpuPagePool {
   ) {
     this.device = device;
     this.onSliceDrained = onSliceDrained;
-    const deviceMax = device.limits?.maxBufferSize ?? 256 * 1024 * 1024;
-    const clamped = Math.min(maxBytes, 512 * 1024 * 1024);
+    const rawDeviceMax = device.limits?.maxBufferSize;
+    const deviceMax = typeof rawDeviceMax === 'number' && Number.isFinite(rawDeviceMax) && rawDeviceMax > 0
+      ? rawDeviceMax
+      : 256 * 1024 * 1024;
+    const safeMax = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : GPU_PAGE_BYTES;
+    const clamped = Math.min(safeMax, 512 * 1024 * 1024);
     this.maxBytes = Math.max(GPU_PAGE_BYTES, Math.floor(clamped / GPU_PAGE_BYTES) * GPU_PAGE_BYTES);
     this.slabMaxBytes = Math.max(GPU_PAGE_BYTES, Math.floor(Math.min(ARENA_SLAB_BYTES, deviceMax) / GPU_PAGE_BYTES) * GPU_PAGE_BYTES);
     this.usage = usage | GPUBufferUsage.COPY_DST;
@@ -99,14 +104,15 @@ export class UnboundedGpuPagePool {
 
   /** True when remaining upload credit budget can submit `byteLength` immediately without queuing. */
   canAcceptUpload(byteLength: number): boolean {
+    if (!Number.isFinite(byteLength)) return false;
     if (byteLength <= 0) return true;
     const aligned = Math.ceil(byteLength / 4) * 4;
     return this.inFlightUploadBytes + this.deferredUploadBytes + aligned <= MAX_INFLIGHT_UPLOAD_BYTES;
   }
 
-  /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full or exceeds slab cap. */
+  /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full, invalid, or exceeds slab cap. */
   allocate(byteLength: number): GpuPageSlice | null {
-    if (this.destroyed || byteLength <= 0) return null;
+    if (this.destroyed || !Number.isFinite(byteLength) || byteLength <= 0) return null;
     const aligned = Math.ceil(byteLength / 4) * 4;
     const pagesNeeded = Math.max(1, Math.ceil(aligned / GPU_PAGE_BYTES));
     if (pagesNeeded * GPU_PAGE_BYTES > this.slabMaxBytes) return null;
@@ -147,7 +153,7 @@ export class UnboundedGpuPagePool {
     const total = data.byteLength;
     const alignedTotal = Math.ceil(total / 4) * 4;
     const sliceCap = slice.pageCount * GPU_PAGE_BYTES;
-    if (destRelOffset < 0 || destRelOffset + alignedTotal > sliceCap) {
+    if (!Number.isFinite(destRelOffset) || destRelOffset < 0 || destRelOffset + alignedTotal > sliceCap) {
       throw new RangeError(
         `[unbounded-gpu-pool] upload (${destRelOffset} + ${alignedTotal} B) exceeds slice capacity (${sliceCap} B)`,
       );

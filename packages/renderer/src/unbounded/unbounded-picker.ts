@@ -29,6 +29,7 @@ import {
   type ExternalPickPixelOccluder,
   type UnboundedPickPipelines,
 } from './unbounded-picker-pass.js';
+import { assertPickSourcesDisjoint } from './unbounded-tile-residency.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
 
 const MAX_PICK_DIM = 2048;
@@ -211,6 +212,7 @@ export class UnboundedTilePicker {
       if (!prep) return new Set();
       const useHlod = prep.allowHlod && hlodBoxes.drawnPickBoxes > 0;
       if (prep.readyTiles.length === 0 && !useHlod) return new Set();
+      assertPickSourcesDisjoint(prep.readyTiles, hlodBoxes.records, hlodBoxes.uniformModelIndex, hlodBoxes.resolvedDefaultModelIndex, useHlod);
       const targets = this.ensureTargets(viewportWidth, viewportHeight);
       const lx = Math.max(0, Math.floor((Math.min(x0, x1) / viewportWidth) * targets.width));
       const ly = Math.max(0, Math.floor((Math.min(y0, y1) / viewportHeight) * targets.height));
@@ -310,6 +312,7 @@ export class UnboundedTilePicker {
         if (!prep) return null;
         const useHlod = prep.allowHlod && hlodBoxes.drawnPickBoxes > 0;
         if (prep.readyTiles.length === 0 && !useHlod) return null;
+        assertPickSourcesDisjoint(prep.readyTiles, hlodBoxes.records, hlodBoxes.uniformModelIndex, hlodBoxes.resolvedDefaultModelIndex, useHlod);
         const targets = this.ensureTargets(width, height, true);
         const uBuf = this.ensureUniformSlots(prep.readyTiles.length + 1);
         const encoded = encodeUnboundedPickPass(

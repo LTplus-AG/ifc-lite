@@ -34,13 +34,14 @@ export interface UnboundedInstancedGroupPayload {
 
 export interface UnboundedTilePayload {
   tileId: number;
-  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). */
+  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). Entity IDs must be globally unique across distinct models. */
   modelIndex?: number;
   originYup: readonly [number, number, number];
   boundsMin: readonly [number, number, number];
   boundsMax: readonly [number, number, number];
   opaquePages: UnboundedTilePagePayload[];
   transparentPages: UnboundedTilePagePayload[];
+  /** Globally unique 32-bit federated entity IDs (offset upstream via `toGlobalIdFromModels` when multi-model). */
   productIds: Uint32Array;
   productColors: Uint32Array;
   prototypes: UnboundedPrototypePayload[];
@@ -51,7 +52,7 @@ export interface UnboundedTilePayload {
 
 export interface UnboundedHlodBoxRecord {
   tileId: number;
-  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). */
+  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). `sampleProductId` must be globally unique across distinct models. */
   modelIndex?: number;
   min: readonly [number, number, number];
   max: readonly [number, number, number];

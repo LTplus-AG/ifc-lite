@@ -14,20 +14,13 @@
  */
 
 import type {
-  ExternalPickRectPrePass,
-  ExternalTileEncodeInput,
-  ExternalTileLayer,
-  ExternalTilePickInput,
-  ExternalTilePickRectInput,
+  ExternalPickRectPrePass, ExternalTileEncodeInput, ExternalTileLayer,
+  ExternalTilePickInput, ExternalTilePickRectInput,
 } from '../external-tile-layer.js';
 import type { PickResult } from '../types.js';
 import {
-  cloneVisibilityState,
-  emptyVisibilityState,
-  UNBOUNDED_UNIFORM_FLOATS,
-  unionUnboundedBounds,
-  visibilityStatesEqual,
-  type VisibilityFilterState,
+  cloneVisibilityState, emptyVisibilityState, UNBOUNDED_UNIFORM_FLOATS,
+  unionUnboundedBounds, visibilityStatesEqual, type VisibilityFilterState,
 } from './unbounded-clip.js';
 import { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
@@ -39,17 +32,11 @@ import {
   isTileUploadComplete, type UniformRingState,
 } from './unbounded-tile-pass.js';
 import type {
-  ResidentUnboundedTile,
-  UnboundedHlodBoxRecord,
-  UnboundedPrototypePayload,
-  UnboundedTilePayload,
+  ResidentUnboundedTile, UnboundedHlodBoxRecord, UnboundedPrototypePayload, UnboundedTilePayload,
 } from './unbounded-tile-types.js';
 import {
-  captureEffectivePickVisibility,
-  patchTileVisibilityGpu,
-  ProductBufferTracker,
-  releaseTilePoolAndProtoRefs,
-  selectLruEvictionCandidate,
+  assertHlodIdsDisjointAcrossModels, assertTileIdsDisjointAcrossModels, captureEffectivePickVisibility,
+  patchTileVisibilityGpu, ProductBufferTracker, releaseTilePoolAndProtoRefs, selectLruEvictionCandidate,
 } from './unbounded-tile-residency.js';
 import { uploadTileToGpu } from './unbounded-tile-upload.js';
 
@@ -128,7 +115,8 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   canAcceptUpload(byteLength: number): boolean { return this.tilePool.canAcceptUpload(byteLength); }
   setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void {
     if (this.destroyed) return;
-    this.hlodBoxes.setBoxes(boxes, originYup); this.tileEpoch++;
+    assertHlodIdsDisjointAcrossModels(boxes, this.defaultModelIndex, this.tiles, this.stagedTiles);
+    this.hlodBoxes.setBoxes(boxes, originYup, this.defaultModelIndex); this.tileEpoch++;
   }
   getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
     return unionUnboundedBounds(this.hlodBoxes.getBounds(), this.tiles.values());
@@ -193,6 +181,10 @@ export class UnboundedTileLayer implements ExternalTileLayer {
       visibilityVersion: this.gpuVisVersion, frameCounter: this.frameCounter,
       currentProductBytes: this.products.totalBytes, productBudgetBytes: this.productBudgetBytes,
       defaultModelIndex: this.defaultModelIndex,
+      validateFederatedIds: (mi, groups) => assertTileIdsDisjointAcrossModels(
+        payload.tileId, mi, payload.productIds, groups, this.tiles, this.stagedTiles,
+        this.hlodBoxes.records, this.hlodBoxes.uniformModelIndex, this.defaultModelIndex,
+      ),
       requestEviction: (needPool, needProd, protectId) => {
         while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
         while (needProd > 0 && this.products.retiringBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }

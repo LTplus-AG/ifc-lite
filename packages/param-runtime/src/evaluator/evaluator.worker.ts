@@ -3,17 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { initWasmWithRetry } from '@ifc-lite/wasm-lifecycle';
-import { answerEvaluation } from './evaluator-core.js';
+import { answerEvaluation, errorMessage } from './evaluator-core.js';
 import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound } from './evaluator-protocol.js';
 
 let evaluate: typeof import('@ifc-lite/wasm/ifcx-param').evaluateIfcxParamSlice | undefined;
 
 function post(message: EvaluatorWorkerOutbound, transfer: Transferable[] = []): void {
   self.postMessage(message, { transfer });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function init() {

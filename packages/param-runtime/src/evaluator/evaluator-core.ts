@@ -32,10 +32,16 @@ export function meshTransferables(result: WorkerResult): ArrayBuffer[] {
   return [...buffers];
 }
 
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message || error.name : String(error);
+}
+
 /** A fault that leaves the WASM instance unusable: a trap, a stack overflow or out of memory. */
 function isEngineFault(error: unknown): boolean {
   return error instanceof WebAssembly.RuntimeError || error instanceof RangeError
-    || (error instanceof Error && error.name === 'InternalError');
+    || (error instanceof Error && error.name === 'InternalError')
+    // SpiderMonkey throws out-of-memory as a bare string.
+    || error === 'out of memory';
 }
 
 /**
@@ -53,7 +59,6 @@ export function answerEvaluation(
     return { message: { type: 'result', id, result }, transfer: meshTransferables(result) };
   } catch (error) {
     if (isEngineFault(error)) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    return { message: { type: 'error', id, message }, transfer: [] };
+    return { message: { type: 'error', id, message: errorMessage(error) }, transfer: [] };
   }
 }

@@ -253,7 +253,10 @@ test('#13035 the worker answers binding failures but rethrows engine faults', ()
     { type: 'error', id: 7, message: 'Unexpected token' },
   );
   const internal = Object.assign(new Error('too much recursion'), { name: 'InternalError' });
-  for (const fault of [new WebAssembly.RuntimeError('unreachable'), new RangeError('Maximum call stack size exceeded'), internal]) {
-    assert.throws(() => answerEvaluation(throwing(fault), 7, input), fault);
+  assert.deepEqual(answerEvaluation(throwing(new TypeError('')), 7, input).message, { type: 'error', id: 7, message: 'TypeError' });
+  for (const fault of [
+    new WebAssembly.RuntimeError('unreachable'), new RangeError('Maximum call stack size exceeded'), internal, 'out of memory',
+  ]) {
+    assert.throws(() => answerEvaluation(throwing(fault), 7, input), (thrown: unknown) => thrown === fault);
   }
 });

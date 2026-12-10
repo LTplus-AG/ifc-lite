@@ -317,6 +317,31 @@ it('Render follows the camera live, keeps its image through light edits and neve
   worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
 
+  // Stop during backdrop encoding also cancels the PNG after the worker has replied (#12386).
+  let releaseBitmap!: (bitmap: { width: number; height: number; close(): void }) => void;
+  const bitmap = new Promise<{ width: number; height: number; close(): void }>((resolve) => { releaseBitmap = resolve; });
+  let decoding = false;
+  const browserMocks = {
+    createImageBitmap: () => { decoding = true; return bitmap; },
+    OffscreenCanvas: class { getContext() { return null; } },
+  };
+  for (const [key, value] of Object.entries(browserMocks)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const compositing = assert.rejects(photorealHost.capturePhotorealPng(), { name: 'AbortError' });
+  const compositingRequest = commands.at(-1);
+  assert.equal(compositingRequest?.type, 'capture');
+  worker.reply({ type: 'captured', requestId: compositingRequest.requestId, blob: fakePng });
+  await flush();
+  assert.ok(decoding, 'the worker reply entered backdrop encoding before Stop');
+  const screenshot = photorealHost.capturePhotorealScreenshot();
+  assert.equal(commands.at(-1)?.type, 'capture');
+
   // Turning Render off cancels a dispatched still and keeps the worker warm (#12437).
   const parkedExport = exportPhotorealStill({ width: 64, height: 64 }, false);
   await flush();
@@ -325,6 +350,9 @@ it('Render follows the camera live, keeps its image through light edits and neve
   const parkedRejection = assert.rejects(parkedExport, { name: 'AbortError' });
   stopPhotoreal();
   await parkedRejection;
+  assert.equal(await screenshot, null, 'Screenshot can proceed to raster after Render stops');
+  releaseBitmap({ width: 1, height: 1, close() {} });
+  await compositing;
   assert.ok(commands.some((command) => command.type === 'export-cancel' && command.id === dispatched.request.id));
   assert.equal(terminated, false, 'cancelling a still does not dispose the parked worker');
 

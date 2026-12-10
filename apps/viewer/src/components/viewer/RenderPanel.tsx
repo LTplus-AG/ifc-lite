@@ -12,6 +12,8 @@
  * sessions (`photoreal-settings-store.ts`).
  */
 
+import { isFeatureEnabled } from '@/lib/features';
+import { isAbortError } from '@/lib/runs/abort';
 import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Crosshair, Download, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -76,6 +78,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const hostHasHeader = useContext(PanelHostHeaderContext);
   const settleAutoStart = useRenderAutoStart(available);
   const [savingPng, setSavingPng] = useState(false);
+  const showSavePng = isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
   const canSavePng = active && Boolean(stats?.presented) && !savingPng;
   const handleSavePng = useCallback(async () => {
     setSavingPng(true);
@@ -88,6 +91,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
       downloadBlob(blob, modelExportFilename(activeModelName(useViewerStore.getState()), 'png', '_render'));
       toast.success(t('exportCommands.screenshot.saved'));
     } catch (error) {
+      if (isAbortError(error)) return;
       console.error('[photoreal] PNG save failed', error);
       toast.error(t('exportCommands.screenshot.failed'));
     } finally {
@@ -116,14 +120,14 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}
           {t(requested ? 'renderPanel.stop' : 'renderPanel.start')}
         </Button>
-        <IconButton
+        {showSavePng && <IconButton
           label={t('exportCommands.screenshot.tooltip')}
           className="h-7 w-7"
           disabled={!canSavePng}
           onClick={() => { void handleSavePng(); }}
         >
           <Download className="h-3.5 w-3.5" aria-hidden />
-        </IconButton>
+        </IconButton>}
         {onClose && !hostHasHeader && (
           <IconButton label={t('renderPanel.close')} className="h-6 w-6" onClick={onClose}>
             <X className="h-3.5 w-3.5" />

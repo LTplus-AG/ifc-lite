@@ -23,7 +23,7 @@ import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
-import { capturePhotorealPng, photorealActive } from '@/lib/photoreal/photoreal-host';
+import { capturePhotorealScreenshot, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { trackExportCompleted } from '@/lib/analytics';
@@ -158,7 +158,7 @@ export function useExportCommands(surface: ExportSurface) {
   const handleScreenshot = useCallback(async () => {
     try {
       if (photorealActive()) {
-        const renderPng = await capturePhotorealPng();
+        const renderPng = await capturePhotorealScreenshot();
         if (renderPng) {
           downloadBlob(renderPng, modelExportFilename(activeModelName(useViewerStore.getState()), 'png', '_render'));
           trackExportCompleted({ format: 'png', surface });

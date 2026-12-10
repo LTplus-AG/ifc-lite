@@ -299,8 +299,8 @@ export class PhotorealSession {
   private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
     this.blocker = reason;
+    this.active.abort();
     this.pauseTracing();
-    this.worker?.abortCaptures();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
   }
@@ -334,14 +334,15 @@ export class PhotorealSession {
     // The current image stays up while the new light or quality traces.
     if (cost === 'trace') this.traceSettingsRevision++;
   }
-
   async capturePng(): Promise<Blob | null> {
     if (!this.worker || !this.presenter?.shown) return null;
+    const signal = this.active.signal;
     const background = this.settings.background;
-    const rawClear = this.options.renderOptions().clearColor;
-    const clearColor = rawClear && ([...rawClear] as [number, number, number, number]);
+    const clearColor = this.options.renderOptions().clearColor?.slice();
     const blob = await this.worker.capturePng();
-    return blob ? compositePhotorealBackdrop(blob, background, clearColor) : null;
+    const png = blob ? await compositePhotorealBackdrop(blob, background, clearColor) : null;
+    signal.throwIfAborted();
+    return png;
   }
 
   async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal): Promise<Blob> {
@@ -354,13 +355,12 @@ export class PhotorealSession {
     return this.worker.exportStill(photorealExportRequest(input), onProgress, exportSignal)
       .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
   }
-
   exportLimits(): PhotorealExportLimits | null { return this.worker?.limits ?? null; }
-
   private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {
     this.disposed = true;
+    this.active.abort();
     this.abort.abort();
     this.scene.dispose();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);

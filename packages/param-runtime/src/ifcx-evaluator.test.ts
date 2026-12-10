@@ -161,3 +161,20 @@ test('#13035 dispose() with queued work starts no new worker', async () => {
   }
   assert.equal(starts, 1);
 });
+
+test('#13035 a request queued behind its own definition’s killer gets the same error and no new worker', async () => {
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ requestTimeoutMs: 10, createWorker: () => {
+    starts++;
+    return new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
+  } });
+  try {
+    for (const result of await Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(request(2))])) {
+      assert.equal(result.status, 'rejected');
+      assert.match(String(result.reason), /did not answer within 10 ms/);
+    }
+    assert.equal(starts, 1);
+  } finally {
+    evaluator.dispose();
+  }
+});

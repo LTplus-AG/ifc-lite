@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use crate::aabb::Aabb;
-use crate::broad_cursor::take_u32_slice;
+use crate::broad_cursor::{check_packed_len, take_u32_slice};
 use crate::bvh_cache::BvhLruCache;
 use crate::narrow::test_pair;
 use crate::tri_mesh::{instanced_world_vertex_f32, TriMesh, TriMeshScratch};
@@ -57,12 +57,24 @@ impl ChunkWorker {
         }
     }
 
-    pub fn register_prototypes_packed(&mut self, positions: Vec<f32>, indices: Vec<u32>, ranges: &[u32]) {
-        let count = ranges.first().copied().unwrap_or(0) as usize;
+    pub fn register_prototypes_packed(
+        &mut self, positions: Vec<f32>, indices: Vec<u32>, ranges: &[u32],
+    ) -> Result<(), &'static str> {
+        let Some(&count_u) = ranges.first() else {
+            if positions.is_empty() && indices.is_empty() {
+                self.register_prototypes(positions, &[], indices, &[]);
+                return Ok(());
+            }
+            return Err("truncated packed header");
+        };
+        let count = count_u as usize;
+        let span = count.checked_mul(2).ok_or("packed header overflow")?;
+        check_packed_len(ranges, 1, &[span, span])?;
         let mut off = 1;
-        let pos_r = take_u32_slice(ranges, &mut off, count.saturating_mul(2));
-        let idx_r = take_u32_slice(ranges, &mut off, count.saturating_mul(2));
+        let pos_r = take_u32_slice(ranges, &mut off, span);
+        let idx_r = take_u32_slice(ranges, &mut off, span);
         self.register_prototypes(positions, pos_r, indices, idx_r);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -70,25 +82,26 @@ impl ChunkWorker {
         &mut self,
         flat_positions: Vec<f32>, flat_indices: Vec<u32>, packed: &[u32],
         inst_mat3: &[f32], inst_origins: &[f64], tolerance: f64, clearance: f64,
-    ) -> ChunkResult {
+    ) -> Result<ChunkResult, &'static str> {
         let &[pos_r_len, idx_r_len, inst_len, elem_len, pair_len, flags, ..] = packed else {
-            return ChunkResult { meta: vec![0, 0, 0], floats: Vec::new() };
+            return Err("truncated packed header");
         };
+        let pair_n = pair_len as usize;
+        check_packed_len(packed, 6, &[pos_r_len as usize, idx_r_len as usize, inst_len as usize, elem_len as usize, pair_n, pair_n, pair_n])?;
         let mut off = 6;
         let pos_r = take_u32_slice(packed, &mut off, pos_r_len as usize);
         let idx_r = take_u32_slice(packed, &mut off, idx_r_len as usize);
         let inst_proto_ids = take_u32_slice(packed, &mut off, inst_len as usize);
         let elem_slots = take_u32_slice(packed, &mut off, elem_len as usize);
-        let pair_n = pair_len as usize;
         let pair_a = take_u32_slice(packed, &mut off, pair_n);
         let pair_b = take_u32_slice(packed, &mut off, pair_n);
         let orig_pair_idx = take_u32_slice(packed, &mut off, pair_n);
-        self.run_chunk(
+        Ok(self.run_chunk(
             flat_positions, pos_r, flat_indices, idx_r,
             inst_proto_ids, inst_mat3, inst_origins, elem_slots,
             pair_a, pair_b, orig_pair_idx,
             (flags & 1) != 0, ((flags >> 1) & 1) as u8, tolerance, clearance, (flags & 4) != 0,
-        )
+        ))
     }
 
     pub fn register_prototypes(

@@ -129,10 +129,39 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
 fn broad_cursor_from_packed_dedups_overlapping_cross_groups_13222() {
     let aabbs = vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 0.5, 0.5, 0.5, 2.5, 2.5, 2.5];
     let packed = [2u32, 2, 2, 1, 2, 0, 1, 0, 1, 1, 0];
-    let mut cursor = BroadPhaseCursor::from_packed(&aabbs, &packed, 0.0).unwrap();
+    let mut cursor = BroadPhaseCursor::from_packed(&aabbs, &packed, 0.0).unwrap().unwrap();
     let page = cursor.next_page_packed(10);
     assert_eq!((page[1], page[2], page[3]), (1, 0, 1));
     assert_eq!(&page[4..], &[0, 1]);
+
+    // 200 overlapping elements in both groups under max_pairs=1: O(N) dedup with exact dropped count.
+    let n = 200usize;
+    let mut big_aabbs = Vec::with_capacity(n * 6);
+    for _ in 0..n { big_aabbs.extend_from_slice(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]); }
+    let ga: Vec<u32> = (0..n as u32).collect();
+    let gb: Vec<u32> = (0..n as u32).rev().collect();
+    let mut c2 = BroadPhaseCursor::new(&big_aabbs, None, &ga, Some(&gb), 0.0, 1);
+    let mut accepted = 0u32;
+    let mut dropped = 0u32;
+    while !c2.is_done() {
+        let p = c2.next_page_packed(64);
+        accepted += p[1];
+        dropped += p[2];
+    }
+    assert_eq!(accepted, 1);
+    assert_eq!(dropped, ((n * (n - 1)) / 2 - 1) as u32);
+}
+
+#[test]
+fn packed_entry_points_reject_truncated_headers_and_bodies_13222() {
+    let mut worker = ChunkWorker::default();
+    assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[], &[], &[], 0.0, 0.0).is_err());
+    assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[2, 0, 0, 0, 0, 0], &[], &[], 0.0, 0.0).is_err());
+    assert!(worker.register_prototypes_packed(vec![0.0; 3], vec![0, 0, 0], &[]).is_err());
+    assert!(worker.register_prototypes_packed(vec![0.0; 3], vec![0, 0, 0], &[1, 0, 3]).is_err());
+    assert!(BroadPhaseCursor::from_packed(&[], &[], 0.0).is_err());
+    assert!(BroadPhaseCursor::from_packed(&[], &[0, 2, 0, 0, 1], 0.0).is_err());
+    assert!(BroadPhaseCursor::from_packed(&[], &[0, 0, 0, 0, 0], 0.0).unwrap().is_none());
 }
 
 #[test]

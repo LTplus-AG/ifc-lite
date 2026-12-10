@@ -2,43 +2,19 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Resumable paged broad-phase candidate cursor matching TS `broad.ts`
-//! bit-for-bit without ever materializing all candidate pairs into memory at once.
+//! Resumable paged broad-phase candidate cursor with strictly `O(N)` state
+//! (no per-pair hash set) and exact unordered cross-group deduplication.
 
 use crate::aabb::Aabb;
 use crate::bvh::Bvh;
 
-struct PairSet {
-    slots: Vec<u64>,
-    len: usize,
-}
-
-impl PairSet {
-    fn new() -> Self { Self { slots: Vec::new(), len: 0 } }
-    fn find_slot(slots: &[u64], key: u64) -> usize {
-        let mask = slots.len() - 1;
-        let mut idx = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask;
-        while slots[idx] != u64::MAX && slots[idx] != key { idx = (idx + 1) & mask; }
-        idx
+pub(crate) fn check_packed_len(packed: &[u32], header: usize, parts: &[usize]) -> Result<(), &'static str> {
+    let mut total = header;
+    for &p in parts {
+        total = total.checked_add(p).ok_or("packed header overflow")?;
     }
-    fn insert(&mut self, a: u32, b: u32) -> bool {
-        let key = ((a as u64) << 32) | (b as u64);
-        if self.len * 2 >= self.slots.len() {
-            let mut next = vec![u64::MAX; (self.slots.len() * 2).max(64)];
-            for &old in &self.slots {
-                if old != u64::MAX {
-                    let i = Self::find_slot(&next, old);
-                    next[i] = old;
-                }
-            }
-            self.slots = next;
-        }
-        let idx = Self::find_slot(&self.slots, key);
-        if self.slots[idx] == key { return false; }
-        self.slots[idx] = key;
-        self.len += 1;
-        true
-    }
+    if packed.len() < total { return Err("truncated packed buffer"); }
+    Ok(())
 }
 
 pub(crate) fn take_u32_slice<'a>(packed: &'a [u32], off: &mut usize, len: usize) -> &'a [u32] {
@@ -70,27 +46,37 @@ pub struct BroadPhaseCursor {
     hit_pos: usize,
     emitted_total: usize,
     done: bool,
-    dedup_cross: Option<PairSet>,
+    /// Present only when `group_a` and `group_b` overlap: `in_a[g] != 0` iff `g ∈ group_a`,
+    /// and `b_pos[g]` is `g`'s unique index in `group_b` (or `u32::MAX` if absent).
+    /// Gives exact unordered cross-group dedup in `O(N)` memory even under `max_pairs = 1`.
+    in_a: Vec<u8>,
+    b_pos: Vec<u32>,
 }
 
 impl BroadPhaseCursor {
     /// Unpack `[obj_len, a_len, b_len, has_group_b, max_pairs, ...obj_ids, ...group_a, ...group_b]`.
-    pub fn from_packed(aabbs_f64: &[f64], packed: &[u32], margin: f64) -> Option<Self> {
-        let &[obj_len, a_len, b_len, has_b, max_pairs, ..] = packed else { return None; };
-        if a_len == 0 { return None; }
+    /// Returns `Err` on truncated headers or bodies; `[0, 0, 0, 0, 0]` cleanly clears (`Ok(None)`).
+    pub fn from_packed(aabbs_f64: &[f64], packed: &[u32], margin: f64) -> Result<Option<Self>, &'static str> {
+        let &[obj_len, a_len, b_len, has_b, max_pairs, ..] = packed else {
+            return Err("truncated packed header");
+        };
+        check_packed_len(packed, 5, &[obj_len as usize, a_len as usize, b_len as usize])?;
+        if a_len == 0 {
+            return Ok(None);
+        }
         let mut off = 5;
         let obj = take_u32_slice(packed, &mut off, obj_len as usize);
         let group_a = take_u32_slice(packed, &mut off, a_len as usize);
         let group_b = take_u32_slice(packed, &mut off, b_len as usize);
         let limit = if max_pairs == u32::MAX { usize::MAX } else { max_pairs as usize };
-        Some(Self::new(
+        Ok(Some(Self::new(
             aabbs_f64,
             if obj.is_empty() { None } else { Some(obj) },
             group_a,
             if has_b != 0 { Some(group_b) } else { None },
             margin,
             limit,
-        ))
+        )))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -106,9 +92,32 @@ impl BroadPhaseCursor {
         let n_u32 = n as u32;
         let aabbs = aabbs_f64[..n * 6].to_vec();
         let obj_ids = object_ids.and_then(|ids| (ids.len() >= n).then(|| ids[..n].to_vec()));
-        let group_a: Vec<u32> = group_a_in.iter().copied().filter(|&g| g < n_u32).collect();
-        let group_b: Option<Vec<u32>> =
-            group_b_in.map(|b| b.iter().copied().filter(|&g| g < n_u32).collect());
+
+        let mut seen_a = vec![0u8; n];
+        let mut group_a = Vec::with_capacity(group_a_in.len());
+        for &g in group_a_in {
+            if g < n_u32 && seen_a[g as usize] == 0 {
+                seen_a[g as usize] = 1;
+                group_a.push(g);
+            }
+        }
+
+        let mut b_pos = Vec::new();
+        let mut has_overlap = false;
+        let group_b: Option<Vec<u32>> = group_b_in.map(|b_in| {
+            let mut pos = vec![u32::MAX; n];
+            let mut gb = Vec::with_capacity(b_in.len());
+            for &g in b_in {
+                if g < n_u32 && pos[g as usize] == u32::MAX {
+                    pos[g as usize] = gb.len() as u32;
+                    if seen_a[g as usize] != 0 { has_overlap = true; }
+                    gb.push(g);
+                }
+            }
+            if has_overlap { b_pos = pos; }
+            gb
+        });
+
         let is_empty = group_a.is_empty() || matches!(&group_b, Some(b) if b.is_empty());
         let bvh = if is_empty {
             Bvh::build_indexed(&[])
@@ -117,11 +126,12 @@ impl BroadPhaseCursor {
             for &g in &group_a { bounds.push(read_aabb(&aabbs, g as usize)); }
             Bvh::build_indexed(&bounds)
         };
-        let use_dedup = !is_empty && group_b.is_some();
+        let in_a = if has_overlap && !is_empty { seen_a } else { Vec::new() };
+        if is_empty { b_pos.clear(); }
         Self {
             aabbs_f64: aabbs, object_ids: obj_ids, group_a, group_b, bvh, margin, max_pairs,
             outer_idx: 0, hits: Vec::new(), hit_pos: 0, emitted_total: 0, done: is_empty,
-            dedup_cross: use_dedup.then(PairSet::new),
+            in_a, b_pos,
         }
     }
 
@@ -168,9 +178,16 @@ impl BroadPhaseCursor {
                 None => a_global == b_global,
             };
             if same_obj { continue; }
-            if let Some(seen) = self.dedup_cross.as_mut() {
-                let (lo, hi) = if a_global < b_global { (a_global, b_global) } else { (b_global, a_global) };
-                if !seen.insert(lo, hi) { continue; }
+            if !self.b_pos.is_empty() {
+                let prev_b = self.b_pos[a_global as usize];
+                if prev_b < (cur_outer as u32)
+                    && self.in_a[b_global as usize] != 0
+                    && read_aabb(&self.aabbs_f64, a_global as usize)
+                        .inflate(self.margin)
+                        .intersects(&read_aabb(&self.aabbs_f64, b_global as usize))
+                {
+                    continue;
+                }
             }
             if self.emitted_total < self.max_pairs {
                 out.push(a_global);

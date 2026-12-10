@@ -7,6 +7,9 @@
 use ifc_lite_clash::{BroadPhaseCursor, ChunkWorker};
 use wasm_bindgen::prelude::*;
 
+#[inline(never)]
+fn js_err(msg: &str) -> JsValue { JsValue::from_str(msg) }
+
 /// Unified worker-side clash executor: paged broad phase and bounded chunk
 /// narrow phase with prototype sharing.
 #[wasm_bindgen]
@@ -25,14 +28,17 @@ impl ClashChunkWorker {
 
     /// Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
     #[wasm_bindgen(js_name = registerPrototypes)]
-    pub fn register_prototypes(&mut self, positions: Box<[f32]>, indices: Box<[u32]>, ranges: &[u32]) {
-        self.inner.register_prototypes_packed(positions.into_vec(), indices.into_vec(), ranges);
+    pub fn register_prototypes(&mut self, positions: Box<[f32]>, indices: Box<[u32]>, ranges: &[u32]) -> Result<(), JsValue> {
+        self.inner
+            .register_prototypes_packed(positions.into_vec(), indices.into_vec(), ranges)
+            .map_err(js_err)
     }
 
     /// Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
     #[wasm_bindgen(js_name = broadInit)]
-    pub fn broad_init(&mut self, aabbs_f64: &[f64], packed: &[u32], margin: f64) {
-        self.cursor = BroadPhaseCursor::from_packed(aabbs_f64, packed, margin);
+    pub fn broad_init(&mut self, aabbs_f64: &[f64], packed: &[u32], margin: f64) -> Result<(), JsValue> {
+        self.cursor = BroadPhaseCursor::from_packed(aabbs_f64, packed, margin).map_err(js_err)?;
+        Ok(())
     }
 
     /// Fetch the next broad-phase page: `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]`.
@@ -56,13 +62,16 @@ impl ClashChunkWorker {
         inst_origins: &[f64],
         tolerance: f64,
         clearance: f64,
-    ) -> Vec<u32> {
-        let res = self.inner.run_chunk_packed(
-            flat_positions.into_vec(), flat_indices.into_vec(), packed,
-            inst_mat3, inst_origins, tolerance, clearance,
-        );
+    ) -> Result<Vec<u32>, JsValue> {
+        self.last_floats.clear();
+        let res = self.inner
+            .run_chunk_packed(
+                flat_positions.into_vec(), flat_indices.into_vec(), packed,
+                inst_mat3, inst_origins, tolerance, clearance,
+            )
+            .map_err(js_err)?;
         self.last_floats = res.floats;
-        res.meta
+        Ok(res.meta)
     }
 
     #[wasm_bindgen(js_name = takeChunkFloats)]

@@ -1,7 +1,7 @@
 diff --git a/rust/clash/src/chunk_runner.rs b/rust/clash/src/chunk_runner.rs
 --- a/rust/clash/src/chunk_runner.rs
 +++ b/rust/clash/src/chunk_runner.rs
-@@ -234,7 +234,7 @@ fn filter_active_pairs(
+@@ -248,7 +248,7 @@ fn filter_active_pairs(
              continue;
          }
          let (ab_a, ab_b) = (aabbs[a], aabbs[b]);

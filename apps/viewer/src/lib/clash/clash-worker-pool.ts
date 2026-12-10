@@ -168,7 +168,11 @@ export function pickClashWorkerCount(): number {
   const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency
     ? navigator.hardwareConcurrency
     : 4;
-  return Math.max(2, Math.min(4, cores - 1));
+  // Firefox workers carry higher per-isolate SpiderMonkey+WASM overhead; cap at 3
+  // to stay well within the +512 MiB peak OS RAM ceiling on 1 GB+ models.
+  const isFirefox = typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent ?? '');
+  const cap = isFirefox ? 3 : 4;
+  return Math.max(2, Math.min(cap, cores - 1));
 }
 
 /**

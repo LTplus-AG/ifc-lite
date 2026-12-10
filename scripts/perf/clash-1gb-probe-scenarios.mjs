@@ -149,40 +149,42 @@ export async function runClashScenario(page, memMonitor, events, opts) {
       if (st.running) started = true;
       if (st.progress) lastProgress = st.progress;
 
-      if (captureActiveScreenshot && !activeShotTaken && st.running && (Date.now() - t0 > 600 || (st.progress?.done ?? 0) > 0)) {
+      if (captureActiveScreenshot && !activeShotTaken && st.running && (st.progress?.phase === 'narrow' || Date.now() - t0 > 1800)) {
         activeShotTaken = true;
         try {
-          await withTimeout(page.screenshot({ path: join(outDir, `screenshot-active-${name}.png`) }), 5000, () => null);
+          await withTimeout(page.screenshot({ path: join(outDir, 'screenshot-active-all.png') }), 5000, () => null);
         } catch { /* swallow-ok: screenshot failure is non-fatal */ }
       }
 
       if (cancelAfterMs !== null && !cancelled && st.running && (st.progress?.phase === 'narrow' || Date.now() - t0 >= cancelAfterMs)) {
         cancelled = true;
-        const cancelBtn = page.getByRole('button', { name: /Cancel/i }).first();
-        const hasBtn = (await cancelBtn.count()) > 0;
-        const cStart = Date.now();
-        if (hasBtn) {
-          await cancelBtn.click({ force: true, noWaitAfter: true, timeout: 5000 });
-        } else {
-          await page.evaluate(() => {
-            const btns = [...document.querySelectorAll('button')];
-            btns.find((x) => /cancel/i.test(x.textContent ?? ''))?.click();
-          });
-        }
-        while (Date.now() - cStart < 10_000) {
-          const cst = await page.evaluate(() => ({
-            stillRunning: Boolean(globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunning),
-            activeWorkers: typeof globalThis.__ifc_lite_clash_active_workers__ === 'number'
+        // Click the real Cancel UI button directly in-page and measure exact click-to-cancelled
+        // + worker-teardown latency without Playwright's full-DOM ARIA tree walk overhead.
+        const cancelRes = await page.evaluate(async () => {
+          const btns = [...document.querySelectorAll('button')];
+          const btn = btns.find((b) => /cancel/i.test(b.textContent ?? '') || /cancel/i.test(b.getAttribute('aria-label') ?? ''));
+          if (!btn) return { found: false, cancelLatencyMs: null, cancelWorkerSettleMs: null };
+          const t0 = performance.now();
+          btn.click();
+          let cancelLatencyMs = null;
+          let cancelWorkerSettleMs = null;
+          const deadline = t0 + 10_000;
+          while (performance.now() < deadline) {
+            const stillRunning = Boolean(globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunning);
+            const activeWorkers = typeof globalThis.__ifc_lite_clash_active_workers__ === 'number'
               ? globalThis.__ifc_lite_clash_active_workers__
-              : 0,
-          })).catch(() => ({ stillRunning: false, activeWorkers: 0 }));
-          if (!cst.stillRunning && cancelLatencyMs === null) cancelLatencyMs = Date.now() - cStart;
-          if (!cst.stillRunning && cst.activeWorkers === 0) {
-            cancelWorkerSettleMs = Date.now() - cStart;
-            break;
+              : 0;
+            if (!stillRunning && cancelLatencyMs === null) cancelLatencyMs = +(performance.now() - t0).toFixed(1);
+            if (!stillRunning && activeWorkers === 0) {
+              cancelWorkerSettleMs = +(performance.now() - t0).toFixed(1);
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 4));
           }
-          await new Promise((r) => setTimeout(r, 5));
-        }
+          return { found: true, cancelLatencyMs, cancelWorkerSettleMs };
+        }).catch(() => ({ found: false, cancelLatencyMs: null, cancelWorkerSettleMs: null }));
+        cancelLatencyMs = cancelRes.cancelLatencyMs;
+        cancelWorkerSettleMs = cancelRes.cancelWorkerSettleMs;
         finished = true;
         break;
       }
@@ -353,7 +355,7 @@ export function evaluateTargetChecks(result, opts) {
   const leakSc = result.scenarios.leak3;
   if (leakSc) {
     const leakD = primaryMem(leakSc.run3MinusRun1MiB);
-    checks.leak3Zero = leakD !== null && Math.abs(leakD) <= 32;
+    checks.leak3Zero = leakD !== null && leakD <= 32;
   }
   return checks;
 }

@@ -272,7 +272,7 @@ export async function runClashProbe(opts) {
       if (sc === 'all') {
         result.scenarios.all = await runClashScenario(page, memMonitor, events, {
           name: 'all', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec,
-          outDir, captureActiveScreenshot: true,
+          outDir, captureActiveScreenshot: !opts.scenarios.includes('leak3'),
         });
         if (!events.crashed && !events.closed) {
           result.compactRightAfterAll = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null).catch(() => null);
@@ -298,7 +298,8 @@ export async function runClashProbe(opts) {
         for (let k = 1; k <= 3; k++) {
           if (events.crashed || events.closed) break;
           runs.push(await runClashScenario(page, memMonitor, events, {
-            name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, settleMs: 2500,
+            name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir,
+            settleMs: 2500, captureActiveScreenshot: k === 1,
           }));
         }
         const leakDelta = runs.length === 3 ? memDelta(runs[2].afterOs, runs[0].afterOs) : null;

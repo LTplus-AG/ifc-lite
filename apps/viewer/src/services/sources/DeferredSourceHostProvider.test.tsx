@@ -11,7 +11,12 @@ import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, StrictMode, useEffect } from 'react';
-import { cleanup, render, settle, waitFor } from '@/test/render.js';
+import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { deferred } from '@/test/race';
+import { viewerHost } from '@/test/agent-tools-fixture';
+import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
+import { renderPanelBody } from '@/lib/panels/renderPanelBody';
+import { loadSavedSourcePrefs } from '@/lib/sources/preferences';
 import { coordinationSources } from '@/services/coordination-hosts';
 import { SourceFavouritesList } from '@/components/sources/SourceFavouritesList';
 import { saveFavourites } from '@/lib/sources/favourites';
@@ -233,4 +238,106 @@ describe('DeferredSourceHostProvider', () => {
     render(<SourceHostProvider><ReactiveProbe /></SourceHostProvider>);
     await ensureBuiltInSourceProviders();
   });
+});
+
+async function requireDeferredSourceHostProvider() {
+  const module = await import('./DeferredSourceHostProvider').then(loaded => loaded, () => null);
+  assert.ok(module, 'the deferred source host must be available');
+  return module.DeferredSourceHostProvider;
+}
+
+it('#13047 releases a keyed source configuration when provider hydration fails', async () => {
+  const DeferredSourceHostProvider = await requireDeferredSourceHostProvider();
+  const provider = fakeProvider('retry-settings');
+  const configuredProvider: FileSourceProvider = {
+    ...provider, manifest: { ...provider.manifest, preferences: [{ name: 'project', title: 'Project', type: 'textfield', required: true }] },
+  };
+  let attempts = 0;
+  render(<DeferredSourceHostProvider loadProviders={async () => {
+    if (++attempts === 1) throw new Error('Provider import interrupted');
+    return { BUILT_IN_PROVIDER_FACTORIES: [() => configuredProvider] };
+  }}>{null}</DeferredSourceHostProvider>);
+
+  const host = viewerHost();
+  const request = {
+    operation_id: 'sources.configure',
+    input: { provider: 'retry-settings', values: [{ name: 'project', value: 'West wing' }] },
+    idempotency_key: 'settings-once',
+  };
+  const execute = () => dispatchMainViewerTool(host, 'viewer_operation_execute', request, { canEdit: () => true });
+  const failed = await execute();
+  assert.equal(failed.isError, true);
+  assert.match(failed.text, /Provider import interrupted/);
+  assert.deepEqual(loadSavedSourcePrefs('retry-settings'), {});
+
+  const retried = await execute();
+  assert.equal(retried.isError, false, retried.text);
+  assert.deepEqual(loadSavedSourcePrefs('retry-settings'), { project: 'West wing' });
+  assert.equal(attempts, 2);
+});
+
+it('#13047 retains a keyed source failure once native sign-out has started', async () => {
+  const DeferredSourceHostProvider = await requireDeferredSourceHostProvider();
+  const provider = fakeProvider('retry-auth');
+  let signOuts = 0;
+  const interactiveProvider: FileSourceProvider = {
+    ...provider,
+    manifest: { ...provider.manifest, auth: 'interactive' },
+    auth: {
+      restore: async () => null,
+      signIn: async () => ({ id: 'user', displayName: 'User' }),
+      getIdentity: async () => null,
+      signOut: async () => {
+        signOuts += 1;
+        throw new Error('Native sign-out interrupted');
+      },
+    },
+  };
+  render(<DeferredSourceHostProvider loadProviders={async () => ({
+    BUILT_IN_PROVIDER_FACTORIES: [() => interactiveProvider],
+  })}>{null}</DeferredSourceHostProvider>);
+
+  const host = viewerHost();
+  const request = { operation_id: 'sources.signOut', input: { id: 'retry-auth' }, idempotency_key: 'sign-out-once' };
+  const execute = () => dispatchMainViewerTool(host, 'viewer_operation_execute', request, { canEdit: () => true });
+  const failed = await execute();
+  assert.equal(failed.isError, true);
+  assert.match(failed.text, /Native sign-out interrupted/);
+  const replayed = await execute();
+  assert.equal(replayed.isError, true);
+  assert.equal(replayed.text, failed.text);
+  assert.equal(signOuts, 1, 'the already-started sign-out is not replayed');
+});
+
+it('#13047 the shared Sources panel hides provider content and recovers on Retry', async () => {
+  const DeferredSourceHostProvider = await requireDeferredSourceHostProvider();
+  type Providers = { BUILT_IN_PROVIDER_FACTORIES: readonly (() => FileSourceProvider)[] };
+  const first = deferred<Providers>();
+  const retry = deferred<Providers>();
+  let attempts = 0;
+  const ui = render(
+    <DeferredSourceHostProvider loadProviders={() => (++attempts === 1 ? first.promise : retry.promise)}>
+      {renderPanelBody('sources', () => {})}
+    </DeferredSourceHostProvider>,
+  );
+  const isLoading = () => ui.querySelector('output')?.textContent === 'Loading…';
+  const isProviderVisible = () => ui.textContent?.includes('Custom retry-panel');
+  await waitFor(isLoading, 'a loading status while provider hydration is pending');
+  assert.ok(!isProviderVisible());
+
+  await act(async () => { first.reject(new Error('Provider import interrupted')); });
+  assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /Cloud storage could not be loaded/);
+  assert.ok(!isProviderVisible());
+  const retryButton = [...ui.querySelectorAll('button')].find(button => button.textContent === 'Retry');
+  assert.ok(retryButton);
+  click(retryButton);
+  await waitFor(isLoading, 'the retry has its own loading status');
+  assert.ok(!isProviderVisible());
+
+  await act(async () => {
+    retry.resolve({ BUILT_IN_PROVIDER_FACTORIES: [() => fakeProvider('retry-panel')] });
+  });
+  await waitFor(() => Boolean(isProviderVisible()), 'provider row appears after a successful retry');
+  assert.equal(ui.querySelector('[role="alert"]'), null);
+  assert.equal(attempts, 2);
 });

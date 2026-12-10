@@ -433,6 +433,7 @@ export function useIfcLoader() {
         if (target.kind !== 'primary' || primaryCommitted) return;
         options?.beforePrimaryReset?.();
         releaseCanceller.commit(); currentSession = ++loadSessionRef.current; sessionOwner.value = currentSession; primaryCommitted = true;
+        clearDirectSnapshotOwner(); // release the old GPU scene only after admitting the replacement
       };
       const initializeModel = () => {
         if (initialized) return;
@@ -709,7 +710,6 @@ export function useIfcLoader() {
         ? tryServer({ byteLength: parsedBytes }) : false);
       const beginLoad = (skipPickStart = false) => { // normal admission or a decoded snapshot may start the primary
         commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
-        if (target.kind === 'primary' && !initialized) clearDirectSnapshotOwner();
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
         initializeModel();
       };

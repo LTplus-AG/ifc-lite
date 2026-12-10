@@ -246,7 +246,8 @@ test('#12980 opening a file retries a failed welcome-screen viewport', async ({ 
   }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
 });
 
-test('#12980 opening a file recreates a prewarm viewport after device recovery fails', async ({ page }) => {
+for (const openDuringRecovery of [false, true]) test(
+  `#12980 opening a file ${openDuringRecovery ? 'during' : 'after'} failed prewarm recovery recreates the viewport`, async ({ page }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
   await page.addInitScript(() => {
     const adapter = (globalThis as { GPUAdapter?: {
@@ -255,10 +256,14 @@ test('#12980 opening a file recreates a prewarm viewport after device recovery f
     if (!adapter) throw new Error('WebGPU adapter is unavailable');
     const nativeRequest = adapter.prototype.requestDevice;
     let first = true;
-    let blockRecoveryDevices = false;
-    window.addEventListener('test-allow-new-device', () => { blockRecoveryDevices = false; }, { once: true });
+    let lostCanvas: Element | null = null;
+    const finishRecovery = new Promise<void>(resolve => {
+      window.addEventListener('test-finish-prewarm-recovery', () => resolve(), { once: true });
+    });
     adapter.prototype.requestDevice = async function (this: unknown, ...args: unknown[]) {
-      if (blockRecoveryDevices) {
+      if (lostCanvas?.isConnected) {
+        document.documentElement.dataset.prewarmRecoveryStarted = 'true';
+        await finishRecovery;
         throw new DOMException('Fixture rejected a recovery device', 'OperationError');
       }
       const device = await nativeRequest.apply(this, args);
@@ -266,7 +271,7 @@ test('#12980 opening a file recreates a prewarm viewport after device recovery f
         first = false;
         const lost = new Promise<{ reason: string; message: string }>((resolveLoss) => {
           window.addEventListener('test-lose-prewarm-device', () => {
-            blockRecoveryDevices = true;
+            lostCanvas = document.querySelector('canvas[data-viewport="main"]');
             device.destroy();
             resolveLoss({ reason: 'unknown', message: 'Fixture lost the prewarm device' });
           }, { once: true });
@@ -283,14 +288,22 @@ test('#12980 opening a file recreates a prewarm viewport after device recovery f
   }, null, { timeout: LOAD_TIMEOUT_MS });
   const canvas = page.locator('canvas[data-viewport="main"]');
   await expect(canvas).toHaveCount(1);
+  const originalCanvas = await canvas.elementHandle();
   await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
-  await expect(canvas).toHaveCount(0, { timeout: 10_000 });
-  await page.evaluate(() => window.dispatchEvent(new Event('test-allow-new-device')));
-  await openFixture(page, WARM_UP_FIXTURE);
+  await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');
+  if (openDuringRecovery) {
+    await page.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE));
+    await expect(canvas).toBeVisible();
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event('test-finish-prewarm-recovery')));
+  await page.waitForFunction(old => !old.isConnected, originalCanvas, { timeout: 10_000 });
+  await originalCanvas.dispose();
+  if (!openDuringRecovery) await openFixture(page, WARM_UP_FIXTURE);
   await expect(canvas).toBeVisible();
   await expect.poll(() => page.evaluate(() => {
-    const frame = (globalThis as Record<string, any>).__ifc_lite_render_frame__?.();
-    return frame?.batchesDrawn ?? 0;
+    const globals = globalThis as Record<string, any>;
+    const model = globals.__ifc_lite_viewer_store__?.getState().getActiveModel();
+    return model?.loadState === 'complete' ? globals.__ifc_lite_render_frame__?.()?.batchesDrawn ?? 0 : 0;
   }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
 });
 

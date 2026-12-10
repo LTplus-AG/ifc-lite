@@ -1076,9 +1076,7 @@ export function Viewport({
       // one toast, one tagged capture, per failure.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (!aborted) setGpuRecoveryEpoch((epoch) => epoch + 1);
-      }, () => {
-        if (!aborted) getPrewarmFailureHandler()?.();
-      });
+      }, () => aborted ? undefined : getPrewarmFailureHandler());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {

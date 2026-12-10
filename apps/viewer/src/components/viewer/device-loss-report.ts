@@ -311,13 +311,13 @@ function buildContextSafely(
  * `buildContext` is a TEST SEAM: a test can hand in a builder that throws and
  * prove the base report survives it (`buildContextSafely` above). The optional
  * recovery callbacks let overlays rebuild after a replacement device and let
- * the welcome screen retire a viewport that failed to recover.
+ * the recovery attempt retain the failure handler active when it started.
  */
 export function subscribeViewportHealth(
   renderer: ViewportHealthSource,
   buildContext: (source: DeviceLossContextSource) => DeviceLossContext = buildDeviceLossContext,
   onRecovered?: () => void,
-  onRecoveryFailed?: () => void,
+  captureRecoveryFailure?: () => (() => void) | undefined,
 ): () => void {
   let recovery: ReturnType<typeof startDeviceLossRecovery> | null = null;
   let refusalCaptured = false;
@@ -351,10 +351,11 @@ export function subscribeViewportHealth(
       if (attemptRecovery && !admitted && !refusalCaptured) {
         refusalCaptured = true;
         reportRecoveryBudgetExhausted();
-        onRecoveryFailed?.();
+        captureRecoveryFailure?.()?.();
       }
       if (admitted) refusalCaptured = false;
       if (admitted && renderer.recoverDevice) {
+        const onRecoveryFailed = captureRecoveryFailure?.();
         const run = startDeviceLossRecovery(
           { recoverDevice: () => renderer.recoverDevice!() },
           {

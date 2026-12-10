@@ -806,7 +806,9 @@ export class GeometryProcessor {
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
     const batchConfig = options.batchSize ?? 25;
-    const useParallel = buffer.length >= sizeThreshold && canRunWorkerPool();
+    // A streamed File load passes an empty buffer: size it by the file (#13015).
+    const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
+    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool();
 
     // Initialize main-thread bridge unless delegating straight to workers with deferMainThreadInit.
     if (this.isNative) {
@@ -819,7 +821,6 @@ export class GeometryProcessor {
     this.coordinateHandler.reset();
 
     // Small files: Load all at once (sync)
-    const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
     if (effectiveBytes < sizeThreshold) {
       options.trace?.milestone('geometry.noWorkerPool');
       const syncBuffer = options.file && buffer.length === 0

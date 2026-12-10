@@ -320,4 +320,3 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
   );
 }
 
-export default useScanSectionLayer;

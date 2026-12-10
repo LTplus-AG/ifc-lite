@@ -37,7 +37,6 @@ export class LazStreamingSource implements StreamingPointSource {
   private mod: LazPerfModule | null = null;
   private laszip: LasZipInstance | null = null;
   private header: LasHeader | null = null;
-  private fileBytes: Uint8Array | null = null;
   private filePtr = 0;
   private pointPtr = 0;
   private pointBuffer: Uint8Array | null = null;
@@ -109,7 +108,6 @@ export class LazStreamingSource implements StreamingPointSource {
       }
 
       // Commit — every allocation succeeded.
-      this.fileBytes = bytes;
       this.mod = mod;
       this.filePtr = filePtr;
       this.laszip = laszip;
@@ -167,7 +165,6 @@ export class LazStreamingSource implements StreamingPointSource {
     this.laszip = null;
     this.mod = null;
     this.header = null;
-    this.fileBytes = null;
     this.pointBuffer = null;
     this.filePtr = 0;
     this.pointPtr = 0;

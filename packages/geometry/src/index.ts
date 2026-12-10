@@ -221,8 +221,6 @@ export type StreamingGeometryEvent =
 // have been extracted to ./geometry-native.ts
 
 export class GeometryProcessor {
-  private static largeFileByteStreamingThreshold = 256 * 1024 * 1024;
-
   private bridge: IfcLiteBridge | null = null;
   private platformBridge: IPlatformBridge | null = null;
   /** Native path: one platform bridge per processor, single-flight, released by `dispose()` (F5). */

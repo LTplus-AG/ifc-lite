@@ -38,7 +38,6 @@ export class RenderPipeline {
     /** Discard-free / no-object-id twins of the opaque pipelines (opaque-draw-variants.ts). */
     readonly opaqueVariants: OpaqueDrawVariants;
     private device: GPUDevice;
-    private webgpuDevice: WebGPUDevice;
     private pipeline: GPURenderPipeline;
     private instancedPipeline!: GPURenderPipeline;  // GPU-instancing: template (slot 0) + per-instance buffer (slot 1)
     private instancedTransparentPipeline: GPURenderPipeline | null = null;  // instanced pipeline with alpha blend (lens/x-ray/compare overlays); lazily built, null if unbuilt/rejected
@@ -111,7 +110,6 @@ export class RenderPipeline {
     constructor(device: WebGPUDevice, width: number = 1, height: number = 1, colorFormat = device.getFormat()) {
         this.currentWidth = width;
         this.currentHeight = height;
-        this.webgpuDevice = device;
         this.device = device.getDevice();
         this.colorFormat = colorFormat;
 

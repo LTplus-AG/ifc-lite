@@ -295,4 +295,3 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
   }, [isInitialized, useDriver]);
 }
 
-export default useSpaceMouseControls;

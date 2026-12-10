@@ -663,4 +663,3 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   });
 }
 
-export default useGeometryStreaming;

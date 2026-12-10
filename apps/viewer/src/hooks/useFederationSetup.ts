@@ -168,4 +168,3 @@ export function useFederationSetup() {
   return { exportFederationSetup, matchFederationSetup, applyFederationSetup };
 }
 
-export default useFederationSetup;

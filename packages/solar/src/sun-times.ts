@@ -8,7 +8,7 @@
  * so callers can format them in whatever timezone the site uses.
  */
 
-import { solarGeometry, toJulianDay } from './solar-position.js';
+import { solarGeometry } from './solar-position.js';
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;

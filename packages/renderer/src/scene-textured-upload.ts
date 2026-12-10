@@ -16,7 +16,7 @@ import { worldAabbFromPieces } from './scene-geometry.js';
 import { captureTexturedSource, type TexturedMesh, type TexturedSource } from './textured-drawable.js';
 import { interleaveTexturedVertices } from './textured-vertices.js';
 
-export interface SharedTextureEntry {
+interface SharedTextureEntry {
   texture: GPUTexture;
   refs: number;
 }

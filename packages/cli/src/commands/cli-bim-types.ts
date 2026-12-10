@@ -34,7 +34,7 @@ export interface CliPropertyItem {
   value: unknown;
 }
 
-export interface CliPropertySetLike {
+interface CliPropertySetLike {
   name: string;
   properties: readonly CliPropertyItem[];
 }
@@ -44,7 +44,7 @@ export interface CliQuantityItem {
   value: unknown;
 }
 
-export interface CliQuantitySetLike {
+interface CliQuantitySetLike {
   name: string;
   quantities: readonly CliQuantityItem[];
 }
@@ -57,7 +57,7 @@ export interface CliMaterialLike {
   constituents?: ReadonlyArray<{ materialName?: string }>;
 }
 
-export interface CliAttributeLike {
+interface CliAttributeLike {
   name: string;
   value: unknown;
 }
@@ -92,7 +92,7 @@ export interface CliDetailBim extends CliPropertyQuantityBim {
   relationships?(ref: CliEntityRef): unknown;
 }
 
-export interface CliAskQuery {
+interface CliAskQuery {
   byType(...types: string[]): CliAskQuery;
   toArray(): readonly CliAskEntity[];
   count(): number;

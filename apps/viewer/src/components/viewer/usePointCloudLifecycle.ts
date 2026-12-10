@@ -87,4 +87,3 @@ export function usePointCloudLifecycle(params: UsePointCloudLifecycleParams): vo
   }, [models, isInitialized, rendererRef, setAssetCount, setClassCounts]);
 }
 
-export default usePointCloudLifecycle;

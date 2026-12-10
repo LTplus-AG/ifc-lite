@@ -215,4 +215,3 @@ export function FederationSetupControls() {
   );
 }
 
-export default FederationSetupControls;

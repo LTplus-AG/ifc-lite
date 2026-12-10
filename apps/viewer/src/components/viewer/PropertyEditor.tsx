@@ -38,11 +38,8 @@ import {
   parseValue,
 } from './property-editor-values';
 export { getTypeNameKey, PARSE_INVALID, parseValue } from './property-editor-values';
-export { EditToolbar, UndoRedoButtons } from './PropertyEditToolbar';
-export { NewPropertyDialog } from './property-editor-new-property-dialog';
-export { AddQuantityDialog } from './property-editor-quantity-dialog';
-export { AddClassificationDialog, AddMaterialDialog } from './property-editor-classification-material-dialogs';
-export { ReassignClassDialog, ReassignBadge } from './property-editor-reassign-dialog';
+export { EditToolbar } from './PropertyEditToolbar';
+export { AddMaterialDialog } from './property-editor-classification-material-dialogs';
 
 // ── Edit-deck button styling ────────────────────────────────────────────────
 // Data-enrichment actions (Property / Quantity / Classification / Material)

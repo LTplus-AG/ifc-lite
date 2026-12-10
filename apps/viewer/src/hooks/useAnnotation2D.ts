@@ -457,4 +457,3 @@ export function useAnnotation2D({
   };
 }
 
-export default useAnnotation2D;

@@ -15,7 +15,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { modelSwapNotice, type SwapModelRef } from './playground-model-swap.js';
 import { anthropicErrorMessage } from '@/lib/llm/anthropic-client';
-import { ArrowUp, Paperclip, RefreshCcw, Square, X } from 'lucide-react';
+import { ArrowUp, Paperclip, Square, X } from 'lucide-react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -30,12 +30,8 @@ import { formatBytes as formatFileBytes } from './playground-files';
 import { playgroundUploads, usePlaygroundUploads, mergeAttachmentNames, resolveAttachments, type UploadedFile } from './playground-uploads';
 import { runConversation, type ChatMessage } from './playground-conversation';
 import { PlaygroundHeader } from './playground-chat-header';
-import { PlaygroundMessageView, PlaygroundWelcome, ToolCallView } from './PlaygroundMessageViews';
+import { PlaygroundMessageView, PlaygroundWelcome } from './PlaygroundMessageViews';
 import { describePlaygroundAttachment } from './playground-attachment-describe';
-
-export { InlineDownload } from './playground-inline-download';
-export { ToolCallView, RefreshCcw };
-export type { ChatToolCall } from './playground-conversation';
 
 function rid(): string {
   return Math.random().toString(36).slice(2, 11);

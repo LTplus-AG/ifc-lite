@@ -61,7 +61,7 @@
    485 apps/viewer/src/components/viewer/CesiumOverlay.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-   535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
+   530 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
@@ -76,7 +76,7 @@
    533 apps/viewer/src/components/viewer/schedule/AnimationSettingsPopover.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
    427 apps/viewer/src/components/viewer/schedule/import/csv.ts
-   488 apps/viewer/src/components/viewer/schedule/schedule-animator.ts
+   468 apps/viewer/src/components/viewer/schedule/schedule-animator.ts
    611 apps/viewer/src/components/viewer/ScriptPanel.tsx
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    508 apps/viewer/src/components/viewer/SearchModal.filter.editors.tsx
@@ -85,18 +85,18 @@
    433 apps/viewer/src/components/viewer/TitleBlockEditor.tsx
    501 apps/viewer/src/components/viewer/tools/measure-modes/radius.ts
    813 apps/viewer/src/components/viewer/tools/MeasurementVisuals.tsx
-   701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
-   880 apps/viewer/src/components/viewer/useMouseControls.ts
+   665 apps/viewer/src/components/viewer/useGeometryStreaming.ts
+   879 apps/viewer/src/components/viewer/useMouseControls.ts
   1480 apps/viewer/src/components/viewer/Viewport.tsx
    846 apps/viewer/src/components/viewer/ViewportContainer.tsx
    500 apps/viewer/src/components/viewer/ZonesPanel.tsx
    847 apps/viewer/src/hooks/ids/idsExportService.ts
    598 apps/viewer/src/hooks/ingest/federationAlign.ts
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
-   461 apps/viewer/src/hooks/useAnnotation2D.ts
+   459 apps/viewer/src/hooks/useAnnotation2D.ts
   1013 apps/viewer/src/hooks/useDrawingExport.ts
-   989 apps/viewer/src/hooks/useDrawingGeneration.ts
-   525 apps/viewer/src/hooks/useIfcFederation.ts
+   938 apps/viewer/src/hooks/useDrawingGeneration.ts
+   520 apps/viewer/src/hooks/useIfcFederation.ts
   2158 apps/viewer/src/hooks/useIfcLoader.ts
    431 apps/viewer/src/lib/analytics-scrub.ts
    431 apps/viewer/src/lib/compare/worldPlacement.ts
@@ -134,10 +134,9 @@
    748 packages/bcf/src/writer.ts
    439 packages/clash/src/bcf-bridge.ts
    433 packages/clash/src/duplicates.ts
-   529 packages/cli/src/commands/ask.ts
+   507 packages/cli/src/commands/ask.ts
    501 packages/cli/src/commands/query.ts
-   482 packages/codegen/src/rust-generator.ts
-   640 packages/codegen/src/typescript-generator.ts
+   576 packages/codegen/src/typescript-generator.ts
    805 packages/collab-server/src/layer-registry-route.ts
    648 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
@@ -157,15 +156,15 @@
    706 packages/drawing-2d/src/dxf/parser.ts
    411 packages/drawing-2d/src/dxf/writer.ts
    421 packages/drawing-2d/src/edge-extractor.ts
-   565 packages/drawing-2d/src/gpu-section-cutter.ts
+   562 packages/drawing-2d/src/gpu-section-cutter.ts
    470 packages/drawing-2d/src/graphic-overrides/presets.ts
    499 packages/drawing-2d/src/graphic-overrides/rule-engine.ts
    561 packages/drawing-2d/src/index.ts
    436 packages/drawing-2d/src/line-merger.ts
    417 packages/drawing-2d/src/object-styles.ts
-   753 packages/drawing-2d/src/polygon-builder.ts
+   745 packages/drawing-2d/src/polygon-builder.ts
    403 packages/drawing-2d/src/sheet/scale-stamp.ts
-   599 packages/drawing-2d/src/sheet/title-block-renderer.ts
+   587 packages/drawing-2d/src/sheet/title-block-renderer.ts
    489 packages/drawing-2d/src/styles.ts
    489 packages/drawing-2d/src/svg-exporter.ts
    805 packages/drawing-2d/src/types.ts
@@ -179,7 +178,7 @@
   1542 packages/geometry/src/geometry-parallel.ts
   1298 packages/geometry/src/geometry.worker.ts
    886 packages/geometry/src/ifc-lite-bridge.ts
-  1320 packages/geometry/src/index.ts
+  1318 packages/geometry/src/index.ts
    625 packages/geometry/src/native-bridge.ts
    878 packages/ids/src/audit/ifc-schema/index.ts
    411 packages/ids/src/audit/structural/index.ts
@@ -216,7 +215,7 @@
    512 packages/query/src/duckdb-integration.ts
    684 packages/renderer/src/camera.ts
    652 packages/renderer/src/picker.ts
-   930 packages/renderer/src/pipeline.ts
+   928 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
   3589 packages/renderer/src/renderer.ts

@@ -94,8 +94,10 @@ export async function runClashProbe(opts) {
       const profileDir = mkdtempSync(join(tmpdir(), 'clash-probe-ch-'));
       cleanups.push({ name: 'profile', fn: () => rmSync(profileDir, { recursive: true, force: true }) });
       const hw = opts.browser === 'chromium-hw';
+      const fromHost = (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
+      const hwBase = fromHost.length > 0 ? fromHost : ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan'];
       const args = hw
-        ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan', '--use-webgpu-power-preference=default-high-performance', '--no-first-run', '--enable-precise-memory-info']
+        ? [...hwBase, '--use-webgpu-power-preference=default-high-performance', '--no-first-run', '--hide-scrollbars', '--enable-precise-memory-info']
         : ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--no-first-run', '--enable-precise-memory-info'];
       context = await chromium.launchPersistentContext(profileDir, {
         headless: true,
@@ -293,7 +295,7 @@ export async function runClashProbe(opts) {
       } else if (sc === 'cancel') {
         result.scenarios.cancel = await runClashScenario(page, memMonitor, events, {
           name: 'cancel', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec,
-          outDir, cancelAfterMs: 600,
+          outDir, cancelAfterMs: 400,
         });
       } else if (sc === 'leak3') {
         const runs = [];

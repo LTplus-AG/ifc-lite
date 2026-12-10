@@ -126,13 +126,12 @@ export async function runParityCheck(opts) {
   const profileDir = mkdtempSync(join(tmpdir(), 'clash-parity-ch-'));
   let context = null;
   try {
+    const fromHost = (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
+    const hwBase = fromHost.length > 0 ? fromHost : ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan'];
     context = await chromium.launchPersistentContext(profileDir, {
       headless: true,
       viewport: { width: 1400, height: 900 },
-      args: [
-        '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan',
-        '--use-angle=vulkan', '--use-webgpu-power-preference=default-high-performance', '--no-first-run',
-      ],
+      args: [...hwBase, '--use-webgpu-power-preference=default-high-performance', '--no-first-run', '--hide-scrollbars'],
     });
     for (const init of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT, CLASH_PROBE_INIT]) {
       await context.addInitScript(init);

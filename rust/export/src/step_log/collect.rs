@@ -18,6 +18,7 @@ use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
+use super::live_members::{live_set_members, refuse_unwritable_members};
 
 /// What the generation phase consumes.
 #[derive(Default)]
@@ -82,7 +83,9 @@ fn rel_index(pass: &Pass<'_, '_>) -> (RelsByEntity, Vec<(u32, Vec<u32>)>) {
     (by_entity, related_by_rel)
 }
 
-pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Collected {
+/// An edit of a regenerated set that the writer cannot spell is an error, as
+/// `getPropertyIdsInSet` throws on it.
+pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, super::values::Unwritable> {
     let mut out = Collected::default();
     let attributes: Vec<(u32, Vec<(String, String)>)> =
         pass.overlay.attribute_order.iter().map(|e| (*e, pass.overlay.attributes[e].clone())).collect();
@@ -110,18 +113,16 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::PropertySet);
         }
-        let relevant: Vec<PSet> =
-            psets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
-        let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        let mut reuse = ReuseByName::default();
         let mut rel_defined: HashSet<String> = HashSet::new();
+        // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
+        let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l));
             let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
             rel_defined.insert(name.clone());
             if names.contains(&name) {
                 detachments.detach(rel, set, entity);
-                reuse.offer(pass, &regenerated, entity, &name, set, Some(rel));
+                offers.push((name.clone(), set, Some(rel)));
                 pass.ledger.record_withheld(entity, Kind::PropertySet);
             }
         }
@@ -134,7 +135,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
                 if !names.contains(&name) {
                     continue;
                 }
-                reuse.offer(pass, &regenerated, entity, &name, set, None);
+                offers.push((name.clone(), set, None));
                 if !affected.contains(&name) {
                     affected.push(name);
                 }
@@ -150,6 +151,17 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
                 pass.type_owned_ids.insert(entity, owned);
                 pass.rewritten.insert(entity);
             }
+        }
+        // Each regenerated row and what it reuses come from one live source member, by id (#12585).
+        let sets = base.psets(entity);
+        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
+        let relevant: Vec<PSet> =
+            psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
+        let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
+        refuse_unwritable_members(pass, entity, &regenerated, unwritable)?;
+        let mut reuse = ReuseByName::default();
+        for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
+            reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }
         if !relevant.is_empty() {
             out.new_psets.push((entity, relevant, reuse));
@@ -196,7 +208,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         }
         pass.nominees.attribute.insert(*entity);
     }
-    out
+    Ok(out)
 }
 
 /// `getTypeOwnedHasPropertySetIds`: the numeric members of slot 5, or a

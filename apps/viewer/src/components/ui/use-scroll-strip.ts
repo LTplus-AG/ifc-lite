@@ -84,6 +84,6 @@ export function useScrollStrip<T extends HTMLElement>(
 
   // Recheck after commits too: translated labels can change the scroll width
   // without changing the strip's own box.
-  const fade = useSyncExternalStore(subscribe, () => strip ? fadeOf(strip) : undefined);
+  const fade = useSyncExternalStore(subscribe, () => strip ? fadeOf(strip) : undefined, () => undefined);
   return { setStrip, fade };
 }

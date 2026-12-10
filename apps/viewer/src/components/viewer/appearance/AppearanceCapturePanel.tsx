@@ -142,13 +142,15 @@ export function AppearanceCapturePanel() {
     seenRegion.current = { mesh: regionMesh, triangles };
     if (created) setCreated(false);
   }
+  const candidateModelId = candidate?.modelId;
+  const candidateMesh = candidate?.mesh;
   const preparation = useMemo((): { prepared: CapturedMeshSource | null; error: boolean; message: CaptureMessage } | null => {
-    if (surfaceChanged || created || !candidate || !assetId) return null;
+    if (surfaceChanged || created || !candidateModelId || !candidateMesh || !assetId) return null;
     if (placement.preview) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.finishRepositioning' as const } };
     if (!triangles.length) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.noTriangles' as const } };
     try {
       return {
-        prepared: prepareCapturedRegion(candidate.modelId, candidate.mesh, triangles),
+        prepared: prepareCapturedRegion(candidateModelId, candidateMesh, triangles),
         error: false,
         message: {
           kind: 'translated' as const,
@@ -158,7 +160,7 @@ export function AppearanceCapturePanel() {
     } catch (failure) {
       return { prepared: null, error: true, message: { kind: 'raw' as const, text: failure instanceof Error ? failure.message : String(failure) } };
     }
-  }, [surfaceChanged, created, candidate, assetId, triangles, placeholder, placement]);
+  }, [surfaceChanged, created, candidateModelId, candidateMesh, assetId, triangles, placeholder, placement]);
   const seenPreparation = useRef<typeof preparation>(undefined);
   if (preparation && !operation.current && seenPreparation.current !== preparation) {
     seenPreparation.current = preparation;

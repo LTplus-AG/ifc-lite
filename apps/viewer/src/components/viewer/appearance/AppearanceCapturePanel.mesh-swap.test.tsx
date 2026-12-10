@@ -5,12 +5,13 @@
 import '@/test/setup-dom.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
-import { setLocale } from '@/i18n';
+import { registerLocale, setLocale } from '@/i18n';
 import { emptyPlacementState } from '@/lib/model-placement/state';
 import { modelAppearanceAssets } from '@/lib/appearance/model-assets';
 import { useViewerStore } from '@/store';
-import { cleanup, renderCommits } from '@/test/render.js';
+import { cleanup, render, renderCommits, settle } from '@/test/render.js';
 import { fixtureModel } from '@/test/store-fixture';
 import { AppearanceCapturePanel } from './AppearanceCapturePanel.js';
 
@@ -100,4 +101,56 @@ test('replacing a surface mesh with fewer triangles under the same model and can
   assert.ok(commits.length > 0);
   assert.match(commits[0].output, /1 triangle in this region/, 'triangle selection must reset to the replacement mesh before the first commit');
   assert.equal(commits[0].alert, null, 'replacement mesh with fewer triangles must not trigger a preparation error');
+});
+
+test('changing locale does not replace an active capture panel error with reviewRegion', async () => {
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    configurable: true,
+    writable: true,
+    value: async () => ({ width: 1, height: 1, close() {} }),
+  });
+  const lease = modelAppearanceAssets.begin('locale-err');
+  await lease.decode({ originalResources: new Map([['tex-a.png', TEST_PNG]]) });
+  lease.finish(true);
+
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
+  const mesh: MeshData = {
+    expressId: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+    color: [1, 1, 1, 1],
+    textureRef: { textureId: 1, url: 'tex-a.png', repeatS: false, repeatT: false },
+  };
+  useViewerStore.setState({
+    models: new Map([[
+      'locale-err',
+      {
+        ...fixtureModel('locale-err'),
+        geometryResult: {
+          meshes: [mesh],
+          totalTriangles: 1,
+          totalVertices: 3,
+          coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+        },
+      },
+    ]]),
+    selectedEntityId: 1,
+    activeModelId: 'locale-err',
+    modelPlacement: emptyPlacementState(),
+    collabRoomId: null,
+    mutationViews: new Map(),
+  });
+
+  const ui = render(<AppearanceCapturePanel />);
+  // Wait for happy-dom's preview renderer initialization failure to publish [role="alert"].
+  for (let i = 0; i < 40 && !ui.querySelector('[role="alert"]'); i++) await settle();
+  const initialAlert = ui.querySelector('[role="alert"]')?.textContent ?? '';
+  assert.ok(initialAlert.length > 0, 'preview failure publishes an alert before locale change');
+
+  registerLocale('de', {});
+  act(() => { setLocale('de'); });
+  assert.equal(ui.querySelector('[role="alert"]')?.textContent, initialAlert, 'locale change must preserve the active error alert');
+  assert.equal(ui.querySelector('[role="status"]'), null, 'locale change must not replace the alert with reviewRegion');
 });

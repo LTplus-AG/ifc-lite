@@ -28,7 +28,7 @@ export default function A2uiChatContent({ message, isStreaming, renderText, fall
   const host = useViewerHost();
   const { id, content, a2ui } = message;
   const subscribe = useCallback((notify: () => void) => subscribeChatSession(id, notify), [id]);
-  const synced = useSyncExternalStore(subscribe, () => host ? sessionFor(message, host) : null);
+  const synced = useSyncExternalStore(subscribe, () => host ? sessionFor(message, host) : null, () => null);
 
   // Feeding notifies the rendered segments, so it runs after render, before paint.
   useLayoutEffect(() => {

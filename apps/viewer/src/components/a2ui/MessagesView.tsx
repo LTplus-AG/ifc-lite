@@ -47,7 +47,7 @@ export default function A2uiMessagesView({ messages, onFollowUp }: A2uiMessagesV
   const session = useSyncExternalStore(subscribe, () => {
     const current = liveSession.current;
     return current && current.host === host && current.messages === messages ? current.session : null;
-  });
+  }, () => null);
   if (problems.length > 0) {
     return <Note tone="warn"><div className="font-medium">{t('a2ui.error.title')}</div>{problems.join(' ')}</Note>;
   }

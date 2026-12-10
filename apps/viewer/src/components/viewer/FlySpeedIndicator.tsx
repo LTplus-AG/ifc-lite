@@ -23,7 +23,7 @@ import { HudHint, HudItem } from '../viewport-ui/hud';
 const LINGER_MS = 1200;
 
 export function FlySpeedIndicator() {
-  const { level, active, changedAt } = useSyncExternalStore(flySpeedStore.subscribe, flySpeedStore.get);
+  const { level, active, changedAt } = useSyncExternalStore(flySpeedStore.subscribe, flySpeedStore.get, flySpeedStore.get);
   const { t } = useTranslation();
   const deadline = changedAt + LINGER_MS;
   const subscribeUntilExpiry = useCallback((notify: () => void) => {
@@ -32,7 +32,7 @@ export function FlySpeedIndicator() {
     const timer = setTimeout(notify, Math.ceil(remaining));
     return () => clearTimeout(timer);
   }, [deadline]);
-  const lingering = useSyncExternalStore(subscribeUntilExpiry, () => performance.now() < deadline);
+  const lingering = useSyncExternalStore(subscribeUntilExpiry, () => performance.now() < deadline, () => false);
 
   if (!active && !lingering) return null;
   const multiplier = FLY_SPEED_LEVELS[level];

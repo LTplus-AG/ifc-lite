@@ -68,7 +68,7 @@ function RibbonTooltip({ label, shortcut, tooltip, children }: RibbonTooltipProp
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent side="bottom" className="pointer-events-none">
         {tooltip ?? label}
         {shortcut && <span className="ml-2 text-xs opacity-60">({shortcutLabel(shortcut)})</span>}
       </TooltipContent>

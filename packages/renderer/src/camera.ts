@@ -20,6 +20,7 @@ import { activeLensShift, updateCameraMatrices, updateCameraRelativeFrame } from
 import { CameraOrientation } from './camera-orientation.js';
 import { pickFitPolicy, type Bounds3, type FitPolicy, type PickFitPolicyOptions } from './camera-fit-policy.js';
 import {
+  areFiniteNumbers,
   DEFAULT_ORTHO_SIZE,
   isUsableBounds,
   isUsableDistance,
@@ -27,7 +28,7 @@ import {
   usableOrthoSize,
 } from './camera-guards.js';
 import { RelativeToEyeFrame } from './relative-to-eye.js';
-import { advanceSurfaceZoom, createSurfaceZoomState, reconcilePlainZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
+import { advanceSurfaceZoom, createSurfaceZoomState, reconcilePlainZoomState, resetSurfaceZoomState, type SurfaceZoomPoint } from './camera-surface-zoom.js';
 import { canAdmitZoomPose } from './camera-zoom.js';
 import { CAMERA_CONSTANTS } from './constants.js';
 
@@ -229,19 +230,17 @@ export class Camera {
    *   for zoom-out, fast zoom and orthographic. The surface step applies no
    *   inertia, so `addVelocity` has no effect on it.
    */
-  zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: Vec3): void {
+  zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: SurfaceZoomPoint): void {
     if (!Number.isFinite(delta)) return;
     if (surfacePoint && delta < 0 && !fastZoom && this.zoomTowardSurface(delta, surfacePoint)) return;
-    const prev = { position: { ...this.state.camera.position }, target: { ...this.state.camera.target } };
+    const prev = { position: { ...this.state.camera.position }, target: { ...this.state.camera.target }, up: { ...this.state.camera.up } };
     if (!this.controls.zoom(delta, mouseX, mouseY, canvasWidth, canvasHeight, fastZoom)) return;
     reconcilePlainZoomState(this.surfaceZoom, this.state, delta, Boolean(fastZoom), prev);
-    if (addVelocity) {
-      this.animator.addZoomVelocity(Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1));
-    }
+    if (addVelocity) this.animator.addZoomVelocity(Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1));
   }
 
   /** One zoom-in notch toward a picked surface point; false = not applied. */
-  private zoomTowardSurface(delta: number, point: Vec3): boolean {
+  private zoomTowardSurface(delta: number, point: SurfaceZoomPoint): boolean {
     if (this.interactionMode !== 'all' || this.state.projectionMode !== 'perspective') return false;
     const budget = Math.min(Math.abs(delta) * CAMERA_CONSTANTS.ZOOM_SENSITIVITY, CAMERA_CONSTANTS.MAX_ZOOM_DELTA);
     const next = advanceSurfaceZoom(this.state, point, budget, this.surfaceZoom);
@@ -258,7 +257,7 @@ export class Camera {
    * Fit view to bounding box. Sets camera to southeast isometric view (typical
    * BIM starting view). Y-up coordinate system: Y is vertical
    */
-  fitToBounds(min: Vec3, max: Vec3): void { resetSurfaceZoomState(this.surfaceZoom); this.projection.fitToBounds(min, max); }
+  fitToBounds(min: Vec3, max: Vec3): void { if (!isUsableBounds(min, max)) return; this.projection.fitToBounds(min, max); resetSurfaceZoomState(this.surfaceZoom); }
 
   /**
    * Update camera animation and inertia
@@ -535,7 +534,7 @@ export class Camera {
 
   getRotation(): { azimuth: number; elevation: number } { return this.orientation.getRotation(); }
 
-  setRotation(azimuth: number, elevation: number): void { resetSurfaceZoomState(this.surfaceZoom); this.orientation.setRotation(azimuth, elevation); }
+  setRotation(azimuth: number, elevation: number): void { const t = this.state.camera.target; if (!areFiniteNumbers(azimuth, elevation, t.x, t.y, t.z)) return; this.orientation.setRotation(azimuth, elevation); resetSurfaceZoomState(this.surfaceZoom); }
 
   /**
    * Unproject screen coordinates to a ray in world space

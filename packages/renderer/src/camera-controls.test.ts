@@ -270,17 +270,19 @@ describe('CameraControls – zoom', () => {
   });
 
   it('continues smooth forward dolly without collapsing target distance into sub-mm crawl', () => {
-    const startPos = { ...state.camera.position };
-    for (let i = 0; i < 220; i++) {
-      controls.zoom(-100);
-    }
+    // Reach the depth floor first, then measure continued forward displacement over a fixed run.
+    for (let i = 0; i < 180; i++) controls.zoom(-100);
+    const distAtFloor = len(sub(state.camera.position, state.camera.target));
+    assert.ok(distAtFloor <= 0.06, `expected camera to reach depth floor first (dist=${distAtFloor})`);
+    const posAtFloor = { ...state.camera.position };
+    const lookAtFloor = sub(state.camera.target, state.camera.position);
+    const lookLen = len(lookAtFloor);
 
+    for (let i = 0; i < 40; i++) controls.zoom(-100);
+    const delta = sub(state.camera.position, posAtFloor);
+    const forwardProgress = (delta.x * lookAtFloor.x + delta.y * lookAtFloor.y + delta.z * lookAtFloor.z) / lookLen;
     const distance = len(sub(state.camera.position, state.camera.target));
-    const traveled = len(sub(state.camera.position, startPos));
-    assert.ok(
-      traveled > 20,
-      `camera should push continuously forward past the original target (traveled=${traveled})`,
-    );
+    assert.ok(forwardProgress > 0.1, `camera must keep moving forward at floor (progress=${forwardProgress})`);
     assert.ok(
       distance >= 0.05 - 1e-6,
       `camera must keep a healthy target depth floor instead of collapsing to 10 um (distance=${distance})`,

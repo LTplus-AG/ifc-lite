@@ -122,33 +122,40 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
     assert.ok(len(sub(camera.getPosition(), startOut)) >= 0.4 * sceneRadius);
   });
 
-  it('traverses a double-sided thick IFC wall in one detent and matches across smoother sub-slices', () => {
+  it('traverses a double-sided thick IFC wall in one detent, matches across smoother sub-slices on re-pick, and falls back from degenerate orbit bounds', () => {
     const sceneBounds = { min: { x: -15, y: 0, z: -15 }, max: { x: 15, y: 12, z: 15 } };
-    const runSliced = (subSlices: number) => {
+    const outerFace = 10, innerFace = 9.7, interiorWall = 2;
+    const pickTwoFace = (zEye: number) => zEye > outerFace
+      ? { x: 0, y: 4, z: outerFace, expressId: 1, normal: { x: 0, y: 0, z: 1 } }
+      : zEye > innerFace
+        ? { x: 0, y: 4, z: innerFace, expressId: 1, normal: { x: 0, y: 0, z: -1 } }
+        : { x: 0, y: 4, z: interiorWall, expressId: 2, normal: { x: 0, y: 0, z: 1 } };
+
+    // Compare slice sizes directly across the entry->exit two-face re-pick at equal delivered budget.
+    const runTwoFaceAtPressure = (subSlices: number) => {
       const c = new Camera();
       c.setAspect(W / H);
       c.setSceneBounds(sceneBounds);
-      c.setPosition(0, 4, 20);
+      c.setPosition(0, 4, outerFace + 0.08);
       c.setTarget(0, 4, 0);
-      const hit: Vec3 = { x: 0, y: 4, z: 10 };
-      for (let i = 0; i < 50 * subSlices; i++) c.zoom(-100 / subSlices, false, W / 2, H / 2, W, H, false, hit);
+      // Load 0.34 pressure against outerFace, then deliver 0.05 budget across entry + exit re-pick.
+      for (let i = 0; i < 3; i++) c.zoom(-100, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
+      c.zoom(-40, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
+      for (let i = 0; i < subSlices; i++) c.zoom(-50 / subSlices, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
       return c.getPosition().z;
     };
-    const z1 = runSliced(1), z2 = runSliced(2), z10 = runSliced(10);
-    assert.ok(Math.abs(z1 - z2) < 1e-6 && Math.abs(z1 - z10) < 1e-6, `slice drift: ${z1} / ${z2} / ${z10}`);
+    const z1 = runTwoFaceAtPressure(1), z2 = runTwoFaceAtPressure(2), z5 = runTwoFaceAtPressure(5);
+    assert.ok(z1 < outerFace, `expected crossing outer face (z1=${z1})`);
+    assert.ok(Math.abs(z1 - z2) < 1e-6 && Math.abs(z1 - z5) < 1e-6, `two-face slice drift: ${z1} / ${z2} / ${z5}`);
 
     const c = new Camera();
     c.setAspect(W / H);
     c.setSceneBounds(sceneBounds);
     c.setPosition(0, 4, 15);
     c.setTarget(0, 4, 0);
-    const outerFace = 10, innerFace = 9.7, interiorWall = 2;
-    const pick = (zEye: number): Vec3 => zEye > outerFace
-      ? { x: 0, y: 4, z: outerFace }
-      : zEye > innerFace ? { x: 0, y: 4, z: innerFace } : { x: 0, y: 4, z: interiorWall };
     let crossedOuterAt = -1, crossedInnerAt = -1;
     for (let i = 0; i < 80; i++) {
-      c.zoom(-100, false, W / 2, H / 2, W, H, false, pick(c.getPosition().z));
+      c.zoom(-100, false, W / 2, H / 2, W, H, false, pickTwoFace(c.getPosition().z));
       const zAfter = c.getPosition().z;
       if (crossedOuterAt === -1 && zAfter < outerFace) crossedOuterAt = i;
       if (crossedInnerAt === -1 && zAfter < innerFace) crossedInnerAt = i;
@@ -157,6 +164,16 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
     assert.ok(crossedInnerAt !== -1 && crossedInnerAt - crossedOuterAt <= 2,
       `double-sided exit face must not trigger a second detent (outer=${crossedOuterAt}, inner=${crossedInnerAt})`);
     assert.ok(c.getPosition().z > interiorWall, `must stop cleanly before interior wall (z=${c.getPosition().z})`);
+
+    // Point-sized orbitAnchorBounds must fall back to sceneBounds rather than unknown-scene scale.
+    const deg = new Camera();
+    deg.setAspect(W / H);
+    deg.setSceneBounds({ min: { x: -100, y: 0, z: -100 }, max: { x: 100, y: 50, z: 100 } });
+    deg.setOrbitAnchorBounds({ min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } });
+    deg.setPosition(0, 10, 10);
+    deg.setTarget(0, 10, 0);
+    for (let i = 0; i < 120; i++) deg.zoom(-100, false, W / 2, H / 2, W, H);
+    assert.ok(deg.getDistance() >= 0.49, `point-sized orbitAnchorBounds must fall back to sceneBounds floor (dist=${deg.getDistance()})`);
   });
 
   it('10,000 randomized adversarial gesture sequences: <= 25 notches always recover, 0 deadlocks, finite orthonormal matrices', () => {
@@ -172,7 +189,7 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
       { name: 'georef-900Mm', radius: 50, offset: 900_000_000, setBounds: true },
     ] as const;
 
-    let maxRecoveryNotches = 0, recoveryFailures = 0, deadlockCount = 0, nonFiniteCount = 0;
+    let maxRecoveryNotches = 0, recoveryTrials = 0, recoveryFailures = 0, deadlockCount = 0, nonFiniteCount = 0;
     let worstSample = '';
 
     for (let seq = 0; seq < SEQUENCES; seq++) {
@@ -226,6 +243,7 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
       const isOrtho = camera.getProjectionMode() === 'orthographic';
       const startDist = camera.getDistance(), startOrtho = camera.getOrthoSize();
       if (!(isOrtho ? startOrtho < 0.5 * R : startDist < 0.5 * R)) continue;
+      recoveryTrials++;
 
       const pos0 = camera.getPosition(), f0 = cameraBasis(camera).forward;
       const requiredAxial = Math.max(0, 0.5 * R - startDist) - 1e-3;
@@ -254,8 +272,9 @@ describe('Zoom unstickability, cursor anchor, push-through, and 10,000-sequence 
     }
 
     if (process.env.CAMERA_TELEMETRY_REPORT === '1') {
-      console.log('[TELEMETRY:fuzz-10k]', JSON.stringify({ sequences: SEQUENCES, maxRecoveryNotches, recoveryFailures, deadlockCount, nonFiniteCount, worstSample }));
+      console.log('[TELEMETRY:fuzz-10k]', JSON.stringify({ sequences: SEQUENCES, recoveryTrials, maxRecoveryNotches, recoveryFailures, deadlockCount, nonFiniteCount, worstSample }));
     }
+    assert.ok(recoveryTrials >= 2000, `too few recovery trials exercised (${recoveryTrials}/${SEQUENCES})`);
     assert.equal(nonFiniteCount, 0, `non-finite/non-orthonormal poses: ${nonFiniteCount} (${worstSample})`);
     assert.equal(deadlockCount, 0, `deadlocked sequences: ${deadlockCount} (${worstSample})`);
     assert.equal(recoveryFailures, 0, `recovery failures: ${recoveryFailures}/${SEQUENCES} (${worstSample})`);

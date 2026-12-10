@@ -15,7 +15,14 @@ import { isPivotRaycastTooExpensive, type PivotCensusScene } from './orbitPivotC
 import { surfaceProbeFor, type SurfaceProbeCamera, type SurfaceProbeRenderer } from './surfaceProbe.js';
 
 /** World-space point on the visible surface under the cursor or pinch. */
-export interface SurfacePoint { x: number; y: number; z: number }
+export interface SurfacePoint {
+  x: number;
+  y: number;
+  z: number;
+  readonly expressId?: number;
+  readonly modelIndex?: number;
+  readonly normal?: { x: number; y: number; z: number };
+}
 
 /** A canvas point (CSS px) to the surface under it, or null for empty space. */
 export interface ZoomSurfacePicker {
@@ -39,7 +46,14 @@ export interface ZoomSurfacePicker {
 /** What {@link createZoomSurfacePicker} needs from the renderer. */
 export interface ZoomSurfaceRenderer extends SurfaceProbeRenderer {
   getScene(): PivotCensusScene;
-  raycastScene(x: number, y: number, options: ZoomSurfacePickOptions): { intersection: { point: SurfacePoint } } | null;
+  raycastScene(x: number, y: number, options: ZoomSurfacePickOptions): {
+    intersection: {
+      point: SurfacePoint;
+      expressId?: number;
+      modelIndex?: number;
+      normal?: { x: number; y: number; z: number };
+    };
+  } | null;
 }
 export interface ZoomSurfacePickOptions { isStreaming: boolean; hiddenIds: Set<number>; isolatedIds: Set<number> | null }
 
@@ -89,7 +103,18 @@ export function createZoomSurfacePicker(
   const probe = surfaceProbeFor(renderer, camera);
   const pick: ZoomSurfacePicker = (x, y) => {
     const options = getPickOptions();
-    if (!isSurfaceRaycastGated(renderer, camera, options.isStreaming)) return renderer.raycastScene(x, y, options)?.intersection.point ?? null;
+    if (!isSurfaceRaycastGated(renderer, camera, options.isStreaming)) {
+      const hit = renderer.raycastScene(x, y, options)?.intersection;
+      if (!hit) return null;
+      return {
+        x: hit.point.x,
+        y: hit.point.y,
+        z: hit.point.z,
+        ...(hit.expressId !== undefined ? { expressId: hit.expressId } : {}),
+        ...(hit.modelIndex !== undefined ? { modelIndex: hit.modelIndex } : {}),
+        ...(hit.normal !== undefined ? { normal: hit.normal } : {}),
+      };
+    }
     if (!probe) return null;
     const scene = visibilityKey(options);
     const point = probe.peek(x, y, scene);

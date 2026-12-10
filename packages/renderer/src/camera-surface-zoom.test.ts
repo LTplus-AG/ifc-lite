@@ -125,35 +125,92 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     assert.equal(c.getPosition().z, 10);
   });
 
-  it('preserves wall-thickness push-through grace across a transient probe miss, but clears on zoom-out (#13193)', () => {
-    const outerFace = { x: 0, y: 0, z: 2 };
-    const innerFace = { x: 0, y: 0, z: 1.7 };
-    const c = camera();
-    // Cross outer face via normal approach + detent break.
-    let crossed = false;
-    for (let i = 0; i < 80; i++) {
-      c.zoom(-100, false, undefined, undefined, undefined, undefined, false, outerFace);
-      if (c.getPosition().z < outerFace.z) { crossed = true; break; }
-    }
-    assert.ok(crossed, 'must cross outer wall face');
-    assert.ok(c.getPosition().z > innerFace.z, `eye should still sit ahead of inner face (z=${c.getPosition().z})`);
+  it('preserves wall-thickness grace across a probe miss for same wall, stops at distinct column, and clears on zoom-out (#13193)', () => {
+    const bounds = { min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 10, z: 10 } };
+    const outerFace = { x: 0, y: 0, z: 2, expressId: 10, normal: { x: 0, y: 0, z: 1 } };
+    const innerFace = { x: 0, y: 0, z: 1.65, expressId: 10, normal: { x: 0, y: 0, z: -1 } };
+    const crossOuter = () => {
+      const c = camera();
+      c.setSceneBounds(bounds);
+      c.setPosition(0, 0, 2.06);
+      c.setTarget(0, 0, 0);
+      for (let i = 0; i < 3; i++) c.zoom(-100, false, undefined, undefined, undefined, undefined, false, outerFace);
+      c.zoom(-80, false, undefined, undefined, undefined, undefined, false, outerFace);
+      return c;
+    };
 
-    // Transient depth-probe miss: one plain inward notch must decrement grace without wiping it.
-    c.zoom(-100);
-    assert.ok(c.getPosition().z > innerFace.z, `transient plain notch should still leave inner face ahead (z=${c.getPosition().z})`);
-
-    // Inner exit face now arrives: must glide straight past on this single notch (no second detent).
+    const c = crossOuter();
+    assert.ok(c.getPosition().z < outerFace.z && c.getPosition().z > innerFace.z, `expected eye inside wall (z=${c.getPosition().z})`);
+    // Transient depth-probe miss: one plain inward notch decrements grace without wiping it.
+    c.zoom(-50);
+    assert.ok(c.getPosition().z > innerFace.z, `transient miss should leave inner face ahead (z=${c.getPosition().z})`);
+    // Same wall's exit face glides through without starting a second detent.
     c.zoom(-100, false, undefined, undefined, undefined, undefined, false, innerFace);
-    assert.ok(c.getPosition().z < innerFace.z, `inner exit face triggered a second detent (z=${c.getPosition().z})`);
+    assert.ok(c.getPosition().z < innerFace.z, `same-wall exit face triggered a second detent (z=${c.getPosition().z})`);
 
-    // Control: zooming out after crossing must clear grace so the next inward surface hit stops normally.
-    const cOut = camera();
-    for (let i = 0; i < 80 && cOut.getPosition().z >= outerFace.z; i++) {
-      cOut.zoom(-100, false, undefined, undefined, undefined, undefined, false, outerFace);
+    // Distinct column behind exterior wall (different expressId OR unidentified 0.3m behind) must stop at column.
+    for (const column of [
+      { x: 0, y: 0, z: 1.65, expressId: 20, normal: { x: 0, y: 0, z: 1 } },
+      { x: 0, y: 0, z: 1.65 },
+    ]) {
+      const cc = crossOuter();
+      cc.zoom(-100, false, undefined, undefined, undefined, undefined, false, column);
+      assert.ok(cc.getPosition().z > column.z, `distinct column behind wall must not be jumped past (z=${cc.getPosition().z})`);
     }
+
+    // Zoom-out after crossing clears grace.
+    const cOut = crossOuter();
     cOut.zoom(100);
-    const ahead = { x: 0, y: 0, z: cOut.getPosition().z - 0.25 };
+    const ahead = { x: 0, y: 0, z: cOut.getPosition().z - 0.25, expressId: 10, normal: { x: 0, y: 0, z: -1 } };
     cOut.zoom(-100, false, undefined, undefined, undefined, undefined, false, ahead);
-    assert.ok(cOut.getPosition().z > ahead.z, `zoom-out failed to clear grace (z=${cOut.getPosition().z}, ahead=${ahead.z})`);
+    assert.ok(cOut.getPosition().z > ahead.z, 'zoom-out must clear grace');
+  });
+
+  it('guards visible near walls, anchor mismatch on stray near hits, roll-only invalidation, and rejected setters (#13193)', async () => {
+    // Visible wall at 1.05 m when eye is 1000 m from target (near = 1.0 m) must NOT be crossed in one notch.
+    const far = new Camera();
+    far.setAspect(16 / 9);
+    far.setPosition(0, 0, 1000);
+    far.setTarget(0, 0, 0);
+    far.zoom(-100, false, 800, 450, 1600, 900, false, { x: 0, y: 0, z: 998.95 });
+    assert.ok(far.getPosition().z > 998.95, `visible wall at 1.05 m was crossed in one notch (z=${far.getPosition().z})`);
+
+    // Helper: bring camera to 0.30 detent pressure at standoff against wall (z=2).
+    const wall = { x: 0, y: 0, z: WALL_Z };
+    const atDetent = () => {
+      const c = camera();
+      c.setPosition(0, 0, WALL_Z + 0.02);
+      c.setTarget(0, 0, 0);
+      for (let i = 0; i < 3; i++) c.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+      return c;
+    };
+
+    // Unrelated stray 10.5 mm hit 20 cm from detent anchor must not reuse old pressure (behaves like fresh tracker).
+    const cNear = atDetent();
+    const fresh = camera();
+    const p0 = cNear.getPosition(), t0 = cNear.getTarget();
+    fresh.setPosition(p0.x, p0.y, p0.z);
+    fresh.setTarget(t0.x, t0.y, t0.z);
+    const stray = { x: 0.2, y: 0, z: p0.z - 0.0105 };
+    cNear.zoom(-100, false, undefined, undefined, undefined, undefined, false, stray);
+    fresh.zoom(-100, false, undefined, undefined, undefined, undefined, false, stray);
+    assert.deepEqual(cNear.getPosition(), fresh.getPosition(), 'unrelated near hit must behave identically to fresh tracker');
+
+    // Roll-only animateToWithUp(duration=0) invalidates detent pressure (1 more notch holds, does not cross).
+    const cRoll = atDetent();
+    await cRoll.animateToWithUp(cRoll.getPosition(), cRoll.getTarget(), { x: 1, y: 0, z: 0 }, 0);
+    cRoll.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cRoll.getPosition().z > wall.z, 'roll-only animateToWithUp must reset detent pressure');
+
+    // Rejected fitToBounds (inverted) and rejected setRotation (NaN) must preserve detent pressure (next notch crosses).
+    const cFit = atDetent();
+    cFit.fitToBounds({ x: 5, y: 5, z: 5 }, { x: 1, y: 1, z: 1 });
+    cFit.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cFit.getPosition().z < wall.z, 'rejected fitToBounds must preserve detent pressure');
+
+    const cRot = atDetent();
+    cRot.setRotation(Number.NaN, 0);
+    cRot.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cRot.getPosition().z < wall.z, 'rejected setRotation must preserve detent pressure');
   });
 });

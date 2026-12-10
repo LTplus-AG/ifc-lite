@@ -73,7 +73,7 @@ function smallCabinIfc(): { name: string; content: string } {
 const HOUSE_PATH = join(process.cwd(), 'tests/models/ara3d/AC20-FZK-Haus.ifc');
 const MODELS: ModelSpec[] = [
   { id: 'small-cabin', label: 'Small 2m Cabin', syntheticIfc: smallCabinIfc },
-  ...(existsSync(HOUSE_PATH) ? [{ id: 'ac20-fzk-haus', label: 'AC20-FZK-Haus', filePath: HOUSE_PATH }] : []),
+  { id: 'ac20-fzk-haus', label: 'AC20-FZK-Haus', filePath: HOUSE_PATH },
   ...(EXTRA_MODEL_PATH && existsSync(EXTRA_MODEL_PATH) ? [{
     id: basename(EXTRA_MODEL_PATH, '.ifc').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     label: basename(EXTRA_MODEL_PATH), filePath: EXTRA_MODEL_PATH, optional: true,
@@ -197,6 +197,9 @@ const distOf = (vp: Viewpoint) => Math.hypot(vp.position.x - vp.target.x, vp.pos
 
 for (const model of MODELS) {
   test(`camera orbit zenith + zoom unstickability on ${model.label}`, async ({ page }) => {
+    if (model.filePath && !existsSync(model.filePath)) {
+      test.skip(true, `Fixture missing (${model.filePath}) — run \`pnpm fixtures\` to fetch it`);
+    }
     if (model.optional) test.setTimeout(420_000);
     const { sceneRadius, bounds } = await loadModel(page, model);
     const initial = await readCameraState(page);
@@ -333,6 +336,10 @@ for (const model of MODELS) {
       for (let i = 0; i < 200; i++) c.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
     }, { x: skyX, y: skyY });
     const afterEmptyIn = await readCameraState(page);
+    const emptyInDist = distOf(afterEmptyIn.vp);
+    if (!TELEMETRY_ONLY) {
+      expect(emptyInDist, 'Phase D empty-space zoom-in must reach close-up before recovery').toBeLessThan(0.5 * sceneRadius);
+    }
     let emptyRecoveryNotches = -1;
     for (let i = 1; i <= 25; i++) {
       await dispatchWheel(120, skyX, skyY, false);
@@ -384,26 +391,35 @@ for (const model of MODELS) {
 }
 
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
+  test.setTimeout(90_000);
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference');
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
   const dispatchAndDrain = async (deltaY: number) => page.evaluate(async ({ deltaY, x, y }) => {
-    const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): { cameraCallbacks: { getViewpoint(): Viewpoint } } } }).__ifc_lite_viewer_store__;
-    const dist = () => { const v = store.getState().cameraCallbacks.getViewpoint(); return Math.hypot(v.position.x - v.target.x, v.position.y - v.target.y, v.position.z - v.target.z); };
-    document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-    const deadline = performance.now() + 1500;
-    let still = 0, last = dist();
-    while (still < 4 && performance.now() < deadline) {
-      await new Promise((r) => requestAnimationFrame(r));
-      const now = dist();
-      still = Math.abs(now - last) < 1e-7 ? still + 1 : 0;
-      last = now;
-    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+        reject(new Error('Timed out waiting for zoom camera-interaction event after wheel notch'));
+      }, 3000);
+      const onInteracted = (event: Event) => {
+        if ((event as CustomEvent<{ kind?: string }>).detail?.kind !== 'zoom') return;
+        clearTimeout(timer);
+        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+        resolve();
+      };
+      window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+      document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(
+        new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
+      );
+    });
   }, { deltaY, x: cx, y: cy });
 
   for (let i = 0; i < 35; i++) await dispatchAndDrain(-120);
   const closeDist = distOf((await readCameraState(page)).vp);
   expect(closeDist).toBeGreaterThanOrEqual(0.01);
+  if (!TELEMETRY_ONLY) {
+    expect(closeDist, 'smoothed inward phase must reach close-up before recovery').toBeLessThan(0.5 * sceneRadius);
+  }
   let recoveredAt = -1;
   for (let i = 1; i <= 25; i++) {
     await dispatchAndDrain(120);

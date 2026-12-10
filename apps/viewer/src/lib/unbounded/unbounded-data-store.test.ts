@@ -275,6 +275,10 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
       [99, { expressId: 99, upperType: 'IFCSIUNIT', body: '(*,.LENGTHUNIT.,.MILLI.,.METRE.)', localOffset: 0 }],
       [98, { expressId: 98, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCLENGTHMEASURE(25.4),#99)', localOffset: 0 }],
       [97, { expressId: 97, upperType: 'IFCCONVERSIONBASEDUNIT', body: "(#1,.LENGTHUNIT.,'INCH',#98)", localOffset: 0 }],
+      [96, { expressId: 96, upperType: 'IFCSIUNIT', body: '(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.)', localOffset: 0 }],
+      [95, { expressId: 95, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#96)', localOffset: 0 }],
+      [94, { expressId: 94, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#95,-459.67)", localOffset: 0 }],
+      [93, { expressId: 93, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'BAD FAHRENHEIT',#95,$)", localOffset: 0 }],
     ]);
 
     const single = decodePropertyRecord({
@@ -312,6 +316,27 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
     }, unitRecs);
     assert.equal(singleUnresolved?.unit, '#999');
     assert.equal(singleUnresolved?.unitSiScale, undefined);
+
+    // Regression (#13194): IfcConversionBasedUnitWithOffset converts ConversionOffset to additive SI offset (-offset * siScale)
+    // and leaves records with unreadable offsets unresolved.
+    const singleFahr = decodePropertyRecord({
+      expressId: 17,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('SupplyTemp',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#94)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(singleFahr?.unit, '°F');
+    assert.ok(Math.abs((68 * (singleFahr?.unitSiScale ?? 0) + (singleFahr?.unitSiOffset ?? 0)) - 293.15) < 1e-6);
+
+    const singleBadOffset = decodePropertyRecord({
+      expressId: 18,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('BadTemp',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#93)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(singleBadOffset?.unit, '#93');
+    assert.equal(singleBadOffset?.unitSiScale, undefined);
+    assert.equal(singleBadOffset?.unitSiOffset, undefined);
 
     // Regression (#13194): IfcComplexProperty must not misread UsageName as a scalar value.
     const complex = decodePropertyRecord({
@@ -432,6 +457,40 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
     const resFoot = detectUnitsFromHeadTail(headOnly, tailFoot);
     assert.equal(resFoot.schema, 'IFC4');
     assert.equal(resFoot.lengthScale, 0.3048);
+
+    // Regression (#13194): tail slice starting inside a quoted STEP string must not invert quote parity and skip units.
+    const headBase = enc.encode("HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA;");
+    const tailMidStringFoot = enc.encode(
+      "end');\n#99=IFCUNITASSIGNMENT((#98));\n#98=IFCCONVERSIONBASEDUNIT(#97,.LENGTHUNIT.,'FOOT',#96);\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    assert.equal(detectUnitsFromHeadTail(headBase, tailMidStringFoot).lengthScale, 0.3048);
+    const tailMidStringMm = enc.encode(
+      "end');\n#1=IFCUNITASSIGNMENT((#2));\n#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    assert.equal(detectUnitsFromHeadTail(headBase, tailMidStringMm).lengthScale, 0.001);
+
+    // Regression (#13194): prefer IfcProject.UnitsInContext assignment over unreferenced IFCUNITASSIGNMENTs.
+    const headProjectUnits = enc.encode([
+      "HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA;",
+      '#1=IFCUNITASSIGNMENT((#2));',
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#10=IFCPROJECT('0ProjUnits000000000001',$,'P',$,$,$,$,(#11),#20);",
+      '#20=IFCUNITASSIGNMENT((#21));',
+      '#21=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    ].join('\n'));
+    assert.equal(detectUnitsFromHeadTail(headProjectUnits, new Uint8Array(0)).lengthScale, 0.001);
+
+    const headMissingProjectAssign = enc.encode([
+      "HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA;",
+      '#1=IFCUNITASSIGNMENT((#2));',
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#10=IFCPROJECT('0ProjUnits000000000002',$,'P',$,$,$,$,(#11),#999);",
+    ].join('\n'));
+    assert.equal(
+      detectUnitsFromHeadTail(headMissingProjectAssign, new Uint8Array(0)).lengthScale,
+      1.0,
+      'missing IfcProject.UnitsInContext must not adopt an unrelated IFCUNITASSIGNMENT',
+    );
   });
 });
 
@@ -753,6 +812,13 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     const savedHierarchy = store.spatialHierarchy!;
     store.setSpatialHierarchy({ ...savedHierarchy, truncated: true });
     assert.throws(() => store.getEntitiesByType('IfcBuildingStorey'), /truncated spatial hierarchy/);
+    // Regression (#13194): synthetic expressId 0 project root must be excluded from file-entity enumeration.
+    store.setSpatialHierarchy({
+      ...savedHierarchy,
+      project: { ...savedHierarchy.project, expressId: 0 },
+    });
+    assert.deepEqual(store.getEntitiesByType('IfcProject'), []);
+    assert.equal(store.getEntity(0), null);
     store.setSpatialHierarchy(savedHierarchy);
 
     // Pre-index hydration returns entity summary with empty psets.
@@ -863,13 +929,60 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.equal(bigStore.isEntityHydrated(1), false, '128 KiB UTF-16 names must trigger 4 MiB byte eviction');
     assert.equal(bigStore.isEntityHydrated(20), true);
 
-    // Hydrating >4 MiB entry #1020 must NOT evict existing LRU entry #20 or claim to fit in LRU.
+    // Hydrating >4 MiB entry #1020 must NOT evict existing LRU entry #20 or claim to fit in LRU,
+    // and must stay readable while selected even if another normal entity finishes hydrating (#13194).
+    bigStore.setActiveEntity(1020);
     const huge = await bigStore.hydrateEntityAsync(1020);
     assert.ok(huge && huge.approxBytes > 4 * 1024 * 1024);
     assert.equal(bigStore.isEntityHydrated(20), true, 'oversized entry must not evict existing LRU entries');
     assert.equal(bigStore.isEntityHydrated(1020), false, 'oversized entry must not be counted as LRU-cached');
     assert.equal(bigStore.getEntity(1020)?.attributes[2], 'HugeWall', 'active panel must still read oversized entry');
     assert.equal(bigStore.getProperties(1020)[0]?.properties.length, 3);
+    // Overlapping normal hydration for entity #1 must not wipe active oversized selection #1020.
+    await bigStore.hydrateEntityAsync(1);
+    assert.equal(bigStore.getEntity(1020)?.attributes[2], 'HugeWall', 'overlapping hydration must preserve active oversized selection');
+    assert.equal(bigStore.getProperties(1020)[0]?.properties.length, 3);
+    // Moving selection away releases the oversized slot and notifies observers of the dropped ID.
+    const dropEvents: Array<number | undefined> = [];
+    const unsubDrop = bigStore.onHydrationChange((evt) => {
+      if (evt?.kind === 'hydrated') dropEvents.push(evt.expressId);
+    });
+    bigStore.setActiveEntity(1);
+    unsubDrop();
+    assert.equal(bigStore.getEntity(1020), null, 'moving selection away must release oversized entry');
+    assert.ok(dropEvents.includes(1020), 'dropping oversized entry must notify listeners for that expressId');
+
+    // Regression (#13194): cumulative child-hydration working-memory byte cap stops reads early and flags setsTruncated.
+    const capFile = new SparseVirtualFile(24 * 1024 * 1024);
+    const capBlocks = new EntityBlockIndex();
+    const text500k = 'Z'.repeat(500 * 1024);
+    const bigPropRefs: string[] = [];
+    let capCursor = 0;
+    for (let i = 0; i < 12; i++) {
+      const pid = 2000 + i;
+      const n = capFile.put(capCursor, `#${pid}=IFCPROPERTYSINGLEVALUE('Huge${i}',$,IFCTEXT('${text500k}'),$);\n`);
+      capBlocks.appendBatch(new Uint32Array([pid]), new Uint32Array([pid]), new Uint32Array([capCursor]), new Uint32Array([0]), new Uint32Array([n]));
+      capCursor += n;
+      bigPropRefs.push(`#${pid}`);
+    }
+    const capMetaLen = capFile.put(
+      capCursor,
+      `#3000=IFCPROPERTYSET('0CapPset00000000000001',$,'Pset_Capped',$,(${bigPropRefs.join(',')}));\n#3001=IFCWALL('0CapWall00000000000001',$,'CappedWall',$,$,#1,#2,$);\n`,
+    );
+    capBlocks.appendBatch(new Uint32Array([3000]), new Uint32Array([3001]), new Uint32Array([capCursor]), new Uint32Array([0]), new Uint32Array([capMetaLen]));
+    capBlocks.finalize();
+    const capStore = new UnboundedDataStore(capFile, capBlocks, {
+      lookupGuid: async () => [],
+      lookupEntityRels: async (id) => (id === 3001 ? { psetIds: [3000], typeIds: [] } : { psetIds: [], typeIds: [] }),
+    });
+    capStore.updateIndex(capBlocks, 14, 1);
+    const slicesBefore = capFile.sliceCalls;
+    const capped = await capStore.hydrateEntityAsync(3001);
+    assert.ok(capped);
+    assert.equal(capped.setsTruncated, true, 'cumulative batch byte cap must explicitly flag setsTruncated');
+    assert.equal(capStore.isEntitySetsTruncated(3001), true);
+    assert.ok((capped.propertySets[0]?.properties.length ?? 0) < 12, 'must stop collecting child records before exceeding 8 MiB working cap');
+    assert.ok(capFile.sliceCalls - slicesBefore < 12, 'must stop slicing additional blocks once working-memory byte cap is reached');
 
     // Regression (#13194): child ID cap applies to distinct record IDs, not duplicate references across sets.
     const dedupLines: string[] = [`#1=IFCWALL('0DedupWall000000000001',$,'DedupWall',$,$,#9,#9,$);`];

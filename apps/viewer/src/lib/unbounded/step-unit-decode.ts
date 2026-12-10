@@ -11,6 +11,7 @@
 import {
   parseRefList,
   scanStepRecordsBytes,
+  scanStepRecordsBytesWithState,
   splitStepArgs,
   stripStepComments,
   unescapeStepString,
@@ -74,6 +75,7 @@ const CONVERSION_UNIT_SYMBOLS: Readonly<Record<string, string>> = {
 };
 
 const UNIT_RECORD_TYPES = new Set([
+  'IFCPROJECT',
   'IFCUNITASSIGNMENT',
   'IFCSIUNIT',
   'IFCCONVERSIONBASEDUNIT',
@@ -149,12 +151,14 @@ export function resolveExplicitUnit(
     const base = baseId ? resolveExplicitUnit(baseId, unitRecs, depth + 1) : null;
     if (factor === null || factor <= 0 || !base || base.siScale === undefined) return null;
     const symbol = CONVERSION_UNIT_SYMBOLS[rawName.toUpperCase()] ?? (rawName || base.symbol);
-    const offset = rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? parseMeasureNumeric(args[4]) : null;
-    return {
-      symbol,
-      siScale: factor * base.siScale,
-      ...(offset !== null ? { siOffset: offset } : {}),
-    };
+    const siScale = factor * base.siScale;
+    if (rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
+      const rawOffset = parseMeasureNumeric(args[4]);
+      if (rawOffset === null) return null;
+      // IFC ConversionOffset is the origin shift in unit space: si = (value - offset) * siScale = value * siScale + (-offset * siScale).
+      return { symbol, siScale, siOffset: -rawOffset * siScale };
+    }
+    return { symbol, siScale };
   }
   if (rec.upperType === 'IFCMONETARYUNIT') {
     const currency = args[0] ? unescapeStepString(args[0]).trim() : '';
@@ -196,6 +200,27 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   return Array.from(ids);
 }
 
+function scanTailUnitRecords(tailBytes: Uint8Array, out: Map<number, DecodedStepRecord>): void {
+  const firstPass = new Map<number, DecodedStepRecord>();
+  const st = scanStepRecordsBytesWithState(tailBytes, {
+    targetTypes: UNIT_RECORD_TYPES,
+    onRecord: (rec) => { firstPass.set(rec.expressId, rec); },
+  });
+  if (!st.endedInQuote) {
+    for (const [k, v] of firstPass) out.set(k, v);
+    return;
+  }
+  // Tail slice began inside a quoted STEP string (odd apostrophe parity to EOF); rescan from inQuote=true.
+  const retry = new Map<number, DecodedStepRecord>();
+  const st2 = scanStepRecordsBytesWithState(tailBytes, {
+    targetTypes: UNIT_RECORD_TYPES,
+    initialInQuote: true,
+    initialAtRecordBoundary: false,
+    onRecord: (rec) => { retry.set(rec.expressId, rec); },
+  });
+  for (const [k, v] of (st2.endedInQuote ? firstPass : retry)) out.set(k, v);
+}
+
 /** Fast lexical unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */
 export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8Array): {
   lengthScale: number;
@@ -208,20 +233,34 @@ export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8A
     captureHeaderSchema: true,
     onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
   }) ?? 'IFC4';
-  if (tailBytes.byteLength > 0) {
-    scanStepRecordsBytes(tailBytes, {
-      targetTypes: UNIT_RECORD_TYPES,
-      onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
-    });
+  if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs);
+
+  // Prefer the IFCUNITASSIGNMENT explicitly referenced by IfcProject.UnitsInContext (arg[8]).
+  let projectAssignId: number | null = null;
+  for (const rec of unitRecs.values()) {
+    if (rec.upperType === 'IFCPROJECT') {
+      projectAssignId = parseExplicitUnitRef(splitStepArgs(rec.body)[8]).refId;
+      if (projectAssignId !== null) break;
+    }
   }
 
   const assignedIds = new Set<number>();
-  for (const rec of unitRecs.values()) {
-    if (rec.upperType === 'IFCUNITASSIGNMENT') {
-      for (const id of parseRefList(splitStepArgs(rec.body)[0])) assignedIds.add(id);
+  let projectAssignMissing = false;
+  if (projectAssignId !== null) {
+    const assignRec = unitRecs.get(projectAssignId);
+    if (assignRec?.upperType === 'IFCUNITASSIGNMENT') {
+      for (const id of parseRefList(splitStepArgs(assignRec.body)[0])) assignedIds.add(id);
+    } else {
+      projectAssignMissing = true;
+    }
+  } else {
+    for (const rec of unitRecs.values()) {
+      if (rec.upperType === 'IFCUNITASSIGNMENT') {
+        for (const id of parseRefList(splitStepArgs(rec.body)[0])) assignedIds.add(id);
+      }
     }
   }
-  const isAssigned = (id: number) => assignedIds.size === 0 || assignedIds.has(id);
+  const isAssigned = (id: number) => !projectAssignMissing && (assignedIds.size === 0 || assignedIds.has(id));
 
   let lengthScale: number | null = null;
   let angleScale: number | null = null;

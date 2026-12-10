@@ -79,13 +79,15 @@ export class SegmentedTileCacheRing {
       const diskGen = readSegHeaderGen(h);
       const saved = state.segSizes[i];
       const savedGen = state.segGens?.[i];
-      const genMatches = typeof savedGen === 'number' && Number.isSafeInteger(savedGen) && savedGen > 0 && diskGen === savedGen;
+      const savedGenFloor = typeof savedGen === 'number' && Number.isSafeInteger(savedGen) && savedGen > 0 ? savedGen : 0;
+      const genMatches = savedGenFloor > 0 && diskGen === savedGenFloor;
       if (genMatches && typeof saved === 'number' && Number.isSafeInteger(saved) && saved >= SEG_HEADER_BYTES && saved <= h.getSize()) {
         this.segGens[i] = diskGen;
         this.segSizes[i] = saved;
         validSeg[i] = 1;
       } else {
-        this.segGens[i] = diskGen;
+        // Retain the saved generation as a recovery lower bound so a corrupt/missing disk header never reuses a stale generation.
+        this.segGens[i] = Math.max(diskGen, savedGenFloor);
         this.segSizes[i] = diskGen > 0 ? h.getSize() : 0;
       }
     }
@@ -172,25 +174,27 @@ export class SegmentedTileCacheRing {
   private rotateSegment(): boolean {
     const victim = (this.activeSeg + 1) % this.handles.length;
     const nextGen = ((this.segGens[victim]! + 1) >>> 0) || 1;
+    const h = this.handles[victim]!;
     try {
-      const h = this.handles[victim]!;
       h.truncate(0);
-      if (h.write(encodeSegHeader(nextGen), { at: 0 }) !== SEG_HEADER_BYTES) return false;
     } catch {
-      // swallow-ok: preserve active segment and existing index entries if truncation/header write fails
+      // swallow-ok: truncation failed, so existing victim bytes and index entries stay intact
       return false;
     }
-    this.activeSeg = victim;
+    // Truncation already deleted victim's old payloads: invalidate victim entries and advance generation immediately.
+    this.segSizes[victim] = 0;
     this.segGens[victim] = nextGen;
-    this.segSizes[victim] = SEG_HEADER_BYTES;
     this.rotations++;
     for (const [id, loc] of this.index) {
       if (loc.seg === victim) this.index.delete(id);
     }
     try {
-      this.handles[victim]!.flush();
+      if (h.write(encodeSegHeader(nextGen), { at: 0 }) !== SEG_HEADER_BYTES) return false;
+      this.activeSeg = victim;
+      this.segSizes[victim] = SEG_HEADER_BYTES;
+      h.flush();
     } catch {
-      // swallow-ok: victim already truncated with bumped generation; report rotation failure to caller
+      // swallow-ok: victim entries already invalidated with bumped generation; report rotation failure to caller
       return false;
     }
     return true;

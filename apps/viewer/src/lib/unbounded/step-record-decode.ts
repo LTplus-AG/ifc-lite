@@ -91,21 +91,30 @@ export interface StepScanOptions {
   targetIds?: ReadonlySet<number>;
   targetTypes?: ReadonlySet<string>;
   captureHeaderSchema?: boolean;
+  initialInQuote?: boolean;
+  initialInComment?: boolean;
+  initialAtRecordBoundary?: boolean;
   onRecord: (rec: DecodedStepRecord) => boolean | void;
+}
+
+export interface StepScanStateResult {
+  schema: string | null;
+  endedInQuote: boolean;
+  endedInComment: boolean;
 }
 
 /**
  * Shared byte-aligned lexical STEP scanner: respects `'...'` strings (with `''`
  * escapes) and `/* ... *\/` comments, emits exact byte offsets and UTF-8 bodies,
- * and optionally captures header `FILE_SCHEMA(('...'))`.
+ * and returns final lexical state so mid-file slices can verify quote parity.
  */
-export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {
+export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanOptions): StepScanStateResult {
   let schema: string | null = null;
   const len = bytes.length;
   let i = 0;
-  let inQuote = false;
-  let inComment = false;
-  let atRecordBoundary = true;
+  let inQuote = Boolean(opts.initialInQuote);
+  let inComment = Boolean(opts.initialInComment);
+  let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
 
   while (i < len) {
     const ch = bytes[i]!;
@@ -172,7 +181,7 @@ export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): 
               if (endSemi !== -1) {
                 const body = UTF8_DECODER.decode(bytes.subarray(p, endSemi));
                 const stop = opts.onRecord({ expressId: idVal, upperType, body, localOffset: start });
-                if (stop === true) return schema;
+                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment };
                 i = endSemi + 1;
                 atRecordBoundary = true;
                 continue;
@@ -185,7 +194,11 @@ export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): 
     atRecordBoundary = false;
     i++;
   }
-  return schema;
+  return { schema, endedInQuote: inQuote, endedInComment: inComment };
+}
+
+export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {
+  return scanStepRecordsBytesWithState(bytes, opts).schema;
 }
 
 /**

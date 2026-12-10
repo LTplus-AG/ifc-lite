@@ -22,6 +22,7 @@ export interface AsyncHydratingDataStore {
   hydrateEntityAsync(expressId: number): Promise<unknown>;
   isEntityHydrated?: (expressId: number) => boolean;
   onHydrationChange?: (listener: (event?: HydrationChangeEvent) => void) => () => void;
+  setActiveEntity?: (expressId: number | null) => void;
 }
 
 export function isAsyncHydratingDataStore(value: unknown): value is AsyncHydratingDataStore {
@@ -36,8 +37,13 @@ export function useUnboundedEntityHydration(
 ): number {
   const [rev, setRev] = useState(0);
   useEffect(() => {
-    if (!expressId || !isAsyncHydratingDataStore(dataStore)) return;
+    if (!isAsyncHydratingDataStore(dataStore)) return;
+    if (!expressId) {
+      dataStore.setActiveEntity?.(null);
+      return;
+    }
     let cancelled = false;
+    dataStore.setActiveEntity?.(expressId);
     const triggerHydrate = () => {
       void dataStore.hydrateEntityAsync(expressId).then(
         () => { if (!cancelled) setRev((r) => r + 1); },
@@ -58,6 +64,7 @@ export function useUnboundedEntityHydration(
     return () => {
       cancelled = true;
       unsubscribe?.();
+      dataStore.setActiveEntity?.(null);
     };
   }, [dataStore, expressId]);
   return rev;

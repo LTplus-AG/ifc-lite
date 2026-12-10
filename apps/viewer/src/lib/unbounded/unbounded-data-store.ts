@@ -15,36 +15,18 @@
  */
 
 import {
-  EntityTableBuilder,
-  IfcTypeEnumToString,
-  PropertyTableBuilder,
-  QuantityTableBuilder,
-  RelationshipGraphBuilder,
-  StringTable,
-  type IfcEntity,
-  type PropertySet,
-  type QuantitySet,
-  type SpatialHierarchy,
-  type SpatialNode,
+  EntityTableBuilder, IfcTypeEnumToString, PropertyTableBuilder, QuantityTableBuilder,
+  RelationshipGraphBuilder, StringTable,
+  type IfcEntity, type PropertySet, type QuantitySet, type SpatialHierarchy, type SpatialNode,
 } from '@ifc-lite/data';
-import {
-  EMPTY_SOURCE_BYTES,
-  type IfcDataStore,
-} from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
-import {
-  findStepRecordInBlock,
-  findStepRecordsInBlock,
-  type DecodedStepRecord,
-} from './step-record-decode.js';
+import { findStepRecordInBlock, findStepRecordsInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
-  decodeEntitySummary,
-  estimateHydratedEntryBytes,
-  hydrateEntitySets,
-  type HydratedEntry,
-  type UnboundedEntitySummary,
+  decodeEntitySummary, estimateHydratedEntryBytes, hydrateEntitySets, MAX_HYDRATION_BATCH_BYTES,
+  type BudgetedRecordBatchResult, type HydratedEntry, type UnboundedEntitySummary,
 } from './unbounded-hydration-extract.js';
 
 export type { HydratedEntry, UnboundedEntitySummary } from './unbounded-hydration-extract.js';
@@ -92,6 +74,7 @@ export class UnboundedDataStore implements IfcDataStore {
   private readonly hydrated = new Map<number, HydratedEntry>();
   /** Active single-slot fallback for an entry whose retained bytes exceed `MAX_HYDRATED_BYTES`. */
   private activeOversized: { uid: number; entry: HydratedEntry } | null = null;
+  private activeEntityId: number | null = null;
   private readonly inFlight = new Map<string, Promise<HydratedEntry | null>>();
   private readonly spatialMeta = new Map<number, { name: string; type: string }>();
   private hydratedBytes = 0;
@@ -191,9 +174,22 @@ export class UnboundedDataStore implements IfcDataStore {
   isIndexReady(): boolean { return this.indexReady; }
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
+  isEntitySetsTruncated(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.setsTruncated); }
+
+  /** Track active panel selection so an oversized entry stays readable until selection moves away. */
+  setActiveEntity(expressId: number | null): void {
+    const next = expressId ? (expressId >>> 0) : null;
+    this.activeEntityId = next;
+    if (this.activeOversized && this.activeOversized.uid !== next) {
+      const dropped = this.activeOversized.uid;
+      this.activeOversized = null;
+      this.notifyHydrationListeners({ kind: 'hydrated', expressId: dropped });
+    }
+  }
 
   getEntity(expressId: number): IfcEntity | null {
     const uid = expressId >>> 0;
+    if (uid === 0) return null;
     const h = this.getCached(uid);
     if (h) return projectSummaryToIfcEntity(h.entity);
     const meta = this.spatialMeta.get(uid);
@@ -208,19 +204,14 @@ export class UnboundedDataStore implements IfcDataStore {
   getEntitiesByType(typeName: string): IfcEntity[] {
     const upper = typeName.toUpperCase();
     if (!SPATIAL_TREE_TYPES.has(upper)) {
-      throw new Error(
-        `UnboundedDataStore.getEntitiesByType('${typeName}') is unsupported for non-spatial types in O(1)-RAM streaming mode`,
-      );
+      throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') is unsupported for non-spatial types in O(1)-RAM streaming mode`);
     }
-    if (!this.spatialHierarchy) {
-      throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') requires spatialHierarchy to be loaded`);
-    }
-    if (this.spatialHierarchy.truncated) {
-      throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') cannot enumerate a truncated spatial hierarchy`);
-    }
+    if (!this.spatialHierarchy) throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') requires spatialHierarchy to be loaded`);
+    if (this.spatialHierarchy.truncated) throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') cannot enumerate a truncated spatial hierarchy`);
     const out: IfcEntity[] = [];
     for (const [id, meta] of this.spatialMeta) {
-      if (meta.type.toUpperCase() !== upper) continue;
+      // Exclude synthetic fallback navigation root (expressId 0) from file-entity enumeration.
+      if (id === 0 || meta.type.toUpperCase() !== upper) continue;
       const entity = this.getEntity(id);
       if (entity) out.push(entity);
     }
@@ -252,28 +243,39 @@ export class UnboundedDataStore implements IfcDataStore {
     return null;
   }
 
-  /** Coalesced batch fetch for multiple `expressId`s (property sets + values). */
-  async fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, DecodedStepRecord>> {
-    const result = new Map<number, DecodedStepRecord>();
-    if (ids.length === 0) return result;
+  /** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. */
+  async fetchStepRecordsBatchBudgeted(
+    ids: readonly number[],
+    maxBytes = MAX_HYDRATION_BATCH_BYTES,
+  ): Promise<BudgetedRecordBatchResult> {
+    const records = new Map<number, DecodedStepRecord>();
+    if (ids.length === 0) return { records, usedBytes: 0, truncated: false };
     const remaining = new Set<number>();
-    for (const v of ids) {
-      const uid = v >>> 0;
-      if (uid > 0) remaining.add(uid);
-    }
-    if (remaining.size === 0) return result;
+    for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
+    if (remaining.size === 0) return { records, usedBytes: 0, truncated: false };
     const sorted = Uint32Array.from(remaining).sort((a, b) => a - b);
     const spans = this.blocks.coalesceSpansForSortedIds(sorted);
+    let usedBytes = 0;
+    let truncated = false;
     for (const sp of spans) {
-      if (remaining.size === 0) break;
-      if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) continue;
+      if (remaining.size === 0 || truncated) break;
+      if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) { truncated = true; continue; }
+      if (usedBytes >= maxBytes) { truncated = true; break; }
       const bytes = new Uint8Array(await this.file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer());
       for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
-        result.set(id, rec);
+        const recBytes = rec.body.length * 2 + 128;
+        if (usedBytes + recBytes > maxBytes) { truncated = true; break; }
+        records.set(id, rec);
         remaining.delete(id);
+        usedBytes += recBytes;
       }
     }
-    return result;
+    return { records, usedBytes, truncated };
+  }
+
+  /** Coalesced batch fetch for multiple `expressId`s (property sets + values). */
+  async fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, DecodedStepRecord>> {
+    return (await this.fetchStepRecordsBatchBudgeted(ids)).records;
   }
 
   async getEntityAsync(expressId: number): Promise<UnboundedEntitySummary | null> {
@@ -338,25 +340,31 @@ export class UnboundedDataStore implements IfcDataStore {
       ? await this.opfs.lookupEntityRels(uid)
       : { psetIds: [], typeIds: [] };
 
-    const { propertySets, quantitySets } = await hydrateEntitySets(
+    const { propertySets, quantitySets, setsTruncated } = await hydrateEntitySets(
       psetIds,
       typeIds,
-      (ids) => this.fetchStepRecordsBatch(ids),
+      (ids, maxBytes) => this.fetchStepRecordsBatchBudgeted(ids, maxBytes),
     );
 
     const approxBytes = estimateHydratedEntryBytes(entity, propertySets, quantitySets);
-    const entry: HydratedEntry = { entity, propertySets, quantitySets, approxBytes };
+    const entry: HydratedEntry = {
+      entity, propertySets, quantitySets, approxBytes,
+      ...(setsTruncated ? { setsTruncated } : {}),
+    };
 
     if (this.hydrationGeneration !== gen) return entry;
 
     if (approxBytes > MAX_HYDRATED_BYTES) {
-      // Keep existing LRU entries intact and expose the oversized result only as the active selection.
-      this.activeOversized = { uid, entry };
+      // Preserve an already-pinned selected oversized entity if a different background entity finishes oversized.
+      if (!this.activeOversized || this.activeEntityId === null || this.activeOversized.uid !== this.activeEntityId || uid === this.activeEntityId) {
+        const prevUid = this.activeOversized?.uid;
+        this.activeOversized = { uid, entry };
+        if (prevUid !== undefined && prevUid !== uid) this.notifyHydrationListeners({ kind: 'hydrated', expressId: prevUid });
+      }
       this.notifyHydrationListeners({ kind: 'hydrated', expressId: uid });
       return entry;
     }
 
-    this.activeOversized = null;
     while (this.hydrated.size >= MAX_HYDRATED_ENTITIES || this.hydratedBytes + approxBytes > MAX_HYDRATED_BYTES) {
       const oldestKey = this.hydrated.keys().next().value;
       if (oldestKey === undefined) break;

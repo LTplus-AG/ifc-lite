@@ -8,32 +8,16 @@
  */
 
 import {
-  expandTypeNamesToDescendants,
-  PropertyValueType,
-  QuantityType,
-  type Property,
-  type PropertySet,
-  type PropertyValue,
-  type Quantity,
-  type QuantitySet,
+  expandTypeNamesToDescendants, PropertyValueType, QuantityType,
+  type Property, type PropertySet, type PropertyValue, type Quantity, type QuantitySet,
 } from '@ifc-lite/data';
+import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '@ifc-lite/parser';
 import {
-  mergeInheritedPropertySets,
-  mergeInheritedQuantitySets,
-} from '@ifc-lite/parser';
-import {
-  parseRefList,
-  splitStepArgs,
-  stripStepComments,
-  toIfcPascalType,
-  unescapeStepString,
+  parseRefList, splitStepArgs, stripStepComments, toIfcPascalType, unescapeStepString,
   type DecodedStepRecord,
 } from './step-record-decode.js';
 import {
-  collectExplicitUnitRefs,
-  collectNextUnitHopRefs,
-  parseExplicitUnitRef,
-  resolveExplicitUnit,
+  collectExplicitUnitRefs, collectNextUnitHopRefs, parseExplicitUnitRef, resolveExplicitUnit,
 } from './step-unit-decode.js';
 
 const QUANTITY_TYPE_BY_UPPER: Record<string, QuantityType> = {
@@ -216,6 +200,8 @@ export interface HydratedEntry {
   propertySets: PropertySet[];
   quantitySets: QuantitySet[];
   approxBytes: number;
+  /** True when working-memory byte budget or definition/child caps truncated set hydration. */
+  setsTruncated?: true;
 }
 
 export function decodeEntitySummary(
@@ -283,44 +269,68 @@ export function extractSetsFromRecords(
 
 const MAX_DEFS_PER_ENTITY = 128;
 const MAX_CHILDREN_PER_ENTITY = 2048;
+/** Cumulative decoded-record working-memory cap (UTF-16 bytes) across one entity's hydration. */
+export const MAX_HYDRATION_BATCH_BYTES = 8 * 1024 * 1024;
 
-/** Fetch type-inherited sets, nested definition sets, distinct children, and explicit unit records. */
+export interface BudgetedRecordBatchResult {
+  records: Map<number, DecodedStepRecord>;
+  usedBytes: number;
+  truncated: boolean;
+}
+
+/** Fetch type-inherited sets, nested definition sets, distinct children, and explicit unit records under a byte budget. */
 export async function hydrateEntitySets(
   ownPsetIds: readonly number[],
   typeIds: readonly number[],
-  fetchBatch: (ids: readonly number[]) => Promise<Map<number, DecodedStepRecord>>,
-): Promise<{ propertySets: PropertySet[]; quantitySets: QuantitySet[] }> {
+  fetchBatch: (ids: readonly number[], maxBytes: number) => Promise<BudgetedRecordBatchResult>,
+  maxBatchBytes = MAX_HYDRATION_BATCH_BYTES,
+): Promise<{ propertySets: PropertySet[]; quantitySets: QuantitySet[]; setsTruncated?: true }> {
+  let remainingBytes = maxBatchBytes;
+  let truncated = false;
+  const fetchBounded = async (ids: readonly number[]): Promise<Map<number, DecodedStepRecord>> => {
+    if (ids.length === 0) return new Map();
+    if (remainingBytes <= 0) { truncated = true; return new Map(); }
+    const res = await fetchBatch(ids, remainingBytes);
+    remainingBytes = Math.max(0, remainingBytes - res.usedBytes);
+    if (res.truncated) truncated = true;
+    return res.records;
+  };
+
   const ownDefSet = new Set<number>();
   for (const pid of ownPsetIds) {
-    if (ownDefSet.size >= MAX_DEFS_PER_ENTITY) break;
+    if (ownDefSet.size >= MAX_DEFS_PER_ENTITY) { if (!ownDefSet.has(pid)) truncated = true; continue; }
     ownDefSet.add(pid);
   }
   const ownDefIds = Array.from(ownDefSet);
   const inheritedDefSet = new Set<number>();
   if (typeIds.length > 0) {
-    const typeRecs = await fetchBatch(typeIds.slice(0, 16));
+    if (typeIds.length > 16) truncated = true;
+    const typeRecs = await fetchBounded(typeIds.slice(0, 16));
     for (const tid of typeIds.slice(0, 16)) {
       const trec = typeRecs.get(tid >>> 0);
       if (!trec) continue;
       for (const pid of parseRefList(splitStepArgs(trec.body)[5])) {
-        if (inheritedDefSet.size >= MAX_DEFS_PER_ENTITY) break;
+        if (inheritedDefSet.size >= MAX_DEFS_PER_ENTITY) { if (!inheritedDefSet.has(pid)) truncated = true; continue; }
         inheritedDefSet.add(pid);
       }
     }
   }
   const inheritedDefIds = Array.from(inheritedDefSet);
-  const allDefIds = Array.from(new Set([...ownDefIds, ...inheritedDefIds])).slice(0, MAX_DEFS_PER_ENTITY * 2);
-  const defRecs = await fetchBatch(allDefIds);
+  const combinedDefIds = Array.from(new Set([...ownDefIds, ...inheritedDefIds]));
+  if (combinedDefIds.length > MAX_DEFS_PER_ENTITY * 2) truncated = true;
+  const defRecs = await fetchBounded(combinedDefIds.slice(0, MAX_DEFS_PER_ENTITY * 2));
 
   const extraDefIds = new Set<number>();
   for (const drec of defRecs.values()) {
     if (drec.upperType !== 'IFCPROPERTYSETDEFINITIONSET') continue;
     for (const sub of parseRefList(splitStepArgs(drec.body)[0])) {
-      if (!defRecs.has(sub) && extraDefIds.size < MAX_DEFS_PER_ENTITY) extraDefIds.add(sub);
+      if (defRecs.has(sub)) continue;
+      if (extraDefIds.size >= MAX_DEFS_PER_ENTITY) { if (!extraDefIds.has(sub)) truncated = true; continue; }
+      extraDefIds.add(sub);
     }
   }
   if (extraDefIds.size > 0) {
-    for (const [k, v] of await fetchBatch(Array.from(extraDefIds))) defRecs.set(k, v);
+    for (const [k, v] of await fetchBounded(Array.from(extraDefIds))) defRecs.set(k, v);
   }
 
   const childIdSet = new Set<number>();
@@ -330,19 +340,18 @@ export async function hydrateEntitySets(
       ? parseRefList(dArgs[4])
       : (drec.upperType === 'IFCELEMENTQUANTITY' ? parseRefList(dArgs[5]) : []);
     for (const cid of list) {
-      if (childIdSet.size >= MAX_CHILDREN_PER_ENTITY) break;
+      if (childIdSet.size >= MAX_CHILDREN_PER_ENTITY) { if (!childIdSet.has(cid)) truncated = true; continue; }
       childIdSet.add(cid);
     }
-    if (childIdSet.size >= MAX_CHILDREN_PER_ENTITY) break;
   }
-  const childRecs = await fetchBatch(Array.from(childIdSet));
+  const childRecs = await fetchBounded(Array.from(childIdSet));
 
   const initialUnitIds = collectExplicitUnitRefs(childRecs);
-  const unitRecs = initialUnitIds.length > 0 ? await fetchBatch(initialUnitIds) : new Map<number, DecodedStepRecord>();
+  const unitRecs = await fetchBounded(initialUnitIds);
   for (let hop = 0; hop < 2 && unitRecs.size > 0; hop++) {
     const nextIds = collectNextUnitHopRefs(unitRecs);
     if (nextIds.length === 0) break;
-    for (const [k, v] of await fetchBatch(nextIds)) unitRecs.set(k, v);
+    for (const [k, v] of await fetchBounded(nextIds)) unitRecs.set(k, v);
   }
 
   const own = extractSetsFromRecords(ownDefIds, defRecs, childRecs, unitRecs);
@@ -350,12 +359,11 @@ export async function hydrateEntitySets(
   return {
     propertySets: mergeInheritedPropertySets(own.propertySets, inherited.propertySets),
     quantitySets: mergeInheritedQuantitySets(own.quantitySets, inherited.quantitySets),
+    ...(truncated ? { setsTruncated: true as const } : {}),
   };
 }
 
-function utf16Bytes(s: string | null | undefined): number {
-  return s ? s.length * 2 : 0;
-}
+const utf16Bytes = (s: string | null | undefined): number => (s ? s.length * 2 : 0);
 
 /** Estimate retained JS heap bytes for one hydrated entity including all string and list payloads. */
 export function estimateHydratedEntryBytes(
@@ -363,29 +371,19 @@ export function estimateHydratedEntryBytes(
   propertySets: readonly PropertySet[],
   quantitySets: readonly QuantitySet[],
 ): number {
-  let bytes = 256
-    + utf16Bytes(entity.type)
-    + utf16Bytes(entity.upperType)
-    + utf16Bytes(entity.globalId)
-    + utf16Bytes(entity.name)
-    + utf16Bytes(entity.description)
-    + utf16Bytes(entity.objectType)
-    + utf16Bytes(entity.tag);
+  let bytes = 256 + utf16Bytes(entity.type) + utf16Bytes(entity.upperType) + utf16Bytes(entity.globalId)
+    + utf16Bytes(entity.name) + utf16Bytes(entity.description) + utf16Bytes(entity.objectType) + utf16Bytes(entity.tag);
   for (const ps of propertySets) {
     bytes += 128 + utf16Bytes(ps.name) + utf16Bytes(ps.globalId);
     for (const p of ps.properties) {
       bytes += 96 + utf16Bytes(p.name) + utf16Bytes(p.dataType) + utf16Bytes(p.unit) + utf16Bytes(p.structure);
       if (typeof p.value === 'string') bytes += utf16Bytes(p.value);
-      if (p.values) {
-        for (const v of p.values) bytes += 16 + utf16Bytes(v);
-      }
+      if (p.values) for (const v of p.values) bytes += 16 + utf16Bytes(v);
     }
   }
   for (const qs of quantitySets) {
     bytes += 128 + utf16Bytes(qs.name) + utf16Bytes(qs.globalId);
-    for (const q of qs.quantities) {
-      bytes += 80 + utf16Bytes(q.name) + utf16Bytes(q.unit) + utf16Bytes(q.explicitUnit) + utf16Bytes(q.formula);
-    }
+    for (const q of qs.quantities) bytes += 80 + utf16Bytes(q.name) + utf16Bytes(q.unit) + utf16Bytes(q.explicitUnit) + utf16Bytes(q.formula);
   }
   return bytes;
 }

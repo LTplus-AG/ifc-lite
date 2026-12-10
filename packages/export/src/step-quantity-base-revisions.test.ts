@@ -110,30 +110,53 @@ describe('a set the quantity base revises for a loaded element', () => {
   });
 });
 
-describe('a refreshed set beside a second set of the same name', () => {
-  const TWIN_IFC = IFC.replace('ENDSEC;\nEND-ISO', `#80=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuZ',$,'${SET}',$,$,(#81));
-#81=IFCQUANTITYCOUNT('Fixings',$,$,2.,$);
-#82=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSv0',$,$,$,(#8),#80);
-ENDSEC;
-END-ISO`);
+describe('re-deriving one of two quantity sets that share a name', () => {
+  /** GlobalId of #60, the set the base re-derives. */
+  const DERIVED_GUID = '0OSuGGYUFyIf0LtE29OSuV';
+  /** The wall's second `${SET}`: a different set that happens to carry the same name. */
+  const NAMESAKE = [
+    `#90=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSv8',$,'${SET}',$,$,(#91,#92));`,
+    `#91=IFCQUANTITYAREA('NetSideArea',$,$,11.25,$);`,
+    `#92=IFCQUANTITYLENGTH('Width',$,$,0.3,$);`,
+    `#93=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSv9',$,$,$,(#8),#90);`,
+  ];
+  const dataEnd = IFC.lastIndexOf('ENDSEC;');
+  const model = `${IFC.slice(0, dataEnd)}${NAMESAKE.join('\n')}\n${IFC.slice(dataEnd)}`;
 
-  it('reaches the file once, and the second set keeps its own values', async () => {
-    const store = await parse(TWIN_IFC);
+  /** The export of a view whose base re-derives #60 alone, matched by GlobalId rather than by name. */
+  async function exportWithOneSetRederived(): Promise<IfcDataStore> {
+    const store = await parse(model);
     const view = new MutablePropertyView(null, 'm');
-    // The first set refreshed by identity, as `withRefreshedBaseQuantities` does; the twin as the file has it.
-    view.setQuantityExtractor((id) => {
-      const own = extractQuantitiesOnDemand(store, id);
-      if (id !== WALL) return own;
-      const first = own.findIndex((s) => s.name === SET);
-      return own.map((s, i) => (i === first
-        ? { ...s, quantities: [{ name: 'Height', type: QuantityType.Length, value: 4 }, { name: 'GrossVolume', type: QuantityType.Volume, value: 6.4 }] }
-        : s));
-    });
+    view.setQuantityExtractor((id) => extractQuantitiesOnDemand(store, id).map((set) => (id === WALL && set.globalId === DERIVED_GUID
+      ? { ...set, quantities: [{ name: 'Height', type: QuantityType.Length, value: 3.5 }, { name: 'GrossVolume', type: QuantityType.Volume, value: 5.6 }] }
+      : set)));
     view.setQuantityBaseRevisions(() => [{ entityId: WALL, setName: SET }]);
-    const reopened = await parse(new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content));
-    const sets = extractQuantitiesOnDemand(reopened, WALL).filter((s) => s.name === SET);
-    expect(sets).toHaveLength(2);
-    expect(sets.map((s) => Object.fromEntries(s.quantities.map((q) => [q.name, q.value])))).toEqual(
-      expect.arrayContaining([{ Height: 4, GrossVolume: 6.4 }, { Fixings: 2 }]));
+    const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    return parse(text);
+  }
+
+  const valuesBySet = (store: IfcDataStore) => extractQuantitiesOnDemand(store, WALL)
+    .filter((s) => s.name === SET)
+    .map((s) => ({ globalId: s.globalId, values: Object.fromEntries(s.quantities.map((q) => [q.name, q.value])) }));
+
+  it('the source model really has both sets on the wall', async () => {
+    expect(valuesBySet(await parse(model)).map((s) => s.values)).toEqual(expect.arrayContaining([
+      { Height: 3, GrossVolume: 4.8 },
+      { NetSideArea: 11.25, Width: 0.3 },
+    ]));
+  });
+
+  it('writes the re-derived values and keeps the namesake\'s own, each set exactly once', async () => {
+    const sets = valuesBySet(await exportWithOneSetRederived());
+    const values = sets.map((s) => s.values);
+    expect(values).toHaveLength(2);
+    expect(values).toContainEqual({ Height: 3.5, GrossVolume: 5.6 });
+    expect(values).toContainEqual({ NetSideArea: 11.25, Width: 0.3 });
+    expect(values).not.toContainEqual({ Height: 3, GrossVolume: 4.8 });
+    expect(new Set(sets.map((s) => s.globalId)).size).toBe(2);
+  });
+
+  it('leaves the wall\'s differently named set untouched', async () => {
+    expect(setValues(await exportWithOneSetRederived(), 'Qto_Custom')).toEqual({ Fixings: 4 });
   });
 });

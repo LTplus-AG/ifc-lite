@@ -44,7 +44,7 @@ import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
-import { hasFailedGpuParametricEntities, hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
+import { hasFailedGpuParametricEntities, hasPendingGpuParametricBlobs, hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
@@ -335,6 +335,12 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
             return idx !== undefined && scopeIndices.has(idx);
           })
         : Boolean(scene?.hasGpuTessellatedBatches?.() && allBatches.length > 0);
+      const scopeHasPendingGpu = scope
+        ? scope.some((id) => hasPendingGpuParametricBlobs(id))
+        : hasPendingGpuParametricBlobs();
+      if (scopeHasPendingGpu) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is still draining and unavailable for export');
+      }
       if (scopeHasFailedGpu) {
         throw new GeometryUnavailableError('GPU-tessellated geometry is incomplete for export (one or more elements failed GPU tessellation)');
       }

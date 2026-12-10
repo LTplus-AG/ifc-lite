@@ -226,7 +226,8 @@ export function subscribeGpuParametricDrain(
         const taken = takePendingGpuParametricBlobs();
         if (taken.length === 0) break;
         const genAtStart = gpuParametricGeneration();
-        const liveModels = useViewerStore.getState().models;
+        const storeState = useViewerStore.getState();
+        const liveModels = storeState.models;
         const waiting: PendingGpuParametricBlob[] = [];
         const scene = activeRenderer.getScene();
         let uploaded = 0;
@@ -239,7 +240,11 @@ export function subscribeGpuParametricDrain(
           const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
           const idOffset = cur.modelIdToOffset ? cur.modelIdToOffset.get(item.modelId) : 0;
           if (modelIndex === undefined || idOffset === undefined) {
-            if (liveModels.has(item.modelId)) waiting.push(item);
+            // Primary loads stream IFGP blobs before `finalizeModel` registers `modelId` in `models`;
+            // keep waiting while the model is live OR while a load/stream is still active.
+            if (liveModels.has(item.modelId) || storeState.loading || storeState.geometryStreamingActive) {
+              waiting.push(item);
+            }
             continue;
           }
           markGpuParametricInFlight(item.modelId, 1);
@@ -373,12 +378,18 @@ export function subscribeGpuParametricDrain(
   const unsubscribe = subscribeGpuParametricBlobs((event) => {
     if (event.kind === 'enqueued') { readinessRetries = 0; requestWake(0); }
   });
+  const unsubStore = useViewerStore.subscribe((next, prev) => {
+    if (hasPendingGpuParametricBlobs() && (next.models !== prev.models || next.loading !== prev.loading || next.geometryStreamingActive !== prev.geometryStreamingActive)) {
+      requestWake(0);
+    }
+  });
   if (hasPendingGpuParametricBlobs()) requestWake(0);
 
   return () => {
     disposed = true;
     schedule.current = null;
     unsubscribe();
+    unsubStore();
     if (timer !== undefined) clearTimeout(timer);
   };
 }

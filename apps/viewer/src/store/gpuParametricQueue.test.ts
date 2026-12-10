@@ -191,6 +191,25 @@ describe('gpuParametricQueue', () => {
     assert.equal(ran, false);
     assert.equal(skipped, undefined);
 
+    // If a second GPU blob in scope is still pending or in flight while an earlier batch is already adopted,
+    // export must fail closed rather than returning a partial export omitting the pending blob.
+    const pendingGen = gpuParametricGeneration();
+    enqueueGpuParametricBlobs('gpuA', [new ArrayBuffer(12)], pendingGen);
+    await assert.rejects(
+      () => withReleasedExportGeometry(() => 'partial-should-fail', ['gpuA']),
+      GeometryUnavailableError,
+      'pending GPU blob in scope blocks partial export',
+    );
+    takePendingGpuParametricBlobs();
+    markGpuParametricInFlight('gpuA', 1);
+    await assert.rejects(
+      () => withReleasedExportGeometry(() => 'inflight-should-fail', ['gpuA']),
+      GeometryUnavailableError,
+      'in-flight GPU blob in scope blocks partial export',
+    );
+    markGpuParametricInFlight('gpuA', -1);
+    discardGpuParametricBlobs('gpuA');
+
     // If all IFGP items of a model are rejected and CPU fallback remeshing succeeds (0 GPU entities adopted),
     // retained IFGP blobs are pruned so export succeeds with the replacement CPU meshes instead of throwing.
     const fallbackGen = gpuParametricGeneration();
@@ -282,6 +301,27 @@ describe('gpuParametricQueue', () => {
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(hasPendingGpuParametricBlobs('m1'), false, 'mapping wake during active pass must not leave waiting blobs stranded');
     dispose3();
+
+    // Primary-load blob enqueued before `finalizeModel` registers `modelId` in `models` (while `loading` is true)
+    // must stay waiting rather than being dropped, then drain once `models` and mappings commit.
+    discardGpuParametricBlobs();
+    useViewerStore.setState({ ...useViewerStore.getState(), models: new Map(), loading: true });
+    enqueueGpuParametricBlobs('primary-pending', [new ArrayBuffer(12)], gpuParametricGeneration());
+    const paramsPrimary = makeParams(() => Promise.resolve({}) as unknown as Promise<null>, false);
+    const schedPrimary: MutableRefObject<(() => void) | null> = { current: null };
+    const disposePrimary = subscribeGpuParametricDrain(paramsPrimary, schedPrimary);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(hasPendingGpuParametricBlobs('primary-pending'), true, 'primary-load blob stays waiting before finalizeModel adds model');
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(fixtureModel('primary-pending')), loading: false });
+    paramsPrimary.current = {
+      ...paramsPrimary.current,
+      modelIdToIndex: new Map([['primary-pending', 0]]),
+      modelIdToOffset: new Map([['primary-pending', 0]]),
+    };
+    schedPrimary.current?.();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(hasPendingGpuParametricBlobs('primary-pending'), false, 'waiting primary-load blob drains once model and mappings commit');
+    disposePrimary();
 
     // Terminal drop (getGpuTessellator() === null) on a real IFGP blob containing entity #77 must record it as failed
     // rather than silently settling as success with missing geometry.

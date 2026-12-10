@@ -22,9 +22,7 @@
    269 rust/core/src/project_units/measure.rs measure_unit
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
-   190 rust/export/src/gltf.rs export_gltf_streaming_impl
    619 rust/export/src/gltf.rs plan_bounded_glb
-   158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
    259 rust/processing/src/data_model/rows/mod.rs stream_rows
    269 rust/export/src/rebar_schedule_build.rs build_rebar_schedule_impl

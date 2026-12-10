@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Discard the top bit of each bounded UNSIGNED_SHORT index so the synthetic 65,536-vertex fixture cannot round-trip index 65,535.",
+  "key": "rust/export/src/gltf/bounded_write.rs",
+  "mutation": "tests/evidence/arch-w1-02-gltf-p4/bounded-index-bytes.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

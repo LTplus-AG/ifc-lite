@@ -939,20 +939,20 @@ export function Viewport({
           // Frame the building shell: bounds of all rendered geometry EXCEPT
           // IfcSite/terrain and IfcSpace, so a georeferenced model frames the
           // building rather than the much larger site extent. Combines flat
-          // meshes with instanced occurrences; falls back to the full extent
-          // when nothing else is available.
-          const geom = geometryRef.current;
-          const scene = rendererRef.current?.getScene();
-          const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
-          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids) : null;
-          // Merge in instanced occurrences (not present in flat meshes), skipping
-          // excluded types via each id's OWN model store — instanced ids are
-          // federated global ids, so resolve them through the registry instead
-          // of assuming the active model (fromGlobalId is null pre-federation,
-          // where global === express and the active store is the right one).
+          // meshes with instanced and GPU-tessellated occurrences, filtering
+          // hidden models consistently across all three passes (#13182).
           const state = useViewerStore.getState();
           if (noModelShown(state.models.values())) return;
           const inHiddenModel = hiddenModelIds(state.models.values());
+          const geom = geometryRef.current;
+          const scene = rendererRef.current?.getScene();
+          const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
+          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel) : null;
+          // Merge in instanced and GPU-tessellated occurrences (not present in flat meshes), skipping
+          // excluded types via each id's OWN model store — instanced/GPU ids are
+          // federated global ids, so resolve them through the registry instead
+          // of assuming the active model (fromGlobalId is null pre-federation,
+          // where global === express and the active store is the right one).
           if (scene) {
             const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
               for (const id of ids) {

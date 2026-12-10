@@ -208,3 +208,32 @@ test('#13035 a worker constructor that throws cools down instead of retrying per
     mock.restoreAll();
   }
 });
+
+test('#13035 a worker crash during a request (WASM trap) recycles the worker and cools down that definition', async () => {
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ createWorker: () => {
+    starts++;
+    const worker: TestWorker = new TestWorker(message => {
+      if (message.type === 'init') return { type: 'ready' };
+      if (message.input.definitionDigest === a.definitionDigest) {
+        queueMicrotask(() => worker.dispatchEvent(new Event('error')));
+        return undefined;
+      }
+      return { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } };
+    });
+    return worker;
+  } });
+  const a = request(1);
+  try {
+    await assert.rejects(evaluator.evaluate(a), /failed/);
+    await assert.rejects(evaluator.evaluate(request(2)), /failed/);
+    assert.equal(starts, 1);
+    assert.deepEqual(
+      await evaluator.evaluate({ ...request(3), definitionDigest: 'sha256-other' }),
+      { status: 'pending', message: 'later' },
+    );
+    assert.equal(starts, 2);
+  } finally {
+    evaluator.dispose();
+  }
+});

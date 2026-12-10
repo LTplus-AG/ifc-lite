@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "Worker-backed parametric IFCX evaluation",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/evaluator/evaluator.worker.ts",
+    "./dist/evaluator/evaluator.worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

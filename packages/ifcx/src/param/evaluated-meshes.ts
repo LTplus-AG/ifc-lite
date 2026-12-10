@@ -59,7 +59,7 @@ export function applyEvaluatedMeshes(
   const children = new Map(owner.children);
   const bakedEdges = new Map<string, ComposedNode>();
   for (const [name, child] of owner.children) {
-    if (typeof digests?.[name] === 'string' && child.attributes.has(PARAM_BAKED)) {
+    if (digests && Object.hasOwn(digests, name) && typeof digests[name] === 'string' && child.attributes.has(PARAM_BAKED)) {
       bakedEdges.set(name, child);
     }
   }

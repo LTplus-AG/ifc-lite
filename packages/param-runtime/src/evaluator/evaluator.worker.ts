@@ -40,6 +40,9 @@ self.onmessage = ({ data }: MessageEvent<EvaluatorWorkerInbound>) => {
     const result = evaluateOnApi(evaluate, input);
     post({ type: 'result', id, result }, meshTransferables(result));
   } catch (error) {
+    // A WASM trap leaves the instance unusable: let the error event kill this worker,
+    // so the client replaces it and cools down the definition that trapped.
+    if (error instanceof WebAssembly.RuntimeError) throw error;
     post({ type: 'error', id, message: errorMessage(error) });
   }
 };

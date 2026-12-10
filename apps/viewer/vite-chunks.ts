@@ -148,7 +148,7 @@ export const stepExportChunkGroup = {
     'schema-conver[^/]*|schema-style-flatten|generated/ifc(?:2x3|4)-required-slots',
     '|schema-calendar-date(?:s|-values)|schema-value-form-policy|schema-ifc2x3-(?:placements|style-assignments)',
     '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder|pass-source-conversion',
-    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
+    '|property-set[^/]*|pset-(?:copy-on-write|live-members)|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
     '|anonymize-export|ifc5-(?:exporter|step-roundtrip|step-scan|step-prune|step-ambiguous|ifcx-restore)|ifcx-(?:to-step|step-native(?:-helpers)?)|merged-bake|schema-untranslatable|section-export',
     '|schema-structural-varying-effective|schema-project-time-unit|schema-work-control-durations',
     ')\\.(?:ts|js)$',

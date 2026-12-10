@@ -47,8 +47,10 @@ export interface Mutation {
   newValue?: PropertyValue;
   /** Value type */
   valueType?: PropertyValueType;
-  /** IFC measure dataType of a deleted property, which its undo restores — for DELETE_PROPERTY */
+  /** Explicit IFC value/measure dataType (e.g. `"IfcText"`, `"IFCLENGTHMEASURE"`) declared on a property edit or preserved on DELETE_PROPERTY for undo */
   dataType?: string;
+  /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
+  oldDataType?: string;
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent only in older history entries. */

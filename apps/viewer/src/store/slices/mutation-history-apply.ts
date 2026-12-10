@@ -101,7 +101,8 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
         mutation.oldValue,
         mutation.valueType,
         undefined,
-        true // skipHistory
+        true, // skipHistory
+        mutation.oldDataType,
       );
     }
   } else if (mutation.type === 'DELETE_PROPERTY') {
@@ -232,7 +233,8 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
         mutation.newValue,
         mutation.valueType,
         undefined,
-        true // skipHistory
+        true, // skipHistory
+        mutation.dataType,
       );
     }
   } else if (mutation.type === 'DELETE_PROPERTY') {

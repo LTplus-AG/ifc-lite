@@ -1,0 +1,12 @@
+--- a/scripts/perf/codebase-health-analyzers.mjs
++++ b/scripts/perf/codebase-health-analyzers.mjs
+@@ -53,6 +53,9 @@
+  * struct/enum field (comma-terminated at depth 0).
+  */
+ export function stripRustCfgTest(strippedCode) {
++  if (/^\s*#\s*!\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)\s*\]/m.test(strippedCode)) {
++    return strippedCode.replace(/[^\n]/g, ' ');
++  }
+   const chars = [...strippedCode];
+   const attrRe = /#\s*\[\s*(?:cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)|test)\s*\]/g;
+   let match;

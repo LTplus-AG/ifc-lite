@@ -66,7 +66,7 @@ export const colorTransferWgsl = `
 `;
 
 /** Specialize scene shading for the HDR attachment without changing SDR pipelines. */
-export function rasterSceneShader(source: string, format: GPUTextureFormat): string {
+export function rasterSceneShader(source: string, format: GPUTextureFormat | undefined): string {
   return format === 'rgba16float'
     ? source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;')
     : source;

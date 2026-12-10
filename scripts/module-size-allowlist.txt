@@ -62,7 +62,7 @@
    453 apps/viewer/src/components/viewer/BCFPanel.tsx
    604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
    485 apps/viewer/src/components/viewer/CesiumOverlay.tsx
-  1048 apps/viewer/src/components/viewer/ChatPanel.tsx
+   814 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
   1578 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx

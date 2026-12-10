@@ -111,10 +111,12 @@ function isSamePanPlane(start: PanPlaneSnapshot, camera: PanSurfaceCamera): bool
   const vx = t.x - p.x, vy = t.y - p.y, vz = t.z - p.z;
   const dist = Math.hypot(vx, vy, vz);
   if (!(Number.isFinite(dist) && dist > 1e-12)) return false;
-  const pMag = Math.hypot(start.p0.x, start.p0.y, start.p0.z);
   const dx = p.x - start.p0.x, dy = p.y - start.p0.y, dz = p.z - start.p0.z;
-  const scale = Math.max(1, start.dist0, pMag, Math.hypot(dx, dy, dz));
-  if (Math.abs(dist - start.dist0) > 1e-9 * scale) return false;
+  const coordMag = Math.max(1, Math.hypot(start.p0.x, start.p0.y, start.p0.z), Math.hypot(t.x, t.y, t.z));
+  // Bound float64 coordinate rounding by actual ULPs (~13 µm at 900 Mm) so sub-metre
+  // dollies at georeferenced origins are rejected while pure lateral pans pass (#13195).
+  const tol = Math.max(64 * Number.EPSILON * coordMag, 1e-9 * Math.max(1, start.dist0, Math.hypot(dx, dy, dz)));
+  if (Math.abs(dist - start.dist0) > tol) return false;
 
   const fDot = (vx * start.f0.x + vy * start.f0.y + vz * start.f0.z) / dist;
   if (!(Number.isFinite(fDot) && fDot >= 1 - 1e-9)) return false;
@@ -129,7 +131,7 @@ function isSamePanPlane(start: PanPlaneSnapshot, camera: PanSurfaceCamera): bool
   // Pure pan translates eye parallel to the view plane (`dot(p - p0, f0) == 0`);
   // reject forward/backward dolly (including fastZoom) that shifts the view plane.
   const axial = Math.abs(dx * start.f0.x + dy * start.f0.y + dz * start.f0.z);
-  return Number.isFinite(axial) && axial <= 1e-9 * scale;
+  return Number.isFinite(axial) && axial <= tol;
 }
 
 /** Per-drag pan surface anchor for mouse drag pan and 1-/2-finger touch pan. */

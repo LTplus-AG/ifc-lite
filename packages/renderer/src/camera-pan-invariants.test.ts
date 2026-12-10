@@ -133,21 +133,28 @@ describe('Adaptive 1:1 surface panning invariants', () => {
     deg.pan(100, 0, false, { canvasWidth: W, canvasHeight: H });
     assert.ok(Math.abs(Math.abs(deg.getPosition().x) - moved) < 1e-6, 'point-sized orbitAnchorBounds must fall back to sceneBounds');
 
-    const badOptions = [
+    const refCam = new Camera();
+    refCam.setAspect(W / H); refCam.setPosition(0, 5, 12); refCam.setTarget(0, 5, 0);
+    refCam.pan(60, -30, false, { canvasWidth: W, canvasHeight: H });
+    const refPos = refCam.getPosition();
+
+    const rejectedSurfaceOpts = [
       { canvasWidth: W, canvasHeight: H, surfacePoint: { x: 0, y: 5, z: 11.999 } },
       { canvasWidth: W, canvasHeight: H, surfacePoint: { x: 0, y: 5, z: 20 } },
       { canvasWidth: W, canvasHeight: H, surfacePoint: { x: Number.NaN, y: 0, z: 0 } },
-      { canvasWidth: Number.NaN, canvasHeight: -5, depth: Number.POSITIVE_INFINITY },
     ];
-    for (const opts of badOptions) {
+    for (const opts of rejectedSurfaceOpts) {
       const c = new Camera();
       c.setAspect(W / H); c.setPosition(0, 5, 12); c.setTarget(0, 5, 0);
-      const p0 = c.getPosition();
       c.pan(60, -30, false, opts);
       const p1 = c.getPosition();
-      assert.ok([p1.x, p1.y, p1.z].every(Number.isFinite), `pose became non-finite for ${JSON.stringify(opts)}`);
-      assert.ok(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z) > 0.1, `pan froze for ${JSON.stringify(opts)}`);
+      assert.ok(Math.hypot(p1.x - refPos.x, p1.y - refPos.y, p1.z - refPos.z) < 1e-9, `must fall back to dist depth for ${JSON.stringify(opts)}`);
     }
+    const badExtents = new Camera();
+    badExtents.setAspect(W / H); badExtents.setPosition(0, 5, 12); badExtents.setTarget(0, 5, 0);
+    badExtents.pan(60, -30, false, { canvasWidth: Number.NaN, canvasHeight: -5, depth: Number.POSITIVE_INFINITY });
+    const pBad = badExtents.getPosition();
+    assert.ok([pBad.x, pBad.y, pBad.z].every(Number.isFinite) && pBad.x < -0.1 && pBad.y < 4.9, 'malformed extents/depth must pan safely in drag direction');
   });
 
   it('keeps pan inertia continuous and scale-invariant across 0.2 m / 15 m / 500 m and orthographic modes', () => {

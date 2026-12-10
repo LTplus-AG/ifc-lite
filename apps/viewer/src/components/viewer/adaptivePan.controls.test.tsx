@@ -305,5 +305,26 @@ describe('Viewer mouse, wheel/trackpad, and touch adaptive 1:1 surface panning',
     hSup.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 110, clientY: sy, button: 1, buttons: 4 }));
     const p1 = hSup.camera.getPosition();
     assert.ok(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z) > 0.5, 'drag 2 over sky must not inherit ended drag 1 probe');
+
+    // At 900 Mm georeferenced origin, a pure lateral pan adopts the probe while a 0.2 m dolly rejects it (#13195).
+    cleanup();
+    const hGeoLat = mountControls({ wallZ: 14.8, large: true });
+    hGeoLat.camera.setPosition(900_000_000, 0, 15); hGeoLat.camera.setTarget(900_000_000, 0, 0);
+    hGeoLat.canvas.dispatchEvent(makePointer('pointerdown', { clientX: sx, clientY: sy, button: 1, buttons: 4 }));
+    hGeoLat.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 20, clientY: sy, button: 1, buttons: 4 }));
+    await frame(); await frame();
+    const gLat0 = hGeoLat.camera.getPosition();
+    hGeoLat.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 100, clientY: sy, button: 1, buttons: 4 }));
+    const latDx = Math.abs(hGeoLat.camera.getPosition().x - gLat0.x);
+    assert.ok(latDx > 0.005 && latDx < 0.1, `pure lateral pan at 900 Mm must adopt 0.2 m probe (dx=${latDx.toFixed(4)} m)`);
+    cleanup();
+    const hGeoDolly = mountControls({ wallZ: 14.8, large: true });
+    hGeoDolly.camera.setPosition(900_000_000, 0, 15); hGeoDolly.camera.setTarget(900_000_000, 0, 0);
+    hGeoDolly.canvas.dispatchEvent(makePointer('pointerdown', { clientX: sx, clientY: sy, button: 1, buttons: 4 }));
+    hGeoDolly.camera.setPosition(900_000_000, 0, 15.2); hGeoDolly.camera.setTarget(900_000_000, 0, 0.2); hGeoDolly.setWallZ(15.0);
+    await frame(); await frame();
+    const g0 = hGeoDolly.camera.getPosition();
+    hGeoDolly.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 80, clientY: sy, button: 1, buttons: 4 }));
+    assert.ok(Math.abs(hGeoDolly.camera.getPosition().x - g0.x) > 0.5, '0.2 m dolly at 900 Mm must reject stale probe');
   });
 });

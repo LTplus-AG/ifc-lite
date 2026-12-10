@@ -26,7 +26,7 @@ export interface TexturedUploadContext {
   sharedTextures: Map<number, SharedTextureEntry>;
   modelTranslations: ModelTranslations;
   texturedMeshes: TexturedMesh[];
-  texturedSources: Map<TexturedMesh, TexturedSource>;
+  texturedSources: WeakMap<TexturedMesh, TexturedSource>;
   onGeometryChanged: () => void;
 }
 

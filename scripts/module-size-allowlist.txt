@@ -179,7 +179,7 @@
   1542 packages/geometry/src/geometry-parallel.ts
   1298 packages/geometry/src/geometry.worker.ts
    886 packages/geometry/src/ifc-lite-bridge.ts
-  1486 packages/geometry/src/index.ts
+  1320 packages/geometry/src/index.ts
    625 packages/geometry/src/native-bridge.ts
    878 packages/ids/src/audit/ifc-schema/index.ts
    411 packages/ids/src/audit/structural/index.ts
@@ -221,7 +221,7 @@
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
   3589 packages/renderer/src/renderer.ts
    462 packages/renderer/src/scene-raycaster.ts
-  3784 packages/renderer/src/scene.ts
+  3781 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
    553 packages/renderer/src/shaders/main.wgsl.ts
    427 packages/renderer/src/shadow-pass.ts

@@ -308,7 +308,7 @@ export class ExtensionRuntime {
           try {
             await record.sandbox.run(wrapped.value, { filename: entryPath });
           } catch {
-            // We swallow deactivate errors so a misbehaving deactivate
+            // swallow-ok: deactivate errors must not block extension unload; sandbox dispose still runs
             // cannot block unload. The sandbox dispose still runs.
           }
         }
@@ -332,7 +332,7 @@ export class ExtensionRuntime {
       try {
         await pending;
       } catch {
-        // Activation failed — no record was registered, nothing to dispose.
+        // swallow-ok: activation failure already reported to caller; nothing registered to dispose
       }
     }
     const record = this.active.get(extensionId);

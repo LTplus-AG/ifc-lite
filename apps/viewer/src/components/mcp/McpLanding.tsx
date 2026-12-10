@@ -1179,7 +1179,7 @@ function CatalogToolDetail({
             // also copy the deep link to clipboard for sharing
             const url = new URL(window.location.href);
             url.hash = tool.name;
-            void navigator.clipboard?.writeText(url.toString()).catch(() => undefined);
+            void navigator.clipboard?.writeText(url.toString()).catch(() => { /* swallow-ok: clipboard API may be blocked in non-HTTPS or denied contexts */ });
           }}
         >
           {t('mcp.mcpLanding.toolShareLink', { name: tool.name })}

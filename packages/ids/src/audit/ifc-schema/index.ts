@@ -412,7 +412,7 @@ function checkPredefinedType(
           });
         }
       } catch {
-        /* coherence pass already warned */
+        /* swallow-ok: coherence pass already warned on malformed schema record */
       }
       break;
     }

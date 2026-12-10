@@ -10,6 +10,7 @@
  */
 
 import type { TourId } from './types';
+import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 
 const STORAGE_KEY = 'ifc-lite:tours:v1';
 
@@ -38,9 +39,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 function read(): TourStorage {
   if (typeof window === 'undefined') return { tours: {} };
+  const raw = safeStorageGet(STORAGE_KEY);
+  if (!raw) return { tours: {} };
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { tours: {} };
     const parsed: unknown = JSON.parse(raw);
     if (!isPlainObject(parsed)) return { tours: {} };
     return {
@@ -49,19 +50,14 @@ function read(): TourStorage {
       tours: isPlainObject(parsed.tours) ? (parsed.tours as Record<string, TourRecord>) : {},
     };
   } catch {
-    // Privacy modes throw on localStorage access and malformed JSON is not
-    // worth surfacing - both degrade to "no tour history".
+    // Malformed JSON is not worth surfacing - degrade to "no tour history".
     return { tours: {} };
   }
 }
 
 function write(next: TourStorage): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Quota / private mode - the flag just won't persist this session.
-  }
+  safeStorageSet(STORAGE_KEY, JSON.stringify(next));
 }
 
 export function isInviteDismissed(): boolean {

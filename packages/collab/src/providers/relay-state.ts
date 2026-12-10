@@ -82,7 +82,7 @@ export function fetchRoomStateVector(
       try {
         ws.close();
       } catch {
-        // already closed
+        // swallow-ok: websocket already closed during teardown
       }
       fn();
     };

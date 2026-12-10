@@ -10,6 +10,7 @@
 
 import type { TranslationKey, TranslationParameters } from '@/i18n';
 import type { KeyCommandId } from '@/lib/commands/keyboard-commands';
+import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 
 export type Category =
   | 'Recent'
@@ -198,13 +199,11 @@ export function searchCommands(
 // ── Recent usage ───────────────────────────────────────────────────────
 
 export function getRecentIds(): string[] {
-  try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]'); }
+  try { return JSON.parse(safeStorageGet(RECENT_KEY) ?? '[]'); }
   catch { return []; }
 }
 export function recordUsage(id: string) {
-  try {
-    const r = getRecentIds().filter(x => x !== id);
-    r.unshift(id);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(r.slice(0, 30)));
-  } catch { /* noop */ }
+  const r = getRecentIds().filter(x => x !== id);
+  r.unshift(id);
+  safeStorageSet(RECENT_KEY, JSON.stringify(r.slice(0, 30)));
 }

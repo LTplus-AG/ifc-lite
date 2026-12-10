@@ -137,7 +137,21 @@ export function decodeAttempt(value: unknown, filename: string): StoredBcfAttemp
   if (canonical(value.intent) !== canonical(intent) || value.digest !== intentDigest(intent)
     || value.id !== `${value.digest}-${value.generation}` || filename !== `${value.id}.intent.json`) refuse('attempt identity mismatch');
   if (Object.keys(value).some(k => !['version', 'id', 'digest', 'generation', 'intent', 'queuedAt', 'owner'].includes(k))) refuse('unknown attempt fields');
-  return value as unknown as StoredBcfAttempt;
+  return {
+    version: 1,
+    id: value.id,
+    digest: value.digest,
+    generation: Number(value.generation),
+    intent,
+    queuedAt: String(value.queuedAt),
+    owner: {
+      pid: Number(owner.pid),
+      host: String(owner.host),
+      ...(typeof owner.boot === 'string' ? { boot: owner.boot } : {}),
+      ...(typeof owner.domain === 'string' ? { domain: owner.domain } : {}),
+      ...(typeof owner.instance === 'string' ? { instance: owner.instance } : {}),
+    },
+  };
 }
 export function decodeOutcome(value: unknown, attempt: StoredBcfAttempt, checked = false): StoredBcfOutcome {
   if (!record(value) || value.version !== 1 || value.id !== attempt.id || value.digest !== attempt.digest
@@ -165,7 +179,33 @@ export function decodeOutcome(value: unknown, attempt: StoredBcfAttempt, checked
       || (['no-response', 'interrupted', 'confirmed-absent'].includes(String(code)) && status !== undefined && status !== 0)) refuse('failure status contradicts classification');
   }
   credentialFree(value, []);
-  return value as unknown as StoredBcfOutcome;
+  const state = value.state as StoredBcfOutcome['state'];
+  if (state === 'done' && record(value.receipt)) {
+    return {
+      version: 1,
+      id: attempt.id,
+      digest: attempt.digest,
+      state,
+      receipt: {
+        remoteGuid: String(value.receipt.remoteGuid),
+        at: String(value.receipt.at),
+        evidence: value.receipt.evidence as 'response' | 'reconciled',
+      },
+    };
+  }
+  const f = value.failure as Record<string, unknown>;
+  return {
+    version: 1,
+    id: attempt.id,
+    digest: attempt.digest,
+    state,
+    failure: {
+      code: f.code as NonNullable<StoredBcfOutcome['failure']>['code'],
+      message: String(f.message),
+      at: String(f.at),
+      ...(typeof f.status === 'number' ? { status: f.status } : {}),
+    },
+  };
 }
 export function decodeCheck(value: unknown, attempt: StoredBcfAttempt, filename: string): StoredBcfCheck {
   if (!record(value) || value.version !== 1 || value.id !== attempt.id || value.digest !== attempt.digest || !text(value.checkId)
@@ -186,5 +226,23 @@ export function decodeCheck(value: unknown, attempt: StoredBcfAttempt, filename:
     if (filename.includes('.checked-')) refuse('check response cannot settle an intent');
   } else if (filename.includes('.check-') && (c.result !== 'unavailable' || c.candidates.length)) refuse('check reservation must be unavailable');
   credentialFree(value, []);
-  return value as unknown as StoredBcfCheck;
+  const settlement = record(value.settlement)
+    ? {
+        outcome: decodeOutcome(value.settlement.outcome, attempt, true),
+        proofCheckId: String(value.settlement.proofCheckId),
+      }
+    : undefined;
+  return {
+    version: 1,
+    id: attempt.id,
+    digest: attempt.digest,
+    checkId: value.checkId,
+    check: {
+      at: String(c.at),
+      result: c.result as StoredBcfCheck['check']['result'],
+      candidates: (c.candidates as Array<{ guid: string }>).map(item => ({ guid: item.guid })),
+      ...(c.fullReadAccessConfirmed === true ? { fullReadAccessConfirmed: true as const } : {}),
+    },
+    ...(settlement ? { settlement } : {}),
+  };
 }

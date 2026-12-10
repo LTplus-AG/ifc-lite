@@ -99,10 +99,17 @@ function defaultSize(id: WorkspacePanelId): { width: number; height: number } {
  * tests / headless envs that never pop out don't touch the store.
  */
 let storeUnsub: (() => void) | null = null;
+function withViewerStore(fn: (api: ReturnType<typeof getViewerStoreApi>) => void): void {
+  try {
+    fn(getViewerStoreApi());
+  } catch {
+    // swallow-ok: viewer store is not initialized in isolated unit-test environments
+  }
+}
+
 function ensureStoreReconcile(): void {
   if (storeUnsub) return;
-  try {
-    const api = getViewerStoreApi();
+  withViewerStore((api) => {
     storeUnsub = api.subscribe((state) => {
       if (open.size === 0) return;
       const popped = new Set(state.poppedOutIds);
@@ -110,9 +117,7 @@ function ensureStoreReconcile(): void {
         if (!popped.has(id)) detach(id, true);
       }
     });
-  } catch {
-    /* store not ready (tests) */
-  }
+  });
 }
 
 function detach(id: WorkspacePanelId, closeWindow: boolean): void {
@@ -122,13 +127,9 @@ function detach(id: WorkspacePanelId, closeWindow: boolean): void {
   try {
     if (closeWindow && !entry.win.closed) entry.win.close();
   } catch {
-    /* cross-window close can throw if already gone */
+    // swallow-ok: cross-window close can throw if the child window is already gone
   }
-  try {
-    getViewerStoreApi().getState().setPanelPoppedOut(id, false);
-  } catch {
-    /* store not ready (tests) */
-  }
+  withViewerStore((api) => api.getState().setPanelPoppedOut(id, false));
   emit();
 }
 
@@ -143,7 +144,7 @@ export async function openPanelWindow(id: WorkspacePanelId): Promise<PanelWindow
   ensureStoreReconcile();
   const existing = open.get(id);
   if (existing) {
-    try { existing.win.focus(); } catch { /* noop */ }
+    try { existing.win.focus(); } catch { /* swallow-ok: focusing a closed or cross-origin child window can throw */ }
     return existing.kind;
   }
 
@@ -174,17 +175,15 @@ export async function openPanelWindow(id: WorkspacePanelId): Promise<PanelWindow
     win.document.title = `${def ? resolve(def.titleKey) : id} — ifc-lite`;
     bridgeStyles(win.document);
   } catch {
-    /* about:blank not ready in some engines — portal still mounts into body */
+    // swallow-ok: about:blank document may not be ready in some engines; portal still mounts into body
   }
 
   // A panel lives in exactly one place: leave the docked slot / float behind.
-  try {
-    const s = getViewerStoreApi().getState();
+  withViewerStore((api) => {
+    const s = api.getState();
     s.closeFloatingPanel(id);
     s.setPanelPoppedOut(id, true);
-  } catch {
-    /* store not ready */
-  }
+  });
 
   const entry: PanelWindowEntry = { id, win, kind };
   open.set(id, entry);

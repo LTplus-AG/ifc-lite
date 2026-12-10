@@ -75,7 +75,7 @@ export function foundationRoots(baseUrl: string): string[] {
     const { origin } = new URL(baseUrl);
     if (!roots.includes(origin)) roots.push(origin);
   } catch {
-    // An unparseable base has no origin to add; its requests fail on their own.
+    // swallow-ok: unparseable base URL has no origin to allowlist; requests fail on their own
   }
   return roots;
 }

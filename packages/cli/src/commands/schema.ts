@@ -162,10 +162,24 @@ function prototypeMethods(proto: object, instance?: object): string[] {
  * every builder method already, so restricting the fallback to `bim` needs
  * no "no entry" carve-out.
  */
-function withRuntimeQueryShape(schemas: any[]): any[] {
+interface SchemaMethodEntry {
+  name: string;
+  doc: string;
+  paramNames?: readonly string[];
+  tsReturn?: string;
+  llmSemantics?: { useWhen?: string; taskTags?: readonly string[] };
+}
+
+interface SchemaNamespaceEntry {
+  name: string;
+  doc: string;
+  methods: readonly SchemaMethodEntry[];
+}
+
+function withRuntimeQueryShape(schemas: readonly SchemaNamespaceEntry[]): SchemaNamespaceEntry[] {
   const bridgeQuery = schemas.find((ns) => ns?.name === 'query');
-  const bridgeMethods = new Map<string, any>(
-    (bridgeQuery?.methods ?? []).map((m: any) => [m.name, m]),
+  const bridgeMethods = new Map<string, SchemaMethodEntry>(
+    (bridgeQuery?.methods ?? []).map((m) => [m.name, m]),
   );
 
   const describe = (proto: 'bim' | 'query') => (name: string) => {
@@ -221,7 +235,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   const compact = hasFlag(args, '--compact');
 
   // Dynamically import the bridge schema to get tool definitions
-  let schemas: any[];
+  let schemas: readonly SchemaNamespaceEntry[];
   try {
     const mod = await import('@ifc-lite/sandbox/schema');
     // The import succeeding does not mean the export is usable. A partial or
@@ -258,7 +272,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   const output = withRuntimeQueryShape(schemas).map(ns => ({
     namespace: ns.name,
     description: ns.doc,
-    methods: ns.methods.map((m: any) => {
+    methods: ns.methods.map((m) => {
       const entry: Record<string, unknown> = {
         name: m.name,
         description: m.doc,
@@ -276,7 +290,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   printJson(output);
 }
 
-function getStaticSchema(): any[] {
+function getStaticSchema(): SchemaNamespaceEntry[] {
   return [
     {
       name: 'model', doc: 'Model operations',

@@ -25,8 +25,8 @@ function sendCommand(port: number, cmd: Record<string, unknown>): void {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cmd),
-  }).catch(() => {
-    /* silent — viewer may have closed */
+  }).catch((err) => {
+    console.debug('[streaming-viewer] Viewer command delivery failed:', err);
   });
 }
 

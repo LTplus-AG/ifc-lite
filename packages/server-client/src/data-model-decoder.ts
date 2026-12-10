@@ -415,9 +415,8 @@ function readRequiredSection(
 export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // Initialize WASM module (only runs once)
   const parquet = await ensureParquetInit();
-  // apache-arrow's browser export map hides the `.d.ts` from TS5's
-  // strict resolver — fall back to `any` for the dynamic import.
-  const arrow: any = await import('apache-arrow');
+  // Ambient types in `vendor-types.d.ts` cover `tableFromIPC` and `Table`.
+  const arrow = await import('apache-arrow');
 
   const view = new DataView(data);
   let offset = 0;

@@ -63,6 +63,8 @@ import { parseSortSpec, parseGroupBySpec, orderRows } from './schedule-group.js'
 import { parseSubtotalsSpec, buildSubtotalPlan } from './schedule-aggregate.js';
 import { resolvePreset } from './schedule-presets.js';
 import { loadScheduleSpec, saveScheduleSpec, type ScheduleSpec } from './schedule-spec.js';
+import type { EntityRef } from '@ifc-lite/sdk';
+import type { CliEntityLike, CliScheduleBim } from './cli-bim-types.js';
 
 const FORMATS = ['csv', 'json', 'md', 'html'] as const;
 type ScheduleFormat = (typeof FORMATS)[number];
@@ -78,7 +80,7 @@ type ScheduleFormat = (typeof FORMATS)[number];
  * entity-attribute list — the same surface `query --attributes` exposes — so a
  * missing value stays `null`.
  */
-export function resolveScheduleValue(entity: any, path: string, bim: any): unknown {
+export function resolveScheduleValue(entity: CliEntityLike, path: string, bim: CliScheduleBim): unknown {
   // `Material` is a pseudo-column: resolve the element's associated material
   // name through the same fallback chain `packages/mcp/src/material-naming.ts`
   // `materialFallbackName` applies (duplicated locally the same way
@@ -161,12 +163,12 @@ function memoize<A, R>(fn: (arg: A) => R): (arg: A) => R {
  * N times for the identical entity, re-walking the same property-set list
  * from scratch each time.
  */
-function memoizedColumnAccessors(bim: any) {
+function memoizedColumnAccessors(bim: CliScheduleBim): CliScheduleBim {
   return {
-    properties: memoize((ref: any) => bim.properties(ref)),
-    quantities: memoize((ref: any) => bim.quantities(ref)),
-    attributes: memoize((ref: any) => bim.attributes(ref)),
-    materials: memoize((ref: any) => bim.materials(ref)),
+    properties: memoize((ref: EntityRef) => bim.properties(ref)),
+    quantities: memoize((ref: EntityRef) => bim.quantities(ref)),
+    attributes: memoize((ref: EntityRef) => bim.attributes(ref)),
+    materials: memoize((ref: EntityRef) => bim.materials(ref)),
   };
 }
 
@@ -176,9 +178,9 @@ function memoizedColumnAccessors(bim: any) {
  * (see `memoizedColumnAccessors`) — measured 5.6x on FM_ARC_DigitalHub,
  * 6 columns: 40.6ms -> 7.2ms per row build.
  */
-export function buildScheduleRows(entities: any[], columns: ScheduleColumn[], bim: any): ScheduleRow[] {
+export function buildScheduleRows(entities: readonly CliEntityLike[], columns: ScheduleColumn[], bim: CliScheduleBim): ScheduleRow[] {
   const cached = memoizedColumnAccessors(bim);
-  return entities.map((e: any) => columns.map(col => resolveScheduleValue(e, col.path, cached)));
+  return entities.map(e => columns.map(col => resolveScheduleValue(e, col.path, cached)));
 }
 
 /** Flags that take a value: the value is never the model path (`--type IfcWall m.ifc`). */

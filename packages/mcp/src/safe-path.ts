@@ -192,7 +192,7 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
     try {
       roots.add(await realpath(root));
     } catch {
-      /* root does not yet exist on disk; the configured form stays in. */
+      /* swallow-ok: root does not yet exist on disk; configured path stays allowlisted */
     }
   }
   return [...roots];

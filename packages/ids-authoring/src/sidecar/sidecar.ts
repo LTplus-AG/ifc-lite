@@ -210,7 +210,7 @@ export function attachSidecar(ids: IDSDocument, sidecar: StudioSidecar, options:
       const { doc, report } = reidentify(fromSnapshot, ids, { newId });
       return { doc, binding: 'reidentified', report, basis: 'snapshot' };
     } catch {
-      // A snapshot that passed the shape check but not the matcher falls back to fresh ids.
+      // swallow-ok: snapshot that fails reidentification falls back to next binding path the matcher falls back to fresh ids.
     }
   }
   return { doc: fromIdsDocument(ids, { docId: sidecar.docId, meta: sidecar.meta, newId }), binding: 'fresh' };

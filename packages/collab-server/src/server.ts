@@ -464,7 +464,7 @@ export async function startCollabServer(
             ws.close(1011, 'connection setup failed');
           }
         } catch {
-          // ignore close errors
+          // swallow-ok: websocket may already be closed after connection setup failure
         }
       });
     });

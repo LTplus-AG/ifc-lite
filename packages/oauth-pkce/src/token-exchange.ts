@@ -106,10 +106,9 @@ async function requestToken(
   try {
     parsed = JSON.parse(text) as TokenEndpointResponseBody;
   } catch {
-    // Not JSON — nothing safe to parse out of it. Fall through with `parsed`
-    // undefined; the status-only error path below still fires for a non-OK
-    // response, and an OK response with an unparsable body fails the
-    // `access_token` presence check just below.
+    // swallow-ok: non-JSON response body leaves `parsed` undefined; the
+    // status-only error path below still fires for a non-OK response, and an
+    // OK response with an unparsable body fails the `access_token` check below.
   }
 
   if (!response.ok) {

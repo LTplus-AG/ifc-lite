@@ -82,7 +82,14 @@ export async function evalCommand(args: string[]): Promise<void> {
     const evalLimit = validateLimit(limitStr);
     if (evalLimit !== undefined) entities = entities.slice(0, evalLimit);
 
-    const results: any[] = [];
+    interface EvalEntityResult {
+      Name: string;
+      Type: string;
+      GlobalId: string;
+      result?: unknown;
+      error?: string;
+    }
+    const results: EvalEntityResult[] = [];
     const evalFn = buildEvalFunction(expression, ['bim', 'ref', 'entity']);
 
     for (const entity of entities) {
@@ -95,12 +102,12 @@ export async function evalCommand(args: string[]): Promise<void> {
           GlobalId: entity.globalId,
           result: resolved ?? null,
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         results.push({
           Name: entity.name,
           Type: entity.type,
           GlobalId: entity.globalId,
-          error: err.message,
+          error: err instanceof Error ? err.message : String(err),
         });
       }
     }
@@ -135,8 +142,8 @@ export async function evalCommand(args: string[]): Promise<void> {
     } else {
       process.stdout.write(String(resolved) + '\n');
     }
-  } catch (err: any) {
-    fatal(`Evaluation error: ${err.message}`);
+  } catch (err: unknown) {
+    fatal(`Evaluation error: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

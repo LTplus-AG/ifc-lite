@@ -112,7 +112,7 @@ export class JsonlFileAuditSink implements AuditSink {
       () => this.appendInner(entry),
       () => this.appendInner(entry),
     );
-    this.inflight = run.catch(() => {});
+    this.inflight = run.catch(() => { /* swallow-ok: rejection returned to caller via run; keeps append chain alive */ });
     return run;
   }
 

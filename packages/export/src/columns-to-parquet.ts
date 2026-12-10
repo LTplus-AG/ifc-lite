@@ -29,20 +29,15 @@
  *   export was the one place narrowing that domain.
  */
 export async function columnsToParquet(
-    columns: Record<string, any[]>,
+    columns: Record<string, readonly unknown[]>,
     floatColumns?: Set<string>,
     uintColumns?: ReadonlySet<string>,
 ): Promise<Uint8Array> {
     try {
-        // Dynamic imports for better tree-shaking. The package's
-        // browser/node exports map keeps `Arrow.dom.mjs` opaque to
-        // TS5's strict resolver, so the import is typed `any` here
-        // and consumers fall back to runtime checks. See:
-        // https://github.com/apache/arrow/issues/35835
-        const arrow: any = await import('apache-arrow');
+        const arrow = await import('apache-arrow');
 
         // Build Arrow vectors from column data
-        const vectors: Record<string, any> = {};
+        const vectors: Record<string, ReturnType<typeof arrow.vectorFromArray>> = {};
 
         for (const [name, data] of Object.entries(columns)) {
             if (data.length === 0) {
@@ -109,7 +104,7 @@ export async function columnsToParquet(
 
         // Try to use parquet-wasm for conversion
         try {
-            const parquet: any = await import('parquet-wasm');
+            const parquet = await import('parquet-wasm');
 
             // The package resolves to its wasm-bindgen ESM build in a BROWSER,
             // and that build does nothing until its default export is awaited:
@@ -119,7 +114,8 @@ export async function columnsToParquet(
             // so the download was named `.parquet` and was not Parquet. The
             // Node build auto-initialises and exposes no default init, hence
             // the guard rather than an unconditional call.
-            if (typeof parquet.default === 'function') await parquet.default();
+            const maybeInit: unknown = Reflect.get(parquet, 'default');
+            if (typeof maybeInit === 'function') await (maybeInit as () => Promise<unknown>)();
 
             // parquet-wasm 0.5+ API: read Arrow IPC and write Parquet
             const arrowTable = parquet.Table.fromIPCStream(ipcBuffer);

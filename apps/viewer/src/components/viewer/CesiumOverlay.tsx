@@ -106,7 +106,7 @@ export function CesiumOverlay({
 
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
-  const tilesetRef = useRef<{ shadows?: any } | null>(null);
+  const tilesetRef = useRef<{ shadows?: import('cesium').ShadowMode } | null>(null);
 
   // ─── Effect 1: Create/destroy the Cesium viewer (heavy, rare) ───────────
   useEffect(() => {

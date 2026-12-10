@@ -26,7 +26,7 @@ export function normalizeApiBaseUrl(input: string): string {
       url = parsed.toString();
     }
   } catch {
-    // Not an absolute URL; the string rules below still apply.
+    // swallow-ok: relative URL falls through to string normalization rules below
   }
   while (url.endsWith('/')) url = url.slice(0, -1);
   const versionSuffix = /\/(\d+\.\d+)$/.exec(url);

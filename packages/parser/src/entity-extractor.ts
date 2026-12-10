@@ -153,12 +153,12 @@ export class EntityExtractor {
   }
 
   private parseAttributes(paramsText: string): {
-    attributes: any[];
+    attributes: unknown[];
     enumAttrIndices?: number[];
   } {
     if (!paramsText.trim()) return { attributes: [] };
 
-    const attributes: any[] = [];
+    const attributes: unknown[] = [];
     // Indices of top-level attributes whose source token was a bare enum
     // (`.USERDEFINED.`). Lazily allocated — undefined when the entity has none.
     // Kind is decided on the RAW token, before parseAttributeValue strips
@@ -175,7 +175,7 @@ export class EntityExtractor {
     return { attributes, enumAttrIndices };
   }
 
-  private parseAttributeValue(value: string, depth: number = 0): any {
+  private parseAttributeValue(value: string, depth: number = 0): unknown {
     // Guard against deeply nested structures (potential DoS vector)
     if (depth > MAX_PARSE_DEPTH) {
       log.warn('Maximum parse depth exceeded - truncating nested structure', {

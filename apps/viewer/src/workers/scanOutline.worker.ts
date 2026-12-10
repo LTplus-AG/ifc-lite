@@ -18,6 +18,7 @@
 import { ensureWasm } from '@/lib/wasm/ensure-wasm';
 import { runScanOutlineJob, type ScanOutlineJob, type ScanOutlineSource } from '@/lib/scan-outline/scan-outline-job';
 import type { ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
+import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope';
 
 /** The bulk of a source: sent once per key, then cached in the worker. */
 export type ScanOutlinePoints = Pick<ScanOutlineSource, 'positions' | 'classifications'>;
@@ -60,12 +61,7 @@ export function resolveSources(refs: readonly ScanOutlineSourceRef[], store: Map
   });
 }
 
-const isWorkerScope =
-  typeof self !== 'undefined' &&
-  typeof (globalThis as { window?: unknown }).window === 'undefined' &&
-  typeof (self as unknown as Worker).postMessage === 'function';
-
-if (isWorkerScope) {
+if (isDedicatedWorkerScope()) {
   self.onmessage = async (event: MessageEvent<ScanOutlineWorkerRequest>) => {
     const request = event.data;
     if (!request || request.type !== 'trace') return;
@@ -73,9 +69,9 @@ if (isWorkerScope) {
       await ensureWasm();
       const sources = resolveSources(request.sources, cache);
       const layer = runScanOutlineJob({ ...request.job, sources });
-      (self as unknown as Worker).postMessage({ type: 'complete', id: request.id, layer } satisfies ScanOutlineWorkerResponse);
+      postWorkerMessage({ type: 'complete', id: request.id, layer } satisfies ScanOutlineWorkerResponse);
     } catch (error) {
-      (self as unknown as Worker).postMessage({
+      postWorkerMessage({
         type: 'error',
         id: request.id,
         message: error instanceof Error ? error.message : String(error),

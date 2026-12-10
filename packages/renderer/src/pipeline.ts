@@ -774,7 +774,7 @@ export class RenderPipeline {
                     console.warn('[RenderPipeline] transparent instanced pipeline failed validation; instanced overlays will not blend:', error.message);
                     this.instancedTransparentPipeline = null;
                 }
-            }).catch(() => { /* device lost while popping the scope — pipeline is already unusable */ });
+            }).catch(() => { /* swallow-ok: device lost while popping validation scope; pipeline is already unusable */ });
         }
         return this.instancedTransparentPipeline;
     }

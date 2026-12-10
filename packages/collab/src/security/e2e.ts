@@ -32,15 +32,26 @@
 const VERSION = 1;
 const IV_LEN = 12;
 
+/** Copy or view a Uint8Array as a plain ArrayBuffer (WebCrypto BufferSource-safe under TS 5.7+). */
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 /** Cross-runtime crypto handle. */
 const subtle: SubtleCrypto = (() => {
   if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
     return globalThis.crypto.subtle;
   }
   // Node before 19 needs explicit import.
-  const nodeCrypto = (globalThis as unknown as { require?: (m: string) => unknown }).require?.(
-    'node:crypto',
-  ) as { webcrypto?: { subtle?: SubtleCrypto } } | undefined;
+  const req: unknown = Reflect.get(globalThis, 'require');
+  const nodeCrypto = typeof req === 'function'
+    ? (req as (m: string) => { webcrypto?: { subtle?: SubtleCrypto } } | undefined)('node:crypto')
+    : undefined;
   if (nodeCrypto?.webcrypto?.subtle) return nodeCrypto.webcrypto.subtle;
   throw new Error('@ifc-lite/collab: WebCrypto not available in this runtime');
 })();
@@ -84,13 +95,13 @@ export async function deriveRoomKey(
   const hash = options.hash ?? 'SHA-256';
   const passwordKey = await subtle.importKey(
     'raw',
-    new TextEncoder().encode(password) as unknown as BufferSource,
+    toArrayBuffer(new TextEncoder().encode(password)),
     { name: 'PBKDF2' },
     false,
     ['deriveKey'],
   );
   const key = await subtle.deriveKey(
-    { name: 'PBKDF2', salt: salt as unknown as BufferSource, iterations, hash },
+    { name: 'PBKDF2', salt: toArrayBuffer(salt), iterations, hash },
     passwordKey,
     { name: 'AES-GCM', length: 256 },
     /* extractable */ true,
@@ -122,7 +133,7 @@ export async function importRoomKey(
 ): Promise<RoomKey> {
   const key = await subtle.importKey(
     'raw',
-    bytes as unknown as BufferSource,
+    toArrayBuffer(bytes),
     { name: 'AES-GCM' },
     /* extractable */ true,
     ['encrypt', 'decrypt'],
@@ -134,9 +145,9 @@ export async function importRoomKey(
 export async function encryptFrame(plaintext: Uint8Array, key: RoomKey): Promise<Uint8Array> {
   const iv = randomBytes(IV_LEN);
   const ct = await subtle.encrypt(
-    { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
     key.key,
-    plaintext as unknown as ArrayBuffer,
+    toArrayBuffer(plaintext),
   );
   const ctBytes = new Uint8Array(ct);
   const frame = new Uint8Array(1 + IV_LEN + ctBytes.byteLength);
@@ -164,9 +175,9 @@ export async function decryptFrame(frame: Uint8Array, keys: readonly RoomKey[]):
   for (const key of keys) {
     try {
       const pt = await subtle.decrypt(
-        { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+        { name: 'AES-GCM', iv: toArrayBuffer(iv) },
         key.key,
-        ct as unknown as ArrayBuffer,
+        toArrayBuffer(ct),
       );
       return new Uint8Array(pt);
     } catch (err) {

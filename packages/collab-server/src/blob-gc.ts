@@ -196,7 +196,7 @@ export async function planBlobGc(opts: PlanBlobGcOptions): Promise<BlobGcPlan> {
   for (const name of names) {
     const full = path.join(opts.blobsDir, name);
     if (TMP_REGEX.test(name)) {
-      const stat = await fs.promises.stat(full).catch(() => null);
+      const stat = await fs.promises.stat(full).catch(() => /* swallow-ok: file may be removed concurrently during GC scan */ null);
       if (stat && stat.mtimeMs < cutoff) deleteTmpPaths.push(full);
       continue;
     }
@@ -205,7 +205,7 @@ export async function planBlobGc(opts: PlanBlobGcOptions): Promise<BlobGcPlan> {
       kept += 1;
       continue;
     }
-    const stat = await fs.promises.stat(full).catch(() => null);
+    const stat = await fs.promises.stat(full).catch(() => /* swallow-ok: file may be removed concurrently during GC scan */ null);
     if (!stat || stat.mtimeMs >= cutoff) {
       kept += 1;
       continue;

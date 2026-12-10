@@ -46,7 +46,7 @@ export async function runCommand(args: string[]): Promise<void> {
   try {
     const fn = new Function('bim', 'console', wrappedScript);
     await fn(bim, console);
-  } catch (err: any) {
-    fatal(`Script error: ${err.message}`);
+  } catch (err: unknown) {
+    fatal(`Script error: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

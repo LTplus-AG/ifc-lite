@@ -158,7 +158,7 @@ export class BudgetedFetcher {
     try {
       const res = await this.fetchImpl(url, { signal: controller.signal, headers: this.opts.headers });
       if (!res.ok) {
-        await res.body?.cancel?.().catch(() => undefined);
+        await res.body?.cancel?.().catch(() => { /* swallow-ok: best-effort response body cancel before throwing HttpError */ });
         throw new HttpError(url, res.status);
       }
       if (res.url && res.url !== url) this.policy?.check(res.url);
@@ -199,7 +199,7 @@ export class BudgetedFetcher {
       const { done, value } = await reader.read();
       if (done) break;
       if (value.byteLength > remaining()) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(() => { /* swallow-ok: best-effort stream cancel before refuse() throws */ });
         this.refuse();
       }
       this.stats.bytes += value.byteLength;

@@ -58,13 +58,20 @@ export async function createWebRtcProvider(
   // through a variable (+ @vite-ignore) leaves it as a plain runtime dynamic
   // import that the catch below turns into the friendly error.
   const specifier = 'y-webrtc';
-  const mod = await import(/* @vite-ignore */ specifier).catch(() => null);
+  const mod = await import(/* @vite-ignore */ specifier).catch(() => /* swallow-ok: optional peer dependency; null triggers friendly error below */ null);
   if (!mod) {
     throw new Error(
       '@ifc-lite/collab: y-webrtc is not installed. Run `pnpm add y-webrtc` and retry.',
     );
   }
-  const { WebrtcProvider } = mod as { WebrtcProvider: new (...args: unknown[]) => unknown };
+  interface WebrtcProviderInstance {
+    on(event: string, fn: (...args: unknown[]) => void): void;
+    once(event: string, fn: () => void): void;
+    connect(): void;
+    disconnect(): void;
+    destroy(): void;
+  }
+  const { WebrtcProvider } = mod as { WebrtcProvider: new (...args: unknown[]) => WebrtcProviderInstance };
 
   // Honor `connect: false` end-to-end. Previously the option was only
   // reflected in the local status state, not passed to WebrtcProvider,
@@ -77,7 +84,7 @@ export async function createWebRtcProvider(
     maxConns: options.maxConns ?? 20,
     filterBcConns: options.filterBcConns ?? true,
     connect: autoConnect,
-  } as never);
+  });
 
   // Track whether the consumer has manually disconnected so transient
   // y-webrtc events (e.g. a `peers` update with count=0) can't flip us
@@ -93,28 +100,19 @@ export async function createWebRtcProvider(
   };
 
   // y-webrtc emits 'peers' events when connections come up / go down.
-  (provider as unknown as { on: (event: string, fn: (...args: unknown[]) => void) => void }).on(
-    'peers',
-    (info) => {
-      if (manuallyDisconnected) return;
-      const i = info as { webrtcPeers?: number[]; bcPeers?: number[] };
-      const total = (i.webrtcPeers?.length ?? 0) + (i.bcPeers?.length ?? 0);
-      setStatus(total > 0 ? 'connected' : 'connecting');
-    },
-  );
-  (provider as unknown as { on: (event: string, fn: (...args: unknown[]) => void) => void }).on(
-    'synced',
-    () => {
-      if (manuallyDisconnected) return;
-      setStatus('connected');
-    },
-  );
+  provider.on('peers', (info) => {
+    if (manuallyDisconnected) return;
+    const i = info as { webrtcPeers?: number[]; bcPeers?: number[] };
+    const total = (i.webrtcPeers?.length ?? 0) + (i.bcPeers?.length ?? 0);
+    setStatus(total > 0 ? 'connected' : 'connecting');
+  });
+  provider.on('synced', () => {
+    if (manuallyDisconnected) return;
+    setStatus('connected');
+  });
 
   const whenSynced = new Promise<void>((resolve) => {
-    (provider as unknown as { once: (event: string, fn: () => void) => void }).once(
-      'synced',
-      () => resolve(),
-    );
+    provider.once('synced', () => resolve());
   });
 
   return {
@@ -130,16 +128,16 @@ export async function createWebRtcProvider(
     whenSynced,
     connect() {
       manuallyDisconnected = false;
-      (provider as unknown as { connect: () => void }).connect();
+      provider.connect();
       setStatus('connecting');
     },
     disconnect() {
       manuallyDisconnected = true;
-      (provider as unknown as { disconnect: () => void }).disconnect();
+      provider.disconnect();
       setStatus('disconnected');
     },
     destroy() {
-      (provider as unknown as { destroy: () => void }).destroy();
+      provider.destroy();
     },
   };
 }

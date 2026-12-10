@@ -73,29 +73,25 @@ export function validateCode(source: string, opts: CodeValidationOptions = {}): 
   }
 
   const { depthExceeded, unwalkableTypes } = walkBounded(ast, (node, type) => {
+    const loc = (node as { loc?: acorn.SourceLocation | null }).loc;
     switch (type) {
       case 'Identifier': {
-        const n = node as unknown as acorn.Identifier;
-        if (BANNED_GLOBALS.has(n.name)) {
-          // This catches identifier *references*. The walk visits identifiers
-          // anywhere they appear, including binding positions — and assignment
-          // to `window.foo` would also flag. That's intentionally conservative:
-          // we don't want to allow `globalThis.foo = bar` either.
+        const name = (node as { name?: unknown }).name;
+        if (typeof name === 'string' && BANNED_GLOBALS.has(name)) {
           errors.push({
-            path: `${prefix}[${n.loc?.start.line ?? 0}:${n.loc?.start.column ?? 0}]`,
+            path: `${prefix}[${loc?.start.line ?? 0}:${loc?.start.column ?? 0}]`,
             code: 'invalid_value',
-            message: `Banned global identifier: "${n.name}".`,
+            message: `Banned global identifier: "${name}".`,
             hint: 'Use ctx fields instead. The sandbox does not expose host realm globals.',
           });
         }
         break;
       }
       case 'CallExpression': {
-        const n = node as unknown as acorn.CallExpression;
-        const callee = n.callee;
-        if (callee.type === 'Identifier' && BANNED_CALLS.has(callee.name)) {
+        const callee = (node as { callee?: { type?: unknown; name?: unknown } }).callee;
+        if (callee?.type === 'Identifier' && typeof callee.name === 'string' && BANNED_CALLS.has(callee.name)) {
           errors.push({
-            path: `${prefix}[${n.loc?.start.line ?? 0}:${n.loc?.start.column ?? 0}]`,
+            path: `${prefix}[${loc?.start.line ?? 0}:${loc?.start.column ?? 0}]`,
             code: 'invalid_value',
             message: `Banned call: "${callee.name}(...)" is not allowed in extension code.`,
             hint: 'Inline the logic. Dynamic evaluation is out of scope for v1.',
@@ -104,10 +100,10 @@ export function validateCode(source: string, opts: CodeValidationOptions = {}): 
         break;
       }
       case 'NewExpression': {
-        const n = node as unknown as acorn.NewExpression;
-        if (n.callee.type === 'Identifier' && n.callee.name === 'Function') {
+        const callee = (node as { callee?: { type?: unknown; name?: unknown } }).callee;
+        if (callee?.type === 'Identifier' && callee.name === 'Function') {
           errors.push({
-            path: `${prefix}[${n.loc?.start.line ?? 0}:${n.loc?.start.column ?? 0}]`,
+            path: `${prefix}[${loc?.start.line ?? 0}:${loc?.start.column ?? 0}]`,
             code: 'invalid_value',
             message: 'Banned: `new Function(...)`.',
             hint: 'Dynamic function construction is forbidden in extension code.',
@@ -116,20 +112,20 @@ export function validateCode(source: string, opts: CodeValidationOptions = {}): 
         break;
       }
       case 'ImportExpression': {
-        const n = node as unknown as acorn.ImportExpression;
-        if (n.source.type !== 'Literal' || typeof n.source.value !== 'string') {
+        const sourceNode = (node as { source?: { type?: unknown; value?: unknown } }).source;
+        if (sourceNode?.type !== 'Literal' || typeof sourceNode.value !== 'string') {
           errors.push({
-            path: `${prefix}[${n.loc?.start.line ?? 0}:${n.loc?.start.column ?? 0}]`,
+            path: `${prefix}[${loc?.start.line ?? 0}:${loc?.start.column ?? 0}]`,
             code: 'invalid_value',
             message: 'Dynamic import requires a string literal specifier.',
           });
           break;
         }
-        if (!allowed.has(n.source.value)) {
+        if (!allowed.has(sourceNode.value)) {
           errors.push({
-            path: `${prefix}[${n.loc?.start.line ?? 0}:${n.loc?.start.column ?? 0}]`,
+            path: `${prefix}[${loc?.start.line ?? 0}:${loc?.start.column ?? 0}]`,
             code: 'invalid_reference',
-            message: `Dynamic import of "${n.source.value}" is not allowed.`,
+            message: `Dynamic import of "${sourceNode.value}" is not allowed.`,
             hint: 'Only specifiers internal to the bundle may be imported dynamically.',
           });
         }

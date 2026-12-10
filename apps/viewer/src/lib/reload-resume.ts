@@ -162,7 +162,7 @@ export function persistResumeIntent(trigger: ReloadTrigger, deps: PersistDeps = 
   const files = resumableFiles(readOpenModels());
   if (files.length === 0) {
     // Nothing open now: drop any intent left by an earlier, cancelled reload so it can't restore closed models.
-    try { deps.storage.removeItem(KEY); } catch { /* blocked store: nothing to clear */ }
+    try { deps.storage.removeItem(KEY); } catch { /* swallow-ok: blocked storage means nothing to clear */ }
     return;
   }
   const now = deps.now();

@@ -150,7 +150,7 @@ function normalRoot(p: string): string {
 async function realRoot(root: string): Promise<string> {
   const real = await realpath(root).catch(() => root);
   if (real === root) return root;
-  if ((await stat(real).catch(() => null))?.isDirectory()) return real;
+  if ((await stat(real).catch(() => /* swallow-ok: missing target treated as non-directory */ null))?.isDirectory()) return real;
   return join(await realpath(dirname(root)).catch(() => dirname(root)), basename(root));
 }
 

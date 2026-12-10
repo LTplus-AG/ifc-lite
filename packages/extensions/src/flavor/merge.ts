@@ -25,7 +25,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §5.
  */
 
-import type { Flavor, FlavorExtension, KeybindingOverride, SavedLens, SavedQuery } from './types.js';
+import type { Flavor, FlavorExtension } from './types.js';
 import type { JsonValue } from '../types.js';
 
 export interface MergeConflict {
@@ -54,18 +54,23 @@ export interface MergeResult {
  * result + conflict list, never throws on data shape (assumes inputs
  * have already passed `validateFlavor`).
  */
+/** Snapshot a structured flavor entry as an isolated JsonValue for conflict records. */
+function toJsonValue(value: unknown): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue;
+}
+
 export function mergeFlavors(base: Flavor, theirs: Flavor, ours: Flavor): MergeResult {
   const conflicts: MergeConflict[] = [];
 
   const extensions = mergeExtensions(base, theirs, ours, conflicts);
   const lenses = mergeListById(theirs.lenses, ours.lenses, (l) => l.id, (key, t, o) => {
-    conflicts.push({ kind: 'lens', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'lens', key, ours: toJsonValue(o), theirs: toJsonValue(t) });
   });
   const savedQueries = mergeListById(theirs.savedQueries, ours.savedQueries, (q) => q.id, (key, t, o) => {
-    conflicts.push({ kind: 'saved_query', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'saved_query', key, ours: toJsonValue(o), theirs: toJsonValue(t) });
   });
   const keybindings = mergeListById(theirs.keybindings, ours.keybindings, (k) => `${k.command}@${k.key}`, (key, t, o) => {
-    conflicts.push({ kind: 'keybinding', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'keybinding', key, ours: toJsonValue(o), theirs: toJsonValue(t) });
   });
 
   const settings = mergeSettings(base, theirs, ours, conflicts);
@@ -130,9 +135,9 @@ function mergeExtensions(
           conflicts.push({
             kind: 'extension_capabilities',
             key: id,
-            ours: o.grantedCapabilities as unknown as JsonValue,
-            theirs: t.grantedCapabilities as unknown as JsonValue,
-            base: b ? (b.grantedCapabilities as unknown as JsonValue) : undefined,
+            ours: toJsonValue(o.grantedCapabilities),
+            theirs: toJsonValue(t.grantedCapabilities),
+            base: b ? toJsonValue(b.grantedCapabilities) : undefined,
           });
         }
         byId.set(id, { ...o, grantedCapabilities: intersected });

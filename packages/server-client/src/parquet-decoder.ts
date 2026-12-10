@@ -75,22 +75,6 @@ async function loadParquet(): Promise<ParquetModule> {
 }
 
 /**
- * Decoded mesh metadata from Parquet.
- */
-interface MeshMetadata {
-  express_id: number;
-  ifc_type: string;
-  vertex_start: number;
-  vertex_count: number;
-  index_start: number;
-  index_count: number;
-  color_r: number;
-  color_g: number;
-  color_b: number;
-  color_a: number;
-}
-
-/**
  * Decode a Parquet geometry response from the server.
  *
  * Binary format:
@@ -165,7 +149,7 @@ export async function readFlatTables(data: ArrayBuffer): Promise<FlatTables> {
   // Convert to Arrow tables for easier access. apache-arrow's browser
   // export map hides the `.d.ts` from TS5's strict resolver — `any`
   // here mirrors what the rest of server-client does.
-  const arrow: any = await import('apache-arrow');
+  const arrow = await import('apache-arrow');
 
   const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
   const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
@@ -217,9 +201,7 @@ export async function decodeOptimizedParquetGeometry(
 ): Promise<MeshData[]> {
   // Initialize WASM module (only runs once)
   const parquet = await ensureParquetInit();
-  // apache-arrow's browser export map hides the `.d.ts` from TS5's
-  // strict resolver — fall back to `any` for the dynamic import.
-  const arrow: any = await import('apache-arrow');
+  const arrow = await import('apache-arrow');
 
   const view = new DataView(data);
   let offset = 0;

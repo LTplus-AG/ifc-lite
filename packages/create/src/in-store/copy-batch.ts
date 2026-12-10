@@ -104,7 +104,7 @@ export function copyBatchInStore(
     // before the batch's first write. An unreadable root keeps its own error
     // for the copy step to report.
     for (const id of sources.ids) {
-      try { duplicateSourceStoreyId(store, id, draft, sourceScope); } catch { /* reported by the copy */ }
+      try { duplicateSourceStoreyId(store, id, draft, sourceScope); } catch { /* swallow-ok: per-id errors reported by the copy pass below */ }
     }
     const attachments = readCopyAttachments(ctx, copiedProductsInStore(ctx, sources.ids));
     const flushTypeRelations = openTypeRelationBatch(draft); // one IfcRelDefinesByType write per type per batch

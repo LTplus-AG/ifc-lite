@@ -222,7 +222,7 @@ const defaultNoiseDeps: SkewNoiseDeps = {
   },
   hasRecentReload: recentlyReloaded,
   write: (k, v) => {
-    try { sessionStorage.setItem(k, v); } catch { /* blocked storage — see below */ }
+    try { sessionStorage.setItem(k, v); } catch { /* swallow-ok: blocked sessionStorage handled by caller fallback */ }
   },
 };
 

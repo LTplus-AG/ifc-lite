@@ -311,7 +311,7 @@ export class GeometryProcessor {
    * @param buffer IFC file buffer
    * @param entityIndex Optional entity index for priority-based loading
    */
-  async process(buffer: Uint8Array, entityIndex?: Map<number, any>): Promise<GeometryResult> {
+  async process(buffer: Uint8Array, entityIndex?: ReadonlyMap<number, unknown>): Promise<GeometryResult> {
     void entityIndex;
 
     let meshes: MeshData[];
@@ -480,7 +480,7 @@ export class GeometryProcessor {
   /**
    * Collect meshes on main thread using IFC-Lite WASM.
    */
-  private async collectMeshesMainThread(buffer: Uint8Array, _entityIndex?: Map<number, any>): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
+  private async collectMeshesMainThread(buffer: Uint8Array, _entityIndex?: ReadonlyMap<number, unknown>): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
     return this.collectMeshesViaPrePass(buffer);
   }
 
@@ -576,7 +576,7 @@ export class GeometryProcessor {
    */
   async *processStreaming(
     buffer: Uint8Array,
-    _entityIndex?: Map<number, any>,
+    _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): AsyncGenerator<StreamingGeometryEvent> {
@@ -593,7 +593,7 @@ export class GeometryProcessor {
 
   private async *processStreamingUnlocked(
     buffer: Uint8Array,
-    _entityIndex?: Map<number, any>,
+    _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): AsyncGenerator<StreamingGeometryEvent> {
@@ -779,7 +779,7 @@ export class GeometryProcessor {
     options: {
       sizeThreshold?: number;
       batchSize?: number | DynamicBatchConfig;
-      entityIndex?: Map<number, any>;
+      entityIndex?: ReadonlyMap<number, unknown>;
       /** Shared RTC offset from first federated model (IFC Z-up coords).
        *  Overrides per-model RTC detection for federation alignment. */
       sharedRtcOffset?: { x: number; y: number; z: number };

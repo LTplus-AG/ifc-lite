@@ -123,12 +123,20 @@ function transferables(outcomes: ZoneSplitOutcome[]): Transferable[] {
  * is ever pulled into a main-thread chunk. Same guard, for the same reasons, as
  * `overlay-parse.worker.ts`.
  */
-const isWorkerScope =
-  typeof self !== 'undefined' &&
-  typeof (globalThis as { window?: unknown }).window === 'undefined' &&
-  typeof (self as unknown as Worker).postMessage === 'function';
+function getWorkerPostMessage(): ((message: ZoneSplitWorkerResponse, transfer?: Transferable[]) => void) | null {
+  if (typeof self === 'undefined' || typeof (globalThis as { window?: unknown }).window !== 'undefined') {
+    return null;
+  }
+  const fn: unknown = Reflect.get(self, 'postMessage');
+  if (typeof fn !== 'function') return null;
+  return (message, transfer) => {
+    Reflect.apply(fn, self, transfer ? [message, transfer] : [message]);
+  };
+}
 
-if (isWorkerScope) {
+const postZoneSplitMessage = getWorkerPostMessage();
+
+if (postZoneSplitMessage) {
   self.onmessage = async (event: MessageEvent<ZoneSplitWorkerRequest>) => {
     const request = event.data;
     if (!request || request.type !== 'split') return;
@@ -136,24 +144,23 @@ if (isWorkerScope) {
       // The wasm module has to be compiled in THIS realm: a worker shares no
       // instance with the main thread's.
       await init();
-      const split = (IfcWasm as unknown as { splitMeshByZones?: SplitMeshByZonesFn }).splitMeshByZones;
-      if (!split) throw new Error('this wasm build has no splitMeshByZones');
+      const rawSplit: unknown = Reflect.get(IfcWasm, 'splitMeshByZones');
+      if (typeof rawSplit !== 'function') throw new Error('this wasm build has no splitMeshByZones');
+      const split = rawSplit as SplitMeshByZonesFn;
 
       const outcomes = runZoneSplitBatch(split, request, (done, total) => {
-        (self as unknown as Worker).postMessage(
-          { type: 'progress', id: request.id, done, total } satisfies ZoneSplitWorkerResponse,
-        );
+        postZoneSplitMessage({ type: 'progress', id: request.id, done, total });
       });
-      (self as unknown as Worker).postMessage(
-        { type: 'complete', id: request.id, outcomes } satisfies ZoneSplitWorkerResponse,
+      postZoneSplitMessage(
+        { type: 'complete', id: request.id, outcomes },
         transferables(outcomes),
       );
     } catch (error) {
-      (self as unknown as Worker).postMessage({
+      postZoneSplitMessage({
         type: 'error',
         id: request.id,
         message: error instanceof Error ? error.message : String(error),
-      } satisfies ZoneSplitWorkerResponse);
+      });
     }
   };
 }

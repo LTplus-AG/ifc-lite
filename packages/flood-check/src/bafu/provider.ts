@@ -361,7 +361,7 @@ export function createBafuRunoffProvider(options: BafuProviderOptions = {}): Haz
             pending = null;
           });
         // Every caller may have stopped waiting; the shared request must not end in an unhandled rejection.
-        pending.catch(() => {});
+        pending.catch(() => { /* swallow-ok: callers observe rejection via pending/waitUnder; prevents unhandled rejection if all abort */ });
       }
       return signal ? waitUnder(pending, signal) : pending;
     },

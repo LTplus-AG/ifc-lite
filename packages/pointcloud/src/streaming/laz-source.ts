@@ -121,13 +121,7 @@ export class LazStreamingSource implements StreamingPointSource {
       return this.toInfo(header);
     } catch (err) {
       // Partial allocations — free what we got before throwing.
-      try { laszip?.delete(); } catch { /* cleanup — safe to ignore */ }
-      if (mod && pointPtr) {
-        try { mod._free(pointPtr); } catch { /* cleanup — safe to ignore */ }
-      }
-      if (mod && filePtr) {
-        try { mod._free(filePtr); } catch { /* cleanup — safe to ignore */ }
-      }
+      releaseLaszipResources(laszip, mod, pointPtr, filePtr);
       throw err;
     }
   }
@@ -169,17 +163,7 @@ export class LazStreamingSource implements StreamingPointSource {
   }
 
   close(): void {
-    try {
-      this.laszip?.delete();
-    } catch {
-      /* cleanup — safe to ignore */
-    }
-    if (this.mod && this.pointPtr) {
-      try { this.mod._free(this.pointPtr); } catch { /* cleanup — safe to ignore */ }
-    }
-    if (this.mod && this.filePtr) {
-      try { this.mod._free(this.filePtr); } catch { /* cleanup — safe to ignore */ }
-    }
+    releaseLaszipResources(this.laszip, this.mod, this.pointPtr, this.filePtr);
     this.laszip = null;
     this.mod = null;
     this.header = null;
@@ -208,5 +192,32 @@ export class LazStreamingSource implements StreamingPointSource {
 function abortIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
+function releaseLaszipResources(
+  laszip: LasZipInstance | null | undefined,
+  mod: LazPerfModule | null | undefined,
+  pointPtr: number,
+  filePtr: number,
+): void {
+  try {
+    laszip?.delete();
+  } catch {
+    // swallow-ok: best-effort WASM handle release during open() rollback or close()
+  }
+  if (mod && pointPtr) {
+    try {
+      mod._free(pointPtr);
+    } catch {
+      // swallow-ok: best-effort WASM heap release during open() rollback or close()
+    }
+  }
+  if (mod && filePtr) {
+    try {
+      mod._free(filePtr);
+    } catch {
+      // swallow-ok: best-effort WASM heap release during open() rollback or close()
+    }
   }
 }

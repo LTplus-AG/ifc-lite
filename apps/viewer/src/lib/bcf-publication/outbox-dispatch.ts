@@ -76,11 +76,31 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
   const projectId = record.target.projectId;
   const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt =>
     ({ remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) });
+  const topicPayload = (payload: Record<string, unknown>): BcfTopicWriteDto => ({
+    title: typeof payload.title === 'string' ? payload.title : '',
+    ...(payload.topic_type !== undefined ? { topic_type: payload.topic_type as string | null } : {}),
+    ...(payload.topic_status !== undefined ? { topic_status: payload.topic_status as string | null } : {}),
+    ...(payload.priority !== undefined ? { priority: payload.priority as string | null } : {}),
+    ...(payload.labels !== undefined ? { labels: payload.labels as string[] | null } : {}),
+    ...(payload.assigned_to !== undefined ? { assigned_to: payload.assigned_to as string | null } : {}),
+    ...(payload.stage !== undefined ? { stage: payload.stage as string | null } : {}),
+    ...(payload.description !== undefined ? { description: payload.description as string | null } : {}),
+    ...(payload.due_date !== undefined ? { due_date: payload.due_date as string | null } : {}),
+  });
+  const commentPayload = (payload: Record<string, unknown>): BcfCommentWriteDto => ({
+    comment: typeof payload.comment === 'string' ? payload.comment : '',
+    ...(payload.viewpoint_guid !== undefined ? { viewpoint_guid: payload.viewpoint_guid as string | null } : {}),
+    ...(payload.reply_to_comment_guid !== undefined ? { reply_to_comment_guid: payload.reply_to_comment_guid as string | null } : {}),
+  });
+  const viewpointPayload = (payload: Record<string, unknown>): BcfViewpointDto => ({
+    ...(payload as Partial<BcfViewpointDto>),
+    guid: typeof payload.guid === 'string' ? payload.guid : '',
+  });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
   const topicReceipt = (written: BcfTopicDto): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
-    fields: confirmedOwnedFields(written as unknown as Record<string, unknown>, entry.payload) });
+    fields: confirmedOwnedFields(written, entry.payload) });
   if (entry.operation === 'createTopic') {
-    return { send: async options => topicReceipt(await client.createTopic(projectId, entry.payload as unknown as BcfTopicWriteDto, options)) };
+    return { send: async options => topicReceipt(await client.createTopic(projectId, topicPayload(entry.payload), options)) };
   }
   const topic = remoteTopic(record, entry);
   if (!topic.guid) return { refuse: { code: 'rejected', message: 'The server topic of this entry is unknown.', at } };
@@ -92,19 +112,19 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     const remote = await client.getTopic(projectId, topicGuid, request);
     const refusal = denied('update', remote.authorization?.topic_actions);
     if (refusal) return refusal;
-    if (!entry.force && !sameOwnedFields(remote as unknown as Record<string, unknown>, entry.baseline)) return { block: 'remote-conflict' };
-    return { send: async options => topicReceipt(await client.updateTopic(projectId, topicGuid, entry.payload as unknown as BcfTopicWriteDto, options)) };
+    if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
+    return { send: async options => topicReceipt(await client.updateTopic(projectId, topicGuid, topicPayload(entry.payload), options)) };
   }
   if (entry.operation === 'createComment') {
     const refusal = denied('createComment', topic.actions);
     if (refusal) return refusal;
     return { send: async options => receipt((await client.createComment(projectId, topicGuid,
-      entry.payload as unknown as BcfCommentWriteDto, options)).guid) };
+      commentPayload(entry.payload), options)).guid) };
   }
   const refusal = denied('createViewpoint', topic.actions);
   if (refusal) return refusal;
   return { send: async options => receipt((await client.createViewpoint(projectId, topicGuid,
-    entry.payload as unknown as BcfViewpointDto, options)).guid) };
+    viewpointPayload(entry.payload), options)).guid) };
 }
 
 export function sameTarget(record: BcfPublication, connection: Pick<PublicationConnection, 'serverUrl' | 'userId'>): boolean {

@@ -87,7 +87,7 @@ export function parseValue(
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed as PropertyValue;
       } catch {
-        // Not JSON. Fall through to the shape checks below.
+        // swallow-ok: non-JSON CSV cell falls through to scalar shape checks below
       }
       if (trimmed.includes(';')) return trimmed.split(';').map((s) => s.trim());
       if (trimmed.startsWith('[')) return PARSE_INVALID;

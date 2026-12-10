@@ -398,7 +398,7 @@ export async function setCached(
       } catch (err) {
         // Synchronous throw from put() (e.g. DataCloneError on an unclonable value).
         console.warn('[IFC Cache] Cache put threw; skipping cache write', err);
-        try { tx.abort(); } catch { /* already inactive */ }
+        try { tx.abort(); } catch { /* swallow-ok: IndexedDB transaction already inactive */ }
         done();
       }
     });

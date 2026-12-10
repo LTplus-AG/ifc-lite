@@ -365,7 +365,10 @@ export class LayeredBlobStore implements BlobStore {
     // as well, and the `.catch` below never runs because nothing rejects.
     const [meta] = await Promise.all([
       this.local.put(bytes, contentType, options),
-      this.remote.put(bytes, contentType, options).catch(() => null),
+      this.remote.put(bytes, contentType, options).catch((err) => {
+        console.warn('[collab/blob-store] Remote put failed (kept local):', err);
+        return null;
+      }),
     ]);
     return meta;
   }
@@ -375,9 +378,7 @@ export class LayeredBlobStore implements BlobStore {
     const remote = await this.remote.get(hash);
     if (remote) {
       // Cache locally for next time. Best-effort.
-      this.local.put(remote).catch(() => {
-        /* writes to a full IDB store can fail; non-fatal */
-      });
+      this.local.put(remote).catch((err) => { console.warn('[collab/blob-store] Local cache write failed:', err); });
     }
     return remote;
   }

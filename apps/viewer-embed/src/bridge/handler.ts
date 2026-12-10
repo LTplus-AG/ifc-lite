@@ -190,8 +190,8 @@ function onMessage(event: MessageEvent) {
   }
 
   // Handle fire-and-forget commands (no requestId)
-  handleCommand(type as InboundCommandType, data).catch(() => {
-    // Silently ignore errors on fire-and-forget commands
+  handleCommand(type as InboundCommandType, data).catch((err) => {
+    console.warn('[embed-bridge] Fire-and-forget command failed:', type, err);
   });
 }
 

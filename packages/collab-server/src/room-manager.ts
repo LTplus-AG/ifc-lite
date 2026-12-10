@@ -149,7 +149,7 @@ export class Room {
         try {
           conn.ws.close(4403, 'kicked');
         } catch {
-          /* socket may already be torn down */
+          /* swallow-ok: websocket may already be torn down during kick/destroy */
         }
         return { kicked: true, jti };
       }
@@ -388,7 +388,7 @@ export class Room {
   private closeConnsAndListeners(): void {
     this.destroyed = true;
     for (const conn of this.conns) {
-      try { conn.ws.close(); } catch { /* socket may already be torn down */ }
+      try { conn.ws.close(); } catch { /* swallow-ok: websocket may already be torn down during kick/destroy */ }
     }
     this.conns.clear();
     this.doc.off('update', this.onDocUpdate);

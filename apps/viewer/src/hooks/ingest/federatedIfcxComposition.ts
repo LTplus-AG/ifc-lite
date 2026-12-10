@@ -71,7 +71,7 @@ export function publishIfcxLayerStack(composed: ComposedIfcxPayload, modelId: st
         toast.info(`Composed ${count} layers - inspect, diff, publish, and merge them in the Layers panel.`);
       }
     } catch {
-      /* private-mode storage failures must never break loading */
+      /* swallow-ok: private-mode storage failures must never break loading */
     }
   }
 }

@@ -10,6 +10,9 @@
 import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
 import { getQuantityValue, aggregateFinite } from './query-aggregation.js';
+import type {
+  CliDetailBim, CliEntityLike, CliGroupBim, CliPropertyItem, CliQuantityBim,
+} from './cli-bim-types.js';
 
 /** Valid built-in grouping keys */
 export const VALID_GROUP_BY_KEYS = ['type', 'storey', 'material'];
@@ -22,7 +25,7 @@ export function outputCount(count: number, jsonOutput: boolean): void {
   }
 }
 
-export function outputSum(entities: any[], quantityName: string, bim: any, jsonOutput: boolean): void {
+export function outputSum(entities: readonly CliEntityLike[], quantityName: string, bim: CliQuantityBim, jsonOutput: boolean): void {
   let total = 0;
   let matched = 0;
   // Track all quantity names seen (for disambiguation warning)
@@ -128,13 +131,13 @@ export function outputSum(entities: any[], quantityName: string, bim: any, jsonO
 /**
  * B7/F2: --avg, --min, --max aggregation functions.
  */
-export function outputAggregation(entities: any[], quantityName: string, mode: 'avg' | 'min' | 'max', bim: any, jsonOutput: boolean): void {
+export function outputAggregation(entities: readonly CliEntityLike[], quantityName: string, mode: 'avg' | 'min' | 'max', bim: CliQuantityBim, jsonOutput: boolean): void {
   let total = 0;
   let matched = 0;
   let minVal = Infinity;
   let maxVal = -Infinity;
-  let minEntity: any = null;
-  let maxEntity: any = null;
+  let minEntity: CliEntityLike | null = null;
+  let maxEntity: CliEntityLike | null = null;
 
   for (const e of entities) {
     const val = getQuantityValue(bim, e.ref, quantityName);
@@ -186,13 +189,13 @@ export function outputAggregation(entities: any[], quantityName: string, mode: '
   }
 }
 
-export function outputGroupBy(entities: any[], groupByKey: string, sumQuantity: string | undefined, bim: any, jsonOutput: boolean, groupLimit?: number, aggMode?: 'sum' | 'avg' | 'min' | 'max'): void {
+export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: string, sumQuantity: string | undefined, bim: CliGroupBim, jsonOutput: boolean, groupLimit?: number, aggMode?: 'sum' | 'avg' | 'min' | 'max'): void {
   // B11: Validate group-by key
   if (!VALID_GROUP_BY_KEYS.includes(groupByKey) && !groupByKey.includes('.')) {
     fatal(`Unknown grouping "${groupByKey}". Valid options: ${VALID_GROUP_BY_KEYS.join(', ')}, or PsetName.PropName`);
   }
 
-  const groups = new Map<string, any[]>();
+  const groups = new Map<string, CliEntityLike[]>();
 
   for (const e of entities) {
     let groupValue: string;
@@ -211,10 +214,11 @@ export function outputGroupBy(entities: any[], groupByKey: string, sumQuantity: 
       // PsetName.PropName
       const [psetName, propName] = groupByKey.split('.', 2);
       const props = bim.properties(e.ref);
-      const prop = findPropertyInSets<any>(props, psetName, propName);
+      const prop = findPropertyInSets<CliPropertyItem>(props, psetName, propName);
       groupValue = prop?.value != null ? String(prop.value) : `(no ${propName})`;
     } else {
-      groupValue = e[groupByKey] ?? `(no ${groupByKey})`;
+      const raw: unknown = Reflect.get(e, groupByKey);
+      groupValue = typeof raw === 'string' && raw.length > 0 ? raw : `(no ${groupByKey})`;
     }
 
     const existing = groups.get(groupValue);
@@ -314,7 +318,7 @@ export function outputGroupBy(entities: any[], groupByKey: string, sumQuantity: 
  * blank/whitespace-name handling (`firstNonBlank`) is unit-testable without
  * a fixture model.
  */
-export function computeUniqueValues(entities: any[], uniqueProp: string, bim: any): Map<string, number> {
+export function computeUniqueValues(entities: readonly CliEntityLike[], uniqueProp: string, bim: CliGroupBim): Map<string, number> {
   const valueCounts = new Map<string, number>();
 
   if (uniqueProp === 'material') {
@@ -343,7 +347,7 @@ export function computeUniqueValues(entities: any[], uniqueProp: string, bim: an
 
     for (const e of entities) {
       const psets = bim.properties(e.ref);
-      const prop = findPropertyInSets<any>(psets, psetName, propName);
+      const prop = findPropertyInSets<CliPropertyItem>(psets, psetName, propName);
       const val = prop?.value != null ? String(prop.value) : '(no value)';
       valueCounts.set(val, (valueCounts.get(val) ?? 0) + 1);
     }
@@ -352,7 +356,7 @@ export function computeUniqueValues(entities: any[], uniqueProp: string, bim: an
   return valueCounts;
 }
 
-export function outputEntities(entities: any[], args: string[], bim: any, jsonOutput: boolean): void {
+export function outputEntities(entities: readonly CliEntityLike[], args: string[], bim: CliDetailBim, jsonOutput: boolean): void {
   const showProps = hasFlag(args, '--props');
   const showQuantities = hasFlag(args, '--quantities');
   const showMaterials = hasFlag(args, '--materials');
@@ -367,7 +371,7 @@ export function outputEntities(entities: any[], args: string[], bim: any, jsonOu
     || showAttributes || showRelationships || showTypeProps || showDocuments || showAll;
 
   if (jsonOutput || needsDetail) {
-    const result = entities.map((e: any) => {
+    const result = entities.map(e => {
       const entry: Record<string, unknown> = {
         type: e.type,
         name: e.name,
@@ -390,7 +394,7 @@ export function outputEntities(entities: any[], args: string[], bim: any, jsonOu
   }
 
   // Table output
-  const rows = entities.map((e: any) => [e.type, e.name, e.globalId]);
+  const rows = entities.map(e => [e.type, e.name, e.globalId]);
   process.stdout.write(formatTable(['Type', 'Name', 'GlobalId'], rows) + '\n');
   process.stderr.write(`\n${entities.length} entities\n`);
 }

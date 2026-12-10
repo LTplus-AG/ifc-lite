@@ -60,7 +60,7 @@ export function CaptureModelPanel({ model, title, onRemove, onReload, rootProps 
             {model.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
           </button>
           <button type="button" className={ACTION} aria-label={t('gaussianCapture.row.fit')} title={t('gaussianCapture.row.fit')}
-            onClick={() => { try { frameModels([model.id]); } catch { /* bounds not resident yet */ } }}>
+            onClick={() => { try { frameModels([model.id]); } catch { /* swallow-ok: capture bounds not resident yet */ } }}>
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
           <PositionedDownload modelId={model.id} />

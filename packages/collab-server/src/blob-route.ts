@@ -53,7 +53,7 @@ export class FsBlobStorage implements ServerBlobStorage {
     // Observe a failed mkdir right away (#6286). Methods still see the error via
     // `ready`; this only stops a storage no method has touched yet from raising
     // an unhandled rejection, which Node and Vitest treat as a process failure.
-    this.ready.catch(() => undefined);
+    this.ready.catch(() => { /* swallow-ok: real rejection surfaces when callers await this.ready */ });
   }
 
   private file(hash: string): string {

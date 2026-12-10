@@ -43,6 +43,7 @@ import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
 import { DIALOG_BUTTONS, MEMORY_WARNING, withTimeout } from './oom-load-probe-lib.mjs';
 import { DIALOG_MARKS, PAGE_PROBE } from './oom-load-probe-page.mjs';
 import { collectDescendantPids, parseSmapsRollupBytes, startOsMemoryMonitor } from './os-process-memory.mjs';
+import { isSoftwareAdapter } from './retained-qual-browser.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
 
 const MiB = 2 ** 20;
@@ -145,13 +146,63 @@ function readLinuxPidTreeMemory(rootPid) {
   return procCount > 0 ? { kind: 'linux-pid-tree', privateBytes, pssBytes, workingSetBytes, procCount } : null;
 }
 
-function startPidTreeMemoryMonitor(rootPid, intervalMs = 200) {
+function rawToMiBSnap(m) {
+  if (!m) return { pssMiB: null, privateMiB: null, workingSetMiB: null, procCount: 0 };
+  return {
+    pssMiB: toMiB(m.pssBytes),
+    privateMiB: toMiB(m.privateBytes),
+    workingSetMiB: toMiB(m.workingSetBytes),
+    procCount: m.procCount ?? 0,
+  };
+}
+
+function startPidTreeMemoryMonitor(rootPid, intervalMs = 100) {
   let latest = readLinuxPidTreeMemory(rootPid);
   const timer = setInterval(() => { latest = readLinuxPidTreeMemory(rootPid); }, intervalMs);
   return {
     latest: () => latest,
     sampleNow: () => { latest = readLinuxPidTreeMemory(rootPid); return latest; },
     stop: () => clearInterval(timer),
+  };
+}
+
+/**
+ * Wraps any OS memory monitor with an independent high-water peak tracker sampled
+ * every `peakIntervalMs` so short packing/transfer spikes between outer polls are
+ * never missed.
+ */
+function withPeakTracking(baseMonitor, peakIntervalMs = 100) {
+  let peak = { pssMiB: null, privateMiB: null, workingSetMiB: null };
+  let sampleCount = 0;
+  const absorb = (raw) => {
+    const s = rawToMiBSnap(raw);
+    if (s.pssMiB !== null || s.privateMiB !== null || s.workingSetMiB !== null) {
+      sampleCount++;
+      updatePeak(peak, s);
+    }
+    return s;
+  };
+  absorb(baseMonitor.sampleNow?.() ?? baseMonitor.latest?.());
+  const timer = setInterval(() => {
+    absorb(baseMonitor.sampleNow?.() ?? baseMonitor.latest?.());
+  }, peakIntervalMs);
+  return {
+    latest: () => baseMonitor.latest(),
+    sampleNow: () => {
+      const raw = baseMonitor.sampleNow?.() ?? baseMonitor.latest?.();
+      absorb(raw);
+      return raw;
+    },
+    resetPeak: (seedSnap) => {
+      peak = seedSnap ? { pssMiB: seedSnap.pssMiB, privateMiB: seedSnap.privateMiB, workingSetMiB: seedSnap.workingSetMiB } : { pssMiB: null, privateMiB: null, workingSetMiB: null };
+      absorb(baseMonitor.sampleNow?.() ?? baseMonitor.latest?.());
+    },
+    getPeak: () => ({ ...peak }),
+    sampleCount: () => sampleCount,
+    stop: () => {
+      clearInterval(timer);
+      baseMonitor.stop?.();
+    },
   };
 }
 
@@ -317,35 +368,58 @@ function updatePeak(peak, cur) {
   }
 }
 
-/** Collect deterministic clash result digest & counts inside the page. */
+/** Collect bit-exact IEEE-754 clash result digest, per-rule coverage, and counts inside the page. */
 async function readClashResultSummary(page) {
   return page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     const res = s?.clashRawResult ?? s?.clashResult;
     if (!res) return { hasResult: false, error: s?.clashError ?? null };
     const clashes = res.clashes ?? [];
-    const lines = clashes.map((c) => [
-      c.id, c.status, c.severity, c.distanceKind ?? '',
-      Number(c.distance).toFixed(5),
-      c.point.map((v) => Number(v).toFixed(4)).join(','),
-    ].join('|'));
-    // 64-bit-ish dual FNV-1a digest so we don't allocate huge strings over IPC
+    const f64Buf = new ArrayBuffer(8);
+    const f64View = new Float64Array(f64Buf);
+    const u64View = new BigUint64Array(f64Buf);
+    const fhex = (v) => {
+      if (v === null || v === undefined) return 'none';
+      f64View[0] = Number(v);
+      return u64View[0].toString(16).padStart(16, '0');
+    };
     let h1 = 0x811c9dc5, h2 = 0x01000193;
-    for (const line of lines) {
-      for (let i = 0; i < line.length; i++) {
-        const ch = line.charCodeAt(i);
+    const feed = (str) => {
+      for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
         h1 ^= ch; h1 = Math.imul(h1, 0x01000193) >>> 0;
         h2 ^= (ch + i) & 0xff; h2 = Math.imul(h2, 0x01000193) >>> 0;
       }
       h1 ^= 10; h1 = Math.imul(h1, 0x01000193) >>> 0;
+    };
+    for (const c of clashes) {
+      const bounds = c.bounds ? c.bounds.map(fhex).join(',') : 'none';
+      const pt = c.point ? c.point.map(fhex).join(',') : 'none';
+      feed([
+        c.id, c.ruleId ?? '', c.status, c.severity, c.distanceKind ?? '',
+        c.elementA?.model ?? '', c.elementA?.key ?? '', String(c.elementA?.ref ?? ''),
+        c.elementB?.model ?? '', c.elementB?.key ?? '', String(c.elementB?.ref ?? ''),
+        fhex(c.distance), fhex(c.depthFloor), pt, bounds,
+      ].join('|'));
     }
-    const candidatesExamined = (res.ruleCoverage ?? []).reduce((a, c) => a + (c.candidatesExamined ?? 0), 0);
+    const coverageSummary = (res.ruleCoverage ?? []).map((cov) => ({
+      ruleId: cov.ruleId,
+      candidatesExamined: cov.candidatesExamined ?? 0,
+      candidatesDropped: cov.candidatesDropped ?? 0,
+      matchedA: cov.matchedKeysA?.length ?? cov.matchedCountA ?? 0,
+      matchedB: cov.matchedKeysB?.length ?? cov.matchedCountB ?? 0,
+    }));
+    for (const cov of coverageSummary) {
+      feed(`COV|${cov.ruleId}|${cov.candidatesExamined}|${cov.candidatesDropped}|${cov.matchedA}|${cov.matchedB}`);
+    }
+    const candidatesExamined = coverageSummary.reduce((a, c) => a + c.candidatesExamined, 0);
     return {
       hasResult: true,
       error: s?.clashError ?? null,
       clashCount: clashes.length,
       groupCount: s?.clashGroups?.length ?? 0,
       candidatesExamined,
+      ruleCoverage: coverageSummary,
       bySeverity: res.summary?.bySeverity ?? null,
       byRule: res.summary?.byRule ?? null,
       digest: `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`,
@@ -381,6 +455,7 @@ async function runClashScenario(page, memMonitor, events, opts) {
   await page.waitForTimeout(300);
 
   const baselineOs = snapMem(memMonitor);
+  memMonitor.resetPeak?.(baselineOs);
   const peakOs = { ...baselineOs };
   const prevSeq = await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunSeq ?? 0);
   const prevErrCount = events.pageErrors.length;
@@ -400,6 +475,7 @@ async function runClashScenario(page, memMonitor, events, opts) {
   let finished = false;
   let cancelled = false;
   let cancelLatencyMs = null;
+  let cancelWorkerSettleMs = null;
   let activeShotTaken = false;
   let lastProgress = null;
   let timedOut = false;
@@ -408,6 +484,7 @@ async function runClashScenario(page, memMonitor, events, opts) {
   while (Date.now() < deadline) {
     const m = snapMem(memMonitor);
     updatePeak(peakOs, m);
+    if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
     if (events.crashed || events.closed) break;
 
     const st = await withTimeout(
@@ -448,11 +525,19 @@ async function runClashScenario(page, memMonitor, events, opts) {
             b?.click();
           });
         }
-        // Poll tightly (10ms) to measure sub-100ms cancel latency accurately!
+        // Poll tightly (10ms) to measure both UI flag settlement and worker termination settlement!
         while (Date.now() - cStart < 10_000) {
-          const stillRunning = await page.evaluate(() => Boolean(globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunning)).catch(() => false);
-          if (!stillRunning) {
+          const cst = await page.evaluate(() => ({
+            stillRunning: Boolean(globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunning),
+            activeWorkers: typeof globalThis.__ifc_lite_clash_active_workers__ === 'number'
+              ? globalThis.__ifc_lite_clash_active_workers__
+              : 0,
+          })).catch(() => ({ stillRunning: false, activeWorkers: 0 }));
+          if (!cst.stillRunning && cancelLatencyMs === null) {
             cancelLatencyMs = Date.now() - cStart;
+          }
+          if (!cst.stillRunning && cst.activeWorkers === 0) {
+            cancelWorkerSettleMs = Date.now() - cStart;
             break;
           }
           await new Promise((r) => setTimeout(r, 10));
@@ -492,6 +577,7 @@ async function runClashScenario(page, memMonitor, events, opts) {
   await new Promise((r) => setTimeout(r, 1200));
   const afterOs = snapMem(memMonitor);
   updatePeak(peakOs, afterOs);
+  if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
 
   const summary = (!events.crashed && !events.closed)
     ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 5000, () => ({ hasResult: false }))
@@ -515,6 +601,7 @@ async function runClashScenario(page, memMonitor, events, opts) {
     crashed: events.crashed,
     oom,
     cancelLatencyMs,
+    cancelWorkerSettleMs,
     lastProgress,
     pairsPerSec,
     orbit,
@@ -638,26 +725,28 @@ export async function runClashProbe(opts) {
       context = await browser.newContext({ viewport: { width: 1600, height: 960 } });
       cleanups.push({ name: 'context', fn: () => withTimeout(context.close(), 8000, () => {}) });
       windowsPaths = true;
-      memMonitor = startOsMemoryMonitor({ cdpHttpUrl: winChrome.cdpHttpUrl, intervalMs: 200 });
+      memMonitor = withPeakTracking(startOsMemoryMonitor({ cdpHttpUrl: winChrome.cdpHttpUrl, intervalMs: 100 }), 100);
       cleanups.push({ name: 'mem-monitor', fn: () => memMonitor.stop() });
     } else if (opts.browser === 'chromium' || opts.browser === 'chromium-hw') {
       const profileDir = mkdtempSync(join(tmpdir(), 'clash-probe-ch-'));
       cleanups.push({ name: 'profile', fn: () => rmSync(profileDir, { recursive: true, force: true }) });
       const hw = opts.browser === 'chromium-hw';
+      // Matches scripts/perf/huge-geometry-browser.mjs DEFAULT_GPU_ARGS: works headless on Pop NVIDIA Vulkan without Xvfb.
       const args = hw
-        ? ['--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan', '--use-angle=vulkan', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-gpu', '--use-webgpu-power-preference=default-high-performance', '--no-first-run']
-        : ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--no-first-run'];
+        ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan', '--use-webgpu-power-preference=default-high-performance', '--no-first-run', '--enable-precise-memory-info']
+        : ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader', '--no-first-run', '--enable-precise-memory-info'];
       context = await chromium.launchPersistentContext(profileDir, {
-        headless: !hw,
+        headless: true,
         viewport: { width: 1600, height: 960 },
         args,
       });
       cleanups.push({ name: 'context', fn: () => withTimeout(context.close(), 8000, () => {}) });
       result.browserVersion = context.browser()?.version() ?? null;
-      memMonitor = startOsMemoryMonitor({ profileDir, intervalMs: 200 });
+      memMonitor = withPeakTracking(startOsMemoryMonitor({ profileDir, intervalMs: 100 }), 100);
       cleanups.push({ name: 'mem-monitor', fn: () => memMonitor.stop() });
     } else if (opts.browser === 'firefox') {
-      const browser = await firefox.launch({
+      // Use launchServer() so server.process().pid exposes the real Firefox root PID for OS memory sampling!
+      const ffServer = await firefox.launchServer({
         headless: true,
         firefoxUserPrefs: {
           'dom.webgpu.enabled': true,
@@ -665,13 +754,15 @@ export async function runClashProbe(opts) {
           'gfx.webgpu.ignore-blocklist': true,
         },
       });
-      cleanups.push({ name: 'browser', fn: () => withTimeout(browser.close(), 8000, () => {}) });
-      result.browserVersion = browser.version();
-      const ffPid = browser.process?.()?.pid ?? null;
+      cleanups.push({ name: 'ff-server', fn: () => withTimeout(ffServer.close(), 8000, () => {}) });
+      const ffPid = ffServer.process()?.pid ?? null;
       if (ffPid) {
-        memMonitor = startPidTreeMemoryMonitor(ffPid, 200);
+        memMonitor = withPeakTracking(startPidTreeMemoryMonitor(ffPid, 100), 100);
         cleanups.push({ name: 'mem-monitor', fn: () => memMonitor.stop() });
       }
+      const browser = await firefox.connect(ffServer.wsEndpoint());
+      cleanups.push({ name: 'browser', fn: () => withTimeout(browser.close(), 8000, () => {}) });
+      result.browserVersion = browser.version();
       context = await browser.newContext({ viewport: { width: 1600, height: 960 } });
       cleanups.push({ name: 'context', fn: () => withTimeout(context.close(), 8000, () => {}) });
     } else {
@@ -698,9 +789,16 @@ export async function runClashProbe(opts) {
         crossOriginIsolated: globalThis.crossOriginIsolated ?? false,
         hasSAB: typeof SharedArrayBuffer !== 'undefined',
         cores: navigator.hardwareConcurrency,
-        adapter: adapter ? { vendor: adapter.info?.vendor ?? '', arch: adapter.info?.architecture ?? '', device: adapter.info?.device ?? '', desc: adapter.info?.description ?? '' } : null,
+        adapter: adapter ? {
+          vendor: adapter.info?.vendor ?? '',
+          arch: adapter.info?.architecture ?? '',
+          device: adapter.info?.device ?? '',
+          desc: adapter.info?.description ?? '',
+          fallback: adapter.isFallbackAdapter ?? adapter.info?.isFallbackAdapter ?? null,
+        } : null,
       };
     });
+    result.env.isSoftwareGpu = isSoftwareAdapter(result.env.adapter);
 
     // Wire file input (WSL -> Windows path via CDP when using chrome-win)
     let targetPage = page;
@@ -813,7 +911,46 @@ export async function runClashProbe(opts) {
       }
     }
 
-    result.ok = Object.values(result.scenarios).every((s) => s?.ok);
+    // Measure post-Clear retention after scenarios complete (catches leaked caches / host state).
+    if (!events.crashed && !events.closed) {
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.()).catch(() => {});
+      await new Promise((r) => setTimeout(r, 1000));
+      result.afterClearOs = snapMem(memMonitor);
+      result.afterClearDeltaMiB = memDelta(result.afterClearOs, result.loadedBaselineOs);
+    }
+
+    // Evaluate explicit hard-target gates (Finding #13)
+    const primaryMem = (d) => d?.pssMiB ?? d?.privateMiB ?? null;
+    const checks = {
+      coiMatches: result.env?.crossOriginIsolated === opts.coi,
+      nonNullMemory: primaryMem(result.loadedBaselineOs) !== null,
+      realGpu: opts.browser === 'chromium' ? Boolean(result.env?.adapter) : (Boolean(result.env?.adapter) && !result.env?.isSoftwareGpu),
+      scenariosRunOk: Object.values(result.scenarios).every((s) => s?.ok),
+    };
+    const allSc = result.scenarios.all;
+    if (allSc) {
+      const peakDelta = primaryMem(allSc.peakDeltaMiB);
+      checks.peakDeltaLe512MiB = peakDelta !== null && peakDelta <= 512;
+      checks.wallLe15s = allSc.wallMs !== undefined && allSc.wallMs <= 15_000;
+      const longEnough = (allSc.orbit?.elapsedMs ?? 0) >= 400;
+      checks.orbitSmooth = Boolean(allSc.orbit)
+        && allSc.orbit.medianCbMs !== null && allSc.orbit.medianCbMs < 4
+        && (longEnough ? allSc.orbit.fps >= 55 : (allSc.orbit.maxDtMs ?? 999) < 50);
+    }
+    const cancelSc = result.scenarios.cancel;
+    if (cancelSc) {
+      checks.cancelLt100ms = cancelSc.cancelLatencyMs !== null && cancelSc.cancelLatencyMs < 100
+        && (cancelSc.cancelWorkerSettleMs === null || cancelSc.cancelWorkerSettleMs < 100);
+    }
+    const leakSc = result.scenarios.leak3;
+    if (leakSc) {
+      const leakD = primaryMem(leakSc.run3MinusRun1MiB);
+      checks.leak3Zero = leakD !== null && Math.abs(leakD) <= 32;
+    }
+    result.targetChecks = checks;
+    result.ok = opts.enforceTargets
+      ? Object.values(checks).every(Boolean)
+      : checks.scenariosRunOk && checks.coiMatches && checks.nonNullMemory;
   } catch (err) {
     result.fatalError = String(err?.stack ?? err).slice(0, 1500);
     result.ok = false;
@@ -838,11 +975,12 @@ async function main() {
       'no-coi': { type: 'boolean', default: false },
       'timeout-sec': { type: 'string', default: '180' },
       'load-timeout-sec': { type: 'string', default: '240' },
+      'enforce-targets': { type: 'boolean', default: false },
       out: { type: 'string' },
     },
   });
   if (!values.fixture) {
-    console.error('Usage: node scripts/perf/clash-1gb-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--browser chrome-win|chromium|firefox] [--scenarios all,matrix,duplicates,cancel,leak3] [--no-coi] [--out DIR]');
+    console.error('Usage: node scripts/perf/clash-1gb-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--browser chrome-win|chromium|chromium-hw|firefox] [--scenarios all,matrix,duplicates,cancel,leak3] [--no-coi] [--enforce-targets] [--out DIR]');
     process.exit(2);
   }
   const { result, resultPath } = await runClashProbe({
@@ -850,6 +988,7 @@ async function main() {
     fixture: values.fixture,
     browser: values.browser,
     coi: !values['no-coi'],
+    enforceTargets: Boolean(values['enforce-targets']),
     scenarios: values.scenarios.split(',').map((s) => s.trim()).filter(Boolean),
     timeoutSec: Number(values['timeout-sec']),
     loadTimeoutSec: Number(values['load-timeout-sec']),
@@ -857,16 +996,24 @@ async function main() {
   });
   console.log(JSON.stringify({
     ok: result.ok, browser: result.browser, coi: result.coi, fixture: result.fixture,
+    env: result.env,
+    fatalError: result.fatalError ?? null,
+    load: result.load ? { ok: result.load.ok, wallMs: result.load.wallMs, error: result.load.error ?? null } : null,
+    scene: result.scene ?? null,
     loadedBaselineOs: result.loadedBaselineOs,
     idleOrbit: result.idleOrbit,
     scenarios: Object.fromEntries(Object.entries(result.scenarios ?? {}).map(([k, v]) => [k, {
       ok: v.ok, wallMs: v.wallMs, oom: v.oom, crashed: v.crashed, timedOut: v.timedOut,
       fps: v.orbit?.fps, medianCbMs: v.orbit?.medianCbMs, maxDtMs: v.orbit?.maxDtMs,
-      peakDeltaMiB: v.peakDeltaMiB, cancelLatencyMs: v.cancelLatencyMs,
+      peakDeltaMiB: v.peakDeltaMiB, retainedDeltaMiB: v.retainedDeltaMiB,
+      cancelLatencyMs: v.cancelLatencyMs, cancelWorkerSettleMs: v.cancelWorkerSettleMs,
       clashCount: v.summary?.clashCount, candidatesExamined: v.summary?.candidatesExamined,
       digest: v.summary?.digest, run3MinusRun1MiB: v.run3MinusRun1MiB,
     }])),
+    afterClearDeltaMiB: result.afterClearDeltaMiB ?? null,
     postClashUx: result.postClashUx,
+    targetChecks: result.targetChecks ?? null,
+    pageErrors: (result.pageErrors ?? []).slice(0, 5),
     resultPath,
   }, null, 2));
 }

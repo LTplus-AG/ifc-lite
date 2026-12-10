@@ -1160,7 +1160,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const stale = await pickRectWithExternalTileLayer(
       stubExt, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined, async () => new Set([777]),
     );
-    assert.deepEqual([...stale], [777], 'camera movement during external pickRect must discard stale external hits');
+    assert.deepEqual([...stale], [], 'camera movement during fallback pickRect must discard both stale external and native hits');
     layer.destroy();
   });
 
@@ -2647,5 +2647,51 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.throws(() => pool.upload(valid, new Uint8Array(16), Number.NaN), RangeError);
     assert.throws(() => pool.upload(valid, new Uint8Array(16), Number.POSITIVE_INFINITY), RangeError);
     pool.destroy();
+  });
+
+  it('preserves native hit when native worldXYZ is omitted and discards stale nativeIds on fallback pickRect camera move (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { chooseCloserPick, pickRectWithExternalTileLayer } = await import('./external-tile-layer.js');
+    const fake = createFakeGpuDevice();
+    const eye = { x: 0, y: 0, z: 20 };
+    const viewDir = { x: 0, y: 0, z: -1 };
+
+    // 1. A valid native PickResult without optional worldXYZ must not be overridden by a rear external hit.
+    const nativeNoDepth = { expressId: 100, modelIndex: 0 };
+    const extWithDepth = { expressId: 200, modelIndex: 1, worldXYZ: { x: 0, y: 0, z: 5 } };
+    assert.equal(chooseCloserPick(extWithDepth, nativeNoDepth, eye, viewDir)?.expressId, 100);
+    // When both have finite depths, the closer hit still wins as before.
+    assert.equal(
+      chooseCloserPick(extWithDepth, { expressId: 100, modelIndex: 0, worldXYZ: { x: 0, y: 0, z: 2 } }, eye, viewDir)?.expressId,
+      200,
+    );
+    assert.equal(
+      chooseCloserPick(extWithDepth, { expressId: 100, modelIndex: 0, worldXYZ: { x: 0, y: 0, z: 10 } }, eye, viewDir)?.expressId,
+      100,
+    );
+
+    // 2. Fallback pickRect (no preparePickRectPass): moving the camera during external readback discards stale nativeIds too.
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    let resolveExt!: (ids: Set<number>) => void;
+    const fallbackOnlyLayer: ExternalTileLayer = {
+      encode: () => ({ drawCalls: 0, triangles: 0 }),
+      pick: async () => null,
+      pickRect: () => new Promise<Set<number>>((res) => { resolveExt = res; }),
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 0,
+      destroy: () => {},
+    };
+    const pending = pickRectWithExternalTileLayer(
+      fallbackOnlyLayer, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined,
+      async () => new Set([77]),
+    );
+    await new Promise((res) => setTimeout(res, 0));
+    camera.setPosition(5, 0, 20); // Move camera mid-readback
+    resolveExt(new Set([88]));
+    assert.deepEqual([...await pending], [], 'moving camera during fallback pickRect must return empty set, not stale nativeIds');
   });
 });

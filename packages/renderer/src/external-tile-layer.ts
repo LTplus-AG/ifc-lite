@@ -280,8 +280,8 @@ export function chooseCloserPick(
   const dExt = finiteDepthMetric(extHit.worldXYZ, cameraPos, viewDir);
   const dNat = finiteDepthMetric(nativeHit.worldXYZ, cameraPos, viewDir);
   if (dExt !== null && dNat !== null) return dNat < dExt ? nativeHit : extHit;
-  if (dNat !== null) return nativeHit;
-  return extHit;
+  // External hits only override a native hit when both carry comparable finite depths (#13178).
+  return nativeHit;
 }
 
 /** Shared `Renderer.pick()` bridge capturing the RTE camera snapshot, active clip state, and pick visibility options. */
@@ -345,6 +345,9 @@ export async function pickRectWithExternalTileLayer(
 ): Promise<Set<number>> {
   if (options?.isStreaming) return new Set();
   const active = () => !isLayerActive || isLayerActive();
+  const hasFallbackRect = Boolean(layer.pickRect && isPointRteFrameAvailable(camera));
+  const fbEpoch = hasFallbackRect ? pointRteInvalidationEpoch(camera) : undefined;
+  const fbSnap = hasFallbackRect ? capturePointRteSnapshot(camera) : null;
   let nativeIds: Set<number> = new Set();
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!active()) return pickNativeRect();
@@ -377,20 +380,17 @@ export async function pickRectWithExternalTileLayer(
     }
     break;
   }
-  if (!active() || !layer.pickRect || !isPointRteFrameAvailable(camera)) return nativeIds;
+  if (!active() || !layer.pickRect || !fbSnap || fbEpoch === undefined) return nativeIds;
+  if (pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap)) return new Set();
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return nativeIds;
-  const fbEpoch = pointRteInvalidationEpoch(camera);
-  const fbSnap = capturePointRteSnapshot(camera);
-  if (!fbSnap) return nativeIds;
   const extIds = await layer.pickRect({
     device, x0, y0, x1, y1, width: rect.width, height: rect.height,
     snapshot: fbSnap, clip: toClipState(clip),
     hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds,
   });
-  if (!active() || pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap) || extIds.size === 0) {
-    return nativeIds;
-  }
+  if (pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap)) return new Set();
+  if (!active() || extIds.size === 0) return nativeIds;
   const merged = new Set(nativeIds);
   for (const id of extIds) merged.add(id);
   return merged;

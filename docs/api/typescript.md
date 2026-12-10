@@ -94,8 +94,8 @@ IFC/STEP parser producing a columnar `IfcDataStore`.
 
 ```typescript
 class IfcParser {
-  // Columnar parse (recommended). Accepts ArrayBuffer or SharedArrayBuffer.
-  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer, options?: ParseOptions): Promise<IfcDataStore>;
+  // Columnar parse (recommended). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
+  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes, options?: ParseOptions): Promise<IfcDataStore>;
 
   // Legacy eager parse into a ParseResult (deprecated, kept as a compatibility adapter)
   parse(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult>;
@@ -116,6 +116,8 @@ interface ParseOptions {
   yieldIntervalMs?: number;
   // Defer indexing of individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
+  // Opt in to lazy index shapes (LazyByTypeMap / LazyPackedIdListMap); default plain Maps
+  lazyIndexes?: boolean;
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
   // Called when the spatial hierarchy is ready, before property parsing completes

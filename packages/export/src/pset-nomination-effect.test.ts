@@ -270,7 +270,8 @@ describe('a set edit that changes the file still counts', () => {
     // is written in their place, carrying the new value.
     expect(text).not.toContain('#60=IFCELEMENTQUANTITY');
     expect(text).not.toContain('#61=IFCQUANTITYVOLUME');
-    expect(text).not.toContain("'0OSuGGYUFyIf0LtE29OSuW'");
+    // The replacement keeps the withheld relation's GlobalId (#12656), not its line.
+    expect(text).not.toContain('#62=IFCRELDEFINESBYPROPERTIES');
     expect(text).toContain('Qto_WallBaseQuantities');
     expect(text).toContain('2.5');
     expect(result.stats.modifiedEntityCount).toBe(1);
@@ -339,7 +340,8 @@ describe('a set edit that changes the file still counts', () => {
     // are withheld and replaced, which is what the withhold gate is for and
     // what keeps the file from carrying two contradictory copies of one set.
     expect(text).not.toContain('#60=IFCELEMENTQUANTITY');
-    expect(text).not.toContain("'0OSuGGYUFyIf0LtE29OSuV'");
+    // The replacement keeps the withheld records' GlobalIds (#12656), not their lines.
+    expect(text).not.toContain('#62=IFCRELDEFINESBYPROPERTIES');
     expect(dataEntityLines(text).filter((l) => l.includes('IFCELEMENTQUANTITY'))).toHaveLength(1);
     // ...so the file is NOT the untouched one, which is what the count below
     // has to agree with. (Before #2487 this compared equal to

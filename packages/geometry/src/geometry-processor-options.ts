@@ -39,5 +39,13 @@ export interface GeometryProcessorOptions {
   /** Skip IfcRelVoidsElement cuts for gross hosts; preserve authored booleans and fillings.
    * Default false. Requires WASM; use preferNative: false in a Tauri host. */
   skipVoids?: boolean;
+  /**
+   * Skip eager main-thread WASM `init()` inside `processParallel` and the
+   * parallel arm of `processAdaptive` (workers compile/share the module via
+   * `compileSharedWasmModule`). Default `false` keeps `getApi()` and other
+   * bridge-backed methods ready immediately after a parallel load; callers
+   * opting in must call `init()` before using main-thread bridge methods.
+   */
+  deferMainThreadInit?: boolean;
 }
 

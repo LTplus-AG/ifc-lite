@@ -24,6 +24,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join, resolve } from 'path';
 import { requireTimingUploads } from './lib/benchmark-upload-mode.mjs';
+import { firstBatchSource } from './lib/benchmark-first-batch.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -50,7 +51,9 @@ function parseEnvironment() {
 const baselinePath = process.env.BENCHMARK_BASELINE
   ? resolve(process.env.BENCHMARK_BASELINE)
   : join(rootDir, 'tests/benchmark/baseline.json');
-const resultsDir = join(rootDir, 'tests/benchmark/benchmark-results');
+const resultsDir = process.env.BENCHMARK_RESULTS_DIR
+  ? resolve(process.env.BENCHMARK_RESULTS_DIR)
+  : join(rootDir, 'tests/benchmark/benchmark-results');
 
 function loadJson(path) {
   return JSON.parse(readFileSync(path, 'utf-8'));
@@ -84,10 +87,23 @@ function main() {
     }
     // Keep the entry's provenance note unless a new one is explicitly given.
     const keptEnvironment = environment ?? baseline[payload.file]?.environment ?? null;
+    const previous = baseline[payload.file];
+    const metrics = { ...payload.metrics };
+    const keepPreviousFirstBatch = payload.firstBatchWaitSource === 'not-applicable' &&
+      typeof previous?.metrics?.firstBatchWaitMs === 'number';
+    // A route with no worker pool cannot replace a previously measured pool
+    // timing with null. Keep both the value and its provenance together.
+    if (keepPreviousFirstBatch) {
+      metrics.firstBatchWaitMs = previous.metrics.firstBatchWaitMs;
+    } else if (payload.firstBatchWaitSource === 'not-applicable') {
+      delete metrics.firstBatchWaitMs;
+    }
+    const recordedFirstBatchSource = keepPreviousFirstBatch ? firstBatchSource(previous) : firstBatchSource(payload);
     baseline[payload.file] = {
       timestamp: payload.timestamp,
       ...(keptEnvironment ? { environment: keptEnvironment } : {}),
-      metrics: payload.metrics,
+      ...(recordedFirstBatchSource ? { firstBatchWaitSource: recordedFirstBatchSource } : {}),
+      metrics,
     };
     updated.push(payload.file);
   }

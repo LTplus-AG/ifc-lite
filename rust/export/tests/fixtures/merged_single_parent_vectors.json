@@ -1,9 +1,10 @@
 {
  "about": [
-  "Shared cross-language pin for the merged exporters' one-decomposition-parent rule (#5471/#5726/#5725 TypeScript, #5727/#5802 Rust).",
+  "Shared cross-language pin for the merged exporters' one-parent rule (#5471/#5726/#5725 TypeScript, #5727/#5802 Rust) and its edited-type exception (#12741).",
   "Each case merges `models` (DATA lines, merged in order) with both MergedExporter (packages/export/src/merged-single-parent.parity.test.ts) and export_merged_models (rust/export/tests/merged_single_parent_parity.rs), with the models' FILE_SCHEMA `schema` (default IFC4), written as `outputSchema` (default `schema`) with `options` (dropEmptyContainers, mergeSites 'by-name').",
   "`rels` (default [IFCRELAGGREGATES]) are the relationship types whose RelatedObjects fill ONE single-valued inverse in the OUTPUT schema (IFC2X3: IfcRelAggregates and IfcRelNests share Decomposes; IFC4: Nests is its own).",
   "`parents` maps an entity's GlobalId to the GlobalIds of its parents through those rels in the output, sorted; `absent` lists GlobalIds the output must not contain. Written from the schema's inverse and each case's source, not copied from either exporter's output.",
+  "`parentNames` is `parents` by the parent's Name (argument 2) instead of its GlobalId, for a parent written apart as an edited copy (#12648), whose new GlobalId the source does not give. A later model's typing to such a copy wins over an earlier model's (#12741).",
   "Both exporters must also write no object as a member of two of those rels."
  ],
  "cases": [
@@ -197,6 +198,179 @@
    },
    "absent": [
     "rn00000000000000000000"
+   ]
+  },
+  {
+   "name": "issue_12741_edited_type_takes_its_occurrence",
+   "why": "B repeats A's wall unchanged (unified) and A's wall type edited (written apart). B's typing to the edited type wins; A's relation typed only the wall, so it is not written.",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2),#3);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#3);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT edited"
+    ]
+   },
+   "absent": [
+    "rta0000000000000000000"
+   ]
+  },
+  {
+   "name": "edited_type_takes_one_of_two_occurrences_12741",
+   "why": "A types two walls; B types only the first by its edited copy. A's relation keeps the second wall.",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2,#3),#4);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#4);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT edited"
+    ],
+    "wb00000000000000000000": [
+     "WT"
+    ]
+   }
+  },
+  {
+   "name": "the_last_edited_type_wins_12741",
+   "why": "B and C each edit A's wall type differently, so both are written apart; C's typing is the last word on the wall.",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2),#3);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT b',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#3);"
+    ],
+    [
+     "#1=IFCPROJECT('pc00000000000000000000',$,'C',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT c',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rtc0000000000000000000',$,$,$,(#2),#3);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT c"
+    ]
+   },
+   "absent": [
+    "rta0000000000000000000",
+    "rtb0000000000000000000"
+   ]
+  },
+  {
+   "name": "ifc2x3_edited_type_takes_its_occurrence_12741",
+   "why": "IFC2X3: IfcObject.WR1 allows one IfcRelDefinesByType per object, and a type has one (ObjectTypeOf). B's edited copy types the unified wall.",
+   "schema": "IFC2X3",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2),#3);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$);",
+     "#3=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#4=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#3);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT edited"
+    ]
+   },
+   "absent": [
+    "rta0000000000000000000"
+   ]
+  },
+  {
+   "name": "a_later_rel_folds_into_the_edited_types_rel_12741",
+   "why": "A types both walls. B types the first by its edited copy; C repeats B's edit (its type unifies onto B's copy) and types the second. IFC4 Types is SET [0:1], so C's relation folds into B's, and both walls take the edited type from A's relation, which is left with none.",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2,#3),#4);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#4);"
+    ],
+    [
+     "#1=IFCPROJECT('pc00000000000000000000',$,'C',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rtc0000000000000000000',$,$,$,(#3),#4);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT edited"
+    ],
+    "wb00000000000000000000": [
+     "WT edited"
+    ]
+   },
+   "absent": [
+    "rta0000000000000000000",
+    "rtc0000000000000000000"
    ]
   }
  ]

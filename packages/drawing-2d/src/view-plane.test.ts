@@ -31,7 +31,7 @@ import {
   type WorldBounds3D,
 } from './view-plane.js';
 import { computePdfScaleLayout, worldPointToPdfMm } from './pdf-scale.js';
-import { projectPointForPlane, signedDepth } from './projection-bands.js';
+import { projectPointForPlane, signedDepth } from './projection-depth.js';
 import {
   boundsEmpty,
   boundsExtendPoint,

@@ -5,53 +5,24 @@ import { useViewerStore } from '@/store';
 import { boundedMappedPage, pageInput, type PageInput } from './result-limit';
 import { stateRevision } from './state-revision';
 import type { Clash } from '@ifc-lite/clash';
-import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
+import { viewerOperation, emptySchema, nativeJsonMeta, nativeJsonOut as out, type ViewerOperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
-import type { ToolHost } from '../types';
+import { createHostState } from './host-handles';
 import { internal, invalidInput, stale, unavailable } from './refusals';
 import type { ClashErrorKind } from '@/lib/clash/clash-error-kind';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, effect: 'read' | 'configuration' | 'view' | 'artifact' = 'read') => ({
-  id,
-  owner: 'clash',
-  description,
-  effects: [effect],
-  capability: effect === 'read' ? ('read' as const) : ('commands-and-edits' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-  policy: effect === 'artifact' ? { artifact: 'native-export' as const } : undefined,
-});
-const hosts = new WeakMap<
-  ToolHost,
-  { runEpochRef: { current: number }; runAbortRef: { current: AbortController | null } }
->();
+const meta = (id: string, description: string, effect: 'read' | 'configuration' | 'view' | 'artifact' = 'read') =>
+  nativeJsonMeta('clash', id, description, [effect], effect === 'artifact' ? { policy: { artifact: 'native-export' } } : undefined);
+const hostRefs = createHostState(
+  () => ({ runEpochRef: { current: 0 }, runAbortRef: { current: null as AbortController | null } }),
+  (owned) => { owned.runAbortRef.current?.abort(); owned.runEpochRef.current++; },
+);
 export async function clashRuntime(
   c: ViewerOperationContext,
   emit?: (blob: Blob, filename: string) => void | Promise<void>,
 ) {
   const { createNativeClashRuntime } = await import('@/lib/clash/clash-native-runtime');
   assertToolActive(c);
-  let refs = hosts.get(c.host);
-  if (!refs) {
-    refs = { runEpochRef: { current: 0 }, runAbortRef: { current: null } };
-    hosts.set(c.host, refs);
-    const owned = refs;
-    c.host.lifetimeSignal?.addEventListener(
-      'abort',
-      () => {
-        owned.runAbortRef.current?.abort();
-        owned.runEpochRef.current++;
-      },
-      { once: true },
-    );
-  }
-  return createNativeClashRuntime(refs, { signal: c.signal, emit, publish: (write) => c.commit(write) });
+  return createNativeClashRuntime(hostRefs(c.host), { signal: c.signal, emit, publish: (write) => c.commit(write) });
 }
 export function currentClash(run_seq: number, id: string): Clash {
   return currentClashes(run_seq, [id])[0];

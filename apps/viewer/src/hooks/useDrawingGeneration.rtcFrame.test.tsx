@@ -15,6 +15,10 @@ import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import type { FlatProfiles } from '@/lib/overlay-parse/profiles-flat';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 const SECTION_PLANE = { axis: 'down' as const, position: 50, flipped: false };
 const DISPLAY_OPTIONS = {
@@ -99,6 +103,7 @@ function symbolic(points: number[]) {
 const SYMBOL_A = symbolic([0, 0, 2, 0]);
 const SYMBOL_B = symbolic([0, 0, 2, 0, 2, 2]);
 
+/** A profile placed clear of `box()`, so the box's cut face does not hide its projected lines. */
 function profile(expressId: number): FlatProfiles {
   return {
     typeNames: ['IfcWall'],
@@ -114,7 +119,7 @@ function profile(expressId: number): FlatProfiles {
       1, 0, 0, 0,
       0, 1, 0, 0,
       0, 0, 1, 0,
-      1, 0, 1, 1,
+      4, 0, 1, 1,
     ]),
     extrusionDir: Float32Array.from([0, 0, 1]),
     extrusionDepth: Float32Array.from([2]),

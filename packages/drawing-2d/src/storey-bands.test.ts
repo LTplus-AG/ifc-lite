@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { currentFloorBands, storeyFloorsFromMeshes, type StoreyFloorMesh } from './storey-bands.js';
-import { classifyDepthRange, signedAxisDepth } from './projection-bands.js';
+import { classifyDepthRange } from './projection-bands.js';
+import { signedAxisDepth } from './projection-depth.js';
 
 // A mesh that occupies world-Y [minY, maxY]; only the Y values matter here.
 function meshY(expressId: number, minY: number, maxY: number): StoreyFloorMesh {

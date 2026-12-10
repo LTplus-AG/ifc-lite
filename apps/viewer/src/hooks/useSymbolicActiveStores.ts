@@ -23,7 +23,7 @@ export interface SymbolicActiveStore {
 }
 
 /** Read the federation-aware active store set and RTC publication dependencies. */
-export function useSymbolicActiveStores(): SymbolicActiveStore[] {
+export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStore[] {
   const { models, ifcDataStore, placement, geometryResult, loading, mutationVersion, mutationViews } = useViewerStore(
     useShallow((state) => ({
       models: state.models,
@@ -52,7 +52,7 @@ export function useSymbolicActiveStores(): SymbolicActiveStore[] {
     const out: SymbolicActiveStore[] = [];
     if (models.size > 0) {
       for (const [modelId, model] of models) {
-        if (!model.ifcDataStore || loadHold.isHeld(modelId)) continue;
+        if (!model.ifcDataStore || (visibleOnly && !model.visible) || loadHold.isHeld(modelId)) continue;
         out.push({
           meshes: model.geometryResult?.meshes,
           store: model.ifcDataStore,
@@ -73,5 +73,5 @@ export function useSymbolicActiveStores(): SymbolicActiveStore[] {
       });
     }
     return out;
-  }, [models, ifcDataStore, placement, geometryResult, loading, loadHold, mutationVersion, mutationViews]);
+  }, [models, ifcDataStore, placement, geometryResult, loading, loadHold, mutationVersion, mutationViews, visibleOnly]);
 }

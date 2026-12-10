@@ -25,7 +25,7 @@ import type { CommandField, ModelingCommand } from '../types.js';
 import { planeZ } from './placement-shared.js';
 import { railingSettings, setRailingSettings } from './stair-railing-settings.js';
 import {
-  MIN_RAILING_SEGMENT, initRailingGesture, pathOf, riseOf, type RailingPlaceGesture,
+  isValidRailingSegmentLength, initRailingGesture, pathOf, riseOf, type RailingPlaceGesture,
 } from './railing-place-geometry.js';
 import { anchorOf, currentAngle, currentLength, endPoint } from './wall-place-geometry.js';
 import { dist } from '@/lib/snap/constraints';
@@ -34,7 +34,15 @@ import { dist } from '@/lib/snap/constraints';
 const MIN_HEIGHT = 0.05;
 
 const FIELDS: readonly CommandField<RailingPlaceGesture>[] = [
-  { id: 'length', labelKey: 'modelingCommand.wall.length', unit: 'm', group: 'segment', read: currentLength, write: (g, v) => ({ ...g, length: Math.abs(v) }) },
+  {
+    id: 'length', labelKey: 'modelingCommand.wall.length', unit: 'm', group: 'segment', read: currentLength,
+    accepts: (v) => isValidRailingSegmentLength(Math.abs(v)),
+    // A typed length outside the placeable range would be a segment `pathOf` leaves off, so Finish would commit a railing without it.
+    write: (g, v) => {
+      const length = Math.abs(v);
+      return isValidRailingSegmentLength(length) ? { ...g, length } : g;
+    },
+  },
   { id: 'angle', labelKey: 'modelingCommand.wall.angle', unit: 'deg', group: 'segment', read: currentAngle, write: (g, v) => ({ ...g, angle: v }) },
   {
     id: 'height', labelKey: 'modelingCommand.field.height', unit: 'm', group: 'rail',
@@ -71,7 +79,8 @@ export const RAILING_PLACE: ModelingCommand<RailingPlaceGesture> = {
     if (!last) return { ...g, chain: [s.local], rise: [riseOf(s)], cursor: s.local, cursorRise: riseOf(s) };
     // The point the rubber band shows, typed locks included.
     const at = endPoint(g) ?? s.local;
-    if (dist(last, at) < MIN_RAILING_SEGMENT) return g;
+    const span = g.length !== null ? g.length : dist(last, at);
+    if (!Number.isFinite(at[0]) || !Number.isFinite(at[1]) || !isValidRailingSegmentLength(span)) return g;
     return { ...g, chain: [...g.chain, at], rise: [...g.rise, g.cursorRise], length: null, angle: null };
   },
   // The first click of a double-click placed the last point; the second finishes the path.

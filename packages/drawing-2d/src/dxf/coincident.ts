@@ -44,14 +44,14 @@ export function cutLineKeys(lines: readonly DrawingLine[], map: (p: Point2D) => 
 }
 
 /**
- * Whether every edge of the closed `ring` is already one of `keys`. A
+ * Whether every edge of `ring` (closed unless `closed` is false) is already one of `keys`. A
  * zero-length edge (a repeated closing vertex) draws nothing, so it needs no
  * matching LINE; a ring with no real edge is never drawn.
  */
-export function ringIsDrawn(ring: readonly Point2D[], keys: ReadonlySet<string>): boolean {
+export function ringIsDrawn(ring: readonly Point2D[], keys: ReadonlySet<string>, closed = true): boolean {
   const ks = ring.map(keyPoint);
   let edges = 0;
-  for (let i = 0; i < ks.length; i++) {
+  for (let i = 0; i < (closed ? ks.length : ks.length - 1); i++) {
     const next = ks[(i + 1) % ks.length];
     if (ks[i] === next) continue;
     if (!keys.has(joinKeys(ks[i], next))) return false;

@@ -53,6 +53,10 @@ export function groupRecordReferences(text: string): number[] {
   return refs;
 }
 
+interface ByTypeWithCounts extends Map<string, number[]> {
+  getTypeCounts?: () => ReadonlyMap<string, number>;
+}
+
 /**
  * The graph's whole-model entity budget without decoding a record (#7346). The
  * parsed type buckets plus overlay creations bound the live population from
@@ -61,7 +65,12 @@ export function groupRecordReferences(text: string): number[] {
 export function assertGroupEntityBudget(store: IfcDataStore, view: MutablePropertyView, limit: number = GROUP_GRAPH_LIMITS.entities): void {
   let bound = view.getNewEntities().length;
   // @raw-entity-enumeration-ok bucket sizes only bound the live population; the canonical iterator decides
-  for (const ids of store.entityIndex.byType.values()) bound += ids.length;
+  const byType: ByTypeWithCounts = store.entityIndex.byType;
+  if (typeof byType.getTypeCounts === 'function') {
+    for (const count of byType.getTypeCounts().values()) bound += count;
+  } else {
+    for (const ids of byType.values()) bound += ids.length;
+  }
   if (bound <= limit) return;
   let count = 0;
   for (const _entity of iterateEffectiveEntityIds(store, view)) {

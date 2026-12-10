@@ -63,8 +63,10 @@ fn a_closed_triangulated_set_is_a_faceted_brep_with_shared_points() {
     let (out, _) = convert("IFC4", &cube(".T.", "$")).unwrap();
     let brep = record(&out, 11);
     assert!(brep.starts_with("#11=IFCFACETEDBREP(#"), "{brep}");
-    let shell = refs(&brep)[0];
-    assert_eq!(refs(&record(&out, shell)).len(), 12);
+    let shell_id = refs(&brep)[0];
+    let shell = record(&out, shell_id);
+    assert!(shell.starts_with(&format!("#{shell_id}=IFCCLOSEDSHELL((")), "{shell}");
+    assert_eq!(refs(&shell).len(), 12);
     assert_eq!(
         of_type(&out, "IFCCARTESIANPOINT").len(),
         9,
@@ -161,11 +163,17 @@ fn an_unset_closed_is_a_surface_model_and_is_reported() {
 
 #[test]
 fn normals_are_dropped_and_reported() {
-    let (out, warnings) = convert("IFC4", &cube(".T.", "(((0.,0.,1.)))")).unwrap();
-    assert!(!out.contains("(0.,0.,1.)))"));
+    let (out, warnings) = convert("IFC4", &cube(".T.", "((0.,0.,1.))")).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP(#"), "{out}");
+    assert!(!out.contains("IFCTRIANGULATEDFACESET"));
     assert!(
         warnings.join("\n").contains("1 face set Normals"),
         "{warnings:?}"
+    );
+    let (_, control_warnings) = convert("IFC4", &cube(".T.", "$")).unwrap();
+    assert!(
+        !control_warnings.join("\n").contains("Normals"),
+        "{control_warnings:?}"
     );
 }
 
@@ -177,7 +185,7 @@ fn dropped_normals_count_as_dropped_attribute_values() {
             .1
             .attribute_values_dropped
     };
-    assert_eq!(dropped("(((0.,0.,1.)))"), 1);
+    assert_eq!(dropped("((0.,0.,1.))"), 1);
     assert_eq!(dropped("$"), 0);
 }
 
@@ -266,6 +274,42 @@ fn a_polygonal_set_with_voids_writes_inner_bounds() {
             && !out.contains("POINTLIST3D")
     );
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    let mut inner_loops = Vec::new();
+    let mut bound_counts: Vec<(usize, usize)> = of_type(&out, "IFCFACE")
+        .into_iter()
+        .map(|face| {
+            let mut outer = 0;
+            let mut inner = 0;
+            for bound_id in refs(&face) {
+                let bound = record(&out, bound_id);
+                if bound.contains("=IFCFACEOUTERBOUND(") {
+                    outer += 1;
+                } else if bound.contains("=IFCFACEBOUND(") {
+                    inner += 1;
+                    inner_loops.push(refs(&bound)[0]);
+                } else {
+                    panic!("unexpected face bound: {bound}");
+                }
+            }
+            (outer, inner)
+        })
+        .collect();
+    bound_counts.sort_unstable();
+    assert_eq!(bound_counts, [(1, 0), (1, 1)]);
+    assert_eq!(inner_loops.len(), 1);
+    let inner_coords: Vec<String> = refs(&record(&out, inner_loops[0]))
+        .into_iter()
+        .map(|p| record(&out, p).split_once('=').unwrap().1.to_string())
+        .collect();
+    assert_eq!(
+        inner_coords,
+        [
+            "IFCCARTESIANPOINT((1.,1.,0.));",
+            "IFCCARTESIANPOINT((2.,1.,0.));",
+            "IFCCARTESIANPOINT((2.,2.,0.));",
+            "IFCCARTESIANPOINT((1.,2.,0.));",
+        ]
+    );
 }
 
 #[test]
@@ -345,14 +389,17 @@ fn an_index_outside_the_list_refuses_the_set_even_in_a_loop_too_short_to_keep() 
 
 #[test]
 fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
-    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n#32=IFCINDEXEDPOLYGONALTEXTUREMAP((),#11,#30,(#31));\n{}", shape("#11"));
-    let (out, warnings) = convert("IFC4", &data).unwrap();
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#29=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'t.png');\n#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n#32=IFCINDEXEDPOLYGONALTEXTUREMAP((#29),#11,#30,(#31));\n{}", shape("#11"));
+    let (out, warnings) = convert("IFC4X3", &data).unwrap();
     assert!(
-        !out.contains("TEXTURE")
+        !out.contains("IFCINDEXEDPOLYGONALTEXTUREMAP")
+            && !out.contains("IFCTEXTURECOORDINATEINDICES")
+            && !out.contains("IFCTEXTUREVERTEXLIST")
             && !out.contains("INDEXEDPOLYGONALFACE")
             && !out.contains("POINTLIST3D"),
         "{out}"
     );
+    assert!(record(&out, 29).starts_with("#29=IFCIMAGETEXTURE("), "{out}");
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
     assert!(
         warnings
@@ -364,9 +411,9 @@ fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
 
 #[test]
 fn a_face_another_record_still_names_is_kept_and_refuses_the_export() {
-    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
     // The face is kept, so the export refuses it by name: had it been left out, #31 would refuse instead.
-    let error = convert("IFC4", &data).unwrap_err();
+    let error = convert("IFC4X3", &data).unwrap_err();
     assert!(error.contains("#20 (IFCINDEXEDPOLYGONALFACE)"), "{error}");
 }
 

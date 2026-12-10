@@ -36,32 +36,22 @@ pub(super) struct PrepassOnceData {
 
 impl IfcAPI {
     pub(super) fn build_prepass_once_data(&self, data: &[u8]) -> PrepassOnceData {
-        use crate::api::styling::combined_pre_pass;
-        use ifc_lite_core::EntityDecoder;
+        use crate::api::styling::combined_pre_pass_with_index;
         use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
 
         self.begin_content_install();
 
         let content = data;
 
-        // Build entity index — a compact columnar index (sorted u32 columns +
-        // binary search, #1682) wrapped in Arc for cheap reuse.
-        let entity_index = std::sync::Arc::new(super::scan_columnar_index(content));
+        // Single EntityScanner pass builds both the columnar entity index and
+        // the pre-pass span lists / resolved styles, eliminating a second scan.
+        let (entity_index, mut decoder, mut pre_pass) = combined_pre_pass_with_index(content);
         // Cache for reuse by processGeometryBatch.
-        // Mutex held only briefly to install the Arc; rayon helpers
-        // pick up clones below without re-locking. Panic on poison —
-        // an earlier panic with the lock held would mean the cached
-        // index is in an inconsistent state.
         let mut slot = self.content.cached_entity_index
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(entity_index.clone());
+        *slot = Some(entity_index);
         drop(slot);
-        let mut decoder =
-            EntityDecoder::with_arc_columnar_index(content, entity_index).with_strict_reals(); // #7678
-
-        // Run combined pre-pass
-        let mut pre_pass = combined_pre_pass(content, &mut decoder);
 
         // Resolve the load-time meta (unit scales + RTC offset + needs-shift +
         // building rotation) via the shared resolver. This decoder already sees
@@ -103,8 +93,8 @@ impl IfcAPI {
 
         // The worker columns, from this scan's spans: the type-plan sets and
         // material-layer index this `IfcAPI`'s batches would otherwise rebuild
-        // with their own full-file walks. The layer gate is the lazy build's.
-        let has_layer_set = crate::api::content_lazy::has_material_layer_set(content);
+        // with their own full-file walks. `has_layer_set` was observed inline.
+        let has_layer_set = pre_pass.has_layer_set;
         let mut columns = super::prepass_columns::PrepassColumns::build(
             content,
             &pre_pass.prepass_spans,
@@ -165,8 +155,9 @@ impl PrepassOnceData {
     pub(super) fn into_js(self) -> JsValue {
         let total_jobs = self.total_jobs();
         // Serialize jobs as flat Uint32Array: [id, start, end, id, start, end, ...]
-        let jobs_flat = js_sys::Uint32Array::new_with_length((total_jobs * 3) as u32);
-        self.write_jobs(|idx, value| jobs_flat.set_index(idx, value));
+        let mut jobs_buf = vec![0u32; total_jobs * 3];
+        self.write_jobs(|idx, value| jobs_buf[idx as usize] = value);
+        let jobs_flat = js_sys::Uint32Array::from(jobs_buf.as_slice());
 
         let void_keys = js_sys::Uint32Array::from(self.void_keys.as_slice());
         let void_counts = js_sys::Uint32Array::from(self.void_counts.as_slice());

@@ -128,10 +128,17 @@ export interface UnboundedPickPassResources extends UnboundedPickPipelines {
   scratchU32: Uint32Array;
 }
 
+export interface SharedDepthPickPassTarget {
+  encoder: GPUCommandEncoder;
+  depthView: GPUTextureView;
+  scissor: { x: number; y: number; width: number; height: number };
+}
+
 /**
  * Pack per-tile RTE/clip uniforms and encode the untagged 32-bit pick pass
- * (`r32uint` ID + `r32float` reverse-Z depth). Returns the open command encoder
- * ready for a point or rectangle `copyTextureToBuffer`, or `null` if nothing is drawable.
+ * (`r32uint` ID + `r32float` reverse-Z depth). When `shared` is supplied, draws
+ * into the caller's encoder and shared `depth32float` target (`depthStoreOp: 'store'`)
+ * so a subsequent native pick pass depth-tests directly against external geometry.
  */
 export function encodeUnboundedPickPass(
   res: UnboundedPickPassResources,
@@ -141,6 +148,7 @@ export function encodeUnboundedPickPass(
   hlodBoxes: UnboundedHlodBoxes,
   useHlod: boolean,
   clip?: ExternalTileClipState,
+  shared?: SharedDepthPickPassTarget,
 ): GPUCommandEncoder | null {
   const vp = snapshot.getViewProjection().m;
   const cam = snapshot.getCameraWorld();
@@ -167,14 +175,22 @@ export function encodeUnboundedPickPass(
   }
   if (drawableTiles.length === 0 && !hlodValid) return null;
 
-  const encoder = res.device.createCommandEncoder({ label: 'unbounded-pick-enc' });
+  const encoder = shared ? shared.encoder : res.device.createCommandEncoder({ label: 'unbounded-pick-enc' });
   const pass = encoder.beginRenderPass({
     colorAttachments: [
       { view: res.targets.color.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
       { view: res.targets.depthColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
     ],
-    depthStencilAttachment: { view: res.targets.depth.createView(), depthClearValue: 0.0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+    depthStencilAttachment: {
+      view: shared ? shared.depthView : res.targets.depth.createView(),
+      depthClearValue: 0.0,
+      depthLoadOp: 'clear',
+      depthStoreOp: shared ? 'store' : 'discard',
+    },
   });
+  if (shared) {
+    pass.setScissorRect(shared.scissor.x, shared.scissor.y, shared.scissor.width, shared.scissor.height);
+  }
 
   pass.setPipeline(res.flatPipeline);
   for (const { tile, slot } of drawableTiles) {
@@ -224,4 +240,32 @@ export function encodeUnboundedPickPass(
   }
   pass.end();
   return encoder;
+}
+
+/** Copy mapped `r32uint` pick-rect samples into an owned array, zeroing any hidden IDs. */
+export async function mapFilteredRectIds(
+  buf: GPUBuffer,
+  byteLength: number,
+  isStale: () => boolean,
+  isDestroyed: () => boolean,
+  hiddenIds: ReadonlySet<number> | null,
+): Promise<Uint32Array | null> {
+  try {
+    await buf.mapAsync(GPUMapMode.READ);
+    try {
+      if (isDestroyed() || isStale()) return null;
+      const copy = new Uint32Array(buf.getMappedRange(0, byteLength)).slice();
+      if (hiddenIds) {
+        for (let i = 0; i < copy.length; i++) {
+          if (copy[i] !== 0 && hiddenIds.has(copy[i]!)) copy[i] = 0;
+        }
+      }
+      return copy;
+    } finally {
+      buf.unmap();
+    }
+  } catch (err) {
+    if (isDestroyed()) return null;
+    throw err;
+  }
 }

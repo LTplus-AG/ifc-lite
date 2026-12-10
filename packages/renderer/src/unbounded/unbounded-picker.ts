@@ -13,7 +13,11 @@
  * stale readbacks if resident tiles change while `mapAsync` is in flight.
  */
 
-import type { ExternalTileClipState } from '../external-tile-layer.js';
+import type {
+  ExternalPickRectPrePass,
+  ExternalPickRectReadback,
+  ExternalTileClipState,
+} from '../external-tile-layer.js';
 import { restoreRtePickWorld, unprojectPickSample } from '../pick-world-position.js';
 import type { RelativeToEyeSnapshot } from '../relative-to-eye.js';
 import type { PickResult } from '../types.js';
@@ -25,6 +29,7 @@ import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import {
   createUnboundedPickPipelines,
   encodeUnboundedPickPass,
+  mapFilteredRectIds,
   type UnboundedPickPipelines,
 } from './unbounded-picker-pass.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
@@ -61,9 +66,13 @@ export class UnboundedTilePicker {
     return bytes;
   }
 
-  private ensureTargets(w: number, h: number): { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } {
-    const width = Math.max(1, Math.min(MAX_PICK_DIM, Math.round(w)));
-    const height = Math.max(1, Math.min(MAX_PICK_DIM, Math.round(h)));
+  private ensureTargets(
+    w: number,
+    h: number,
+    exactSize = false,
+  ): { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } {
+    const width = Math.max(1, exactSize ? Math.round(w) : Math.min(MAX_PICK_DIM, Math.round(w)));
+    const height = Math.max(1, exactSize ? Math.round(h) : Math.min(MAX_PICK_DIM, Math.round(h)));
     if (this.targets && this.targets.width === width && this.targets.height === height) return this.targets;
     this.targets?.color.destroy();
     this.targets?.depthColor.destroy();
@@ -288,6 +297,87 @@ export class UnboundedTilePicker {
       this.inFlight = null;
       releaseFlight();
     }
+  }
+
+  /** Prepare a shared-depth rectangle pick pass that writes into `Picker`'s depth target before native draws. */
+  async preparePickRectPass(
+    snapshot: RelativeToEyeSnapshot,
+    tiles: readonly ResidentUnboundedTile[],
+    prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
+    hlodBoxes: UnboundedHlodBoxes,
+    getEpoch: () => number,
+    clip?: ExternalTileClipState,
+    allowHlod = true,
+    hiddenIds: ReadonlySet<number> | null = null,
+  ): Promise<ExternalPickRectPrePass | null> {
+    if (this.destroyed) return null;
+    const callEpoch = getEpoch();
+    while (this.inFlight) {
+      await this.inFlight;
+      if (this.destroyed) return null;
+    }
+    if (getEpoch() !== callEpoch) return null;
+    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
+    if (tiles.length === 0 && !useHlod) {
+      return { consumed: true, encode: () => null, cleanup: () => {} };
+    }
+    let releaseFlight!: () => void;
+    let released = false;
+    this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
+    let rectBuf: GPUBuffer | null = null;
+    let rectBufBytes = 0;
+    const releaseAll = () => {
+      if (rectBuf) {
+        this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);
+        rectBuf.destroy();
+        rectBuf = null;
+        rectBufBytes = 0;
+      }
+      if (!released) {
+        released = true;
+        this.inFlight = null;
+        releaseFlight();
+      }
+    };
+    const state = { consumed: false };
+    return {
+      get consumed() { return state.consumed; },
+      encode: (encoder, depthView, width, height, rect): ExternalPickRectReadback | null => {
+        state.consumed = true;
+        if (this.destroyed || getEpoch() !== callEpoch || rect.width <= 0 || rect.height <= 0) return null;
+        const targets = this.ensureTargets(width, height, true);
+        const uBuf = this.ensureUniformSlots(tiles.length + 1);
+        const encoded = encodeUnboundedPickPass(
+          { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
+          snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+          { encoder, depthView, scissor: rect },
+        );
+        if (!encoded) return null;
+        const rowStride = Math.ceil((rect.width * 4) / 256) * 256;
+        rectBufBytes = rowStride * rect.height;
+        rectBuf = this.device.createBuffer({
+          label: 'unbounded-pick-rect-shared-readback',
+          size: rectBufBytes,
+          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+        });
+        this.activeRectReadbackBytes += rectBufBytes;
+        encoder.copyTextureToBuffer(
+          { texture: targets.color, origin: { x: rect.x, y: rect.y, z: 0 } },
+          { buffer: rectBuf, offset: 0, bytesPerRow: rowStride, rowsPerImage: rect.height },
+          { width: rect.width, height: rect.height, depthOrArrayLayers: 1 },
+        );
+        const activeBuf = rectBuf;
+        const activeBytes = rectBufBytes;
+        return {
+          rowStride,
+          mapIds: () => mapFilteredRectIds(
+            activeBuf, activeBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds,
+          ),
+          cleanup: releaseAll,
+        };
+      },
+      cleanup: releaseAll,
+    };
   }
 
   destroy(): void {

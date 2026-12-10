@@ -31,6 +31,8 @@ export { computeDeviationStatistics, computeDeviationStatisticsAsync, countWithi
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
 export type {
+  ExternalPickRectPrePass,
+  ExternalPickRectReadback,
   ExternalTileClipState,
   ExternalTileEncodeInput,
   ExternalTileLayer,

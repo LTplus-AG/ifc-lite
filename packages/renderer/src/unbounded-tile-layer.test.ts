@@ -55,6 +55,9 @@ interface FakeBindGroup {
 
 interface FakeRenderPassRecord {
   colorAttachments: ReadonlyArray<{ view: unknown; resolveTarget?: unknown; loadOp: string; storeOp: string }>;
+  depthStoreOp?: string;
+  depthLoadOp?: string;
+  scissor?: { x: number; y: number; width: number; height: number };
   pipelines: string[];
   vertexBuffers: Array<{ slot: number; buffer: FakeBuffer; offset: number; size: number }>;
   draws: Array<{ indexCount: number; instanceCount: number }>;
@@ -209,6 +212,8 @@ function createFakeGpuDevice(opts?: {
               loadOp: c?.loadOp ?? '',
               storeOp: c?.storeOp ?? '',
             })),
+            depthStoreOp: desc.depthStencilAttachment?.depthStoreOp,
+            depthLoadOp: desc.depthStencilAttachment?.depthLoadOp,
             pipelines: [],
             vertexBuffers: [],
             draws: [],
@@ -243,6 +248,7 @@ function createFakeGpuDevice(opts?: {
           };
 
           return {
+            setScissorRect(x: number, y: number, width: number, height: number) { rec.scissor = { x, y, width, height }; },
             setPipeline(p: { label?: string }) { curPipe = p.label ?? ''; rec.pipelines.push(curPipe); },
             setBindGroup(_idx: number, bg: FakeBindGroup, dynOffsets?: number[]) {
               curBg = bg;
@@ -1203,6 +1209,163 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     shouldFailMap = false;
     const recovered = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
     assert.equal(recovered?.expressId, 321);
+    layer.destroy();
+  });
+
+  it('strictly enforces the 64 MiB slab cap even when device.limits.maxBufferSize is larger (#13178)', () => {
+    const fake = createFakeGpuDevice({ maxBufferSize: 256 * 1024 * 1024 });
+    const pool = new UnboundedGpuPagePool(fake.device, 256 * 1024 * 1024, GPUBufferUsage.VERTEX, 'slab-cap-test');
+    const oversized = pool.allocate(72 * 1024 * 1024);
+    assert.equal(oversized, null, '72 MiB single allocation must be rejected rather than creating a >64 MiB slab');
+    assert.equal(pool.capacityBytes, 0, 'no oversized slab buffer may be allocated');
+
+    const atCap = pool.allocate(64 * 1024 * 1024);
+    assert.ok(atCap, '64 MiB allocation at the slab cap succeeds');
+    assert.equal(pool.capacityBytes, 64 * 1024 * 1024);
+    pool.destroy();
+  });
+
+  it('splices external opaque tiles before native transparent draws and defers external transparents (#13178)', async () => {
+    const { spliceExternalOpaqueBeforeTransparent } = await import('./external-tile-layer.js');
+    const { Camera } = await import('./camera.js');
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+
+    const payload: UnboundedTilePayload = {
+      ...makeTilePayload(1, { originYup: [0, 0, 12], productIds: [501, 502], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      transparentPages: [{ vertices: makeFlatTriangleBytes(1, 0), indices: new Uint16Array([0, 1, 2]), vertexCount: 3 }],
+    };
+    assert.equal(layer.uploadTile(payload), true);
+
+    const events: string[] = [];
+    const encoder = fake.device.createCommandEncoder();
+    const initialPass = { end: () => { events.push('native-opaque-end'); } } as unknown as GPURenderPassEncoder;
+    const resumedCalls: string[] = [];
+    const resumedPass = {
+      setPipeline: () => { resumedCalls.push('setPipeline'); },
+      setBindGroup: (idx: number) => { resumedCalls.push(`setBindGroup:${idx}`); },
+    } as unknown as GPURenderPassEncoder;
+    let resumedDesc: GPURenderPassDescriptor | null = null;
+    const fakePipeline = {
+      getDepthTextureView: () => ({ label: 'scene-depth' }) as unknown as GPUTextureView,
+      getDepthFormat: () => 'depth32float' as GPUTextureFormat,
+      getSampleCount: () => 4,
+      getEnvironmentBindGroup: () => ({ label: 'env-bg' }) as unknown as GPUBindGroup,
+      visibility: {
+        resume: (_enc: GPUCommandEncoder, desc: GPURenderPassDescriptor) => {
+          events.push('native-transparent-resume');
+          resumedDesc = desc;
+          return resumedPass;
+        },
+      },
+    };
+    const origEncode = layer.encode.bind(layer);
+    layer.encode = (input) => {
+      events.push(`external:${input.stage ?? 'all'}:resolve=${Boolean(input.resolveTarget)}`);
+      return origEncode(input);
+    };
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const frame = makeCameraFrame([0, 0, 20]);
+    const colorView = { label: 'msaa-color' } as unknown as GPUTextureView;
+    const resolveView = { label: 'scene-resolve' } as unknown as GPUTextureView;
+    const colorAttachments: GPURenderPassColorAttachment[] = [
+      { view: colorView, loadOp: 'clear', storeOp: 'store' },
+      { view: { label: 'obj-id' } as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'discard' },
+    ];
+
+    const spliced = spliceExternalOpaqueBeforeTransparent(
+      initialPass, layer, fake.device, encoder, colorView, colorAttachments,
+      { label: 'bound-pipe' } as unknown as GPURenderPipeline,
+      fakePipeline as never, 'bgra8unorm', { width: 64, height: 48 } as HTMLCanvasElement,
+      camera, frame, {}, {},
+    );
+    assert.equal(spliced.pass, resumedPass);
+    assert.equal(spliced.drawCalls, 1, 'opaque stage draws only the opaque tile page');
+    assert.deepEqual(events, ['native-opaque-end', 'external:opaque:resolve=false', 'native-transparent-resume']);
+    assert.equal((resumedDesc as GPURenderPassDescriptor | null)?.depthStencilAttachment?.depthLoadOp, 'load');
+    assert.deepEqual(resumedCalls, ['setPipeline', 'setBindGroup:1', 'setBindGroup:2', 'setBindGroup:3']);
+    assert.ok(fake.passes[0]!.pipelines.includes('unbounded-flat-opaque'));
+    assert.ok(!fake.passes[0]!.pipelines.includes('unbounded-flat-transparent'), 'opaque splice must not draw transparent external pages');
+
+    // Transparent follow-up stage draws only transparent external pages and resolves MSAA without clobbering opaque draw counts.
+    const transRes = layer.encode({
+      device: fake.device, encoder, colorView, resolveTarget: resolveView,
+      depthView: { label: 'scene-depth' } as unknown as GPUTextureView,
+      colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 4,
+      width: 64, height: 48, frame, fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10,
+      selectedExpressId: null, stage: 'transparent',
+    });
+    assert.equal(transRes.drawCalls, 1, 'transparent stage draws only the transparent tile page');
+    assert.equal(transRes.resolved, true);
+    assert.ok(fake.passes[1]!.pipelines.includes('unbounded-flat-transparent'));
+    assert.ok(!fake.passes[1]!.pipelines.includes('unbounded-flat-opaque'));
+    assert.equal(layer.getStats().visibleDrawCalls, 2, 'split opaque + transparent stages sum visible draw calls');
+    layer.destroy();
+  });
+
+  it('excludes external tiles occluded by closer native geometry during pickRect via shared depth (#13178)', async () => {
+    const { mergePickRectSamples, pickRectWithExternalTileLayer } = await import('./external-tile-layer.js');
+    const { Camera } = await import('./camera.js');
+
+    // 1. Pixel-level depth merge: native sample != 0 beat external depth on shared depth32float -> occluded external ID excluded.
+    const nativePixels = new Uint32Array([
+      1, 1, 0, 0,
+      1, 1, 0, 0,
+    ]);
+    const externalPixels = new Uint32Array([
+      9001, 9001, 9002, 0,
+      9001, 9001, 0,    0,
+    ]);
+    const fullyOccluded = mergePickRectSamples(
+      new Uint32Array([1, 1, 1, 1]), 2,
+      new Uint32Array([9001, 9001, 9001, 9001]), 2,
+      2, 2, (s) => (s === 1 ? 42 : null),
+    );
+    assert.deepEqual([...fullyOccluded], [42], 'external tile completely covered by closer native wall must not be selected');
+
+    const partial = mergePickRectSamples(nativePixels, 4, externalPixels, 4, 4, 2, (s) => (s === 1 ? 42 : null));
+    assert.deepEqual([...partial].sort((a, b) => a - b), [42, 9002], 'only visible external pixels (where nativeSample === 0) are included');
+
+    // 2. End-to-end UnboundedTileLayer.preparePickRectPass + pickRectWithExternalTileLayer writes shared depth with storeOp='store' & cleans up.
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [9001], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    const sharedDepth = fake.device.createTexture({ label: 'native-pick-depth', size: { width: 64, height: 48 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+    const occludedResult = await pickRectWithExternalTileLayer(
+      layer, fake.device, fakeCanvas, camera, 16, 12, 48, 36, {}, undefined,
+      async (prePass) => {
+        assert.ok(prePass, 'UnboundedTileLayer must supply shared-depth prePass');
+        const enc = fake.device.createCommandEncoder();
+        const rect = { x: 16, y: 12, width: 32, height: 24 };
+        const rb = prePass.encode(enc, sharedDepth.createView(), 64, 48, rect);
+        assert.ok(rb, 'prePass must encode external pick pass into shared depth');
+        assert.equal(fake.passes[0]!.depthStoreOp, 'store', 'external pick pre-pass must preserve depth for native pass');
+        assert.deepEqual(fake.passes[0]!.scissor, rect);
+        fake.device.queue.submit([enc.finish()]);
+        const extIds = await rb.mapIds();
+        assert.ok(extIds && extIds.some((v) => v === 9001), 'external pre-pass rasterized tile 9001 into its ID buffer');
+        // Simulate closer native wall covering every pixel in the rect (nativeSample = 1 -> expressId 42).
+        const nativeCovered = new Uint32Array((rb.rowStride / 4) * rect.height).fill(1);
+        return mergePickRectSamples(nativeCovered, rb.rowStride / 4, extIds, rb.rowStride / 4, rect.width, rect.height, (s) => (s === 1 ? 42 : null));
+      },
+    );
+    assert.deepEqual([...occludedResult], [42], 'shared-depth pickRect must exclude occluded external tile 9001');
+    assert.equal(layer.getResidentGpuBytes() > 0, true);
+
+    // Verify cleanup released the inFlight lock so a subsequent standalone pick succeeds immediately.
+    const nextHit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: makeCameraFrame([0, 0, 20]) });
+    assert.equal(nextHit?.expressId, 9001);
     layer.destroy();
   });
 });

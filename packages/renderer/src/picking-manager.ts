@@ -22,6 +22,7 @@ import { hydratePickMeshes, planPickMeshHydration } from './pick-mesh-budget.js'
 import { collectLaneDraws, laneRouteMeshes, refineLaneHit, type Ray } from './pick-lane-route.js';
 import type { LanePickInput } from './lane-pick-pass.js';
 import type { RelativeToEyeSnapshot } from './relative-to-eye.js';
+import type { ExternalPickRectPrePass } from './external-tile-layer.js';
 
 /**
  * Supplied by the renderer when point clouds are loaded — returns the
@@ -289,12 +290,8 @@ export class PickingManager {
      * pick-mesh budget.
      */
     async pickRect(
-        x0: number,
-        y0: number,
-        x1: number,
-        y1: number,
-        options?: PickOptions,
-        clip?: PickClipState | null,
+        x0: number, y0: number, x1: number, y1: number,
+        options?: PickOptions, clip?: PickClipState | null, externalPrePass?: ExternalPickRectPrePass,
     ): Promise<Set<number>> {
         if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return new Set();
         const picker = this.ensurePicker();
@@ -378,16 +375,9 @@ export class PickingManager {
         const pointSnap = this.pointPickProvider?.(options) ?? null;
         const geometryRevision = plan.lanes ? this.scene.getPickGeometryRevision() : 0;
         const hits = await picker.pickRect(
-            sx0, sy0, sx1, sy1,
-            viewport.width, viewport.height,
-            plan.meshes,
-            viewProj,
-            pointSnap?.nodes ?? undefined,
-            pointSnap?.sizing ?? undefined,
-            this.scene.getInstancedTemplates(),
-            clip,
-            pointRteSnapshot,
-            plan.lanes,
+            sx0, sy0, sx1, sy1, viewport.width, viewport.height, plan.meshes, viewProj,
+            pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
+            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes, externalPrePass,
         );
         return !this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
             || (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot))

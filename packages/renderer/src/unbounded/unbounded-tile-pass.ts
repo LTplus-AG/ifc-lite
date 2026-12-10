@@ -121,55 +121,60 @@ export function recordUnboundedPassDraws(
   hlodValid: boolean,
   uniformOnlyBg: GPUBindGroup | null,
   getTileFlatBg: (tile: ResidentUnboundedTile) => GPUBindGroup,
+  stage: 'all' | 'opaque' | 'transparent' = 'all',
 ): { drawCalls: number; triangles: number } {
   let drawCalls = 0;
   let triangles = 0;
-  if (hlodValid && uniformOnlyBg) {
-    pass.setPipeline(pipes.hlod);
-    pass.setBindGroup(0, uniformOnlyBg, [0]);
-    triangles += hlodBoxes.encode(pass);
-    drawCalls++;
-  }
-  pass.setPipeline(pipes.flatOpaque);
-  for (const { tile, slot } of drawableTiles) {
-    if (!tile.productBuffer || tile.opaquePages.length === 0) continue;
-    pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
-    for (const p of tile.opaquePages) {
-      pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-      pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-      pass.drawIndexed(p.indexCount);
+  if (stage !== 'transparent') {
+    if (hlodValid && uniformOnlyBg) {
+      pass.setPipeline(pipes.hlod);
+      pass.setBindGroup(0, uniformOnlyBg, [0]);
+      triangles += hlodBoxes.encode(pass);
       drawCalls++;
-      triangles += Math.floor(p.indexCount / 3);
     }
-  }
-  if (uniformOnlyBg) {
-    pass.setPipeline(pipes.instanced);
+    pass.setPipeline(pipes.flatOpaque);
     for (const { tile, slot } of drawableTiles) {
-      if (tile.instancedGroups.length === 0) continue;
-      pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
-      for (const grp of tile.instancedGroups) {
-        const proto = prototypes.get(grp.protoKey);
-        if (!proto) continue;
-        pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
-        pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
-        pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
-        pass.setIndexBuffer(proto.ib.buffer, 'uint32', proto.ib.byteOffset, proto.ib.byteLength);
-        pass.drawIndexed(proto.indexCount, grp.instanceCount);
+      if (!tile.productBuffer || tile.opaquePages.length === 0) continue;
+      pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
+      for (const p of tile.opaquePages) {
+        pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
+        pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
+        pass.drawIndexed(p.indexCount);
         drawCalls++;
-        triangles += proto.triangles * grp.instanceCount;
+        triangles += Math.floor(p.indexCount / 3);
+      }
+    }
+    if (uniformOnlyBg) {
+      pass.setPipeline(pipes.instanced);
+      for (const { tile, slot } of drawableTiles) {
+        if (tile.instancedGroups.length === 0) continue;
+        pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
+        for (const grp of tile.instancedGroups) {
+          const proto = prototypes.get(grp.protoKey);
+          if (!proto) continue;
+          pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
+          pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
+          pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
+          pass.setIndexBuffer(proto.ib.buffer, 'uint32', proto.ib.byteOffset, proto.ib.byteLength);
+          pass.drawIndexed(proto.indexCount, grp.instanceCount);
+          drawCalls++;
+          triangles += proto.triangles * grp.instanceCount;
+        }
       }
     }
   }
-  pass.setPipeline(pipes.flatTransparent);
-  for (const { tile, slot } of drawableTiles) {
-    if (!tile.productBuffer || tile.transparentPages.length === 0) continue;
-    pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
-    for (const p of tile.transparentPages) {
-      pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-      pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-      pass.drawIndexed(p.indexCount);
-      drawCalls++;
-      triangles += Math.floor(p.indexCount / 3);
+  if (stage !== 'opaque') {
+    pass.setPipeline(pipes.flatTransparent);
+    for (const { tile, slot } of drawableTiles) {
+      if (!tile.productBuffer || tile.transparentPages.length === 0) continue;
+      pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
+      for (const p of tile.transparentPages) {
+        pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
+        pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
+        pass.drawIndexed(p.indexCount);
+        drawCalls++;
+        triangles += Math.floor(p.indexCount / 3);
+      }
     }
   }
   return { drawCalls, triangles };
@@ -220,10 +225,12 @@ export function encodeUnboundedTileFrame(opts: {
     tile.lastUsedFrame = opts.frameCounter;
     drawableTiles.push({ tile, slot });
   }
+  const stage = input.stage ?? 'all';
   const pass = beginUnboundedRenderPass(input);
   const drawn = recordUnboundedPassDraws(
     pass, pipes, drawableTiles, opts.prototypes, opts.hlodBoxes, hlodValid,
     uniforms.uniformOnlyBg, (tile) => getOrCreateTileFlatBg(device, tile, uBuf, pipes.flatLayout, uniforms.epoch),
+    stage,
   );
   pass.end();
   return drawn;

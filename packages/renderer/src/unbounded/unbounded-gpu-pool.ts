@@ -103,22 +103,18 @@ export class UnboundedGpuPagePool {
     return this.inFlightUploadBytes + this.deferredUploadBytes + aligned <= MAX_INFLIGHT_UPLOAD_BYTES;
   }
 
-  /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full. */
+  /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full or exceeds slab cap. */
   allocate(byteLength: number): GpuPageSlice | null {
     if (this.destroyed || byteLength <= 0) return null;
     const aligned = Math.ceil(byteLength / 4) * 4;
     const pagesNeeded = Math.max(1, Math.ceil(aligned / GPU_PAGE_BYTES));
+    if (pagesNeeded * GPU_PAGE_BYTES > this.slabMaxBytes) return null;
 
     const found = this.findFreeRun(pagesNeeded);
     if (found) return this.claim(found.slabIndex, found.startPage, pagesNeeded, aligned);
 
     const remaining = this.maxBytes - this.allocatedBytes;
-    const deviceMax = this.device.limits?.maxBufferSize ?? ARENA_SLAB_BYTES;
-    const slabSize = Math.min(
-      Math.max(this.slabMaxBytes, pagesNeeded * GPU_PAGE_BYTES),
-      remaining,
-      deviceMax,
-    );
+    const slabSize = Math.min(this.slabMaxBytes, remaining);
     const slabPages = Math.floor(slabSize / GPU_PAGE_BYTES);
     if (slabPages < pagesNeeded) return null;
 

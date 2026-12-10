@@ -22,6 +22,7 @@ import {
   pointRteInvalidationEpoch,
 } from './pick-rte-snapshot.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
+import { bindSectionExclusions } from './section-exclusions.js';
 import type { PickClipState, PickOptions, PickResult, RenderOptions } from './types.js';
 
 /** Active section planes, exclusions, and axis-aligned clip box forwarded to both color and pick passes. */
@@ -53,6 +54,8 @@ export interface ExternalTileEncodeInput {
   hiddenIds?: ReadonlySet<number> | null;
   isolatedIds?: ReadonlySet<number> | null;
   clip?: ExternalTileClipState;
+  /** Optional stage split when native transparent geometry requires external opaques beforehand. */
+  stage?: 'all' | 'opaque' | 'transparent';
 }
 
 export interface ExternalTilePickInput {
@@ -81,6 +84,24 @@ export interface ExternalTilePickRectInput {
   isolatedIds?: ReadonlySet<number> | null;
 }
 
+export interface ExternalPickRectReadback {
+  readonly rowStride: number;
+  mapIds(): Promise<Uint32Array | null>;
+  cleanup(): void;
+}
+
+export interface ExternalPickRectPrePass {
+  readonly consumed: boolean;
+  encode(
+    encoder: GPUCommandEncoder,
+    depthView: GPUTextureView,
+    width: number,
+    height: number,
+    rect: { x: number; y: number; width: number; height: number },
+  ): ExternalPickRectReadback | null;
+  cleanup(): void;
+}
+
 export interface ExternalTileLayer {
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
@@ -89,6 +110,14 @@ export interface ExternalTileLayer {
    * (`localId + idOffset`), matching `Renderer.pickRect` / `PickingManager.pickRect`.
    */
   pickRect?(input: ExternalTilePickRectInput): Promise<Set<number>>;
+  /**
+   * Optional shared-depth rectangle pick hook that draws external tiles into
+   * the native `Picker`'s `depth32float` target before native draws so occluded
+   * tiles behind native geometry (and vice versa) are excluded per pixel.
+   */
+  preparePickRectPass?(
+    input: Omit<ExternalTilePickRectInput, 'x0' | 'y0' | 'x1' | 'y1' | 'width' | 'height'>,
+  ): Promise<ExternalPickRectPrePass | null>;
   getResidentGpuBytes(): number;
   getTriangleCount(): number;
   /** World-space Y-up AABB of loaded tiles / HLOD boxes for percentage section-plane resolution. */
@@ -108,48 +137,92 @@ function toClipState(clip?: PickClipState): ExternalTileClipState | undefined {
 
 /** Shared `Renderer.render()` bridge keeping `renderer.ts` under its module-size budget. */
 export function encodeExternalTileLayer(
-  layer: ExternalTileLayer,
-  device: GPUDevice,
-  encoder: GPUCommandEncoder,
-  colorView: GPUTextureView,
-  resolveTarget: GPUTextureView | undefined,
-  pipeline: RenderPipeline,
-  colorFormat: GPUTextureFormat,
-  canvas: HTMLCanvasElement,
-  camera: Camera,
-  frame: RelativeToEyeFrame,
-  clip: PickClipState,
-  options: RenderOptions,
+  layer: ExternalTileLayer, device: GPUDevice, encoder: GPUCommandEncoder,
+  colorView: GPUTextureView, resolveTarget: GPUTextureView | undefined,
+  pipeline: RenderPipeline, colorFormat: GPUTextureFormat, canvas: HTMLCanvasElement,
+  camera: Camera, frame: RelativeToEyeFrame, clip: PickClipState, options: RenderOptions,
+  stage: 'all' | 'opaque' | 'transparent' = 'all',
 ): { drawCalls: number; triangles: number; resolved?: boolean } {
   const res = layer.encode({
-    device,
-    encoder,
-    colorView,
-    resolveTarget,
-    depthView: pipeline.getDepthTextureView(),
-    colorFormat,
-    depthFormat: pipeline.getDepthFormat(),
-    sampleCount: pipeline.getSampleCount(),
-    width: canvas.width,
-    height: canvas.height,
-    frame,
-    fovYRadians: camera.getFOV(),
-    ortho: camera.getProjectionMode() === 'orthographic',
-    orthoHalfHeight: camera.getOrthoSize(),
+    device, encoder, colorView, resolveTarget,
+    depthView: pipeline.getDepthTextureView(), colorFormat, depthFormat: pipeline.getDepthFormat(),
+    sampleCount: pipeline.getSampleCount(), width: canvas.width, height: canvas.height, frame,
+    fovYRadians: camera.getFOV(), ortho: camera.getProjectionMode() === 'orthographic', orthoHalfHeight: camera.getOrthoSize(),
     selectedExpressId: options.selectedId ?? null,
     // Mirror the native pass: omitted RenderOptions sets mean cleared (null), not retained.
-    selectedIds: options.selectedIds ?? null,
-    hiddenIds: options.hiddenIds ?? null,
-    isolatedIds: options.isolatedIds ?? null,
-    clip: toClipState(clip),
+    selectedIds: options.selectedIds ?? null, hiddenIds: options.hiddenIds ?? null, isolatedIds: options.isolatedIds ?? null,
+    clip: toClipState(clip), stage,
   });
   // Guarantee MSAA scene resolve even when an installed ExternalTileLayer draws nothing and opens no pass.
   if (resolveTarget && res.resolved !== true) {
-    encoder.beginRenderPass({
-      colorAttachments: [{ view: colorView, resolveTarget, loadOp: 'load', storeOp: 'discard' }],
-    }).end();
+    encoder.beginRenderPass({ colorAttachments: [{ view: colorView, resolveTarget, loadOp: 'load', storeOp: 'discard' }] }).end();
   }
   return res;
+}
+
+/**
+ * Splice external opaque tiles between native opaque and native transparent draws so
+ * streamed opaque geometry behind native depth-write-disabled glass writes depth before
+ * glass alpha-blends over it.
+ */
+export function spliceExternalOpaqueBeforeTransparent(
+  pass: GPURenderPassEncoder, layer: ExternalTileLayer, device: GPUDevice, encoder: GPUCommandEncoder,
+  colorView: GPUTextureView, colorAttachments: readonly GPURenderPassColorAttachment[], boundPipeline: GPURenderPipeline,
+  pipeline: RenderPipeline, colorFormat: GPUTextureFormat, canvas: HTMLCanvasElement,
+  camera: Camera, frame: RelativeToEyeFrame, clip: PickClipState, options: RenderOptions,
+): { pass: GPURenderPassEncoder; drawCalls: number } {
+  pass.end();
+  const drawCalls = encodeExternalTileLayer(
+    layer, device, encoder, colorView, undefined, pipeline,
+    colorFormat, canvas, camera, frame, clip, options, 'opaque',
+  ).drawCalls;
+  const resumed = pipeline.visibility.resume(encoder, {
+    colorAttachments: colorAttachments.map((att) => ({ ...att, loadOp: 'load' as const })),
+    depthStencilAttachment: {
+      view: pipeline.getDepthTextureView(),
+      depthLoadOp: 'load',
+      depthStoreOp: 'store',
+      stencilLoadOp: 'load',
+      stencilStoreOp: 'discard',
+    },
+  });
+  resumed.setPipeline(boundPipeline);
+  resumed.setBindGroup(1, pipeline.getEnvironmentBindGroup());
+  bindSectionExclusions(resumed, device, 2);
+  return { pass: resumed, drawCalls };
+}
+
+/**
+ * Merge native and external rectangle pick buffers rendered against a shared
+ * reverse-Z `depth32float` target (external pass first with `clear`, native pass
+ * second with `load` + `greater`). Any non-zero native sample beat external depth
+ * at that pixel; zero native sample yields to the visible external pixel.
+ */
+export function mergePickRectSamples(
+  nativeView: Uint32Array,
+  nativeStridePx: number,
+  extView: Uint32Array | null,
+  extStridePx: number,
+  rectW: number,
+  rectH: number,
+  resolveNative: (sample: number) => number | null,
+): Set<number> {
+  const ids = new Set<number>();
+  for (let y = 0; y < rectH; y++) {
+    const nRow = y * nativeStridePx;
+    const eRow = y * extStridePx;
+    for (let x = 0; x < rectW; x++) {
+      const nSample = nativeView[nRow + x]! >>> 0;
+      if (nSample !== 0) {
+        const expressId = resolveNative(nSample);
+        if (expressId !== null) ids.add(expressId);
+      } else if (extView) {
+        const eSample = extView[eRow + x]! >>> 0;
+        if (eSample !== 0) ids.add(eSample);
+      }
+    }
+  }
+  return ids;
 }
 
 function finiteDistanceSq(
@@ -250,36 +323,51 @@ export async function pickRectWithExternalTileLayer(
   y1: number,
   clip: PickClipState,
   options: PickOptions | undefined,
-  pickNativeRect: () => Promise<Set<number>>,
+  pickNativeRect: (prePass?: ExternalPickRectPrePass) => Promise<Set<number>>,
 ): Promise<Set<number>> {
   if (options?.isStreaming) return new Set();
-  const runExtRect = async (): Promise<Set<number>> => {
-    if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return new Set();
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return new Set();
-    const invalidationEpoch = pointRteInvalidationEpoch(camera);
-    const snapshot = capturePointRteSnapshot(camera);
-    if (!snapshot) return new Set();
-    const ids = await layer.pickRect({
-      device,
-      x0,
-      y0,
-      x1,
-      y1,
-      width: rect.width,
-      height: rect.height,
-      snapshot,
-      clip: toClipState(clip),
-      hiddenIds: options?.hiddenIds ?? null,
-      isolatedIds: options?.isolatedIds ?? null,
-    });
-    if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
+  let prePass: ExternalPickRectPrePass | null = null;
+  let invalidationEpoch: number | undefined;
+  let snapshot: RelativeToEyeSnapshot | undefined;
+  if (layer.preparePickRectPass && isPointRteFrameAvailable(camera)) {
+    invalidationEpoch = pointRteInvalidationEpoch(camera);
+    snapshot = capturePointRteSnapshot(camera);
+    if (snapshot) {
+      prePass = await layer.preparePickRectPass({
+        device,
+        snapshot,
+        clip: toClipState(clip),
+        hiddenIds: options?.hiddenIds ?? null,
+        isolatedIds: options?.isolatedIds ?? null,
+      });
+    }
+  }
+  let nativeIds: Set<number>;
+  try {
+    nativeIds = await pickNativeRect(prePass ?? undefined);
+  } finally {
+    prePass?.cleanup();
+  }
+  if (prePass?.consumed) {
+    if (snapshot && (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot))) {
       return new Set();
     }
-    return ids;
-  };
-  const [extIds, nativeIds] = await Promise.all([runExtRect(), pickNativeRect()]);
-  if (extIds.size === 0) return nativeIds;
+    return nativeIds;
+  }
+  if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return nativeIds;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return nativeIds;
+  const fbEpoch = pointRteInvalidationEpoch(camera);
+  const fbSnap = capturePointRteSnapshot(camera);
+  if (!fbSnap) return nativeIds;
+  const extIds = await layer.pickRect({
+    device, x0, y0, x1, y1, width: rect.width, height: rect.height,
+    snapshot: fbSnap, clip: toClipState(clip),
+    hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
+  });
+  if (pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap) || extIds.size === 0) {
+    return nativeIds;
+  }
   const merged = new Set(nativeIds);
   for (const id of extIds) merged.add(id);
   return merged;

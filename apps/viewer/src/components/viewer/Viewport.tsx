@@ -38,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -724,7 +724,11 @@ export function Viewport({
           const hit = cache.get(id);
           if (hit !== undefined) return hit;
           const hidden = typeHiddenRef.current?.ids.has(id);
-          const b = (hidden ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? (hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id)) ?? null; // type-hidden reads as absent
+          const b = combineEntityBounds(
+            hidden ? null : meshBounds(id),
+            scene?.getInstancedEntityBounds(id),
+            hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id),
+          ); // type-hidden reads as absent
           cache.set(id, b);
           return b;
         };

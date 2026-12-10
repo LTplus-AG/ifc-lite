@@ -88,6 +88,15 @@ export function noModelShown(models: Iterable<{ visible: boolean }>): boolean {
   return any;
 }
 
+/** Union non-null flat, instanced, and GPU-tessellated bounds for a single entity (#13182). */
+export function combineEntityBounds(...boxes: readonly (BoundingBox3D | null | undefined)[]): BoundingBox3D | null {
+  let out: BoundingBox3D | null = null;
+  for (const box of boxes) {
+    if (box) out = unionBounds(out, box);
+  }
+  return out;
+}
+
 /** Ids owned by a hidden model (its global range), or `undefined` when every model is shown. */
 export function hiddenModelIds(models: Iterable<{ visible: boolean } & OwnershipModel>): ((id: number) => boolean) | undefined {
   const hidden = [...models].filter(model => !model.visible);

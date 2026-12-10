@@ -15,7 +15,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import type { FederatedModel } from '@/store';
 import type { BoundingBox3D } from '@/utils/viewportUtils';
 import { modelHiddenEntities } from './model-hidden-entities.js';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown, type FitAllInput } from './visible-bounds.js';
+import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown, type FitAllInput } from './visible-bounds.js';
 
 const box = (x: number, y = 0): BoundingBox3D => ({ min: { x, y, z: 0 }, max: { x: x + 1, y: y + 1, z: 1 } });
 const span = (x0: number, x1: number, y1 = 1): BoundingBox3D => ({ min: { x: x0, y: 0, z: 0 }, max: { x: x1, y: y1, z: 1 } });
@@ -220,6 +220,33 @@ describe('nothing shown (#11813 review)', () => {
         visibility: { hidden: new Set(), isolated: null },
       }),
       box(20, 2),
+    );
+  });
+
+  it('unions flat, instanced, and GPU-tessellated bounds for mixed-piece entities (#13182)', () => {
+    const flatPiece = box(0, 0);
+    const instancedPiece = box(5, 2);
+    const gpuPiece = box(25, 4);
+    assert.equal(combineEntityBounds(null, undefined, null), null);
+    assert.deepEqual(
+      combineEntityBounds(flatPiece, null, gpuPiece),
+      { min: { x: 0, y: 0, z: 0 }, max: { x: 26, y: 5, z: 1 } },
+      'non-null flat bounds must not hide a farther GPU piece on the same entity',
+    );
+    assert.deepEqual(
+      combineEntityBounds(flatPiece, instancedPiece, gpuPiece),
+      { min: { x: 0, y: 0, z: 0 }, max: { x: 26, y: 5, z: 1 } },
+    );
+    assert.deepEqual(
+      fit({
+        meshes: [{ expressId: 77, ifcType: 'IfcWall' }],
+        instancedIds: [],
+        instancedDrawn: true,
+        gpuEntityIds: [77],
+        boundsOf: (id) => (id === 77 ? combineEntityBounds(flatPiece, null, gpuPiece) : null),
+        visibility: { hidden: new Set(), isolated: null },
+      }),
+      { min: { x: 0, y: 0, z: 0 }, max: { x: 26, y: 5, z: 1 } },
     );
   });
 });

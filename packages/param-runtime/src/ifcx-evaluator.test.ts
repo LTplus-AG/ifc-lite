@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import type { Evaluator } from '@ifc-lite/ifcx';
 import { createIfcxEvaluator } from './index.js';
-import { evaluateOnApi, meshTransferables } from './evaluator/evaluator-core.js';
+import { answerEvaluation, evaluateOnApi, meshTransferables } from './evaluator/evaluator-core.js';
 import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound } from './evaluator/evaluator-protocol.js';
 
 class TestWorker extends EventTarget {
@@ -221,12 +221,15 @@ test('#13035 a worker crash during a request (WASM trap) recycles the worker and
       }
       return { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } };
     });
+    first ??= worker;
     return worker;
   } });
+  let first: TestWorker | undefined;
   const a = request(1);
   try {
-    await assert.rejects(evaluator.evaluate(a), /failed/);
-    await assert.rejects(evaluator.evaluate(request(2)), /failed/);
+    await assert.rejects(evaluator.evaluate(a), /IFCX evaluator worker failed/);
+    assert.equal(first?.terminated, true);
+    await assert.rejects(evaluator.evaluate(request(2)), /IFCX evaluator worker failed/);
     assert.equal(starts, 1);
     assert.deepEqual(
       await evaluator.evaluate({ ...request(3), definitionDigest: 'sha256-other' }),
@@ -235,5 +238,17 @@ test('#13035 a worker crash during a request (WASM trap) recycles the worker and
     assert.equal(starts, 2);
   } finally {
     evaluator.dispose();
+  }
+});
+
+test('#13035 the worker answers binding failures but rethrows engine faults', () => {
+  const input = { definitionJson: '{}', definitionDigest: 'sha256-d', valuesJson: '{}', profile: ['Body'] };
+  const throwing = (error: unknown) => () => { throw error; };
+  assert.deepEqual(
+    answerEvaluation(throwing('Invalid mesh in ifcx-param bake output'), 7, input),
+    { message: { type: 'error', id: 7, message: 'Invalid mesh in ifcx-param bake output' }, transfer: [] },
+  );
+  for (const fault of [new WebAssembly.RuntimeError('unreachable'), new RangeError('Maximum call stack size exceeded')]) {
+    assert.throws(() => answerEvaluation(throwing(fault), 7, input), fault);
   }
 });

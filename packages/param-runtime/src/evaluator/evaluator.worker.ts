@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { initWasmWithRetry } from '@ifc-lite/wasm-lifecycle';
-import { evaluateOnApi, meshTransferables } from './evaluator-core.js';
+import { answerEvaluation } from './evaluator-core.js';
 import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound } from './evaluator-protocol.js';
 
 let evaluate: typeof import('@ifc-lite/wasm/ifcx-param').evaluateIfcxParamSlice | undefined;
@@ -35,14 +35,10 @@ self.onmessage = ({ data }: MessageEvent<EvaluatorWorkerInbound>) => {
     return;
   }
   const { id, input } = data;
-  try {
-    if (!evaluate) throw new Error('IFCX evaluator worker has not initialized');
-    const result = evaluateOnApi(evaluate, input);
-    post({ type: 'result', id, result }, meshTransferables(result));
-  } catch (error) {
-    // A WASM trap leaves the instance unusable: let the error event kill this worker,
-    // so the client replaces it and cools down the definition that trapped.
-    if (error instanceof WebAssembly.RuntimeError) throw error;
-    post({ type: 'error', id, message: errorMessage(error) });
+  if (!evaluate) {
+    post({ type: 'error', id, message: 'IFCX evaluator worker has not initialized' });
+    return;
   }
+  const { message, transfer } = answerEvaluation(evaluate, id, input);
+  post(message, transfer);
 };

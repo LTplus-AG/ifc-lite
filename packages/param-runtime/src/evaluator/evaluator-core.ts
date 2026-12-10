@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { evaluateIfcxParamSlice } from '@ifc-lite/wasm/ifcx-param';
-import type { WorkerInput, WorkerResult } from './evaluator-protocol.js';
+import type { EvaluatorWorkerOutbound, WorkerInput, WorkerResult } from './evaluator-protocol.js';
 
 export function evaluateOnApi(
   evaluate: typeof evaluateIfcxParamSlice,
@@ -30,4 +30,24 @@ export function meshTransferables(result: WorkerResult): ArrayBuffer[] {
     if (indices.buffer instanceof ArrayBuffer) buffers.add(indices.buffer);
   }
   return [...buffers];
+}
+
+/**
+ * Answer one evaluation. The binding raises its deliberate failures as strings, which
+ * become an error reply. An `Error` is an engine fault (a WASM trap, a stack overflow)
+ * that leaves the instance unusable, so it is rethrown: the worker's error event then
+ * kills the worker, and the client replaces it and cools down that definition.
+ */
+export function answerEvaluation(
+  evaluate: typeof evaluateIfcxParamSlice,
+  id: number,
+  input: WorkerInput,
+): { message: EvaluatorWorkerOutbound; transfer: ArrayBuffer[] } {
+  try {
+    const result = evaluateOnApi(evaluate, input);
+    return { message: { type: 'result', id, result }, transfer: meshTransferables(result) };
+  } catch (error) {
+    if (error instanceof Error) throw error;
+    return { message: { type: 'error', id, message: String(error) }, transfer: [] };
+  }
 }

@@ -866,6 +866,7 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.equal(qto?.quantities[1]?.explicitUnit, 'mm');
     assert.equal(qto?.quantities[1]?.explicitUnitSiScale, 1e-3);
     assert.equal(store.entities.getTypeName(9001), 'IfcWall');
+    assert.equal(store.getEntity(9001)?.attributes[7], 'W-52', 'hydrated IfcElement Tag must be projected at attributes[7] (#13194)');
 
     // Regression (#13194): directly selecting an IfcTypeObject (#9210 IfcWallType) with no
     // lookupEntityRels entries must still hydrate its own HasPropertySets (#9202) from attribute[5].

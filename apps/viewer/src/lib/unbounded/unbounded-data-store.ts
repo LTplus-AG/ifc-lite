@@ -49,11 +49,12 @@ const SPATIAL_TREE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 function projectSummaryToIfcEntity(entity: UnboundedEntitySummary): IfcEntity {
-  return {
-    expressId: entity.expressId,
-    type: entity.type,
-    attributes: [entity.globalId || null, null, entity.name || null, entity.description || null, entity.objectType || null],
-  };
+  const attributes: IfcEntity['attributes'] = [
+    entity.globalId || null, null, entity.name || null, entity.description || null, entity.objectType || null,
+  ];
+  // Preserve schema-verified Tag at STEP attribute index 7 for IfcElement / IfcTypeProduct (#13194).
+  if (entity.tag !== null) attributes.push(null, null, entity.tag);
+  return { expressId: entity.expressId, type: entity.type, attributes };
 }
 
 export class UnboundedDataStore implements IfcDataStore {

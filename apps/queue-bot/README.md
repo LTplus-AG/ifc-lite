@@ -278,7 +278,8 @@ or queue entry) it keeps its label and place but readiness holds it as pending
 (`label-provenance`), so a batch holds its merge instead of ejecting it; any
 other unresolved queue label is dropped. Rate limits still fail the tick.
 Separately, the client's ETag store keeps each page's `Link` header and
-restores it on a 304 that omits it, so `paginate()` keeps its next links.
+restores it on a 304 that omits it (a 304 that carries one replaces the stored
+link), so `paginate()` keeps its current next links.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

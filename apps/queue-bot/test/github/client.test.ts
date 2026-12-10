@@ -164,6 +164,21 @@ describe('conditional GETs', () => {
     expect(gh.requests.at(-2)?.headers['if-none-match']).toBe('W/"p1"');
   });
 
+  it('stores a Link header a 304 carries, so a later bare 304 restores the newest one (#13196)', async () => {
+    const { gh, client } = harness();
+    const link = (n: number) => `<https://api.github.com/x?page=${n}>; rel="next"`;
+    gh.on('GET', '/x',
+      { status: 200, body: [], headers: { etag: '"e"', link: link(2) } },
+      { status: 304, headers: { etag: '"e"', link: link(3) } },
+      { status: 304, headers: { etag: '"e"' } });
+    expect((await client.get('/x')).headers.get('link')).toBe(link(2));
+    expect((await client.get('/x')).headers.get('link')).toBe(link(3));
+    const bare = await client.get('/x');
+    expect(bare.notModified).toBe(true);
+    expect(bare.headers.get('link')).toBe(link(3));
+    expect(gh.requests.map((r) => r.headers['if-none-match'])).toEqual([undefined, '"e"', '"e"']);
+  });
+
   it('keeps a Link header the 304 itself carries', async () => {
     const { gh, client } = harness();
     const fresh = '<https://api.github.com/x?page=3>; rel="next"';

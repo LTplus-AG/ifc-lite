@@ -196,7 +196,10 @@ export class GitHubClient {
         if (res.status === 304 && cached) {
           this.counters.notModified++;
           const headers = new Headers(res.headers);
-          if (cached.link !== undefined && headers.get('link') === null) headers.set('link', cached.link);
+          const link = headers.get('link');
+          // A 304 carrying `Link` refreshes the stored one, so a later bare 304 never restores a stale link (#13196).
+          if (link !== null && link !== cached.link) this.etags.set(url, { ...cached, etag: headers.get('etag') ?? cached.etag, link });
+          else if (link === null && cached.link !== undefined) headers.set('link', cached.link);
           return { status: cached.status, data: cached.data as T, headers, notModified: true };
         }
         text = await res.text();

@@ -284,13 +284,3 @@ export function normalizeColor(
   }
   return [color[0], color[1], color[2], 1.0];
 }
-
-/**
- * Convert server mesh colors from float [0-1] to byte [0-255]
- *
- * @param floatColors - Float color array [0-1]
- * @returns Uint8Array of byte colors [0-255]
- */
-export function convertFloatColorToBytes(floatColors: number[]): Uint8Array {
-  return new Uint8Array(floatColors.map((c: number) => Math.round(c * 255)));
-}

@@ -101,6 +101,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub spatial_nodes_emitted: usize,
     pub spatial_name_bytes_emitted: usize,
     pub agg_edges_emitted: usize,
+    pub pending_truncated_count: u32,
     pub shared_place_mats: Vec<f64>,
     pub point_slab: Vec<u8>,
     pub dir_slab: Vec<u8>,
@@ -130,6 +131,7 @@ impl UnboundedStreamScannerCore {
             cur_block_active: false, cur_block_min_id: 0, cur_block_max_id: 0,
             cur_block_start: 0, cur_block_end: 0,
             spatial_nodes_emitted: 0, spatial_name_bytes_emitted: 0, agg_edges_emitted: 0,
+            pending_truncated_count: 0,
             shared_place_mats: Vec::new(),
             point_slab: Vec::with_capacity(64 * 1024), dir_slab: Vec::with_capacity(8 * 1024),
             maps: std::array::from_fn(|_| FxHashMap::default()),
@@ -144,11 +146,14 @@ impl UnboundedStreamScannerCore {
 
         #[inline(never)]
     pub fn seed_shared_placements(&mut self, ids: &[u32], parents: &[u32], mats: &[f64]) {
-        for (idx, (&id, &parent)) in ids.iter().zip(parents.iter()).enumerate() {
-            if self.maps[M_SHARED_PLACE].len() >= MAX_SHARED_PLACEMENTS { break; }
+        for (idx, &id) in ids.iter().enumerate() {
             let base = idx * 12;
-            if base + 12 <= mats.len() {
-                self.insert_shared_placement(id, parent, &mats[base..base + 12]);
+            if idx >= parents.len() || base + 12 > mats.len() {
+                self.pending_truncated_count += 1;
+                continue;
+            }
+            if self.insert_shared_placement(id, parents[idx], &mats[base..base + 12]) == 0 {
+                self.pending_truncated_count += 1;
             }
         }
     }
@@ -156,6 +161,8 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> ChunkOutput {
         let mut out = ChunkOutput::default();
+        out.truncated_record_count = self.pending_truncated_count;
+        self.pending_truncated_count = 0;
         self.clear_chunk_scratch();
         let len = chunk.len();
         let mut i = 0usize;

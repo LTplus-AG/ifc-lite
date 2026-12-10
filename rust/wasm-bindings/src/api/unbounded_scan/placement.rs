@@ -88,19 +88,24 @@ impl UnboundedStreamScannerCore {
         self.maps[M_AXES].insert(id, slot);
     }
 
-        #[inline(never)]
-    pub(super) fn insert_shared_placement(&mut self, id: u32, parent: u32, mat: &[f64]) -> bool {
+    /// Insert or update a shared placement. Returns `2` when newly inserted,
+    /// `1` when an existing ID was updated in place, or `0` when at capacity.
+    #[inline(never)]
+    pub(super) fn insert_shared_placement(&mut self, id: u32, parent: u32, mat: &[f64]) -> u8 {
         if let Some(&slot) = self.maps[M_SHARED_PLACE].get(&id) {
             let idx = slot as usize;
             self.vecs[V_SHARED_PARENTS][idx] = parent;
             self.shared_place_mats[idx * 12..idx * 12 + 12].copy_from_slice(mat);
-            return false;
+            return 1;
+        }
+        if self.maps[M_SHARED_PLACE].len() >= MAX_SHARED_PLACEMENTS {
+            return 0;
         }
         let slot = self.vecs[V_SHARED_PARENTS].len() as u32;
         self.vecs[V_SHARED_PARENTS].push(parent);
         self.shared_place_mats.extend_from_slice(mat);
         self.maps[M_SHARED_PLACE].insert(id, slot);
-        true
+        2
     }
 
         #[inline(never)]
@@ -212,13 +217,15 @@ impl UnboundedStreamScannerCore {
         }
         self.maps[M_CONTAIN].clear();
         for &pid in &promote {
-            if self.maps[M_SHARED_PLACE].len() >= MAX_SHARED_PLACEMENTS { break; }
             if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) {
                 if let Some(mat) = self.local_affine_for_axis(axis_id) {
-                    if self.insert_shared_placement(pid, parent, &mat) {
+                    let res = self.insert_shared_placement(pid, parent, &mat);
+                    if res == 2 {
                         out.push(COL_SHARED_PLACE_IDS, pid);
                         out.push(COL_SHARED_PLACE_PARENTS, parent);
                         out.shared_place_mats.extend_from_slice(&mat);
+                    } else if res == 0 {
+                        out.truncated_record_count += 1;
                     }
                 }
             }

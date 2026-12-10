@@ -572,4 +572,46 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     assert_eq!(&out_ovf.prod_world_xyz[0..6], &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     assert!(out_ovf.prod_world_xyz.iter().all(|v| v.is_finite()), "prod_world_xyz must never contain Infinity or NaN");
     assert!(out_ovf.shared_place_mats.iter().all(|v| v.is_finite()), "shared_place_mats must never contain Infinity or NaN");
+
+    // 13. (#13169) Spatial names dropped past MAX_SPATIAL_NAME_BYTES (512 KiB) must increment truncated_record_count.
+    let long_256 = "N".repeat(256);
+    let mut name_cap_ifc = String::from("DATA;\n");
+    for i in 1..=2_049u32 {
+        name_cap_ifc.push_str(&format!(
+            "#{i}=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'{long_256}',$,$,$,$,$,.ELEMENT.,0.);\n"
+        ));
+    }
+    name_cap_ifc.push_str("ENDSEC;\n");
+    let mut s_names = UnboundedStreamScanner::new(false);
+    let out_names = s_names.process_chunk_internal(name_cap_ifc.as_bytes(), 0, true);
+    assert_eq!(out_names.col(COL_SPATIAL_NODE_IDS).len(), 2_049);
+    assert_eq!(out_names.spatial_node_names[2_048], "");
+    assert_eq!(out_names.truncated_record_count, 1, "spatial node whose name exceeds 512 KiB budget must report truncation");
+
+    // 14. (#13169) At 65,536 seeded placements, reseeding an existing ID must update its matrix in place
+    //     with truncated_record_count == 0, while seeding a new ID past capacity increments truncated_record_count.
+    let mut s_seed = UnboundedStreamScanner::new(true);
+    let ids: Vec<u32> = (1..=65_536u32).collect();
+    let parents = vec![0u32; 65_536];
+    let mut mats = vec![0.0f64; 65_536 * 12];
+    for i in 0..65_536 {
+        mats[i * 12] = 1.0;
+        mats[i * 12 + 5] = 1.0;
+        mats[i * 12 + 10] = 1.0;
+        mats[i * 12 + 3] = 10.0;
+    }
+    s_seed.seed_shared_placements(&ids, &parents, &mats);
+    let updated_mat = [1.0, 0.0, 0.0, 42.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    s_seed.seed_shared_placements(&[1], &[0], &updated_mat);
+    let out_reseed = s_seed.process_chunk_internal(
+        b"#90000=IFCWALL('0123456789abcdefghijkl',$,'Reseeded',$,$,#1,#99,$);\n",
+        0,
+        false,
+    );
+    assert_eq!(out_reseed.truncated_record_count, 0, "updating an existing seeded placement at capacity must not report truncation");
+    assert_eq!(out_reseed.prod_world_xyz, vec![42.5, 0.0, 0.0], "reseeding an existing ID at capacity must update its transform");
+
+    s_seed.seed_shared_placements(&[70_000], &[0], &updated_mat);
+    let out_overflow_seed = s_seed.process_chunk_internal(b"ENDSEC;\n", 100, true);
+    assert_eq!(out_overflow_seed.truncated_record_count, 1, "seeding a brand-new ID past MAX_SHARED_PLACEMENTS must report truncation");
 }

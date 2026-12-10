@@ -209,8 +209,12 @@ impl UnboundedStreamScannerCore {
                     .filter(|s| !s.is_empty())
                     .or_else(|| parse_step_string_at(body, long_slot))
                     .unwrap_or_default();
-                if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES { name.clear(); }
-                else { self.spatial_name_bytes_emitted += name.len(); }
+                if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES {
+                    name.clear();
+                    if !record_truncated { out.truncated_record_count += 1; }
+                } else {
+                    self.spatial_name_bytes_emitted += name.len();
+                }
                 let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
                 out.push(COL_SPATIAL_NODE_IDS, id);
                 out.spatial_node_kinds.push(sk);

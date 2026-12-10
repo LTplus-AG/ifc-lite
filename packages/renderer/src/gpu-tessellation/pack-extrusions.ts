@@ -235,24 +235,29 @@ export function packArbitraryExtrusions(inputs: readonly ArbitraryExtrusionInput
     if (!f32Pos(inp.depth) || !m.every(f32Finite) || !isF32AffineInvertible(m)) { fallbackIndices.push(i); continue; }
     const outer = ensureRingWinding2d(sanitizeRing2d(inp.outer), true);
     const outerCount = outer.length / 2;
-    if (outerCount < 3) { fallbackIndices.push(i); continue; }
+    if (outerCount < 3 || outerCount > MAX_GPU_POLY_VERTS) { fallbackIndices.push(i); continue; }
     const ob = ringBounds2d(outer);
     const cx = (ob.minX + ob.maxX) * 0.5, cy = (ob.minY + ob.maxY) * 0.5;
     if (!hasNonDegenerateRingArea2d(outer, cx, cy)) { fallbackIndices.push(i); continue; }
     const holes: number[][] = [];
+    let totalPts = outerCount;
     let holeInvalid = false;
     for (const rawH of inp.holes ?? []) {
       if (rawH.length === 0) continue;
       const cleaned = sanitizeRing2d(rawH);
-      if (cleaned.length < 6 || !hasNonDegenerateRingArea2d(cleaned, cx, cy)
-        || !isHoleStrictlyInsideOuter2d(cleaned, outer, ob)) { holeInvalid = true; break; }
+      const hc = cleaned.length / 2;
+      if (
+        hc < 3
+        || holes.length + 1 > MAX_GPU_ARB_HOLES
+        || totalPts + hc + 2 * (holes.length + 1) > MAX_GPU_POLY_VERTS
+        || !hasNonDegenerateRingArea2d(cleaned, cx, cy)
+        || !isHoleStrictlyInsideOuter2d(cleaned, outer, ob)
+      ) { holeInvalid = true; break; }
+      totalPts += hc;
       holes.push(ensureRingWinding2d(cleaned, false));
     }
-    if (holeInvalid || holes.length > MAX_GPU_ARB_HOLES) { fallbackIndices.push(i); continue; }
-    let totalPts = outerCount;
-    for (const h of holes) totalPts += h.length / 2;
+    if (holeInvalid) { fallbackIndices.push(i); continue; }
     const bridgedPts = totalPts + 2 * holes.length;
-    if (bridgedPts > MAX_GPU_POLY_VERTS) { fallbackIndices.push(i); continue; }
     const skipCaps = Boolean(inp.skipCaps);
     const verts = (skipCaps ? 0 : 2 * totalPts) + 4 * totalPts;
     const indices = ((skipCaps ? 0 : 2 * (bridgedPts - 2)) + 2 * totalPts) * 3;

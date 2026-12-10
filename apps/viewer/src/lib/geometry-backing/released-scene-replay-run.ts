@@ -20,7 +20,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type Renderer } from '@ifc-lite/renderer';
+import { replayReleasedGeometry, type Renderer } from '@ifc-lite/renderer/core';
 import { releasedGeometryMetadataVersion, subscribeReleasedGeometryMetadata } from './released-geometry-metadata';
 import { replayState as state, settleWaiter, type ReplayOnce, type ReplayToken } from './released-scene-replay';
 // Static: this module is itself loaded on demand, and a dynamic import of a module the eager

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { resolveViewHiddenEntities, type StructuralVisibilityState } from './structural-view';
-import { isEntityVisible } from '@ifc-lite/renderer';
+import { isEntityVisible } from '@ifc-lite/renderer/core';
 import type { MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';

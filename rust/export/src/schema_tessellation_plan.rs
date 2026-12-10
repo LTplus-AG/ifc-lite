@@ -7,7 +7,7 @@
 //! left out, so a set either converts whole or is left alone whole. A loop then
 //! keeps one entry per point (an `IfcPolyLoop`'s points are UNIQUE and need
 //! three, IFC2X3 WR21): a point repeated back to back, as a ring closed by
-//! naming its first point again, is collapsed; any other repeat, or fewer than
+//! naming its first point or its coordinates again, is collapsed; any other repeat, or fewer than
 //! three distinct points, leaves the loop out.
 
 use std::collections::HashSet;
@@ -18,6 +18,11 @@ use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
 
 /// One face: its outer loop and any inner loops, as 1-based numbers into the point list.
 pub(crate) type Face = (Vec<usize>, Vec<Vec<usize>>);
+
+pub(crate) struct Point {
+    pub(crate) token: String,
+    pub(crate) coords: [f64; 3],
+}
 
 pub(crate) struct Plan {
     pub(crate) faces: Vec<Face>,
@@ -48,22 +53,46 @@ pub(crate) fn index_list(token: &str) -> Option<Vec<usize>> {
         .collect()
 }
 
-/// Whether a point coordinate token spells a finite number.
-fn finite(token: &str) -> bool {
-    match step_number(token) {
-        Some(StepNumber::Integer(_)) => true,
-        Some(StepNumber::Real(value)) => value.is_finite(),
-        _ => false,
+fn coordinate(token: &str) -> Option<f64> {
+    match step_number(token)? {
+        StepNumber::Integer(value) => Some(value as f64),
+        StepNumber::Real(value) => value.is_finite().then_some(value),
+        _ => None,
     }
 }
 
-/// The points of an `IfcCartesianPointList3D` `CoordList`, each as its trimmed tuple, or `None` when it is not a list of 3D points.
-pub(crate) fn read_points(coord_list: &str) -> Option<Vec<String>> {
+/// The points of an `IfcCartesianPointList3D` `CoordList`, with their STEP tuples and numeric coordinates.
+pub(crate) fn read_points(coord_list: &str) -> Option<Vec<Point>> {
     let members = list_items(coord_list).filter(|m| !m.is_empty())?;
     members
         .iter()
-        .all(|m| list_items(m).is_some_and(|c| c.len() == 3 && c.iter().all(|x| finite(x))))
-        .then(|| members.iter().map(|m| m.trim().to_string()).collect())
+        .map(|member| {
+            let coords = list_items(member)?;
+            let [x, y, z] = coords.as_slice() else {
+                return None;
+            };
+            Some(Point {
+                token: member.trim().to_string(),
+                coords: [coordinate(x)?, coordinate(y)?, coordinate(z)?],
+            })
+        })
+        .collect()
+}
+
+/// A translated triangle fan gives the signed area vector of a planar loop.
+pub(crate) fn loop_area(indices: &[usize], points: &[Point]) -> [f64; 3] {
+    let origin = points[indices[0] - 1].coords;
+    let mut area = [0.0; 3];
+    for pair in indices[1..].windows(2) {
+        let a = points[pair[0] - 1].coords;
+        let b = points[pair[1] - 1].coords;
+        for (axis, sum) in area.iter_mut().enumerate() {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            *sum += (a[u] - origin[u]) * (b[v] - origin[v])
+                - (a[v] - origin[v]) * (b[u] - origin[u]);
+        }
+    }
+    area
 }
 
 /// `at` without a point repeated back to back (the ring's end meeting its start included), or `None` when fewer than three distinct points, or any repeat, remain.
@@ -77,25 +106,33 @@ fn simple(at: &[usize]) -> Option<Vec<usize>> {
     (out.len() >= 3 && out.iter().all(|p| seen.insert(*p))).then_some(out)
 }
 
-/// The faces of a set over `points` points, indexed through `pn_index` when it is set; `None` when the set cannot be written.
-pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Option<Plan> {
+/// The faces of a set over `points`, indexed through `pn_index` when it is set; `None` when the set cannot be written.
+pub(crate) fn plan_faces(points: &[Point], pn_index: &str, faces: &[Face]) -> Option<Plan> {
     let pn = if slot_unset(pn_index) {
         None
     } else {
         Some(index_list(pn_index)?)
     };
-    let reach = pn.as_ref().map_or(points, Vec::len);
+    let reach = pn.as_ref().map_or(points.len(), Vec::len);
     let resolve = |indices: &[usize]| -> Option<Vec<usize>> {
-        indices
+        let mut at = indices
             .iter()
             .map(|&index| {
                 if index < 1 || index > reach {
                     return None;
                 }
                 let at = pn.as_ref().map_or(index, |p| p[index - 1]);
-                (1..=points).contains(&at).then_some(at)
+                (1..=points.len()).contains(&at).then_some(at)
             })
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        // Remove a closing vertex at the same position, keeping the first index for edge matching.
+        if let Some(&first) = at.first() {
+            let first = points[first - 1].coords;
+            while at.len() > 1 && points[at[at.len() - 1] - 1].coords == first {
+                at.pop();
+            }
+        }
+        Some(at)
     };
     let mut resolved: Vec<Face> = Vec::with_capacity(faces.len());
     for (outer, voids) in faces {

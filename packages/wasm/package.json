@@ -65,6 +65,7 @@
       "import": "./pkg-ifcx-param/ifc-lite-ifcx-param.js",
       "default": "./pkg-ifcx-param/ifc-lite-ifcx-param.js"
     },
+    "./ifcx-param_bg.wasm": "./pkg-ifcx-param/ifc-lite-ifcx-param_bg.wasm",
     "./core": {
       "types": "./core.d.ts",
       "import": "./core.js",

@@ -27,6 +27,7 @@ export class UnboundedPrototypeRegistry {
   readonly map = new Map<number, SharedPrototypeGpu>();
   private readonly hashToKey = new Map<string, number>();
   private readonly repMapToKey = new Map<number, number>();
+  private readonly protoToRepMaps = new Map<number, Set<number>>();
   private nextProtoKey = 1;
 
   constructor(pool: UnboundedGpuPagePool) {
@@ -137,13 +138,23 @@ export class UnboundedPrototypeRegistry {
     if (!victim) return false;
     this.map.delete(victim.protoKey);
     this.hashToKey.delete(hashPairKey(victim.hashLo, victim.hashHi));
-    this.rebuildRepMapSlot(victim.repMapId);
+    const aliases = this.protoToRepMaps.get(victim.protoKey);
+    this.protoToRepMaps.delete(victim.protoKey);
+    if (aliases) {
+      for (const repMapId of aliases) this.rebuildRepMapSlot(repMapId);
+    }
     this.pool.release(victim.vb);
     this.pool.release(victim.ib);
     return true;
   }
 
   private recordRepMap(repMapId: number, protoKey: number): void {
+    let aliases = this.protoToRepMaps.get(protoKey);
+    if (!aliases) {
+      aliases = new Set<number>();
+      this.protoToRepMaps.set(protoKey, aliases);
+    }
+    aliases.add(repMapId);
     const prev = this.repMapToKey.get(repMapId);
     if (prev === undefined || prev === protoKey) {
       this.repMapToKey.set(repMapId, protoKey);
@@ -154,9 +165,9 @@ export class UnboundedPrototypeRegistry {
 
   private rebuildRepMapSlot(repMapId: number): void {
     let match: number | undefined;
-    for (const p of this.map.values()) {
-      if (p.repMapId !== repMapId) continue;
-      if (match === undefined) match = p.protoKey;
+    for (const [protoKey, aliases] of this.protoToRepMaps) {
+      if (!aliases.has(repMapId)) continue;
+      if (match === undefined) match = protoKey;
       else { this.repMapToKey.set(repMapId, AMBIGUOUS_REP_MAP); return; }
     }
     if (match !== undefined) this.repMapToKey.set(repMapId, match);
@@ -167,5 +178,6 @@ export class UnboundedPrototypeRegistry {
     this.map.clear();
     this.hashToKey.clear();
     this.repMapToKey.clear();
+    this.protoToRepMaps.clear();
   }
 }

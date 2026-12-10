@@ -231,16 +231,14 @@ export class PickingManager {
             const ray = this.camera.unprojectToRay(scaledX, scaledY, viewport.width, viewport.height);
             const hit = this.scene.raycast(ray.origin, ray.direction, options?.hiddenIds, options?.isolatedIds, clip);
             if (!hit) return resolveAnnotationPick(annotations, null);
+            const worldXYZ = Number.isFinite(hit.distance) ? { x: ray.origin.x + hit.distance * ray.direction.x, y: ray.origin.y + hit.distance * ray.direction.y, z: ray.origin.z + hit.distance * ray.direction.z } : undefined;
             const result = {
                 expressId: hit.expressId,
                 modelIndex: hit.modelIndex,
+                ...(worldXYZ ? { worldXYZ } : {}),
                 ...(hit.geometryItemId !== undefined ? { geometryItemId: hit.geometryItemId } : {}),
             };
-            return resolveAnnotationPick(annotations, result, annotations ? {
-                x: ray.origin.x + hit.distance * ray.direction.x,
-                y: ray.origin.y + hit.distance * ray.direction.y,
-                z: ray.origin.z + hit.distance * ray.direction.z,
-            } : undefined);
+            return resolveAnnotationPick(annotations, result, annotations ? worldXYZ : undefined);
         }
 
         const viewProj = this.camera.getViewProjMatrix().m;

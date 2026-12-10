@@ -237,7 +237,7 @@ import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
-import { encodeExternalTileLayer, pickExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
+import { encodeExternalTileLayer, pickWithExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
 
 /**
  * Main renderer class
@@ -2994,7 +2994,7 @@ export class Renderer {
      */
     async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
         if (!this.pickPathAlive()) return null;
-        if (this.externalTileLayer) { const hit = await pickExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options); if (hit) return hit; }
+        if (this.externalTileLayer) return pickWithExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options, () => this.pickingManager.pick(x, y, options, this.activePickClip()));
         return this.pickingManager.pick(x, y, options, this.activePickClip());
     }
 

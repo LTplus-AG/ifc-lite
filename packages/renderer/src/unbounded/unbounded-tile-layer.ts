@@ -278,10 +278,11 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     };
   }
 
-  encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number } {
+  encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved: boolean } {
+    const resolved = Boolean(input.resolveTarget);
     if (this.destroyed) {
       if (input.resolveTarget) beginUnboundedRenderPass(input).end();
-      return { drawCalls: 0, triangles: 0 };
+      return { drawCalls: 0, triangles: 0, resolved };
     }
     this.frameCounter++;
     this.setVisibilityState(
@@ -299,7 +300,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     if (this.tiles.size === 0 && hlodDrawn === 0) {
       if (input.resolveTarget) beginUnboundedRenderPass(input).end();
       this.lastVisibleDraws = 0; this.lastVisibleTriangles = 0;
-      return { drawCalls: 0, triangles: 0 };
+      return { drawCalls: 0, triangles: 0, resolved };
     }
 
     const pipeKey = `${input.colorFormat}:${input.depthFormat}:${input.sampleCount}`;
@@ -343,14 +344,14 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     pass.end();
     this.lastVisibleDraws = drawn.drawCalls;
     this.lastVisibleTriangles = drawn.triangles;
-    return drawn;
+    return { ...drawn, resolved };
   }
 
   async pick(input: ExternalTilePickInput): Promise<PickResult | null> {
     if (this.destroyed) return null;
     // Scope per-call pick filters without mutating persistent `baseVis`.
     const effectiveVis: VisibilityFilterState = {
-      hiddenIds: input.hiddenIds !== undefined ? (input.hiddenIds.size > 0 ? input.hiddenIds : null) : this.baseVis.hiddenIds,
+      hiddenIds: input.hiddenIds !== undefined ? (input.hiddenIds && input.hiddenIds.size > 0 ? input.hiddenIds : null) : this.baseVis.hiddenIds,
       isolatedIds: input.isolatedIds !== undefined ? input.isolatedIds : this.baseVis.isolatedIds,
       selectedIds: this.baseVis.selectedIds,
       sectionExcludedIds: input.clip?.sectionExcludedIds !== undefined

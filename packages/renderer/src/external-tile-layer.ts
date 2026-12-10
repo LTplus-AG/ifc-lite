@@ -49,8 +49,8 @@ export interface ExternalTileEncodeInput {
   ortho: boolean;
   orthoHalfHeight: number;
   selectedExpressId: number | null;
-  selectedIds?: ReadonlySet<number>;
-  hiddenIds?: ReadonlySet<number>;
+  selectedIds?: ReadonlySet<number> | null;
+  hiddenIds?: ReadonlySet<number> | null;
   isolatedIds?: ReadonlySet<number> | null;
   clip?: ExternalTileClipState;
 }
@@ -63,12 +63,12 @@ export interface ExternalTilePickInput {
   height: number;
   snapshot: RelativeToEyeSnapshot;
   clip?: ExternalTileClipState;
-  hiddenIds?: ReadonlySet<number>;
+  hiddenIds?: ReadonlySet<number> | null;
   isolatedIds?: ReadonlySet<number> | null;
 }
 
 export interface ExternalTileLayer {
-  encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number };
+  encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
   getResidentGpuBytes(): number;
   getTriangleCount(): number;
@@ -101,8 +101,8 @@ export function encodeExternalTileLayer(
   frame: RelativeToEyeFrame,
   clip: PickClipState,
   options: RenderOptions,
-): { drawCalls: number; triangles: number } {
-  return layer.encode({
+): { drawCalls: number; triangles: number; resolved?: boolean } {
+  const res = layer.encode({
     device,
     encoder,
     colorView,
@@ -118,11 +118,44 @@ export function encodeExternalTileLayer(
     ortho: camera.getProjectionMode() === 'orthographic',
     orthoHalfHeight: camera.getOrthoSize(),
     selectedExpressId: options.selectedId ?? null,
-    selectedIds: options.selectedIds,
-    hiddenIds: options.hiddenIds,
-    isolatedIds: options.isolatedIds,
+    // Mirror the native pass: omitted RenderOptions sets mean cleared (null), not retained.
+    selectedIds: options.selectedIds ?? null,
+    hiddenIds: options.hiddenIds ?? null,
+    isolatedIds: options.isolatedIds ?? null,
     clip: toClipState(clip),
   });
+  // Guarantee MSAA scene resolve even when an installed ExternalTileLayer draws nothing and opens no pass.
+  if (resolveTarget && res.resolved !== true) {
+    encoder.beginRenderPass({
+      colorAttachments: [{ view: colorView, resolveTarget, loadOp: 'load', storeOp: 'discard' }],
+    }).end();
+  }
+  return res;
+}
+
+function finiteDistanceSq(
+  point: { x: number; y: number; z: number } | undefined,
+  eye: { x: number; y: number; z: number },
+): number | null {
+  if (!point) return null;
+  const dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
+  const d2 = dx * dx + dy * dy + dz * dz;
+  return Number.isFinite(d2) ? d2 : null;
+}
+
+/** Return whichever pick hit lies nearer to the camera eye position. */
+export function chooseCloserPick(
+  extHit: PickResult | null,
+  nativeHit: PickResult | null,
+  cameraPos: { x: number; y: number; z: number },
+): PickResult | null {
+  if (!extHit) return nativeHit;
+  if (!nativeHit) return extHit;
+  const dExt = finiteDistanceSq(extHit.worldXYZ, cameraPos);
+  const dNat = finiteDistanceSq(nativeHit.worldXYZ, cameraPos);
+  if (dExt !== null && dNat !== null) return dNat < dExt ? nativeHit : extHit;
+  if (dNat !== null) return nativeHit;
+  return extHit;
 }
 
 /** Shared `Renderer.pick()` bridge capturing the RTE camera snapshot, active clip state, and pick visibility options. */
@@ -150,12 +183,33 @@ export async function pickExternalTileLayer(
     height: rect.height,
     snapshot,
     clip: toClipState(clip),
-    hiddenIds: options?.hiddenIds,
-    isolatedIds: options?.isolatedIds,
+    hiddenIds: options?.hiddenIds ?? null,
+    isolatedIds: options?.isolatedIds ?? null,
   });
   if (!hit) return null;
   if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
     return null;
   }
   return hit;
+}
+
+/** Run external tile pick and native pick against the same camera frame and return whichever hit is nearer. */
+export async function pickWithExternalTileLayer(
+  layer: ExternalTileLayer,
+  device: GPUDevice,
+  canvas: HTMLCanvasElement,
+  camera: Camera,
+  x: number,
+  y: number,
+  clip: PickClipState,
+  options: PickOptions | undefined,
+  pickNative: () => Promise<PickResult | null>,
+): Promise<PickResult | null> {
+  const pos = camera.getPosition();
+  const eye = { x: pos.x, y: pos.y, z: pos.z };
+  const [extHit, nativeHit] = await Promise.all([
+    pickExternalTileLayer(layer, device, canvas, camera, x, y, clip, options),
+    pickNative(),
+  ]);
+  return chooseCloserPick(extHit, nativeHit, eye);
 }

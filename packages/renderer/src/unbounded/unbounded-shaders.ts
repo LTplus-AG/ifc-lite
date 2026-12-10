@@ -243,8 +243,16 @@ fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
 }
 `;
 
+const PICK_FS_OUT = /* wgsl */ `
+struct PickFsOut {
+  @location(0) id: u32,
+  @location(1) depth: f32,
+};
+`;
+
 export const UNBOUNDED_PICK_FLAT_WGSL = /* wgsl */ `
 ${COMMON_CLIP_UNIFORMS}
+${PICK_FS_OUT}
 
 struct ProductEntry {
   expressId: u32,
@@ -286,14 +294,15 @@ fn vs_main(v: VsIn) -> VsOut {
 }
 
 @fragment
-fn fs_main(f: VsOut) -> @location(0) u32 {
+fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
-  return f.rawExpressId;
+  return PickFsOut(f.rawExpressId, f.clipPos.z);
 }
 `;
 
 export const UNBOUNDED_PICK_INSTANCED_WGSL = /* wgsl */ `
 ${COMMON_CLIP_UNIFORMS}
+${PICK_FS_OUT}
 
 @group(0) @binding(0) var<uniform> u: TileFrameUniforms;
 
@@ -335,14 +344,15 @@ fn vs_main(v: VsIn) -> VsOut {
 }
 
 @fragment
-fn fs_main(f: VsOut) -> @location(0) u32 {
+fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
-  return f.rawExpressId;
+  return PickFsOut(f.rawExpressId, f.clipPos.z);
 }
 `;
 
 export const UNBOUNDED_PICK_HLOD_WGSL = /* wgsl */ `
 ${COMMON_CLIP_UNIFORMS}
+${PICK_FS_OUT}
 
 @group(0) @binding(0) var<uniform> u: TileFrameUniforms;
 
@@ -371,8 +381,8 @@ fn vs_main(v: VsIn) -> VsOut {
 }
 
 @fragment
-fn fs_main(f: VsOut) -> @location(0) u32 {
+fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, false)) { discard; }
-  return f.rawExpressId;
+  return PickFsOut(f.rawExpressId, f.clipPos.z);
 }
 `;

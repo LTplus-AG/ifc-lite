@@ -14,6 +14,7 @@
  */
 
 import type { ExternalTileClipState } from '../external-tile-layer.js';
+import { restoreRtePickWorld, unprojectPickSample } from '../pick-world-position.js';
 import type { RelativeToEyeSnapshot } from '../relative-to-eye.js';
 import { tryPackRteDrawableDelta } from '../relative-to-eye.js';
 import type { PickResult } from '../types.js';
@@ -32,6 +33,8 @@ import {
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
 
 const MAX_PICK_DIM = 2048;
+const PICK_READBACK_PLANE_BYTES = 5 * 256;
+const PICK_COLOR_TARGETS: GPUColorTargetState[] = [{ format: 'r32uint' }, { format: 'r32float' }];
 
 export class UnboundedTilePicker {
   private readonly device: GPUDevice;
@@ -42,7 +45,7 @@ export class UnboundedTilePicker {
   private readonly instancedLayout: GPUBindGroupLayout;
   private uniformBuf: GPUBuffer | null = null;
   private uniformSlots = 0;
-  private targets: { color: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
+  private targets: { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
   private readbackBuf: GPUBuffer;
   private inFlight: Promise<void> | null = null;
   private destroyed = false;
@@ -80,7 +83,7 @@ export class UnboundedTilePicker {
           ],
         }],
       },
-      fragment: { module: flatMod, entryPoint: 'fs_main', targets: [{ format: 'r32uint' }] },
+      fragment: { module: flatMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });
@@ -114,7 +117,7 @@ export class UnboundedTilePicker {
           },
         ],
       },
-      fragment: { module: instMod, entryPoint: 'fs_main', targets: [{ format: 'r32uint' }] },
+      fragment: { module: instMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });
@@ -138,34 +141,41 @@ export class UnboundedTilePicker {
           },
         ],
       },
-      fragment: { module: hlodMod, entryPoint: 'fs_main', targets: [{ format: 'r32uint' }] },
+      fragment: { module: hlodMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });
     this.readbackBuf = device.createBuffer({
       label: 'unbounded-pick-readback',
-      size: 5 * 256,
+      size: PICK_READBACK_PLANE_BYTES * 2,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
   }
 
   getResidentGpuBytes(): number {
     let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size);
-    if (this.targets) bytes += this.targets.width * this.targets.height * 8; // r32uint + depth32float
+    if (this.targets) bytes += this.targets.width * this.targets.height * 12; // r32uint + r32float + depth32float
     return bytes;
   }
 
-  private ensureTargets(w: number, h: number): { color: GPUTexture; depth: GPUTexture; width: number; height: number } {
+  private ensureTargets(w: number, h: number): { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } {
     const width = Math.max(1, Math.min(MAX_PICK_DIM, Math.round(w)));
     const height = Math.max(1, Math.min(MAX_PICK_DIM, Math.round(h)));
     if (this.targets && this.targets.width === width && this.targets.height === height) return this.targets;
     this.targets?.color.destroy();
+    this.targets?.depthColor.destroy();
     this.targets?.depth.destroy();
     this.targets = {
       color: this.device.createTexture({
         label: 'unbounded-pick-id',
         size: { width, height },
         format: 'r32uint',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      }),
+      depthColor: this.device.createTexture({
+        label: 'unbounded-pick-z',
+        size: { width, height },
+        format: 'r32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
       }),
       depth: this.device.createTexture({
@@ -253,7 +263,10 @@ export class UnboundedTilePicker {
 
       const encoder = this.device.createCommandEncoder({ label: 'unbounded-pick-enc' });
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: targets.color.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+        colorAttachments: [
+          { view: targets.color.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+          { view: targets.depthColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        ],
         depthStencilAttachment: { view: targets.depth.createView(), depthClearValue: 0.0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       });
 
@@ -309,7 +322,12 @@ export class UnboundedTilePicker {
       const rw = Math.min(5, targets.width - x0), rh = Math.min(5, targets.height - y0);
       encoder.copyTextureToBuffer(
         { texture: targets.color, origin: { x: x0, y: y0, z: 0 } },
-        { buffer: this.readbackBuf, bytesPerRow: 256, rowsPerImage: rh },
+        { buffer: this.readbackBuf, offset: 0, bytesPerRow: 256, rowsPerImage: rh },
+        { width: rw, height: rh, depthOrArrayLayers: 1 },
+      );
+      encoder.copyTextureToBuffer(
+        { texture: targets.depthColor, origin: { x: x0, y: y0, z: 0 } },
+        { buffer: this.readbackBuf, offset: PICK_READBACK_PLANE_BYTES, bytesPerRow: 256, rowsPerImage: rh },
         { width: rw, height: rh, depthOrArrayLayers: 1 },
       );
       this.device.queue.submit([encoder.finish()]);
@@ -317,19 +335,25 @@ export class UnboundedTilePicker {
       await this.readbackBuf.mapAsync(GPUMapMode.READ);
       try {
         if (this.destroyed || getEpoch() !== startEpoch) return null;
-        const mapped = new Uint32Array(this.readbackBuf.getMappedRange(0, rh * 256));
+        const rawBuf = this.readbackBuf.getMappedRange(0, PICK_READBACK_PLANE_BYTES * 2);
+        const mappedIds = new Uint32Array(rawBuf, 0, rh * 64);
+        const mappedDepths = new Float32Array(rawBuf, PICK_READBACK_PLANE_BYTES, rh * 64);
         const cx = px - x0, cy = py - y0;
-        let bestId = 0, bestDist = Infinity;
+        let bestId = 0, bestDist = Infinity, bestDepth = 0, bestPx = px, bestPy = py;
         for (let dy = 0; dy < rh; dy++) {
           for (let dx = 0; dx < rw; dx++) {
-            const raw = mapped[dy * 64 + dx]! >>> 0;
+            const raw = mappedIds[dy * 64 + dx]! >>> 0;
             if (raw === 0 || (hiddenIds !== null && hiddenIds.has(raw))) continue;
             const d = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
-            if (d < bestDist) { bestDist = d; bestId = raw; }
+            if (d < bestDist) {
+              bestDist = d; bestId = raw; bestDepth = mappedDepths[dy * 64 + dx]!;
+              bestPx = x0 + dx; bestPy = y0 + dy;
+            }
           }
         }
         if (bestId === 0) return null;
-        return { expressId: bestId, modelIndex: 0 };
+        const worldXYZ = restoreRtePickWorld(unprojectPickSample(vp, bestPx, bestPy, targets.width, targets.height, bestDepth), snapshot) ?? undefined;
+        return worldXYZ ? { expressId: bestId, modelIndex: 0, worldXYZ } : { expressId: bestId, modelIndex: 0 };
       } finally {
         this.readbackBuf.unmap();
       }
@@ -347,6 +371,7 @@ export class UnboundedTilePicker {
     this.destroyed = true;
     this.uniformBuf?.destroy();
     this.targets?.color.destroy();
+    this.targets?.depthColor.destroy();
     this.targets?.depth.destroy();
     this.readbackBuf.destroy();
     this.uniformBuf = null;

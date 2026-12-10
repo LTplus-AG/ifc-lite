@@ -150,6 +150,8 @@ impl Tessellation {
             let mut lines: Vec<String> = Vec::new();
             let mut face_ids: Vec<u32> = Vec::new();
             for (outer, voids) in &set.plan.faces {
+                let outer_area = (!voids.is_empty())
+                    .then(|| crate::schema_tessellation_plan::loop_area(outer, &set.list));
                 let mut bounds = Vec::new();
                 for (k, indices) in std::iter::once(outer).chain(voids).enumerate() {
                     let mut refs = Vec::new();
@@ -175,7 +177,10 @@ impl Tessellation {
                     } else {
                         "IFCFACEBOUND"
                     };
-                    let reverse = k > 0 && crate::schema_tessellation_plan::same_winding(outer, indices, &set.list);
+                    let reverse = k > 0
+                        && outer_area.is_some_and(|area| {
+                            crate::schema_tessellation_plan::same_winding(area, indices, &set.list)
+                        });
                     let orientation = if reverse { 'F' } else { 'T' };
                     lines.push(format!("#{b}={bound}(#{l},.{orientation}.);"));
                     bounds.push(format!("#{b}"));

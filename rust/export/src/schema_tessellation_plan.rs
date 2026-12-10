@@ -95,10 +95,10 @@ pub(crate) fn loop_area(indices: &[usize], points: &[Point]) -> [f64; 3] {
     area
 }
 
-/// Whether `hole` winds as `outer` does: its bound is then written `.F.`, since a hole's effective winding opposes its outer loop.
-pub(crate) fn same_winding(outer: &[usize], hole: &[usize], points: &[Point]) -> bool {
-    let (normal, area) = (loop_area(outer, points), loop_area(hole, points));
-    normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0.0
+/// Whether `hole` winds with `outer_area` (the signed area vector of its outer loop): its bound is then written `.F.`, since a hole's effective winding opposes its outer loop.
+pub(crate) fn same_winding(outer_area: [f64; 3], hole: &[usize], points: &[Point]) -> bool {
+    let area = loop_area(hole, points);
+    outer_area[0] * area[0] + outer_area[1] * area[1] + outer_area[2] * area[2] > 0.0
 }
 
 /// How the faces of a closed set close; see [`shell`].
@@ -118,8 +118,9 @@ pub(crate) fn shell(faces: &[Face], points: &[Point]) -> Shell {
     let mut ends: HashMap<(usize, usize), u32> = HashMap::new();
     let (mut at, mut to) = (Vec::new(), Vec::new());
     for (outer, voids) in faces {
+        let outer_area = if voids.is_empty() { [0.0; 3] } else { loop_area(outer, points) };
         let loops = std::iter::once((outer, false))
-            .chain(voids.iter().map(|hole| (hole, same_winding(outer, hole, points))));
+            .chain(voids.iter().map(|hole| (hole, same_winding(outer_area, hole, points))));
         for (lp, reversed) in loops {
             let (first, len) = (at.len(), lp.len());
             for i in 0..len {

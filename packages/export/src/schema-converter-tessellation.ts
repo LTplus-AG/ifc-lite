@@ -55,7 +55,7 @@ import { replaceStepArgument } from './step-argument-parser.js';
 import { createOperandCheck } from './schema-converter-tessellation-operands.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, patches, planFaces, readPoints, sameWinding, shell, type Face, type Point } from './schema-converter-tessellation-plan.js';
+import { indexList, loopArea, patches, planFaces, readPoints, sameWinding, shell, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -301,7 +301,8 @@ export class TessellationConversion {
       return bid;
     };
     const faceIds = plan.faces.map(({ outer, inner }) => {
-      const bounds = [bound(outer, true), ...inner.map((hole) => bound(hole, false, !sameWinding(outer, hole, points)))];
+      const outerArea = inner.length > 0 ? loopArea(outer, points) : null;
+      const bounds = outerArea ? [bound(outer, true), ...inner.map((hole) => bound(hole, false, !sameWinding(outerArea, hole, points)))] : [bound(outer, true)];
       const fid = this.ids();
       lines.push(`#${fid}=IFCFACE((${bounds.map((b) => `#${b}`).join(',')}));`);
       return fid;

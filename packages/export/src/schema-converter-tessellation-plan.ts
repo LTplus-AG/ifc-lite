@@ -73,10 +73,10 @@ export function loopArea(loop: readonly number[], points: readonly Point[]): num
   return area;
 }
 
-/** Whether `hole` winds as `outer` does: its bound is then written `.F.`, since a hole's effective winding opposes its outer loop. */
-export function sameWinding(outer: readonly number[], hole: readonly number[], points: readonly Point[]): boolean {
-  const normal = loopArea(outer, points), area = loopArea(hole, points);
-  return normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0;
+/** Whether `hole` winds with `outerArea` (the signed area vector of its outer loop): its bound is then written `.F.`, since a hole's effective winding opposes its outer loop. */
+export function sameWinding(outerArea: readonly number[], hole: readonly number[], points: readonly Point[]): boolean {
+  const area = loopArea(hole, points);
+  return outerArea[0] * area[0] + outerArea[1] * area[1] + outerArea[2] * area[2] > 0;
 }
 
 /**
@@ -92,7 +92,8 @@ export function shell(faces: readonly Face[], points: readonly Point[]): 'sealed
   const ends = new Map<number, number>();
   const at: number[] = [], to: number[] = [];
   for (const { outer, inner } of faces) {
-    for (const loop of [outer, ...inner.map((hole) => sameWinding(outer, hole, points) ? [...hole].reverse() : hole)]) {
+    const outerArea = inner.length > 0 ? loopArea(outer, points) : null;
+    for (const loop of outerArea ? [outer, ...inner.map((hole) => sameWinding(outerArea, hole, points) ? [...hole].reverse() : hole)] : [outer]) {
       const first = at.length;
       for (let i = 0; i < loop.length; i++) {
         const p = loop[i], q = loop[(i + 1) % loop.length];

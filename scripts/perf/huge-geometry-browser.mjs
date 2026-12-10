@@ -30,6 +30,7 @@ import { HARNESS_INIT } from './huge-geometry-page.mjs';
 import { shownFrames } from './huge-geometry-report.mjs';
 
 export const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, '');
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 export const VIEWPORT = Object.freeze({ width: 1600, height: 900 });
 /** `ifc-gpu-check`'s Pop launch (IFC_GPU_CHROME_ARGS) plus the high-performance adapter pin. */
 export const DEFAULT_GPU_ARGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan'];
@@ -73,7 +74,9 @@ export function gpuArgs() {
 
 /** Race an operation against a Node-side deadline, closing only its owning context on expiry. */
 async function withLoadDeadline(operation, { timeoutMs, context, onTimeout = () => {} }) {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('load timeout must be a positive finite number');
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`load timeout must be positive and at most ${MAX_TIMEOUT_MS} ms`);
+  }
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => {

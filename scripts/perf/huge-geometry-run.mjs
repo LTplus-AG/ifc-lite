@@ -29,7 +29,7 @@ import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { generateScenario } from './huge-geometry-gen.mjs';
 import { FAMILIES, TIERS, resolveScenario, tierLabel } from './huge-geometry-ladder.mjs';
-import { ROOT, launchGpu, loadModel, nonNegativeInteger, positiveFinite, positiveInteger, startSampler } from './huge-geometry-browser.mjs';
+import { MAX_TIMEOUT_MS, ROOT, launchGpu, loadModel, nonNegativeInteger, positiveFinite, positiveInteger, startSampler } from './huge-geometry-browser.mjs';
 import { cameraPaths, interactions, settledMemory } from './huge-geometry-measure.mjs';
 import { markdownSummary } from './huge-geometry-report.mjs';
 import { startViewerServer } from './viewer-load-probe.mjs';
@@ -63,15 +63,18 @@ export function environment(dist, evidence, label) {
 }
 
 /** Load one generated scenario and measure it. Never throws for a viewer failure; a fatal setup error is rethrown. */
-export async function runOne({ baseUrl, manifest, timeoutMs, frames, skipGc = false, onPhase }) {
+export async function runOne(options) {
+  return runOneWithSession(options, await launchGpu());
+}
+
+export async function runOneWithSession({ baseUrl, manifest, timeoutMs, frames, skipGc = false, onPhase }, session) {
   const result = { scenario: manifest.scenario, generated: { files: manifest.files, totals: manifest.totals }, status: 'failed', errors: [] };
-  const session = await launchGpu();
   result.browser = session.version;
-  const cdp = await session.context.newCDPSession(session.page);
-  await cdp.send('Performance.enable');
-  const sampler = startSampler(session.profileDir, cdp);
-  let after = null;
+  let sampler = null, after = null;
   try {
+    const cdp = await session.context.newCDPSession(session.page);
+    await cdp.send('Performance.enable');
+    sampler = startSampler(session.profileDir, cdp);
     onPhase?.('load', session);
     const load = await loadModel(session, baseUrl, manifest.files, { timeoutMs });
     result.load = load;
@@ -102,7 +105,7 @@ export async function runOne({ baseUrl, manifest, timeoutMs, frames, skipGc = fa
     result.failure = { kind: session.events.crashed ? 'renderer-crash' : 'harness-error', detail: String(err?.message ?? err).slice(0, 800) };
     return result;
   } finally {
-    await sampler.stop().catch(() => null);
+    await sampler?.stop().catch(() => null);
     // A crash between load and the end of the interactions must not leave this interval keeping the process alive.
     if (after) await after.stop().catch(() => null);
     result.pageErrors = session.events.pageErrors.slice(0, 20);
@@ -136,6 +139,10 @@ async function main() {
   for (const s of scenarios) resolveScenario({ scenario: s, elements: tiers[0], seed }); // validate before any work
   const frames = positiveInteger('frames', values.frames, usage);
   const timeoutMs = positiveFinite('timeout-min', values['timeout-min'], usage) * 60000;
+  if (timeoutMs > MAX_TIMEOUT_MS) {
+    console.error(`--timeout-min exceeds Node's timer limit of ${MAX_TIMEOUT_MS} ms`);
+    process.exit(2);
+  }
   const out = resolve(values.out), modelsDir = resolve(values['models-dir']), dist = resolve(values.dist);
   mkdirSync(join(out, 'runs'), { recursive: true });
   const env = environment(dist, values.evidence, values.label);

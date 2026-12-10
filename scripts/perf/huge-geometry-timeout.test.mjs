@@ -4,6 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as runner from './huge-geometry-run.mjs';
 import * as harness from './huge-geometry-browser.mjs';
 
 test('hard load deadline closes a stuck page and returns a harness fault', async () => {
@@ -68,4 +69,32 @@ test('#13142: cleanup sees reparented Chrome children after the profile owner ex
   assert.deepEqual(scan(), [21, 23]);
   table = new Map([[21, process(1, 21, '14')], [23, process(1, 20, '13', 'Z')]]);
   assert.deepEqual(scan(), []);
+});
+
+test('#13142: rejects a deadline larger than Node can schedule', async () => {
+  let navigated = false;
+  const page = { goto: async () => { navigated = true; } };
+  const context = { pages: () => [page] };
+  await assert.rejects(
+    harness.loadModel({ page, context, events: {} }, 'http://127.0.0.1:4173', [], { timeoutMs: 40000 * 60000 }),
+    { name: 'RangeError', message: /at most 2147483647 ms/ },
+  );
+  assert.equal(navigated, false);
+});
+
+test('#13142: checks browser leaks when enabling CDP performance fails', async () => {
+  let closeCount = 0;
+  const session = {
+    context: { newCDPSession: async () => ({ send: async () => { throw new Error('Performance unavailable'); } }) },
+    events: { crashed: false, pageErrors: [] },
+    close: async () => {
+      closeCount++;
+      return { contextLeaked: false, leakedPids: [42], profileDir: '/owned-profile' };
+    },
+  };
+  assert.equal(typeof runner.runOneWithSession, "function");
+  const result = await runner.runOneWithSession({ manifest: { files: [] } }, session);
+  assert.equal(closeCount, 1);
+  assert.equal(result.failure.kind, 'harness-chrome-leak');
+  assert.deepEqual(result.chromeLeak.pids, [42]);
 });

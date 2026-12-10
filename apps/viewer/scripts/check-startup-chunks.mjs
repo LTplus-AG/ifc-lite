@@ -25,61 +25,20 @@ import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { eagerJsFiles } from '../../../scripts/perf-ratchet/measure-bundle.mjs';
 import { staticImports } from '../../../scripts/check-viewer-retained-free.mjs';
+import { findRecursionCycles } from '../../../scripts/lib/refwalk-cycles.mjs';
 import { readIndexHtml, startupChunks } from './startup-chunks.mjs';
 
 /** A stock build needs 5 and a hosted build 14; raise it only for a reason. */
 export const MAX_EAGER_JS_FILES = 16;
 
 /** Startup chunks (paths relative to `directory`) that sit on an import cycle, one array per cycle. */
-export function startupCycles(directory, chunks) {
-  const edges = new Map([...chunks].map(([file, code]) => [file, staticImports(code)
+function startupCycles(directory, chunks) {
+  const graph = new Map([...chunks].map(([file, code]) => [file, new Set(staticImports(code)
     .filter((specifier) => specifier.startsWith('.'))
     .map((specifier) => resolve(dirname(file), specifier))
-    .filter((target) => chunks.has(target))]));
-  // Tarjan's strongly connected components, iterative.
-  const index = new Map();
-  const low = new Map();
-  const onStack = new Set();
-  const stack = [];
-  const cycles = [];
-  let next = 0;
-  for (const root of edges.keys()) {
-    if (index.has(root)) continue;
-    const work = [[root, 0]];
-    while (work.length) {
-      const frame = work[work.length - 1];
-      const [file, edge] = frame;
-      if (edge === 0) {
-        index.set(file, next);
-        low.set(file, next++);
-        stack.push(file);
-        onStack.add(file);
-      }
-      const targets = edges.get(file);
-      if (edge < targets.length) {
-        frame[1]++;
-        const target = targets[edge];
-        if (!index.has(target)) work.push([target, 0]);
-        else if (onStack.has(target)) low.set(file, Math.min(low.get(file), index.get(target)));
-        continue;
-      }
-      work.pop();
-      if (work.length) {
-        const parent = work[work.length - 1][0];
-        low.set(parent, Math.min(low.get(parent), low.get(file)));
-      }
-      if (low.get(file) !== index.get(file)) continue;
-      const component = [];
-      let member;
-      do {
-        member = stack.pop();
-        onStack.delete(member);
-        component.push(relative(directory, member));
-      } while (member !== file);
-      if (component.length > 1 || targets.includes(file)) cycles.push(component.sort());
-    }
-  }
-  return cycles;
+    .filter((target) => chunks.has(target)))]));
+  // findRecursionCycles maps every member to its cycle; keep one entry per cycle.
+  return [...new Set(findRecursionCycles(graph).values())].map((cycle) => cycle.map((file) => relative(directory, file)).sort());
 }
 
 /** The eager JS files of a built viewer `dist/`; throws when there are too many or startup chunks form a cycle. */
@@ -93,8 +52,9 @@ export async function checkStartupChunks(directory) {
   const cycles = startupCycles(directory, await startupChunks(directory));
   if (cycles.length) {
     throw new Error(`Startup chunks import each other: ${cycles.map((cycle) => cycle.join(' <-> ')).join('; ')}. `
-      + 'A chunk group holds a startup module that imports from the boot chunk, which imports it back. '
-      + 'Let the boot group take that module (apps/viewer/vite-chunks.ts).');
+      + 'A chunk group or vendor chunk holds a startup module that imports from the boot chunk, which imports it back. '
+      + 'Let the boot group take that module, or, for a vendor chunk, add the dependency it reads from boot to its vendorChunk bucket '
+      + '(apps/viewer/vite-chunks.ts).');
   }
   return files;
 }

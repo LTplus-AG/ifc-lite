@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
 import { resolveEntityRef, useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { createEntityBoundsLookup, unionEntityBounds } from '@/utils/viewportUtils';
-import { getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { displayedTranslation } from './state';
 import { toRenderTranslation } from './translation';
@@ -30,7 +31,22 @@ export function createPlacedEntityBoundsLookup(meshes: MeshData[] | null) {
   };
 }
 
-export function placedBoundsExcludingTypes(meshes: MeshData[], excluded: ReadonlySet<string>, hiddenIds?: ReadonlySet<number>) {
-  const included = meshes.filter((mesh) => (!mesh.ifcType || !excluded.has(mesh.ifcType)) && !hiddenIds?.has(mesh.expressId));
-  return unionEntityBounds(null, [...new Set(included.map((mesh) => mesh.expressId))], createPlacedEntityBoundsLookup(included));
+export function placedBoundsExcludingTypes(meshes: MeshData[] | null, excluded: ReadonlySet<string>, hiddenIds?: ReadonlySet<number>) {
+  const included = (meshes ?? []).filter((mesh) => (!mesh.ifcType || !excluded.has(mesh.ifcType)) && !hiddenIds?.has(mesh.expressId));
+  const ids = new Set(included.map((mesh) => mesh.expressId));
+  const { models } = useViewerStore.getState();
+  let residentIds: Set<number> | undefined;
+  for (const model of models.values()) {
+    const store = model.ifcDataStore;
+    if (!model.visible || !store) continue;
+    const cached = getOpfsAnalysisBacking(store);
+    if (!cached) continue;
+    residentIds ??= new Set(meshes?.map(mesh => mesh.expressId));
+    for (const { expressId, geometryAabb } of cached.flatEvidence) {
+      if (!geometryAabb || excluded.has(store.entities.getTypeName(expressId))) continue;
+      const id = toGlobalIdFromModels(models, model.id, expressId);
+      if (!residentIds.has(id) && !hiddenIds?.has(id)) ids.add(id);
+    }
+  }
+  return unionEntityBounds(null, [...ids], createPlacedEntityBoundsLookup(included));
 }

@@ -29,10 +29,13 @@ it('frames the placed building shell while excluding the site extent (#4226)', (
     { min: { x: 100_000, y: 100, z: 0 }, max: { x: 100_002, y: 102, z: 0 } });
 });
 
-it('#12980 frames a cached flat wall in the placed render frame without reading triangles', t => {
+it('#12980 frames cached elements and excludes the site, spaces, and hidden IDs without reading triangles', t => {
   const before = useViewerStore.getState();
   t.after(() => useViewerStore.setState(before, true));
-  const model = fixtureModel('m', { idOffset: 1_000_000, entities: [{ expressId: 1, type: 'IfcWall' }] });
+  const model = fixtureModel('m', { idOffset: 1_000_000, entities: [
+    { expressId: 1, type: 'IfcWall' }, { expressId: 2, type: 'IfcSite' },
+    { expressId: 3, type: 'IfcSpace' }, { expressId: 4, type: 'IfcDoor' },
+  ] });
   const store = model.ifcDataStore!;
   const shiftedBounds = { min: { x: 1, y: 2, z: 3 }, max: { x: 3, y: 4, z: 3 } };
   const coordinateInfo = {
@@ -40,14 +43,21 @@ it('#12980 frames a cached flat wall in the placed render frame without reading 
     originShift: { x: 100, y: 0, z: 200 }, wasmRtcOffset: { x: 900, y: 1700, z: 3000 },
   };
   setOpfsAnalysisBacking(store, {
-    flatEvidence: [{ expressId: 1, geometryAabb: { min: [1001, 3002, -1497], max: [1003, 3004, -1497] } }],
+    flatEvidence: [
+      { expressId: 1, geometryAabb: { min: [1001, 3002, -1497], max: [1003, 3004, -1497] } },
+      { expressId: 2, geometryAabb: { min: [500, 2700, -1600], max: [1500, 3010, -1400] } },
+      { expressId: 3, geometryAabb: { min: [998, 3000, -1499], max: [1008, 3008, -1492] } },
+      { expressId: 4, geometryAabb: { min: [1010, 3002, -1497], max: [1012, 3004, -1497] } },
+    ],
     readMeshes: async () => assert.fail('framing does not read triangles'),
   });
   useViewerStore.setState({
     ...fixtureModels({ ...model, geometryResult: { meshes: [], coordinateInfo, totalVertices: 3, totalTriangles: 1 } }),
     modelPlacement: importPlacements(emptyPlacementState(), new Map([['m', { translation: [10, 20, 30], locked: false }]])),
   });
+  const wall = { min: { x: 11, y: 32, z: -17 }, max: { x: 13, y: 34, z: -17 } };
   const lookup = createPlacedEntityBoundsLookup([]);
-  assert.deepEqual(lookup(1_000_001), { min: { x: 11, y: 32, z: -17 }, max: { x: 13, y: 34, z: -17 } });
-  assert.equal(lookup(1_000_002), null);
+  assert.deepEqual(lookup(1_000_001), wall);
+  assert.equal(lookup(1_000_005), null);
+  assert.deepEqual(placedBoundsExcludingTypes([], new Set(['IfcSite', 'IfcSpace']), new Set([1_000_004])), wall);
 });

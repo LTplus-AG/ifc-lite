@@ -1912,30 +1912,33 @@ export function useIfcLoader() {
                 const opfsCacheable = opfsWriteEligible && !hasTexturedMeshes && !(useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
                 const setCacheTier = (tier: string) => { resolvedCacheTier = tier; trace.setAttrs({ cacheTier: tier }); };
                 resolvedCacheTier = opfsCacheable ? 'opfs' : cacheable ? cachePlan.tier : 'none';
-                await trace.span('load.finalize', () => finalizeModel(dataStore, useViewerStore.getState().geometryResult, getViewerSchemaVersion(dataStore), {
-                  loadState: 'complete',
-                  cacheState: (opfsCacheable || cacheable) ? 'writing' : 'none', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
-                }, allInstancedShards));
-                if (isStale()) return; // finalize awaited the identity pass (#7022)
+                try {
+                  await trace.span('load.finalize', () => finalizeModel(dataStore, useViewerStore.getState().geometryResult, getViewerSchemaVersion(dataStore), {
+                    loadState: 'complete',
+                    cacheState: (opfsCacheable || cacheable) ? 'writing' : 'none', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
+                  }, allInstancedShards));
+                  if (isStale()) return; // finalize awaited the identity pass (#7022)
 
-                if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent)) {
-                  applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
-                  let opfsWritten = false;
-                  if (opfsCacheable && opfsCapturedScene && coldCaptureMod) {
-                    const tv = allMeshes.reduce((s, m) => s + meshVertexCount(m), 0), tt = allMeshes.reduce((s, m) => s + meshTriangleCount(m), 0);
-                    opfsWritten = (await coldCaptureMod.writeOpfsCapturedScene({ captured: opfsCapturedScene, cacheKey: cacheKeyFor(compactRecords.produced()), sampledFingerprint: sourceKeyFingerprint.hex, file, headBuf, modelId, dataStore, allMeshes, totalVertices: tv, totalTriangles: tt, coordinateInfo: cacheCoordinateInfo, maxExpressId: getMaxExpressId(dataStore, allMeshes, undefined, allInstancedGeometryAabbs), instancedShards: allInstancedShards, instancedEvidence: { instancedGeometryHashes: allInstancedGeometryHashes, instancedGeometryAabbs: allInstancedGeometryAabbs, instancedGeometryVolumes: allInstancedGeometryVolumes }, placementIdentity, mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact: compactRecords.produced(), isStale, trace })) === 'written';
+                  if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent)) {
+                    applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
+                    let opfsWritten = false;
+                    if (opfsCacheable && opfsCapturedScene && coldCaptureMod) {
+                      const tv = allMeshes.reduce((s, m) => s + meshVertexCount(m), 0), tt = allMeshes.reduce((s, m) => s + meshTriangleCount(m), 0);
+                      opfsWritten = (await coldCaptureMod.writeOpfsCapturedScene({ captured: opfsCapturedScene, cacheKey: cacheKeyFor(compactRecords.produced()), sampledFingerprint: sourceKeyFingerprint.hex, file, headBuf, modelId, dataStore, allMeshes, totalVertices: tv, totalTriangles: tt, coordinateInfo: cacheCoordinateInfo, maxExpressId: getMaxExpressId(dataStore, allMeshes, undefined, allInstancedGeometryAabbs), instancedShards: allInstancedShards, instancedEvidence: { instancedGeometryHashes: allInstancedGeometryHashes, instancedGeometryAabbs: allInstancedGeometryAabbs, instancedGeometryVolumes: allInstancedGeometryVolumes }, placementIdentity, mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact: compactRecords.produced(), isStale, trace })) === 'written';
+                    }
+                    if (!opfsWritten && cacheable && !isStale()) {
+                      const idbEntry = (await writeCache(allMeshes)) || null;
+                      coldSceneCapture?.entryWritten(idbEntry, { allowLegacyFallback: true });
+                      setCacheTier(idbEntry ? cachePlan.tier : 'none');
+                    } else {
+                      setCacheTier(opfsWritten ? 'opfs' : 'none');
+                    }
+                  } else setCacheTier('none');
+                } finally {
+                  const model = useViewerStore.getState().models.get(modelId);
+                  if (model?.ifcDataStore === dataStore && model.cacheState === 'writing') {
+                    updateModel(modelId, { cacheState: 'none' });
                   }
-                  if (opfsWritten) {
-                    setCacheTier('opfs');
-                  } else if (cacheable && !isStale()) {
-                    const idbEntry = (await writeCache(allMeshes)) || null;
-                    coldSceneCapture?.entryWritten(idbEntry, { allowLegacyFallback: true });
-                    setCacheTier(idbEntry ? cachePlan.tier : 'none');
-                  } else {
-                    setCacheTier('none');
-                  }
-                } else {
-                  setCacheTier('none');
                 }
 
                 compactSourceAfterLoad(dataStore);

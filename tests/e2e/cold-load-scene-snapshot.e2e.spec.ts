@@ -24,7 +24,7 @@
  *   the adoption. Output is read from a frame rendered after the load ended.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -34,6 +34,7 @@ const FIXTURES = ['tests/models/ara3d/C20-Institute-Var-2.ifc', 'tests/models/ar
 const LOAD_TIMEOUT_MS = 180_000;
 // Below the 10 MiB cache tier, so it leaves no entry: it only starts the viewport.
 const WARM_UP_FIXTURE = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
+const WORLD_VIEW_FIXTURE = 'tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc';
 // Both fixtures are past the small-file tier, so they load as compact GPU records (cache v29): a compact entry
 // stores its paged meshes as their records, and the reopen draws them from pages again without decoding one.
 
@@ -308,8 +309,65 @@ for (const openDuringRecovery of [false, true]) test(
 });
 
 
+test('#12980 Frame Building excludes the authored site after an OPFS reopen', async ({ context }) => {
+  test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Authored IFC missing — run pnpm fixtures');
+  const moveCamera = async (page: Page, command: 'fitAll' | 'frameBuildingExtent') => {
+    await page.evaluate(name => (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cameraCallbacks[name](), command);
+    await page.waitForFunction(() => !(globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cameraCallbacks.isCameraTweening());
+    return page.evaluate(() => {
+      const { x, y, z } = (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cameraCallbacks.getViewpoint().target;
+      return [x, y, z] as [number, number, number];
+    });
+  };
+  const cold = await admittedPage(context);
+  await cold.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
+  await openFixture(cold, WARM_UP_FIXTURE);
+  await cold.waitForFunction(() => (globalThis as Record<string, any>).__IFC_LITE_LOAD_TRACE__.latest().spans.some(
+    (span: { name: string; attrs?: { storage?: string; outcome?: string } }) =>
+      span.name === 'cache.writeSceneSnapshot' && span.attrs?.storage === 'opfs' && span.attrs.outcome === 'written'),
+  null, { timeout: LOAD_TIMEOUT_MS });
+  const all = await moveCamera(cold, 'fitAll');
+  const building = await moveCamera(cold, 'frameBuildingExtent');
+  expect(Math.hypot(...building.map((value, axis) => value - all[axis]))).toBeGreaterThan(0.01);
+  await cold.close();
+
+  const warm = await context.newPage();
+  await warm.goto('/?perfTrace=1');
+  await warm.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE));
+  await warm.waitForFunction(() => {
+    const globals = globalThis as Record<string, any>;
+    const state = globals.__ifc_lite_viewer_store__?.getState();
+    const load = globals.__IFC_LITE_LOAD_TRACE__?.latest();
+    return load?.attrs?.loadPath === 'cache' && load.attrs.cacheTier === 'opfs'
+      && state?.loading === false && state.getActiveModel()?.geometryResult?.meshes.length === 0
+      && (globals.__ifc_lite_render_frame__?.()?.batchesDrawn ?? 0) > 0;
+  }, null, { timeout: LOAD_TIMEOUT_MS });
+  const reopened = await moveCamera(warm, 'frameBuildingExtent');
+  for (let axis = 0; axis < building.length; axis++) expect(reopened[axis]).toBeCloseTo(building[axis], 2);
+  await warm.close();
+});
+
+test('#12980 clears pending cache state after a sub-threshold World View IFC is refused by OPFS', async ({ context }) => {
+  test.skip(!existsSync(join(process.cwd(), WORLD_VIEW_FIXTURE)) || !existsSync(join(process.cwd(), WARM_UP_FIXTURE)),
+    'World View IFC fixtures missing — run pnpm fixtures');
+  expect(statSync(WORLD_VIEW_FIXTURE).size).toBeLessThan(10 * 1024 * 1024);
+  const page = await admittedPage(context);
+  await page.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
+  await openFixture(page, WORLD_VIEW_FIXTURE);
+  await expect.poll(() => page.evaluate(() => {
+    const globals = globalThis as Record<string, any>;
+    const model = globals.__ifc_lite_viewer_store__.getState().getActiveModel();
+    const load = globals.__IFC_LITE_LOAD_TRACE__.latest();
+    const refused = load.spans.some((span: { name: string; attrs?: { outcome?: string; reason?: string } }) =>
+      span.name === 'cache.writeSceneSnapshot' && span.attrs?.outcome === 'refused' && span.attrs.reason === 'world-view-needs-meshes');
+    const idbWrite = load.spans.some((span: { name: string }) => span.name === 'cache.write');
+    return { loadState: model?.loadState, cacheState: model?.cacheState, tier: load.attrs.cacheTier, refused, idbWrite };
+  }), { timeout: LOAD_TIMEOUT_MS }).toEqual({ loadState: 'complete', cacheState: 'none', tier: 'none', refused: true, idbWrite: false });
+  await page.close();
+});
+
 test('#12980 a cached georeferenced IFC renders in World View', async ({ context }) => {
-  const authored = 'tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc';
+  const authored = WORLD_VIEW_FIXTURE;
   test.skip(!existsSync(join(process.cwd(), authored)) || !existsSync(join(process.cwd(), WARM_UP_FIXTURE)),
     'World View IFC fixtures missing — run pnpm fixtures');
   const temporary = mkdtempSync(join(tmpdir(), 'cached-world-view-'));

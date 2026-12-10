@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { extractFirstArgGuid, parseEntityHeader } from './tile-real-ifc-step.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('./tile-real-ifc.mjs', import.meta.url));
 const IFC_GUID_RE = /^[0-3][0-9A-Za-z_$]{21}$/;
@@ -468,9 +469,10 @@ describe('tile-real-ifc CLI', () => {
       assert.equal(m.stride, 6000);
       assert.ok(m.samples.length >= 2);
       for (const s of m.samples) {
-        const prefix = raw.toString('latin1', s.byteOffset, s.byteOffset + 64);
-        assert.equal(prefix.startsWith(`#${s.expressId}=`), true, `offset ${s.byteOffset} expected #${s.expressId}=, got ${prefix}`);
-        if (s.guid) assert.equal(prefix.includes(`'${s.guid}'`), true);
+        const line = raw.toString('latin1', s.byteOffset, Math.min(raw.length, s.byteOffset + 512)).split('\n')[0];
+        const hdr = parseEntityHeader(line);
+        assert.equal(hdr?.id, s.expressId, `offset ${s.byteOffset} expected #${s.expressId}=, got ${line}`);
+        if (s.guid) assert.equal(extractFirstArgGuid(line, hdr.openIdx), s.guid);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

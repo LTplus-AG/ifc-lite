@@ -89,7 +89,7 @@ export function ExportDialogScopeOptions({
       {/* Model selector (only for single-model export) */}
       {exportScope === 'single' && (
         <div className="flex items-center gap-4">
-          <Label className="w-32">{t('exportDialog.modelLabel')}</Label>
+          <Label className="w-32">{t('common.model')}</Label>
           <Select value={selectedModelId} onValueChange={setSelectedModelId}>
             <SelectTrigger>
               <SelectValue placeholder={t('exportDialog.selectModelPlaceholder')} />

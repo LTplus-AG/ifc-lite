@@ -77,7 +77,7 @@ import { ResultState } from '../result/ResultState';
 import { useSelectionQuantitySummary } from './measure-modes/use-selection-quantity-summary';
 
 const QUANTITY_TYPE_LABEL_KEY: Record<number, TranslationKey> = {
-  0: 'measure.qty.length',
+  0: 'common.length',
   1: 'measure.qty.area',
   2: 'measure.qty.volume',
   4: 'measure.qty.weight',

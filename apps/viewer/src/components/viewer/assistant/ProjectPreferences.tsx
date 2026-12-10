@@ -60,7 +60,7 @@ export function ProjectPreferences() {
           <p className="text-muted-foreground">{model ? getModelById(model)?.name ?? model : t('assistantReuse.prefsModelNone')}</p>
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant="outline" className="h-7" onClick={() => setModel(currentModel)}>{t('assistantReuse.prefsUseCurrent')}</Button>
-            {model && <Button size="sm" variant="ghost" className="h-7" onClick={() => setModel('')}>{t('assistantReuse.prefsClearModel')}</Button>}
+            {model && <Button size="sm" variant="ghost" className="h-7" onClick={() => setModel('')}>{t('common.clear')}</Button>}
           </div>
         </div>
         <label className="block space-y-1"><span className="block font-medium">{t('assistantReuse.prefsLanguage')}</span>

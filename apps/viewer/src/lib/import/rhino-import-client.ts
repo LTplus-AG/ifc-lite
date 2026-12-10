@@ -7,14 +7,10 @@
  * terminated the moment the run settles or is aborted. `rhino-import-job.ts`
  * holds why it works that way; aborting terminates the worker because that is
  * the only way to stop synchronous wasm mid-run.
- *
- * The promise machinery below is the same shape as
- * `export/rhino-export-client.ts`. Folding the two into one
- * `oneShotWorkerRun` helper is worth doing and is deliberately not done here:
- * it would rewrite the shipped export client inside a PR about import.
  */
 
 import { MAX_3DM_BYTES, tooLarge3dmMessage, type RhinoImport } from '@ifc-lite/rhino3dm';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 import type { RhinoImportErrorCode, RhinoImportWorkerRequest, RhinoImportWorkerResponse } from './rhino-import-job';
 
 /** A failed read, carrying the reader's code so the caller can word the refusal. */
@@ -93,64 +89,31 @@ export function readRhino3dmInWorker(
   onProgress?: (progress: RhinoImportProgress) => void,
   signal?: AbortSignal,
 ): Promise<RhinoImport> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Rhino import cancelled', 'AbortError'));
-      return;
-    }
-    let worker: RhinoImportWorkerLike;
-    try {
-      worker = createWorker();
-    } catch (error) {
-      reject(new RhinoImportError('worker-failed', `Failed to start the Rhino import worker: ${error instanceof Error ? error.message : String(error)}`));
-      return;
-    }
-
-    const id = nextId++;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const onAbort = () => settle(() => reject(new DOMException('Rhino import cancelled', 'AbortError')));
-    function settle(fn: () => void): void {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      signal?.removeEventListener('abort', onAbort);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      worker.terminate();
-      fn();
-    }
-    function armTimer(): void {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(
-        () => settle(() => reject(new RhinoImportError('worker-failed', 'The Rhino import worker stopped responding'))),
-        RHINO_IMPORT_TIMEOUT_MS,
-      );
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    armTimer();
-
-    worker.onmessage = (event) => {
-      const message = event.data;
+  const id = nextId++;
+  return oneShotWorkerRun<RhinoImportWorkerLike, RhinoImportWorkerResponse, RhinoImport>({
+    createWorker,
+    signal,
+    timeoutMs: RHINO_IMPORT_TIMEOUT_MS,
+    createAbortError: () => new DOMException('Rhino import cancelled', 'AbortError'),
+    createStartError: (error) =>
+      new RhinoImportError('worker-failed', `Failed to start the Rhino import worker: ${error instanceof Error ? error.message : String(error)}`),
+    createTimeoutError: () => new RhinoImportError('worker-failed', 'The Rhino import worker stopped responding'),
+    createCrashError: (event) => new RhinoImportError('worker-failed', event.message || 'The Rhino import worker crashed'),
+    createMessageError: () => new RhinoImportError('worker-failed', 'The Rhino import worker sent an unreadable message'),
+    onMessage: (message, { resolve, reject, resetTimeout }) => {
       if (!message || (message.id !== id && !(message.type === 'error' && message.id === 0))) return;
       switch (message.type) {
         case 'progress':
-          armTimer();
+          resetTimeout();
           onProgress?.({ done: message.done, total: message.total });
           return;
         case 'complete':
-          settle(() => resolve(message.result));
+          resolve(message.result);
           return;
         case 'error':
-          settle(() => reject(new RhinoImportError(message.code, message.message)));
+          reject(new RhinoImportError(message.code, message.message));
       }
-    };
-    worker.onerror = (event) => settle(() => reject(new RhinoImportError('worker-failed', event.message || 'The Rhino import worker crashed')));
-    worker.onmessageerror = () => settle(() => reject(new RhinoImportError('worker-failed', 'The Rhino import worker sent an unreadable message')));
-
-    try {
-      worker.postMessage({ type: 'import', id, bytes }, [bytes.buffer as ArrayBuffer]);
-    } catch (error) {
-      settle(() => reject(error instanceof Error ? error : new Error(String(error))));
-    }
+    },
+    post: (worker) => worker.postMessage({ type: 'import', id, bytes }, [bytes.buffer as ArrayBuffer]),
   });
 }

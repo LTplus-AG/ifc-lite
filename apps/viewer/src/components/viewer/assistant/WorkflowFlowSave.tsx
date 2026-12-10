@@ -84,7 +84,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
         {review.proposal.order.map(id => <li key={id}>{id} · {doc.nodes.find(node => node.id === id)?.type}</li>)}
       </ol>
       <details><summary>{t('workflowFlow.graphDetails')}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(doc, null, 2)}</pre></details>
-      <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('assistant.none') })}</p>
+      <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('common.none') })}</p>
       {!!review.proposal.writers.length && <p>{t('flowAssistant.createWriters', { nodes: review.proposal.writers.join(', ') })}</p>}
       {!!review.proposal.unavailable.length && <p role="alert">{t('flowAssistant.createUnavailable', { nodes: review.proposal.unavailable.join('; ') })}</p>}
       <FlowTrackingImpacts impacts={review.proposal.tracking} /><FlowCodeParams code={review.proposal.code} />

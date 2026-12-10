@@ -29,6 +29,7 @@ import type {
   IdsWorkerRequest,
   IdsWorkerResponse,
 } from '@/workers/idsValidation.worker';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export function idsWorkerSupported(): boolean {
   return typeof Worker !== 'undefined';
@@ -89,89 +90,42 @@ export interface RunInWorkerArgs {
 export function runValidationInWorker(
   args: RunInWorkerArgs
 ): Promise<IDSValidationReport> {
-  return new Promise((resolve, reject) => {
-    if (args.signal?.aborted) {
-      reject(args.signal.reason ?? new DOMException('Validation cancelled', 'AbortError'));
-      return;
-    }
-    let worker: Worker;
-    try {
-      worker = new Worker(
-        new URL('../../workers/idsValidation.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
-    } catch (err) {
-      reject(
-        new Error(
-          `Failed to spawn IDS worker: ${err instanceof Error ? err.message : String(err)}`
-        )
-      );
-      return;
-    }
-
-    const id = Date.now();
-
-
-    const settle = (fn: () => void) => {
-      args.signal?.removeEventListener('abort', onAbort);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      worker.terminate();
-      fn();
-    };
-    const onAbort = () => settle(() => reject(args.signal?.reason ?? new DOMException('Validation cancelled', 'AbortError')));
-    args.signal?.addEventListener('abort', onAbort, { once: true });
-    if (args.signal?.aborted) {
-      onAbort();
-      return;
-    }
-
-    worker.onmessage = (event: MessageEvent<IdsWorkerResponse>) => {
-      const msg = event.data;
+  const id = Date.now();
+  return oneShotWorkerRun<Worker, IdsWorkerResponse, IDSValidationReport>({
+    createWorker: () => new Worker(new URL('../../workers/idsValidation.worker.ts', import.meta.url), { type: 'module' }),
+    signal: args.signal,
+    createAbortError: () => args.signal?.reason ?? new DOMException('Validation cancelled', 'AbortError'),
+    createStartError: (err) => new Error(`Failed to spawn IDS worker: ${err instanceof Error ? err.message : String(err)}`),
+    createCrashError: (event) => new Error(event.message || 'IDS worker crashed'),
+    createMessageError: () => new Error('IDS worker message deserialization failed'),
+    onMessage: (msg, { resolve, reject }) => {
       if (!msg || msg.id !== id) return;
       switch (msg.type) {
         case 'progress':
           args.onProgress?.(msg.progress);
           return;
         case 'complete':
-          settle(() => resolve(msg.report));
+          resolve(msg.report);
           return;
         case 'error':
-          settle(() => reject(new Error(msg.message)));
-          return;
+          reject(new Error(msg.message));
       }
-    };
-
-    worker.onerror = (event) => {
-      settle(() => reject(new Error(event.message || 'IDS worker crashed')));
-    };
-    worker.onmessageerror = () => {
-      settle(() => reject(new Error('IDS worker message deserialization failed')));
-    };
-
-    const request: IdsWorkerRequest = {
-      type: 'validate',
-      id,
-      source: args.source,
-      document: args.document,
-      schemaVersion: args.schemaVersion,
-      modelId: args.modelId,
-      locale: args.locale,
-      includePassingEntities: args.includePassingEntities,
-      entityIds: args.entityIds,
-      propertyOverlay: args.propertyOverlay,
-      entityVisibility: args.entityVisibility,
-    };
-    try {
+    },
+    post: (worker) => {
+      const request: IdsWorkerRequest = {
+        type: 'validate',
+        id,
+        source: args.source,
+        document: args.document,
+        schemaVersion: args.schemaVersion,
+        modelId: args.modelId,
+        locale: args.locale,
+        includePassingEntities: args.includePassingEntities,
+        entityIds: args.entityIds,
+        propertyOverlay: args.propertyOverlay,
+        entityVisibility: args.entityVisibility,
+      };
       worker.postMessage(request);
-    } catch (err) {
-      // postMessage can itself throw (e.g. a DataCloneError from structured
-      // clone). A throw here happens after the worker is spawned and its
-      // handlers attached, so without this catch the Promise executor's
-      // synchronous throw auto-rejects the returned promise while nothing
-      // ever calls settle() — the worker thread is left running forever.
-      settle(() => reject(err instanceof Error ? err : new Error(String(err))));
-    }
+    },
   });
 }

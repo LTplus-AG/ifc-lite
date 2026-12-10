@@ -40,6 +40,8 @@ export interface PrState {
   forkWorkflowsApproved: boolean;
   draft: boolean;
   labels: string[];
+  /** A queue label kept in `labels` whose maintainer provenance was not verified this tick: never admitted or merged, not ejected. */
+  queueLabelUnverified?: boolean;
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
@@ -115,11 +117,8 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
-  /**
-   * PR head sha when the comment was made (GitHub layer, from the timeline).
-   * `/queue approve-workflows` needs it: the approval binds to that head.
-   * Null or missing for the control issue or when unknown.
-   */
+  /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
+   * the approval binds to that head. Null or missing for the control issue or when unknown. */
   prHeadSha?: string | null;
 }
 
@@ -281,8 +280,8 @@ export interface EntryMemory {
   ejectedHead: string | null;
   /** Bisect group after a multi-PR batch failed for real (batching.ts): batched only with its group. */
   group?: string;
+  speculativeConflict?: { baseSha: string; prefix: Array<{ pr: number; headSha: string }> };
 }
-
 export interface DecisionMemory {
   id: string;
   hook: Hook;

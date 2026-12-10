@@ -21,11 +21,16 @@ import { unit } from './door-arc.js';
 import { WindowSymbolGenerator } from './window-symbol.js';
 import { buildStairArrowSymbols, isStairArrowPlane, type DrawnBox } from './stair-arrow-symbols.js';
 import { groupByEntity } from './entity-groups.js';
+import { buildElevationOpeningLines } from './elevation-opening-lines.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
-/** Symbolic plan linework: a door or window standing in for its body, or a stair flight's walking-line arrow. */
+/**
+ * Symbolic linework: a door or window standing in for its body in a plan, a stair flight's walking-line arrow,
+ * or the dashed opening lines drawn over a door or window in an elevation or section (`opening-lines`, #13064;
+ * the body stays drawn).
+ */
 export interface PlanSymbol {
-  kind: 'door' | 'window' | 'stair-arrow';
+  kind: 'door' | 'window' | 'stair-arrow' | 'opening-lines';
   entityId: number;
   ifcType: string;
   modelIndex: number;
@@ -40,6 +45,12 @@ export interface PlanOpeningInfo {
   operationType?: string;
   /** `IfcWindow.PartitioningType`, else its type's, as authored. */
   partitioningType?: string;
+  /**
+   * `IfcWindowPanelProperties.OperationType` of each window panel, as authored, in the order of the partitioning's
+   * panels (left to right, bottom to top; see `PlanOpeningInfo.partitioningType`). Elevations draw opening lines
+   * from it; a window stating none gets none.
+   */
+  panelOperations?: readonly (string | undefined)[];
   /** `OverallWidth` in metres. Falls back to the mesh extent along the element's local X. */
   width?: number;
   /** Host wall thickness in metres, for the window frame. Falls back to the window's own depth. */
@@ -166,13 +177,16 @@ export async function generateWithPlanSymbols(
   const planned = config.plane.axis === 'y' && !config.plane.customPlane;
   const wantOpenings = planned && options?.openingSymbols === true;
   const wantArrows = isStairArrowPlane(config.plane) && options?.stairArrows === true;
-  if (!wantOpenings && !wantArrows) return generate(meshes);
+  const wantElevation = !planned && options?.openingSymbols === true;
+  if (!wantOpenings && !wantArrows && !wantElevation) return generate(meshes);
   const openingSymbols = wantOpenings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
   const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, drawnBoxes(drawing)) : [];
-  const planSymbols = [...openingSymbols, ...arrows];
+  const elevationLines = wantElevation ? buildElevationOpeningLines(meshes, config, drawing, options?.openings) : [];
+  if (!planned && elevationLines.length === 0) return drawing; // a vertical view with none keeps its drawing as generated
+  const planSymbols = [...openingSymbols, ...arrows, ...elevationLines];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
   return { ...drawing, planSymbols, bounds };

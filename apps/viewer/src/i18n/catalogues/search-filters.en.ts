@@ -34,8 +34,6 @@ export const searchFiltersEn = {
   'searchModal.filterBuilder.promoteQueryTitle': 'Turn the search bar query into filter rules',
   'searchModal.filterBuilder.addQueryAsRule': 'Add “{query}” as rule',
   'searchModal.filterBuilder.savePresetTitle': 'Save the current rules as a named preset',
-  'searchModal.filterBuilder.save': 'Save',
-  'searchModal.filterBuilder.reset': 'Reset',
   'searchModal.filterBuilder.emptyRulesHint':
     'Add a rule to start filtering — pick by model, storey, IFC type, name, property, quantity, material, classification, or elevation.',
   'searchModal.filterBuilder.savePresetFirstTitle': 'Save a preset first',
@@ -103,6 +101,5 @@ export const searchFiltersEn = {
   'searchModal.filterSelector.placeholder': 'IfcWall, Pset_WallCommon.FireRating=/REI.*/',
   'searchModal.filterSelector.inputAriaLabel': 'Selector syntax',
   'searchModal.filterSelector.applyTitle': 'Replace the rules below with this selector',
-  'searchModal.filterSelector.apply': 'Apply',
   'searchModal.filterSelector.docsAriaLabel': 'Selector syntax reference',
 } satisfies Record<string, TranslationValue>;

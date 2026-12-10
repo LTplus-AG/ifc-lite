@@ -8,11 +8,11 @@ import type { TranslationKey } from '@/i18n';
 
 export const TYPE_LABEL_KEYS: Record<string, TranslationKey> = {
   ifcType: 'lensPanel.type.ifcType',
-  attribute: 'lensPanel.type.attribute',
-  property: 'lensPanel.type.property',
-  quantity: 'lensPanel.type.quantity',
+  attribute: 'common.attribute',
+  property: 'common.property',
+  quantity: 'common.quantity',
   classification: 'lensPanel.type.classification',
   material: 'lensPanel.type.material',
-  model: 'lensPanel.type.model',
+  model: 'common.model',
   group: 'lensPanel.type.group',
 };

@@ -10,7 +10,7 @@ use ifc_lite_core::EntityDecoder;
 use rustc_hash::FxHashMap;
 
 use crate::prepass::{collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, Span};
-use crate::style::{GeometryStyleInfo, SpecularMaterial};
+use crate::style::{GeometryStyleInfo, SpecularMaterial, SurfaceOptics};
 
 /// Pre-resolved styled maps: `(orphan id -> rgba, geometry id -> style info)`.
 pub type StyleSeeds = (FxHashMap<u32, [f32; 4]>, FxHashMap<u32, GeometryStyleInfo>);
@@ -148,27 +148,46 @@ pub fn resolve_geometry_finishes(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, SpecularMaterial> {
-    let mut finishes: FxHashMap<u32, SpecularMaterial> = FxHashMap::default();
-    let mut claimed_without_finish: rustc_hash::FxHashSet<u32> = Default::default();
+    resolve_geometry_style_values(styled_items, decoder, crate::style::extract_surface_style_specular)
+}
+
+/// Authored SurfaceColour and optical terms of each winning styled item.
+/// A later style cannot supply optics when the winning style has none.
+pub fn resolve_geometry_optics(
+    styled_items: &[Span],
+    decoder: &mut EntityDecoder,
+) -> FxHashMap<u32, ([f32; 3], SurfaceOptics)> {
+    let mut values = resolve_geometry_style_values(styled_items, decoder, crate::style::read_surface_style_optics);
+    values.retain(|_, (_, optics)| *optics != SurfaceOptics::default());
+    values
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn resolve_geometry_style_values<T: Default>(
+    styled_items: &[Span],
+    decoder: &mut EntityDecoder,
+    read: fn(u32, &mut EntityDecoder) -> Option<T>,
+) -> FxHashMap<u32, T> {
+    let mut values = FxHashMap::default();
+    let mut claimed_without_surface: rustc_hash::FxHashSet<u32> = Default::default();
     for &(id, start, end) in styled_items {
         let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else { continue };
         let Some(geometry_id) = styled_item.get_ref(0) else { continue };
-        if finishes.contains_key(&geometry_id) || claimed_without_finish.contains(&geometry_id) {
+        if values.contains_key(&geometry_id) || claimed_without_surface.contains(&geometry_id) {
             continue;
         }
         match surface_style_from_styled_item(&styled_item, decoder) {
             Some((style_id, _)) => {
-                let finish = crate::style::extract_surface_style_specular(style_id, decoder).unwrap_or_default();
-                finishes.insert(geometry_id, finish);
+                values.insert(geometry_id, read(style_id, decoder).unwrap_or_default());
             }
             // A fill-only style claims the colour but has no rendering finish.
             None if extract_style_info_from_styled_item(&styled_item, decoder).is_some() => {
-                claimed_without_finish.insert(geometry_id);
+                claimed_without_surface.insert(geometry_id);
             }
             None => {}
         }
     }
-    finishes
+    values
 }
 
 /// [`crate::prepass::flat_styles_rgba8`] with the (dominant) geometry-style

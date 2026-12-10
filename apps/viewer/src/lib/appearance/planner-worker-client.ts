@@ -6,6 +6,7 @@ import type { PdfVectorPage, PreparedPdfVectorPage } from './pdf/vector-types';
 import type { MeshTransferRequest, MeshTransferPlan, TransferPointPayload } from './scan/transfer-types';
 import type { ScanRegistrationRequest, ScanRegistrationReport } from './scan/types';
 import type { CapturedMeshPlan, CapturedMeshRequest, AnnotationPlanePlan, AnnotationPlaneRequest, PageAppearancePlan, PageAppearanceRequest, AppearanceCatalog, AppearanceCatalogRequest, AppearancePlan, AppearanceRequest, AppearanceWorkerJob, AppearanceWorkerRequest, AppearanceWorkerResponse } from './planner-types.js';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export interface AppearanceWorker {
   onmessage: ((event: MessageEvent<AppearanceWorkerResponse>) => void) | null;
@@ -82,42 +83,25 @@ export function createAppearancePlanner(options: {
       return Promise.reject(new Error('Appearance scope exceeds 10000 owners. Choose a smaller scope.'));
     }
     const id = ++sequence;
-    return new Promise<T>((resolve, reject) => {
-      let worker: AppearanceWorker;
-      try { worker = createWorker(); }
-      catch (error) { reject(new Error(`Cannot start appearance worker: ${error instanceof Error ? error.message : String(error)}`)); return; }
-      let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (error?: Error, result?: T) => {
-        if (settled) return;
-        settled = true;
-        if (timer !== undefined) clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null;
-        worker.terminate();
-        if (sequence === id) cancelActive = undefined;
-        if (error) reject(error); else resolve(result!);
-      };
-      const onAbort = () => finish(aborted());
-      cancelActive = onAbort;
-      signal?.addEventListener('abort', onAbort, { once: true });
-      timer = setTimeout(() => finish(new Error('Appearance planning stopped responding. Try a smaller scope.')), timeoutMs);
-      worker.onmessage = event => {
-        const message = event.data;
-        if (!message || message.id !== id || settled || sequence !== id) return;
-        if (message.type === 'error') { finish(new Error(message.message)); return; }
-        try { finish(undefined, accept(message)); }
-        catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
-      };
-      worker.onerror = event => finish(new Error(event.message || 'Appearance worker crashed'));
-      worker.onmessageerror = () => finish(new Error('Appearance worker sent an unreadable message'));
-      try {
-        // Structured clone copies the source. Never transfer its buffer: the
-        // caller may be using that same storage for the live IFC model.
-        worker.postMessage({ ...job, id, source });
-      } catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
-      // A custom factory may have triggered abort synchronously during setup.
-      if (signal?.aborted) onAbort();
+    return oneShotWorkerRun<AppearanceWorker, AppearanceWorkerResponse, T>({
+      createWorker,
+      signal,
+      timeoutMs,
+      registerCancel: (cancelFn) => { cancelActive = cancelFn; },
+      onSettle: () => { if (sequence === id) cancelActive = undefined; },
+      createAbortError: aborted,
+      createStartError: (error) => new Error(`Cannot start appearance worker: ${error instanceof Error ? error.message : String(error)}`),
+      createTimeoutError: () => new Error('Appearance planning stopped responding. Try a smaller scope.'),
+      createCrashError: (event) => new Error(event.message || 'Appearance worker crashed'),
+      createMessageError: () => new Error('Appearance worker sent an unreadable message'),
+      onMessage: (message, { resolve, reject }) => {
+        if (!message || message.id !== id || sequence !== id) return;
+        if (message.type === 'error') { reject(new Error(message.message)); return; }
+        resolve(accept(message));
+      },
+      // Structured clone copies the source. Never transfer its buffer: the
+      // caller may be using that same storage for the live IFC model.
+      post: (worker) => worker.postMessage({ ...job, id, source }),
     });
   };
   return {

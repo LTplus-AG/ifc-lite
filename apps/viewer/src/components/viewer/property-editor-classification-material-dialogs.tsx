@@ -143,7 +143,7 @@ export function AddClassificationDialog({ modelId, entityId, entityType }: AddCl
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
-            {t('propertyEditor.shared.cancel')}
+            {t('common.cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={!effectiveSystem || !identification}>
             {t('propertyEditor.classification.title')}
@@ -250,7 +250,7 @@ export function AddMaterialDialog({ modelId, entityId, entityType }: AddMaterial
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
-            {t('propertyEditor.shared.cancel')}
+            {t('common.cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={!materialName || !/^#[0-9a-f]{6}$/i.test(colour)}>
             {t('propertyEditor.material.title')}

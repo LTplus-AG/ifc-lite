@@ -27,6 +27,7 @@ import { requantizedFromBatchId } from './quantized-requantize.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
 import type { CompactSceneStats } from './scene-compact-host.js';
+import { collectLaneDraws, type LaneDrawScene } from './pick-lane-route.js';
 
 interface SnapshotBucket {
   key: string;
@@ -37,7 +38,7 @@ interface SnapshotBucket {
 }
 
 /** The Scene state this module reads and publishes. */
-export interface SceneSnapshotHost {
+export interface SceneSnapshotHost extends LaneDrawScene {
   compact: { readonly paged: Iterable<MeshData>; readonly settled: boolean } | null;
   quantizedBatchesEnabled: boolean;
   lodBuildsEnabled: boolean;
@@ -57,6 +58,7 @@ export interface SceneSnapshotHost {
   buckets: Map<string, SnapshotBucket>;
   batchedMeshes: BatchedMesh[];
   meshDataBucket: Map<MeshData, SnapshotBucket>;
+  getInstancedModelIndices(): readonly number[];
   getMaxBufferSize(device: GPUDevice): number;
   clearFlatGeometry(): void;
   removeInstancedTemplatesForModel(modelIndex: number): void;
@@ -74,7 +76,7 @@ export class SceneSnapshotLifecycle {
   private quantizedEnabled = true;
   private combinedCache: { base: BatchedMesh[]; list: BatchedMesh[] } | null = null;
 
-  constructor(private readonly scene: SceneSnapshotHost) {}
+  constructor(private readonly scene: SceneSnapshotHost, private readonly canPickSnapshot: (withInstanced: boolean) => boolean) {}
 
   get hydrating(): boolean { return this.hydration !== null; }
   get hasDirect(): boolean { return this.directSnapshot !== null; }
@@ -88,6 +90,10 @@ export class SceneSnapshotLifecycle {
     const batches: BatchedMesh[] = [], remaining: BatchedMesh[] = [];
     for (const batch of scene.batchedMeshes) (ownedBatches.has(batch) ? batches : remaining).push(batch);
     const compactPages = this.adoptedCompact.filter((batch) => ownedCompact.has(batch));
+    if (batches.length !== ownedBatches.size || compactPages.length !== ownedCompact.size
+      || (!this.quantizedEnabled && compactPages.length > 0)) return false;
+    // Marquee picking must resolve every draw because adopted batches lack CPU meshes.
+    if (!this.canPickSnapshot(scene.getInstancedModelIndices().length > 0) || !collectLaneDraws(scene, null)) return false;
     if (modelIndex !== undefined) {
       modelIndices.add(modelIndex);
       for (const batch of [...batches, ...compactPages]) {

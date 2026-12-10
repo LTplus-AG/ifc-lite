@@ -92,7 +92,7 @@ export function SelectorTextEditor({ groups, onChange, schemaVersion }: Selector
           className="h-7 gap-1 text-2xs"
           title={t('searchModal.filterSelector.applyTitle')}
         >
-          <Wand2 className="h-3 w-3" /> {t('searchModal.filterSelector.apply')}
+          <Wand2 className="h-3 w-3" /> {t('common.apply')}
         </Button>
         <a
           href={DOCS_URL}

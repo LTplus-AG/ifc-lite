@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Strict decoders shared by the LandXML WASM document adapters. */
+/** Strict decoders shared by LandXML WASM adapters (kept WASM-free for pure tests). */
+
+import type { LandXmlCapabilityDiagnostic, LandXmlSuperelevation } from './landXmlSemantics.js';
 
 export function record(value: unknown, context: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -43,6 +45,44 @@ export function nullableFinite(value: unknown, context: string): number | null {
   return value === null || value === undefined ? null : finite(value, context);
 }
 
+export function nullableBoolean(value: unknown, context: string): boolean | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'boolean') throw new Error(`LandXML WASM returned an invalid ${context}`);
+  return value;
+}
+
 export function strings(value: unknown, context: string): string[] {
   return array(value, context).map((entry, index) => string(entry, `${context} ${index}`));
+}
+
+export function decodeCapabilityDiagnostics(value: unknown, prefix: string): LandXmlCapabilityDiagnostic[] {
+  return array(value, `${prefix} capability diagnostics`).map((entry, index): LandXmlCapabilityDiagnostic => {
+    const diagnostic = record(entry, `${prefix} capability diagnostic ${index}`);
+    return {
+      code: string(diagnostic.code, `${prefix} capability diagnostic ${index} code`),
+      sourceId: nullableString(diagnostic.source_id, `${prefix} capability diagnostic ${index} source id`),
+      sourcePath: string(diagnostic.source_path, `${prefix} capability diagnostic ${index} source path`),
+      message: string(diagnostic.message, `${prefix} capability diagnostic ${index} message`),
+    };
+  });
+}
+
+export function decodeSuperelevations(value: unknown, prefix: string, nestedEventContext = false): LandXmlSuperelevation[] {
+  return array(value, `${prefix}superelevations`).map((entry, itemIndex) => {
+    const parsed = record(entry, `${prefix}superelevation ${itemIndex}`);
+    return {
+      sourceId: string(parsed.source_id, `${prefix}superelevation ${itemIndex} source id`),
+      staStart: nullableFinite(parsed.sta_start, `${prefix}superelevation ${itemIndex} start`),
+      staEnd: nullableFinite(parsed.sta_end, `${prefix}superelevation ${itemIndex} end`),
+      events: array(parsed.events, `${prefix}superelevation ${itemIndex} events`).map((event, eventIndex) => {
+        const item = record(event, `${prefix}superelevation ${itemIndex} event ${eventIndex}`);
+        const ctx = nestedEventContext ? `${prefix}superelevation ${itemIndex} event ${eventIndex}` : 'superelevation event';
+        return {
+          sourceId: string(item.source_id, `${ctx} source id`),
+          kind: string(item.kind, `${ctx} kind`),
+          value: nullableString(item.value, `${ctx} value`),
+        };
+      }),
+    };
+  });
 }

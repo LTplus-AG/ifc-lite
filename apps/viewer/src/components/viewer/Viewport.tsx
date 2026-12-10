@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
-import { useAppearanceReferences } from './useAppearanceReferences.js';
 import { useAppearanceSourceGeometry } from './useAppearanceSourceGeometry.js';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/lib/model-placement/selection-bounds';
 
@@ -11,7 +10,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
  */
 
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer';
+import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
 import { useViewerStore, resolveEntityRef, type CameraViewpoint } from '@/store';
@@ -39,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -50,9 +49,10 @@ import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
 import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
+import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
+import { markGlobalRendererConfigured, setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '@/lib/renderer-ref';
 import { installViewportDebugHooks, clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { expandToGeometryBearingIds } from '../../utils/aggregation.js';
 import { hasNoRenderableTarget } from '@/lib/presentation/resolvePresentationIds';
@@ -61,29 +61,25 @@ import { currentLevelYForModels } from '@/lib/level-arrival';
 
 import { useMouseControls, type MouseState } from './useMouseControls.js';
 import { RectSelectionOverlay, type RectSelectionRect } from './RectSelectionOverlay.js';
-import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
+import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { useKeyboardControls } from './useKeyboardControls.js';
 import { useSpaceMouseControls } from './useSpaceMouseControls.js';
 import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js';
+import { visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
-import { useModelAssetsSync } from './useModelAssetsSync.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
-import {
-  useSymbolicAnnotations,
-  useSymbolicAnnotationsRichData,
-  type SectionClipForGrid,
-} from '../../hooks/useSymbolicAnnotations.js';
-import { useAlignmentLines3D } from '../../hooks/useAlignmentLines3D.js';
-import { useDxfUnderlays3DLines } from '../../hooks/useDxfUnderlay.js';
-import { useLandXmlRendererOverlay } from '../../hooks/useLandXmlOverlayLines.js';
-import { useCentrelineRendererOverlay } from '../../hooks/useCentrelineRendererOverlay.js';
 import { selectPickedGlobalId, toggleGlobalIdInSelection } from './viewport-selection.js';
-import { useDxfRendererOverlay } from './dxf-lines-3d-upload.js';
-import { useViewportSymbolicUploads } from './useViewportSymbolicUploads.js';
+import {
+  CentrelineOverlayHost,
+  DxfUnderlay3DHost,
+  ViewportAppearanceHost,
+  ViewportClashOverlaysHost,
+  ViewportModelAssetsHost,
+  ViewportModelOverlaysHost,
+} from './ViewportRendererLazyHosts.js';
 import { subscribeViewportHealth } from './device-loss-report.js';
 import { useAuthoringOverlay } from './useAuthoringOverlay.js';
-import { useClashRendererOverlays } from './useClashRendererOverlays';
 import { useTranslation } from '@/i18n';
 import { createCentreSurfaceZoom } from './zoomSurface.js';
 import type { MeasureCameraState } from './measureCameraState';
@@ -190,7 +186,7 @@ export function Viewport({
 
   // pickResult.expressId is a globalId (transformed at load time); the shared
   // click selection writes both selection channels (viewport-selection.ts).
-  const handlePickForSelection = useCallback((pickResult: import('@ifc-lite/renderer').PickResult | null) => {
+  const handlePickForSelection = useCallback((pickResult: import('@ifc-lite/renderer/core').PickResult | null) => {
     selectPickedGlobalId(pickResult?.expressId ?? null);
   }, []);
 
@@ -490,7 +486,6 @@ export function Viewport({
   // animation loop reads the latest without re-subscribing.
   const clashHighlightColors = useViewerStore((s) => s.clashHighlightColors);
   const clashHighlightColorsRef = useLatestRef(clashHighlightColors);
-  useClashRendererOverlays(rendererRef, isInitialized, gpuRecoveryEpoch);
   const activeToolRef = useRef<string>(activeTool);
   const activeMeasurementRef = useLatestRef(activeMeasurement);
   const snapEnabledRef = useLatestRef(snapEnabled);
@@ -607,12 +602,12 @@ export function Viewport({
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
     const rendererOptions = viewportRendererOptions();
-    const renderer = new Renderer(canvas, rendererOptions);
+    const renderer = new Renderer(canvas, { ...rendererOptions, gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)
     setGlobalCanvasRef(canvasRef);
-    setGlobalRendererRef(rendererRef);
+    setGlobalRendererRef(rendererRef, { awaitingConfiguration: true });
     const unregisterAgentViewport = registerAgentViewportHost({ canvas, renderer, getPickOptions });
 
     renderer.init().then(() => {
@@ -646,17 +641,17 @@ export function Viewport({
         renderer.getScene().setLodBuildsEnabled(true);
         console.log(`[Viewport] LOD1 on (below ${lodPx}px projected)`);
       }
-      // 12-byte quantized batch vertices (issue #1682 phase 6) — ON by
-      // default since the flip sweep (kill switch __IFC_LITE_QUANTIZED = 0).
-      // The probe verifies the quantized pipeline variants exist before the
-      // scene starts producing 12B buffers.
+      // 12-byte quantized batch vertices (issue #1682 phase 6): hold compact pages from
+      // tick 0 while deferring shader compilation until right after the first frame paints.
       if (isQuantizedEnabled()) {
-        // Async: WebGPU validates the quantized pipelines before the scene
-        // may produce 12B buffers; batches built in the meantime stay f32.
-        void renderer.enableQuantizedBatches().then((on) => {
+        void renderer.enableQuantizedBatches({ deferUntilFirstFrame: true }).then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
+        }, (err: unknown) => {
+          console.warn('[Viewport] quantized pipeline probe failed:', err);
         });
       }
+      // A snapshot may need to start the quantized probe before it can draw its first frame.
+      markGlobalRendererConfigured(renderer);
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);
@@ -728,7 +723,12 @@ export function Viewport({
         return (id: number): BoundingBox3D | null => {
           const hit = cache.get(id);
           if (hit !== undefined) return hit;
-          const b = (typeHiddenRef.current?.ids.has(id) ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? null; // type-hidden reads as absent
+          const hidden = typeHiddenRef.current?.ids.has(id);
+          const b = combineEntityBounds(
+            hidden ? null : meshBounds(id),
+            scene?.getInstancedEntityBounds(id),
+            hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id),
+          ); // type-hidden reads as absent
           cache.set(id, b);
           return b;
         };
@@ -772,12 +772,16 @@ export function Viewport({
       const centreZoom = createCentreSurfaceZoom(renderer, camera, canvas, getPickOptions);
       const zoomStep = (delta: number) => { centreZoom(delta); renderCurrent(); calculateScale(); };
       // Fit All: visible elements of shown models. Home (`elementVisibility` false): every element of shown models, untrimmed; hidden models never, flat or instanced.
-      const sceneFit = (elementVisibility: boolean) => fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
-        typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
-        instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
-        boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
-        captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
-        inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
+      const sceneFit = (elementVisibility: boolean) => {
+        const directFit = visibleDirectSnapshotFit(renderer.getScene());
+        return fitAllBounds({ directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds, meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
+          typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
+          instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+          gpuEntityIds: rendererRef.current?.getScene().getGpuTessellatedEntityIds?.() ?? [],
+          boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
+          captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
+          inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
+      };
       // Register camera callbacks for ViewCube and other controls
       setCameraCallbacks({
         setPresetView: (view) => {
@@ -935,33 +939,46 @@ export function Viewport({
           // Frame the building shell: bounds of all rendered geometry EXCEPT
           // IfcSite/terrain and IfcSpace, so a georeferenced model frames the
           // building rather than the much larger site extent. Combines flat
-          // meshes with instanced occurrences; falls back to the full extent
-          // when nothing else is available.
+          // meshes with instanced and GPU-tessellated occurrences, filtering
+          // hidden models consistently across all three passes (#13182).
+          const state = useViewerStore.getState();
+          if (noModelShown(state.models.values())) return;
+          const inHiddenModel = hiddenModelIds(state.models.values());
           const geom = geometryRef.current;
           const scene = rendererRef.current?.getScene();
           const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
-          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids) : null;
-          // Merge in instanced occurrences (not present in flat meshes), skipping
-          // excluded types via each id's OWN model store — instanced ids are
+          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel) : null;
+          // Merge in instanced and GPU-tessellated occurrences (not present in flat meshes), skipping
+          // excluded types via each id's OWN model store — instanced/GPU ids are
           // federated global ids, so resolve them through the registry instead
           // of assuming the active model (fromGlobalId is null pre-federation,
           // where global === express and the active store is the right one).
           if (scene) {
-            const state = useViewerStore.getState();
-            for (const id of scene.getInstancedEntityIds()) {
-              const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
-              if (type && EXCLUDE.has(type)) continue;
-              const b = scene.getInstancedEntityBounds(id);
-              if (!b) continue;
-              if (!bounds) {
-                bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
-              } else {
-                bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
-                bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+            const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
+              for (const id of ids) {
+                if (inHiddenModel?.(id)) continue;
+                const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
+                if (type && EXCLUDE.has(type)) continue;
+                const b = getBox(id);
+                if (!b) continue;
+                if (!bounds) {
+                  bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+                } else {
+                  bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
+                  bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+                }
+              }
+            };
+            if (instancedPassDrawn(state)) {
+              mergeEntityBounds(scene.getInstancedEntityIds(), (id) => scene.getInstancedEntityBounds(id));
+              if (scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+                mergeEntityBounds(scene.getGpuTessellatedEntityIds(), (id) => scene.getGpuTessellatedEntityBounds!(id));
               }
             }
           }
-          const target = bounds ?? rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current;
+          // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only `sceneFit(false)` (#13182).
+          const target = bounds ?? (inHiddenModel ? sceneFit(false) : (rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current));
+          if (!target) return;
           // Same sanity gate `frameEntities` applies: a degenerate or corrupted
           // bound here would fling the camera off-model with no way back. The
           // instanced-occurrence merge above unions bounds from the scene, so a
@@ -1116,80 +1133,8 @@ export function Viewport({
   // segment is lifted to its containing storey's elevation, so a multi-
   // storey model shows all storeys' annotations layered correctly in 3D
   // (issue #653). Parsing is lazy and only runs while the toggle is on.
-  const ifcAnnotationsVisible = useViewerStore((s) => s.typeVisibility.ifcAnnotations);
-  // Issue #862: IfcGrid is a separate toggle from IfcAnnotation. Default
-  // is on so existing users see no change; when the user disables it the
-  // grid axes + bubble tags drop out without affecting dimension/leader
-  // annotation rendering.
-  const ifcGridVisible = useViewerStore((s) => s.typeVisibility.ifcGrid);
-  // For annotations whose storey can't be resolved (or whose authored
-  // elevation is 0 because the storey Z lives on the placement instead),
-  // lift to the middle of the model's vertical span so they don't end up
-  // buried inside ground-floor geometry.
-  const annotationFallbackY = useMemo(() => {
-    const bounds = coordinateInfo?.shiftedBounds;
-    if (!bounds) return 0;
-    const min = bounds.min.y;
-    const max = bounds.max.y;
-    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
-    return (min + max) * 0.5;
-  }, [coordinateInfo]);
-
-  // Issue #862: section-clip grid lines so dense-grid models stay
-  // readable when a horizontal cut is active. Use a 1.5 m band on each
-  // side of the cut so the cut storey's grids are visible but storeys
-  // 1.5 m+ away are hidden (matches typical residential floor heights).
-  // Only applies to the floor-plan axis (`'down'`) — vertical cuts
-  // don't clip grids since grid lines are inherently vertical.
-  const gridSectionClip = useMemo<SectionClipForGrid | undefined>(() => {
-    if (!sectionPlane.enabled || sectionPlane.axis !== 'down' || !sectionRange) {
-      return undefined;
-    }
-    const posWorld = sectionRange.min + (sectionPlane.position / 100) * (sectionRange.max - sectionRange.min);
-    const GRID_CLIP_HALF_BAND_M = 1.5;
-    return {
-      enabled: true,
-      posWorld,
-      viewDepth: GRID_CLIP_HALF_BAND_M,
-      axis: sectionPlane.axis,
-    };
-  }, [sectionPlane.enabled, sectionPlane.axis, sectionPlane.position, sectionRange]);
-
-  const symbolicVisibility = useMemo(() => ({ hidden: hiddenEntities, isolated: isolatedEntities }), [hiddenEntities, isolatedEntities]);
-  const symbolicLineChannels = useSymbolicAnnotations({ // two buffers, not one (issue #3359)
-    enabled: ifcAnnotationsVisible,
-    gridEnabled: ifcGridVisible,
-    gridSectionClip,
-    fallbackY: annotationFallbackY,
-    visibility: symbolicVisibility,
-  });
-  const { texts: annotationTexts3D, fills: annotationFills3D } = useSymbolicAnnotationsRichData({
-    enabled: ifcAnnotationsVisible,
-    gridEnabled: ifcGridVisible,
-    gridSectionClip,
-    fallbackY: annotationFallbackY,
-    visibility: symbolicVisibility,
-  });
-  // Each independent symbolic upload is contained and replayed on device recovery.
-  const alignmentVertices3D = useAlignmentLines3D();
-  useViewportSymbolicUploads({
-    rendererRef, isInitialized, gpuRecoveryEpoch,
-    annotation: symbolicLineChannels.annotation, alignment: alignmentVertices3D,
-    grid: symbolicLineChannels.grid, gridVisible: ifcGridVisible,
-    annotationCountRef: annotationLineVertexCountRef,
-    fills: annotationFills3D, texts: annotationTexts3D,
-  });
-
-  // DXF reference-layer line paths in the 3D viewport (issue #2043,
-  // follow-up to #1782/#1929's 2D-only DXF underlay). Gated by each
-  // underlay's own `visible3D` toggle (visibility-layers-panel control, not
-  // a load-time choice — see DxfUnderlayPanel.tsx), independent of the 2D
-  // drawing panel's underlay. Only line paths are lifted to 3D; fills/text
-  // are not (see dxfUnderlayToWorldLines3D's doc).
-  const dxfLines3D = useDxfUnderlays3DLines(coordinateInfo);
-  useDxfRendererOverlay(rendererRef, dxfLines3D, isInitialized, gpuRecoveryEpoch);
-  useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
-  useCentrelineRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
+  // Symbolic annotations, alignment lines, LandXML lines, DXF 3D underlay lines,
+  // and selected-source centrelines mount lazily via ViewportRendererLazyHosts below.
 
   // ===== Streaming progress =====
   const isStreaming = useViewerStore((state) => state.geometryStreamingActive);
@@ -1377,13 +1322,6 @@ export function Viewport({
     onGeometryReleased,
   });
 
-  useAppearanceReferences(rendererRef, isInitialized);
-
-  useModelAssetsSync({
-    rendererRef, isInitialized, pointClouds, geometry, modelIdToIndex,
-    hasMeshes: (geometry?.length ?? 0) > 0,
-  });
-
   useRenderUpdates({
     rendererRef,
     isInitialized,
@@ -1453,6 +1391,46 @@ export function Viewport({
       <SceneOverlayRoot>
         <RectSelectionOverlay rect={rectSelection} />
       </SceneOverlayRoot>
+      <ViewportModelOverlaysHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
+        coordinateInfo={coordinateInfo}
+        sectionPlane={sectionPlane}
+        sectionRange={sectionRange}
+        hiddenEntities={hiddenEntities}
+        isolatedEntities={isolatedEntities}
+        annotationLineVertexCountRef={annotationLineVertexCountRef}
+      />
+      <ViewportModelAssetsHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
+        pointClouds={pointClouds}
+        geometry={geometry}
+        modelIdToIndex={modelIdToIndex}
+        hasMeshes={(geometry?.length ?? 0) > 0}
+      />
+      <ViewportAppearanceHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+      />
+      <ViewportClashOverlaysHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
+      />
+      <DxfUnderlay3DHost
+        rendererRef={rendererRef}
+        coordinateInfo={coordinateInfo}
+        isInitialized={isInitialized}
+        recoveryEpoch={gpuRecoveryEpoch}
+      />
+      <CentrelineOverlayHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        recoveryEpoch={gpuRecoveryEpoch}
+      />
     </div>
   );
 }

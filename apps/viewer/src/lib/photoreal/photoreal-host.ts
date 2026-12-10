@@ -17,10 +17,18 @@
  * lens) or tracing fails, the mode turns off and a notice says why.
  */
 
+import { isAbortError } from '@/lib/runs/abort';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
+import {
+  PHOTOREAL_UNKNOWN_LIMITS, PhotorealExportSizeError, photorealExportSizeProblem, photorealTraceSize,
+  type PhotorealExportLimits, type PhotorealExportSize,
+} from './photoreal-export-size.js';
+import type { PhotorealAnimation, PhotorealExportProgress } from './photoreal-worker-protocol.js';
+import { photorealVideoCameras } from './photoreal-video.js';
+import type { CameraViewpoint } from '@/store/types';
 import type { PhotorealStats } from './photoreal-types.js';
-import type { PhotorealBlocker } from './photoreal-watch.js';
+import { PhotorealBlockedError, type PhotorealBlocker } from './photoreal-watch.js';
 import { PhotorealParking } from './photoreal-park.js';
 import {
   getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings,
@@ -96,6 +104,13 @@ function resumeParked(current: Registration): boolean {
 }
 
 export function startPhotoreal(): Promise<void> {
+  const ticket = generation;
+  return startPhotorealAttempt().catch((error: unknown) => {
+    if (generation === ticket) throw error;
+  });
+}
+
+function startPhotorealAttempt(): Promise<void> {
   if (starting) return starting;
   if (session) return Promise.resolve();
   const current = registration;
@@ -143,7 +158,10 @@ export function startPhotoreal(): Promise<void> {
       throw error;
     }
   })().catch((error: unknown) => {
-    if (generation === ticket) throw error;
+    if (generation === ticket || (
+      error instanceof PhotorealBlockedError && generation === ticket + 1 &&
+      registration === current && !session && !starting
+    )) throw error;
   }).finally(() => {
     if (starting === attempt) starting = null;
     notify();
@@ -174,6 +192,7 @@ function endSession(park: boolean): void {
       ended.dispose();
     }
   }
+  if (lastStats?.presented) lastStats = { ...lastStats, presented: false };
   notify();
 }
 
@@ -199,7 +218,99 @@ export function notifyPhotorealFrame(): void {
   session?.refreshEnvironment();
 }
 
-type AutomationHandle = { start: typeof startPhotoreal; stop: typeof stopPhotoreal; stats: typeof photorealStats };
+/** Capture the currently presented Render image as a PNG Blob, or null when Render is not showing an image. */
+export function capturePhotorealPng(): Promise<Blob | null> {
+  return session ? session.capturePng() : Promise.resolve(null);
+}
+
+/** A stopped Render can fall through to the raster Screenshot path. */
+export async function capturePhotorealScreenshot(): Promise<Blob | null> {
+  try {
+    return await capturePhotorealPng();
+  } catch (error) {
+    if (isAbortError(error) && (!photorealActive() || !photorealStats()?.presented)) return null;
+    throw error;
+  }
+}
+
+/** The viewport in the device pixels Render mode traces it at. */
+export function photorealViewportSize(): PhotorealExportSize | null {
+  const canvas = registration?.renderer.getCanvas();
+  return canvas ? photorealTraceSize(canvas) : null;
+}
+
+/** The Render worker's limits for a still, once Render mode has started. */
+export function photorealExportLimits(): PhotorealExportLimits | null {
+  return session?.exportLimits() ?? null;
+}
+
+/**
+ * Render a fixed-size still of the current view (#12437), starting Render
+ * mode first if it is off. The viewport keeps its own Render image unless the
+ * still commits changes it lacks, which restarts the viewport's trace.
+ */
+export function exportPhotorealStill(
+  size: PhotorealExportSize,
+  alpha: boolean,
+  onProgress: (progress: PhotorealExportProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => current.exportStill(size, alpha, onProgress, signal));
+}
+
+/**
+ * Render a video (#12438), one sampled camera per frame, as `exportPhotorealStill`
+ * renders a still.
+ */
+export function exportPhotorealVideo(
+  size: PhotorealExportSize,
+  frames: readonly CameraViewpoint[],
+  video: Omit<PhotorealAnimation, 'cameras'>,
+  onProgress: (progress: PhotorealExportProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => {
+    const cameras = photorealVideoCameras(frames, registration?.renderer.getCamera().getLensShift() ?? { x: 0, y: 0 });
+    return current.exportStill(size, false, onProgress, signal, { ...video, cameras });
+  }, () => {
+    if (!frames.length) throw new Error('Render video export needs a camera per frame.');
+  });
+}
+
+async function exportPhotoreal(
+  size: PhotorealExportSize,
+  signal: AbortSignal | undefined,
+  run: (session: PhotorealSession) => Promise<Blob>,
+  validate?: () => void,
+): Promise<Blob> {
+  signal?.throwIfAborted();
+  // A size no device takes (a fraction, below the minimum) is refused before Render mode starts.
+  const shape = photorealExportSizeProblem(size, PHOTOREAL_UNKNOWN_LIMITS);
+  if (shape) throw new PhotorealExportSizeError(shape, PHOTOREAL_UNKNOWN_LIMITS);
+  validate?.();
+  const ticket = generation; // a stop, then another start, must not revive this export
+  // Stop works while Render mode starts; the start itself carries on.
+  let detach = () => {};
+  const aborted = signal && new Promise<never>((_, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    detach = () => signal.removeEventListener('abort', onAbort);
+  });
+  try {
+    await (aborted ? Promise.race([startPhotorealAttempt(), aborted]) : startPhotorealAttempt());
+  } finally {
+    detach();
+  }
+  if (!session || generation !== ticket) throw new DOMException('Render mode stopped before the export started.', 'AbortError');
+  const limits = session.exportLimits();
+  const problem = limits && photorealExportSizeProblem(size, limits);
+  if (problem) throw new PhotorealExportSizeError(problem, limits);
+  return run(session);
+}
+
+type AutomationHandle = {
+  start: typeof startPhotoreal; stop: typeof stopPhotoreal; stats: typeof photorealStats; exportStill: typeof exportPhotorealStill;
+};
 
 /** Register the viewport's renderer; returns the unregister function. */
 export function registerPhotorealHost(
@@ -211,7 +322,7 @@ export function registerPhotorealHost(
   if (registration) endSession(false);
   parking.clear();
   registration = entry;
-  const handle: AutomationHandle = { start: startPhotoreal, stop: stopPhotoreal, stats: photorealStats };
+  const handle: AutomationHandle = { start: startPhotoreal, stop: stopPhotoreal, stats: photorealStats, exportStill: exportPhotorealStill };
   const global = globalThis as { __ifcLitePhotoreal?: AutomationHandle };
   global.__ifcLitePhotoreal = handle;
   notify();

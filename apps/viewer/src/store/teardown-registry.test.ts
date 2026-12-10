@@ -59,6 +59,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'drawing2DPhase', 'drawing2DProgress', 'drawing2DStatus', 'drawing2DSvgContent',
   'editEnabled', 'editingZone', 'error',
   'expandedTaskGlobalIds', 'ganttPanelVisible', 'generateScheduleDialogOpen',
+  'elementOpacity', // #13179 viewer-only opacity is keyed by the outgoing models' global ids
   'colorPresentationRevision', 'geometryProgress', 'geometryStreamingActive', 'geometryUpdateTick', 'ghostExceptEntities',
   'hiddenEntities', 'hierarchyBasketSelection', 'hoverState',
   'hoveredTaskGlobalId', 'idsActiveEntityId', 'idsActiveSpecificationId', 'idsColorRevision', 'idsError',
@@ -122,6 +123,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'modelTagAssignments', 'modelTagView', // #4215 model tags: assignments and the Models-section view die with the federation, definitions survive
   'modelPlacement', 'repositionNudge', 'repositionOpen', 'placementStaleMeasurements', // #4226 workspace placement lifecycle
   'activeModelId', 'activeStorey', 'basketVisibilityOwned', 'classFilter',
+  'elementOpacity', // #13179 viewer-only opacity is keyed by the outgoing models' global ids
   'contextMenu', 'geometryResult', 'ghostExceptEntities', 'hiddenEntities',
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
   'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
@@ -175,6 +177,7 @@ const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
   'flowArtifacts', 'flowProgress', 'flowRunWarnings', // #6612 transient run evidence names the outgoing model inputs
   'activeModelId', 'activeStorey', 'annotation2DCursorPos', 'classFilter',
   'cloudAnnotation2DPoints', 'cloudAnnotations2D', 'contextMenu', 'drawing2DDisplayOptions', 'geometryResult',
+  'elementOpacity', // #13179 viewer-only opacity is keyed by the outgoing models' global ids
   'ghostExceptEntities', 'hiddenEntities',
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
   'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
@@ -274,6 +277,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'editEnabled', 'editingZone', 'error',
   'expandedTaskGlobalIds', 'ganttPanelVisible', 'generateScheduleDialogOpen',
   'colorPresentationRevision', 'geometryProgress', 'geometryResult', 'geometryStreamingActive', 'geometryUpdateTick',
+  'elementOpacity', // #13179 viewer-only opacity is keyed by the outgoing models' global ids
   'ghostExceptEntities', 'hiddenEntities', 'hierarchyBasketSelection',
   'hoverState', 'hoveredTaskGlobalId', 'idsActiveEntityId', 'idsActiveSpecificationId',
   'idsColorRevision', // #6373 report colours' paint-channel claim

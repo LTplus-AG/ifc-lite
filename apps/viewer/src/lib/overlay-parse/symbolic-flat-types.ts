@@ -94,8 +94,18 @@ export interface FlatSymbolic {
   /** Direct fill item ID; zero means unavailable, never a matching wildcard. */
   fillGeometryItem: Uint32Array;
   fillWorldY: Float32Array;
-  /** Bit 0 = `hasHatching`. One per fill. */
+  /**
+   * Bit 0 = `hasHatching`, bit 1 = `hasSolid` (an authored flat colour), bit 2 =
+   * `hasBackground` (a hatched fill's colour under its lines, in
+   * {@link FlatSymbolic.fillBackground}). No bit 0 or 1: the fill has no style
+   * and `fillColor` is only a default. One per fill.
+   */
   fillFlags: Uint8Array;
+  /**
+   * RGBA of the colour under a hatch, 4 floats per fill; read only where bit 2
+   * of `fillFlags` is set. Absent from a stream built before it existed.
+   */
+  fillBackground?: Float32Array;
   fillType: Uint16Array;
 }
 

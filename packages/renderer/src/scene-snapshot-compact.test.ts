@@ -125,8 +125,8 @@ const load = (): MeshData[] => [
   ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }, { expressId: 13, at: [4, 0, 0], color: BLUE }]),
 ];
 
-async function newScene(): Promise<Scene> {
-  const scene = new Scene();
+async function newScene(canPickSnapshot: (withInstanced: boolean) => boolean = () => true): Promise<Scene> {
+  const scene = new Scene(undefined, canPickSnapshot);
   scene.setQuantizedBatches(true);
   await loadCompactPages();
   return scene;
@@ -423,6 +423,59 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     assert.ok(target.getBatchedMeshes().length > n1);
     target.clearFlatGeometryForRebuild([], new Set([1]));
     assert.deepEqual([target.hasDirectSnapshot(), target.getBatchedMeshes().length], [false, 0]);
+  });
+
+  it('#12979 refuses a direct commit if a finalize replaced an adopted colour batch', async () => {
+    const gpu = fakeGpu();
+    const source = (await coldLoad([triangle(11, 0, RED), triangle(12, 2, BLUE)], gpu)).captured!;
+    const target = await newScene();
+    const adoption = target.adoptSceneSnapshot(await roundTrip(source.snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption);
+    target.queueMeshes([triangle(900, 4, RED)]);
+    flushAll(target, gpu);
+    await target.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+    assert.deepEqual(ids(target.getBatchedMeshes()), [12, 900], 'finalize replaced the adopted red batch');
+
+    const rev = target.getPickGeometryRevision();
+    assert.equal(target.commitDirectSnapshot(adoption), false);
+    assert.equal(target.getPickGeometryRevision(), rev);
+    assert.equal(target.hasDirectSnapshot(), false);
+    target.abandonSceneSnapshot(adoption);
+    assert.deepEqual(target.getBatchedMeshes(), [], 'the caller can abandon the incomplete adoption');
+  });
+
+  it('#12979 keeps hydration available when lane picking is unavailable', async () => {
+    const gpu = fakeGpu();
+    const original = [triangle(11, 0, RED), triangle(12, 2, BLUE)];
+    const snapshot = await roundTrip((await coldLoad(original, gpu)).captured!.snapshot);
+    for (const withInstanced of [false, true]) {
+      let readinessRequests = 0;
+      const target = await newScene((instanced) => {
+        assert.equal(instanced, withInstanced);
+        readinessRequests++;
+        return false;
+      });
+      const adoption = target.adoptSceneSnapshot(snapshot, gpu.device, gpu.pipeline);
+      assert.ok(adoption);
+      if (withInstanced) target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+      assert.equal(target.commitDirectSnapshot(adoption), false);
+      assert.equal(readinessRequests, 1);
+      assert.equal(target.hasDirectSnapshot(), false);
+      assert.equal(target.hydrateSceneSnapshot(adoption, original), true);
+      assert.deepEqual(ids(target.getBatchedMeshes()), [11, 12]);
+    }
+  });
+
+  it('#12979 refuses GPU-only batches whose ids do not fit the lane pick format', async () => {
+    const gpu = fakeGpu();
+    const mesh = triangle(0x40000001, 0, RED);
+    const snapshot = await roundTrip((await coldLoad([mesh], gpu)).captured!.snapshot);
+    const target = await newScene();
+    const adoption = target.adoptSceneSnapshot(snapshot, gpu.device, gpu.pipeline);
+    assert.ok(adoption);
+    assert.equal(target.commitDirectSnapshot(adoption), false);
+    assert.equal(target.hasDirectSnapshot(), false);
+    assert.equal(target.hydrateSceneSnapshot(adoption, [mesh]), true);
   });
 
   it('prunes only evicted models on federated rebuild when a multi-model direct snapshot spans {0, 1}', async () => {

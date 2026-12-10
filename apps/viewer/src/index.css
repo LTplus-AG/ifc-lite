@@ -907,7 +907,7 @@ body {
   transition: transform 120ms ease;
 }
 
-[data-state="closed"] > .inspector-chevron {
+[data-state="closed"] .inspector-chevron {
   transform: rotate(-90deg);
 }
 

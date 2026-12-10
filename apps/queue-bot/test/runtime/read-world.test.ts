@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
+import { isQueueLabelled } from '../../src/core/order.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
@@ -51,6 +52,40 @@ function comment(id: number, body: string, login = 'maintainer', at = '2026-12-0
 }
 
 describe('readWorld', () => {
+  it('admits only current labels applied by an authorized maintainer', async () => {
+    const { gh, client } = harness();
+    const applied = (login: string | null, name = 'queue') => ({
+      __typename: 'LabeledEvent' as const,
+      label: { name },
+      actor: login === null ? null : { login },
+    });
+    const removed = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue' } };
+    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ filteredCount: nodes.length, nodes });
+    scriptRepo(gh, { prs: [
+      rawPr(1, { timelineItems: events(applied('LouisTrue')) }),
+      rawPr(2, { timelineItems: events(applied('other-writer')) }),
+      rawPr(3, { timelineItems: events(applied('louistrue'), removed, applied('other-writer')) }),
+      rawPr(4, { timelineItems: events(applied('other-writer'), removed, applied('louistrue')) }),
+      rawPr(5, { timelineItems: events(applied(null)) }),
+      rawPr(6, { timelineItems: events(applied('louistrue'), removed) }),
+      rawPr(7, { timelineItems: events() }),
+      rawPr(8, {
+        labels: { nodes: [{ name: 'mergify-trial' }, { name: 'queue:hold' }] },
+        timelineItems: events(applied('other-writer', 'mergify-trial')),
+      }),
+      rawPr(9, {
+        labels: { nodes: [{ name: 'mergify-trial' }] },
+        timelineItems: events(applied('louistrue', 'mergify-trial')),
+      }),
+    ] });
+    // PR 7's complete history has no `queue` event, so its provenance is read from REST (also empty).
+    gh.on('GET', `${API}/issues/7/events`, { status: 200, body: [] });
+    const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([1, 4, 9]);
+    expect(gh.calls('GET', /\/issues\/\d+\/events$/).map((c) => c.path)).toEqual([`${API}/issues/7/events`]);
+    expect(world.prs.find((pr) => pr.number === 8)?.labels).toEqual(['queue:hold']);
+  });
+
   it('reads every queued PR when GitHub times out on world pages larger than five', async () => {
     const { gh, client } = harness();
     const prs = Array.from({ length: 43 }, (_, index) => rawPr(index + 1));

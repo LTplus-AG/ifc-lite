@@ -15,9 +15,11 @@
 
 import { isPhotorealExcludedType, visibleMergedMesh } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
-import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
-import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+import { mixWord, PhotorealSignature } from './photoreal-signature.js';
+import { MaterialTable, type PhotorealMaterialInput, type SurfaceOptics } from './photoreal-materials.js';
+import { copyInstancedPiece, instancedAnchorSample } from './photoreal-instanced-copy.js';
 import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
@@ -60,6 +62,8 @@ export interface PhotorealSceneData {
 
 export interface PhotorealSceneSource {
   iterateMeshData(): Iterable<MeshData>;
+  iterateFlatMeshData?(): Iterable<MeshData>;
+  iterateInstancedPieces?(): Iterable<SceneInstancedPiece>;
 }
 
 export interface PhotorealVisibility {
@@ -70,13 +74,16 @@ export interface PhotorealVisibility {
    * The name-based preset for one piece (#12436). Never asked about a
    * colour-merged batch: it has many owners and no single material.
    */
-  materialPreset?: (md: MeshData) => PhotorealPresetId | undefined;
+  materialPreset?: (md: Pick<MeshData, 'expressId' | 'materialId'>) => PhotorealPresetId | undefined;
+  surfaceOptics?: (expressId: number, appearanceStyleId: number) => SurfaceOptics | undefined;
 }
+
+type CollectedPiece = MeshData | SceneInstancedPiece;
 
 interface PendingGroup {
   material: PhotorealMaterialInput;
   key: string;
-  pieces: MeshData[];
+  pieces: CollectedPiece[];
   /** Hash over the pieces' own hashes, in order. */
   hash: number;
   vertices: number;
@@ -92,41 +99,6 @@ interface PendingGroup {
  */
 const ANCHOR_REUSE_M = 1000;
 
-interface MaterialEntry {
-  r: number; g: number; b: number; a: number;
-  metallic: number | undefined;
-  roughness: number | undefined;
-  preset: PhotorealPresetId | undefined;
-  material: PhotorealMaterialInput;
-  key: string;
-}
-
-/**
- * One collect's Render materials by appearance. A key string per piece per
- * walk was GC pressure, and a memo kept per piece across walks held heap for
- * as long as the geometry lived (#12593): this allocates per distinct
- * material and is dropped with the collect.
- */
-class MaterialTable {
-  private readonly entries = new Map<number, MaterialEntry[]>();
-
-  get(md: MeshData, preset?: PhotorealPresetId): MaterialEntry {
-    const color = md.color;
-    const r = color[0], g = color[1], b = color[2], a = color[3];
-    const metallic = md.material?.metallic, roughness = md.material?.roughness;
-    const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
-    let bucket = this.entries.get(hash);
-    if (bucket) for (const e of bucket) {
-      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness && e.preset === preset) return e;
-    }
-    const material: PhotorealMaterialInput = { color, metallic, roughness, preset };
-    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
-    if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
-    bucket.push(entry);
-    return entry;
-  }
-}
-
 /** The same filter the collector applies: what Render traces of this piece. */
 function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
@@ -137,7 +109,12 @@ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): bool
   return true;
 }
 
-function hasUsableGeometry(md: MeshData): boolean {
+// Decoded instance shards contain product occurrences. Synthetic type-only jobs
+// arrive as flat meshes, where the geometryClass filter above handles them.
+const isInstancedPieceVisible = (piece: SceneInstancedPiece, v: PhotorealVisibility): boolean =>
+  !isPhotorealExcludedType(v.ownerType?.(piece.expressId)) && !v.hiddenIds?.has(piece.expressId) && (!v.isolatedIds || v.isolatedIds.has(piece.expressId));
+
+function hasUsableGeometry(md: Pick<MeshData, 'positions' | 'normals' | 'indices'>): boolean {
   const vertexCount = md.positions.length / 3;
   return vertexCount > 0 && Number.isInteger(vertexCount) && md.indices.length >= 3 && md.indices.length % 3 === 0 && md.normals.length === md.positions.length;
 }
@@ -222,8 +199,9 @@ function* collectSteps(
   visibility: PhotorealVisibility,
   reuse: PhotorealSceneData | undefined,
 ): Generator<string | void, PhotorealSceneData> {
-  const pieces: MeshData[] = [];
+  const pieces: CollectedPiece[] = [];
   const piecePresets: Array<PhotorealPresetId | undefined> = [];
+  const pieceOptics: Array<SurfaceOptics | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -231,7 +209,9 @@ function* collectSteps(
   const fingerprint = new PhotorealSignature();
 
   let work = 0;
-  for (const piece of source.iterateMeshData()) {
+  const useDirectInstancedWalk = Boolean(source.iterateFlatMeshData && source.iterateInstancedPieces);
+  const flatSource = useDirectInstancedWalk ? source.iterateFlatMeshData!() : source.iterateMeshData();
+  for (const piece of flatSource) {
     work += PIECE_WORK + pieceWords(piece);
     if (work >= WORK_PER_STEP) { work = 0; yield; }
     if (!isPhotorealVisible(piece, visibility)) continue;
@@ -239,14 +219,34 @@ function* collectSteps(
     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
     if (!md) continue;
     const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
+    const optics = !piece.entityIds?.length && piece.appearanceStyleId !== undefined
+      ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
     pieces.push(md);
+    pieceOptics.push(optics);
     piecePresets.push(preset);
-    pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
+    pieceHashes.push(fingerprint.tryAdd(md, preset, optics) ?? (yield* fingerprint.add(md, preset, optics)));
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
     minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
     minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+  }
+
+  if (useDirectInstancedWalk) {
+    for (const piece of source.iterateInstancedPieces!()) {
+      yield;
+      if (!isInstancedPieceVisible(piece, visibility)) continue;
+      if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
+      const preset = visibility.materialPreset?.(piece);
+      const optics = piece.appearanceStyleId !== undefined
+        ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
+      pieces.push(piece);
+      pieceOptics.push(optics);
+      piecePresets.push(preset);
+      pieceHashes.push(yield* fingerprint.addInstanced(piece, preset, optics));
+      const [wx, wy, wz] = instancedAnchorSample(piece);
+      minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minY = Math.min(minY, wy); maxY = Math.max(maxY, wy); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
+    }
   }
 
   // The walk is done: the caller may stop here when nothing changed.
@@ -259,7 +259,7 @@ function* collectSteps(
     const md = pieces[p];
     work += PIECE_WORK;
     if (work >= WORK_PER_STEP) { work = 0; yield; }
-    const { material, key } = materials.get(md, piecePresets[p]);
+    const { material, key } = materials.get(md, piecePresets[p], pieceOptics[p]);
     let chunks = pending.get(key);
     if (!chunks) { chunks = []; pending.set(key, chunks); }
     let chunk = chunks[chunks.length - 1];
@@ -331,22 +331,23 @@ function* collectSteps(
         const dy = (md.origin?.[1] ?? 0) - anchor[1];
         const dz = (md.origin?.[2] ?? 0) - anchor[2];
         const src = md.positions;
-        for (let start = 0; start < src.length; start += COPY_WORDS_PER_STEP) {
-          const end = Math.min(start + COPY_WORDS_PER_STEP, src.length);
-          for (let k = start; k < end; k += 3) {
-            const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
-            positions[v * 3 + k] = x;
-            positions[v * 3 + k + 1] = y;
-            positions[v * 3 + k + 2] = z;
-            if (x < gx0) gx0 = x;
-            if (x > gx1) gx1 = x;
-            if (y < gy0) gy0 = y;
-            if (y > gy1) gy1 = y;
-            if (z < gz0) gz0 = z;
-            if (z > gz1) gz1 = z;
+        if ('linear' in md) {
+          const b: [number, number, number, number, number, number] = [gx0, gy0, gz0, gx1, gy1, gz1];
+          yield* copyInstancedPiece(md, positions, normals, v * 3, dx, dy, dz, b, COPY_WORDS_PER_STEP);
+          [gx0, gy0, gz0, gx1, gy1, gz1] = b;
+        } else {
+          for (let start = 0; start < src.length; start += COPY_WORDS_PER_STEP) {
+            const end = Math.min(start + COPY_WORDS_PER_STEP, src.length);
+            for (let k = start; k < end; k += 3) {
+              const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
+              positions[v * 3 + k] = x; positions[v * 3 + k + 1] = y; positions[v * 3 + k + 2] = z;
+              if (x < gx0) gx0 = x; if (x > gx1) gx1 = x;
+              if (y < gy0) gy0 = y; if (y > gy1) gy1 = y;
+              if (z < gz0) gz0 = z; if (z > gz1) gz1 = z;
+            }
+            normals.set(md.normals.subarray(start, end), v * 3 + start);
+            if (end < src.length) yield;
           }
-          normals.set(md.normals.subarray(start, end), v * 3 + start);
-          if (end < src.length) yield;
         }
         const base = v;
         const idx = md.indices;

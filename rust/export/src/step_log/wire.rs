@@ -135,6 +135,9 @@ pub struct LogMutation {
     /// `PropertyValueType` (0 = String … 10 = List).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_type: Option<f64>,
+    /// Explicit `IfcValue` wrapper (e.g. `"IfcText"`), when declared on the wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) data_type: Option<String>,
     /// `QuantityType` (0 = Length … 6 = Number).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity_type: Option<f64>,
@@ -162,6 +165,7 @@ impl LogMutation {
             old_value: None,
             new_value: None,
             value_type: None,
+            data_type: None,
             quantity_type: None,
             unit: None,
             attribute_name: None,

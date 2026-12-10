@@ -54,10 +54,24 @@ export function messageOf(body: unknown): string | undefined {
 }
 
 export function nextLink(link: string | null, apiBase: string): string | undefined {
+  return linkRel(link, 'next', apiBase);
+}
+
+/**
+ * The URL of one `Link` header relation (`next`, `prev`, `last`, ...), or
+ * undefined when it is absent or points outside `apiBase` (a forged or
+ * redirected link must never receive the installation token).
+ */
+export function linkRel(link: string | null, rel: string, apiBase: string): string | undefined {
   if (!link) return undefined;
   for (const part of link.split(',')) {
-    const match = /<([^>]+)>;\s*rel="next"/.exec(part);
-    if (match) return match[1].startsWith(apiBase) ? match[1] : undefined;
+    const match = /<([^>]+)>;\s*rel="([^"]+)"/.exec(part);
+    if (!match || !match[2].split(/\s+/).includes(rel)) continue;
+    return isUnder(match[1], apiBase) ? match[1] : undefined;
   }
   return undefined;
+}
+
+function isUnder(url: string, apiBase: string): boolean {
+  return url === apiBase || url.startsWith(apiBase.endsWith('/') ? apiBase : `${apiBase}/`) || url.startsWith(`${apiBase}?`);
 }

@@ -133,3 +133,43 @@ it('rejects a canvas from another viewport instead of returning the wrong image 
     assert.equal(warnings.mock.callCount(), 1);
   } finally { warnings.mock.restore(); await h.dispose(); }
 });
+
+it('renders report captures without the user\'s per-element transparency (#13179)', async () => {
+  const h = await captureLifecycle(2);
+  try {
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.3]]) });
+    const before = h.frames.length;
+    h.renderer.requestRender(); h.step();
+    assert.ok(h.frames.length > before, 'an ordinary frame rendered');
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.3]]), 'ordinary frames show it');
+    const capture = captureEntityViewportFrame(h.renderer, { ids: new Set([7]), mode: 'ghost', clearColor: [0, 0, 0, 1] });
+    await h.flush();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'the captured ids must not come out faded');
+    h.step(); await h.flush();
+    await capture;
+  } finally {
+    useViewerStore.setState({ elementOpacity: new Map() });
+    await h.dispose();
+  }
+});
+
+it('leaves transparency to X-Ray and clash highlights while on (#13179)', async () => {
+  const h = await captureLifecycle(2);
+  try {
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9]]) });
+    h.params.ghostExceptEntitiesRef.current = new Set([7]);
+    h.renderer.requestRender(); h.step();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'the X-Ray focus stays solid and its context ghosts');
+    h.params.ghostExceptEntitiesRef.current = null;
+    h.renderer.requestRender(); h.step();
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.9]]), 'back once X-Ray is off');
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9], [8, 0.5]]) });
+    h.params.clashHighlightColorsRef.current = new Map([[7, [1, 0, 0, 1]]]);
+    h.renderer.requestRender(); h.step();
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[8, 0.5]]), 'the clash pair stays solid, other fades stay');
+    h.params.clashHighlightColorsRef.current = null;
+  } finally {
+    useViewerStore.setState({ elementOpacity: new Map() });
+    await h.dispose();
+  }
+});

@@ -204,7 +204,7 @@ export function FlowPanel() {
             </optgroup>
           )}
         </select>
-        <button type="button" className={button} onClick={onNew}>{t('flowPanel.new')}</button>
+        <button type="button" className={button} onClick={onNew}>{t('common.new')}</button>
         <FlowExamplePicker onOpen={onOpenExample} />
         <AssistantAction />
         <button type="button" className={button} onClick={() => fileInput.current?.click()}>{t('flowPanel.import')}</button>
@@ -218,9 +218,9 @@ export function FlowPanel() {
         {flowDoc && !isContributedOpen && (
           <>
             <button type="button" className={button} onClick={() => download(flowDoc.name, flowToJson(flowDoc))}>{t('flowPanel.export')}</button>
-            <button type="button" className={button} disabled={!flowDirty} onClick={saveFlow}>{t('flowPanel.save')}</button>
+            <button type="button" className={button} disabled={!flowDirty} onClick={saveFlow}>{t('common.save')}</button>
             <FlowStartupPreference />
-            <button type="button" className={button} onClick={onDelete}>{t('flowPanel.delete')}</button>
+            <button type="button" className={button} onClick={onDelete}>{t('common.delete')}</button>
             <span className="text-muted-foreground">{flowDirty ? t('flowPanel.unsaved') : t('flowPanel.saved')}</span>
           </>
         )}
@@ -236,7 +236,7 @@ export function FlowPanel() {
             </fieldset>
             {view === 'editor' && (
               <button type="button" className={`${FLOW_PRIMARY_BUTTON} inline-flex items-center gap-1`} disabled={!canRun} onClick={() => void run()} title={activeModelId ? t('flowPanel.runHint') : t('flowPanel.noModel')}>
-                <Play className="h-3 w-3" aria-hidden="true" />{flowRunning ? t('flowPanel.running') : t('flowPanel.run')}
+                <Play className="h-3 w-3" aria-hidden="true" />{flowRunning ? t('flowPanel.running') : t('common.run')}
               </button>
             )}
             <FlowPublishButton registry={registry} lastRun={lastRun} lastError={lastError} />

@@ -178,7 +178,7 @@ Only a job's own conclusion counts. A viewer shard retrying inside its job (`CI_
 - **Bounded landing.** `batch_timeout_min` never drops a batch that has started landing (it would leave `main` on an intermediate tree for no reason); the refusal bound above and `LANDING_TIMEOUT_MS` (15 min) limit its merges instead: the batch is dropped when 15 min pass with no landed entry, and each landed entry and each safety resume restarts that window. A green batch with nothing merged yet still times out if a pending PR-side check holds it past `batch_timeout_min` + 15 min grace.
 - **A stacked failure waits for the batch below.** A stacked batch contains every PR below it, so its red job may be theirs. Its failure is judged only once the batch below has passed; if that one fails, the stacked batch is dropped unjudged (no eject, no outcome), and `batch_timeout_min` bounds the wait. This applies to single-PR stacks too, and is what keeps bisect from ejecting an innocent PR: the singles are stacked, so all of them contain a culprit at the bottom.
 - **Bisection.** A real (`pr`) failure of a batch with several unmerged PRs ejects nobody. Each PR gets a bisect group (`EntryMemory.group`) and they go back to the front of the queue in their original order (they keep their readiness time). Up to `batching.parallel` PRs, each is its own group, so the stack retests them all at once, each on the one before; a larger batch is halved. A group that fails again is split again, and a group of one that fails is ejected as before. The failed batch counts no outcome; the culprit counts one `failed`, each innocent PR one `merged`. Flake and infra handling is unchanged for any size.
-- **Conflicts** while building eject only the conflicting PR after validating the batch base and preceding prefix; if the base or a prefix entry changed before the next tick, the batch is dropped and rebuilt without ejecting it.
+- **Conflicts** are judged after validating the batch base and preceding prefix. A ready PR that conflicts after unmerged queue entries waits for that prefix or main to change. The Queue check names those earlier PRs. A conflict on main still ejects the conflicting head. A stale build result is discarded.
 - **Crash safety.** Unchanged: each `mergeEntry` is journalled and keyed `(batchId, pr, headSha)`. A merge in flight at a restart is recovered with the `expectedBaseSha` the journal holds (the previous entry's commit): landed with the recorded tree on that parent → recorded, and the next tick merges the next entry; not landed and nothing moved → resent once through the checked path; anything else → safety pause. Tested in `test/runtime/batch-merge.test.ts`.
 - **Display.** `Queue` checks name the batch's members: `Testing in queue/main/b-0012 with #1, #2, #3`, `Merging from queue/main/b-0012 (2 of 3)`. `/queue status` prints the batch size and the failure rate behind it; `/status` lists each batch's PRs.
 
@@ -240,6 +240,48 @@ node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, a
 ## Commands and Grok budgets (C-6, G-5)
 
 Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
+
+### Queue admission
+
+A queue label counts only if the latest GitHub label event for it was applied
+by a login in the policy's `maintainers` list. Agents operating through that
+account can label PRs on its behalf. A label applied by another writer, or one
+whose history cannot be verified, does not admit the PR. A maintainer can
+remove and reapply the queue label to authorize it. Holds and the normal
+readiness gates still apply.
+
+The world query reads the label events with `timelineItems(last: 100)`, but
+GitHub can return fewer nodes than the connection's `filteredCount` (label
+events only; `totalCount` counts every timeline item) with both page flags
+false: on #12042 it returned the 47 oldest of 56 label events and dropped the
+newest `queue`. `src/github/label-provenance.ts` trusts that slice only when
+`nodes.length === filteredCount`, every node is a readable label event (a
+null node may be the newest event), neither page flag is set, and every
+applied queue label has an event in it. Otherwise the verdict comes from:
+
+1. the verdict cached for that PR in the command cursor (`heads[pr].labelEvents`),
+   while `filteredCount` is unchanged, so no label event happened since; or
+2. `GET /issues/{pr}/events`: page one, then from the `last` page backwards
+   along `prev`, at most 10 pages, until each applied queue label's newest
+   `labeled`/`unlabeled` event is found. These reads are never conditional: page
+   one's ETag can outlive a new event on a later page, and a 304 can omit `Link`.
+   A "last" page that itself links `next` means events landed mid-walk, so the
+   PR stays unresolved this tick. A label not found within 10 pages is denied
+   (and that denial is cached).
+
+The REST reads run after the tick's essential reads (commands, queue refs,
+runs, switches), only for readiness-eligible PRs (not drafts, held or other-base
+PRs outside a batch), active batch members first, at most 24 requests per tick,
+and never below the 10-request queue-action reserve. A PR left unresolved
+(deferred, REST error) is never admitted: if it was already queued (batch member
+or queue entry) it keeps its label and place but readiness holds it as pending
+(`label-provenance`), so a batch holds its merge instead of ejecting it. That
+hold never masks a real block (changes requested still ejects), and a
+speculative conflict with the queue prefix still defers. Any other unresolved
+queue label is dropped. Rate limits still fail the tick.
+Separately, the client's ETag store keeps each page's `Link` header and
+restores it on a 304 that omits it (a 304 that carries one replaces the stored
+link), so `paginate()` keeps its current next links.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

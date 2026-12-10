@@ -38,6 +38,7 @@ const VISIBILITY_FIELDS = {
   hiddenEntities: ['hidden'],
   isolatedEntities: ['isolation'],
   ghostExceptEntities: ['ghost'],
+  elementOpacity: [], // #13179 see-through, not hidden; Reset Colors / Reset transparency clear it.
   visibilityRevision: [], // Invalidation counter, not a hiding mechanism.
   classFilter: ['classFilter'],
   typeVisibility: ['typeVisibility'],

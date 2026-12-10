@@ -77,7 +77,7 @@ export function BCFDraftReconcile({ batch, onChange }: { batch: DraftBatch; onCh
               </span>
               {reconciliationChanges(topic) > 0 && (
                 <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={flight.busy} onClick={() => void apply(topic.topicGuid)}
-                  aria-label={t('bcfDrafts.reconcile.applyTo', { title: title(topic.topicGuid) })}>{t('bcfDrafts.reconcile.apply')}</Button>
+                  aria-label={t('bcfDrafts.reconcile.applyTo', { title: title(topic.topicGuid) })}>{t('common.apply')}</Button>
               )}
             </div>
           ))}

@@ -7,6 +7,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { objectIdentity } from '../utils/objectIdentity.js';
 
 let globalRendererRef: RefObject<Renderer | null> | null = null;
+const unconfiguredRenderers = new WeakSet<Renderer>();
 const rendererRefListeners = new Set<() => void>();
 export function subscribeGlobalRenderer(listener: () => void): () => void {
   rendererRefListeners.add(listener);
@@ -14,11 +15,29 @@ export function subscribeGlobalRenderer(listener: () => void): () => void {
 }
 
 /**
- * Set the global renderer reference (called by ViewportContainer)
+ * Set the global renderer reference (called by ViewportContainer / Viewport).
+ * Pass `{ awaitingConfiguration: true }` when scene policy (chunking/LOD) will
+ * be configured asynchronously after `renderer.init()` resolves.
  */
-export function setGlobalRendererRef(ref: RefObject<Renderer | null> | null): void {
+export function setGlobalRendererRef(
+  ref: RefObject<Renderer | null> | null,
+  options?: { awaitingConfiguration?: boolean },
+): void {
   globalRendererRef = ref;
+  const current = ref?.current;
+  if (current && options?.awaitingConfiguration) unconfiguredRenderers.add(current);
   for (const listener of rendererRefListeners) listener();
+}
+
+/** Signal that scene policy configuration (chunking/LOD) has finished for `renderer`. */
+export function markGlobalRendererConfigured(renderer: Renderer): void {
+  unconfiguredRenderers.delete(renderer);
+  for (const listener of rendererRefListeners) listener();
+}
+
+/** True once `renderer` has completed Viewport policy setup (or did not opt into deferred setup). */
+export function isGlobalRendererConfigured(renderer: Renderer): boolean {
+  return !unconfiguredRenderers.has(renderer);
 }
 
 /**
@@ -43,4 +62,36 @@ export function readInstancedMembershipRevision(): string {
   if (!count) return '';
   const revision = scene?.getInstancedEntityRevision?.() ?? renderer?.getPickGeometryRevision?.() ?? count;
   return `${objectIdentity(renderer)}:${revision}`;
+}
+
+let globalCanvasRef: RefObject<HTMLCanvasElement | null> | null = null;
+/**
+ * Set the global canvas reference (called by ViewportContainer)
+ */
+export function setGlobalCanvasRef(ref: RefObject<HTMLCanvasElement | null>): void {
+  globalCanvasRef = ref;
+}
+
+/**
+ * Get the live viewport canvas (for anything outside the viewport tree that
+ * needs its CSS layout size, e.g. the to-scale PDF export deriving the scale
+ * the viewport is currently displaying at, #2042).
+ *
+ * Read `clientHeight`/`clientWidth`, never `width`/`height`. The attributes are
+ * the BACKING STORE size, which is conventionally `css * devicePixelRatio`, and
+ * reading them for a physical-size derivation is wrong by exactly that ratio on
+ * a Retina display. Since #5383 the renderer does scale this canvas's backing
+ * store by the pixel ratio, so a caller that reached for `width` reports a
+ * scale off by that ratio, and nothing about the resulting PDF looks wrong.
+ */
+export function getGlobalCanvas(): HTMLCanvasElement | null {
+  return globalCanvasRef?.current ?? null;
+}
+
+/**
+ * Clear the global references (called on unmount to prevent memory leaks)
+ */
+export function clearGlobalRefs(): void {
+  globalCanvasRef = null;
+  setGlobalRendererRef(null);
 }

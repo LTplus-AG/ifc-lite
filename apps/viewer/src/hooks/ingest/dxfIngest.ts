@@ -46,29 +46,17 @@
  * following the anchor.
  */
 
-import { importDxf, parseDxf, convertDxfToUnderlay } from '@ifc-lite/drawing-2d';
+import type { DxfUnderlay } from '@ifc-lite/drawing-2d';
+import { loadDrawing2DHeavy, type Drawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import { resolveDxfExportGeoreference } from '@/hooks/dxfExportGeoref';
+export { isDxfFileName, splitDxfFiles } from './dxfSniff';
 
 import type { DxfReferenceFrame } from '../dxfReferencePlane';
 export interface DxfIngestOptions { referenceFrame?: DxfReferenceFrame; units?: 'm' | 'mm' | 'cm' | 'ft' | 'in' }
 const METERS_PER_UNIT = {m:1,mm:0.001,cm:0.01,ft:0.3048,in:0.0254};
-
-export function isDxfFileName(name: string): boolean {
-  return name.toLowerCase().endsWith('.dxf');
-}
-
-/** Partition a picked/dropped file list into DXF underlays and model files. */
-export function splitDxfFiles(files: File[]): { dxfFiles: File[]; modelFiles: File[] } {
-  const dxfFiles: File[] = [];
-  const modelFiles: File[] = [];
-  for (const file of files) {
-    (isDxfFileName(file.name) ? dxfFiles : modelFiles).push(file);
-  }
-  return { dxfFiles, modelFiles };
-}
 
 /** Parse one DXF file and register it as a reference underlay. */
 export async function ingestDxfFile(file: File, options: DxfIngestOptions = {}): Promise<string | null> {
@@ -82,12 +70,22 @@ export async function ingestDxfFile(file: File, options: DxfIngestOptions = {}):
     return null;
   }
 
-  return ingestDxfText(text, file.name, capturedOptions);
+  const reader = await loadDrawing2DHeavy().catch((err: unknown) => {
+    console.error(`[dxfIngest] loading the DXF reader for "${file.name}" failed:`, err);
+    toast.error(`DXF import failed for "${file.name}": the DXF reader did not load.`);
+    return null;
+  });
+  return reader && ingestDxfText(reader, text, file.name, capturedOptions);
 }
 
 /** Parse and register an already-read DXF using the same native ingestion path. */
-export function ingestDxfText(text: string, filename: string, capturedOptions: DxfIngestOptions = {}): string | null {
-  let underlay: ReturnType<typeof importDxf>;
+export function ingestDxfText(
+  { importDxf, parseDxf, convertDxfToUnderlay }: Drawing2DHeavy,
+  text: string,
+  filename: string,
+  capturedOptions: DxfIngestOptions = {},
+): string | null {
+  let underlay: DxfUnderlay;
   try {
     if (capturedOptions.referenceFrame || capturedOptions.units) {
       const document = parseDxf(text);

@@ -228,7 +228,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                   autoFocus
                 />
                 <Button size="sm" onClick={handleAddField} disabled={!newFieldLabel.trim()}>
-                  {t('sheetsPdf.titleBlock.addButton')}
+                  {t('common.add')}
                 </Button>
                 <Button
                   size="sm"
@@ -238,7 +238,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                     setNewFieldLabel('');
                   }}
                 >
-                  {t('sheetsPdf.titleBlock.cancel')}
+                  {t('common.cancel')}
                 </Button>
               </div>
             )}
@@ -294,7 +294,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                     size="sm"
                     onClick={() => setTitleBlockLogo(null)}
                   >
-                    {t('sheetsPdf.titleBlock.removeLogo')}
+                    {t('common.remove')}
                   </Button>
                 </div>
               ) : (
@@ -387,7 +387,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                       setNewRevision({ revision: '', date: new Date().toLocaleDateString(), description: '', author: '' });
                     }}
                   >
-                    {t('sheetsPdf.titleBlock.cancel')}
+                    {t('common.cancel')}
                   </Button>
                 </div>
               </div>
@@ -426,7 +426,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t('sheetsPdf.titleBlock.done')}
+            {t('common.done')}
           </Button>
         </DialogFooter>
       </DialogContent>

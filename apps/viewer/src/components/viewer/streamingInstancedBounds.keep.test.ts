@@ -24,6 +24,7 @@ function viewport() {
   let sceneBounds: Bounds | null = null, anchor: Bounds | null = null;
   const camera = {
     fitBoundsAdaptive: () => ({ kind: 'compact' as const }),
+    getProjectionMode: () => 'perspective' as const,
     getPosition: () => ({ x: 0, y: 0, z: 10 }), getTarget: () => ({ x: 0, y: 0, z: 0 }),
     setSceneBounds: (b: Bounds | null) => { sceneBounds = b; }, getSceneBounds: () => sceneBounds,
     setOrbitAnchorBounds: (b: Bounds | null) => { anchor = b; }, getOrbitAnchorBounds: () => anchor,

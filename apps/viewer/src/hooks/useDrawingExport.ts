@@ -22,6 +22,7 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  createAnnotationTextLayer, createAnnotationFillLayer,
   gridSymbolLayerSvg,
   resolveDrawingPen,
   formatScaleFactorLabel,
@@ -100,6 +101,8 @@ export interface UseDrawingExportParams {
   drawing: Drawing2D | null;
   /** Original cut before export bounds are expanded for underlays and references. */
   sourceDrawing?: Drawing2D | null;
+  /** The preview's drawing before authored annotations expand the export bounds. */
+  placementDrawing?: Pick<Drawing2D, 'bounds' | 'geometryBounds'> | null;
   displayOptions: {
     showHiddenLines: boolean;
     scale: number;
@@ -161,6 +164,7 @@ export interface UseDrawingExportResult {
 export function createDrawingExport({
   drawing,
   sourceDrawing = drawing,
+  placementDrawing,
   displayOptions,
   sectionPlane,
   activePresetId,
@@ -275,6 +279,9 @@ export function createDrawingExport({
     }
     svg += '  </g>\n';
 
+    // 1b. AUTHORED FILL AREAS (IfcAnnotationFillArea), above cut fills and under cut outlines
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), mmToModel(0.2));
+
     // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
     svg += '  <g id="polygon-outlines">\n';
     for (const { polygon, style: { strokeColor, lineWeight }, geometry } of styledPolygons) {
@@ -343,6 +350,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }));
     svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), 1, mmToModel(0.25)); // design grid (#12776)
     svg += levelMarkersToSvg(drawing.levelMarkers, flipX, flipY, mmToModel);
     svg += elementTagsSvg(resolvedElementTags(drawing), (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(3.5));
@@ -377,7 +385,7 @@ export function createDrawingExport({
     // what is on screen.
     const resolved = resolveSheetTransform({
       sheet: activeSheet,
-      drawingBounds: sheetBoundsForDrawing(drawing),
+      drawingBounds: sheetBoundsForDrawing(placementDrawing ?? drawing),
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
@@ -444,6 +452,8 @@ export function createDrawingExport({
     }
     svg += '    </g>\n';
 
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => modelToPaper(p.x, p.y), 0.2);
+
     // Render polygon outlines
     svg += '    <g id="polygon-outlines">\n';
     for (const { polygon, style: { strokeColor, lineWeight }, geometry } of styledPolygons) {
@@ -499,6 +509,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => modelToPaper(p.x, p.y));
     svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => modelToPaper(p.x, p.y), scaleFactor, 0.25); // design grid (#12776)
     svg += sheetLevelMarkersSvg(drawing.levelMarkers, { scale: scaleFactor, offsetX: translateX, offsetY: translateY, flipX, flipY });
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
@@ -764,7 +775,9 @@ export function createDrawingExport({
     const dimensionSnapshot = writerDimensionGraphicsAt(effectiveScale, currentAxis);
     const pdfLevelMarkers = preparePdfLevelMarkers(drawing.levelMarkers, warn);
     let layout: PdfScaleLayout;
-    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? drawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);
+    // The direct PDF writer paints no authored annotation text or fills.
+    const pdfDrawing = placementDrawing ?? drawing;
+    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(pdfDrawing.geometryBounds ?? pdfDrawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);
     try { layout = computePdfSectionLayout(pdfBounds, currentAxis, effectiveScale, 10); }
     catch (err) { throw new InvalidPdfScaleError(err instanceof Error ? err.message : String(err)); }
     const mapPoint = makeSectionMapPoint(currentAxis, layout);
@@ -960,7 +973,7 @@ function useDrawingExport(params: UseDrawingExportParams): UseDrawingExportResul
   const georef = useViewerStore(s => s.georefMutations); const revision = useViewerStore(s => s.mutationVersion);
   const dimensionGraphicsAt = useExportDimensionGraphics(params.measure2DResults);
   return useMemo(() => createDrawingExport(params, { t, dimensionGraphicsAt, warn: message => toast.info(message) }), [
-    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.displayOptions, params.sectionPlane,
+    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.placementDrawing, params.displayOptions, params.sectionPlane,
     params.activePresetId, params.entityColorMap, params.overridesEnabled, params.overrideEngine, params.measure2DResults,
     params.polygonArea2DResults, params.textAnnotations2D, params.cloudAnnotations2D, params.sheetEnabled, params.activeSheet,
     params.dxfUnderlays, params.ifcDataStore, params.coordinateInfo, params.scanSection, params.isPinned, params.cachedSheetTransformRef,

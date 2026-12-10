@@ -15,7 +15,6 @@ use super::entity_index::ProcessingIndex;
 use super::job::EntityJob;
 use super::pass::PassContext;
 use crate::style::GeometryStyleInfo;
-use crate::types::mesh::MeshData;
 use ifc_lite_core::decoder::RepresentationContextCache;
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
@@ -126,33 +125,6 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// the whole model, not per chunk/part. `.map`/`.flatten_iter()` at the call
 /// site keeps the former `flat_map_iter` order; the caches are pure
 /// memoization, so meshes are byte-identical.
-/// One chunk's jobs, in job order, split for the sink: the meshes, and the
-/// source of each one's colour (#10698), the same length and order. The sink
-/// takes plain meshes, so the pairs are split here, once, and the pass emits
-/// the two lists chunk for chunk.
-pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
-    let short_chunk = jobs.len() <= 1
-        || rayon::current_num_threads() <= 1
-        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024);
-    // The serial shortcut keeps the current worker's resource scope. An
-    // outside caller must use the scheduler to observe worker-local stops.
-    if short_chunk && rayon::current_thread_index().is_some() {
-        return jobs
-            .iter()
-            .flat_map(|job| run_job(job, ctx))
-            .map(|produced| (produced.mesh, produced.style))
-            .unzip();
-    }
-    use rayon::prelude::*;
-    super::scheduling::element_tasks(jobs)
-        .map(|job| run_job(job, ctx))
-        .flatten_iter()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .map(|produced| (produced.mesh, produced.style))
-        .unzip()
-}
-
 pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::element::ProducedMesh> {
     // A job runs here under whatever lexical resource state this thread
     // already carries: a stolen job inside another caller's scope, or a worker
@@ -199,7 +171,7 @@ fn with_worker_caches<'c, T>(
 
 /// The per-job router: a fresh one at the pass scale, armed with the model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
-/// and, when enabled, the #1623 Phase 2 don't-bake plan.
+/// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
     let mut router = crate::execution::build_router(
         RouterConfig {
@@ -218,6 +190,13 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
     );
+    // A job already inside a resource scope (stolen into another caller's, or
+    // in a stopped terminal domain) can be degraded by it: keep its cuts out of
+    // the shared cells (see `run_job`).
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cache) = ctx.cut_cache.as_ref().filter(|_| !ifc_lite_geometry::resource::ambient_scope_active()) {
+        router.enable_cut_cache(cache.clone());
+    }
     if ctx.reference_openings {
         router.set_reference_openings(true);
     }

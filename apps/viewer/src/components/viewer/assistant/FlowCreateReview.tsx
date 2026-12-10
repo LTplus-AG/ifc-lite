@@ -76,7 +76,7 @@ export function FlowCreateReview() {
             </span>)}
           </li>)}</ul>
         </details>}
-        <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('assistant.none') })}</p>
+        <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('common.none') })}</p>
         {review.proposal.writers.length > 0 && <p>{t('flowAssistant.createWriters', { nodes: review.proposal.writers.join(', ') })}</p>}
         {review.proposal.unavailable.length > 0 && <p role="alert" className="rounded border border-warn-border bg-warn-surface p-2 break-words">
           {t('flowAssistant.createUnavailable', { nodes: review.proposal.unavailable.join('; ') })}</p>}

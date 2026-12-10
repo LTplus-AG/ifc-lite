@@ -98,8 +98,6 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Build checks (conformance, ratchets, bundle)',
     'Changed tests observe production',
     'Typecheck',
-    // The TypeScript 7 shadow of Typecheck: report only, not in the aggregate.
-    'Typecheck (TS7 shadow)',
     'Lint',
     // Package suites in four shards, so the 19.5 min single lane stops being
     // the frontend PR's critical path. Each shard publishes its own check run.
@@ -170,7 +168,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 73);
+  assert.equal(names.length, 72);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

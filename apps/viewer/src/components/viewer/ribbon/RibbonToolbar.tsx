@@ -14,9 +14,10 @@
  */
 
 import React, { Suspense } from 'react';
-import { ChevronDown, ChevronUp, HelpCircle, Search } from 'lucide-react';
+import { ChevronDown, ChevronUp, HelpCircle, Terminal } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { Progress } from '@/components/ui/progress';
 import { selectActiveLoadProgress } from '@/store/slices/loadingSlice';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -27,18 +28,13 @@ import { useTranslation } from '@/i18n';
 import { availableRibbonTabs } from './ribbon-tabs';
 import { isFeatureEnabled } from '@/lib/features';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
-import { ThemeSwitch } from '../ThemeSwitch';
 import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
-import { ExportChangesButton } from '../ExportChangesButton';
-import { ExtensionToolbarSlot } from '@/components/extensions/ExtensionToolbarSlot';
+import { ExportChangesButtonHost } from '../ExportChangesButtonHost';
+import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
-import { FileTab } from './tabs/FileTab';
 import { HomeTab } from './tabs/HomeTab';
-import { ElementsTab } from './tabs/ElementsTab';
-import { AnalyzeTab } from './tabs/AnalyzeTab';
 import { RibbonBand } from './RibbonBand';
-import { AuthorTab } from './tabs/AuthorTab';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
@@ -47,7 +43,11 @@ import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 
+const FileTab = lazyChunk(() => import('./tabs/FileTab').then(({ FileTab }) => ({ default: FileTab })));
 const ViewTab = lazyChunk(() => import('./tabs/ViewTab').then(({ ViewTab }) => ({ default: ViewTab })));
+const ElementsTab = lazyChunk(() => import('./tabs/ElementsTab').then(({ ElementsTab }) => ({ default: ElementsTab })));
+const AnalyzeTab = lazyChunk(() => import('./tabs/AnalyzeTab').then(({ AnalyzeTab }) => ({ default: AnalyzeTab })));
+const AuthorTab = lazyChunk(() => import('./tabs/AuthorTab').then(({ AuthorTab }) => ({ default: AuthorTab })));
 
 interface RibbonToolbarProps {
   onShowShortcuts?: () => void;
@@ -161,59 +161,55 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
         </div>
 
         {/* Extension toolbar contributions, right-aligned beside search. */}
-        <ExtensionToolbarSlot slot="toolbar.right" />
+        <DeferredExtensionToolbarSlot slot="toolbar.right" />
 
         {/* Export modified IFC… — pending-mutation affordance must stay visible
             regardless of the active tab or collapse state. */}
-        {isFeatureEnabled('export.files') && <ExportChangesButton surface="ribbon" />}
+        {isFeatureEnabled('export.files') && <ExportChangesButtonHost surface="ribbon" />}
 
-        <div className="ml-1 flex shrink-0 items-center gap-0.5 border-l border-divider pl-2">
+        <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
             tooltip={canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-xs font-normal"
-            onClick={emitOpenCommandPalette}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`${t('ribbon.commands')} ${t('ribbon.commandsShortcut')}`}
+                className="h-7 gap-1 whitespace-nowrap border border-divider px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                onClick={emitOpenCommandPalette}
+              >
+                <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <kbd className="font-mono text-2xs">{t('ribbon.commandsShortcut')}</kbd>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('ribbon.commands')} ({t('ribbon.commandsShortcut')})</TooltipContent>
+          </Tooltip>
+          <RibbonCommandSmallButton
+            commandId="pref:settings"
+            icon={Settings}
+            iconOnly
+            className="h-7 w-7 shrink-0 justify-center px-0"
+          />
+          <IconButton
+            size="icon-xs"
+            label={t('ribbon.infoAriaLabel')}
+            tooltip={t('ribbon.infoTooltip')}
+            onClick={() => onShowShortcuts?.()}
           >
-            <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('ribbon.commands')}
-            <kbd className="border border-line-strong px-1 font-mono text-2xs text-muted-foreground">{t('ribbon.commandsShortcut')}</kbd>
-          </Button>
-          <RibbonCommandSmallButton commandId="pref:settings" icon={Settings} className="h-7 w-auto shrink-0 whitespace-nowrap px-2 text-xs" />
-          <ThemeSwitch />
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t('ribbon.infoAriaLabel')}
-                onClick={() => onShowShortcuts?.()}
-              >
-                <HelpCircle className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('ribbon.infoTooltip')}</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}
-                aria-expanded={!ribbonCollapsed}
-                onClick={() => setRibbonCollapsed(!ribbonCollapsed)}
-                {...tourAnchor(TOUR_ANCHORS.ribbonCollapse)}
-              >
-                {ribbonCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}</TooltipContent>
-          </Tooltip>
+            <HelpCircle className="h-4 w-4" />
+          </IconButton>
+          <IconButton
+            size="icon-xs"
+            label={ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}
+            aria-expanded={!ribbonCollapsed}
+            onClick={() => setRibbonCollapsed(!ribbonCollapsed)}
+            {...tourAnchor(TOUR_ANCHORS.ribbonCollapse)}
+          >
+            {ribbonCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </IconButton>
         </div>
       </div>
 
@@ -221,7 +217,13 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
       {!ribbonCollapsed && (
         // Wider than the window, the band scrolls and shows a button on the edge that hides commands.
         <RibbonBand value={activeTab} ariaLabel={t('ribbon.bandAriaLabel', { tab: t(`ribbon.tab.${activeTab}`) })}>
-          {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
+          {activeTab === 'file' && (
+            <ChunkErrorBoundary label="File tab" layout="inline">
+              <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                <FileTab fileCommands={fileCommands} />
+              </Suspense>
+            </ChunkErrorBoundary>
+          )}
           {activeTab === 'home' && <HomeTab />}
           {activeTab === 'view' && (
             <ChunkErrorBoundary label="View tab" layout="inline">
@@ -230,9 +232,27 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
               </Suspense>
             </ChunkErrorBoundary>
           )}
-          {activeTab === 'elements' && <ElementsTab />}
-          {activeTab === 'analyze' && <AnalyzeTab />}
-          {activeTab === 'author' && <AuthorTab />}
+          {activeTab === 'elements' && (
+            <ChunkErrorBoundary label="Elements tab" layout="inline">
+              <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                <ElementsTab />
+              </Suspense>
+            </ChunkErrorBoundary>
+          )}
+          {activeTab === 'analyze' && (
+            <ChunkErrorBoundary label="Analyze tab" layout="inline">
+              <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                <AnalyzeTab />
+              </Suspense>
+            </ChunkErrorBoundary>
+          )}
+          {activeTab === 'author' && (
+            <ChunkErrorBoundary label="Author tab" layout="inline">
+              <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                <AuthorTab />
+              </Suspense>
+            </ChunkErrorBoundary>
+          )}
         </RibbonBand>
       )}
 

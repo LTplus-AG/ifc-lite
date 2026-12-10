@@ -19,6 +19,8 @@ import type { TranslationValue } from '../types';
 export const propertiesEn = {
   'properties.panel.occurrenceQuantitiesHeading': 'Occurrence quantities',
   'properties.panel.typeQuantitiesHeading': 'Inherited type quantities',
+  'properties.panel.setsTruncatedNotice': 'Some property or quantity sets were omitted because this element exceeded the streaming memory limit.',
+  'properties.panel.predefinedSetsOmittedNotice': 'Some predefined property sets are omitted in streaming mode.',
   'properties.propertySet.unnamed': 'Unnamed Property Set',
   'properties.quantitySet.unnamed': 'Unnamed Quantity Set',
   'properties.quantitySet.type.length': 'Length',
@@ -103,6 +105,7 @@ export const propertiesEn = {
   'properties.propertySetCard.newPsetTooltip': 'New property set (not in original model)',
   'properties.propertySetCard.hasMutationsTooltip': 'Has modified properties',
   'properties.propertySetCard.inheritedFromTypeTooltip': 'Inherited from type — edits apply to all instances of this type',
+  'properties.propertySetCard.predefinedTooltip': 'Predefined set (lining or panel): its values are attributes of the IFC record and cannot be edited here',
   'properties.propertySetCard.editedBadge': 'edited',
   'properties.propertySetCard.propertyModifiedTooltip': 'This property has been modified',
 

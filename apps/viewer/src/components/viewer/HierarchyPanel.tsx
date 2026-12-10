@@ -7,7 +7,7 @@ import { LayerGroupingControl } from './hierarchy/LayerGroupingControl';
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Building2, Layers, LayoutTemplate, FileBox, GripHorizontal, Palette, Network, Layers3, Shapes } from 'lucide-react';
+import { Search, Layers, LayoutTemplate, GripHorizontal, Layers3 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -19,7 +19,7 @@ import { useEntityListMultiSelect } from '@/hooks/useEntityListMultiSelect';
 import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
 import { toast } from '@/components/ui/toast';
 import { EmptyState } from '@/components/ui/empty-state';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useSourceHost } from '@/services/sources/source-host-context';
 import { syncSourceModel } from '@/lib/sources/syncSourceModel';
 
 import { HIERARCHY_ROW_HEIGHT, type TreeNode } from './hierarchy/types';
@@ -39,6 +39,7 @@ import { HierarchySearchEmptyState } from './hierarchy/HierarchySearchEmptyState
 import { useStrippedHierarchyNodes } from './hierarchy/useStrippedHierarchyNodes';
 import { useConfirmRemoveModel } from './hierarchy/useConfirmRemoveModel';
 import { SectionHeader } from './hierarchy/SectionHeader';
+import { HierarchyModeSelect } from './hierarchy/HierarchyModeSelect';
 import { useModelRowSize } from './hierarchy/ModelRowTags';
 import { ModelsSectionHeader } from './hierarchy/ModelsSectionHeader';
 import { StoreyDisplayControls, StoreyFloorplanButton } from './hierarchy/StoreyDisplayControls';
@@ -248,6 +249,7 @@ export function HierarchyPanel() {
 
     setSyncingSourceModelIds((previous) => new Set(previous).add(modelId));
     try {
+      await ensureBuiltInSourceProviders(sourceHost);
       const { latestFile } = await syncSourceModel({
         modelId,
         tag,
@@ -478,43 +480,11 @@ export function HierarchyPanel() {
     );
   };
 
-  // Multi-model layout with resizable split
-  // Grouping mode toggle component (shared by both layouts)
-  const groupingToggle = (
-    // One neutral segmented switch with a distinct glyph per mode (Class used
-    // to share Layers' stacked-sheets glyph); the active mode reads as a
-    // raised tile and is named by the section header below (#8802).
-    <div className="hierarchy-grouping-tabs mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5">
-      {([
-        ['spatial', Building2, 'hierarchy.panel.grouping.spatial', 'hierarchy.panel.grouping.spatial'],
-        ['type', Shapes, 'hierarchy.panel.grouping.class', 'hierarchy.panel.grouping.class'],
-        ['ifc-type', FileBox, 'hierarchy.panel.grouping.type', 'hierarchy.panel.grouping.type'],
-        ['material', Palette, 'hierarchy.panel.grouping.material', 'hierarchy.panel.grouping.materialsTooltip'],
-        ['groups', Network, 'hierarchy.panel.grouping.groups', 'hierarchy.panel.grouping.groupsTooltip'],
-        ['presentation-layers', Layers3, 'hierarchy.panel.grouping.presentationLayers', 'hierarchy.panel.grouping.presentationLayersTooltip'],
-      ] as const).map(([mode, Icon, labelKey, titleKey]) => (
-        <Button
-          key={mode}
-          variant="toggle"
-          size="sm"
-          aria-pressed={groupingMode === mode}
-          aria-label={t(titleKey)}
-          className="h-6 min-w-0 flex-1 gap-1 rounded px-1 text-2xs font-medium"
-          onClick={() => setGroupingMode(mode)}
-          title={t(titleKey)}
-        >
-          <Icon className="h-3 w-3 shrink-0 panel-compact-icon" />
-          <span className="panel-compact-text">{t(labelKey)}</span>
-        </Button>
-      ))}
-    </div>
-  );
-
   // Sub-filter chips for the Groups tab (#1622). Session-only; not persisted.
   const groupFilterChips = groupingMode === 'groups' ? (
-    <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5 hierarchy-grouping-tabs">
+    <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5">
       {([
-        ['all', 'hierarchy.panel.groupFilter.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
+        ['all', 'common.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
         ['zones', 'hierarchy.panel.groupFilter.zones'], ['other', 'hierarchy.panel.groupFilter.other'],
       ] as const).map(([value, labelKey]) => (
         <Button
@@ -537,17 +507,16 @@ export function HierarchyPanel() {
     return (
       <div ref={containerRef} {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
         {removeModelDialog}
-        {/* Search Header */}
-        <div className="px-2 pt-2 pb-2 border-b border-border">
+        <HierarchyModeSelect value={groupingMode} onChange={setGroupingMode} />
+        <div className="border-b border-border px-2 py-1.5">
           <Input
-            placeholder={t('hierarchy.panel.searchPlaceholder')}
+            placeholder={t('hierarchy.panel.filterTreePlaceholder')}
             aria-label={t('hierarchy.panel.searchInputLabel')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            leftIcon={<Search className="h-4 w-4" />}
-            className="h-8 text-sm"
+            leftIcon={<Search className="h-3.5 w-3.5" />}
+            className="h-7 text-xs"
           />
-          {groupingToggle}
         </div>
 
         {/* Resizable content area */}
@@ -596,7 +565,7 @@ export function HierarchyPanel() {
           {/* Models Section */}
           <div style={{ height: `${(1 - splitRatio) * 100}%` }} className="flex flex-col min-h-0">
             <ModelsSectionHeader count={models.size} />
-            <div ref={modelsRef} role="tree" tabIndex={modelsTreeKeyboard.containerTabIndex} aria-label={t('hierarchy.modelsSection.title')} onKeyDown={modelsTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
+            <div ref={modelsRef} role="tree" tabIndex={modelsTreeKeyboard.containerTabIndex} aria-label={t('common.models')} onKeyDown={modelsTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
               <div
                 style={{
                   height: `${modelsVirtualizer.getTotalSize()}px`,
@@ -628,24 +597,10 @@ export function HierarchyPanel() {
   return (
     <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
       {removeModelDialog}
-      {/* Header */}
-      <div className="px-2 pt-2 pb-2 border-b border-border">
-        <Input
-          placeholder={t('hierarchy.panel.searchPlaceholder')}
-          aria-label={t('hierarchy.panel.searchInputLabel')}
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          leftIcon={<Search className="h-4 w-4" />}
-          className="h-8 text-sm"
-        />
-        {groupingToggle}
-        {groupFilterChips}
-      </div>
-
-      {/* Section Header */}
-      <SectionHeader
-        icon={groupingMode === 'spatial' ? Building2 : groupingMode === 'type' ? Shapes : groupingMode === 'material' ? Palette : groupingMode === 'groups' ? Network : groupingMode === 'presentation-layers' ? Layers3 : FileBox}
-        title={singleTreeSectionTitle}
+      {/* Always-labeled mode switcher + count + section actions */}
+      <HierarchyModeSelect
+        value={groupingMode}
+        onChange={setGroupingMode}
         count={filteredNodes.length}
         actions={groupingMode === 'presentation-layers'
           ? <LayerGroupingControl value={layerGrouping} onChange={setLayerGrouping} />
@@ -654,14 +609,26 @@ export function HierarchyPanel() {
           : undefined}
       />
 
-      {/* Level display (Stacked / Exploded / Solo) + floorplan — only in the
-          spatial view where storeys are the organising concept. */}
+      {/* Compact tree filter */}
+      <div className="border-b border-border px-2 py-1.5">
+        <Input
+          placeholder={t('hierarchy.panel.filterTreePlaceholder')}
+          aria-label={t('hierarchy.panel.searchInputLabel')}
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          leftIcon={<Search className="h-3.5 w-3.5" />}
+          className="h-7 text-xs"
+        />
+        {groupFilterChips}
+      </div>
+
+      {/* Level display (Stacked / Solo / Exploded) — only in spatial view with >= 2 storeys. */}
       {groupingMode === 'spatial' && <StoreyDisplayControls />}
 
       {/* Tree */}
       {presentationLayerError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
         title={t('hierarchy.panel.presentationLayersError')}
-        action={<Button variant="outline" onClick={retryPresentationLayers}>{t('hierarchy.panel.retryPresentationLayers')}</Button>} />
+        action={<Button variant="outline" onClick={retryPresentationLayers}>{t('common.retry')}</Button>} />
         : searchEmptyState ?? (groupingReady && groupingMode === 'presentation-layers' && filteredNodes.length === 0
         ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />} title={t('hierarchy.panel.noPresentationLayersTitle')} description={t('hierarchy.panel.noPresentationLayersHint')} />
         : <div ref={parentRef} role="tree" aria-busy={!groupingReady} tabIndex={legacyTreeKeyboard.containerTabIndex} aria-label={singleTreeSectionTitle} onKeyDown={legacyTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">

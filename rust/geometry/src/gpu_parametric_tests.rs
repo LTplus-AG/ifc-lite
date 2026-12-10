@@ -1,0 +1,272 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use crate::{GeometryRouter, GpuParametricWriter, IFGP_MAGIC, IFGP_VERSION};
+use crate::gpu_parametric_wire::{
+    IFGP_KIND_ARBITRARY_EXTRUSION, IFGP_KIND_PARAMETRIC_EXTRUSION, IFGP_KIND_REVOLVED,
+    IFGP_KIND_SURFACE_SWEEP, IFGP_KIND_SWEPT_DISK,
+};
+use ifc_lite_core::EntityDecoder;
+
+fn parse_header_and_records(bytes: &[u8]) -> Vec<(u32, u32, [f32; 4], [f64; 12], Vec<u8>)> {
+    assert!(bytes.len() >= 12);
+    let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    let ver = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    assert_eq!(magic, IFGP_MAGIC);
+    assert_eq!(ver, IFGP_VERSION);
+    let mut off = 12usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        let entity_id = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap());
+        let mut color = [0.0f32; 4];
+        for (i, c) in color.iter_mut().enumerate() {
+            let p = off + 8 + i * 4;
+            *c = f32::from_le_bytes(bytes[p..p + 4].try_into().unwrap());
+        }
+        let mut tr = [0.0f64; 12];
+        for (i, t) in tr.iter_mut().enumerate() {
+            let p = off + 24 + i * 8;
+            *t = f64::from_le_bytes(bytes[p..p + 8].try_into().unwrap());
+        }
+        let payload_len = u32::from_le_bytes(bytes[off + 120..off + 124].try_into().unwrap()) as usize;
+        assert_eq!(payload_len % 4, 0);
+        off += 124;
+        let payload = bytes[off..off + payload_len].to_vec();
+        off += payload_len;
+        out.push((kind, entity_id, color, tr, payload));
+    }
+    assert_eq!(off, bytes.len());
+    out
+}
+
+#[test]
+fn extracts_parametric_and_arbitrary_extrusions_with_rtc_and_rejects_zshape_and_blocked() {
+    let ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCCARTESIANPOINT((10000.,20000.,3000.));
+#6=IFCAXIS2PLACEMENT3D(#5,#2,#3);
+#7=IFCLOCALPLACEMENT($,#6);
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.);
+#11=IFCEXTRUDEDAREASOLID(#10,#4,#2,3000.);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCCOLUMN('0001',$,'Col1',$,$,#7,#13,$);
+#20=IFCPOLYLINE((#21,#22,#23,#24,#21));
+#21=IFCCARTESIANPOINT((0.,0.));
+#22=IFCCARTESIANPOINT((4000.,0.));
+#23=IFCCARTESIANPOINT((4000.,3000.));
+#24=IFCCARTESIANPOINT((0.,3000.));
+#25=IFCPOLYLINE((#26,#27,#28,#29,#26));
+#26=IFCCARTESIANPOINT((1000.,1000.));
+#27=IFCCARTESIANPOINT((2000.,1000.));
+#28=IFCCARTESIANPOINT((2000.,2000.));
+#29=IFCCARTESIANPOINT((1000.,2000.));
+#30=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#20,(#25));
+#31=IFCEXTRUDEDAREASOLID(#30,#4,#2,250.);
+#32=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#31));
+#33=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
+#34=IFCSLAB('0002',$,'Slab1',$,$,#7,#33,$);
+#40=IFCZSHAPEPROFILEDEF(.AREA.,$,$,200.,100.,10.,10.,$,$);
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1000.);
+#42=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#41));
+#43=IFCPRODUCTDEFINITIONSHAPE($,$,(#42));
+#44=IFCBEAM('0003',$,'ZBeam',$,$,#7,#43,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut decoder = EntityDecoder::new(ifc);
+    let router = GeometryRouter::with_scale_and_rtc(0.001, (10.0, 20.0, 3.0));
+    let mut writer = GpuParametricWriter::new();
+
+    // 1. Rectangular column: RTC (10,20,3) cancels placement (10000mm,20000mm,3000mm) -> translation (0,0,0)!
+    let col = decoder.decode_by_id(14).unwrap();
+    let ok_col = router.try_extract_gpu_parametric_element(
+        &col, &mut decoder, &|_| [0.8, 0.2, 0.1, 1.0], &|_| false, &mut writer,
+    );
+    assert!(ok_col);
+
+    // 2. Arbitrary slab with interior hole
+    let slab = decoder.decode_by_id(34).unwrap();
+    let ok_slab = router.try_extract_gpu_parametric_element(
+        &slab, &mut decoder, &|_| [0.5, 0.5, 0.5, 1.0], &|_| false, &mut writer,
+    );
+    assert!(ok_slab);
+
+    // 3. ZShape beam must stay on CPU (returns false, emits nothing)
+    let zbeam = decoder.decode_by_id(44).unwrap();
+    let ok_z = router.try_extract_gpu_parametric_element(
+        &zbeam, &mut decoder, &|_| [1.0; 4], &|_| false, &mut writer,
+    );
+    assert!(!ok_z);
+
+    // 4. Blocked item (texture/palette/finish) must stay on CPU
+    let ok_blocked = router.try_extract_gpu_parametric_element(
+        &col, &mut decoder, &|_| [1.0; 4], &|id| id == 11, &mut writer,
+    );
+    assert!(!ok_blocked);
+
+    assert_eq!(writer.item_count(), 2);
+    let records = parse_header_and_records(&writer.into_bytes());
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].0, IFGP_KIND_PARAMETRIC_EXTRUSION);
+    assert_eq!(records[0].1, 14);
+    assert_eq!(records[0].2, [0.8, 0.2, 0.1, 1.0]);
+    assert!(records[0].3[3].abs() < 1e-9 && records[0].3[7].abs() < 1e-9 && records[0].3[11].abs() < 1e-9);
+    assert!((records[0].3[0] - 0.001).abs() < 1e-12);
+    assert_eq!(records[0].4.len(), 40);
+
+    assert_eq!(records[1].0, IFGP_KIND_ARBITRARY_EXTRUSION);
+    assert_eq!(records[1].1, 34);
+    let hole_count = u32::from_le_bytes(records[1].4[12..16].try_into().unwrap());
+    assert_eq!(hole_count, 1);
+}
+
+#[test]
+fn extracts_swept_disk_revolved_and_surface_sweep() {
+    let ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('s.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCCARTESIANPOINT((0.,0.,0.));
+#11=IFCCARTESIANPOINT((0.,0.,5.));
+#12=IFCPOLYLINE((#10,#11));
+#13=IFCSWEPTDISKSOLID(#12,0.1,0.08,$,$);
+#14=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#13));
+#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
+#16=IFCFLOWSEGMENT('0010',$,'Pipe',$,$,#5,#15,$);
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,1.,2.);
+#21=IFCAXIS2PLACEMENT2D(#22,$);
+#22=IFCCARTESIANPOINT((3.,0.));
+#23=IFCDIRECTION((0.,1.,0.));
+#24=IFCAXIS1PLACEMENT(#1,#23);
+#25=IFCREVOLVEDAREASOLID(#20,#4,#24,1.57079632679);
+#26=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#25));
+#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+#28=IFCBUILDINGELEMENTPROXY('0011',$,'Rev',$,$,#5,#27,$);
+#30=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.2);
+#31=IFCSURFACECURVESWEPTAREASOLID(#30,#4,#12,$,$,$);
+#32=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#31));
+#33=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
+#34=IFCBUILDINGELEMENTPROXY('0012',$,'Sweep',$,$,#5,#33,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut decoder = EntityDecoder::new(ifc);
+    let router = GeometryRouter::with_scale_and_rtc(1.0, (0.0, 0.0, 0.0));
+    let mut writer = GpuParametricWriter::new();
+
+    for id in [16u32, 28, 34] {
+        let ent = decoder.decode_by_id(id).unwrap();
+        assert!(router.try_extract_gpu_parametric_element(
+            &ent, &mut decoder, &|_| [0.3, 0.6, 0.9, 1.0], &|_| false, &mut writer,
+        ));
+    }
+    let records = parse_header_and_records(&writer.into_bytes());
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].0, IFGP_KIND_SWEPT_DISK);
+    assert_eq!(records[0].1, 16);
+    let disk_flags = u32::from_le_bytes(records[0].4[12..16].try_into().unwrap());
+    assert_ne!(disk_flags & 2, 0, "swept disk emits precomputed u/v axes");
+    assert_eq!(records[1].0, IFGP_KIND_REVOLVED);
+    assert_eq!(records[1].1, 28);
+    assert_eq!(records[2].0, IFGP_KIND_SURFACE_SWEEP);
+    assert_eq!(records[2].1, 34);
+    let surf_flags = u32::from_le_bytes(records[2].4[0..4].try_into().unwrap());
+    assert_ne!(surf_flags & 2, 0, "surface sweep emits precomputed u/v axes");
+
+    // Un-rebased far-world swept disk (5000 km from origin, r=0.1m) must fall back to CPU.
+    let far_router = GeometryRouter::with_scale_and_rtc(1.0, (-5_000_000.0, 0.0, 0.0));
+    let mut far_writer = GpuParametricWriter::new();
+    let pipe = decoder.decode_by_id(16).unwrap();
+    assert!(!far_router.try_extract_gpu_parametric_element(
+        &pipe, &mut decoder, &|_| [1.0; 4], &|_| false, &mut far_writer,
+    ));
+    assert_eq!(far_writer.item_count(), 0);
+}
+
+#[test]
+fn rejects_f32_boundary_clamped_profiles_matching_ts_packer() {
+    // Both profiles hit exact f32 rounding boundaries where f64 passes but f32-rounded wire
+    // values exceed the TS parametricExtrusionBudget fillet limits:
+    // 1) RHS 0.1 x 0.1 x 0.005 with inner fillet radius = 0.045
+    // 2) L-shape 0.15 x 0.1 x 0.01 with oversized root fillet radius clamped to min(w-t, d-t) = 0.09
+    let ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('b.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,$,0.1,0.1,0.005,0.045,0.);
+#11=IFCEXTRUDEDAREASOLID(#10,#4,#2,3.);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCCOLUMN('0100',$,'RhsBoundary',$,$,#5,#13,$);
+#20=IFCLSHAPEPROFILEDEF(.AREA.,$,$,0.15,0.1,0.01,0.5,0.,$,$);
+#21=IFCEXTRUDEDAREASOLID(#20,#4,#2,3.);
+#22=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));
+#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
+#24=IFCBEAM('0101',$,'LShapeBoundary',$,$,#5,#23,$);
+#30=IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,$,-0.1,0.1,0.005,0.01,0.01);
+#40=IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,-0.1,0.1,0.01);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut decoder = EntityDecoder::new(ifc);
+    let router = GeometryRouter::with_scale_and_rtc(1.0, (0.0, 0.0, 0.0));
+    let mut writer = GpuParametricWriter::new();
+    for bad_id in [30u32, 40u32] {
+        let prof = decoder.decode_by_id(bad_id).unwrap();
+        assert!(
+            super::profiles::extract_parametric_spec(&prof, &mut decoder, crate::TessellationQuality::Medium).is_none(),
+            "negative-dimension profile #{bad_id} must return None without panicking"
+        );
+    }
+    for (prod_id, prof_id) in [(14u32, 10u32), (24u32, 20u32)] {
+        let prof = decoder.decode_by_id(prof_id).unwrap();
+        assert!(
+            super::profiles::extract_parametric_spec(&prof, &mut decoder, crate::TessellationQuality::Medium).is_none(),
+            "profile #{prof_id} must be rejected by parametric extractor so TS parametricExtrusionBudget never rejects it"
+        );
+        let ent = decoder.decode_by_id(prod_id).unwrap();
+        if router.try_extract_gpu_parametric_element(
+            &ent, &mut decoder, &|_| [0.5; 4], &|_| false, &mut writer,
+        ) {
+            let records = parse_header_and_records(&writer.into_bytes());
+            assert_eq!(
+                records.last().unwrap().0,
+                IFGP_KIND_ARBITRARY_EXTRUSION,
+                "boundary profile #{prod_id} may only emit as arbitrary extrusion, never parametric"
+            );
+            writer = GpuParametricWriter::new();
+        }
+    }
+}

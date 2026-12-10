@@ -18,7 +18,7 @@ impl IfcAPI {
         arm_instancing: bool,
     ) -> super::batch_output::BatchOutput {
         let plan = self.governing_global_plan(arm_instancing, wire.needs_shift);
-        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref())
+        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref(), true)
     }
 
     /// [`Self::produce_batch`] under the global instance plan `plan` governs it
@@ -29,6 +29,7 @@ impl IfcAPI {
         wire: &super::batch_wire::BatchWire<'_>,
         arm_instancing: bool,
         plan: Option<&super::global_plan::SharedGlobalPlan>,
+        allow_gpu_parametric: bool,
     ) -> super::batch_output::BatchOutput {
         let super::batch_wire::BatchWire {
             jobs_flat,
@@ -51,6 +52,7 @@ impl IfcAPI {
         let mut batch_finishes = BatchFinishes::new(installed_finishes.as_deref(), &style_maps.0);
         let mut state = super::batch_element::BatchState {
             outputs: Vec::with_capacity(jobs_flat.len() / 3),
+            allow_gpu_parametric,
             ..Default::default()
         };
         self.collect_pipeline_refusals(&setup.decoder);
@@ -65,6 +67,8 @@ impl IfcAPI {
             backstop: batch_backstop,
             refused: batch_refused,
             occurrences: all_occurrences,
+            gpu_parametric,
+            ..
         } = state;
         let super::batch_prepare::BatchSetup {
             decoder,
@@ -125,6 +129,6 @@ impl IfcAPI {
             &csg_diag,
         );
 
-        (outputs, csg_diag, shard_occurrences)
+        (outputs, csg_diag, shard_occurrences, gpu_parametric.into_bytes())
     }
 }

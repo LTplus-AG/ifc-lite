@@ -69,7 +69,7 @@ fn wire<'a>(pre: &'a crate::api::gpu_meshes::prepass_once::PrepassOnceData, jobs
 
 /// Order-sensitive digest of everything a batch hands to the output adapters.
 fn digest(out: &crate::api::gpu_meshes::batch_output::BatchOutput, into: &mut rustc_hash::FxHasher) -> (usize, usize) {
-    let (outputs, _diag, occurrences) = out;
+    let (outputs, _diag, occurrences, _) = out;
     let (mut meshes, mut triangles) = (0, 0);
     for element in outputs {
         into.write_u32(element.id);

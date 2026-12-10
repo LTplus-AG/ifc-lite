@@ -183,6 +183,13 @@ export const INFERENCE_CATALOGUE: Record<string, NamespaceMapping> = {
     // Read-only geometric analysis (same trust level as query/schedule).
     defaultCapabilities: ['model.read'],
   },
+  semantic: {
+    // Host-side metered RDF/SPARQL/SHACL rule evaluation requires explicit opt-in.
+    defaultCapabilities: ['semantic.evaluate'],
+    methods: {
+      evaluate: ['semantic.evaluate'],
+    },
+  },
   lens: {
     defaultCapabilities: [], // presets is read-only metadata
   },

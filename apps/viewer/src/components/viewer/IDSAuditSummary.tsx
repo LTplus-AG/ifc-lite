@@ -219,7 +219,7 @@ export function IDSAuditSummary({
           })}
         </span>
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span>{expanded ? t('idsPanel.audit.hide') : t('idsPanel.audit.details')}</span>
+          <span>{expanded ? t('common.hide') : t('idsPanel.audit.details')}</span>
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (

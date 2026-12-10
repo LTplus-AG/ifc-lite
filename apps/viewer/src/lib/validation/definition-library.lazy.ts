@@ -30,7 +30,11 @@ export function hasStoredDefinitionLibrary(): boolean {
 
 export function loadDefinitionLibrary(): DefinitionLibraryRead {
   const codec = getDefinitionLibraryCodec();
-  return codec ? codec.load() : { library: emptyDefinitionLibrary(), error: null, writable: true };
+  if (codec) return codec.load();
+  if (hasStoredDefinitionLibrary()) {
+    return { library: emptyDefinitionLibrary(), error: null, writable: false, hydrating: true };
+  }
+  return { library: emptyDefinitionLibrary(), error: null, writable: true };
 }
 
 export function saveDefinitionLibrary(library: DefinitionLibrary, writable: boolean): string | null {

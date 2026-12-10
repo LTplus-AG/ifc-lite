@@ -45,7 +45,7 @@
 
 import type { Mesh, BatchedMesh } from './types.js';
 import type { MeshData, DecodedInstancedShard } from '@ifc-lite/geometry';
-import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
+import type { CompactSnapshotSource, SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import type { ResidentGpuBytes } from './render-stats.js';
@@ -55,6 +55,32 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { CompactSceneStats } from './scene-compact.js';
 
 /** The measured external scene surface. See the module doc before widening. */
+/**
+ * One instanced occurrence as stored: template-local geometry plus its
+ * upper-3×3 linear transform and canonical f64 world origin, without
+ * materializing per-occurrence world-space position/normal arrays (#12881).
+ */
+export interface SceneInstancedPiece {
+  readonly expressId: number;
+  readonly modelIndex: number;
+  readonly templateIndex: number;
+  readonly byteOffset: number;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  /** Column-major upper-3×3 linear transform [m0,m1,m2, m4,m5,m6, m8,m9,m10]. */
+  readonly linear: readonly [
+    number, number, number,
+    number, number, number,
+    number, number, number,
+  ];
+  /** Canonical f64 world-space occurrence origin [m12, m13, m14]. */
+  readonly origin: readonly [number, number, number];
+  readonly color: readonly [number, number, number, number];
+  readonly occurrenceKey: string;
+  readonly geometryItemId?: number;
+}
+
 export interface SceneContents {
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;
@@ -87,6 +113,8 @@ export interface SceneContents {
   /** Everything outside the source geometry that decides a snapshot's bytes. */
   sceneSnapshotPolicy(): string;
   isSceneSnapshotHydrating(): boolean;
+  /** Live compact pages + slot lookup for off-path snapshot packing (null when none). */
+  compactSnapshotSource?(): CompactSnapshotSource | null;
   /** Report the next finalized scene as a snapshot, when it is exactly the pieces queued from now on. */
   /** `sources[ordinal]` is the mesh queued as that piece: a reopen that decodes the meshes in another order maps it with `reorderSnapshotPieces`. */
   captureNextFinalize(onCaptured: SceneCaptureCallback, onDropped?: (reason: SceneCaptureDrop) => void): void;
@@ -95,10 +123,23 @@ export interface SceneContents {
   /** Attach the source meshes with no upload. False: the adoption is gone or they do not match, so nothing adopted remains. */
   hydrateSceneSnapshot(adoption: object, meshes: readonly MeshData[]): boolean;
   abandonSceneSnapshot(adoption: object): void;
+  /** Commit a complete, pickable GPU-only snapshot. On refusal, the caller must abandon or hydrate the adoption. */
+  commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
+  hasDirectSnapshot?(): boolean;
+  setDirectSnapshotHidden?(hidden: boolean): boolean;
+  clearDirectSnapshot?(): void;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];
   getBatchedMeshes(): BatchedMesh[];
+  /** Optional so other SceneContents implementers keep compiling; absent reads as no GPU-tessellated batches. */
+  addGpuTessellatedBatch?(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void;
+  hasGpuTessellatedBatches?(): boolean;
+  getGpuTessellatedBatches?(): readonly BatchedMesh[];
+  getGpuTessellatedEntityIds?(): number[];
+  getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
+  translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
+  removeGpuTessellatedModel?(modelIndex: number): boolean;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**
    * The single-mesh accessor: one representative mesh per entity, or
@@ -119,6 +160,13 @@ export interface SceneContents {
   forEachMeshData(visit: (md: MeshData) => void): void;
   /** Lazy CPU mesh traversal including world-space instances. Restart if geometry changes between steps. */
   iterateMeshData?(): IterableIterator<MeshData>;
+  /** Lazy CPU traversal of flat (non-instanced) meshes only. */
+  iterateFlatMeshData?(): IterableIterator<MeshData>;
+  /**
+   * Lazy CPU traversal of instanced occurrences in template-local coordinates
+   * with their transforms, avoiding per-occurrence world-space array copies (#12881).
+   */
+  iterateInstancedPieces?(): IterableIterator<SceneInstancedPiece>;
   /** Place a canonical model-local source in the current registered model frame. */
   placeAppearanceSource?(mesh: MeshData): MeshData;
   /** Recover model-local geometry before publishing an appearance edit to model state. */

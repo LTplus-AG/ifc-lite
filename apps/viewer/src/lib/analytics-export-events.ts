@@ -11,13 +11,13 @@ const PANEL_EXPORT_SURFACES = [
   'appearance_panel', 'flow_panel', 'layer_review', 'layer_evidence', 'location_map',
   'placement_panel', 'drawing_panel', 'ids_panel', 'compare_panel', 'search_panel',
   'load_report', 'extension_panel', 'mcp_playground', 'federation_panel', 'landxml_refusal',
-  'script', 'changes_panel',
+  'script', 'changes_panel', 'render_panel', 'presentation_panel',
 ] as const;
 export type ExportSurface = UiSurface | (typeof PANEL_EXPORT_SURFACES)[number];
 
 const EXPORT_FORMATS = [
   'ifc', 'ifcx', 'ifczip', 'ifc-anonymized', 'zip', 'glb', 'kmz', 'cityjson', 'cityjsonseq', 'usda', '3dm', 'hbjson',
-  'dfjson', 'csv', 'json', 'png', 'pdf', 'pdf-3d-view', 'xlsx', 'bcfzip', 'dxf',
+  'dfjson', 'csv', 'json', 'png', 'png-render', 'mp4-render', 'pdf', 'pdf-3d-view', 'xlsx', 'bcfzip', 'dxf',
   'svg', 'html', 'ids', 'iflv', 'xml', 'landxml', 'extension', 'other',
 ] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { reprojectPointToLatLon, reprojectToLatLon, resolveProjection, type LatLon } from '@/lib/geo/reproject';
@@ -36,26 +37,25 @@ export function useLocationGeoreference(
   siteReference?: SiteLocationReference,
 ) {
   const [latLon, setLatLon] = useState<LatLon | null>(null);
-  const [mapState, setMapState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [mapState, setMapState] = useState<'idle' | 'loading' | 'ready' | 'error'>(conversion && crs ? 'loading' : 'idle');
   const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
   const [locationKind, setLocationKind] = useState<'origin' | 'geometry' | null>(null);
   const [geometryDistanceKm, setGeometryDistanceKm] = useState<number | null>(null);
 
   const [siteDistanceMetres, setSiteDistanceMetres] = useState<number | null>(null);
 
-  useEffect(() => {
+  if (useChanged([conversion, crs, coordinateInfo, lengthUnitScale, siteReference])) {
     setSiteDistanceMetres(null);
     setGeometryDistanceKm(null);
     setLocationKind(null);
-    if (!conversion || !crs) {
-      setLatLon(null);
-      setErrorKey(null);
-      setMapState('idle');
-      return;
-    }
-    let cancelled = false;
-    setMapState('loading');
+    // Keep an existing map container mounted while the new coordinates resolve.
+    if (!conversion || !crs) setLatLon(null);
     setErrorKey(null);
+    setMapState(conversion && crs ? 'loading' : 'idle');
+  }
+  useEffect(() => {
+    if (!conversion || !crs) return;
+    let cancelled = false;
     reprojectPointToLatLon(conversion.eastings, conversion.northings, crs, lengthUnitScale).then(async origin => {
       if (cancelled) return;
       if (origin && siteReference && !isNeutralMapOperation(conversion, crs, lengthUnitScale)) {

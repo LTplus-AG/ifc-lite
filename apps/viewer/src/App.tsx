@@ -84,7 +84,7 @@ export function App({ sourceProviders }: AppProps = {}) {
     return (
       <ChunkErrorBoundary key="open-artifact" label="Registry model">
         <Suspense fallback={<RouteFallback />}>
-          <RegistryLaunchRoute renderViewer={loader => <ViewerRoot sourceProviders={sourceProviders} launchOverlay={loader} />} />
+          <RegistryLaunchRoute renderViewer={loader => <ViewerRoot sourceProviders={sourceProviders}>{loader}</ViewerRoot>} />
         </Suspense>
       </ChunkErrorBoundary>
     );

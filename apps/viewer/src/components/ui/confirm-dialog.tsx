@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './dialog';
@@ -103,8 +104,9 @@ export function ConfirmDialogHost() {
     };
   }, []);
 
+  if (useChanged([current])) setValue(current?.kind === 'prompt' ? current.options.defaultValue ?? '' : '');
+
   useEffect(() => {
-    setValue(current?.kind === 'prompt' ? current.options.defaultValue ?? '' : '');
     if (current?.kind === 'prompt') inputRef.current?.focus();
     else if (current) cancelRef.current?.focus();
   }, [current]);
@@ -187,12 +189,12 @@ export function ConfirmDialogHost() {
           </DialogHeader>
           {current?.kind === 'prompt' && (
             <form id="viewer-prompt-form" onSubmit={(event: FormEvent) => { event.preventDefault(); finish(value); }}>
-              <Label htmlFor="viewer-prompt-value">{t('viewerShell.dialog.promptValue')}</Label>
+              <Label htmlFor="viewer-prompt-value">{t('common.value')}</Label>
               <Input id="viewer-prompt-value" ref={inputRef} value={value} onChange={(event) => setValue(event.target.value)} />
             </form>
           )}
           <DialogFooter>
-            <Button ref={cancelRef} variant="outline" onClick={() => finish(null)}>{t('viewerShell.dialog.cancel')}</Button>
+            <Button ref={cancelRef} variant="outline" onClick={() => finish(null)}>{t('common.cancel')}</Button>
             <Button
               ref={confirmRef}
               variant={current?.options.destructive ? 'destructive' : 'default'}

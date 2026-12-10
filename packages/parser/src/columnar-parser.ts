@@ -36,18 +36,23 @@ import {
 } from '@ifc-lite/data';
 import type { SpatialHierarchy, QuantityTable, PropertySet, QuantitySet, IfcStoreBase, DerivedEntities } from '@ifc-lite/data';
 import { BufferEntitySource } from './entity-source.js';
-import { batchExtractGlobalIdAndName, hasAttrValueAt } from './columnar-parser-attributes.js';
 import {
     REL_TYPE_MAP,
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
-import { extractRelFast, extractPropertyRelFast } from './columnar-parser-relationships.js';
+import { batchExtractGlobalIdAndName } from './columnar-parser-attributes.js';
+import {
+    batchExtractRootMetadataFromBlockedSource,
+    extractPropertyRelFastFromSource,
+    extractRelFastFromSource,
+    hasAttrValueAtFromSource,
+} from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
 
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 
-import { contiguousSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { extractRootAttributesFromEntity, pickLongName } from './columnar-parser-root-attributes.js';
 import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
 // Re-exported: part of the package's public on-demand-extraction surface
@@ -156,18 +161,27 @@ const parseLiteLog = createLogger('parseLite');
 
 /** Internal implementation shared by public refs and parser-worker columns. */
 export async function parseColumnarInput(
-        buffer: ArrayBuffer | SharedArrayBuffer,
+        buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
         input: ColumnarEntityInput,
         options: {
             onProgress?: (progress: { phase: string; percent: number }) => void;
             onDiagnostic?: (message: string) => void;
             yieldIntervalMs?: number;
             deferPropertyAtomIndex?: boolean;
+            lazyIndexes?: boolean;
             onSpatialReady?: (partialStore: IfcDataStore) => void;
         } = {}
     ): Promise<IfcDataStore> {
         const startTime = performance.now();
-        const uint8Buffer = new Uint8Array(buffer);
+        // Unwrap resident IfcSourceBytes onto the contiguous Uint8Array fast path
+        // (avoids per-entity slices and SAB TextDecoder hazards while keeping the
+        // original accessor for store.source below).
+        const byteReader: Uint8Array | IfcSourceBytes = isSourceBytes(buffer)
+            ? (buffer.isResident ? buffer.materialize() : buffer)
+            : new Uint8Array(buffer);
+        const headerBytes = byteReader instanceof Uint8Array
+            ? byteReader
+            : byteReader.slice(0, Math.min(byteReader.byteLength, 256 * 1024));
         const totalEntities = Array.isArray(input) ? input.length : input.expressIds.length;
 
         // Phase timing for performance telemetry
@@ -193,12 +207,12 @@ export async function parseColumnarInput(
         // the source FILE_DESCRIPTION items + exact FILE_SCHEMA token instead
         // of regenerating a fresh ifc-lite header. Cheap: the scan stops at the
         // header's ENDSEC, so the DATA section is never touched.
-        const sourceHeader = parseSourceHeader(uint8Buffer);
+        const sourceHeader = parseSourceHeader(headerBytes);
 
         // Schema version comes from that header's FILE_SCHEMA declaration, not
         // from a substring scan of the raw bytes — exporter product names in
         // FILE_NAME free text carry schema tokens too (issue #3278).
-        const schemaVersion = detectSchemaVersion(uint8Buffer, sourceHeader);
+        const schemaVersion = detectSchemaVersion(headerBytes, sourceHeader);
         const draft = ifc4x4DraftIdentifier(sourceHeader);
         if (draft !== undefined) {
             emitDiagnostic(`schema: FILE_SCHEMA '${draft}' is an IFC 4.4 draft, read with the IFC4X3 schema; IFC 4.4-only entities and attributes are not modelled`);
@@ -235,12 +249,13 @@ export async function parseColumnarInput(
 
         emitDiagnostic(`parseLite start: totalEntities=${totalEntities} yieldInterval=${YIELD_INTERVAL_MS}ms`);
 
-        const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded);
-        const { byType, getTypeUpper, spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
-            propertyContainerRefs, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs } = prepared;
-        logPhase(`categorize ${totalEntities} → spatial:${spatialRefs.length} geom:${geometryRefs.length} rel:${relationshipRefs.length} propRel:${propertyRelRefs.length} propContainers:${propertyContainerRefs.length} propAtoms:${prepared.propertyAtomCount} assocRel:${associationRelRefs.length} type:${typeObjectRefs.length} group:${groupRefs.length} other:${otherRelevantRefs.length}`);
+        const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, options.lazyIndexes === true);
+        const { getTypeUpper, spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
+            propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs } = prepared;
+        logPhase(`categorize ${totalEntities} → spatial:${spatialRefs.length} geom:${geometryRefs.length} rel:${relationshipRefs.length} propRel:${propertyRelRefs.length} propContainers:${propertySetIds.size + quantitySetIds.size} propAtoms:${prepared.propertyAtomCount} assocRel:${associationRelRefs.length} type:${typeObjectRefs.length} group:${groupRefs.length} other:${otherRelevantRefs.length}`);
         emitDiagnostic(`index input: indexedRefs=${prepared.indexedCount} deferredPropertyAtoms=${options.deferPropertyAtomIndex ? prepared.propertyAtomCount : 0}`);
         const compactByIdIndex = await prepared.buildPrimaryIndex();
+        const byType = prepared.buildByType(compactByIdIndex);
         logPhase('compact entity index');
 
         // Create entity table builder with EXACT capacity (not totalEntities which
@@ -260,12 +275,12 @@ export async function parseColumnarInput(
         // (instead of per-entity calls), and pure byte scanning for relationships.
         options.onProgress?.({ phase: 'parsing entities', percent: 10 });
 
-        const extractor = new EntityExtractor(uint8Buffer);
+        const extractor = new EntityExtractor(byteReader);
 
         // Spatial entities: small count, use extractEntity for full accuracy.
         // `name` stays `undefined` for a STEP `$` rather than defaulting to
         // '', distinct from an explicit empty string (#4930).
-        const parsedEntityData = new Map<number, { globalId: string; name: string | undefined }>();
+        const parsedEntityData = new Map<number, { globalId: string; name: string | undefined; hasRepresentation?: boolean }>();
         for (const ref of spatialRefs) {
             const entity = extractor.extractEntity(ref);
             if (entity) {
@@ -301,27 +316,51 @@ export async function parseColumnarInput(
 
         await yieldIfNeeded();
 
-        // Geometry + type object entities: batch extract GlobalId+Name with 2 TextDecoder calls
+        const attr6IsRepresentationCache = new Map<string, boolean>();
+        const hasOwnRepresentationSlot = (typeUpper: string): boolean => {
+            let cached = attr6IsRepresentationCache.get(typeUpper);
+            if (cached === undefined) {
+                cached = getAttributeNamesAcrossSchemas(typeUpper)[6] === 'Representation';
+                attr6IsRepresentationCache.set(typeUpper, cached);
+            }
+            return cached;
+        };
+
+        // Geometry + type object + other relevant entities: on a blocked source,
+        // read all three buckets + hasRepresentation in ONE file-offset-sorted sweep.
         options.onProgress?.({ phase: 'parsing geometry names', percent: 12 });
-        const geomData = await batchExtractGlobalIdAndName(uint8Buffer, geometryRefs, yieldIfNeeded);
-        for (const [id, data] of geomData) parsedEntityData.set(id, data);
+        let blockedGeomHasRep: Uint8Array | undefined;
+        let blockedOtherHasRep: Uint8Array | undefined;
+        if (!(byteReader instanceof Uint8Array)) {
+            const merged = await batchExtractRootMetadataFromBlockedSource(
+                byteReader, geometryRefs, typeObjectRefs, otherRelevantRefs,
+                hasOwnRepresentationSlot, getTypeUpper, yieldIfNeeded,
+            );
+            for (const [id, data] of merged.metadata) parsedEntityData.set(id, data);
+            blockedGeomHasRep = merged.geomHasRep;
+            blockedOtherHasRep = merged.otherHasRep;
+            logPhase('batch blocked root metadata');
+        } else {
+            const geomData = await batchExtractGlobalIdAndName(byteReader, geometryRefs, yieldIfNeeded);
+            for (const [id, data] of geomData) parsedEntityData.set(id, data);
 
-        await yieldIfNeeded();
+            await yieldIfNeeded();
 
-        const typeData = await batchExtractGlobalIdAndName(uint8Buffer, typeObjectRefs, yieldIfNeeded);
-        for (const [id, data] of typeData) parsedEntityData.set(id, data);
-        logPhase('batch geom GlobalId+Name');
+            const typeData = await batchExtractGlobalIdAndName(byteReader, typeObjectRefs, yieldIfNeeded);
+            for (const [id, data] of typeData) parsedEntityData.set(id, data);
+            logPhase('batch geom GlobalId+Name');
 
-        await yieldIfNeeded();
+            await yieldIfNeeded();
 
-        // Other relevant products (IfcSpatialZone, IfcVirtualElement, IfcGrid,
-        // IfcAnnotation, …): batch GlobalId+Name so they show their Name in the
-        // hierarchy / lists instead of nothing. Previously these were added to
-        // the EntityTable with an empty name (parsedEntityData never covered
-        // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
-        const otherData = await batchExtractGlobalIdAndName(uint8Buffer, otherRelevantRefs, yieldIfNeeded);
-        for (const [id, data] of otherData) parsedEntityData.set(id, data);
-        logPhase('batch other-relevant GlobalId+Name');
+            // Other relevant products (IfcSpatialZone, IfcVirtualElement, IfcGrid,
+            // IfcAnnotation, …): batch GlobalId+Name so they show their Name in the
+            // hierarchy / lists instead of nothing. Previously these were added to
+            // the EntityTable with an empty name (parsedEntityData never covered
+            // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
+            const otherData = await batchExtractGlobalIdAndName(byteReader, otherRelevantRefs, yieldIfNeeded);
+            for (const [id, data] of otherData) parsedEntityData.set(id, data);
+            logPhase('batch other-relevant GlobalId+Name');
+        }
 
         await yieldIfNeeded();
 
@@ -332,7 +371,7 @@ export async function parseColumnarInput(
             if ((i & 0x3FF) === 0) await yieldIfNeeded();
             const ref = relationshipRefs[i];
             const typeUpper = getTypeUpper(ref.type);
-            const rel = extractRelFast(uint8Buffer, ref.byteOffset, ref.byteLength, typeUpper, relationshipSchemaVersion);
+            const rel = extractRelFastFromSource(byteReader, ref.byteOffset, ref.byteLength, typeUpper, relationshipSchemaVersion);
             if (typeUpper === 'IFCRELDEFINESBYTYPE') indexTypeRelationship(selectionRelationshipIndex, ref.expressId, rel?.relatedObjects, rel ? [rel.relatingObject] : undefined);
             if (rel) {
                 const relType = REL_TYPE_MAP[typeUpper];
@@ -414,27 +453,18 @@ export async function parseColumnarInput(
         //
         // Deliberately three separate inline loops (spatialRefs,
         // geometryRefs, otherRelevantRefs) rather than one shared closure
-        // wrapping the `hasAttrValueAt(uint8Buffer, …)` call: a named
-        // closure that captures `uint8Buffer` shares a V8 heap context with
+        // wrapping the `hasAttrValueAtFromSource(byteReader, …)` call: a named
+        // closure that captures `byteReader` shares a V8 heap context with
         // every other closure `parseColumnarInput` defines in this same
         // scope, including the ones the returned store legitimately keeps
-        // alive (on-demand extraction) — which pulled `uint8Buffer` itself
+        // alive (on-demand extraction) — which pulled the raw source buffer
         // into that shared, long-lived context and kept the ENTIRE raw
         // source buffer reachable after `compressSourceInPlace` was meant
         // to release it (caught by
         // `test/source-compression-swap.test.ts`'s GC-liveness check, #2183).
-        // Reading `uint8Buffer` directly in a plain `for` loop body, as this
+        // Reading `byteReader` directly in a plain `for` loop body, as this
         // file already did for `geometryRefs`, never allocates that shared
         // context in the first place.
-        const attr6IsRepresentationCache = new Map<string, boolean>();
-        const hasOwnRepresentationSlot = (typeUpper: string): boolean => {
-            let cached = attr6IsRepresentationCache.get(typeUpper);
-            if (cached === undefined) {
-                cached = getAttributeNamesAcrossSchemas(typeUpper)[6] === 'Representation';
-                attr6IsRepresentationCache.set(typeUpper, cached);
-            }
-            return cached;
-        };
         for (const ref of spatialRefs) {
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
@@ -445,11 +475,12 @@ export async function parseColumnarInput(
                 '', // description
                 '', // objectType
                 hasOwnRepresentationSlot(getTypeUpper(ref.type))
-                    && hasAttrValueAt(uint8Buffer, ref.byteOffset, ref.byteLength, 6),
+                    && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6),
                 false
             );
         }
-        for (const ref of geometryRefs) {
+        for (let i = 0; i < geometryRefs.length; i++) {
+            const ref = geometryRefs[i];
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
                 ref.expressId,
@@ -458,14 +489,17 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                hasOwnRepresentationSlot(getTypeUpper(ref.type))
-                    && hasAttrValueAt(uint8Buffer, ref.byteOffset, ref.byteLength, 6),
+                blockedGeomHasRep !== undefined
+                    ? blockedGeomHasRep[i] === 1
+                    : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
+                        && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
             );
         }
         addEntityBatch(typeObjectRefs, false, true);
         addEntityBatch(relationshipRefs, false, false);
-        for (const ref of otherRelevantRefs) {
+        for (let i = 0; i < otherRelevantRefs.length; i++) {
+            const ref = otherRelevantRefs[i];
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
                 ref.expressId,
@@ -474,8 +508,10 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                hasOwnRepresentationSlot(getTypeUpper(ref.type))
-                    && hasAttrValueAt(uint8Buffer, ref.byteOffset, ref.byteLength, 6),
+                blockedOtherHasRep !== undefined
+                    ? blockedOtherHasRep[i] === 1
+                    : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
+                        && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
             );
         }
@@ -514,7 +550,7 @@ export async function parseColumnarInput(
 
         // === EXTRACT LENGTH UNIT SCALE ===
         options.onProgress?.({ phase: 'extracting units', percent: 85 });
-        const { scale: lengthUnitScale, source: lengthUnitSource } = resolveLengthUnit(uint8Buffer, entityIndex, undefined, emitDiagnostic); // #7395
+        const { scale: lengthUnitScale, source: lengthUnitSource } = resolveLengthUnit(byteReader, entityIndex, undefined, emitDiagnostic); // #7395
 
         // === BUILD SPATIAL HIERARCHY ===
         options.onProgress?.({ phase: 'building hierarchy', percent: 90 });
@@ -526,7 +562,7 @@ export async function parseColumnarInput(
                 entityTable,
                 hierarchyRelGraph,
                 strings,
-                uint8Buffer,
+                byteReader,
                 entityIndex,
                 lengthUnitScale
             );
@@ -551,9 +587,11 @@ export async function parseColumnarInput(
         // from the other. Measured: with two accessors the buffer survives GC
         // after the swap; with one it is collected.
         const { onDemandPropertyMap, onDemandQuantityMap } = await indexPropertyRelationships(
-            uint8Buffer, propertyRelRefs, propertyContainerRefs, relationshipGraphBuilder, new Set(typeObjectRefs.map(ref => ref.expressId)), selectionRelationshipIndex, yieldIfNeeded);
+            byteReader, propertyRelRefs, { propertySetIds, quantitySetIds }, relationshipGraphBuilder, new Set(typeObjectRefs.map(ref => ref.expressId)), selectionRelationshipIndex, yieldIfNeeded);
 
-        const source = contiguousSourceBytes(uint8Buffer);
+        const source = isSourceBytes(buffer)
+            ? buffer
+            : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
         const entitySource = new BufferEntitySource(source, entityIndex);
         const earlyStore: IfcDataStore = {
             fileSize: buffer.byteLength,
@@ -608,7 +646,7 @@ export async function parseColumnarInput(
         for (let i = 0; i < associationRelRefs.length; i++) {
             if ((i & 0x3FF) === 0) await yieldIfNeeded();
             const ref = associationRelRefs[i];
-            const result = extractPropertyRelFast(uint8Buffer, ref.byteOffset, ref.byteLength, true);
+            const result = extractPropertyRelFastFromSource(byteReader, ref.byteOffset, ref.byteLength, true);
             if (!result) selectionRelationshipIndex.missing.push(ref.expressId);
             if (result) {
                 // IfcRelAssociates{Material,Classification,Document}'s Relating*
@@ -701,7 +739,7 @@ export class ColumnarParser {
      * This provides instant UI responsiveness even for very large files.
      */
     async parseLite(
-        buffer: ArrayBuffer | SharedArrayBuffer,
+        buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
         entityRefs: EntityRef[],
         options: {
             onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -718,7 +756,7 @@ export class ColumnarParser {
      * Extract properties for a single entity ON-DEMAND
      * Parses only what's needed from the source buffer - instant results.
      */
-    extractPropertiesOnDemand(store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId = entityId): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
+    extractPropertiesOnDemand(store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId = entityId): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
         return readPropertySets(store, entityId, view, occurrenceId);
     }
 
@@ -753,9 +791,10 @@ export class ColumnarParser {
 export function extractPropertiesOnDemand(
     store: IfcDataStore,
     entityId: number, view?: MetadataReadView, occurrenceId = entityId
-): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
+): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     return readPropertySets(store, entityId, view, occurrenceId);
 }
+export { extractPredefinedPropertySetNames } from './current-property-sets.js';
 
 /** Standalone on-demand quantity extractor, usable outside the ColumnarParser class. */
 export function extractQuantitiesOnDemand(
@@ -792,6 +831,7 @@ export {
     extractGeoreferencingOnDemand,
     parsePropertyValue,
     extractPsetsFromIds,
+    extractPsetMemberRows,
     extractQsetsFromIds,
 } from './on-demand-extractors.js';
 

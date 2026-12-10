@@ -73,9 +73,9 @@ export function DashboardMenu({ dashboard, onUpsert, onDelete, onActivate }: Das
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-48 text-xs">
-          <DropdownMenuItem disabled={!dashboard} onSelect={rename}><Pencil className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.renameItem')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!dashboard} onSelect={duplicate}><Copy className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.duplicateItem')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!dashboard} onSelect={remove}><Trash2 className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.deleteItem')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!dashboard} onSelect={rename}><Pencil className="h-3.5 w-3.5 mr-2" />{t('common.rename')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!dashboard} onSelect={duplicate}><Copy className="h-3.5 w-3.5 mr-2" />{t('common.duplicate')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!dashboard} onSelect={remove}><Trash2 className="h-3.5 w-3.5 mr-2" />{t('common.delete')}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!dashboard} onSelect={() => dashboard && exportDashboard(dashboard)}><Download className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.exportFileItem')}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}><Upload className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.importFileItem')}</DropdownMenuItem>

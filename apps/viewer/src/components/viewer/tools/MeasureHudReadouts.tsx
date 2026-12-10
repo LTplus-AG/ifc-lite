@@ -52,7 +52,7 @@ export function MeasurePointHud() {
             {!tracked.live && <StaleMeasurementBadge id={tracked.id} />}
           </span>
           <span className="text-2xs uppercase tracking-wider text-muted-foreground">
-            {frame.rebased ? t('measure.point.rowAnchor') : t('measure.point.rowModel')}
+            {frame.rebased ? t('measure.point.rowAnchor') : t('common.model')}
           </span>
           <span className="font-mono tabular-nums">{formatCoordinateTriple(world)}</span>
           <span className="text-muted-foreground">{t('measure.geo.unitMeters')}</span>

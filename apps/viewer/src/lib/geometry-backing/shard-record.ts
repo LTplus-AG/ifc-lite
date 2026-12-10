@@ -69,12 +69,3 @@ export function encodeShardRecord(shard: DecodedInstancedShard): EncodedShard {
   };
   return { record, bytes, entityIds: Uint32Array.from([...entities].sort((a, b) => a - b)) };
 }
-
-/** Shard records decode to themselves: structured clone already rebuilt them. */
-export function shardRecordBytes(record: ShardRecord): number {
-  let bytes = 0;
-  for (const template of record.templates) {
-    bytes += template.positions.byteLength + template.normals.byteLength + template.indices.byteLength;
-  }
-  return bytes + record.instances.length * 128;
-}

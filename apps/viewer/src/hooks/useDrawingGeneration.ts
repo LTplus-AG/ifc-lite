@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
  * useDrawingGeneration - Custom hook for 2D drawing generation logic
@@ -18,33 +18,35 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
+  sameMaterialCutKey,
   StoreyFloorLevels,
-  type Drawing2D,
-  type DrawingLine,
-  type SectionConfig,
-  type ProfileEntry,
+  type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
+import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import { type SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
+import { orientSymbolicDrawingLines } from './orientSymbolicDrawingLines.js';
 import type { SpatialHierarchy } from '@ifc-lite/data';
 import * as IfcWasm from '@ifc-lite/wasm';
-import { customPlaneCenter, useViewerStore } from '@/store';
+import { customPlaneCenter, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { saveGeneratedSectionConfig, useRestoredSectionPlane } from './useDrawing2DPersistence.js';
 import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibility';
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
-import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
+import { drawingRenderShift } from './drawingRenderShift.js';
+import { AXIS_MAP } from './drawingSectionAxis.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
-import { markActiveDrawingGenerationCompleted } from '@/lib/drawing/active-canvas-snapshot';
+import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
 import { isGeometryHeld } from '@/lib/pick-gating';
@@ -57,12 +59,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 // function can be called without a GeometryProcessor instance.
 const meshOutline2dFn = (IfcWasm as unknown as { meshOutline2d?: MeshOutline2dFn }).meshOutline2d;
 
-// Axis conversion from semantic (down/front/side) to geometric (x/y/z)
-export const AXIS_MAP: Record<'down' | 'front' | 'side', 'x' | 'y' | 'z'> = {
-  down: 'y',
-  front: 'z',
-  side: 'x',
-};
+export { AXIS_MAP } from './drawingSectionAxis.js';
 
 // Depth of the slab IN FRONT of the section plane (in shifted-world
 // metres) within which IFC annotation/grid primitives are kept. Beyond
@@ -72,14 +69,8 @@ export const AXIS_MAP: Record<'down' | 'front' | 'side', 'x' | 'y' | 'z'> = {
 // live in is already in metres (WASM applies `unit_scale` upstream).
 export const ANNOTATION_VIEW_DEPTH = 1.2;
 
-// View depth BEHIND a vertical (front/side) section cut within which
-// construction projection is drawn, as a fraction of the model extent along the
-// cut axis (issue #979 follow-up). A vertical section has no "storey" to scope
-// to, so it projects a bounded slab behind the cut — near geometry solid,
-// occluded/far dashed (hidden-line pass) — and culls the cut-away front half
-// and anything past this depth. Half the model depth is a sensible default;
-// tune here if sections feel too deep or too shallow.
-export const SECTION_VIEW_DEPTH_FRACTION = 0.5;
+// Vertical (front/side) sections project from the cut to the model's far side
+// along the cut axis (below), so edge-cut elevations reach the full building (#12699).
 
 interface UseDrawingGenerationParams {
   geometryResult: GeometryResult | null | undefined;
@@ -108,9 +99,9 @@ interface UseDrawingGenerationParams {
   };
   displayOptions: { showHiddenLines: boolean; useSymbolicRepresentations: boolean; show3DOverlay: boolean; scale: number; showConstructionProjection: boolean | null; constructionProjectionDepth?: number | null };
   /**
-   * Class-level Visibility toggles (Spaces, Openings, Site, Virtual Elements,
-   * Spatial Zones, Annotations). Global, not 3D-only — see the filter in
-   * `generateDrawing` (issue #2060).
+   * Class-level Visibility toggles (Spaces, Site, Virtual Elements, Spatial Zones,
+   * Annotations); global (not 3D-only; see `drawingMeshFilter`, #2060). Openings
+   * never reach the drawing; see drawing-2d `feature-elements.ts` (#12561).
    */
   typeVisibility: TypeVisibilityGate;
   combinedHiddenIds: Set<number>;
@@ -153,9 +144,18 @@ export function useDrawingGeneration({
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const retypedClasses = useRetypedClasses();
+  const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
+  const symbolicStore = useViewerStore((s) => {
+    if (ifcDataStore) return ifcDataStore;
+    if (models.size === 0) return null;
+    const active = s.activeModelId ? s.models.get(s.activeModelId) : undefined;
+    if (active?.visible && active.ifcDataStore) return active.ifcDataStore;
+    for (const m of s.models.values()) if (m.visible && m.ifcDataStore) return m.ifcDataStore;
+    return null;
+  });
   // Subscribe to all provenance channels so pending → standalone/explicit retriggers the drawing.
   const { context: drawingRtcContext, key: drawingRtcContextKey } =
-    useDrawingRtcContext(ifcDataStore);
+    useDrawingRtcContext(symbolicStore);
 
   // Cache for symbolic representations - these don't change with section position
   // Only re-parse when model or display options change
@@ -187,15 +187,24 @@ export function useDrawingGeneration({
     elementToStorey: ReadonlyMap<number, number>;
   }>());
 
+  // Only a single (legacy) model may draw a meshless, annotation-only plan (#12725); a federated
+  // meshless model still clears the drawing.
+  const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
+
   const computeDrawing = useCallback(async (isRegenerate = false, isCurrent: () => boolean = () => true) => { if (isGeometryHeld(useViewerStore.getState())) return;
-    // An instanced-only model has no flat meshes but still draws (#10264).
-    if (!geometryResult?.meshes || !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer())) {
+    // An instanced-only model has no flat meshes but still draws (#10264). A single model whose
+    // symbolic representations are on may still draw curve-only IfcAnnotation linework, which
+    // needs no mesh (#12725): the annotation check below decides once the symbols are parsed.
+    const meshless = !!geometryResult?.meshes && !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer());
+    if (!geometryResult?.meshes || (meshless && !symbolicPlanPossible)) {
       // Clear the drawing when no geometry is available (e.g., all models hidden)
       setDrawing(null);
       setDrawingStatus('idle');
       setDrawingError('No visible geometry');
       return;
     }
+
+    const recordTrueNorth = captureDrawingTrueNorth();
 
     // Type-library geometry is dropped (issue #2058) by `drawingMeshFilter` and,
     // for floor scoping, by the same `modelMeshGate`: AC20-FZK-Haus alone
@@ -224,7 +233,7 @@ export function useDrawingGeneration({
     // and sibling federation models are intentionally not interchangeable.
     const modelCacheKey = drawingRtcContextKey;
 
-    const useSymbolic = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source;
+    const useSymbolic = displayOptions.useSymbolicRepresentations && !!symbolicStore?.source;
 
     // Check if we can use cached symbolic data
     const cache = symbolicCacheRef.current;
@@ -247,19 +256,8 @@ export function useDrawingGeneration({
             setDrawingProgress(5, 'Parsing symbolic representations...');
           }
 
-          // The WASM walk runs in the overlay worker, which is terminated the
-          // moment the job settles (#2183). Running it here instead grew a
-          // main-thread `WebAssembly.Memory` that never shrinks — ~470 MB on a
-          // 342 MB model, pinned for the lifetime of the tab, the first time
-          // the user generated a drawing. Only the flat primitive stream comes
-          // back; `buildSymbolicDrawingLines` is the same walk, transcribed
-          // over those arrays.
-          //
-          // `'all'`, not the overlay's IfcAnnotation/IfcGridAxis filter: the
-          // drawing renders the symbolic representation of every product type.
-          // Single-model (legacy) mode, so model index is always 0. Multi-model
-          // symbolic parsing would require iterating over each model separately.
-          const symbolic = await roomDrawingSymbolic(ifcDataStore!, drawingRtcContext!);
+          // Runs in the overlay worker so WASM memory is released on settle (#2183); `'all'` renders every product's plan symbol (#12671).
+          const symbolic = await roomDrawingSymbolic(symbolicStore!, drawingRtcContext!);
           symbolicLines = symbolic.lines;
           entitiesWithSymbols = symbolic.entities;
 
@@ -334,7 +332,7 @@ export function useDrawingGeneration({
           // subtracts `originShift`, already in Y-up. It stays main-side because
           // `coordinateInfo` is main-thread state the worker cannot see.
           const ci = geometryResult.coordinateInfo;
-          const shift = ci.wasmRtcOffset ? ifcToViewerAxes(ci.wasmRtcOffset) : ci.originShift;
+          const shift = drawingRenderShift(ci);
           // Single-model (legacy) mode, so model index is always 0. Multi-model
           // profile extraction would require iterating over each model separately.
           profiles = buildProfileEntries(flat, shift, 0);
@@ -357,6 +355,11 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
+      const [{ Drawing2DGenerator }, { drawingWithGrid }] = await Promise.all([
+        loadDrawing2DHeavy(),
+        import('@/lib/drawing/drawing-with-grid'),
+      ]);
+      if (!isCurrent()) return;
       generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
@@ -369,11 +372,8 @@ export function useDrawingGeneration({
       // Convert semantic axis to geometric
       const axis = AXIS_MAP[sectionPlane.axis];
 
-      // Calculate section position from percentage using coordinateInfo bounds
-      const bounds = geometryResult.coordinateInfo.shiftedBounds;
-
-      const axisMin = bounds.min[axis];
-      const axisMax = bounds.max[axis];
+      // Calculate section position from percentage using coordinateInfo bounds (or annotation anchors on a meshless model)
+      const [axisMin, axisMax] = symbolicAxisRange(geometryResult.coordinateInfo.shiftedBounds, axis, meshless, symbolicLines);
       const position = axisMin + (sectionPlane.position / 100) * (axisMax - axisMin);
 
       // Calculate max depth as half the model extent
@@ -450,7 +450,10 @@ export function useDrawingGeneration({
       }
 
       if (projectionOn && !sectionPlane.custom && sectionPlane.axis !== 'down') {
-        belowDepth = Math.max((axisMax - axisMin) * SECTION_VIEW_DEPTH_FRACTION, 1e-3);
+        // The kept half is the negative-depth side, so on a flipped cut it is
+        // the positive coordinate side. Reach its far end, not a fixed fraction
+        // of the extent that a cut near the model edge falls short of.
+        belowDepth = Math.max(sectionPlane.flipped ? axisMax - position : position - axisMin, 1e-3);
         aboveDepth = 1e-3;
       }
       if (boundedProjection) {
@@ -508,11 +511,24 @@ export function useDrawingGeneration({
       const keep = drawingSource.drawingMeshFilter({ meshes: geometryResult.meshes, typeVisibility, structuralViewMode, retypedClasses,
         hiddenIds: combinedHiddenIds, isolatedIds: combinedIsolatedIds, computedIsolatedIds });
 
-      // If visibility filtered everything out, clear the drawing
-      if (geometry.isEmpty(keep, { instanced: true })) {
+      // The view-depth slab for IfcAnnotation / IfcGridAxis symbolic lines (see the cull below).
+      const inAnnotationSlab = annotationSlab(sectionPlane, axis, position, ANNOTATION_VIEW_DEPTH);
+      // Symbolic lines carry the symbolic store's local ids; meshes and `keep` use global ids.
+      const liveModels = useViewerStore.getState().models;
+      const symbolicModelId = [...liveModels].find(([, m]) => m.ifcDataStore === symbolicStore)?.[0];
+      const toGlobal = (id: number) => symbolicModelId ? toGlobalIdFromModels(liveModels, symbolicModelId, id) : id;
+      // A plan's curve-only IfcAnnotation is never cut: the slab plus the meshes' hiding, isolation
+      // and class visibility scope it (#12725). Other sections keep dropping it, its symbolic points
+      // being in the plan's frame only.
+      const annotationInPlan = (line: SymbolicDrawingLine) => line.ifcType === 'IfcAnnotation' && axis === 'y' && !sectionPlane.custom
+        && line.entityId !== undefined && keep({ expressId: toGlobal(line.entityId), ifcType: line.ifcType, geometryClass: 0 });
+
+      // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
+      // annotation remains to be drawn (it has no mesh to cut).
+      if (geometry.isEmpty(keep, { instanced: true }) && !symbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
-        setDrawingError(null);
+        setDrawingError(meshless ? 'No visible geometry' : null);
         return;
       }
 
@@ -541,15 +557,14 @@ export function useDrawingGeneration({
       // copies the contour data off the WASM heap and frees the handle inline.
       // Undefined when projection is off or the binding isn't in this wasm
       // build → the generator falls back to the TS mesh silhouette.
-      const outlineProvider =
-        projectionOn && typeof meshOutline2dFn === 'function'
-          ? createMeshOutlineProvider(meshOutline2dFn)
-          : undefined;
+      const outlineProvider = projectionOn && typeof meshOutline2dFn === 'function'
+        ? createMeshOutlineProvider(meshOutline2dFn) : undefined;
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
+      const planSymbols = (await import('@/lib/drawing/plan-opening-symbols')).planOpeningSymbols(config); // door swings, window frames (#12672)
       const result = drawingWithMaterialLayerFills(await generator.generateFromSource(
-        geometry.source(keep, { instanced: true }),
+        planSymbols.tee(geometry.source(keep, { instanced: true })),
         config,
         {
           // Always classify projection occlusion. Hidden Lines controls whether
@@ -559,6 +574,8 @@ export function useDrawingGeneration({
           includeProjection: projectionOn,
           includeEdges: projectionOn,
           mergeLines: true,
+          // An element drawn from its symbol loses its cut below, so it must not join a neighbour that would then miss the shared edge.
+          likeCuts: (polygon) => (entitiesWithSymbols.has(polygon.entityId) ? null : sameMaterialCutKey(polygon)),
           outlineProvider,
           onProgress: progressCallback,
         },
@@ -567,7 +584,7 @@ export function useDrawingGeneration({
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); // a shard during the cut: wait for its drain
 
-      let completedDrawing = result;
+      let completedDrawing = result, authoredSymbols: ReadonlySet<number> = new Set();
       // If we have symbolic representations, create a hybrid drawing
       if (symbolicLines.length > 0 && entitiesWithSymbols.size > 0) {
         // Get entity IDs that actually appear in the section cut (these are being cut by the plane)
@@ -584,30 +601,9 @@ export function useDrawingGeneration({
           }
         }
 
-        // When the user toggles `sectionPlane.flipped` on a cardinal axis,
-        // the cutter negates the 2D U axis (see `projectTo2D` in
-        // @ifc-lite/drawing-2d/math.ts and `data[6] = flipU` in the GPU
-        // cutter). Symbolic primitives come out of WASM in the cutter's
-        // UNFLIPPED basis — for the plan ('y') case `(line.x = worldX − rtc,
-        // line.y = −worldY + rtc)` — so on a flipped section the cut
-        // polygons land at −X while the symbolic lines stay at +X. The
-        // result the user reported: annotations sitting NEXT TO the model
-        // as if they were mirrored across the model's centre, instead of
-        // staying with the cut. Mirror symbolic X here to match the cutter
-        // for cardinal flipped sections. Custom face-pick planes use
-        // `projectTo2DBasis` (no U flip), so leave them untouched —
-        // symbolic alignment on an arbitrary basis is a separate problem
-        // and out of scope for this fix.
-        const mirrorSymbolicX = sectionPlane.flipped && !sectionPlane.custom;
-        const orientedSymbolicLines: SymbolicDrawingLine[] = mirrorSymbolicX
-          ? symbolicLines.map((line) => ({
-              ...line,
-              line: {
-                start: { x: -line.line.start.x, y: line.line.start.y },
-                end:   { x: -line.line.end.x,   y: line.line.end.y   },
-              },
-            }))
-          : symbolicLines;
+        const orientedSymbolicLines = orientSymbolicDrawingLines(
+          symbolicLines, sectionPlane.flipped && !sectionPlane.custom,
+        );
 
         // Cull annotations to a thin view-depth slab IN FRONT of the cut.
         //
@@ -642,42 +638,22 @@ export function useDrawingGeneration({
         // or a degenerate polyline) are kept — over-rendering is preferable
         // to silently dropping authored dimensions when the runtime can't
         // classify them.
-        const cullNormal: [number, number, number] = sectionPlane.custom
-          ? sectionPlane.custom.normal
-          : axis === 'x' ? [1, 0, 0]
-          : axis === 'y' ? [0, 1, 0]
-          : [0, 0, 1];
-        const cullDistance = sectionPlane.custom ? sectionPlane.custom.distance : position;
-        const annotationCulled = orientedSymbolicLines.filter((line) => {
-          const isAnnotationLike = line.ifcType === 'IfcAnnotation' || line.ifcType === 'IfcGridAxis';
-          if (!isAnnotationLike) return true;
-          const wx = line.worldX;
-          const wy = line.worldY;
-          const wz = line.worldZ;
-          if (wx === undefined || wy === undefined || wz === undefined) return true;
-          const signedDist =
-            wx * cullNormal[0] +
-            wy * cullNormal[1] +
-            wz * cullNormal[2] -
-            cullDistance;
-          if (sectionPlane.flipped) {
-            return signedDist >= 0 && signedDist <= ANNOTATION_VIEW_DEPTH;
-          }
-          return signedDist <= 0 && signedDist >= -ANNOTATION_VIEW_DEPTH;
-        });
+        const annotationCulled = orientedSymbolicLines.filter(inAnnotationSlab);
 
-        // Only include symbolic lines for entities that are ACTUALLY being cut
-        // This filters out symbols from other floors/levels not intersected by the section plane
-        const relevantSymbolicLines = annotationCulled.filter(line =>
-          line.entityId !== undefined && cutEntityIds.has(line.entityId)
-        );
-
-        // Get the set of entities that have both symbols AND are being cut
+        // Only include symbolic lines for entities that are ACTUALLY being cut, so symbols from other
+        // floors not intersected by the section plane drop out. A plan's curve-only IfcAnnotation is
+        // never cut: the view-depth slab plus the meshes' hiding, isolation and class visibility scope
+        // it (#12725). Local symbolic ids become global ids for federated models.
+        const authoredLocalIds = new Set<number>();
+        const relevantSymbolicLines: SymbolicDrawingLine[] = [];
         const entitiesWithRelevantSymbols = new Set<number>();
-        for (const line of relevantSymbolicLines) {
-          if (line.entityId !== undefined) {
-            entitiesWithRelevantSymbols.add(line.entityId);
-          }
+        for (const line of annotationCulled) {
+          if (line.entityId === undefined) continue;
+          const globalId = toGlobal(line.entityId);
+          if (!annotationInPlan(line) && !cutEntityIds.has(globalId)) continue;
+          authoredLocalIds.add(line.entityId);
+          entitiesWithRelevantSymbols.add(globalId);
+          relevantSymbolicLines.push(globalId === line.entityId ? line : { ...line, entityId: globalId });
         }
 
         // Align symbolic geometry with section cut geometry using bounding box matching
@@ -820,9 +796,22 @@ export function useDrawingGeneration({
           },
         };
 
-        completedDrawing = hybridDrawing;
+        completedDrawing = hybridDrawing; authoredSymbols = authoredLocalIds;
       }
-      setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
+      const { min, max } = geometryResult.coordinateInfo.shiftedBounds;
+      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, {
+        axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom,
+        elevation: { min: min.y, max: max.y }, hiddenIds: combinedHiddenIds, store: symbolicStore,
+      });
+      if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') {
+        const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js');
+        if (!isCurrent()) return;
+        assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart);
+        completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult);
+      }
+      publishDrawingWithPlanSymbols(
+        completedDrawing, planSymbols, { store: symbolicStore, entities: authoredSymbols }, sectionPlane, recordTrueNorth,
+      );
 
       // Remember the SectionConfig that produced this view so the markup
       // persistence bridge (issue #4153) can save it alongside the results —
@@ -849,6 +838,7 @@ export function useDrawingGeneration({
   }, [
     geometryResult,
     ifcDataStore,
+    symbolicStore,
     sectionPlane,
     displayOptions,
     typeVisibility, structuralViewMode, retypedClasses,
@@ -856,9 +846,10 @@ export function useDrawingGeneration({
     combinedIsolatedIds,
     computedIsolatedIds,
     models,
+    symbolicPlanPossible,
     drawingRtcContext,
     drawingRtcContextKey,
-    setDrawing,
+    setDrawing, publishDrawingWithPlanSymbols,
     setDrawingStatus,
     setDrawingProgress,
     setDrawingError,
@@ -924,7 +915,7 @@ export function useDrawingGeneration({
     previousPlane.current = plane;
     wasActive.current = drawingActive; wasPanelVisible.current = panelVisible;
     if (!drawingActive || isGeometryHeld(useViewerStore.getState())) { if (deactivated || isGeometryHeld(useViewerStore.getState())) queue.cancel(); return; }
-    if (!geometryResult?.meshes || !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer())) {
+    if (!geometryResult?.meshes || (!symbolicPlanPossible && !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer()))) {
       queue.cancel();
       if (drawing) { setDrawing(null); setDrawingStatus('idle'); }
       return;

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#12436: Drop authored finishes before assembling in-memory GLB.",
+  "key": "rust/export/src/gltf/finish.rs",
+  "mutation": "tests/evidence/gltf-authored-finish/behaviour.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

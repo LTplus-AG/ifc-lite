@@ -293,7 +293,7 @@ export function IDSPanelResults({
         <div className="inline-flex rounded-md border border-border overflow-hidden">
           {([
             ['highlight', 'idsPanel.focus.highlight', 'idsPanel.focus.highlightTip'],
-            ['isolate', 'idsPanel.focus.isolate', 'idsPanel.focus.isolateTip'],
+            ['isolate', 'common.isolate', 'idsPanel.focus.isolateTip'],
             ['ghost', 'idsPanel.focus.ghost', 'idsPanel.focus.ghostTip'],
           ] as [IDSFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
             <Button

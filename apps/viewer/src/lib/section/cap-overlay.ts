@@ -8,7 +8,7 @@
  */
 
 import type { CutPolygon2D, DrawingLine2D } from '@ifc-lite/renderer';
-import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import { cutOutlineRuns, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { SectionPlane } from '@/store/types';
 import { customPlaneCenter } from '@/store/slices/section-plane-center';
 
@@ -29,11 +29,17 @@ export function capOverlayInput(cut: Cut, showHiddenLines: boolean, fillMode: 'u
   // array order into one draw, so these render BEHIND the per-layer colours below;
   // where a layer's cap could not be reconstructed the base keeps the cut solid
   // instead of see-through. Colourless → uniform opaque cap fill.
+  //
+  // A cut joined with a like neighbour (#13061) strokes its `outline` runs, not its rings, as the 2D drawing does, so
+  // two walls of one build-up show no mitre. Its element's base, the union of its layers, would stroke the mitre
+  // all the same: it is filled only, and its layers' outlines draw its edge.
+  const joined = new Set(cut.cutPolygons.filter((cp) => cp.outline).map((cp) => `${cp.modelIndex}:${cp.entityId}`));
   const basePolygons: CutPolygon2D[] = (cut.layerBaseCutPolygons ?? []).map((cp) => ({
     polygon: cp.polygon,
     ifcType: cp.ifcType,
     expressId: cp.entityId,
     modelIndex: cp.modelIndex,
+    ...(joined.has(`${cp.modelIndex}:${cp.entityId}`) ? { outline: [] } : {}),
   }));
   const layerPolygons: CutPolygon2D[] = cut.cutPolygons.map((cp) => ({
     polygon: cp.polygon,
@@ -44,6 +50,7 @@ export function capOverlayInput(cut: Cut, showHiddenLines: boolean, fillMode: 'u
     // "Element colour" fills every other polygon with its own source colour too, and keeps
     // every cap opaque: a translucent source (glass) would otherwise leave the cut see-through.
     color: fillMode === 'element' ? opaque(cp.color ?? cp.sourceColor) : cp.color,
+    ...(cp.outline ? { outline: cutOutlineRuns(cp) } : {}),
   }));
   const lines: DrawingLine2D[] = cut.lines
     .filter((line) => showHiddenLines || line.visibility !== 'hidden')

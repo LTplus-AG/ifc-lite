@@ -84,6 +84,9 @@ describe('PR 6 lazy content boot, validation codecs, and authoring runners', () 
 
     const { savedClashReportsSlice } = await import('../../store/slices/savedClashReportsSlice.js');
     const { create } = await import('zustand');
+    const api = contentLibrary as typeof contentLibrary & { activateContentLibraries?: () => Promise<unknown[]> };
+    assert.ok(api.activateContentLibraries, 'content-library can activate on its own');
+    await api.activateContentLibraries();
     let loaderCalls = 0;
     create(savedClashReportsSlice(async () => {
       loaderCalls += 1;
@@ -91,15 +94,15 @@ describe('PR 6 lazy content boot, validation codecs, and authoring runners', () 
     }));
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert.ok(loaderCalls >= 1, 'savedClashReportsSlice routes activateContentLibraries through its validator loader');
-    const api = contentLibrary as typeof contentLibrary & {
+    const refresh = contentLibrary as typeof contentLibrary & {
       refreshLoadedContentLibraries?: (kind?: string) => Promise<unknown[]>;
       restoreContentLibraries?: () => Promise<unknown[]>;
     };
     const afterActivate = loaderCalls;
-    await api.refreshLoadedContentLibraries!('clashReports');
+    await refresh.refreshLoadedContentLibraries!('clashReports');
     assert.ok(loaderCalls > afterActivate, 'savedClashReportsSlice routes refreshLoadedContentLibraries through onRefresh');
     const afterRefresh = loaderCalls;
-    await api.restoreContentLibraries!();
+    await refresh.restoreContentLibraries!();
     assert.ok(loaderCalls > afterRefresh, 'savedClashReportsSlice routes restoreContentLibraries through onRestore');
 
     const base = useViewerStore.getState();

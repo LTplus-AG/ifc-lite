@@ -32,7 +32,7 @@ export function StatusBarWorkspaceChip() {
 
   const label = active && storeyName
     ? t('shellChrome.statusBar.modelWorkspaceStorey', { storey: storeyName })
-    : t('shellChrome.statusBar.modelWorkspace');
+    : t('common.model');
   const title = active ? t('shellChrome.statusBar.leaveModelWorkspace') : t('shellChrome.statusBar.enterModelWorkspace');
   return (
     <>
@@ -48,7 +48,7 @@ export function StatusBarWorkspaceChip() {
           active && 'text-foreground',
         )}
       >
-        <PenLine className={cn('h-3.5 w-3.5', active && 'text-overlay-accent')} />
+        <PenLine className={cn('h-3.5 w-3.5', active ? 'text-foreground' : 'text-ink-3')} />
         <span>{label}</span>
       </button>
       <Separator orientation="vertical" className="h-3.5" />

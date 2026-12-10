@@ -91,14 +91,16 @@ fn prepare(content: &[u8]) -> Prepared {
         }
     }
     let ids: Vec<u32> = jobs.iter().map(|j| j[0]).collect();
-    let plan = build_key_plan(&ids, &keys, &voided_hosts(content, &void_rels), GLOBAL_INSTANCE_GATE);
+    // As the pre-pass plans: in its doubling stages (`prepass_key_plan.rs`).
+    let voided = voided_hosts(content, &void_rels);
+    let job_plan = build_key_plan(&ids, &keys, &voided, GLOBAL_INSTANCE_GATE, super::prepass_emit::FIRST_WAVE_JOBS).job_plan;
     let mut decoder = ifc_lite_core::EntityDecoder::with_arc_columnar_index(content, index);
     let types = ifc_lite_processing::discovery::TypeGeometryPlan::from_file(
         content,
         &mut decoder,
         ifc_lite_processing::element::TypeGeometryMode::EmitTagged,
     );
-    Prepared { sources: types.browser_instance_sources(), counts: types.browser_instance_counts(), pre, jobs, job_plan: plan.job_plan }
+    Prepared { sources: types.browser_instance_sources(), counts: types.browser_instance_counts(), pre, jobs, job_plan }
 }
 
 fn wire<'a>(jobs_flat: &'a [u32], pre: &'a PrepassOnceData) -> BatchWire<'a> {

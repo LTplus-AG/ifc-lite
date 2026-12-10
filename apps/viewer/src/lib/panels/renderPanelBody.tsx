@@ -39,7 +39,7 @@ import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { loadIdsStudioRuntime } from '@/lib/ids-studio/runtime-loader';
-import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { useViewerStore } from '@/store';
@@ -65,10 +65,9 @@ const PointCloudPanel = lazyChunk(() => Promise.all([
 const ChartsPanel = lazyChunk(() => import('@/components/viewer/charts/ChartsPanel').then((m) => ({ default: m.ChartsPanel })));
 const DocumentPanel = lazyChunk(() => import('@/components/viewer/document/DocumentPanel').then((m) => ({ default: m.DocumentPanel })));
 // Lazy: the Flow panel pulls in React Flow; it stays out of the first-paint bundle.
-const FlowPanel = lazyChunk(() => Promise.all([
-  import('@/components/viewer/flow/FlowPanel'),
-  ensureViewerRuntime(),
-]).then(([m]) => ({ default: m.FlowPanel })));
+const FlowPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/flow/FlowPanel')).FlowPanel,
+}));
 // Lazy: the drawing view pulls in its canvas, export and underlay code; its runtime
 // (generation, persistence) is DrawingRuntimeHost, mounted eagerly in ViewportContainer.
 const DrawingPanel = lazyChunk(() => Promise.all([
@@ -78,15 +77,13 @@ const DrawingPanel = lazyChunk(() => Promise.all([
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyChunk(() => Promise.all([
-  import('@/components/viewer/ScriptPanel'),
-  ensureViewerRuntime(),
-]).then(([m]) => ({ default: m.ScriptPanel })));
+const ScriptPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/ScriptPanel')).ScriptPanel,
+}));
 
-const AssistantPanel = lazyChunk(() => Promise.all([
-  import('@/components/viewer/assistant/AssistantPanel'),
-  ensureViewerRuntime(),
-]).then(([m]) => ({ default: m.AssistantPanel })));
+const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/assistant/AssistantPanel')).AssistantPanel,
+}));
 
 const SemanticPanel = lazyChunk(() => Promise.all([
   import('@/components/viewer/SemanticPanel'),

@@ -2,13 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { noteFinalFitBounds } from './sceneSnapshotOwnership.js';
+import { noteFinalFitBounds, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import type { MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
-import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
+import { captureCameraFit, computeBounds, unionBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
 import { instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import type { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.js';
 
@@ -62,10 +62,23 @@ export function refitCompletedStreamBounds(params: Params): void {
         if (!fitExcludedIds?.has(id)) exactBounds = unionBounds(exactBounds, instance); // type-hidden: clipped, not framed
       }
     }
+    if (scene.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+      for (const id of scene.getGpuTessellatedEntityIds()) {
+        const box = scene.getGpuTessellatedEntityBounds(id);
+        if (!box) continue;
+        fullBounds = unionBounds(fullBounds, box);
+        if (!fitExcludedIds?.has(id)) exactBounds = unionBounds(exactBounds, box);
+      }
+    }
+    const directFit = visibleDirectSnapshotFit(scene);
+    if (directFit) {
+      exactBounds = unionBounds(exactBounds, directFit.fitBounds);
+      fullBounds = unionBounds(fullBounds, directFit.sceneBounds);
+    }
     // Pin (or clear) the robust orbit-pivot anchor. setSceneBounds gets
     // overwritten by the renderer's per-upload full-AABB sync, so the
     // pivot reads this dedicated anchor instead (issue #1394).
-    renderer.getCamera().setOrbitAnchorBounds(robust ? exactBounds : null);
+    renderer.getCamera().setOrbitAnchorBounds(robust || directFit?.orbitAnchorBounds ? exactBounds : null);
     console.log(`[GeomStream] computeBounds: ${(performance.now() - t0).toFixed(0)}ms`);
     if (exactBounds) {
       if (!useViewerStore.getState().session && !userMovedCamera(renderer, cameraSnapshotRef.current)) {
@@ -78,9 +91,7 @@ export function refitCompletedStreamBounds(params: Params): void {
         lastFitPolicyKindRef.current = policy.kind;
         // Update the snapshot so a subsequent userMovedCamera check
         // doesn't fire against the new pose's own delta.
-        const pos = renderer.getCamera().getPosition();
-        const tgt = renderer.getCamera().getTarget();
-        cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
+        cameraSnapshotRef.current = captureCameraFit(renderer.getCamera());
         if (policy.kind === 'linear') notifyLinearFit();
       }
       geometryBoundsRef.current = exactBounds;
@@ -95,10 +106,4 @@ export function refitCompletedStreamBounds(params: Params): void {
     }
   }
 
-}
-
-function unionBounds(a: Bounds | null, b: Bounds): Bounds {
-  if (!a) return b;
-  return { min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
-    max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) } };
 }

@@ -38,12 +38,3 @@ export const CLIENT_FILES: Record<BYOKProvider, string[]> = {
 export const PLAYGROUND_REQUEST_SOURCE: Partial<Record<BYOKProvider, string>> = {
   anthropic: 'components/mcp/PlaygroundChat.tsx',
 };
-
-/** Every path the modal can link to, for the existence check. */
-export function allAuditSources(): string[] {
-  return [
-    ...Object.values(CLIENT_FILES).flat(),
-    DEFAULT_REQUEST_SOURCE,
-    ...Object.values(PLAYGROUND_REQUEST_SOURCE).filter((p): p is string => Boolean(p)),
-  ];
-}

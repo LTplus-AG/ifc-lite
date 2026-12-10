@@ -18,7 +18,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { ProfileSection } from '@ifc-lite/create';
 import type { Vec2 } from '@/lib/snap/types';
 import type { Vec3, Workplane } from '@/lib/commands/modeling/types';
-import { signedArea2, triangulateOutline } from '@/lib/commands/modeling/ghost-shapes';
+import { buildFlatGhostMesh, signedArea2, triangulateOutline } from '@/lib/commands/modeling/ghost-shapes';
 
 /**
  * One section as rings: the outer loop, and for a hollow section the inner
@@ -95,10 +95,7 @@ export function sectionPath(section: ProfileSection, size: number, padding = 2):
   return [outline.outer, ...(outline.inner ? [outline.inner] : [])].map(ring).join('');
 }
 
-const GHOST_COLOR: [number, number, number, number] = [0.25, 0.6, 1, 0.45];
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** Where a section sits: its origin, its X and Y axes (workplane-local metres), and the way it is extruded. */
 /** Detail the canonical sharp-corner outline deliberately omits. No native default radii are invented. */
@@ -164,20 +161,5 @@ export function sectionGhostMesh(plane: Workplane, section: ProfileSection, fram
       faces.push({ tri: [at(outline.outer[a], far), at(outline.outer[b], far), at(outline.outer[c], far)], out: alongDir });
     }
   }
-  const positions = new Float32Array(faces.length * 9);
-  const normals = new Float32Array(faces.length * 9);
-  const indices = new Uint32Array(faces.length * 3);
-  faces.forEach(({ tri, out }, f) => {
-    let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
-    const outward = dot(n, out) >= 0;
-    const ordered = outward ? tri : [tri[0], tri[2], tri[1]];
-    if (!outward) n = [-n[0], -n[1], -n[2]];
-    const len = Math.hypot(...n) || 1;
-    ordered.forEach((p, i) => {
-      positions.set(p, f * 9 + i * 3);
-      normals.set([n[0] / len, n[1] / len, n[2] / len], f * 9 + i * 3);
-    });
-    indices.set([f * 3, f * 3 + 1, f * 3 + 2], f * 3);
-  });
-  return { expressId, positions, normals, indices, color: [...GHOST_COLOR] };
+  return buildFlatGhostMesh(faces, expressId);
 }

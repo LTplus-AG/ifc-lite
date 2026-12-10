@@ -515,7 +515,7 @@ export function HierarchyPanel() {
   const groupFilterChips = groupingMode === 'groups' ? (
     <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5 hierarchy-grouping-tabs">
       {([
-        ['all', 'hierarchy.panel.groupFilter.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
+        ['all', 'common.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
         ['zones', 'hierarchy.panel.groupFilter.zones'], ['other', 'hierarchy.panel.groupFilter.other'],
       ] as const).map(([value, labelKey]) => (
         <Button
@@ -597,7 +597,7 @@ export function HierarchyPanel() {
           {/* Models Section */}
           <div style={{ height: `${(1 - splitRatio) * 100}%` }} className="flex flex-col min-h-0">
             <ModelsSectionHeader count={models.size} />
-            <div ref={modelsRef} role="tree" tabIndex={modelsTreeKeyboard.containerTabIndex} aria-label={t('hierarchy.modelsSection.title')} onKeyDown={modelsTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
+            <div ref={modelsRef} role="tree" tabIndex={modelsTreeKeyboard.containerTabIndex} aria-label={t('common.models')} onKeyDown={modelsTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
               <div
                 style={{
                   height: `${modelsVirtualizer.getTotalSize()}px`,
@@ -662,7 +662,7 @@ export function HierarchyPanel() {
       {/* Tree */}
       {presentationLayerError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
         title={t('hierarchy.panel.presentationLayersError')}
-        action={<Button variant="outline" onClick={retryPresentationLayers}>{t('hierarchy.panel.retryPresentationLayers')}</Button>} />
+        action={<Button variant="outline" onClick={retryPresentationLayers}>{t('common.retry')}</Button>} />
         : searchEmptyState ?? (groupingReady && groupingMode === 'presentation-layers' && filteredNodes.length === 0
         ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />} title={t('hierarchy.panel.noPresentationLayersTitle')} description={t('hierarchy.panel.noPresentationLayersHint')} />
         : <div ref={parentRef} role="tree" aria-busy={!groupingReady} tabIndex={legacyTreeKeyboard.containerTabIndex} aria-label={singleTreeSectionTitle} onKeyDown={legacyTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">

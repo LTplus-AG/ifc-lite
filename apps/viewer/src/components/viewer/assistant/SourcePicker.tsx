@@ -96,7 +96,7 @@ export function SourcePicker({ current, onAttach, onCancel }: {
                 </Button>}
                 <Button size="sm" variant="ghost" className="h-7" aria-label={t('assistant.pickOpenLabel', { source: title })}
                   disabled={!state.actions.open} onClick={() => panels.openInHome(adapter.actions.open.panel)}>
-                  <ArrowUpRight className="h-3 w-3 mr-1" />{t('assistant.pickOpen')}
+                  <ArrowUpRight className="h-3 w-3 mr-1" />{t('common.open')}
                 </Button>
               </div>
               {adapter.actions.run.kind === 'native' && !state.ready && state.actions.run.reasonKey && !state.running

@@ -214,21 +214,13 @@ impl SparseSource {
         }
     }
 
-    pub fn bytes(&self) -> Arc<Vec<u8>> {
-        Arc::clone(&self.bytes)
-    }
-
-    pub fn index(&self) -> Arc<SparseIndex> {
-        Arc::clone(&self.index)
-    }
-
-    pub fn stats(&self) -> SparseStats {
-        self.stats
-    }
-
-    pub fn contains(&self, id: u32) -> bool {
-        self.index.peek(id).is_some()
-    }
+    pub fn bytes(&self) -> Arc<Vec<u8>> { Arc::clone(&self.bytes) }
+    pub fn index(&self) -> Arc<SparseIndex> { Arc::clone(&self.index) }
+    pub fn stats(&self) -> SparseStats { self.stats }
+    pub fn contains(&self, id: u32) -> bool { self.index.peek(id).is_some() }
+    /// True when `id` was marked absent via [`Self::mark_absent`] and is not installed.
+    /// Cleared alongside `walked` when [`Self::reset`] runs.
+    pub fn is_absent(&self, id: u32) -> bool { self.walked.contains(&id) && self.index.peek(id).is_none() }
 
     /// Walk references from `ids` through the installed records and append
     /// every id that is needed and not installed to `missing` (deduplicated,
@@ -346,6 +338,14 @@ pub fn build_sparse_preamble(
     closure_roots: &[u32],
     record_roots: &[u32],
 ) -> Vec<u8> {
+    build_sparse_preamble_dyn(content, &lookup, closure_roots, record_roots)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn build_sparse_preamble_dyn(
+    content: &[u8], lookup: &dyn Fn(u32) -> Option<(usize, usize)>,
+    closure_roots: &[u32], record_roots: &[u32],
+) -> Vec<u8> {
     let header_end = EntityScanner::new(content)
         .next_entity()
         .map_or(content.len(), |(_, _, start, _)| start);
@@ -378,14 +378,13 @@ pub fn build_sparse_preamble(
 }
 
 impl<'a> crate::EntityDecoder<'a> {
-    /// Create a decoder over a sparse arena. `content` must be the arena that
-    /// `index` spans point into.
-    pub fn with_sparse_index<T>(content: &'a T, index: Arc<SparseIndex>) -> Self
-    where
-        T: AsRef<[u8]> + ?Sized,
-    {
-        // The arena's index is read as an ordinary hash index, so a decoder's lookups run the same code
-        // with or without an arena. What differs is the miss path: it tells the arena's host.
+    /// Create a decoder over a sparse arena (`content` backs `index`).
+    pub fn with_sparse_index<T: AsRef<[u8]> + ?Sized>(content: &'a T, index: Arc<SparseIndex>) -> Self {
+        Self::with_sparse_index_slice(content.as_ref(), index)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn with_sparse_index_slice(content: &'a [u8], index: Arc<SparseIndex>) -> Self {
         let mut decoder = Self::new(content);
         decoder.entity_index = Some(crate::columnar_index::EntityIndexStore::Hash(Arc::clone(&index.map)));
         decoder.sparse_misses = Some(index);

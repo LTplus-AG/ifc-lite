@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return raw policy without sceneSnapshotKey suffix so cold snapshot writes key-mismatch reopen lookups.",
+  "key": "apps/viewer/src/hooks/coldSceneCapture.ts",
+  "mutation": "tests/evidence/cold-scene-capture/behaviour.oracle.patch",
+  "test": "apps/viewer/src/hooks/coldSceneCapture.test.ts"
+}

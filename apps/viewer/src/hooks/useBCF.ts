@@ -34,7 +34,16 @@ import { SectionRestoreSession } from './bcf/section-restore';
 import { applyCameraState } from './bcf/apply-camera-state';
 import { getGlobalCanvas, getGlobalRenderer } from '../lib/renderer-ref.js';
 
-export { clearGlobalRefs, getGlobalCanvas, getGlobalRenderer, setGlobalCanvasRef, setGlobalRendererRef, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
+export {
+  clearGlobalRefs,
+  getGlobalCanvas,
+  getGlobalRenderer,
+  isGlobalRendererConfigured,
+  markGlobalRendererConfigured,
+  setGlobalCanvasRef,
+  setGlobalRendererRef,
+  subscribeGlobalRenderer,
+} from '../lib/renderer-ref.js';
 
 // ============================================================================
 // Types

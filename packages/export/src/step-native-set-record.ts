@@ -32,6 +32,28 @@ export function decodeNativeSetLine(line: string, id: number): IfcEntity {
   return entity;
 }
 
+/** Fallback Name for a property set whose current STEP line cannot be serialized (e.g. unwritable HasProperties on a deleted/hidden set, #12585). */
+function propertySetFallbackName(ctx: PropertySetContext, id: number): string | null | undefined {
+  const view = ctx.mutationView;
+  const positional = view?.getPositionalMutationsForEntity?.(id);
+  const edited = positional?.has(2) ? positional.get(2)
+    : view?.getAttributeMutationsForEntity?.(id).find((m) => m.name === 'Name')?.value;
+  if (edited !== undefined) return typeof edited === 'string' ? edited : null;
+  const created = view?.getNewEntity?.(id)?.attributes[2];
+  return typeof created === 'string' ? created : undefined;
+}
+
+/** Source-line or fallback set name when `currentSetLine` cannot serialize an unwritable edit (#12585). */
+export function currentSetLineOrFallbackName(ctx: PropertySetContext, id: number): { line: string | null; name?: string | null } {
+  try {
+    return { line: currentSetLine(ctx, id) };
+  } catch {
+    // swallow-ok: an unwritable attribute edit (e.g. HasProperties) must not hide the set's Name from deletion/omission checks (#12585)
+    const name = propertySetFallbackName(ctx, id);
+    return name !== undefined ? { line: null, name } : { line: entityLineText(ctx, id) };
+  }
+}
+
 /** The current raw set may have been authored or renamed during this session (#9352). */
 export function currentSetLine(ctx: PropertySetContext, id: number): string | null {
   const view = ctx.mutationView;

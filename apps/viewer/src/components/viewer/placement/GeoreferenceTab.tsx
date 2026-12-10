@@ -59,15 +59,15 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
       {c.editMode && (
         <>
           <div className="grid grid-cols-4 gap-1 border-b pb-2">
-            <Metric label={t('cesiumGeo.placement.deltaELabel')} value={formatSigned(c.deltaE, c.mapUnitSuffix)} accent="text-emerald-700 dark:text-emerald-300" />
-            <Metric label={t('cesiumGeo.placement.deltaNLabel')} value={formatSigned(c.deltaN, c.mapUnitSuffix)} accent="text-emerald-700 dark:text-emerald-300" />
-            <Metric label={t('cesiumGeo.placement.deltaZLabel')} value={formatSigned(c.deltaH, c.mapUnitSuffix)} accent="text-amber-700 dark:text-amber-300" />
-            <Metric label={t('cesiumGeo.placement.deltaRLabel')} value={formatSigned(c.deltaAngle, 'deg')} accent="text-sky-700 dark:text-sky-300" />
+            <Metric label={t('cesiumGeo.placement.deltaELabel')} value={formatSigned(c.deltaE, c.mapUnitSuffix)} accent="text-foreground " />
+            <Metric label={t('cesiumGeo.placement.deltaNLabel')} value={formatSigned(c.deltaN, c.mapUnitSuffix)} accent="text-foreground " />
+            <Metric label={t('cesiumGeo.placement.deltaZLabel')} value={formatSigned(c.deltaH, c.mapUnitSuffix)} accent="text-foreground " />
+            <Metric label={t('cesiumGeo.placement.deltaRLabel')} value={formatSigned(c.deltaAngle, 'deg')} accent="text-foreground " />
           </div>
 
           {c.mapAbsoluteActive && (
             <output data-testid="cesium-placement-map-absolute-warning"
-              className="block border border-amber-500 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-2xs leading-snug text-amber-800 dark:text-amber-300">
+              className="block border border-foreground bg-muted px-2 py-1.5 text-2xs leading-snug text-foreground">
               {t('cesiumGeo.placement.mapAbsoluteWarning')}
             </output>
           )}
@@ -90,7 +90,7 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
           </div>
 
           <div className="flex items-center gap-1 text-2xs">
-            <span className="mr-auto text-muted-foreground uppercase tracking-wider">{t('cesiumGeo.placement.heightLabel')}</span>
+            <span className="mr-auto text-muted-foreground uppercase tracking-wider">{t('common.height')}</span>
             <NudgeButton onClick={() => c.nudgeHeight(-c.nudgeStep)} aria-label={t('cesiumGeo.placement.nudgeHeightDownAriaLabel')}>{t('cesiumGeo.placement.nudgeHeightDownLabel')}</NudgeButton>
             <NudgeButton onClick={() => c.nudgeHeight(c.nudgeStep)} aria-label={t('cesiumGeo.placement.nudgeHeightUpAriaLabel')}>{t('cesiumGeo.placement.nudgeHeightUpLabel')}</NudgeButton>
           </div>

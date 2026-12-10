@@ -6,21 +6,36 @@
 export function vendorChunk(id: string): string | undefined {
   // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
   if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-dom';
-  // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
-  // Keep state separate so sharing it cannot pull the whole editor into startup.
-  if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
   if (id.includes('/node_modules/cesium/')) return 'cesium';
-  // ECharts (+ zrender) and the dashboard grid: reached only through the lazy Charts panel (#3944).
+  // ECharts (+ zrender) is reached through lazy chart features (#3944).
   if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) return 'echarts';
-  if (id.includes('/node_modules/react-grid-layout/')) return 'grid-layout';
   // three.js + addons — only the /mcp landing imports them, keep
   // the main viewer / pages off the hook.
   if (id.includes('/node_modules/three/') || id.includes('/node_modules/.pnpm/three@')) return 'three';
   return undefined;
 }
+
+/**
+ * Assistant text edits share CodeMirror state. Keep its grapheme helper in the
+ * same chunk so an editor import cannot make state and view depend on each other.
+ */
+export const codemirrorStateChunkGroup = {
+  name: 'codemirror-state',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/node_modules\/(?:@codemirror\/state|@marijn\/find-cluster-break)\//,
+};
+
+/** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
+export const cacheIoChunkGroup = {
+  name: 'ifc-cache-io',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/cache\/src\/(?:reader|writer|adapt|sections\/(?!instanced-shards)[^/]+|workers\/geometry-compression-client)\.(?:ts|js)$/,
+};
 
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
@@ -52,6 +67,30 @@ export const quickjsRuntimeChunkGroup = {
   priority: 50,
   includeDependenciesRecursively: false,
   test: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:quickjs-emscripten-core\/dist\/(?!index\.mjs$)[^/]+\.mjs$|@jitl\/quickjs-ffi-types\/)/,
+};
+
+/**
+ * Request validation and defaults for `bim.semantic.evaluate`, loaded only when
+ * an extension invokes the capability. Claimed before the recursive `sandbox`
+ * group so it stays off the eager startup bundle.
+ */
+export const semanticRulesChunkGroup = {
+  name: 'sandbox-semantic-rules',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/semantic-rules\.(?:ts|js)$/,
+};
+
+/**
+ * QuickJS bridge runtime and TypeScript transpiler for the sandbox, loaded
+ * only when a sandbox initializes or evaluates a script. Claimed before the
+ * recursive `sandbox` group so they stay off the eager startup bundle.
+ */
+export const sandboxRuntimeChunkGroup = {
+  name: 'sandbox-runtime',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/(?:transpile|bridge|bridge-runtime|bridge-async|bridge-marshal|bridge-unmarshal|script-surfaces)\.(?:ts|js)$/,
 };
 
 /**
@@ -108,18 +147,58 @@ export const stepExportChunkGroup = {
     '/packages/export/src/(?:',
     'schema-conver[^/]*|schema-style-flatten|generated/ifc(?:2x3|4)-required-slots',
     '|schema-calendar-date(?:s|-values)|schema-value-form-policy|schema-ifc2x3-(?:placements|style-assignments)',
-    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder',
-    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-iteration|type-owned-quantities)',
-    '|anonymize-export|ifc5-exporter|merged-bake|schema-untranslatable|section-export',
+    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder|pass-source-conversion',
+    '|property-set[^/]*|pset-(?:copy-on-write|live-members)|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
+    '|anonymize-export|ifc5-(?:exporter|step-roundtrip|step-scan|step-prune|step-ambiguous|ifcx-restore)|ifcx-(?:to-step|step-native(?:-helpers)?)|merged-bake|schema-untranslatable|section-export',
     '|schema-structural-varying-effective|schema-project-time-unit|schema-work-control-durations',
     ')\\.(?:ts|js)$',
   ].join('')),
 };
 
-/** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */
-function allowlistGroup(name: string, modules: readonly string[]) {
+/**
+ * Eager: the light half of `@ifc-lite/drawing-2d` that startup code imports
+ * (section config, plane math, sheet presets, PDF scale, raster sizing, DXF
+ * placement). Claimed before the `drawing-2d` group below, which keeps the
+ * generator, exporters and DXF reader in a lazy chunk that viewer code reaches
+ * only through `loadDrawing2DHeavy()`. A member that statically imports
+ * another drawing-2d module turns that whole chunk eager again;
+ * `audit-viewer-eager.mjs --expect-lazy` fails the build if it does.
+ */
+export const drawing2dCoreModules = [
+  'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'storey-bands', 'xml-escape', 'pdf-scale',
+  'color-raster', 'raster-core', 'cut-join-style', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
+  'sheet/title-block-types', 'sheet/scale-bar-types', 'sheet/scale-stamp',
+  'graphic-overrides/presets', 'graphic-overrides/rule-engine', 'graphic-overrides/ifc-type-hierarchy',
+] as const;
+export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing2dCoreModules, '/packages/drawing-2d/src/', 50);
+
+/**
+ * Lazy, apart from the generator: small helpers that report, PDF and appearance
+ * code imports statically (pens, level markers, DXF text encoding, half-space
+ * clipping). Without this group they would share the generator's chunk and
+ * load it on those routes. Members import only core or each other.
+ */
+export const drawing2dLightModules = [
+  'drawing-pen', 'level-markers', 'grid-symbols', 'svg-level-markers', 'svg-transform', 'dxf/encoding', 'half-space-clip',
+] as const;
+export const drawing2dLightChunkGroup = allowlistGroup('drawing-2d-light', drawing2dLightModules, '/packages/drawing-2d/src/', 48);
+
+/**
+ * Lazy: the rest of `@ifc-lite/drawing-2d`. Not recursive: the generator
+ * imports `@ifc-lite/geometry` modules that startup code shares, and a
+ * recursive group would pull them in and make this chunk eager.
+ */
+export const drawing2dChunkGroup = {
+  name: 'drawing-2d',
+  priority: 45,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\//,
+};
+
+/** A non-recursive group that claims exactly these modules under `root` (`.ts`, no query). */
+function allowlistGroup(name: string, modules: readonly string[], root = '/apps/viewer/src/', priority = 40) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
-  return { name, priority: 40, includeDependenciesRecursively: false, test: new RegExp(`/apps/viewer/src/(?:${escaped.join('|')})\\.ts$`) };
+  return { name, priority, includeDependenciesRecursively: false, test: new RegExp(`${root}(?:${escaped.join('|')})\\.ts$`) };
 }
 
 /**
@@ -146,8 +225,6 @@ export const drawingLeavesModules = [
   'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
   'hooks/ingest/dxfIngest', 'lib/drawing/element-tags',
   'lib/drawing2d-markup/dimension-graphics', 'lib/geo/useAnchorGeoreference',
-  'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
-  'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
 ] as const;
 export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
 
@@ -157,6 +234,7 @@ export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingL
  * panel's reference library imports it, and this group would then ride along.
  */
 export const appearanceWorkflowsModules = [
+  'lib/appearance/face-masks', 'lib/appearance/settings',
   'lib/appearance/appearance-native-preview', 'lib/appearance/appearance-native-scan', 'lib/appearance/appearance-native-scan-sources',
   'lib/appearance/appearance-native-capture', 'lib/appearance/appearance-native-transfer', 'lib/appearance/raster-payload',
   'lib/appearance/baked-images', 'lib/appearance/create-captured-mesh', 'lib/appearance/snapshot', 'lib/appearance/prepare-native-preview',
@@ -169,8 +247,8 @@ export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflow
 /**
  * Pure tiny boot leaves shared between store slices and lazy feature packages.
  * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
- * modules in the same workspace package (`proj4`, `DXFParser`/`SVGExporter`,
- * `@ifc-lite/rules` evaluator, `@ifc-lite/parser` STEP parser).
+ * modules in the same workspace package (`proj4`, the
+ * `@ifc-lite/rules` evaluator, and the `@ifc-lite/parser` STEP parser).
  */
 export const bootPackageLeavesChunkGroups = [
   {
@@ -184,12 +262,6 @@ export const bootPackageLeavesChunkGroups = [
     priority: 50,
     includeDependenciesRecursively: false,
     test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
-  },
-  {
-    name: 'drawing-boot-presets',
-    priority: 50,
-    includeDependenciesRecursively: false,
-    test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:dxf\/types|styles|graphic-overrides\/(?:presets|rule-engine|ifc-type-hierarchy)|sheet\/(?:paper-sizes|frame-types|title-block-types|scale-bar-types|sheet-types))\.(?:ts|js)$/,
   },
   {
     name: 'parser-schedule-leaves',

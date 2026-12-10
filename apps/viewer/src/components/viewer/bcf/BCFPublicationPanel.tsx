@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
@@ -82,36 +83,42 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
     onUsers([]);
   }, [usersKey, onUsers]);
   const reviewEpoch = useRef(0);
-  const adopted = useRef<{ id: string; targetKey: string } | null>(null);
-  useLayoutEffect(() => {
-    reviewEpoch.current++;
-    // Adopting a staged review can itself select its project.
-    if (adopted.current?.targetKey === targetKey) return;
-    adopted.current = null;
-    setTopicTypes({}); setPreflight(null); setReport(null);
-  }, [targetKey]);
-  useEffect(() => {
-    // Wait for the connection to load before comparing the candidate's account with it.
-    if (!candidate || !config) return;
-    // Moving to another batch or account is a user choice: the candidate never comes back for it.
-    if (candidate.batchId !== batch.id || candidate.target.serverUrl !== config?.serverUrl || candidate.target.userId !== config?.userId) { useBcfPublicationReview.setState({ candidate: null }); return; }
-    // A batch edited after staging makes the candidate's preflight, adopted or not, out of date.
-    if (candidate.modifiedAt !== batch.modifiedAt) { useBcfPublicationReview.setState({ candidate: null }); setTopicTypes({}); setPreflight(null); setReport(null); return; }
-    // A choice the user made while the agent prepared outranks the candidate and keeps the user's own state.
-    if (!bcfPublicationCandidateCurrent(candidate)) { useBcfPublicationReview.setState({ candidate: null }); return; }
-    if (adopted.current?.id === candidate.id) return;
-    // An older Check can still be in flight even when the target stays the same.
-    reviewEpoch.current++;
-    adopted.current = { id: candidate.id, targetKey: reviewKey(batch, candidate.target.serverUrl, candidate.target.userId, candidate.target.projectId) };
-    setProjectId(candidate.target.projectId); setTopicTypes(candidate.topicTypes); setPreflight(candidate.preflight);
+  const [adopted, setAdopted] = useState<{ id: string; targetKey: string } | null>(null);
+  const targetChanged = useChanged([targetKey]);
+  const invalid = !!candidate && !!config && (candidate.batchId !== batch.id
+    || candidate.target.serverUrl !== config.serverUrl || candidate.target.userId !== config.userId
+    || candidate.modifiedAt !== batch.modifiedAt || !bcfPublicationCandidateCurrent(candidate));
+  const adoptedHere = adopted && (!targetChanged || adopted.targetKey === targetKey) ? adopted : null;
+  if (candidate && config && !invalid && adoptedHere?.id !== candidate.id) {
+    setAdopted({ id: candidate.id, targetKey: reviewKey(batch, candidate.target.serverUrl, candidate.target.userId, candidate.target.projectId) });
+    setProjectId(candidate.target.projectId);
+    setTopicTypes(candidate.topicTypes);
+    setPreflight(candidate.preflight);
+    setReport(null);
     setStagedTypeSources([...new Set(candidate.plan.record.entries.flatMap(entry => entry.topicTypeFrom ? [entry.topicTypeFrom] : []))]);
-    // As the native Check does, so the dialog can offer the server's assignees.
+  } else if (targetChanged && (!adoptedHere || invalid)) {
+    setAdopted(null);
+    setTopicTypes({});
+    setPreflight(null);
+    setReport(null);
+  }
+  useLayoutEffect(() => { reviewEpoch.current++; }, [targetKey, adopted?.id]);
+  const notifiedCandidate = useRef<string | null>(null);
+  useEffect(() => {
+    if (!candidate) return;
+    if (invalid) {
+      const state = useBcfPublicationReview.getState();
+      if (state.candidate === candidate) useBcfPublicationReview.setState({ candidate: null });
+      return;
+    }
+    if (adopted?.id !== candidate.id || notifiedCandidate.current === candidate.id) return;
+    notifiedCandidate.current = candidate.id;
     reportedUsersKey.current = assigneeKey(candidate.target.serverUrl, candidate.target.userId, candidate.target.projectId);
     onUsers(candidate.preflight.extensions.user_id_type ?? []);
-  }, [candidate, batch.id, batch.modifiedAt, config?.serverUrl, config?.userId, targetKey, onUsers]);
+  }, [candidate, invalid, adopted, onUsers]);
 
+  if (useChanged([config, connect])) { setProjects(null); setConnection(null); }
   useEffect(() => {
-    setProjects(null); setConnection(null);
     if (!config) return;
     let live = true;
     void Promise.all([listBcfServerProjects(), connect()]).then(([list, connected]) => {

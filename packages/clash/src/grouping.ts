@@ -13,7 +13,7 @@
 
 import type { AABB } from '@ifc-lite/spatial';
 import { center } from './math/aabb.js';
-import { distSq } from './math/vec3.js';
+import { clusterBucketPoints } from './grouping-cluster.js';
 import { CLASH_RULE_PRESETS, DISCIPLINES } from './disciplines.js';
 import { qualifiedKey } from './exclude.js';
 import { createUnionFind } from './union-find.js';
@@ -199,14 +199,7 @@ function clusterGroups(clashes: Clash[], epsilon: number): ClashGroup[] {
   for (const bucket of partitions.values()) {
     const n = bucket.length;
     const { find, union } = createUnionFind(n);
-
-    for (let i = 0; i < n; i += 1) {
-      for (let j = i + 1; j < n; j += 1) {
-        if (distSq(bucket[i].point, bucket[j].point) <= epsilonSq) {
-          union(i, j);
-        }
-      }
-    }
+    clusterBucketPoints(bucket, epsilon, epsilonSq, find, union);
 
     const byRoot = new Map<number, Clash[]>();
     for (let i = 0; i < n; i += 1) {

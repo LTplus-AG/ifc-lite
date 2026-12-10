@@ -110,6 +110,73 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
   return { positions, normals, indices };
 }
 
+/**
+ * Transient clash/geometry decoder for a compact row: emits ONLY `positions`
+ * and `indices` (skipping `octDecode` and `normals` entirely) and NEVER touches
+ * the `cells` hydration cache. Shares the exact `(record, flat ? leadRecord : record)`
+ * weld rule with `decodeCompactMesh` so vertex order, multiplicity, and
+ * `vertex_centroid` stay bit-identical.
+ *
+ * Applies Step 1 (`Math.fround(corner - decodeOrigin)`) and, when `placedOrigin`
+ * has any non-zero component, Step 2 (`Math.fround(s1 + placedOrigin)`), skipping
+ * `+ 0` when all three lanes equal `0` to preserve `-0` (matching `step.ts:253`).
+ */
+export function decodeCompactPositionsIndices(
+  ref: CompactRef,
+  decodeOrigin: readonly [number, number, number] = [0, 0, 0],
+  placedOrigin?: readonly [number, number, number],
+): { positions: Float32Array; indices: Uint32Array } {
+  const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
+  const { records, indices: source, windows } = ref.payload;
+  const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
+  const step = compactStep(level);
+  const w = ref.row * 3;
+  const wx = windows[w], wy = windows[w + 1], wz = windows[w + 2];
+  const dx = decodeOrigin[0], dy = decodeOrigin[1], dz = decodeOrigin[2];
+  const applyPlaced = placedOrigin !== undefined
+    && (placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0);
+  const px = applyPlaced ? placedOrigin[0] : 0;
+  const py = applyPlaced ? placedOrigin[1] : 0;
+  const pz = applyPlaced ? placedOrigin[2] : 0;
+
+  let positions = new Float32Array(indexCount * 3);
+  const indices = new Uint32Array(indexCount);
+  const modes = ref.payload.normalModes === true;
+  const shared = modes ? new Map<number, number>() : null;
+  let vertices = 0;
+  for (let t = 0; t < indexCount; t += 3) {
+    const leadRecord = source[indexStart + t];
+    const flat = modes
+      && (view.getUint16(leadRecord * COMPACT_RECORD_BYTES + 6, true) & COMPACT_FLAT_NORMAL_BIT) !== 0;
+    for (let k = 0; k < 3; k++) {
+      const record = source[indexStart + t + k];
+      if (shared) {
+        const key = record * 0x10000 + (flat ? leadRecord : record);
+        const known = shared.get(key);
+        if (known !== undefined) { indices[t + k] = known; continue; }
+        shared.set(key, vertices);
+      }
+      const at = record * COMPACT_RECORD_BYTES;
+      const o = vertices * 3;
+      const lx = Math.fround((wx + view.getUint16(at, true)) * step - dx);
+      const ly = Math.fround((wy + view.getUint16(at + 2, true)) * step - dy);
+      const lz = Math.fround((wz + view.getUint16(at + 4, true)) * step - dz);
+      if (applyPlaced) {
+        positions[o] = lx + px;
+        positions[o + 1] = ly + py;
+        positions[o + 2] = lz + pz;
+      } else {
+        positions[o] = lx;
+        positions[o + 1] = ly;
+        positions[o + 2] = lz;
+      }
+      indices[t + k] = vertices++;
+    }
+  }
+  if (vertices < indexCount) positions = positions.slice(0, vertices * 3);
+  return { positions, indices };
+}
+
 /** Unit corner normals from orientation-mode records: the leading corner's for all three under the flat bit. */
 function cornerNormals(n: Float64Array, flat: boolean): void {
   for (let k = 0; k < 3; k++) {

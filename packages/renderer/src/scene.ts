@@ -13,7 +13,7 @@ import { SceneTriangleCounts } from './triangle-counts.js';
 import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas } from './instanced-rte.js';
-import { materializeInstances } from './scene-instance-materialization.js';
+import { materializeInstances, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
 import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
@@ -3168,6 +3168,8 @@ export class Scene {
     const kept = excludeModels ? occ.filter((o) => !excludeModels.has(this.instancedTemplates[o.templateIndex]?.modelIndex ?? -1)) : occ;
     return kept.length > 0 ? materializeInstances(expressId, kept, this.instancedTemplateCpu) : undefined;
   }
+  /** Zero-materialization live instanced CPU templates & occurrence map for clash detection. */
+  getInstancedClashSnapshot(): InstancedClashSnapshot { return { templates: this.instancedTemplateCpu, entityMap: this.instancedEntityMap, isSuppressed: (id: number) => this.instanceSuppression.has(id) }; }
   getVisibleInstancedMeshDataPieces(expressId: number): MeshData[] | undefined { return this.getInstancedMeshDataPieces(expressId, this.snapshots.directHiddenModelIndices()); }
 
   /**

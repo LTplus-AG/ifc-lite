@@ -229,6 +229,7 @@ impl TriMesh {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn query_tris(&self, bounds: &Aabb) -> Vec<u32> {
         let mut out = Vec::new();
         self.query_tris_into(bounds, &mut out);

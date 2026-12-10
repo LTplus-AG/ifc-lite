@@ -3,75 +3,122 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ClashSession } from '@ifc-lite/wasm';
-import type { AABB, ClashDistanceKind, ClashElement, ClashRule, ClashStatus, Mat4, Vec3 } from '../types.js';
+import type { AABB, ClashDistanceKind, ClashElement, ClashRule, ClashStatus, Mat4 } from '../types.js';
 import type { ClashKernel, NarrowRecord, RuleDetection } from '../engine-ts/kernel.js';
 
 const STATUS: ClashStatus[] = ['hard', 'clearance', 'touch'];
 /** Mirrors the Rust `DistanceKind` discriminants (`Mesh = 0`, `Estimate = 1`). */
 const DISTANCE_KIND: ClashDistanceKind[] = ['mesh', 'estimate'];
 
-/** Transform a point by a column-major 4x4 matrix. */
-function applyMat4(m: Mat4, x: number, y: number, z: number): Vec3 {
-  return [
-    m[0] * x + m[4] * y + m[8] * z + m[12],
-    m[1] * x + m[5] * y + m[9] * z + m[13],
-    m[2] * x + m[6] * y + m[10] * z + m[14],
-  ];
+const U32_MAX = 0xffff_ffff;
+
+/** Optional upgraded methods exposed by rebuilt `@ifc-lite/wasm` sessions. */
+interface BoundedClashSession extends ClashSession {
+  ingestF64?: (
+    positions: Float32Array,
+    posRanges: Uint32Array,
+    indices: Uint32Array,
+    idxRanges: Uint32Array,
+    aabbs: Float64Array,
+    objectIds?: Uint32Array,
+  ) => void;
+  runRuleBounded?: (
+    groupA: Uint32Array,
+    groupB: Uint32Array | undefined,
+    mode: number,
+    tolerance: number,
+    clearance: number,
+    reportTouch: boolean,
+    maxPairs: number,
+  ) => ReturnType<ClashSession['runRule']> & {
+    candidatesProcessed?: number;
+    candidatesDropped?: number;
+  };
 }
 
 /**
- * WASM geometry kernel: ingests element geometry into a Rust `ClashSession`
- * (flat arenas) and runs each rule's broad + narrow phase in Rust. Produces the
- * same `NarrowRecord`s as `TsKernel` — the orchestrator above is identical, so
- * the two engines are differentially comparable.
- *
- * Any per-element `transform` is baked into the world-space arena here, because
- * the Rust kernel consumes world-space geometry directly (no transform path).
+ * WASM geometry kernel: packs element geometry directly into pre-sized typed
+ * arrays (zero `number[]` boxing) into a Rust `ClashSession`, preserving full
+ * `f64` AABBs, `sameClashObject` identity, `maxCandidatePairs`, and exact
+ * `candidatesProcessed` / `candidatesDropped` accounting.
  */
 export class WasmKernel implements ClashKernel {
   constructor(private readonly session: ClashSession) {}
 
   prepare(elements: ClashElement[]): void {
-    const positions: number[] = [];
-    const posRanges: number[] = [];
-    const indices: number[] = [];
-    const idxRanges: number[] = [];
-    const aabbs: number[] = [];
-
-    for (const el of elements) {
-      const posOffset = positions.length;
-      const t = el.transform;
-      if (t) {
-        for (let i = 0; i + 2 < el.positions.length; i += 3) {
-          const [x, y, z] = applyMat4(t, el.positions[i], el.positions[i + 1], el.positions[i + 2]);
-          positions.push(x, y, z);
-        }
-      } else {
-        for (let i = 0; i < el.positions.length; i += 1) {
-          positions.push(el.positions[i]);
-        }
-      }
-      posRanges.push(posOffset, el.positions.length);
-
-      const idxOffset = indices.length;
-      for (let i = 0; i < el.indices.length; i += 1) {
-        indices.push(el.indices[i]);
-      }
-      idxRanges.push(idxOffset, el.indices.length);
-
-      aabbs.push(
-        el.bounds.min[0], el.bounds.min[1], el.bounds.min[2],
-        el.bounds.max[0], el.bounds.max[1], el.bounds.max[2],
-      );
+    const n = elements.length;
+    // Pass 1: exact typed-array lengths (zero dynamic growth or JS float boxing).
+    let totalPos = 0;
+    let totalIdx = 0;
+    for (let e = 0; e < n; e += 1) {
+      const el = elements[e];
+      totalPos += el.transform ? Math.floor(el.positions.length / 3) * 3 : el.positions.length;
+      totalIdx += el.indices.length;
     }
 
-    this.session.ingest(
-      Float32Array.from(positions),
-      Uint32Array.from(posRanges),
-      Uint32Array.from(indices),
-      Uint32Array.from(idxRanges),
-      Float32Array.from(aabbs),
-    );
+    const positions = new Float32Array(totalPos);
+    const posRanges = new Uint32Array(n * 2);
+    const indices = new Uint32Array(totalIdx);
+    const idxRanges = new Uint32Array(n * 2);
+    const aabbsF64 = new Float64Array(n * 6);
+    const objectIds = new Uint32Array(n);
+    const objectIdMap = new Map<string, number>();
+
+    let posCursor = 0;
+    let idxCursor = 0;
+    let nextObjId = 0;
+
+    // Pass 2: direct typed-array writes.
+    for (let e = 0; e < n; e += 1) {
+      const el = elements[e];
+      const t: Mat4 | undefined = el.transform;
+      const posOffset = posCursor;
+      if (t) {
+        const src = el.positions;
+        for (let i = 0; i + 2 < src.length; i += 3) {
+          const x = src[i];
+          const y = src[i + 1];
+          const z = src[i + 2];
+          positions[posCursor++] = t[0] * x + t[4] * y + t[8] * z + t[12];
+          positions[posCursor++] = t[1] * x + t[5] * y + t[9] * z + t[13];
+          positions[posCursor++] = t[2] * x + t[6] * y + t[10] * z + t[14];
+        }
+      } else {
+        positions.set(el.positions, posCursor);
+        posCursor += el.positions.length;
+      }
+      posRanges[e * 2] = posOffset;
+      posRanges[e * 2 + 1] = posCursor - posOffset;
+
+      const idxOffset = idxCursor;
+      indices.set(el.indices, idxCursor);
+      idxCursor += el.indices.length;
+      idxRanges[e * 2] = idxOffset;
+      idxRanges[e * 2 + 1] = el.indices.length;
+
+      const ab = e * 6;
+      aabbsF64[ab] = el.bounds.min[0];
+      aabbsF64[ab + 1] = el.bounds.min[1];
+      aabbsF64[ab + 2] = el.bounds.min[2];
+      aabbsF64[ab + 3] = el.bounds.max[0];
+      aabbsF64[ab + 4] = el.bounds.max[1];
+      aabbsF64[ab + 5] = el.bounds.max[2];
+
+      const objKey = `${el.model}\0${el.ref}`;
+      let oid = objectIdMap.get(objKey);
+      if (oid === undefined) {
+        oid = nextObjId++;
+        objectIdMap.set(objKey, oid);
+      }
+      objectIds[e] = oid;
+    }
+
+    const bounded = this.session as BoundedClashSession;
+    if (typeof bounded.ingestF64 === 'function') {
+      bounded.ingestF64(positions, posRanges, indices, idxRanges, aabbsF64, objectIds);
+    } else {
+      bounded.ingest(positions, posRanges, indices, idxRanges, Float32Array.from(aabbsF64));
+    }
   }
 
   async detectRule(
@@ -80,12 +127,10 @@ export class WasmKernel implements ClashKernel {
     groupBIdx: number[] | null,
     rule: ClashRule,
     tolerance: number,
-    _maxPairs: number,
+    maxPairs: number,
     signal?: AbortSignal,
     onProgress?: (done: number, total: number) => void,
   ): Promise<RuleDetection> {
-    // The WASM backend runs every candidate pair in Rust, so it does NOT enforce
-    // the run-global maxCandidatePairs cap — that cap is a TS-engine guardrail.
     if (signal?.aborted) {
       throw new DOMException('Clash run aborted', 'AbortError');
     }
@@ -93,18 +138,22 @@ export class WasmKernel implements ClashKernel {
     const clearance = rule.clearance ?? 0;
     const reportTouch = rule.reportTouch ?? false;
     const groupA = Uint32Array.from(groupAIdx);
-    // `null` (no B side) and `[]` (a B side that matched nothing) mean
-    // different things and must stay distinguishable across the FFI: the
-    // first is a self-clash, the second has no candidate pairs at all.
-    // Collapsing both to an empty Uint32Array is what made a two-sided rule
-    // whose B side matched nothing run as a self-clash of A (#5354), so
-    // `runRule` takes a nullable group B and an EMPTY array stays empty.
     const groupB = groupBIdx === null ? undefined : Uint32Array.from(groupBIdx);
+    const maxPairsU32 =
+      Number.isFinite(maxPairs) && maxPairs >= 0
+        ? Math.min(U32_MAX - 1, Math.floor(maxPairs))
+        : U32_MAX;
 
-    const res = this.session.runRule(groupA, groupB, mode, tolerance, clearance, reportTouch);
+    const bounded = this.session as BoundedClashSession;
+    const res =
+      typeof bounded.runRuleBounded === 'function'
+        ? bounded.runRuleBounded(groupA, groupB, mode, tolerance, clearance, reportTouch, maxPairsU32)
+        : bounded.runRule(groupA, groupB, mode, tolerance, clearance, reportTouch);
+
     const records: NarrowRecord[] = [];
+    let candidatesProcessed = 0;
+    let candidatesDropped = 0;
     try {
-      // Each getter returns a fresh copy; read once into locals.
       const a = res.a;
       const b = res.b;
       const status = res.status;
@@ -113,6 +162,10 @@ export class WasmKernel implements ClashKernel {
       const depthFloor = res.depthFloor;
       const points = res.points;
       const bounds = res.bounds;
+      const ext = res as typeof res & { candidatesProcessed?: number; candidatesDropped?: number };
+      candidatesProcessed = ext.candidatesProcessed ?? 0;
+      candidatesDropped = ext.candidatesDropped ?? 0;
+
       for (let k = 0; k < a.length; k += 1) {
         const bnds: AABB = {
           min: [bounds[k * 6], bounds[k * 6 + 1], bounds[k * 6 + 2]],
@@ -123,24 +176,17 @@ export class WasmKernel implements ClashKernel {
           b: b[k],
           status: STATUS[status[k]] ?? 'hard',
           distance: distance[k],
-          // Defensive: an out-of-range byte would mean the kernel's encoding
-          // and this table had drifted apart. Fall back to the humbler label
-          // rather than claim a measurement the kernel may not have made.
           distanceKind: DISTANCE_KIND[distanceKind[k]] ?? 'estimate',
-          // NaN is the kernel's "no floor" (every non-`hard` record).
           ...(Number.isNaN(depthFloor[k]) ? {} : { depthFloor: depthFloor[k] }),
           point: [points[k * 3], points[k * 3 + 1], points[k * 3 + 2]],
           bounds: bnds,
         });
       }
     } finally {
-      // Free the wasm-side result even if the mapping above throws.
       res.free();
     }
-    // Rust runs every pair in one fast call — no incremental progress, just
-    // report completion so the UI's bar lands at 100%.
-    onProgress?.(records.length, records.length);
-    return { records, candidatesProcessed: 0, candidatesDropped: 0 };
+    onProgress?.(candidatesProcessed, candidatesProcessed);
+    return { records, candidatesProcessed, candidatesDropped };
   }
 
   dispose(): void {

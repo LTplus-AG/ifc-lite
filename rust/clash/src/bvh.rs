@@ -113,8 +113,9 @@ impl Bvh {
     pub fn build(items: &[(u32, Aabb)]) -> Self {
         let mut nodes = Vec::with_capacity(items.len().saturating_mul(2).saturating_sub(1));
         if !items.is_empty() {
+            let bounds: Vec<Aabb> = items.iter().map(|&(_, b)| b).collect();
             let mut indices: Vec<usize> = (0..items.len()).collect();
-            build_node(&mut indices, items, &mut nodes);
+            build_node(&mut indices, &bounds, items, &mut nodes);
         }
         Self { nodes }
     }
@@ -164,6 +165,7 @@ impl Bvh {
     }
 
     /// Return the ids of items whose bounds intersect `query`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn query_aabb(&self, query: &Aabb) -> Vec<u32> {
         let mut results = Vec::new();
         self.query_aabb_into(query, &mut results);
@@ -216,6 +218,7 @@ impl Bvh {
     /// Return the ids of items whose bounds the ray from `origin` along
     /// `direction` may hit. Mirrors the TS `BVH.raycast`, including its
     /// normalisation of `direction` and its left-then-right traversal.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn raycast(&self, origin: Vec3, direction: Vec3) -> Vec<u32> {
         let mut results = Vec::new();
         self.raycast_into(origin, direction, &mut results);
@@ -223,11 +226,11 @@ impl Bvh {
     }
 }
 
-fn compute_bounds(indices: &[usize], items: &[(u32, Aabb)]) -> Aabb {
+fn compute_bounds(indices: &[usize], bounds: &[Aabb]) -> Aabb {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for &idx in indices {
-        let b = &items[idx].1;
+        let b = &bounds[idx];
         for axis in 0..3 {
             if b.min[axis] < min[axis] {
                 min[axis] = b.min[axis];
@@ -247,10 +250,10 @@ fn compute_bounds(indices: &[usize], items: &[(u32, Aabb)]) -> Aabb {
 /// `total_cmp`, because TS treats `-0` and `+0` as equal and lets the index
 /// decide. The index tie-break also makes each child's order independent of
 /// the parent's sort, which is how the TS quickselect sees it.
-fn compare_centers(items: &[(u32, Aabb)], a: usize, b: usize, axis: usize) -> std::cmp::Ordering {
+fn compare_centers(bounds: &[Aabb], a: usize, b: usize, axis: usize) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let ca = (items[a].1.min[axis] + items[a].1.max[axis]) / 2.0;
-    let cb = (items[b].1.min[axis] + items[b].1.max[axis]) / 2.0;
+    let ca = (bounds[a].min[axis] + bounds[a].max[axis]) / 2.0;
+    let cb = (bounds[b].min[axis] + bounds[b].max[axis]) / 2.0;
     if ca < cb {
         Ordering::Less
     } else if ca > cb {
@@ -266,18 +269,23 @@ fn compare_centers(items: &[(u32, Aabb)], a: usize, b: usize, axis: usize) -> st
     }
 }
 
-fn build_node(indices: &mut [usize], items: &[(u32, Aabb)], nodes: &mut Vec<Node>) -> u32 {
+fn build_node(
+    indices: &mut [usize],
+    bounds: &[Aabb],
+    items: &[(u32, Aabb)],
+    nodes: &mut Vec<Node>,
+) -> u32 {
     let me = nodes.len() as u32;
     if indices.len() == 1 {
-        let (id, bounds) = items[indices[0]];
+        let (id, b) = items[indices[0]];
         nodes.push(Node {
-            bounds,
+            bounds: b,
             right_or_item: id,
             is_leaf: true,
         });
         return me;
     }
-    let node_bounds = compute_bounds(indices, items);
+    let node_bounds = compute_bounds(indices, bounds);
     let extent = [
         node_bounds.max[0] - node_bounds.min[0],
         node_bounds.max[1] - node_bounds.min[1],
@@ -292,16 +300,16 @@ fn build_node(indices: &mut [usize], items: &[(u32, Aabb)], nodes: &mut Vec<Node
     };
     // Median by selection, with the TS `compareCenters` total order (#7674).
     let mid = indices.len() / 2;
-    indices.select_nth_unstable_by(mid, |&a, &b| compare_centers(items, a, b, axis));
+    indices.select_nth_unstable_by(mid, |&a, &b| compare_centers(bounds, a, b, axis));
     nodes.push(Node {
         bounds: node_bounds,
         right_or_item: 0,
         is_leaf: false,
     });
     let (l, r) = indices.split_at_mut(mid);
-    let left = build_node(l, items, nodes);
+    let left = build_node(l, bounds, items, nodes);
     debug_assert_eq!(left, me + 1);
-    let right = build_node(r, items, nodes);
+    let right = build_node(r, bounds, items, nodes);
     nodes[me as usize].right_or_item = right;
     me
 }

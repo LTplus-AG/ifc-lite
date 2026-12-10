@@ -5,6 +5,13 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
+
+/** Read-only snapshot of live GPU-instanced CPU templates & entity occurrences (zero allocation). */
+export interface InstancedClashSnapshot {
+  readonly templates: readonly (Template | undefined)[];
+  readonly entityMap: ReadonlyMap<number, readonly Occurrence[]>;
+  isSuppressed(expressId: number): boolean;
+}
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {
   const anchorOffset = (b / INSTANCE_STRIDE_BYTES) * 3;
   const raw12 = dv.getFloat32(b + 48, true), raw13 = dv.getFloat32(b + 52, true), raw14 = dv.getFloat32(b + 56, true);

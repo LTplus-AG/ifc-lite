@@ -1739,7 +1739,7 @@ export class Renderer {
         const xray = this._xrayAlpha;
         const alphaForMesh = (expressId: number, fallback: number): number => xray.forEntity(expressId, fallback);
         const alphaForBatch = (batch: AlphaBatchLike, fallback: number): number => xray.forBatch(batch, fallback);
-        const userFades = options.emphasizeOverrides === true ? undefined : xray.fades; // emphasis stays opaque (#13179)
+        const userFades = xray.fades; // the viewer drops clash-pair fades before emphasis (#13179)
 
         // Lens / Pset color overrides: when an entity has an override, force
         // its base draw through the opaque pipeline (unless the user faded it,
@@ -2434,7 +2434,7 @@ export class Renderer {
                     tpl[59] = qz ? qz.step : 0;
 
                     const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || (userFades !== undefined && xray.holdsFade(drawnPart(batch)))); // userFades: off under emphasis
+                        && (!transparent || (userFades !== undefined && xray.holdsFade(drawnPart(batch))));
                     packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit

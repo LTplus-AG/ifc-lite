@@ -35,9 +35,9 @@ describe('XRayAlpha.fades (#13179)', () => {
   });
   it('holdsFade is true for a batch holding a user-faded id', () => {
     const xray = new XRayAlpha({ transparencyOverrides: new Map([[3, 0.3]]) }, NONE);
-    assert.equal(xray.holdsFade({ expressIds: [1, 2] }), false);
-    assert.equal(xray.holdsFade({ expressIds: [2, 3] }), true);
-    assert.equal(new XRayAlpha({}, NONE).holdsFade({ expressIds: [3] }), false, 'no overrides, no fade');
+    assert.equal(xray.holdsFade(batchOf(1, 2)), false);
+    assert.equal(xray.holdsFade(batchOf(2, 3)), true);
+    assert.equal(new XRayAlpha({}, NONE).holdsFade(batchOf(3)), false, 'no overrides, no fade');
   });
 });
 

@@ -13,7 +13,7 @@ import { destroyGpuResources, splitMeshDataForBufferLimit } from './scene-geomet
 import { cloneOverrides } from './scene-derived-batches.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
-import { composeInstancedOverrideColor } from './instanced-override-color.js';
+import { writeOccurrenceColor } from './instanced-override-color.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { createSceneBatchShell } from './scene-batch-upload.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
@@ -359,13 +359,7 @@ function hasRenderableTexture(mesh: MeshData): boolean {
 function restoreInstancedAppearance(host: SceneRecoveryHost, device: GPUDevice): void {
   for (const eid of host.instancedEntityMap.keys()) {
     host.writeInstanceFlags(device, eid);
-    const override = host.instancedOverrideColors?.get(eid);
-    if (override) {
-      host.writeInstanceColor(device, eid, composeInstancedOverrideColor(override, host.instancedGhosted.get(eid)));
-    } else {
-      const fade = host.instancedGhosted.get(eid);
-      if (fade !== undefined) host.writeOriginalInstanceColors(device, eid, fade);
-    }
+    writeOccurrenceColor(host, device, eid, host.instancedOverrideColors?.get(eid), host.instancedGhosted.get(eid));
   }
 }
 

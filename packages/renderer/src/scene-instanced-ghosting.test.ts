@@ -261,4 +261,16 @@ describe('setInstancedGhosting with per-element alphas (#13179)', () => {
 
     assert.deepEqual(writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data, [1, 0, 0, 0.5]);
   });
+
+  it('drops a ghost-tier lens colour for the original one, as the flat path does (#13179)', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
+    const mark = writes.length;
+
+    scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
+
+    const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data;
+    assert.notDeepEqual(last?.slice(0, 3), [0.6, 0.6, 0.6], 'the ghost-tier grey is not written');
+    assert.equal(last?.[3], 0.5);
+  });
 });

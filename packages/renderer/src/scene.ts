@@ -58,7 +58,7 @@ import type { ColdResidencyHost } from './scene-cold-residency.js';
 import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
-import { composeInstancedOverrideColor, originalColorWithAlpha } from './instanced-override-color.js';
+import { originalColorWithAlpha, writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
 import { writeInstanceLane } from './instance-lane-write.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { SceneInstancePool } from './scene-gpu-instancing.js';
@@ -3074,7 +3074,7 @@ export class Scene {
     // Paint ids whose override predates their occurrences.
     for (const eid of lateOverriddenEids) {
       const rgba = this.instancedOverrideColors?.get(eid);
-      if (rgba) this.writeInstanceColor(device, eid, composeInstancedOverrideColor(rgba, this.instancedGhosted.get(eid)));
+      if (rgba) writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, rgba, this.instancedGhosted.get(eid));
     }
     // New occurrences default to flags=0 (visible). Force the next setInstancedVisibility
     // to recompute so an already-active isolate/hide also applies to geometry that
@@ -3286,7 +3286,7 @@ export class Scene {
     }
     let hasTransparent = false;
     for (const [eid, rgba] of next) {
-      this.writeInstanceColor(device, eid, composeInstancedOverrideColor(rgba, this.instancedGhosted.get(eid)));
+      writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, rgba, this.instancedGhosted.get(eid));
       // Instanced occurrences are opaque by partition; only an override can drop alpha
       // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
       // the transparent instanced sub-pass only when something is actually translucent.
@@ -3372,9 +3372,7 @@ export class Scene {
 
     for (const eid of toFade) {
       const alpha = next.get(eid) ?? ghostAlpha;
-      const override = this.instancedOverrideColors?.get(eid);
-      if (override) this.writeInstanceColor(device, eid, composeInstancedOverrideColor(override, alpha));
-      else this.writeOriginalInstanceColors(device, eid, alpha);
+      writeOccurrenceColor(this as unknown as OccurrenceColorWriter, device, eid, this.instancedOverrideColors?.get(eid), alpha);
     }
 
     this.instancedGhosted = next;

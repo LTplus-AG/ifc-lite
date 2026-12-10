@@ -133,8 +133,8 @@ export const entityColorTableWgsl = `
             a = 1.0;
           }
           let encoded = linearToSrgb(clamp(neutralCompress(lit), vec3<f32>(0.0), vec3<f32>(1.0)));
-          // A transparent draw the user faded (#13179) keeps its fade under the colour; emphasis stays opaque.
-          let keep = (uniforms.overrideParams.y & (OVERRIDE_KEEP_ALPHA | OVERRIDE_EMPHASIZE)) == OVERRIDE_KEEP_ALPHA;
+          // A transparent draw the user faded (#13179) keeps its fade under the colour, emphasis or not.
+          let keep = (uniforms.overrideParams.y & OVERRIDE_KEEP_ALPHA) != 0u;
           return vec4<f32>(mix(base.rgb, encoded, a), select(a + (1.0 - a) * base.a, base.a, keep));
         }
 `;

@@ -20,9 +20,14 @@
  * the furniture inside a room are framed. A detached object farther away than
  * a quarter of the building's size is not. Nothing is removed from the
  * drawing: an element outside the frame is still drawn and reachable by
- * zooming out. A design-grid axis is one such element, judged with its
- * bubbles, so an axis near the building is framed bubbles and all and a far
- * site axis is not.
+ * zooming out.
+ *
+ * Design-grid bubbles (#13210) join in a second round, once the model's frame
+ * has settled, so a grid never widens the reach through which other content
+ * joins. Each bubble is judged on its own and its axis line is not framed: a
+ * bubble near the building is framed, while a long site axis crossing it, or
+ * a section's grid line spanning the scene's whole elevation, does not stretch
+ * Fit.
  *
  * Visible references (raster and DXF underlays) always join, as the drawing
  * guide documents ("Visible compatible references expand Fit"). A drawing
@@ -68,6 +73,20 @@ function union(a: Box, b: Box): void {
   a.maxY = Math.max(a.maxY, b.maxY);
 }
 
+/** Adds to `frame` every box within reach of it, pass after pass, until none joins. */
+function growThrough(frame: Box, boxes: Box[]): void {
+  let pending = boxes.filter((box) => !isEmpty(box));
+  for (let pass = 0; pass < MAX_GROWTH_PASSES && pending.length > 0; pass++) {
+    const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
+    const joined: Box[] = [];
+    const rest: Box[] = [];
+    for (const box of pending) (gap(box, frame) <= reach ? joined : rest).push(box);
+    if (joined.length === 0) break;
+    for (const box of joined) union(frame, box);
+    pending = rest;
+  }
+}
+
 /** The bounds Fit frames for `drawing`; `referenceBounds` are the visible references' extent, if any. */
 export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBounds | null = null): DrawingBounds {
   const cutPolygons = drawing.cutPolygons ?? [];
@@ -94,28 +113,13 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     const box = boxFor(p.modelIndex, p.entityId, `projection:${i}`);
     for (const pt of p.polygon.outer) grow(box, pt.x, pt.y);
   });
-  // A design-grid axis (#12776) is one object: its line and its bubbles (#13210).
-  (drawing.gridSymbols ?? []).forEach(({ line, bubbles }, i) => {
+  growThrough(frame, [...elements.values()]);
+  growThrough(frame, (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) => {
     const box = emptyBox();
-    elements.set(`grid:${i}`, box);
-    grow(box, line.start.x, line.start.y);
-    grow(box, line.end.x, line.end.y);
-    for (const { center, radius } of bubbles) {
-      grow(box, center.x - radius, center.y - radius);
-      grow(box, center.x + radius, center.y + radius);
-    }
-  });
-
-  let pending = [...elements.values()].filter((box) => !isEmpty(box));
-  for (let pass = 0; pass < MAX_GROWTH_PASSES && pending.length > 0; pass++) {
-    const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
-    const joined: Box[] = [];
-    const rest: Box[] = [];
-    for (const box of pending) (gap(box, frame) <= reach ? joined : rest).push(box);
-    if (joined.length === 0) break;
-    for (const box of joined) union(frame, box);
-    pending = rest;
-  }
+    grow(box, center.x - radius, center.y - radius);
+    grow(box, center.x + radius, center.y + radius);
+    return box;
+  })));
 
   if (referenceBounds) {
     const { min, max } = referenceBounds;

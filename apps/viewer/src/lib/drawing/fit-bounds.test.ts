@@ -9,7 +9,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { planGridSymbols, type Drawing2D, type GridAxisWorld } from '@ifc-lite/drawing-2d';
+import { planGridSymbols, sectionGridSymbols, type Drawing2D, type GridAxisWorld } from '@ifc-lite/drawing-2d';
 import { drawingFitBounds } from './fit-bounds';
 
 const rect = (x0: number, y0: number, x1: number, y1: number) =>
@@ -114,5 +114,33 @@ describe('drawingFitBounds', () => {
       gridSymbols: planGridSymbols([gridAxis(10, 12, 0, 12, 8), gridAxis(11, 14.5, 0, 14.5, 8)], false),
     }, box(0, -0.8, 14.9, 8.8));
     assert.deepEqual(rounded(drawingFitBounds(d)), box(0, -0.8, 14.9, 8.8));
+  });
+
+  it('does not let the grid widen the reach that keeps a detached marker out (#8802, #13210)', () => {
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 6, 6)] as Drawing2D['cutPolygons'], // reach 1.5 m
+      // Axes 1 m past the walls: their bubbles alone would take the frame to 9.6 m and reach to 2.4 m.
+      gridSymbols: planGridSymbols([gridAxis(10, 0, -1, 0, 7), gridAxis(11, -1, 0, 7, 0)], false),
+      lines: [line(2, 8.4, 3, 8.5, 3.1)] as Drawing2D['lines'], // the origin marker, 2.4 m off the 6 m plan
+    }, box(-1.8, -1.8, 8.5, 7.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(-1.8, -1.8, 7.8, 7.8));
+  });
+
+  it('does not stretch Fit along a long site axis that crosses the building (#13210)', () => {
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
+      gridSymbols: planGridSymbols([gridAxis(10, -100, 4, 110, 4)], false),
+    }, box(-100.8, 0, 110.8, 8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(0, 0, 10, 8));
+  });
+
+  it('frames a section bubble without its line, which spans the whole scene elevation (#13210)', () => {
+    const axis: GridAxisWorld = { entityId: 10, tag: 'A', start: { x: 5, y: 0, z: -10 }, end: { x: 5, y: 0, z: 10 } };
+    const d = drawingOf({
+      cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
+      // Terrain 40 m below the building sets the bottom of every grid line.
+      gridSymbols: sectionGridSymbols([axis], { axis: 'z', position: 0, flipped: false }, { min: -40, max: 8 }),
+    }, box(0, -40, 10, 8.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(0, 0, 10, 8.8));
   });
 });

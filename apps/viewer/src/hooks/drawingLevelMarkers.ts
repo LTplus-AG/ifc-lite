@@ -37,7 +37,7 @@ export function drawingWithLevelMarkers(
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).
   // Markers sit beside what Fit frames, so a detached far-off object on
   // either side neither stretches the datum lines nor drags Fit out to them.
-  // Fit frames a design-grid axis (#12776) within its reach, bubbles and all (#13210), so
-  // markers sit clear of an axis just outside the building; a far site axis stays out.
+  // Fit frames the design-grid bubbles (#12776) within its reach (#13210), so markers sit
+  // clear of an axis just outside the building; a far site axis stays out.
   return withLevelMarkers(drawing, storeys, { labelUnitScale: getIfcLengthUnitScale(store), anchorBounds: drawingFitBounds(drawing) });
 }

@@ -1,0 +1,12 @@
+diff --git a/packages/create/src/ifc-creator-state.ts b/packages/create/src/ifc-creator-state.ts
+--- a/packages/create/src/ifc-creator-state.ts
++++ b/packages/create/src/ifc-creator-state.ts
+@@ -134,7 +134,7 @@ export class IfcCreatorState {
+     const name = params.Name ?? 'Storey';
+     const desc = params.Description ? `'${esc(params.Description)}'` : '$';
+     const elevation = num(params.Elevation);
+-    const storeyPlacementId = addLocalPlacement(this.buildingPlacementId, [0, 0, 0]);
++    const storeyPlacementId = addLocalPlacement(this.buildingPlacementId, [0, 0, params.Elevation]);
+     this.lines.push(stepLine(
+       id,
+       'IFCBUILDINGSTOREY',

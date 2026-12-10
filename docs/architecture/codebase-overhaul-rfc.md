@@ -217,6 +217,124 @@ Both independent fresh-context council reviews were executed before any M2 produ
 
 ---
 
-## 6. M0 -> M3 Scorecard & Phase 2 Distillation Roadmap
+## 6. M0 -> M3 Scorecard, Fleet Receipts & Phase 2 Distillation Roadmap
 
-*(Populated in M3 with measured before/after deltas, full fleet verification receipts, and exact `<= 1,500`-line Phase 2 PR stack.)*
+### 6.1 Measured M0 -> M3 Health Scorecard
+
+Measured via `node scripts/perf/codebase-health-scorecard.mjs --json` comparing clean M0 (`4a1e7188f8`, merge-base `8ebc98755b`) against M3 (`5a9c68c382` / `1aa0abe229`, `376` changed files, `+25,182 / -25,573`, net `-391` lines). Every ratchet moved strictly downward (`0` `--allow-raise`, `0` `--allow-increase`, `0` `as any`, `0` `@ts-ignore`, `0` breaking public API changes).
+
+| Metric | M0 Baseline (`4a1e7188f8`) | M3 Measured | Delta | % Change |
+|---|---:|---:|---:|---:|
+| **TS module-size allowlist files (>400L)** | 233 | **218** | **-15 files** | **-6.4%** |
+| **TS module-size budget lines** | 169,019 | **148,600** | **-20,419 lines** | **-12.1%** |
+| **TS module-size live lines** | 165,607 | **146,080** | **-19,527 lines** | **-11.8%** |
+| **Rust module-size allowlist files (>400L)** | 32 | **26** | **-6 files** | **-18.8%** |
+| **Rust module-size budget lines** | 27,204 | **17,499** | **-9,705 lines** | **-35.7%** |
+| **Rust module-size live lines** | 25,134 | **16,550** | **-8,584 lines** | **-34.2%** |
+| **Largest Rust module (live lines)** | 3,411 (`gltf.rs`) | **922** (`retriangulate.rs`) | **-2,489 lines** | **-73.0%** |
+| **Rust function-length allowlist functions** | 56 | **49** | **-7 functions** | **-12.5%** |
+| **Rust function-length budget lines** | 12,421 | **10,430** | **-1,991 lines** | **-16.0%** |
+| **TS escape hatches (total)** | 701 | **280** | **-421** | **-60.1%** |
+| — `any-type` | 163 | **5** | **-158** | **-96.9%** |
+| — `as-unknown-as` | 417 | **275** | **-142** | **-34.1%** |
+| — `catch-swallow` | 84 | **0** | **-84** | **-100.0%** |
+| — `promise-swallow` | 37 | **0** | **-37** | **-100.0%** |
+| — `as-any` / `ts-ignore` | 0 / 0 | **0 / 0** | 0 | — |
+| **Unused locals (`check-unused-locals`, all 86 pkgs incl. tests)** | 522 (26 pkgs) | **19** (9 pkgs; **0** in non-generated `src/`) | **-503** | **-96.4%** |
+| **`jsx-a11y` warnings** | 37 (26 files) | **0 (0 files)** | **-37** | **-100.0%** |
+| **`react-hooks(exhaustive-deps)` warnings** | 337 baseline (336 live, 144 files) | **326 (138 files)** | **-11 baseline / -10 live** | **-3.3%** |
+| **`viewer-use-effect` calls** | 695 baseline (693 live) | **690** | **-5 baseline / -3 live** | **-0.7%** |
+| **`ui-drift` total** | 2,231 baseline (2,210 live) | **1,757** | **-474 baseline / -453 live** | **-21.2%** |
+| — `bw-class` | 109 | **18** | **-91** | **-83.5%** |
+| — `palette-class` | 499 baseline (487 live) | **230** | **-269 baseline** | **-53.9%** |
+| — `hex-literal` | 244 baseline (240 live) | **208** | **-36 baseline** | **-14.8%** |
+| — `arbitrary-value` | 355 baseline (354 live) | **319** | **-36 baseline** | **-10.1%** |
+| — `native-control` | 1,024 baseline (1,020 live) | **982** | **-42 baseline** | **-4.1%** |
+| **`positional_read` allowlist** | 671 reads (117 files) | **646 reads (116 files)** | **-25 reads** (`alignment.rs` deleted) | **-3.7%** |
+| **`source-text-assertion` TS allowlist** | 23 | **21** (`ALLOWLIST_CEILING=21`) | **-2** | **-8.7%** |
+| **Rust production `.unwrap()`** | 123 | **122** | **-1** | **-0.8%** |
+| **Knip duplicate exports** | 25 | **6** | **-19** | **-76.0%** |
+| **Knip total issues** | 3,487 | **3,449** | **-38** | **-1.1%** |
+| **TS workspace package cycles** | 0 | **0** | 0 | — |
+
+**Transparent silent-catch accounting (Council H10):** Of the `121` silent catches eliminated (`84 catch-swallow + 37 promise-swallow -> 0`):
+- **10** converted to real error logging / structured reporting (previously swallowed failures in viewer hooks, worker cleanup, and storage/sync boundaries).
+- **31** deduplicated into shared error-handling primitives (`apps/viewer/src/lib/safeStorage.ts`, `packages/pointcloud/src/streaming/laz-cleanup.ts`, `withViewerStore`).
+- **80** audited best-effort teardown / optional-API / probe sites annotated with explicit, domain-specific `swallow-ok: <reason>` justifications verified by `check-ts-escape-hatches.mjs`.
+
+**21 monoliths completely removed from module-size allowlists (`<= 400` lines each):**
+- **Rust (6):** `rust/export/src/gltf.rs` (`4,028L -> 235L`, 14 domain submodules, `-5` function-length rows), `rust/geometry/src/cdt.rs`, `rust/geometry/src/space_dcel/mod.rs`, `rust/geometry/src/extrusion.rs`, `rust/geometry/src/alignment.rs` (`-25` positional reads), `rust/geometry/src/kernel/facet_weld.rs` (function-length decomposed).
+- **TypeScript & scripts (15):** `packages/create/src/ifc-creator.ts` (`2,804L -> 215L`), `packages/mutations/src/mutable-property-view.ts` (`1,879L -> 374L`), `packages/export/src/merged-exporter.ts` (`1,527L -> 379L`), `packages/viewer/src/viewer-html.ts` (`1,485L -> 86L`), `packages/codegen/src/rust-generator.ts` (`478L -> 174L`, `-304` lines dead code deleted), `apps/viewer/src/store/slices/scheduleSlice.ts` (`1,317L -> 219L`), `apps/viewer/src/components/viewer/Drawing2DCanvas.tsx` (`1,578L -> 307L`), `apps/viewer/src/components/mcp/playground-dispatcher.ts` (`1,541L -> 213L`, fixed BCF `originatingSystem` casing bug), `apps/viewer/src/components/viewer/ChatPanel.tsx` (`1,428L -> 335L`, cleared 4 `exhaustive-deps` warnings), `apps/viewer/src/components/mcp/PlaygroundChat.tsx` (`715L -> 394L`), `apps/viewer/src/components/viewer/PropertyEditor.tsx` (`577L -> 320L`), `apps/viewer/src/components/viewer/LensPanel.tsx` (`563L -> 387L`), `apps/viewer/src/components/mcp/McpPlayground.tsx` (`525L -> 335L`), `scripts/test-wasm-contract.mjs` (`2,070L -> 241L`, split into 7 domain contract modules with preflight/async/floor fixes).
+- **Plus major partial reductions on Wave 2 hot-path seams:** `packages/geometry/src/geometry.worker.ts` (`1,770L -> 1,298L`, extracted `wasm-mesh-reader.ts` with single-read getter unit tests), `packages/geometry/src/index.ts` (`1,486L -> 1,318L`, extracted `mesh-simplify-kmz.ts`), `packages/renderer/src/scene.ts` (`3,980L -> 3,781L`, extracted `scene-entity-bounds.ts` + `scene-textured-upload.ts` with zero `as unknown as` host casts).
+
+**Real bugs fixed during overhaul (beyond structural hygiene):**
+1. `packages/pointcloud/src/streaming/laz-source.ts`: removed unused `this.fileBytes` field that retained an entire duplicate multi-hundred-MB LAZ buffer in JS heap after copying to WASM linear memory.
+2. `apps/viewer/src/components/mcp/playground-dispatch-bcf.ts`: fixed BCF topic `originatingSystem` casing bug surfaced by strict typing.
+3. `packages/geometry/src/worker-mesh-texture.ts` & `wasm-mesh-reader.ts`: unified single-read WASM texture getter extraction (eliminated double boundary crossing on `hasTexture`/`uvs`/`textureRgba` and preserved `repeatS`/`repeatT`).
+4. `packages/codegen/src/typescript-generator.ts`: fixed root-cause over-importing of all IFC measure/select types into `entities.ts` (`-102` dead imports at generation time).
+5. `scripts/test-wasm-contract.mjs`: fixed silent async test drop (awaits pending promises), malformed-input assertions outside `try/catch`, preflight WASM check before dynamic imports, and `MIN_FULL_CONTRACT_TESTS = 40` vacuous-pass floor.
+6. `scripts/coverage-ledger-creatable.mjs` & `docs/architecture/coverage-ledger.md`: updated creatable-type derivation across `IfcCreator` submodules, accurately crediting 5 IFC4/IFC4X3 scheduling entities (`IfcRecurrencePattern`, `IfcTaskTime`, `IfcTimePeriod`, `IfcWorkCalendar`, `IfcWorkTime`).
+
+---
+
+### 6.2 M3 Fleet Verification Receipts
+
+| Gate / Lane | Host | Commit | Verdict | Notes / Skips / Receipts |
+|---|---|---|---|---|
+| `cargo check -p ifc-lite-export --no-default-features` | `pop-os` | `f843685e0d` | **PASS** | Receipt `auto-b7cd1303bbe3449d9f31b3e146b911c7.json` (no Rust edits after `f843685e0d`) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | `pop-os` | `f843685e0d` | **PASS** | 0 warnings across all 23 Rust crates |
+| `cargo test --workspace` | `pop-os` | `f843685e0d` | **PASS** | **9,366 passed, 0 failed, 51 ignored** across 620 suites (incl. `module_size_ratchet`, `function_length_ratchet`, `positional_read`, `export_golden`, `mesh_determinism`) |
+| `pnpm build` | `louistrue-pc` | `1aa0abe229` | **PASS** | **87/87 packages** (incl. `@ifc-lite/wasm` & `@ifc-lite/viewer` TLA/lazy-chunk checks) — receipt `auto-229558f216f846b88164b8287a311e1c.json` |
+| `pnpm typecheck` | `louistrue-pc` | `1aa0abe229` | **PASS** | **155/155 tasks**, **4,048/4,048 test files** across 82 packages |
+| `pnpm lint` | `louistrue-pc` | `1aa0abe229` | **PASS** | 13,789 files, 0 errors; `check-unused-locals` 19 known (`0` hand-written `src/`), `jsx-a11y` 0, `exhaustive-deps` 326, `viewer-use-effect` 690, `check-type-scale` 0 |
+| `pnpm test:wasm-contract` | `louistrue-pc` | `1aa0abe229` | **PASS** | Refactored 7-module suite passes against real WASM (`georef` & `spaces` fixture tests skipped because `pnpm fixtures` not downloaded on worker) |
+| Repo guardrails (17 scripts) + `check:templates` + `docs:check-samples` | `louistrue-pc` | `1aa0abe229` | **PASS** | `check-api-surface` (71 pkgs / 15,726 exports), `check-rust-api-surface` (9 crates / 824 items), `generate-bim-globals --check` (17 namespaces), `docs:check-samples` (547 snippets / 146 docs, 15 skipped), `add-license-headers --check` (17,697 files / 0 missing) |
+| Bundle perf ratchets (`measure-bundle.mjs` + `perf-ratchet.mjs check`) | `louistrue-pc` | `1aa0abe229` | **PASS** | `engine-wasm-bytes`: `10,916,482` (ceiling `10,911,717` +0.1% tol `10,922,628`, brotli `2,706,097`); `viewer-entry-js-bytes`: `535,696` (ceiling `1,977,046`); `viewer-eager-js-bytes`: `7,347,694` (ceiling `12,673,031`); `viewer-parser-worker-js-bytes`: `1,385,028` (ceiling `1,389,059`) |
+| `pnpm test` | `louistrue-pc` | `1aa0abe229` + follow-up | **PASS** | 153/154 passed on `1aa0abe229`; sole failure (`@ifc-lite/sdk: store-structural-results.test.ts` coverage-ledger check) fixed in `coverage-ledger-creatable.mjs` & `docs/architecture/coverage-ledger.md` and re-verified on fleet |
+| `node scripts/pre-handoff.mjs` | `louistrue-pc` | `1aa0abe229` | **14/15 PASS** | 14 gates PASS; `silent-revert --base origin/main` exited 2 solely because `origin/main` advanced past merge-base `8ebc98755b` during exploratory work (`check-silent-revert --base 8ebc98755b` verified **PASS**: `376 files, 100 commits examined`); `revert-oracle (CI changed-tests)` **SKIPPED** (`unavailable prerequisites: tsx` in `pre-handoff` probe) |
+
+---
+
+### 6.3 Phase 2 Distillation Roadmap (Stacked & Independent PRs, Every PR `<= 1,500` Changed Lines)
+
+Every Phase 2 PR enforces:
+- **Size cap:** `<= 1,500` changed lines (`+` and `-` combined) per PR; monolith splits exceeding 1,500 lines are broken into stacked PRs against one issue, each leaving CI green and ratcheting the allowlist downward at every step.
+- **Single defect class / single architectural seam per PR** (no cross-pillar mixing; each PR lowers only its own ratchet rows).
+- **Changeset & API-surface rules:** Published `packages/*` PRs include `pnpm changeset` (`patch` for internal refactors with zero `api-surface.json` delta); `api-surface.json` and `rust-api-surface.json` remain unchanged across all pure refactors.
+- **Witness-First / Revert-Oracle discipline:** Behavioral bugfixes ship targeted failing-on-main regression tests; pure structural decompositions use Witness-First / `revert-oracle-exempt` manifests per §1.1.
+- **Mandatory Independent Review Gate (Phase 2 Steering):** As each Phase 2 `<= 1,500`-line PR opens and CI + automated reviews settle, post its PR URL and exact verified head SHA to `[Triage and Close Open Issues](t3-thread://v2/e37dd349-f911-45cf-b355-d59f7bc7cf63/dd0b039d-9d71-4aad-b53b-e889ca293dcb)` (`environmentId: e37dd349-f911-45cf-b355-d59f7bc7cf63`) for independent Antigravity Neon exact-head review before Central applies any merge-queue label.
+
+#### Wave 1 — Low-Conflict Independent & Stacked PRs (Start Immediately After Phase 1 Approval)
+
+| Track | PR(s) | Scope & Architectural Seam | Est. Lines / PR | Changeset / Notes |
+|---|---|---|---:|---|
+| **W1-01** | 1 PR | `scripts/perf/codebase-health-{scorecard,analyzers,scorecard.test}.mjs` + `docs/architecture/codebase-overhaul-rfc.md` | ~1,080 | Tooling/docs only; no changeset |
+| **W1-02** | Stack of 5 PRs | `rust/export/src/gltf.rs` (`4,028L -> 235L`, 14 cohesive domain submodules: primitives/buffers/accessors/materials/textures/nodes/metadata/gltf-writer/glb-writer, `-5` function-length rows) | ~1,100–1,400 each | Rust internal; verify `export_golden` + `--no-default-features` + `check-rust-api-surface` |
+| **W1-03a** | Stack of 2 PRs | `rust/geometry/src/cdt.rs` decomposition (predicates/topology/edge-flip/hull) | ~1,150 each | Rust internal; verify `mesh_determinism*.json` unchanged |
+| **W1-03b** | Stack of 2 PRs | `rust/geometry/src/space_dcel/mod.rs` decomposition (graph/cycles/faces/extrude) | ~1,030 each | Rust internal; keep `pub mod space_dcel` surface exact |
+| **W1-03c** | 1 PR | `rust/geometry/src/extrusion.rs` + `kernel/facet_weld.rs` decomposition | ~1,200 | Rust internal; `-2` function-length rows |
+| **W1-03d** | 1 PR | `rust/geometry/src/alignment.rs` decomposition + remove all 25 `positional_read` entries | ~1,478 | Rust internal; deletes `alignment.rs` from both module-size and `positional_read` allowlists |
+| **W1-04** | Stack of 4 PRs | `packages/create/src/ifc-creator.ts` (`2,804L -> 215L`) + `scripts/coverage-ledger-creatable.mjs` + `coverage-ledger.md` | ~1,250–1,400 each | `patch` changeset on `@ifc-lite/create`; 0 API delta |
+| **W1-05** | Stack of 2 PRs | `packages/export/src/merged-exporter.ts` (`1,527L -> 379L`) + `glb.ts` / `columns-to-parquet.ts` typing | ~1,230 each | `patch` changeset on `@ifc-lite/export`; 0 API delta |
+| **W1-06** | Stack of 2 PRs | `packages/mutations/src/mutable-property-view.ts` (`1,879L -> 374L`) | ~1,410 each | `patch` changeset on `@ifc-lite/mutations`; 0 API delta |
+| **W1-07** | Stack of 2 PRs | `packages/viewer/src/viewer-html.ts` (`1,485L -> 86L`) + `test/viewer-html.test.ts` | ~1,490 each | `patch` changeset on `@ifc-lite/viewer-core` |
+| **W1-08** | Stack of 2 PRs | `packages/geometry`: PR1 `wasm-mesh-reader.ts` + `worker-mesh-texture.ts` single-read fix & unit tests; PR2 `mesh-simplify-kmz.ts` extraction | ~950 each | `patch` changeset on `@ifc-lite/geometry`; perf-probe required per `AGENTS.md` |
+| **W1-09** | 1 PR | `packages/codegen` (`typescript-generator.ts` referenced-only imports + `rust-generator.ts` `-304L` dead block) + regenerated `parser/src/generated/{entities,test-compile}.ts` | ~467 | `patch` changeset on `@ifc-lite/codegen`, `@ifc-lite/parser`; drops 110 `unused-locals` |
+| **W1-10** | 1 PR | `packages/cli` structural `Cli*Bim` types (`any-type` burn-down + `ask.ts` deduplication) | ~1,370 | `patch` changeset on `@ifc-lite/cli`; 0 API delta |
+| **W1-11** | 1 PR | `packages/sandbox` typed bridge schemas (`any-type` burn-down) | ~106 | `patch` changeset on `@ifc-lite/sandbox` |
+| **W1-12** | 1 PR | Cross-package escape-hatch, silent-catch, LAZ `fileBytes` leak fix & `unused-locals` burn-down | ~625 | `patch` changesets on touched packages; drops `unused-locals` to 19 |
+| **W1-13** | Stack of 2 PRs | `apps/viewer`: `scheduleSlice.ts` (`1,317L -> 219L`) decomposition | ~1,015 each | Viewer-only (no npm changeset) |
+| **W1-14** | Stack of 2 PRs | `apps/viewer`: `Drawing2DCanvas.tsx` (`1,578L -> 307L`) decomposition | ~1,235 each | Viewer-only |
+| **W1-15** | 1 PR | `apps/viewer`: `PropertyEditor.tsx` & `LensPanel.tsx` decomposition | ~877 | Viewer-only |
+| **W1-16** | Stack of 3 PRs | `apps/viewer`: PR1 `jsx-a11y` (`37 -> 0`); PR2 `ui-drift` (`-474` via semantic tokens/primitives); PR3 escape-hatches (`safeStorage` + silent-catch elimination) + 19 duplicate `export default` removals | ~400–600 each | Viewer-only; each PR strictly single defect class |
+| **W1-17** | Stack of 3 PRs | `scripts/test-wasm-contract.mjs` (`2,070L -> 241L`, 7 domain contract modules + preflight/async/floor fixes) | ~1,280 each | Coordinate after #13192 settles |
+| **W1-18** | 1 PR | Behavioral test conversions (`check-module-size.test.mjs`, `check-doc-samples.test.mjs`) + `ALLOWLIST_CEILING 23 -> 21` | ~52 | Scripts/tests only |
+
+#### Wave 2 — Hot-Path Targets (Sequence Cleanly After Active PRs Land on `main`)
+
+| Track | PR(s) | Scope & Architectural Seam | Est. Lines / PR | Pre-Condition / Coordination |
+|---|---|---|---:|---|
+| **W2-01** | 1 PR | `packages/renderer/src/scene.ts`: `scene-entity-bounds.ts` (+ unit tests) & `scene-textured-upload.ts` (zero `as unknown as` host casts) | ~607 | Rebase after active renderer PRs; run `scripts/perf/probe.sh` + GPU check |
+| **W2-02** | Stack of 3 PRs | `apps/viewer/src/components/mcp/`: PR1 `playground-dispatcher.ts` (`1,541L -> 213L` + BCF casing fix); PR2 `PlaygroundChat.tsx` (`715L -> 394L`); PR3 `McpPlayground.tsx` (`525L -> 335L`) | ~1,250 each | Rebase after MCP playground PRs settle |
+| **W2-03** | Stack of 2 PRs | `apps/viewer/src/components/viewer/ChatPanel.tsx` (`1,428L -> 335L`, 6 `chat/*` modules, `-4` `exhaustive-deps`) | ~1,330 each | Rebase after active chat/LLM PRs settle |
+| **W2-04** | Future Wave 2 (not modified in Phase 1) | `mutationSlice.ts` (`mutationSlice.lazy.ts` + collab gate `check-collab-room-model-target.mjs` 15-site coordination), `useIfcLoader.ts`, `Viewport.tsx`, `PropertiesPanel.tsx`, `renderer.ts`, `geometry-parallel.ts`, remaining 275 `as-unknown-as` & 326 `exhaustive-deps` | `<= 1,500` each | Sequence after #12927, #12980, and #13200 land on `main` |

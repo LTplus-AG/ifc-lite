@@ -61,7 +61,7 @@ function finishPreset(camera: Camera, view: PresetView): void {
 }
 
 describe('Camera preset orbit behavior', () => {
-  it('top preset sits exactly on the pole with a horizontal up, and its first orbit steps to MIN_PHI without a screen snap (#9501)', () => {
+  it('top preset sits exactly on the pole with a horizontal up, and its first horizontal orbit spins smoothly in plan at 90.0° (#9501)', () => {
     const camera = new Camera();
     finishPreset(camera, 'top');
 
@@ -71,7 +71,9 @@ describe('Camera preset orbit behavior', () => {
     approxEqual(camera.getUp().z, -1);
 
     camera.orbit(100, 0);
-    approxEqual(phiFromCamera(camera), CC.MIN_PHI, 1e-6);
+    approxEqual(phiFromCamera(camera), 0, 1e-9);
+    approxEqual(camera.getUp().y, 0, 1e-9);
+    assert.ok(Math.abs(camera.getUp().x) > 0.1, 'horizontal drag at top must spin the plan heading');
   });
 
   it('top preset ignores off-axis click pivot while near pole to prevent sideways drift', () => {
@@ -84,7 +86,7 @@ describe('Camera preset orbit behavior', () => {
     approxEqual(camera.getPosition().x, 0, 1e-6);
   });
 
-  it('bottom preset sits exactly on the pole and its first orbit steps to MAX_PHI (#9501)', () => {
+  it('bottom preset sits exactly on the pole and its first horizontal orbit spins smoothly in plan at -90.0° (#9501)', () => {
     const camera = new Camera();
     finishPreset(camera, 'bottom');
 
@@ -92,8 +94,12 @@ describe('Camera preset orbit behavior', () => {
     approxEqual(camera.getUp().y, 0);
     approxEqual(Math.hypot(camera.getUp().x, camera.getUp().z), 1);
 
+    const upBefore = { ...camera.getUp() };
     camera.orbit(100, 0);
-    approxEqual(phiFromCamera(camera), CC.MAX_PHI, 1e-6);
+    approxEqual(phiFromCamera(camera), Math.PI, 1e-9);
+    approxEqual(camera.getUp().y, 0, 1e-9);
+    const spinDot = upBefore.x * camera.getUp().x + upBefore.z * camera.getUp().z;
+    assert.ok(spinDot < 0.99, `horizontal drag at bottom must spin the plan heading (dot=${spinDot})`);
   });
 
   it('side presets start at the horizon and do not lift on first horizontal orbit', () => {

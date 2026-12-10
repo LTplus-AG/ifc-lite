@@ -57,8 +57,10 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     assert.ok(dist < 0.1, `60 notches got the camera close to the surface: ${dist}`);
     const after = c.projectToScreen(HIT, W, H)!;
     assert.ok(Math.abs(after.x - before.x) < 0.5 && Math.abs(after.y - before.y) < 0.5, `hit drifted from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
-    // The orbit target sits at the surface's depth, in front of the camera.
-    assert.ok(c.getTarget().z < c.getPosition().z && c.getTarget().z >= WALL_Z - 1e-6, `target z ${c.getTarget().z}`);
+    // The orbit target stays ahead of the camera with a healthy forward depth floor
+    // so zoom-out and pan never collapse into sub-millimetre crawl.
+    assert.ok(c.getTarget().z < c.getPosition().z, `target z ${c.getTarget().z} must stay in front of eye ${c.getPosition().z}`);
+    assert.ok(c.getDistance() >= 0.05 - 1e-6, `target depth must stay >= 0.05 m floor (got ${c.getDistance()})`);
   });
 
   it('falls back to plain zoom for an unusable surface point (behind, at the eye, non-finite)', () => {
@@ -75,18 +77,27 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     }
   });
 
-  it('settles the DEPTH of an off-axis point at the standoff, never passing it', () => {
+  it('holds an off-axis point at the 2 cm standoff through the detent, then pushes through on sustained scroll', () => {
     // Depth along the view axis is what the near plane clips; for a 45° off-axis
-    // point it is shallower than the straight distance, so the standoff must be
-    // enforced on depth for the surface to stay visible.
+    // point it is shallower than the straight distance, so the standoff is
+    // enforced on depth during approach/detent before deliberate push-through.
     const c = camera();
     const point = { x: 5, y: 0, z: 5 };
-    for (let i = 0; i < 400; i++) c.zoom(-100, false, 400, 300, W, H, false, point);
-    const p = c.getPosition(), t = c.getTarget();
-    const f = { x: t.x - p.x, y: t.y - p.y, z: t.z - p.z };
-    const len = Math.hypot(f.x, f.y, f.z);
-    const depth = ((point.x - p.x) * f.x + (point.y - p.y) * f.y + (point.z - p.z) * f.z) / len;
-    assert.ok(depth > 0.019 && depth < 0.021, `depth settles at the 2 cm standoff: ${depth}`);
+    const depthOf = () => {
+      const p = c.getPosition(), t = c.getTarget();
+      const f = { x: t.x - p.x, y: t.y - p.y, z: t.z - p.z };
+      const len = Math.hypot(f.x, f.y, f.z);
+      return ((point.x - p.x) * f.x + (point.y - p.y) * f.y + (point.z - p.z) * f.z) / len;
+    };
+    // 55 notches reach and hold cleanly at the 2 cm depth standoff.
+    for (let i = 0; i < 55; i++) c.zoom(-100, false, 400, 300, W, H, false, point);
+    const heldDepth = depthOf();
+    assert.ok(heldDepth > 0.019 && heldDepth < 0.021, `depth holds at the 2 cm standoff: ${heldDepth}`);
+    assert.ok(c.getDistance() >= 0.05 - 1e-6, `healthy forward target depth at standoff: ${c.getDistance()}`);
+    // Continuing past the tactile detent pushes cleanly past the surface plane.
+    for (let i = 0; i < 6; i++) c.zoom(-100, false, 400, 300, W, H, false, point);
+    assert.ok(depthOf() < 0, `sustained scroll must traverse past the surface (depth=${depthOf()})`);
+    assert.ok(c.getDistance() >= 0.05 - 1e-6, `healthy forward target depth after traversal: ${c.getDistance()}`);
   });
 
   it('keeps the plain path for fast zoom, orthographic, and zooming out', () => {

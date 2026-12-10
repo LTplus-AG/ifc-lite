@@ -92,9 +92,21 @@ describe('toolbar zoom-in stops short of the surface at the viewport centre (#59
     r.clicks(1);
     opts.isStreaming = false;
     const zs: number[] = [];
-    for (let i = 0; i < 150; i++) { clock += 50; zs.push(...r.clicks(1)); }
+    // 100 clicks (~5.0 budget) is well past plain zoom's ~42-click wall crossing,
+    // yet within the tactile standoff detent once streaming ends and the pick kicks in.
+    for (let i = 0; i < 100; i++) { clock += 50; zs.push(...r.clicks(1)); }
     assert.ok(r.raycasts.length > 0, 'never picked after streaming ended');
     zs.forEach((z, i) => assert.ok(z > WALL_Z, `step ${i}: camera at z ${z} is at or behind the wall`));
+  });
+
+  it('sustained clicks past the standoff detent push cleanly through the wall and re-pick interior', () => {
+    const r = rig();
+    r.clicks(120);
+    assert.ok(r.camera.getPosition().z > WALL_Z, 'holds in front of the wall through the tactile detent');
+    const picksBefore = r.raycasts.length;
+    r.clicks(20);
+    assert.ok(r.camera.getPosition().z < WALL_Z, `sustained clicks must push through into interior (z=${r.camera.getPosition().z})`);
+    assert.ok(r.raycasts.length > picksBefore, 'behind-eye cached wall hit must invalidate and re-pick');
   });
 
   it('re-picks after another camera move took it off the picked ray', () => {

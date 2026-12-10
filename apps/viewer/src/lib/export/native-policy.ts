@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { resolve as t } from '@/i18n/registry';
 import type { ViewerState } from '@/store';
 export const MESH_DERIVED_EXPORTS: ReadonlySet<string> = new Set(['glb', 'kmz', 'ion', 'usd', '3dm']);
 export const EXACT_ONLY_EXPORTS: ReadonlySet<string> = new Set(['usd', '3dm', 'energy', 'ion']);
-/** Same toolbar launch gate, also checked when automation runs without a menu. */
+/** Same toolbar launch gate, returning a human-readable refusal for automation callers. */
 export function nativeExportBlockReason(format: string, state: ViewerState): string | null {
-  if (format !== 'screenshot' && hasUnboundedStreamingModel(state.models)) return UNBOUNDED_READ_ONLY_REASON;
-  if (MESH_DERIVED_EXPORTS.has(format) && hasRetainedShapeOnlyModel(state.models)) return RETAINED_SHAPE_ONLY_REASON;
-  if (EXACT_ONLY_EXPORTS.has(format) && hasRetainedGeometryModel(state.models)) return RETAINED_EXACT_ONLY_REASON;
+  if (format !== 'screenshot' && hasUnboundedStreamingModel(state.models)) return t(UNBOUNDED_READ_ONLY_REASON);
+  if (MESH_DERIVED_EXPORTS.has(format) && hasRetainedShapeOnlyModel(state.models)) return t(RETAINED_SHAPE_ONLY_REASON);
+  if (EXACT_ONLY_EXPORTS.has(format) && hasRetainedGeometryModel(state.models)) return t(RETAINED_EXACT_ONLY_REASON);
   return null;
 }

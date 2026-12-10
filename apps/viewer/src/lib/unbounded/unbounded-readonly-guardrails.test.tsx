@@ -23,6 +23,13 @@ import {
 import { modelWorkspaceTarget, resolveModelId } from '@/lib/commands/modeling/workspace-target';
 import { mutationRefusal } from '@/lib/agent-tools/operations/mutation-refusal';
 import { nativeExportTarget } from '@/lib/agent-tools/operations/export-native-runtime';
+import { exportNativeSceneOperations } from '@/lib/agent-tools/operations/export-native-scenes';
+import { exportNativeViewOperations } from '@/lib/agent-tools/operations/export-native-view';
+import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
+import type { ViewerOperationContext } from '@/lib/agent-tools/operations/contract';
+import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
+import { createBimContext } from '@ifc-lite/sdk';
+import { LocalBackend } from '@/sdk/local-backend';
 import { nativeExportBlockReason } from '@/lib/export/native-policy';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
 import { produceNativeGlb } from '@/lib/export/native-glb';
@@ -189,8 +196,41 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
           { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },
           `export ${cmd.id} must be disabled on unbounded streaming model`,
         );
-        assert.equal(nativeExportBlockReason(cmd.id, state), 'unboundedStreaming.readOnlyReason');
+        const blockReason = nativeExportBlockReason(cmd.id, state);
+        assert.ok(blockReason, `nativeExportBlockReason(${cmd.id}) must refuse`);
+        assert.notEqual(blockReason, 'unboundedStreaming.readOnlyReason', 'must resolve to human-readable text, not a raw i18n key');
+        assert.match(blockReason, /read-only streaming mode/i);
       }
+    }
+
+    const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+    const commit = <T,>(write: () => T) => write();
+    const opContext: ViewerOperationContext = {
+      host,
+      commit,
+      commitAsync: async <T,>(write: () => Promise<T>) => write(),
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+      artifacts: operationArtifacts(host, commit),
+      canEdit: () => false,
+    };
+    const viewPdfOp = exportNativeViewOperations.find((op) => op.id === 'exports.viewPdf');
+    const glbOp = exportNativeSceneOperations.find((op) => op.id === 'exports.glb');
+    assert.ok(viewPdfOp && glbOp);
+    for (const [op, input] of [
+      [viewPdfOp, { scope: 'current-view', scale_mode: 'numerical', scale: 100, include_hidden_lines: false, render_mode: 'lines', include_scale_stamp: true }],
+      [glbOp, { target_model_id: model.id, visible_only: false, include_metadata: false, lit: true, color_source: 'rendering' }],
+    ] as const) {
+      await assert.rejects(
+        () => op.execute(input, opContext),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.notEqual(err.message, 'unboundedStreaming.readOnlyReason');
+          assert.match(err.message, /read-only streaming mode/i);
+          return true;
+        },
+        `#13218 ${op.id} must return a human-readable refusal instead of a raw i18n key`,
+      );
     }
 
     assert.equal(resolveInstancedExportGate(model.id, state.models).canExport, false);

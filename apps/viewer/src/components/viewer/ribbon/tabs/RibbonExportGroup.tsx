@@ -151,6 +151,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
               contentSource="extension"
               contentId={exporter.key}
               contentLabel={exporter.name}
+              aria-label={exporter.name}
               tooltip={exporter.disabledReasonKey ? t(exporter.disabledReasonKey) : exporter.extension}
               disabled={extensionExportRunning}
               aria-disabled={Boolean(exporter.disabledReasonKey) || undefined}

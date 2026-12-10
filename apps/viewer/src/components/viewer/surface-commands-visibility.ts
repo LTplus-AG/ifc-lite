@@ -206,10 +206,12 @@ export const VISIBILITY_SURFACE_COMMANDS = [
     keywords: 'clear color override', category: 'Visibility', icon: Palette,
     surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: ({ execute, resetColors }: SurfaceCommandContext) => {
-      resetElementOpacityFromStore(); // Reset Colors also makes transparent elements solid (#13179)
       if (resetColors) resetColors();
       else if (execute) execute('bim.viewer.resetColors()\nconsole.log("Colors reset")');
       else throw new Error('Reset Colors requires a viewer action');
+      // Only here, not in `bim.viewer.resetColors()`: scripts reset colours before painting results,
+      // and must not drop the user's see-through elements (#13179).
+      resetElementOpacityFromStore();
     },
   },
 ] as const satisfies readonly SurfaceCommandDefinition[];

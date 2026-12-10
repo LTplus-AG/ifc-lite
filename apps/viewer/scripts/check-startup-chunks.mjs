@@ -34,8 +34,9 @@ export const MAX_EAGER_JS_FILES = 16;
 /** Startup chunks (paths relative to `directory`) that sit on an import cycle, one array per cycle. */
 function startupCycles(directory, chunks) {
   const graph = new Map([...chunks].map(([file, code]) => [file, new Set(staticImports(code)
-    .filter((specifier) => specifier.startsWith('.'))
-    .map((specifier) => resolve(dirname(file), specifier))
+    .filter((specifier) => /^[./]/.test(specifier) && !specifier.startsWith('//'))
+    // Root-absolute specifiers (`/assets/x.js`) resolve against dist/, like index.html's.
+    .map((specifier) => (specifier.startsWith('/') ? resolve(directory, `.${specifier}`) : resolve(dirname(file), specifier)))
     .filter((target) => chunks.has(target)))]));
   // findRecursionCycles maps every member to its cycle; keep one entry per cycle.
   return [...new Set(findRecursionCycles(graph).values())].map((cycle) => cycle.map((file) => relative(directory, file)).sort());

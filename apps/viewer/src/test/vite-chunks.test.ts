@@ -198,7 +198,7 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
 // into one chunk, but leaves code a lazy group keeps off startup, entry modules,
 // and, in the hosted build, the hosted entry's own graph.
 test('the boot group claims startup modules and leaves lazy groups, entries and the hosted entry alone', () => {
-  const { plugin, boot: group, groups } = chunks.viewerCodeSplitting();
+  const { plugin, boot: group, hostedTranslator: translator, groups } = chunks.viewerCodeSplitting();
   assert.equal(groups[0], group, 'the boot group leads the list');
   assert.deepEqual(group.tags, ['$initial']);
   assert.equal(group.includeDependenciesRecursively, false);
@@ -226,11 +226,25 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   const imports: Record<string, string[]> = {
     '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],
     '/repo/apps/viewer/src/lib/features/host-start.ts': ['/repo/apps/viewer/src/lib/features/runtime-config.ts'],
-    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts'],
+    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts', '/repo/apps/viewer/src/i18n/registry.ts'],
+    '/repo/apps/viewer/src/i18n/registry.ts': ['/repo/apps/viewer/src/i18n/locales/en.ts'],
+  };
+  const loads: Record<string, string[]> = {
+    // The error screen's translator, and the viewer itself.
+    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/bootstrap.tsx'],
   };
   const ids = [...new Set([...Object.keys(imports), ...Object.values(imports).flat()])];
-  plugin.buildEnd.call({ getModuleIds: () => ids.values(), getModuleInfo: (id: string) => ({ importedIds: imports[id] ?? [] }) });
+  plugin.buildEnd.call({
+    getModuleIds: () => ids.values(),
+    getModuleInfo: (id: string) => ({ importedIds: imports[id] ?? [], dynamicallyImportedIds: loads[id] ?? [] }),
+  });
   assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
   assert.equal(claims('apps/viewer/src/main-hosted.tsx'), false);
+  assert.equal(groups[1], translator, 'the translator group outranks every other');
+  for (const id of ['apps/viewer/src/i18n/registry.ts', 'apps/viewer/src/i18n/locales/en.ts']) {
+    assert.equal(claims(id), false, `${id}: the error screen must not run the boot chunk`);
+    assert.ok(translator.test(`/repo/${id}`), id);
+  }
+  assert.equal(translator.test('/repo/apps/viewer/src/store/index.ts'), false);
   assert.ok(claims('apps/viewer/src/store/index.ts'));
 });

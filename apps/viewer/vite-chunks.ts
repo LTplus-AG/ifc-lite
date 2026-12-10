@@ -255,10 +255,10 @@ export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflow
  *   `@ifc-lite/export`, `@ifc-lite/plugin-api`): `$initial` counts a barrel's
  *   unused re-exports. `audit-viewer-eager.mjs --expect-lazy` and the eager byte
  *   ceiling catch one this list misses.
- * The hosted entry is excluded with the rest of its graph (bootChunk).
+ * The hosted entry is excluded with its whole graph (viewerCodeSplitting).
  */
 const notBootCode = new RegExp([
-  '\\.html', 'vite/modulepreload-polyfill', '/src/main\\.tsx$', '/src/e2e/',
+  '\\.html(?:$|\\?)', 'vite/modulepreload-polyfill', '/apps/viewer/src/main\\.tsx$', '/apps/viewer/src/e2e/',
   '/packages/pointcloud/src/streaming/(?:laz-perf-loader|memo)\\.ts$',
   '/packages/ids/src/(?!bridge/)', '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
 ].join('|'));
@@ -281,12 +281,15 @@ const chunkGroups = [
 /** The order Rolldown offers a module to the groups: priority, then declaration order (a stable sort). */
 const byPriority = [...chunkGroups].sort((a, b) => b.priority - a.priority);
 
-type ModuleGraph = { getModuleIds(): IterableIterator<string>; getModuleInfo(id: string): { importedIds: readonly string[] } | null };
+type ModuleGraph = {
+  getModuleIds(): IterableIterator<string>;
+  getModuleInfo(id: string): { importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null;
+};
 
-/** `root` and every module its static imports reach, barrels' unused re-exports included. */
-function staticClosure(graph: ModuleGraph, root: string | undefined): Set<string> {
+/** `roots` and every module their static imports reach, barrels' unused re-exports included. */
+function staticClosure(graph: ModuleGraph, roots: readonly string[]): Set<string> {
   const seen = new Set<string>();
-  const stack = root ? [root] : [];
+  const stack = [...roots];
   while (stack.length) {
     const id = stack.pop()!;
     if (seen.has(id)) continue;
@@ -294,11 +297,6 @@ function staticClosure(graph: ModuleGraph, root: string | undefined): Set<string
     stack.push(...(graph.getModuleInfo(id)?.importedIds ?? []));
   }
   return seen;
-}
-
-function find<T>(items: Iterable<T>, predicate: (item: T) => boolean): T | undefined {
-  for (const item of items) if (predicate(item)) return item;
-  return undefined;
 }
 
 /**
@@ -312,17 +310,23 @@ function find<T>(items: Iterable<T>, predicate: (item: T) => boolean): T | undef
  * Startup is what Rolldown tags `$initial`: what an entry's static imports
  * reach. The hosted build makes `src/bootstrap.tsx` an entry for this
  * (viewer-host-config.ts); the hosted entry's own graph stays out, so that
- * entry does not wait for the viewer. The boot group outranks the groups that
+ * entry does not wait for the viewer, and the translator its error screen
+ * imports on demand gets its own chunk (hosted-translator). The boot group outranks the groups that
  * gather only startup code, so no startup chunk imports it back, and leaves a
  * module to a lazy group that would claim it.
  */
 export function viewerCodeSplitting() {
-  let hostedEntryGraph = new Set<string>();
+  let hostedEntry = new Set<string>();
+  let hostedLoads = new Set<string>();
   const plugin = {
     name: 'ifc-lite-boot-chunk',
     apply: 'build' as const,
     buildEnd(this: ModuleGraph) {
-      hostedEntryGraph = staticClosure(this, find(this.getModuleIds(), (id) => id.endsWith('/src/main-hosted.tsx')));
+      const entry = [...this.getModuleIds()].filter((id) => id.endsWith('/apps/viewer/src/main-hosted.tsx'));
+      hostedEntry = staticClosure(this, entry);
+      // The error screen's translator, imported on demand, apart from the viewer itself.
+      const loads = entry.flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? []).filter((id) => !id.endsWith('/src/bootstrap.tsx'));
+      hostedLoads = new Set([...staticClosure(this, loads)].filter((id) => !hostedEntry.has(id)));
     },
   };
   const boot = {
@@ -331,11 +335,24 @@ export function viewerCodeSplitting() {
     includeDependenciesRecursively: false,
     tags: ['$initial' as const],
     test(id: string) {
-      if (notBootCode.test(id) || hostedEntryGraph.has(id) || vendorChunk(id)) return false;
+      if (notBootCode.test(id) || hostedEntry.has(id) || hostedLoads.has(id) || vendorChunk(id)) return false;
       const claimant = byPriority.find((group) => group.test.test(id));
       return !claimant || !lazyChunkGroups.has(claimant);
     },
   };
+  /**
+   * Hosted build: the startup modules the error screen's translator also needs,
+   * in one chunk, so a failed configuration request does not load and run the
+   * boot chunk. Its imports stay inside the hosted entry's graph, so it never
+   * imports the boot chunk back.
+   */
+  const hostedTranslator = {
+    name: 'hosted-translator',
+    priority: 999,
+    includeDependenciesRecursively: false,
+    tags: ['$initial' as const],
+    test: (id: string) => hostedLoads.has(id) && !vendorChunk(id),
+  };
   const vendor = { name: vendorChunk, priority: 0, includeDependenciesRecursively: false };
-  return { plugin, boot, groups: [boot, ...chunkGroups, vendor] };
+  return { plugin, boot, hostedTranslator, groups: [boot, hostedTranslator, ...chunkGroups, vendor] };
 }

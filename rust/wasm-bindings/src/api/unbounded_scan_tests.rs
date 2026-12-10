@@ -506,7 +506,7 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     assert_eq!(out_desc.col(COL_SPATIAL_CONTAIN_IDS)[199], 200);
     assert!(out_desc.col(COL_SPATIAL_CONTAIN_COUNTS).iter().all(|&c| c == 1));
 
-    // 9. Indexed colour maps read MappedTo at slot 0, while indexed texture maps (including triangle/polygonal subtypes) read MappedTo at slot 1.
+    // 9. (#13169) Indexed colour maps read MappedTo at slot 0, while indexed texture maps (including triangle/polygonal subtypes) read MappedTo at slot 1.
     let ifc_tex = "DATA;\n\
         #710=IFCINDEXEDCOLOURMAP(#700,$,#10,(1));\n\
         #711=IFCINDEXEDTEXTUREMAP((#11),#701,#21);\n\
@@ -518,7 +518,7 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     let style_pairs: Vec<(u32, u32)> = out_tex.col(COL_STYLE_KEYS).iter().copied().zip(out_tex.col(COL_STYLE_VALS).iter().copied()).collect();
     assert_eq!(style_pairs, vec![(700, 710), (701, 711), (702, 712), (703, 713)]);
 
-    // 10. Valid spatial nodes past MAX_SPATIAL_NODES (16,384) must increment truncated_record_count instead of dropping silently.
+    // 10. (#13169) Valid spatial nodes past MAX_SPATIAL_NODES (16,384) must increment truncated_record_count instead of dropping silently.
     let mut many_storeys = String::from("DATA;\n");
     for i in 1..=16_386u32 {
         many_storeys.push_str(&format!("#{i}=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'S',$,$,$,$,$,.ELEMENT.,0.);\n"));
@@ -529,7 +529,7 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     assert_eq!(out_cap.col(COL_SPATIAL_NODE_IDS).len(), 16_384);
     assert_eq!(out_cap.truncated_record_count, 2, "two spatial nodes omitted past MAX_SPATIAL_NODES must report truncation");
 
-    // 11. IfcShapeRepresentation with >64 items (65th is IfcMappedItem) and IfcProductDefinitionShape with >32 reps must increment truncated_record_count.
+    // 11. (#13169) IfcShapeRepresentation with >64 items (65th is IfcMappedItem) and IfcProductDefinitionShape with >32 reps must increment truncated_record_count.
     let items_65 = (100..165u32).map(|n| format!("#{n}")).collect::<Vec<_>>().join(",");
     let reps_33 = (200..233u32).map(|n| format!("#{n}")).collect::<Vec<_>>().join(",");
     let ifc_rep_cap = format!(
@@ -546,4 +546,30 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     let mut s_rep = UnboundedStreamScanner::new(false);
     let out_rep = s_rep.process_chunk_internal(ifc_rep_cap.as_bytes(), 0, true);
     assert_eq!(out_rep.truncated_record_count, 2, "capped IfcShapeRepresentation (>64) and IfcProductDefinitionShape (>32) must report truncation");
+
+    // 12. (#13169) Placements whose world coordinates overflow f32 (single-hop 1e39 or multi-hop 2e38+2e38) must mark prodUnresolvedParent nonzero and emit finite [0, 0, 0].
+    let ifc_f32_overflow = "DATA;\n\
+        #1=IFCCARTESIANPOINT((1e39,0.,0.));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT($,#2);\n\
+        #10=IFCWALL('0123456789abcdefghijkl',$,'HugeSingle',$,$,#3,#99,$);\n\
+        #11=IFCCARTESIANPOINT((2e38,0.,0.));\n\
+        #12=IFCAXIS2PLACEMENT3D(#11,$,$);\n\
+        #13=IFCLOCALPLACEMENT($,#12);\n\
+        #14=IFCLOCALPLACEMENT(#13,#12);\n\
+        #20=IFCWALL('0123456789abcdefghijkm',$,'HugeComposed',$,$,#14,#99,$);\n\
+        #21=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #22=IFCDIRECTION((1e308,1e308,0.));\n\
+        #23=IFCAXIS2PLACEMENT3D(#21,#22,$);\n\
+        #24=IFCLOCALPLACEMENT($,#23);\n\
+        #30=IFCWALL('0123456789abcdefghijkn',$,'HugeDir',$,$,#24,#99,$);\n\
+        ENDSEC;\n";
+    let mut s_ovf = UnboundedStreamScanner::new(false);
+    let out_ovf = s_ovf.process_chunk_internal(ifc_f32_overflow.as_bytes(), 0, true);
+    assert_eq!(out_ovf.col(COL_PROD_IDS), &[10, 20, 30]);
+    assert_eq!(out_ovf.col(COL_PROD_UNRESOLVED_PARENT)[0], 3, "1e39 f32 overflow must mark placement unresolved");
+    assert_eq!(out_ovf.col(COL_PROD_UNRESOLVED_PARENT)[1], 14, "multi-hop 2e38+2e38 f32 overflow must mark placement unresolved");
+    assert_eq!(&out_ovf.prod_world_xyz[0..6], &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(out_ovf.prod_world_xyz.iter().all(|v| v.is_finite()), "prod_world_xyz must never contain Infinity or NaN");
+    assert!(out_ovf.shared_place_mats.iter().all(|v| v.is_finite()), "shared_place_mats must never contain Infinity or NaN");
 }

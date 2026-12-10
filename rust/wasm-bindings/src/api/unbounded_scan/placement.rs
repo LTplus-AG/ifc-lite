@@ -165,7 +165,11 @@ impl UnboundedStreamScannerCore {
         let planar = (flags & AXIS_FLAG_PLANAR) != 0;
         let axis = if planar || ax_id == 0 { None } else { Some(self.parse_slab_vec3(M_DIR_SPANS, V_DIR_PAIRS, &self.dir_slab, ax_id)?) };
         let ref_dir = if rd_id == 0 { None } else { Some(self.parse_slab_vec3(M_DIR_SPANS, V_DIR_PAIRS, &self.dir_slab, rd_id)?) };
-        Some(build_axis2_affine(origin, axis, ref_dir, planar))
+        let mat = build_axis2_affine(origin, axis, ref_dir, planar);
+        for v in mat {
+            if !v.is_finite() { return None; }
+        }
+        Some(mat)
     }
 
         #[inline(never)]
@@ -233,7 +237,12 @@ impl UnboundedStreamScannerCore {
                 if unresolved == 0 && cur != 0 { unresolved = cur; }
             }
             let rep_map_id = self.resolve_rep_map_id(p[3]);
-            out.prod_world_xyz.extend_from_slice(&[acc[3] as f32, acc[7] as f32, acc[11] as f32]);
+            let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
+            if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
+                if unresolved == 0 { unresolved = if p[2] != 0 { p[2] } else { p[0] }; }
+                (fx, fy, fz) = (0.0, 0.0, 0.0);
+            }
+            out.prod_world_xyz.extend_from_slice(&[fx, fy, fz]);
             for (c, v) in [
                 (COL_PROD_IDS, p[0]), (COL_PROD_RGBA8, p[1]),
                 (COL_PROD_UNRESOLVED_PARENT, unresolved), (COL_PROD_REP_MAP_IDS, rep_map_id),

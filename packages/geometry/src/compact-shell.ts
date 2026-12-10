@@ -177,6 +177,46 @@ export function decodeCompactPositionsIndices(
   return { positions, indices };
 }
 
+/**
+ * Zero-allocation exact world-space AABB accumulation for a compact mesh row,
+ * applying the identical two-step f32 rounding as `decodeCompactPositionsIndices`
+ * without allocating a Map, Float32Array, or Uint32Array (or touching hydration).
+ */
+export function absorbCompactExactBounds(
+  ref: CompactRef,
+  decodeOrigin: readonly [number, number, number],
+  placedOrigin: readonly [number, number, number] | undefined,
+  acc: Float64Array,
+): void {
+  const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
+  const { records, indices: source, windows } = ref.payload;
+  const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
+  const step = compactStep(level);
+  const w = ref.row * 3;
+  const wx = windows[w], wy = windows[w + 1], wz = windows[w + 2];
+  const dx = decodeOrigin[0], dy = decodeOrigin[1], dz = decodeOrigin[2];
+  const applyPlaced = placedOrigin !== undefined
+    && (placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0);
+  const px = applyPlaced ? placedOrigin[0] : 0;
+  const py = applyPlaced ? placedOrigin[1] : 0;
+  const pz = applyPlaced ? placedOrigin[2] : 0;
+
+  for (let t = 0; t < indexCount; t += 1) {
+    const at = source[indexStart + t] * COMPACT_RECORD_BYTES;
+    let x = Math.fround((wx + view.getUint16(at, true)) * step - dx);
+    let y = Math.fround((wy + view.getUint16(at + 2, true)) * step - dy);
+    let z = Math.fround((wz + view.getUint16(at + 4, true)) * step - dz);
+    if (applyPlaced) {
+      x = Math.fround(x + px);
+      y = Math.fround(y + py);
+      z = Math.fround(z + pz);
+    }
+    if (Number.isFinite(x)) { if (x < acc[0]) acc[0] = x; if (x > acc[3]) acc[3] = x; }
+    if (Number.isFinite(y)) { if (y < acc[1]) acc[1] = y; if (y > acc[4]) acc[4] = y; }
+    if (Number.isFinite(z)) { if (z < acc[2]) acc[2] = z; if (z > acc[5]) acc[5] = z; }
+  }
+}
+
 /** Unit corner normals from orientation-mode records: the leading corner's for all three under the flat bit. */
 function cornerNormals(n: Float64Array, flat: boolean): void {
   for (let k = 0; k < 3; k++) {

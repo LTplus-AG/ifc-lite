@@ -79,14 +79,17 @@ export async function ensureClashControlsOpen(page) {
     s?.setClashMode?.('hard');
     s?.setClashTolerance?.(0.002);
   });
-  await page.waitForTimeout(250);
-  const detectAllBtn = page.getByRole('button', { name: /Detect all clashes/i });
-  if ((await detectAllBtn.count()) === 0) {
-    const toggle = page.locator('button[aria-expanded="false"]').filter({ hasText: /detection/i }).first();
+  const detectAllBtn = page.getByRole('button', { name: /Detect all clashes/i }).first();
+  const toggle = page.locator('button[aria-expanded="false"]').filter({ hasText: /detection/i }).first();
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if ((await detectAllBtn.count()) > 0) return;
     if ((await toggle.count()) > 0) {
       await toggle.click({ timeout: 5000 });
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(200);
+      if ((await detectAllBtn.count()) > 0) return;
     }
+    await page.waitForTimeout(150);
   }
 }
 
@@ -215,6 +218,9 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   const summary = (!events.crashed && !events.closed)
     ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 5000, () => ({ hasResult: false }))
     : { hasResult: false };
+  const profile = (!events.crashed && !events.closed)
+    ? await page.evaluate(() => globalThis.__ifc_lite_clash_last_profile__ ?? null).catch(() => null)
+    : null;
 
   const newUnhandled = (!events.crashed && !events.closed)
     ? await page.evaluate((prev) => (globalThis.__clashProbeErrors ?? []).slice(prev), prevUnhandled).catch(() => [])
@@ -235,7 +241,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
     peakDeltaMiB: memDelta(peakOs, baselineOs),
     afterOs,
     retainedDeltaMiB: memDelta(afterOs, baselineOs),
-    summary, newPageErrors, newUnhandled,
+    summary, profile, newPageErrors, newUnhandled,
   };
 }
 
@@ -250,11 +256,12 @@ export async function measurePostClashUx(page, outDir) {
     if (!scroller) return { ok: false, reason: 'no scrollable clash list found' };
     const frames = [];
     const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+    const stepPx = Math.min(260, Math.max(80, Math.floor(maxScroll / 60)));
     let lastTs = performance.now();
     const startTs = lastTs;
     for (let i = 0; i < 60; i++) {
       const t0 = performance.now();
-      scroller.scrollTop = Math.floor(((i + 1) / 60) * maxScroll);
+      scroller.scrollTop = Math.min(maxScroll, (i + 1) * stepPx);
       const cbMs = performance.now() - t0;
       const ts = await new Promise((r) => requestAnimationFrame(r));
       frames.push({ dtMs: ts - lastTs, cbMs });
@@ -309,6 +316,11 @@ export async function measurePostClashUx(page, outDir) {
   try {
     await page.screenshot({ path: join(outDir, 'screenshot-post-clash.png') });
   } catch { /* swallow-ok: screenshot failure is non-fatal */ }
+  const clearHlBtn = page.getByRole('button', { name: /^Clear$/i }).first();
+  if ((await clearHlBtn.count()) > 0) {
+    await clearHlBtn.click({ timeout: 5000 }).catch(() => { /* swallow-ok: clear highlight cleanup */ });
+    await page.waitForTimeout(200);
+  }
 
   return result;
 }

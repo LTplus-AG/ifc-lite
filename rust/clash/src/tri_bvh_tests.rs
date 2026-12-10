@@ -110,3 +110,54 @@ fn tri_bvh_matches_bvh_ordered_aabb_and_ray_hits() {
         }
     }
 }
+
+#[test]
+fn dual_bvh_collect_matches_per_triangle_query() {
+    let mut rng = 0xfeed_face_cafe_babe_u64;
+    let mut make_boxes = |n: usize, offset: [f32; 3]| -> Vec<[f32; 6]> {
+        let mut boxes = Vec::with_capacity(n);
+        for i in 0..n {
+            if i == n - 1 {
+                boxes.push([f32::NAN, 0.0, 0.0, f32::NAN, 1.0, 1.0]);
+                continue;
+            }
+            let cx = (i as f32) * 0.05 + offset[0];
+            let cy = (i as f32) * 0.05 + offset[1];
+            let cz = next_rand(&mut rng) * 0.01 + offset[2];
+            boxes.push([cx - 0.1, cy - 0.1, cz - 0.1, cx + 0.1, cy + 0.1, cz + 0.1]);
+        }
+        boxes
+    };
+    let mut scratch = Vec::new();
+    let boxes_a = make_boxes(140, [0.0, 0.0, 0.0]);
+    let bvh_a = TriBvh::build_with_scratch(&boxes_a, &mut scratch);
+
+    for &(offset, margin) in &[
+        ([0.8, -0.8, 0.0], 0.002_f64),   // parallel disjoint diagonals (0 hits)
+        ([0.15, -0.15, 0.0], 0.002_f64), // partial overlap
+        ([0.0, 0.0, 0.202], 0.002_f64),  // exact boundary touch
+        ([0.0, 0.0, 0.0], 0.05_f64),     // heavy overlap with clearance
+    ] {
+        let boxes_b = make_boxes(160, offset);
+        let bvh_b = TriBvh::build_with_scratch(&boxes_b, &mut scratch);
+        let mut dual = Vec::new();
+        bvh_a.collect_overlapping_small_tris(&bvh_b, margin, &mut dual);
+        dual.sort_unstable();
+        dual.dedup();
+
+        let mut brute = Vec::new();
+        let mut hits = Vec::new();
+        for (ts, b) in boxes_a.iter().enumerate() {
+            hits.clear();
+            let q = Aabb::new(
+                [b[0] as f64, b[1] as f64, b[2] as f64],
+                [b[3] as f64, b[4] as f64, b[5] as f64],
+            ).inflate(margin);
+            bvh_b.query_aabb_into(&q, &mut hits);
+            if !hits.is_empty() {
+                brute.push(ts as u32);
+            }
+        }
+        assert_eq!(dual, brute, "dual-BVH mismatch for offset={offset:?} margin={margin}");
+    }
+}

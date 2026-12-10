@@ -108,6 +108,103 @@ impl TriBvh {
         }
     }
 
+    /// Return `true` iff any leaf in `self` rooted at `start_node` intersects `query`.
+    fn any_leaf_intersects(&self, start_node: u32, query: &Aabb) -> bool {
+        let mut stack = [0u32; 64];
+        stack[0] = start_node;
+        let mut sp = 1usize;
+        let mut overflow: Vec<u32> = Vec::new();
+        while sp > 0 || !overflow.is_empty() {
+            let n = if let Some(top) = overflow.pop() { top } else { sp -= 1; stack[sp] };
+            let node = &self.nodes[n as usize];
+            if !Self::node_aabb(node).intersects(query) {
+                continue;
+            }
+            if (node.right_or_item & LEAF_BIT) != 0 {
+                return true;
+            }
+            let right = node.right_or_item;
+            let left = n + 1;
+            if sp + 2 <= stack.len() && overflow.is_empty() {
+                stack[sp] = right;
+                stack[sp + 1] = left;
+                sp += 2;
+            } else {
+                overflow.push(right);
+                overflow.push(left);
+            }
+        }
+        false
+    }
+
+    /// Dual-BVH pruning: collect every triangle index `ts` in `self` whose AABB
+    /// inflated by `margin` intersects at least one leaf AABB in `other`.
+    ///
+    /// Returns the exact set of `ts` for which `other.query_aabb_into(&tri_bounds(ts).inflate(margin))`
+    /// is non-empty (caller sorts & dedups `out` to preserve ascending `0..small.count` order).
+    pub(crate) fn collect_overlapping_small_tris(
+        &self,
+        other: &TriBvh,
+        margin: f64,
+        out: &mut Vec<u32>,
+    ) {
+        if self.nodes.is_empty() || other.nodes.is_empty() {
+            return;
+        }
+        let mut stack = [(0u32, 0u32); 128];
+        let mut sp = 1usize;
+        let mut overflow: Vec<(u32, u32)> = Vec::new();
+        while sp > 0 || !overflow.is_empty() {
+            let (ns, nl) = if let Some(top) = overflow.pop() {
+                top
+            } else {
+                sp -= 1;
+                stack[sp]
+            };
+            let node_s = &self.nodes[ns as usize];
+            let node_l = &other.nodes[nl as usize];
+            let box_s = Self::node_aabb(node_s);
+            let box_l = Self::node_aabb(node_l);
+            if !box_s.inflate(margin).intersects(&box_l) {
+                continue;
+            }
+            let s_leaf = (node_s.right_or_item & LEAF_BIT) != 0;
+            let l_leaf = (node_l.right_or_item & LEAF_BIT) != 0;
+            if s_leaf {
+                let ts = node_s.right_or_item & PAYLOAD_MASK;
+                if l_leaf || other.any_leaf_intersects(nl, &box_s.inflate(margin)) {
+                    out.push(ts);
+                }
+                continue;
+            }
+            let descend_s = if l_leaf {
+                true
+            } else {
+                let ext_s = (box_s.max[0] - box_s.min[0])
+                    .max(box_s.max[1] - box_s.min[1])
+                    .max(box_s.max[2] - box_s.min[2]);
+                let ext_l = (box_l.max[0] - box_l.min[0])
+                    .max(box_l.max[1] - box_l.min[1])
+                    .max(box_l.max[2] - box_l.min[2]);
+                ext_s >= ext_l
+            };
+            let (p0, p1) = if descend_s {
+                ((node_s.right_or_item, nl), (ns + 1, nl))
+            } else {
+                ((ns, node_l.right_or_item), (ns, nl + 1))
+            };
+            if sp + 2 <= stack.len() && overflow.is_empty() {
+                stack[sp] = p0;
+                stack[sp + 1] = p1;
+                sp += 2;
+            } else {
+                overflow.push(p0);
+                overflow.push(p1);
+            }
+        }
+        sort_dedup_u32(out);
+    }
+
     /// Append triangle indices whose bounds the ray `(origin, direction)` may
     /// hit into `out`, mirroring `Bvh::raycast` bit-for-bit.
     pub(crate) fn raycast_into(&self, origin: Vec3, direction: Vec3, out: &mut Vec<u32>) {
@@ -205,6 +302,29 @@ fn build_tri_node(indices: &mut [u32], tri_boxes: &[[f32; 6]], nodes: &mut Vec<T
     let right = build_tri_node(r, tri_boxes, nodes);
     nodes[me as usize].right_or_item = right;
     me
+}
+
+fn sort_dedup_u32(v: &mut Vec<u32>) {
+    let n = v.len();
+    if n <= 1 { return; }
+    let mut gap = n / 2;
+    while gap > 0 {
+        for i in gap..n {
+            let key = v[i];
+            let mut j = i;
+            while j >= gap && v[j - gap] > key {
+                v[j] = v[j - gap];
+                j -= gap;
+            }
+            v[j] = key;
+        }
+        gap = if gap == 2 { 1 } else { (gap * 5) / 11 };
+    }
+    let mut w = 1usize;
+    for r in 1..n {
+        if v[r] != v[w - 1] { v[w] = v[r]; w += 1; }
+    }
+    v.truncate(w);
 }
 
 #[cfg(test)]

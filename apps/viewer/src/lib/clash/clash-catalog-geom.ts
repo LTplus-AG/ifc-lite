@@ -7,23 +7,20 @@
  * shared-table `ClashRuleCoverage` for {@link ClashCatalog}.
  */
 
-import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
+import { absorbCompactExactBounds, decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { CompactRef, MeshData } from '@ifc-lite/geometry';
 import type { ClashElementRef, ClashRuleCoverage } from '@ifc-lite/clash';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
-import { absorbF32WorldBounds, exactInstancedBoundsScan } from './clash-interval-bounds';
+import {
+  absorbF32WorldBounds,
+  exactInstancedBoundsScan,
+  tryExactIdentityInstancedBounds,
+} from './clash-interval-bounds';
 
 export interface FlatPartRef {
   readonly mesh: MeshData;
   readonly placedOrigin: readonly [number, number, number];
-}
-
-export interface InstancedOccurrenceRef {
-  readonly protoId: number;
-  readonly mat3: readonly [number, number, number, number, number, number, number, number, number];
-  readonly origin: readonly [number, number, number];
-  readonly occurrenceKey: string;
 }
 
 export interface PrototypeEntry {
@@ -46,16 +43,20 @@ export interface ClashCatalog {
   readonly tags: string[];
   readonly names: (string | undefined)[];
   readonly objectIds: Uint32Array;
-  /** Conservative outward bounds (f64, 6 per element) for broad phase. */
+  /** Conservative outward (or exact when `aabbIsExact[i] === 1`) bounds (f64, 6 per element). */
   readonly aabbs: Float64Array;
   /** 1 when `aabbs[e*6..e*6+6]` is already exact, 0 when conservatively outward-rounded. */
   readonly aabbIsExact: Uint8Array;
   /** Triangle count per element (used by PoolMemoryBudget before packing). */
   readonly approxTris: Uint32Array;
-  /** 0 = flat (index into flatParts), 1 = instanced (index into instRefs). */
+  /** 0 = flat (index into flatParts), 1 = instanced (index via instSlotOfElem). */
   readonly kind: Uint8Array;
   readonly flatParts: (FlatPartRef[] | undefined)[];
-  readonly instRefs: (InstancedOccurrenceRef | undefined)[];
+  /** Packed instanced occurrence tables (68 B/instance vs ~900 B JS object). */
+  readonly instSlotOfElem: Int32Array;
+  readonly instProtoIds: Uint32Array;
+  readonly instMat3: Float32Array;
+  readonly instOrigins: Float64Array;
   readonly prototypes: PrototypeEntry[];
   readonly exclusions: CompactStepExclusions;
   readonly federationIdentity: ClashFederationIdentity;
@@ -120,13 +121,17 @@ export function decodeCatalogElementGeometry(
     const parts = catalog.flatParts[idx];
     return parts ? decodeFlatElementGeometry(parts) : { positions: new Float32Array(0), indices: new Uint32Array(0) };
   }
-  const inst = catalog.instRefs[idx];
-  if (!inst) return { positions: new Float32Array(0), indices: new Uint32Array(0) };
-  const proto = catalog.prototypes[inst.protoId];
+  const slot = catalog.instSlotOfElem[idx];
+  if (slot < 0) return { positions: new Float32Array(0), indices: new Uint32Array(0) };
+  const proto = catalog.prototypes[catalog.instProtoIds[slot]];
   const src = proto.positions;
   const out = new Float32Array(src.length);
-  const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = inst.mat3;
-  const [ox, oy, oz] = inst.origin;
+  const mOff = slot * 9;
+  const oOff = slot * 3;
+  const m0 = catalog.instMat3[mOff], m1 = catalog.instMat3[mOff + 1], m2 = catalog.instMat3[mOff + 2];
+  const m4 = catalog.instMat3[mOff + 3], m5 = catalog.instMat3[mOff + 4], m6 = catalog.instMat3[mOff + 5];
+  const m8 = catalog.instMat3[mOff + 6], m9 = catalog.instMat3[mOff + 7], m10 = catalog.instMat3[mOff + 8];
+  const ox = catalog.instOrigins[oOff], oy = catalog.instOrigins[oOff + 1], oz = catalog.instOrigins[oOff + 2];
   const applyOrigin = ox !== 0 || oy !== 0 || oz !== 0;
   for (let i = 0; i + 2 < src.length; i += 3) {
     const x = src[i], y = src[i + 1], z = src[i + 2];
@@ -146,7 +151,9 @@ export function decodeCatalogElementGeometry(
   return { positions: out, indices: proto.indices };
 }
 
-/** Compute exact world-space f64 AABB for element `idx` (no permanent hydration). */
+const EXACT_AABB_SCRATCH = new Float64Array(6);
+
+/** Compute exact world-space f64 AABB for element `idx` (zero-alloc for compact & identity instances). */
 export function computeExactElementAabb(
   catalog: ClashCatalog,
   idx: number,
@@ -159,17 +166,36 @@ export function computeExactElementAabb(
     return true;
   }
   if (catalog.kind[idx] === 1) {
-    const inst = catalog.instRefs[idx];
-    if (!inst) return false;
-    return exactInstancedBoundsScan(catalog.prototypes[inst.protoId].positions, inst.mat3, inst.origin, out, outOff);
+    const slot = catalog.instSlotOfElem[idx];
+    if (slot < 0) return false;
+    const proto = catalog.prototypes[catalog.instProtoIds[slot]];
+    const mat3 = catalog.instMat3.subarray(slot * 9, slot * 9 + 9);
+    const oOff = slot * 3;
+    const origin: [number, number, number] = [
+      catalog.instOrigins[oOff], catalog.instOrigins[oOff + 1], catalog.instOrigins[oOff + 2],
+    ];
+    if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3, origin, out, outOff)) {
+      return true;
+    }
+    return exactInstancedBoundsScan(proto.positions, mat3, origin, out, outOff);
   }
   const parts = catalog.flatParts[idx];
   if (!parts) return false;
-  const geom = decodeFlatElementGeometry(parts);
-  const acc = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-  absorbF32WorldBounds(geom.positions, undefined, acc);
-  if (acc[0] === Infinity || acc[1] === Infinity || acc[2] === Infinity) return false;
-  for (let k = 0; k < 6; k += 1) out[outOff + k] = acc[k];
+  EXACT_AABB_SCRATCH[0] = Infinity; EXACT_AABB_SCRATCH[1] = Infinity; EXACT_AABB_SCRATCH[2] = Infinity;
+  EXACT_AABB_SCRATCH[3] = -Infinity; EXACT_AABB_SCRATCH[4] = -Infinity; EXACT_AABB_SCRATCH[5] = -Infinity;
+  for (let p = 0; p < parts.length; p += 1) {
+    const { mesh, placedOrigin } = parts[p];
+    if (mesh.compact) {
+      const cRef = mesh.compact as CompactRef;
+      absorbCompactExactBounds(cRef, cRef.origin ?? ([0, 0, 0] as const), placedOrigin, EXACT_AABB_SCRATCH);
+    } else {
+      absorbF32WorldBounds(mesh.positions, placedOrigin, EXACT_AABB_SCRATCH);
+    }
+  }
+  if (EXACT_AABB_SCRATCH[0] === Infinity || EXACT_AABB_SCRATCH[1] === Infinity || EXACT_AABB_SCRATCH[2] === Infinity) {
+    return false;
+  }
+  for (let k = 0; k < 6; k += 1) out[outOff + k] = EXACT_AABB_SCRATCH[k];
   return true;
 }
 

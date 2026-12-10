@@ -31,15 +31,8 @@ import { startOsMemoryMonitor } from './os-process-memory.mjs';
 import { isSoftwareAdapter } from './retained-qual-browser.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
 import {
-  CLASH_PROBE_INIT,
-  launchWinChrome,
-  memDelta,
-  MiB,
-  OOM_RE,
-  snapMem,
-  startClashViewerServer,
-  startPidTreeMemoryMonitor,
-  withPeakTracking,
+  CLASH_PROBE_INIT, launchWinChrome, memDelta, MiB, OOM_RE, snapMem,
+  startClashViewerServer, startPidTreeMemoryMonitor, withPeakTracking,
 } from './clash-1gb-probe-env.mjs';
 import { evaluateTargetChecks, measurePostClashUx, runClashScenario } from './clash-1gb-probe-scenarios.mjs';
 
@@ -281,6 +274,9 @@ export async function runClashProbe(opts) {
           name: 'all', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec,
           outDir, captureActiveScreenshot: true,
         });
+        if (!events.crashed && !events.closed) {
+          result.compactRightAfterAll = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null).catch(() => null);
+        }
         if (result.scenarios.all.ok && (result.scenarios.all.summary?.clashCount ?? 0) > 0) {
           result.postClashUx = await measurePostClashUx(page, outDir);
         }
@@ -380,13 +376,14 @@ async function main() {
       peakDeltaMiB: v.peakDeltaMiB, retainedDeltaMiB: v.retainedDeltaMiB,
       cancelLatencyMs: v.cancelLatencyMs, cancelWorkerSettleMs: v.cancelWorkerSettleMs,
       clashCount: v.summary?.clashCount, candidatesExamined: v.summary?.candidatesExamined,
-      digest: v.summary?.digest, run3MinusRun1MiB: v.run3MinusRun1MiB,
+      digest: v.summary?.digest, profile: v.profile ?? null, run3MinusRun1MiB: v.run3MinusRun1MiB,
     }])),
     afterClearDeltaMiB: result.afterClearDeltaMiB ?? null,
     postClashUx: result.postClashUx,
     targetChecks: result.targetChecks ?? null,
     settleDiag: result.settleDiag ?? null,
     compactBeforeClash: result.scene?.compactBeforeClash ?? null,
+    compactRightAfterAll: result.compactRightAfterAll ?? null,
     compactAfterClash: result.compactAfterClash ?? null,
     pageErrors: (result.pageErrors ?? []).slice(0, 5),
     consoleErrors: (result.consoleErrors ?? []).slice(0, 10),

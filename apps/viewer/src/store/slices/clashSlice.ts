@@ -69,6 +69,7 @@ import {
 import { deriveGroups } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
+import { clearLastPublishedClashRun } from '@/lib/clash/host-run-publish';
 
 import type { HostClashRules } from '@/lib/clash/host-rules';
 export type ClashGroupBy = ClashSettingsGroupBy;
@@ -948,13 +949,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       return { ok: true };
     },
 
-    clearClash: () =>
-      // Keep presets + settings (workspace prefs, like saved lenses): only the
-      // run result plus the focused-clash presentation is cleared. The
-      // presentation half is the shared `CLASH_FOCUS_RESET`, not a second hand-
-      // written field list, so `clearClash` and `clearClashFocus` cannot drift
-      // into clearing different subsets. The `clashSolidRequestSeq` bump comes
-      // with it: an in-flight solid compute must be invalidated here too.
+    clearClash: () => {
+      clearLastPublishedClashRun();
       set((s) => ({
         ...CLASH_FOCUS_RESET,
         clashResult: null,
@@ -967,6 +963,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashError: null, clashErrorKind: null,
         clashProgress: null,
         clashSolidRequestSeq: s.clashSolidRequestSeq + 1,
-      })),
+      }));
+    },
   };
 };

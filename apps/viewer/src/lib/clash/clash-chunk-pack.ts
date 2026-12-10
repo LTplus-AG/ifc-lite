@@ -23,8 +23,8 @@ import {
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const INST_BIT = 0x8000_0000;
-export const CHUNK_MAX_PAIRS = 4_096;
-export const CHUNK_MAX_FLAT_BYTES = 8 * 1024 * 1024;
+export const CHUNK_MAX_PAIRS = 2_048;
+export const CHUNK_MAX_FLAT_BYTES = 4 * 1024 * 1024;
 const PACK_SLICE_MS = 2;
 
 export interface ChunkSpec {
@@ -126,10 +126,35 @@ export async function partitionPageIntoChunks(
   signal?: AbortSignal,
 ): Promise<PartitionedPage> {
   const pairCount = pairs.length >>> 1;
-  const filtered: Array<{ a: number; b: number; ord: number; lo: number; hi: number }> = [];
+  const filtered: Array<{ a: number; b: number; ord: number; lo: number; hi: number; cellKey: number }> = [];
   const exactBoxCache = new Map<number, Float64Array | null>();
   let excludedExactExamined = 0;
   let sliceStart = performance.now();
+
+  // Compute spatial grid cell size from sampled element extents so co-located
+  // elements (e.g. one building bay) land in the same chunk -> minimal compact
+  // decodes and maximum worker TriBvh Belady cache reuse.
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let extentSum = 0, extentCount = 0;
+  const aabbs = catalog.aabbs;
+  const sampleStep = Math.max(1, Math.floor(pairCount / 256));
+  for (let k = 0; k < pairCount; k += sampleStep) {
+    const o = pairs[k * 2] * 6;
+    const x0 = aabbs[o], y0 = aabbs[o + 1], z0 = aabbs[o + 2];
+    const x1 = aabbs[o + 3], y1 = aabbs[o + 4], z1 = aabbs[o + 5];
+    if (Number.isFinite(x0) && Number.isFinite(x1) && Number.isFinite(y0) && Number.isFinite(z0)) {
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (z0 < minZ) minZ = z0;
+      extentSum += Math.max(x1 - x0, y1 - y0, z1 - z0);
+      extentCount += 1;
+    }
+  }
+  const cellSize = extentCount > 0 ? Math.min(64, Math.max(2, (extentSum / extentCount) * 1.5)) : 8;
+  const invCell = 1 / cellSize;
+  const baseX = Number.isFinite(minX) ? minX : 0;
+  const baseY = Number.isFinite(minY) ? minY : 0;
+  const baseZ = Number.isFinite(minZ) ? minZ : 0;
 
   for (let k = 0; k < pairCount; k += 1) {
     if ((k & 1023) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
@@ -153,7 +178,12 @@ export async function partitionPageIntoChunks(
     }
     const lo = a < b ? a : b;
     const hi = a < b ? b : a;
-    filtered.push({ a, b, ord: startOrdinal + k, lo, hi });
+    const oa = lo * 6;
+    const cx = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa] + aabbs[oa + 3]) * 0.5 - baseX) * invCell) || 0));
+    const cy = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 1] + aabbs[oa + 4]) * 0.5 - baseY) * invCell) || 0));
+    const cz = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 2] + aabbs[oa + 5]) * 0.5 - baseZ) * invCell) || 0));
+    const cellKey = cz * 1_048_576 + cy * 1024 + cx;
+    filtered.push({ a, b, ord: startOrdinal + k, lo, hi, cellKey });
   }
 
   if (performance.now() - sliceStart >= PACK_SLICE_MS) {
@@ -161,7 +191,7 @@ export async function partitionPageIntoChunks(
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     sliceStart = performance.now();
   }
-  filtered.sort((x, y) => (x.lo - y.lo) || (x.hi - y.hi));
+  filtered.sort((x, y) => (x.cellKey - y.cellKey) || (x.lo - y.lo) || (x.hi - y.hi));
 
   const chunks: ChunkSpec[] = [];
   let curA: number[] = [];
@@ -308,12 +338,16 @@ export async function packChunkBuffers(
   const instMat3 = new Float32Array(instList.length * 9);
   const instOrigins = new Float64Array(instList.length * 3);
   for (let s = 0; s < instList.length; s += 1) {
-    const ref = catalog.instRefs[instList[s]]!;
-    instProtoIds[s] = ref.protoId;
-    instMat3.set(ref.mat3, s * 9);
-    instOrigins[s * 3] = ref.origin[0];
-    instOrigins[s * 3 + 1] = ref.origin[1];
-    instOrigins[s * 3 + 2] = ref.origin[2];
+    const slot = catalog.instSlotOfElem[instList[s]];
+    instProtoIds[s] = catalog.instProtoIds[slot];
+    const mSrc = slot * 9;
+    const mDst = s * 9;
+    for (let k = 0; k < 9; k += 1) instMat3[mDst + k] = catalog.instMat3[mSrc + k];
+    const oSrc = slot * 3;
+    const oDst = s * 3;
+    instOrigins[oDst] = catalog.instOrigins[oSrc];
+    instOrigins[oDst + 1] = catalog.instOrigins[oSrc + 1];
+    instOrigins[oDst + 2] = catalog.instOrigins[oSrc + 2];
   }
 
   return {

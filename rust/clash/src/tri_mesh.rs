@@ -219,6 +219,28 @@ impl TriMesh {
         }
     }
 
+    /// Dual-BVH pruning when both meshes use compact `TriBvh`s; returns `true`
+    /// if `out` was populated with the exact set of overlapping `self` triangles.
+    #[inline]
+    pub(crate) fn collect_overlapping_tris(
+        &self,
+        other: &TriMesh,
+        margin: f64,
+        out: &mut Vec<u32>,
+    ) -> bool {
+        if self.count == 0 || other.count == 0 {
+            return true;
+        }
+        match (&self.bvh, &other.bvh) {
+            (MeshBvh::Compact(a), MeshBvh::Compact(b)) => {
+                a.collect_overlapping_small_tris(b, margin, out);
+                true
+            }
+            #[cfg(test)]
+            _ => false,
+        }
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn query_tris(&self, bounds: &Aabb) -> Vec<u32> {
         let mut out = Vec::new();

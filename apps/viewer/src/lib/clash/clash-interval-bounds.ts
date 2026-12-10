@@ -119,6 +119,40 @@ export function computeTemplateLocalBounds(
 }
 
 /**
+ * Exact O(1) world-frame AABB when `mat3` is the identity matrix and all
+ * prototype vertices are finite. Because `x -> Math.fround(x + origin)` is
+ * monotonically non-decreasing, the exact min/max of transformed vertices
+ * equals the transformed `tplMin`/`tplMax` bit-for-bit.
+ */
+export function tryExactIdentityInstancedBounds(
+  tplMin: readonly [number, number, number],
+  tplMax: readonly [number, number, number],
+  allFinite: boolean,
+  mat3: readonly number[],
+  origin: readonly [number, number, number],
+  out: Float64Array,
+  outOffset: number,
+): boolean {
+  if (!allFinite) return false;
+  if (
+    mat3[0] !== 1 || mat3[1] !== 0 || mat3[2] !== 0 ||
+    mat3[3] !== 0 || mat3[4] !== 1 || mat3[5] !== 0 ||
+    mat3[6] !== 0 || mat3[7] !== 0 || mat3[8] !== 1
+  ) {
+    return false;
+  }
+  const applyOrigin = origin[0] !== 0 || origin[1] !== 0 || origin[2] !== 0;
+  for (let axis = 0; axis < 3; axis += 1) {
+    const lo = applyOrigin ? Math.fround(tplMin[axis] + origin[axis]) : tplMin[axis];
+    const hi = applyOrigin ? Math.fround(tplMax[axis] + origin[axis]) : tplMax[axis];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+    out[outOffset + axis] = lo;
+    out[outOffset + 3 + axis] = hi;
+  }
+  return true;
+}
+
+/**
  * Provably conservative outward interval bounds for an instanced occurrence
  * undergoing Step 1 (`Math.fround(m*v)`) and optional Step 2 (`Math.fround(s1 + origin)`).
  * Returns `false` if any arithmetic overflows to non-finite (caller runs exact scan).

@@ -14,17 +14,21 @@
  * - Preserves legacy `ExclusionSet` key aliasing when multiple distinct expressIds
  *   share a repeated GlobalId (`aliasedRefsByKey`), while taking an O(1) fast path
  *   for unique keys (99.99% of elements).
- * - Lazily materializes a legacy `ExclusionSet` ONLY when a registered host listener
- *   builds a run document.
+ * - Retains `keysByRef` ONLY for expressIds participating in a void/fill/aggregate edge
+ *   (0 entries instead of 130k+ on models without voids/assemblies) and yields every
+ *   <= 2 ms via `addModelSliced` so viewport orbit & Cancel stay responsive.
  */
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { makeExclusionSet, qualifiedKey, type ExclusionSet } from '@ifc-lite/clash';
+import { yieldSlice } from './clash-catalog-geom';
+
+const EXCL_SLICE_MS = 2;
 
 interface ModelExclusionIndex {
   readonly modelId: string;
-  /** Survining local expressId -> all final occurrence keys belonging to that expressId. */
+  /** Surviving local expressId -> occurrence keys, retained ONLY for refs in an edge/aggregate. */
   readonly keysByRef: Map<number, string[]>;
   /** Packed (lo << 32) | hi for every surviving (host, opening) & (host, filler) pair. */
   readonly voidFillEdges: Set<bigint>;
@@ -42,95 +46,153 @@ function packEdge(a: number, b: number): bigint {
   return (BigInt(lo >>> 0) << 32n) | BigInt(hi >>> 0);
 }
 
+interface BuildState {
+  readonly voidFillEdges: Set<bigint>;
+  readonly firstAggParent: Map<number, number>;
+  readonly aggChildren: Map<number, Set<number>>;
+  readonly firstRefByKey: Map<string, number>;
+  readonly aliasedRefsByKey: Map<string, number[]>;
+  readonly referencedRefs: Set<number>;
+}
+
+function createBuildState(): BuildState {
+  return {
+    voidFillEdges: new Set<bigint>(),
+    firstAggParent: new Map<number, number>(),
+    aggChildren: new Map<number, Set<number>>(),
+    firstRefByKey: new Map<string, number>(),
+    aliasedRefsByKey: new Map<string, number[]>(),
+    referencedRefs: new Set<number>(),
+  };
+}
+
+function processSurvivingRef(
+  st: BuildState,
+  expressId: number,
+  keys: string[],
+  rels: IfcDataStore['relationships'] | undefined,
+  survivingKeysByLocalRef: Map<number, string[]>,
+): void {
+  for (let ki = 0; ki < keys.length; ki += 1) {
+    const k = keys[ki];
+    const first = st.firstRefByKey.get(k);
+    if (first === undefined) {
+      st.firstRefByKey.set(k, expressId);
+    } else if (first !== expressId) {
+      let list = st.aliasedRefsByKey.get(k);
+      if (!list) {
+        list = [first, expressId];
+        st.aliasedRefsByKey.set(k, list);
+      } else if (!list.includes(expressId)) {
+        list.push(expressId);
+      }
+    }
+  }
+
+  if (!rels) return;
+
+  const openings = rels.getRelated(expressId, RelationshipType.VoidsElement, 'forward');
+  for (let oi = 0; oi < openings.length; oi += 1) {
+    const openingId = openings[oi];
+    if (survivingKeysByLocalRef.has(openingId)) {
+      st.voidFillEdges.add(packEdge(expressId, openingId));
+      st.referencedRefs.add(expressId);
+      st.referencedRefs.add(openingId);
+    }
+    const fillers = rels.getRelated(openingId, RelationshipType.FillsElement, 'forward');
+    for (let fi = 0; fi < fillers.length; fi += 1) {
+      const fillerId = fillers[fi];
+      if (survivingKeysByLocalRef.has(fillerId)) {
+        st.voidFillEdges.add(packEdge(expressId, fillerId));
+        st.referencedRefs.add(expressId);
+        st.referencedRefs.add(fillerId);
+      }
+    }
+  }
+
+  const parents = rels.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
+  if (parents.length > 0) {
+    const parentId = parents[0];
+    st.firstAggParent.set(expressId, parentId);
+    let surviving = st.aggChildren.get(parentId);
+    if (!surviving) {
+      const children = rels.getRelated(parentId, RelationshipType.Aggregates, 'forward');
+      const set = new Set<number>();
+      for (let ci = 0; ci < children.length; ci += 1) {
+        if (survivingKeysByLocalRef.has(children[ci])) set.add(children[ci]);
+      }
+      if (set.size > 1) {
+        st.aggChildren.set(parentId, set);
+        surviving = set;
+        for (const r of set) st.referencedRefs.add(r);
+      }
+    }
+    if (surviving) st.referencedRefs.add(expressId);
+  }
+}
+
+function finalizeModelIndex(
+  modelId: string,
+  st: BuildState,
+  survivingKeysByLocalRef: Map<number, string[]>,
+): ModelExclusionIndex {
+  const keysByRef = new Map<number, string[]>();
+  for (const r of st.referencedRefs) {
+    const ks = survivingKeysByLocalRef.get(r);
+    if (ks) keysByRef.set(r, ks);
+  }
+  return {
+    modelId,
+    keysByRef,
+    voidFillEdges: st.voidFillEdges,
+    firstAggParent: st.firstAggParent,
+    aggChildren: st.aggChildren,
+    aliasedRefsByKey: st.aliasedRefsByKey,
+  };
+}
+
 export class CompactStepExclusions {
   private readonly byModel = new Map<string, ModelExclusionIndex>();
   private legacyCache: ExclusionSet | null = null;
 
-  /** Index one model's surviving expressIds & keys directly from `store.relationships`. */
+  /** Synchronous indexer (for unit tests and small fixtures). */
   addModel(
     modelId: string,
     store: IfcDataStore,
     survivingKeysByLocalRef: Map<number, string[]>,
   ): void {
-    const rels = store.relationships;
-    const voidFillEdges = new Set<bigint>();
-    const firstAggParent = new Map<number, number>();
-    const aggChildren = new Map<number, Set<number>>();
-    const refsByKey = new Map<string, number[]>();
-
+    const st = createBuildState();
     for (const [expressId, keys] of survivingKeysByLocalRef) {
-      for (const k of keys) {
-        let list = refsByKey.get(k);
-        if (!list) {
-          list = [expressId];
-          refsByKey.set(k, list);
-        } else if (!list.includes(expressId)) {
-          list.push(expressId);
-        }
-      }
-
-      if (!rels) continue;
-
-      // Host -> opening -> filler (matches node.voids() + opening.filledBy(),
-      // even when the opening itself has no surviving mesh!).
-      const openings = rels.getRelated(expressId, RelationshipType.VoidsElement, 'forward');
-      for (let oi = 0; oi < openings.length; oi += 1) {
-        const openingId = openings[oi];
-        if (survivingKeysByLocalRef.has(openingId)) {
-          voidFillEdges.add(packEdge(expressId, openingId));
-        }
-        const fillers = rels.getRelated(openingId, RelationshipType.FillsElement, 'forward');
-        for (let fi = 0; fi < fillers.length; fi += 1) {
-          const fillerId = fillers[fi];
-          if (survivingKeysByLocalRef.has(fillerId)) {
-            voidFillEdges.add(packEdge(expressId, fillerId));
-          }
-        }
-      }
-
-      // First inverse Aggregates parent -> all surviving forward children.
-      const parents = rels.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
-      if (parents.length > 0) {
-        const parentId = parents[0];
-        firstAggParent.set(expressId, parentId);
-        if (!aggChildren.has(parentId)) {
-          const children = rels.getRelated(parentId, RelationshipType.Aggregates, 'forward');
-          const surviving = new Set<number>();
-          for (let ci = 0; ci < children.length; ci += 1) {
-            if (survivingKeysByLocalRef.has(children[ci])) {
-              surviving.add(children[ci]);
-            }
-          }
-          if (surviving.size > 1) {
-            aggChildren.set(parentId, surviving);
-          }
-        }
-      }
+      processSurvivingRef(st, expressId, keys, store.relationships, survivingKeysByLocalRef);
     }
+    this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
+    this.legacyCache = null;
+  }
 
-    // Retain ONLY truly aliased keys (> 1 distinct expressId) to keep memory minimal.
-    const aliasedRefsByKey = new Map<string, number[]>();
-    for (const [k, refs] of refsByKey) {
-      if (refs.length > 1) aliasedRefsByKey.set(k, refs);
+  /** Time-sliced (<= 2 ms/slice) abortable indexer for 1 GB+ models. */
+  async addModelSliced(
+    modelId: string,
+    store: IfcDataStore,
+    survivingKeysByLocalRef: Map<number, string[]>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const st = createBuildState();
+    let step = 0;
+    let sliceStart = performance.now();
+    for (const [expressId, keys] of survivingKeysByLocalRef) {
+      if ((step++ & 511) === 0 && performance.now() - sliceStart >= EXCL_SLICE_MS) {
+        await yieldSlice();
+        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+        sliceStart = performance.now();
+      }
+      processSurvivingRef(st, expressId, keys, store.relationships, survivingKeysByLocalRef);
     }
-
-    this.byModel.set(modelId, {
-      modelId,
-      keysByRef: survivingKeysByLocalRef,
-      voidFillEdges,
-      firstAggParent,
-      aggChildren,
-      aliasedRefsByKey,
-    });
+    this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
     this.legacyCache = null;
   }
 
   private refsExcludedInModel(idx: ModelExclusionIndex, refA: number, refB: number): boolean {
-    if (refA === refB) {
-      // Legacy ExclusionSet can also exclude self-ref if an entity voids/fills itself
-      // (unlikely, sameClashObject already skips same-ref pairs before exclusions).
-      return false;
-    }
+    if (refA === refB) return false;
     if (idx.voidFillEdges.has(packEdge(refA, refB))) return true;
     const parentA = idx.firstAggParent.get(refA);
     if (parentA !== undefined && idx.aggChildren.get(parentA)?.has(refB)) return true;
@@ -139,9 +201,7 @@ export class CompactStepExclusions {
     return false;
   }
 
-  /**
-   * Exact O(1) parity check against legacy `isExcluded(buildStepExclusions(...), qA, qB)`.
-   */
+  /** Exact O(1) parity check against legacy `isExcluded(buildStepExclusions(...), qA, qB)`. */
   isExcluded(
     modelA: string,
     keyA: string,

@@ -116,13 +116,13 @@ pub fn test_pair(
     let mut closest_a: Vec3 = aabb_a.min;
     let mut closest_b: Vec3 = aabb_b.min;
 
-    // Must keep the TS reference's iteration order; not an `enumerate()` shape.
+    let mut active_small: Vec<u32> = Vec::new();
+    let used_dual = small.collect_overlapping_tris(large, margin, &mut active_small);
     let mut hits = Vec::new();
-    #[allow(clippy::needless_range_loop)]
-    for ts in 0..small.count {
+    let mut check_tri = |ts: usize| {
         hits.clear();
         large.query_tris_into(&small.tri_bounds(ts).inflate(margin), &mut hits);
-        if hits.is_empty() { continue; }
+        if hits.is_empty() { return; }
         let [s0, s1, s2] = small.tri(ts);
         for &tl in &hits {
             let [l0, l1, l2] = large.tri(tl as usize);
@@ -138,12 +138,8 @@ pub fn test_pair(
                 contact_sum[2] += c[2];
                 contact_n += 1;
                 for i in 0..3 {
-                    if c[i] < c_min[i] {
-                        c_min[i] = c[i];
-                    }
-                    if c[i] > c_max[i] {
-                        c_max[i] = c[i];
-                    }
+                    if c[i] < c_min[i] { c_min[i] = c[i]; }
+                    if c[i] > c_max[i] { c_max[i] = c[i]; }
                 }
             } else {
                 // Not a crossing: measure the gap (drives clearance/touch) and,
@@ -160,16 +156,17 @@ pub fn test_pair(
                     let cp = mid(p_a, p_b);
                     nc_n += 1;
                     for i in 0..3 {
-                        if cp[i] < nc_min[i] {
-                            nc_min[i] = cp[i];
-                        }
-                        if cp[i] > nc_max[i] {
-                            nc_max[i] = cp[i];
-                        }
+                        if cp[i] < nc_min[i] { nc_min[i] = cp[i]; }
+                        if cp[i] > nc_max[i] { nc_max[i] = cp[i]; }
                     }
                 }
             }
         }
+    };
+    if used_dual {
+        for &ts in &active_small { check_tri(ts as usize); }
+    } else {
+        for ts in 0..small.count { check_tri(ts); }
     }
 
     let overlap = overlap_bounds(aabb_a, aabb_b);

@@ -15,9 +15,7 @@
  */
 
 import {
-  clashMemberSet,
   DEFAULT_CLASH_SETTINGS,
-  inClashSet,
   NonFiniteToleranceError,
   summarizeClashes,
   type Clash,
@@ -43,6 +41,7 @@ import {
   catalogPairKeysUnique,
   createLazyElementTypesBuilder,
   reducePageFindings,
+  resolveCatalogRuleGroups,
   withoutMembership,
   type RawFinding,
 } from './clash-page-reduce';
@@ -54,7 +53,6 @@ const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
 const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
 const U32_MAX = 0xffff_ffff;
 const BROAD_PAGE_PAIRS = 65_536;
-const SLICE_MS = 2;
 const PROGRESS_MIN_INTERVAL_MS = 60;
 
 export interface WorkerClashRunOutput {
@@ -84,48 +82,15 @@ export async function runClashWithWorkers(opts: {
   const excludeVoidsAndHosts = opts.excludeVoidsAndHosts ?? DEFAULT_CLASH_SETTINGS.excludeVoidsAndHosts;
   const maxPairsGlobal = opts.maxCandidatePairs ?? Infinity;
 
+  const tRunStart = performance.now();
   const catalog = await buildClashCatalog(signal);
+  const catalogMs = +(performance.now() - tRunStart).toFixed(1);
   if (catalog.count === 0) return null;
 
-  let stubs: Array<{ model: string; key: string; ref: number; tag: string }> | null = new Array(catalog.count);
-  let sliceStart = performance.now();
-  for (let i = 0; i < catalog.count; i += 1) {
-    if ((i & 4095) === 0 && performance.now() - sliceStart >= SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
-    }
-    stubs[i] = { model: catalog.modelIds[catalog.modelIdx[i]], key: catalog.keys[i], ref: catalog.refs[i], tag: catalog.tags[i] };
-  }
-  const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(stubs) : rulesOrBuild;
-
-  // Resolve per-rule index groups up front so `stubs` can be GC'd before workers run.
-  const ruleGroups: Array<{ groupA: Uint32Array; groupB: Uint32Array | null; fromA: boolean; fromB: boolean }> = [];
-  for (const rule of rules) {
-    const membersA = clashMemberSet(rule.membersA);
-    const membersB = clashMemberSet(rule.membersB);
-    const hasB = rule.b !== undefined || rule.membersB !== undefined;
-    const gA: number[] = [];
-    const gB: number[] | null = hasB ? [] : null;
-    sliceStart = performance.now();
-    for (let i = 0; i < catalog.count; i += 1) {
-      if ((i & 4095) === 0 && performance.now() - sliceStart >= SLICE_MS) {
-        await yieldSlice();
-        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-        sliceStart = performance.now();
-      }
-      const stub = stubs[i];
-      if (inClashSet(stub, rule.a, membersA)) gA.push(i);
-      if (gB && inClashSet(stub, rule.b ?? '', membersB)) gB.push(i);
-    }
-    ruleGroups.push({
-      groupA: Uint32Array.from(gA),
-      groupB: gB ? Uint32Array.from(gB) : null,
-      fromA: Boolean(membersA),
-      fromB: Boolean(membersB),
-    });
-  }
-  stubs = null;
+  const tRulesStart = performance.now();
+  const { rules, ruleGroups } = await resolveCatalogRuleGroups(catalog, rulesOrBuild, signal);
+  const useNumericDedup = rules.length <= 64 && await catalogPairKeysUnique(catalog, signal);
+  const rulesMs = +(performance.now() - tRulesStart).toFixed(1);
 
   const pool = new ClashWorkerPool();
   const onAbort = () => pool.dispose();
@@ -139,7 +104,6 @@ export async function runClashWithWorkers(opts: {
   };
   const tagsSnapshot = catalog.tags;
   const countSnapshot = catalog.count;
-  const useNumericDedup = rules.length <= 64 && catalogPairKeysUnique(catalog);
 
   const clashes: Clash[] = [];
   const seen = new Map<string | number, number>();
@@ -147,13 +111,16 @@ export async function runClashWithWorkers(opts: {
   const ruleCoverage: ClashRuleCoverage[] = [];
   let remainingGlobal = maxPairsGlobal;
   let droppedPairs = 0;
+  let poolInitMs = 0, broadMs = 0, partitionMs = 0, packMs = 0, reduceMs = 0, chunkTotal = 0;
 
   try {
+    const tPool = performance.now();
     await pool.init(signal);
     const packedProtos = packPrototypes(catalog);
     await Promise.all(
       Array.from({ length: pool.workerCount }, (_, i) => pool.getWorker(i).ensurePrototypes(packedProtos)),
     );
+    poolInitMs = +(performance.now() - tPool).toFixed(1);
 
     for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
@@ -188,10 +155,12 @@ export async function runClashWithWorkers(opts: {
       if (gBCopy) broadTransfers.push(gBCopy.buffer);
 
       const broadWorker = pool.getWorker(0);
+      const tBInit = performance.now();
       await broadWorker.send(
         { type: 'broadInit', id: 0, aabbsF64: aabbsCopy, objectIds: objIdsCopy, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 },
         broadTransfers,
       );
+      broadMs += performance.now() - tBInit;
 
       let ruleExamined = 0;
       let totalSeenBroad = 0;
@@ -203,23 +172,32 @@ export async function runClashWithWorkers(opts: {
 
       while (!cursorDone) {
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+        const tBPage = performance.now();
         const pageRes = await broadWorker.send({ type: 'broadNextPage', id: 0, pageLimit: BROAD_PAGE_PAIRS });
+        broadMs += performance.now() - tBPage;
         if (pageRes.type !== 'broadPage') throw new Error('Unexpected broad phase response');
         cursorDone = pageRes.done;
+        if (cursorDone) {
+          void broadWorker.send({ type: 'broadDispose', id: 0 }).catch(() => { /* swallow-ok: best-effort broad-phase release */ });
+        }
         droppedPairs += pageRes.dropped;
         totalSeenBroad += pageRes.accepted;
 
+        const tPart = performance.now();
         const { chunks, excludedExactExamined } = await partitionPageIntoChunks(
           catalog, pageRes.pairs, pageRes.startOrdinal, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal,
         );
+        partitionMs += performance.now() - tPart;
         ruleExamined += excludedExactExamined;
         if (chunks.length === 0) continue;
+        chunkTotal += chunks.length;
 
         const pagePairs = pageRes.pairs;
         const pageStartOrd = pageRes.startOrdinal;
         const pageFindings: RawFinding[] = [];
         let nextChunkIdx = 0;
         let inFlight = 0;
+        let packBusy = false;
         const idleWorkers: number[] = Array.from({ length: pool.workerCount }, (_, i) => i);
 
         await new Promise<void>((resolvePage, rejectPage) => {
@@ -231,108 +209,128 @@ export async function runClashWithWorkers(opts: {
           };
 
           const pump = async () => {
-            while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
-              if (signal?.aborted || pool.isDisposed()) {
-                fail(new DOMException('Clash run aborted', 'AbortError'));
-                return;
-              }
-              const spec = chunks[nextChunkIdx];
-              if (spec.oversized && inFlight > 0) break;
-              if (!pool.canAdmit(spec.estimatedBytes)) break;
-
-              let pickPos = 0;
-              if (spec.oversized && !cursorDone && idleWorkers.length > 1) {
-                const nonZero = idleWorkers.findIndex((idx) => idx !== 0);
-                if (nonZero >= 0) pickPos = nonZero;
-              }
-              const wIdx = idleWorkers.splice(pickPos, 1)[0];
-              nextChunkIdx += 1;
-              inFlight += 1;
-              pool.reserve(spec.estimatedBytes);
-
-              (async () => {
-                try {
-                  const packed = await packChunkBuffers(catalog, spec, signal);
-                  if (signal?.aborted || pool.isDisposed()) {
-                    throw new DOMException('Clash run aborted', 'AbortError');
-                  }
-                  const w = pool.getWorker(wIdx);
-                  await w.ensurePrototypes(packedProtos);
-                  const reply = await w.send(
-                    {
-                      type: 'runChunk', id: 0,
-                      maxBvhBytes: spec.oversized ? 256 * 1024 * 1024 : pool.perWorkerBvhCapBytes,
-                      ...packed, isSelfRule, mode, tolerance: ruleTolerance, clearance, reportTouch,
-                    },
-                    [
-                      packed.flatPositions.buffer, packed.flatPosRanges.buffer,
-                      packed.flatIndices.buffer, packed.flatIdxRanges.buffer,
-                      packed.instProtoIds.buffer, packed.instMat3.buffer, packed.instOrigins.buffer,
-                      packed.elemSlots.buffer, packed.pairA.buffer, packed.pairB.buffer, packed.origPairIdx.buffer,
-                    ],
-                  );
-                  if (reply.type !== 'chunkResult') throw new Error('Unexpected chunk result');
-                  const { meta, floats } = reply;
-                  ruleExamined += meta[0] ?? 0;
-                  totalDoneNarrow += spec.pairsA.length;
-
-                  const count = meta[2] ?? 0;
-                  for (let r = 0; r < count; r += 1) {
-                    const ord = meta[3 + r * 2];
-                    const localPair = ord - pageStartOrd;
-                    if (localPair < 0 || localPair * 2 + 1 >= pagePairs.length) continue;
-                    const fl = meta[3 + r * 2 + 1];
-                    const fb = r * 11;
-                    const df = floats[fb + 1];
-                    pageFindings.push({
-                      origIdx: ord, a: pagePairs[localPair * 2], b: pagePairs[localPair * 2 + 1],
-                      status: STATUS_MAP[fl & 0xff] ?? 'hard',
-                      distance: floats[fb],
-                      distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate',
-                      depthFloor: Number.isNaN(df) ? undefined : df,
-                      point: [floats[fb + 2], floats[fb + 3], floats[fb + 4]],
-                      bounds: { min: [floats[fb + 5], floats[fb + 6], floats[fb + 7]], max: [floats[fb + 8], floats[fb + 9], floats[fb + 10]] },
-                    });
-                  }
-
-                  if (wIdx === 0 && !cursorDone) {
-                    if (spec.oversized || w.wasmMemoryBytes > WORKER_RECYCLE_BYTES) broadWorkerDeferredRecycle = true;
-                  } else {
-                    await pool.maybeRecycle(wIdx, spec.oversized);
-                  }
-
-                  const now = performance.now();
-                  if (now - lastProgressAt >= PROGRESS_MIN_INTERVAL_MS) {
-                    lastProgressAt = now;
-                    onProgress?.({ phase: 'narrow', rule: rule.id, done: totalDoneNarrow, total: totalSeenBroad });
-                  }
-                } catch (err) {
-                  fail(err);
+            if (packBusy) return;
+            packBusy = true;
+            try {
+              while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
+                if (signal?.aborted || pool.isDisposed()) {
+                  fail(new DOMException('Clash run aborted', 'AbortError'));
                   return;
-                } finally {
+                }
+                const spec = chunks[nextChunkIdx];
+                if (spec.oversized && inFlight > 0) break;
+                if (!pool.canAdmit(spec.estimatedBytes)) break;
+
+                let pickPos = 0;
+                if (spec.oversized && !cursorDone && idleWorkers.length > 1) {
+                  const nonZero = idleWorkers.findIndex((idx) => idx !== 0);
+                  if (nonZero >= 0) pickPos = nonZero;
+                }
+                const wIdx = idleWorkers.splice(pickPos, 1)[0];
+                nextChunkIdx += 1;
+                inFlight += 1;
+                pool.reserve(spec.estimatedBytes);
+
+                const tPack = performance.now();
+                const packed = await packChunkBuffers(catalog, spec, signal);
+                packMs += performance.now() - tPack;
+                if (signal?.aborted || pool.isDisposed() || settled) {
                   pool.release(spec.estimatedBytes);
                   inFlight -= 1;
                   idleWorkers.push(wIdx);
+                  fail(new DOMException('Clash run aborted', 'AbortError'));
+                  return;
                 }
 
-                if (!settled) {
-                  if (nextChunkIdx >= chunks.length && inFlight === 0) {
-                    settled = true;
-                    resolvePage();
-                  } else {
-                    void pump();
+                (async () => {
+                  try {
+                    const w = pool.getWorker(wIdx);
+                    await w.ensurePrototypes(packedProtos);
+                    const reply = await w.send(
+                      {
+                        type: 'runChunk', id: 0,
+                        maxBvhBytes: spec.oversized ? 256 * 1024 * 1024 : pool.perWorkerBvhCapBytes,
+                        ...packed, isSelfRule, mode, tolerance: ruleTolerance, clearance, reportTouch,
+                      },
+                      [
+                        packed.flatPositions.buffer, packed.flatPosRanges.buffer,
+                        packed.flatIndices.buffer, packed.flatIdxRanges.buffer,
+                        packed.instProtoIds.buffer, packed.instMat3.buffer, packed.instOrigins.buffer,
+                        packed.elemSlots.buffer, packed.pairA.buffer, packed.pairB.buffer, packed.origPairIdx.buffer,
+                      ],
+                    );
+                    if (reply.type !== 'chunkResult') throw new Error('Unexpected chunk result');
+                    const { meta, floats } = reply;
+                    ruleExamined += meta[0] ?? 0;
+                    totalDoneNarrow += spec.pairsA.length;
+
+                    const count = meta[2] ?? 0;
+                    for (let r = 0; r < count; r += 1) {
+                      const ord = meta[3 + r * 2];
+                      const localPair = ord - pageStartOrd;
+                      if (localPair < 0 || localPair * 2 + 1 >= pagePairs.length) continue;
+                      const fl = meta[3 + r * 2 + 1];
+                      const fb = r * 11;
+                      const df = floats[fb + 1];
+                      pageFindings.push({
+                        origIdx: ord, a: pagePairs[localPair * 2], b: pagePairs[localPair * 2 + 1],
+                        status: STATUS_MAP[fl & 0xff] ?? 'hard',
+                        distance: floats[fb],
+                        distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate',
+                        depthFloor: Number.isNaN(df) ? undefined : df,
+                        point: [floats[fb + 2], floats[fb + 3], floats[fb + 4]],
+                        bounds: { min: [floats[fb + 5], floats[fb + 6], floats[fb + 7]], max: [floats[fb + 8], floats[fb + 9], floats[fb + 10]] },
+                      });
+                    }
+
+                    if (wIdx === 0 && !cursorDone) {
+                      if (spec.oversized || w.wasmMemoryBytes > WORKER_RECYCLE_BYTES) broadWorkerDeferredRecycle = true;
+                    } else {
+                      await pool.maybeRecycle(wIdx, spec.oversized);
+                    }
+
+                    const now = performance.now();
+                    if (now - lastProgressAt >= PROGRESS_MIN_INTERVAL_MS) {
+                      lastProgressAt = now;
+                      onProgress?.({ phase: 'narrow', rule: rule.id, done: totalDoneNarrow, total: totalSeenBroad });
+                    }
+                  } catch (err) {
+                    fail(err);
+                    return;
+                  } finally {
+                    pool.release(spec.estimatedBytes);
+                    inFlight -= 1;
+                    idleWorkers.push(wIdx);
                   }
-                }
-              })();
+
+                  if (!settled) {
+                    if (nextChunkIdx >= chunks.length && inFlight === 0) {
+                      settled = true;
+                      resolvePage();
+                    } else {
+                      void pump();
+                    }
+                  }
+                })();
+              }
+            } catch (err) {
+              fail(err);
+            } finally {
+              packBusy = false;
+              if (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
+                void pump();
+              }
             }
           };
 
           void pump();
         });
 
+        const tRed = performance.now();
         await reducePageFindings(
           catalog, rule, pageFindings, refCache, seen, useNumericDedup, ruleStride, clashes, signal,
         );
+        reduceMs += performance.now() - tRed;
       }
 
       if (broadWorkerDeferredRecycle) {
@@ -362,6 +360,15 @@ export async function runClashWithWorkers(opts: {
     clashes, summary: summarizeClashes(clashes), rulesRun: rules.map(withoutMembership),
     ruleCoverage, settings: { tolerance, excludeVoidsAndHosts },
     ...(droppedPairs > 0 ? { truncated: { reason: 'maxCandidatePairs', droppedPairs } } : {}),
+  };
+
+  (globalThis as { __ifc_lite_clash_last_profile__?: Record<string, number> }).__ifc_lite_clash_last_profile__ = {
+    catalogMs, rulesMs, poolInitMs,
+    broadMs: +broadMs.toFixed(1), partitionMs: +partitionMs.toFixed(1),
+    packMs: +packMs.toFixed(1), reduceMs: +reduceMs.toFixed(1),
+    totalMs: +(performance.now() - tRunStart).toFixed(1),
+    chunks: chunkTotal, workers: pool.workerCount,
+    recycleCount: pool.recycleCount, maxWasmMiB: +(pool.maxWasmMemoryBytes / (1024 * 1024)).toFixed(1),
   };
 
   const buildElementTypes = createLazyElementTypesBuilder(sharedTable, tagsSnapshot, countSnapshot);

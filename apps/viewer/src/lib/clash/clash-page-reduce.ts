@@ -8,6 +8,8 @@
  */
 
 import {
+  clashMemberSet,
+  inClashSet,
   inferClashSeverity,
   type Clash,
   type ClashDistanceKind,
@@ -50,10 +52,16 @@ export function withoutMembership(rule: ClashRule): ClashRule {
   return config;
 }
 
-export function catalogPairKeysUnique(catalog: ClashCatalog): boolean {
+export async function catalogPairKeysUnique(catalog: ClashCatalog, signal?: AbortSignal): Promise<boolean> {
   if (catalog.count * catalog.count > Number.MAX_SAFE_INTEGER / 128) return false;
   const seenKeys = new Set<string>();
+  let sliceStart = performance.now();
   for (let i = 0; i < catalog.count; i += 1) {
+    if ((i & 2047) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
+      await yieldSlice();
+      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      sliceStart = performance.now();
+    }
     const k = pairKeyForCatalog(catalog, i);
     if (seenKeys.has(k)) return false;
     seenKeys.add(k);
@@ -116,6 +124,68 @@ export async function reducePageFindings(
     if (existing !== undefined) clashes[existing] = record;
     else { seen.set(dedupKey, clashes.length); clashes.push(record); }
   }
+}
+
+export interface ResolvedRuleGroup {
+  groupA: Uint32Array;
+  groupB: Uint32Array | null;
+  fromA: boolean;
+  fromB: boolean;
+}
+
+/** Resolve rules and per-rule index groups time-sliced (zero 130k stub allocation for static rules). */
+export async function resolveCatalogRuleGroups(
+  catalog: ClashCatalog,
+  rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<{ model: string; key: string; ref: number; tag: string }>) => ClashRule[]),
+  signal?: AbortSignal,
+): Promise<{ rules: ClashRule[]; ruleGroups: ResolvedRuleGroup[] }> {
+  let rules: ClashRule[];
+  if (typeof rulesOrBuild === 'function') {
+    const stubs = new Array<{ model: string; key: string; ref: number; tag: string }>(catalog.count);
+    let sliceStart = performance.now();
+    for (let i = 0; i < catalog.count; i += 1) {
+      if ((i & 4095) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
+        await yieldSlice();
+        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+        sliceStart = performance.now();
+      }
+      stubs[i] = { model: catalog.modelIds[catalog.modelIdx[i]], key: catalog.keys[i], ref: catalog.refs[i], tag: catalog.tags[i] };
+    }
+    rules = rulesOrBuild(stubs);
+  } else {
+    rules = rulesOrBuild;
+  }
+
+  const ruleGroups: ResolvedRuleGroup[] = [];
+  const cursor = { model: '', key: '', ref: 0, tag: '' };
+  for (const rule of rules) {
+    const membersA = clashMemberSet(rule.membersA);
+    const membersB = clashMemberSet(rule.membersB);
+    const hasB = rule.b !== undefined || rule.membersB !== undefined;
+    const gA: number[] = [];
+    const gB: number[] | null = hasB ? [] : null;
+    let sliceStart = performance.now();
+    for (let i = 0; i < catalog.count; i += 1) {
+      if ((i & 4095) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
+        await yieldSlice();
+        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+        sliceStart = performance.now();
+      }
+      cursor.model = catalog.modelIds[catalog.modelIdx[i]];
+      cursor.key = catalog.keys[i];
+      cursor.ref = catalog.refs[i];
+      cursor.tag = catalog.tags[i];
+      if (inClashSet(cursor, rule.a, membersA)) gA.push(i);
+      if (gB && inClashSet(cursor, rule.b ?? '', membersB)) gB.push(i);
+    }
+    ruleGroups.push({
+      groupA: Uint32Array.from(gA),
+      groupB: gB ? Uint32Array.from(gB) : null,
+      fromA: Boolean(membersA),
+      fromB: Boolean(membersB),
+    });
+  }
+  return { rules, ruleGroups };
 }
 
 /** Lazy cached `{ model, key, tag }[]` builder so 130k+ objects allocate only when a host subscriber reads `elementTypes`. */

@@ -19,8 +19,8 @@ import { compileSharedWasmModule } from '@ifc-lite/geometry';
 import type { ClashWorkerRequest, ClashWorkerResponse } from '@/workers/clash.worker';
 
 const MiB = 1024 * 1024;
-export const POOL_BUDGET_BYTES = 160 * MiB;
-export const WORKER_RECYCLE_BYTES = 96 * MiB;
+export const POOL_BUDGET_BYTES = 200 * MiB;
+export const WORKER_RECYCLE_BYTES = 128 * MiB;
 export const WORKER_BASE_OVERHEAD_BYTES = 16 * MiB;
 export const OVERSIZED_PAIR_THRESHOLD_BYTES = 64 * MiB;
 export const MAX_SINGLE_PAIR_BYTES = 384 * MiB;
@@ -178,6 +178,8 @@ export function pickClashWorkerCount(): number {
 export class ClashWorkerPool {
   readonly workerCount: number;
   readonly perWorkerBvhCapBytes: number;
+  recycleCount = 0;
+  maxWasmMemoryBytes = 0;
   private wasmModule: WebAssembly.Module | null = null;
   private readonly workers: ClashWorkerHandle[] = [];
   private disposed = false;
@@ -194,8 +196,22 @@ export class ClashWorkerPool {
       throw new DOMException('Clash run aborted', 'AbortError');
     }
     try {
-      this.wasmModule = await compileSharedWasmModule();
-    } catch {
+      const compileP = compileSharedWasmModule();
+      if (signal) {
+        this.wasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+          if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
+          const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
+          signal.addEventListener('abort', onAb, { once: true });
+          compileP.then(
+            (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
+            () => { signal.removeEventListener('abort', onAb); resolve(null); },
+          );
+        });
+      } else {
+        this.wasmModule = await compileP;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
       // swallow-ok: workers fall back to async init() when shared compilation is unavailable
       this.wasmModule = null;
     }
@@ -229,7 +245,11 @@ export class ClashWorkerPool {
     if (this.disposed) return;
     const current = this.workers[index];
     if (!current) return;
+    if (current.wasmMemoryBytes > this.maxWasmMemoryBytes) {
+      this.maxWasmMemoryBytes = current.wasmMemoryBytes;
+    }
     if (!force && current.wasmMemoryBytes <= WORKER_RECYCLE_BYTES) return;
+    this.recycleCount += 1;
     current.dispose();
     const fresh = new ClashWorkerHandle();
     this.workers[index] = fresh;

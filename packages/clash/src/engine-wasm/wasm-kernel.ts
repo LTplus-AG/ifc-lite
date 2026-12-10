@@ -12,8 +12,11 @@ const DISTANCE_KIND: ClashDistanceKind[] = ['mesh', 'estimate'];
 
 const U32_MAX = 0xffff_ffff;
 
-/** Optional upgraded methods exposed by rebuilt `@ifc-lite/wasm` sessions. */
-interface BoundedClashSession extends ClashSession {
+/** Compatible session shape working against both current and legacy mock WASM bindings. */
+interface BoundedClashSessionLike {
+  ingest: ClashSession['ingest'];
+  runRule: ClashSession['runRule'];
+  free: ClashSession['free'];
   ingestF64?: (
     positions: Float32Array,
     posRanges: Uint32Array,
@@ -113,7 +116,7 @@ export class WasmKernel implements ClashKernel {
       objectIds[e] = oid;
     }
 
-    const bounded = this.session as BoundedClashSession;
+    const bounded: BoundedClashSessionLike = this.session;
     if (typeof bounded.ingestF64 === 'function') {
       bounded.ingestF64(positions, posRanges, indices, idxRanges, aabbsF64, objectIds);
     } else {
@@ -144,7 +147,7 @@ export class WasmKernel implements ClashKernel {
         ? Math.min(U32_MAX - 1, Math.floor(maxPairs))
         : U32_MAX;
 
-    const bounded = this.session as BoundedClashSession;
+    const bounded: BoundedClashSessionLike = this.session;
     const res =
       typeof bounded.runRuleBounded === 'function'
         ? bounded.runRuleBounded(groupA, groupB, mode, tolerance, clearance, reportTouch, maxPairsU32)

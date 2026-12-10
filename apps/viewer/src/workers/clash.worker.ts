@@ -15,34 +15,6 @@
 
 import init, * as IfcWasm from '@ifc-lite/wasm';
 
-interface ClashBroadPageLike {
-  takePairs(): Uint32Array;
-  readonly startOrdinal: number;
-  readonly accepted: number;
-  readonly dropped: number;
-  readonly done: boolean;
-  free(): void;
-}
-
-interface ClashBroadCursorLike {
-  isDone(): boolean;
-  nextPage(pageLimit: number): ClashBroadPageLike;
-  free(): void;
-}
-
-interface ClashChunkResultLike {
-  takeOrigPairIdx(): Uint32Array;
-  takeStatus(): Uint8Array;
-  takeDistance(): Float64Array;
-  takeDistanceKind(): Uint8Array;
-  takeDepthFloor(): Float64Array;
-  takePoints(): Float64Array;
-  takeBounds(): Float64Array;
-  readonly candidatesExamined: number;
-  readonly invalidElements: number;
-  free(): void;
-}
-
 interface ClashChunkWorkerLike {
   setMaxBvhBytes(maxBvhBytes: number): void;
   registerPrototypes(
@@ -51,10 +23,20 @@ interface ClashChunkWorkerLike {
     indices: Uint32Array,
     idxRanges: Uint32Array,
   ): void;
+  broadInit(
+    aabbsF64: Float64Array,
+    objectIds: Uint32Array | undefined,
+    groupA: Uint32Array,
+    groupB: Uint32Array | undefined,
+    margin: number,
+    maxPairs: number,
+  ): void;
+  broadNextPage(pageLimit: number): Uint32Array;
+  broadDispose(): void;
   runChunk(
     flatPositions: Float32Array,
     flatPosRanges: Uint32Array,
-    flatIndices: Float32Array,
+    flatIndices: Uint32Array,
     flatIdxRanges: Uint32Array,
     instProtoIds: Uint32Array,
     instMat3: Float32Array,
@@ -68,22 +50,9 @@ interface ClashChunkWorkerLike {
     tolerance: number,
     clearance: number,
     reportTouch: boolean,
-  ): ClashChunkResultLike;
-  free(): void;
-}
-
-interface ClashWasmExports {
-  initSync: (opts: { module: WebAssembly.Module }) => { memory: WebAssembly.Memory };
-  ClashBroadCursor?: new (
-    aabbsF64: Float64Array,
-    objectIds: Uint32Array | undefined,
-    groupA: Uint32Array,
-    groupB: Uint32Array | undefined,
-    margin: number,
-    maxPairs: number,
-  ) => ClashBroadCursorLike;
-  ClashChunkWorker?: new (maxBvhBytes: number) => ClashChunkWorkerLike;
-  findDuplicatesSweep?: (
+  ): Uint32Array;
+  takeChunkFloats(): Float64Array;
+  dupSweep(
     aabbsF64: Float64Array,
     objectIds: Uint32Array | undefined,
     positionTolerance: number,
@@ -91,7 +60,13 @@ interface ClashWasmExports {
     legacyIou: boolean,
     iouThreshold: number,
     exactThreshold: number,
-  ) => Uint32Array;
+  ): Uint32Array;
+  free(): void;
+}
+
+interface ClashWasmExports {
+  initSync: (opts: { module: WebAssembly.Module }) => { memory: WebAssembly.Memory };
+  ClashChunkWorker?: new (maxBvhBytes: number) => ClashChunkWorkerLike;
 }
 
 export type ClashWorkerRequest =
@@ -165,15 +140,10 @@ export type ClashWorkerResponse =
   | {
       type: 'chunkResult';
       id: number;
-      origPairIdx: Uint32Array;
-      status: Uint8Array;
-      distance: Float64Array;
-      distanceKind: Uint8Array;
-      depthFloor: Float64Array;
-      points: Float64Array;
-      bounds: Float64Array;
-      candidatesExamined: number;
-      invalidElements: number;
+      /** Packed `[candidatesExamined, invalidElements, count, origIdx0, statusAndKind0, ...]`. */
+      meta: Uint32Array;
+      /** Packed `count * 11` floats `[dist, depthFloor, px, py, pz, minx..maxz]`. */
+      floats: Float64Array;
       wasmMemoryBytes: number;
     }
   | { type: 'dupResult'; id: number; packed: Uint32Array; wasmMemoryBytes: number }
@@ -182,7 +152,6 @@ export type ClashWorkerResponse =
 const wasmExports = IfcWasm as ClashWasmExports;
 let wasmMemory: WebAssembly.Memory | null = null;
 let chunkWorker: ClashChunkWorkerLike | null = null;
-let broadCursor: ClashBroadCursorLike | null = null;
 
 function currentWasmBytes(): number {
   return wasmMemory ? wasmMemory.buffer.byteLength : 0;
@@ -225,18 +194,16 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         return;
       }
 
+      if (!chunkWorker) throw new Error('Clash worker not initialized');
+
       if (req.type === 'registerPrototypes') {
-        if (!chunkWorker) throw new Error('Clash worker not initialized');
         chunkWorker.registerPrototypes(req.positions, req.posRanges, req.indices, req.idxRanges);
         send({ type: 'ack', id: req.id, wasmMemoryBytes: currentWasmBytes() });
         return;
       }
 
       if (req.type === 'broadInit') {
-        const CursorCtor = wasmExports.ClashBroadCursor;
-        if (!CursorCtor) throw new Error('WASM build does not export ClashBroadCursor');
-        broadCursor?.free();
-        broadCursor = new CursorCtor(
+        chunkWorker.broadInit(
           req.aabbsF64,
           req.objectIds,
           req.groupA,
@@ -249,26 +216,12 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
       }
 
       if (req.type === 'broadNextPage') {
-        if (!broadCursor) throw new Error('Broad cursor not initialized');
-        const page = broadCursor.nextPage(req.pageLimit);
-        let pairs: Uint32Array;
-        let startOrdinal: number;
-        let accepted: number;
-        let dropped: number;
-        let done: boolean;
-        try {
-          pairs = page.takePairs();
-          startOrdinal = page.startOrdinal;
-          accepted = page.accepted;
-          dropped = page.dropped;
-          done = page.done;
-        } finally {
-          page.free();
-        }
-        if (done) {
-          broadCursor.free();
-          broadCursor = null;
-        }
+        const packed = chunkWorker.broadNextPage(req.pageLimit);
+        const startOrdinal = packed[0] ?? 0;
+        const accepted = packed[1] ?? 0;
+        const dropped = packed[2] ?? 0;
+        const done = (packed[3] ?? 1) !== 0;
+        const pairs = packed.slice(4);
         send(
           {
             type: 'broadPage',
@@ -286,16 +239,14 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
       }
 
       if (req.type === 'broadDispose') {
-        broadCursor?.free();
-        broadCursor = null;
+        chunkWorker.broadDispose();
         send({ type: 'ack', id: req.id, wasmMemoryBytes: currentWasmBytes() });
         return;
       }
 
       if (req.type === 'runChunk') {
-        if (!chunkWorker) throw new Error('Clash worker not initialized');
         chunkWorker.setMaxBvhBytes(req.maxBvhBytes);
-        const res = chunkWorker.runChunk(
+        const meta = chunkWorker.runChunk(
           req.flatPositions,
           req.flatPosRanges,
           req.flatIndices,
@@ -313,60 +264,22 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
           req.clearance,
           req.reportTouch,
         );
-        let origPairIdx: Uint32Array;
-        let status: Uint8Array;
-        let distance: Float64Array;
-        let distanceKind: Uint8Array;
-        let depthFloor: Float64Array;
-        let points: Float64Array;
-        let bounds: Float64Array;
-        let candidatesExamined: number;
-        let invalidElements: number;
-        try {
-          origPairIdx = res.takeOrigPairIdx();
-          status = res.takeStatus();
-          distance = res.takeDistance();
-          distanceKind = res.takeDistanceKind();
-          depthFloor = res.takeDepthFloor();
-          points = res.takePoints();
-          bounds = res.takeBounds();
-          candidatesExamined = res.candidatesExamined;
-          invalidElements = res.invalidElements;
-        } finally {
-          res.free();
-        }
+        const floats = chunkWorker.takeChunkFloats();
         send(
           {
             type: 'chunkResult',
             id: req.id,
-            origPairIdx,
-            status,
-            distance,
-            distanceKind,
-            depthFloor,
-            points,
-            bounds,
-            candidatesExamined,
-            invalidElements,
+            meta,
+            floats,
             wasmMemoryBytes: currentWasmBytes(),
           },
-          [
-            origPairIdx.buffer,
-            status.buffer,
-            distance.buffer,
-            distanceKind.buffer,
-            depthFloor.buffer,
-            points.buffer,
-            bounds.buffer,
-          ],
+          [meta.buffer, floats.buffer],
         );
         return;
       }
 
       if (req.type === 'dupSweep') {
-        const sweepFn = wasmExports.findDuplicatesSweep;
-        if (!sweepFn) throw new Error('WASM build does not export findDuplicatesSweep');
-        const packed = sweepFn(
+        const packed = chunkWorker.dupSweep(
           req.aabbsF64,
           req.objectIds,
           req.positionTolerance,

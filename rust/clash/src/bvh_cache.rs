@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Bounded LRU + Belady-evicted `TriMesh` BVH cache shared by `ClashSession`
-//! and `ChunkWorker`.
+//! and `ChunkWorker` (non-generic to avoid WASM code-size duplication).
 
 use std::collections::HashMap;
 
@@ -15,11 +15,6 @@ struct CacheEntry {
     bytes: usize,
 }
 
-/// Per-worker / per-session `TriMesh` cache with a hard byte ceiling.
-///
-/// Combined with caller-driven `remaining_uses` ref-counting (Belady-optimal
-/// immediate drop when an element's last pair completes), this guarantees
-/// bounded BVH memory even on 100M+ triangle models.
 pub(crate) struct BvhLruCache {
     entries: HashMap<u32, CacheEntry>,
     total_bytes: usize,
@@ -29,12 +24,7 @@ pub(crate) struct BvhLruCache {
 
 impl BvhLruCache {
     pub(crate) fn new(max_bytes: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            total_bytes: 0,
-            max_bytes,
-            clock: 0,
-        }
+        Self { entries: HashMap::new(), total_bytes: 0, max_bytes, clock: 0 }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -48,52 +38,34 @@ impl BvhLruCache {
         self.evict_to_fit(0, None, None);
     }
 
-    /// Immediately release element `id` (called when `remaining_uses[id] == 0`).
     pub(crate) fn remove(&mut self, id: u32) {
         if let Some(entry) = self.entries.remove(&id) {
             self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
         }
     }
 
-    /// Ensure both `id_a` and `id_b` are resident without evicting each other,
-    /// then invoke `f(&mesh_a, &mesh_b)`.
-    pub(crate) fn with_pair<R>(
-        &mut self,
-        id_a: u32,
-        id_b: u32,
-        mut build: impl FnMut(u32) -> TriMesh,
-        f: impl FnOnce(&TriMesh, &TriMesh) -> R,
-    ) -> R {
-        self.ensure_loaded(id_a, Some(id_b), &mut build);
-        self.ensure_loaded(id_b, Some(id_a), &mut build);
-        let mesh_a = &self.entries.get(&id_a).expect("id_a loaded").mesh;
-        let mesh_b = &self.entries.get(&id_b).expect("id_b loaded").mesh;
-        f(mesh_a, mesh_b)
-    }
-
-    fn ensure_loaded(
-        &mut self,
-        id: u32,
-        protected: Option<u32>,
-        build: &mut impl FnMut(u32) -> TriMesh,
-    ) {
+    pub(crate) fn touch(&mut self, id: u32) -> bool {
         self.clock += 1;
         if let Some(entry) = self.entries.get_mut(&id) {
             entry.last_use = self.clock;
-            return;
+            return true;
         }
-        let mesh = build(id);
+        false
+    }
+
+    pub(crate) fn insert(&mut self, id: u32, mesh: TriMesh, protected: Option<u32>) {
+        self.clock += 1;
         let bytes = mesh.mem_bytes();
         self.evict_to_fit(bytes, Some(id), protected);
         self.total_bytes = self.total_bytes.saturating_add(bytes);
-        self.entries.insert(
-            id,
-            CacheEntry {
-                mesh,
-                last_use: self.clock,
-                bytes,
-            },
-        );
+        self.entries.insert(id, CacheEntry { mesh, last_use: self.clock, bytes });
+    }
+
+    pub(crate) fn get_pair(&self, id_a: u32, id_b: u32) -> (&TriMesh, &TriMesh) {
+        (
+            &self.entries.get(&id_a).expect("id_a loaded").mesh,
+            &self.entries.get(&id_b).expect("id_b loaded").mesh,
+        )
     }
 
     fn evict_to_fit(&mut self, incoming: usize, protect_a: Option<u32>, protect_b: Option<u32>) {
@@ -104,9 +76,7 @@ impl BvhLruCache {
                 .filter(|(&k, _)| Some(k) != protect_a && Some(k) != protect_b)
                 .min_by_key(|(_, v)| v.last_use)
                 .map(|(&k, _)| k);
-            let Some(victim_id) = victim else {
-                break;
-            };
+            let Some(victim_id) = victim else { break; };
             self.remove(victim_id);
         }
     }

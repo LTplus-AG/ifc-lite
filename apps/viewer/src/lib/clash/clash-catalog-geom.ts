@@ -282,3 +282,16 @@ export function createCompactRuleCoverage(
 
   return cov;
 }
+
+const ESC_RE = /[\\%\s]/g;
+const escPairPart = (s: string) =>
+  s.replace(ESC_RE, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
+/** Canonical clash pair key for catalog index `i` (disambiguating repeated GlobalIds). */
+export function pairKeyForCatalog(catalog: ClashCatalog, i: number): string {
+  const mSlot = catalog.modelIdx[i];
+  const model = catalog.modelIds[mSlot];
+  const key = catalog.keys[i];
+  const ambig = catalog.ambiguousModelKeys.has(`${mSlot}\0${key}`);
+  return ambig ? `${escPairPart(model)}:${escPairPart(key)}#${catalog.refs[i]}` : `${escPairPart(model)}:${escPairPart(key)}`;
+}

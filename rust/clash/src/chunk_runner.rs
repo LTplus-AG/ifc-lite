@@ -159,16 +159,22 @@ impl ChunkWorker {
         for &(a, b, ord) in &active_pairs {
             let aabb_a = exact_aabbs[a as usize].expect("validated above");
             let aabb_b = exact_aabbs[b as usize].expect("validated above");
-            let scratch = &mut self.scratch;
-            let prototypes = &self.prototypes;
-            let res = cache.with_pair(
-                a, b,
-                |id| build_local_mesh(
-                    elem_slots[id as usize], &flat_pos_rc, flat_pos_ranges, &flat_idx_rc,
-                    flat_idx_ranges, prototypes, inst_proto_ids, inst_mat3, inst_origins, scratch,
-                ),
-                |mesh_a, mesh_b| test_pair(&aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch),
-            );
+            if !cache.touch(a) {
+                let m = build_local_mesh(
+                    elem_slots[a as usize], &flat_pos_rc, flat_pos_ranges, &flat_idx_rc,
+                    flat_idx_ranges, &self.prototypes, inst_proto_ids, inst_mat3, inst_origins, &mut self.scratch,
+                );
+                cache.insert(a, m, Some(b));
+            }
+            if !cache.touch(b) {
+                let m = build_local_mesh(
+                    elem_slots[b as usize], &flat_pos_rc, flat_pos_ranges, &flat_idx_rc,
+                    flat_idx_ranges, &self.prototypes, inst_proto_ids, inst_mat3, inst_origins, &mut self.scratch,
+                );
+                cache.insert(b, m, Some(a));
+            }
+            let (mesh_a, mesh_b) = cache.get_pair(a, b);
+            let res = test_pair(&aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch);
             if let Some(r) = res {
                 out.orig_pair_idx.push(ord);
                 out.status.push(r.status as u8);
@@ -210,11 +216,11 @@ fn compute_exact_aabbs(
         let aabb = if (desc & INST_BIT) == 0 {
             let (po, pl) = read_range(flat_pos_ranges, desc as usize, flat_pos.len());
             let slice = &flat_pos[po..po + pl];
-            let vcount = slice.len() / 3;
-            Aabb::from_vertex_iter_finite((0..vcount).map(|i| {
-                let o = i * 3;
-                [slice[o] as f64, slice[o + 1] as f64, slice[o + 2] as f64]
-            }))
+            let mut acc = Aabb::finite_acc();
+            for i in (0..slice.len().saturating_sub(2)).step_by(3) {
+                acc.push([slice[i] as f64, slice[i + 1] as f64, slice[i + 2] as f64]);
+            }
+            acc.finish()
         } else {
             exact_instanced_aabb(prototypes, inst_proto_ids, inst_mat3, inst_origins, (desc & SLOT_MASK) as usize)
         };
@@ -297,9 +303,8 @@ fn exact_instanced_aabb(
     let (pid, mat3, origin) = read_inst_params(inst_proto_ids, inst_mat3, inst_origins, slot)?;
     let proto = prototypes.get(pid)?;
     let origin_is_zero = origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0;
-    let vcount = proto.positions.len() / 3;
-    Aabb::from_vertex_iter_finite((0..vcount).map(|i| {
-        let o = i * 3;
+    let mut acc = Aabb::finite_acc();
+    for o in (0..proto.positions.len().saturating_sub(2)).step_by(3) {
         let v = instanced_world_vertex_f32(
             proto.positions[o],
             proto.positions[o + 1],
@@ -308,8 +313,9 @@ fn exact_instanced_aabb(
             &origin,
             origin_is_zero,
         );
-        [v[0] as f64, v[1] as f64, v[2] as f64]
-    }))
+        acc.push([v[0] as f64, v[1] as f64, v[2] as f64]);
+    }
+    acc.finish()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -343,7 +349,7 @@ fn build_local_mesh(
                 );
             }
         }
-        TriMesh::new(Vec::new(), Vec::new())
+        TriMesh::empty()
     }
 }
 

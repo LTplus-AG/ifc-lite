@@ -35,6 +35,7 @@ import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import {
   catalogElementRef,
   createCompactRuleCoverage,
+  pairKeyForCatalog,
   type ClashCatalog,
   type SharedCoverageTable,
 } from './clash-catalog-geom';
@@ -72,15 +73,6 @@ interface RawFinding {
   depthFloor: number | undefined;
   point: [number, number, number];
   bounds: { min: [number, number, number]; max: [number, number, number] };
-}
-
-function pairKeyForCatalog(catalog: ClashCatalog, i: number): string {
-  const mSlot = catalog.modelIdx[i];
-  const model = catalog.modelIds[mSlot];
-  const key = catalog.keys[i];
-  const esc = (s: string) => s.replace(/[\\%\s]/g, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
-  const ambig = catalog.ambiguousModelKeys.has(`${mSlot}\0${key}`);
-  return ambig ? `${esc(model)}:${esc(key)}#${catalog.refs[i]}` : `${esc(model)}:${esc(key)}`;
 }
 
 function mostSevere(candStatus: ClashStatus, candDist: number, cur: Clash): boolean {
@@ -173,8 +165,6 @@ export async function runClashWithWorkers(opts: {
       Array.from({ length: pool.workerCount }, (_, i) => pool.getWorker(i).ensurePrototypes(packedProtos)),
     );
 
-    const broadWorker = pool.getWorker(0);
-
     for (const rule of rules) {
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
       const ruleTolerance = rule.tolerance ?? tolerance;
@@ -227,6 +217,7 @@ export async function runClashWithWorkers(opts: {
       const broadTransfers: Transferable[] = [aabbsCopy.buffer, objIdsCopy.buffer, gACopy.buffer];
       if (gBCopy) broadTransfers.push(gBCopy.buffer);
 
+      const broadWorker = pool.getWorker(0);
       await broadWorker.send(
         { type: 'broadInit', id: 0, aabbsF64: aabbsCopy, objectIds: objIdsCopy, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 },
         broadTransfers,
@@ -237,6 +228,7 @@ export async function runClashWithWorkers(opts: {
       let totalDoneNarrow = 0;
       let lastProgressAt = 0;
       let cursorDone = false;
+      let broadWorkerDeferredRecycle = false;
 
       while (!cursorDone) {
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
@@ -282,7 +274,13 @@ export async function runClashWithWorkers(opts: {
               if (spec.oversized && inFlight > 0) break;
               if (!pool.canAdmit(spec.estimatedBytes)) break;
 
-              const wIdx = idleWorkers.shift()!;
+              // Prefer non-0 worker for oversized chunks while worker 0 holds an open broad cursor.
+              let pickPos = 0;
+              if (spec.oversized && !cursorDone && idleWorkers.length > 1) {
+                const nonZero = idleWorkers.findIndex((idx) => idx !== 0);
+                if (nonZero >= 0) pickPos = nonZero;
+              }
+              const wIdx = idleWorkers.splice(pickPos, 1)[0];
               nextChunkIdx += 1;
               inFlight += 1;
               pool.reserve(spec.estimatedBytes);
@@ -309,30 +307,34 @@ export async function runClashWithWorkers(opts: {
                     ],
                   );
                   if (reply.type !== 'chunkResult') throw new Error('Unexpected chunk result');
-                  ruleExamined += reply.candidatesExamined;
+                  const { meta, floats } = reply;
+                  ruleExamined += meta[0] ?? 0;
                   totalDoneNarrow += spec.pairsA.length;
 
-                  const count = reply.origPairIdx.length;
+                  const count = meta[2] ?? 0;
                   for (let r = 0; r < count; r += 1) {
-                    const ord = reply.origPairIdx[r];
+                    const ord = meta[3 + r * 2];
                     const pair = pairLookup.get(ord);
                     if (!pair) continue;
-                    const df = reply.depthFloor[r];
+                    const fl = meta[3 + r * 2 + 1];
+                    const fb = r * 11;
+                    const df = floats[fb + 1];
                     pageFindings.push({
                       origIdx: ord, a: pair[0], b: pair[1],
-                      status: STATUS_MAP[reply.status[r]] ?? 'hard',
-                      distance: reply.distance[r],
-                      distanceKind: DIST_KIND_MAP[reply.distanceKind[r]] ?? 'estimate',
+                      status: STATUS_MAP[fl & 0xff] ?? 'hard',
+                      distance: floats[fb],
+                      distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate',
                       depthFloor: Number.isNaN(df) ? undefined : df,
-                      point: [reply.points[r * 3], reply.points[r * 3 + 1], reply.points[r * 3 + 2]],
-                      bounds: {
-                        min: [reply.bounds[r * 6], reply.bounds[r * 6 + 1], reply.bounds[r * 6 + 2]],
-                        max: [reply.bounds[r * 6 + 3], reply.bounds[r * 6 + 4], reply.bounds[r * 6 + 5]],
-                      },
+                      point: [floats[fb + 2], floats[fb + 3], floats[fb + 4]],
+                      bounds: { min: [floats[fb + 5], floats[fb + 6], floats[fb + 7]], max: [floats[fb + 8], floats[fb + 9], floats[fb + 10]] },
                     });
                   }
 
-                  await pool.maybeRecycle(wIdx, spec.oversized);
+                  if (wIdx === 0 && !cursorDone) {
+                    if (spec.oversized || w.wasmMemoryBytes > 128 * 1024 * 1024) broadWorkerDeferredRecycle = true;
+                  } else {
+                    await pool.maybeRecycle(wIdx, spec.oversized);
+                  }
 
                   const now = performance.now();
                   if (now - lastProgressAt >= PROGRESS_MIN_INTERVAL_MS) {
@@ -364,6 +366,10 @@ export async function runClashWithWorkers(opts: {
         });
 
         reducePageFindings(catalog, rule, pageFindings, seen, clashes);
+      }
+
+      if (broadWorkerDeferredRecycle) {
+        await pool.maybeRecycle(0, true);
       }
 
       coverageEntry.candidatesExamined = ruleExamined;

@@ -60,10 +60,11 @@ fn chunk_worker_instanced_matches_materialized_session_bit_exact() {
             let v = instanced_world_vertex_f32(proto_pos[i], proto_pos[i + 1], proto_pos[i + 2], mat, orig, oz);
             out.extend_from_slice(&v);
         }
-        let aabb = Aabb::from_vertex_iter_finite((0..out.len() / 3).map(|i| {
-            [out[i * 3] as f64, out[i * 3 + 1] as f64, out[i * 3 + 2] as f64]
-        }))
-        .unwrap();
+        let mut acc = Aabb::finite_acc();
+        for i in 0..out.len() / 3 {
+            acc.push([out[i * 3] as f64, out[i * 3 + 1] as f64, out[i * 3 + 2] as f64]);
+        }
+        let aabb = acc.finish().unwrap();
         (out, aabb)
     };
     let (p0, a0) = mat_world(&mat0, &orig0);

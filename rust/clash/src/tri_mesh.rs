@@ -14,11 +14,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::aabb::Aabb;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::bvh::Bvh;
 pub(crate) use crate::mesh_geom::{instanced_world_vertex_f32, TriMeshScratch};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::mesh_geom::vertex_f64;
 use crate::mesh_geom::{
     compute_probe_seed, sanitize_indices, tri_bounds_f32, tri_bounds_from_verts, vertex_f32_slice,
-    vertex_f64, MeshBvh, MeshGeom,
+    MeshBvh, MeshGeom,
 };
 use crate::obb::{detect_obb, MeshLike, Obb};
 use crate::tri_bvh::TriBvh;
@@ -47,6 +50,7 @@ fn cube_around(p: Vec3, h: f64) -> Aabb {
 
 impl TriMesh {
     /// Build from owned world-space `positions` (`f64`) and local triangle `indices`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(positions: Vec<f64>, indices: Vec<u32>) -> Self {
         let vertex_count = positions.len() / 3;
         let (clean, count) = sanitize_indices(&indices, vertex_count);
@@ -166,13 +170,20 @@ impl TriMesh {
         }
     }
 
+    pub(crate) fn empty() -> Self {
+        let mut s = TriMeshScratch::default();
+        Self::from_flat_f32(Rc::new(Vec::new()), 0, 0, Rc::new(Vec::new()), 0, 0, &mut s)
+    }
+
     /// Approximate heap bytes exclusively owned by this `TriMesh` (excluding shared arenas).
     pub(crate) fn mem_bytes(&self) -> usize {
         let bvh_bytes = match &self.bvh {
             MeshBvh::Compact(b) => b.mem_bytes(),
+            #[cfg(not(target_arch = "wasm32"))]
             MeshBvh::Wide(b) => b.mem_bytes(),
         };
         let extra = match &self.geom {
+            #[cfg(not(target_arch = "wasm32"))]
             MeshGeom::OwnedF64 { positions, indices } => positions.capacity() * 8 + indices.capacity() * 4,
             MeshGeom::FlatF32 { clean_indices, .. } | MeshGeom::InstancedTwoStep { clean_indices, .. } => {
                 clean_indices.as_ref().map_or(0, |v| v.capacity() * 4)
@@ -194,6 +205,7 @@ impl TriMesh {
     pub fn vertex(&self, i: u32) -> Vec3 {
         let o = (i as usize) * 3;
         match &self.geom {
+            #[cfg(not(target_arch = "wasm32"))]
             MeshGeom::OwnedF64 { positions, .. } => [positions[o], positions[o + 1], positions[o + 2]],
             MeshGeom::FlatF32 { positions, pos_off, .. } => {
                 let p = *pos_off + o;
@@ -225,6 +237,7 @@ impl TriMesh {
         if self.count == 0 { return; }
         match &self.bvh {
             MeshBvh::Compact(b) => b.query_aabb_into(bounds, out),
+            #[cfg(not(target_arch = "wasm32"))]
             MeshBvh::Wide(b) => b.query_aabb_into(bounds, out),
         }
     }
@@ -248,43 +261,46 @@ impl TriMesh {
         [s[0] / nf, s[1] / nf, s[2] / nf]
     }
 
-    fn closest_over(&self, p: Vec3, tris: impl IntoIterator<Item = usize>) -> (f64, Vec3) {
+    fn closest_over_slice(&self, p: Vec3, tris: &[u32]) -> (f64, Vec3) {
         let mut best = (f64::INFINITY, p);
-        for t in tris {
+        for &t in tris {
+            let [a, b, c] = self.tri(t as usize);
+            let q = closest_pt_point_triangle(p, a, b, c);
+            let d2 = dist_sq(p, q);
+            if d2 < best.0 { best = (d2, q); }
+        }
+        (best.0.sqrt(), best.1)
+    }
+
+    fn closest_over_all(&self, p: Vec3) -> (f64, Vec3) {
+        let mut best = (f64::INFINITY, p);
+        for t in 0..self.count {
             let [a, b, c] = self.tri(t);
             let q = closest_pt_point_triangle(p, a, b, c);
             let d2 = dist_sq(p, q);
             if d2 < best.0 { best = (d2, q); }
         }
-        best
+        (best.0.sqrt(), best.1)
     }
 
     pub fn closest_on_surface(&self, p: Vec3) -> (f64, Vec3) {
         if self.count == 0 { return (f64::INFINITY, p); }
-        let scan = || {
-            let (d2, q) = self.closest_over(p, 0..self.count);
-            (d2.sqrt(), q)
-        };
-        let over = |tris: &[u32]| {
-            let (d2, q) = self.closest_over(p, tris.iter().map(|&t| t as usize));
-            (d2.sqrt(), q)
-        };
         let mut h = self.probe_seed;
         let mut hits = Vec::new();
         for _ in 0..64 {
             hits.clear();
             self.query_tris_into(&cube_around(p, h), &mut hits);
             if !hits.is_empty() {
-                let near = over(&hits);
+                let near = self.closest_over_slice(p, &hits);
                 if near.0 <= h { return near; }
                 hits.clear();
                 self.query_tris_into(&cube_around(p, near.0), &mut hits);
-                if !hits.is_empty() { return over(&hits); }
-                return scan();
+                if !hits.is_empty() { return self.closest_over_slice(p, &hits); }
+                return self.closest_over_all(p);
             }
             h *= 2.0;
         }
-        scan()
+        self.closest_over_all(p)
     }
 
     #[allow(clippy::manual_range_contains)]
@@ -293,6 +309,7 @@ impl TriMesh {
         let mut hits = Vec::new();
         match &self.bvh {
             MeshBvh::Compact(b) => b.raycast_into(p, RAY_DIR, &mut hits),
+            #[cfg(not(target_arch = "wasm32"))]
             MeshBvh::Wide(b) => b.raycast_into(p, RAY_DIR, &mut hits),
         }
         for t in hits {
@@ -317,6 +334,7 @@ impl TriMesh {
     #[inline]
     pub(crate) fn vertex_count(&self) -> usize {
         match &self.geom {
+            #[cfg(not(target_arch = "wasm32"))]
             MeshGeom::OwnedF64 { positions, .. } => positions.len() / 3,
             MeshGeom::FlatF32 { vertex_count, .. } => *vertex_count,
             MeshGeom::InstancedTwoStep { positions, .. } => positions.len() / 3,
@@ -327,6 +345,7 @@ impl TriMesh {
     pub(crate) fn tri_indices(&self, t: usize) -> [u32; 3] {
         let o = t * 3;
         match &self.geom {
+            #[cfg(not(target_arch = "wasm32"))]
             MeshGeom::OwnedF64 { indices, .. } => [indices[o], indices[o + 1], indices[o + 2]],
             MeshGeom::FlatF32 { indices, idx_off, clean_indices, .. } => {
                 if let Some(clean) = clean_indices {

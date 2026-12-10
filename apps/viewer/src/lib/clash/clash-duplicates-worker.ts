@@ -32,6 +32,7 @@ import {
   computeExactElementAabb,
   createCompactRuleCoverage,
   decodeCatalogElementGeometry,
+  pairKeyForCatalog,
   type ClashCatalog,
   type SharedCoverageTable,
 } from './clash-catalog-geom';
@@ -111,15 +112,6 @@ function centerOf(b: AABB): Vec3 {
   return [(b.min[0] + b.max[0]) * 0.5, (b.min[1] + b.max[1]) * 0.5, (b.min[2] + b.max[2]) * 0.5];
 }
 
-function pairKeyForCatalog(catalog: ClashCatalog, i: number): string {
-  const mSlot = catalog.modelIdx[i];
-  const model = catalog.modelIds[mSlot];
-  const key = catalog.keys[i];
-  const esc = (s: string) => s.replace(/[\\%\s]/g, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
-  const ambig = catalog.ambiguousModelKeys.has(`${mSlot}\0${key}`);
-  return ambig ? `${esc(model)}:${esc(key)}#${catalog.refs[i]}` : `${esc(model)}:${esc(key)}`;
-}
-
 export async function runDuplicatesWithWorkers(opts: {
   positionTolerance: number;
   exactTolerance?: number;
@@ -180,26 +172,39 @@ export async function runDuplicatesWithWorkers(opts: {
     pool.dispose();
   }
 
-  // Group multi-part occurrences sharing `(model, ref)` for exact shape-signature aggregation.
+  // Group multi-part occurrences sharing `(model, ref)` in a single O(N) pass
+  // restricted to objectIds that actually appear in coincident duplicate pairs.
+  const pairTotal = Math.floor(packed.length / 3);
   const partsByObjId = new Map<number, number[]>();
   const sigCache = new Map<number, ShapeSig>();
-  const getParts = (objId: number): number[] => {
-    let list = partsByObjId.get(objId);
-    if (!list) {
-      list = [];
-      for (let i = 0; i < catalog.count; i += 1) {
-        if (catalog.objectIds[i] === objId) list.push(i);
+  if (pairTotal > 0) {
+    const neededObjIds = new Set<number>();
+    for (let k = 0; k < pairTotal; k += 1) {
+      if (packed[k * 3 + 2] === 1) {
+        neededObjIds.add(catalog.objectIds[packed[k * 3]]);
+        neededObjIds.add(catalog.objectIds[packed[k * 3 + 1]]);
       }
-      partsByObjId.set(objId, list);
     }
-    return list;
-  };
+    if (neededObjIds.size > 0) {
+      for (let i = 0; i < catalog.count; i += 1) {
+        const oid = catalog.objectIds[i];
+        if (!neededObjIds.has(oid)) continue;
+        let list = partsByObjId.get(oid);
+        if (!list) {
+          list = [];
+          partsByObjId.set(oid, list);
+        }
+        list.push(i);
+      }
+    }
+  }
   const signatureOf = (idx: number): ShapeSig => {
     const oid = catalog.objectIds[idx];
     const cached = sigCache.get(oid);
     if (cached) return cached;
     let area = 0, volume = 0;
-    for (const partIdx of getParts(oid)) {
+    const parts = partsByObjId.get(oid) ?? [idx];
+    for (const partIdx of parts) {
       const geom = decodeCatalogElementGeometry(catalog, partIdx);
       const s = computeMeshSignature(geom.positions, geom.indices);
       area += s.area;
@@ -212,7 +217,6 @@ export async function runDuplicatesWithWorkers(opts: {
 
   const clashes: Clash[] = [];
   const seen = new Map<string, number>();
-  const pairTotal = Math.floor(packed.length / 3);
   sliceStart = performance.now();
 
   for (let k = 0; k < pairTotal; k += 1) {

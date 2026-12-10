@@ -281,26 +281,26 @@ impl ClashSession {
                 let positions = &self.positions;
                 let indices = &self.indices;
                 let elements = &self.elements;
-                let scratch = &mut state.scratch;
-                let result = state.cache.with_pair(
-                    a_global,
-                    b_global,
-                    |id| {
-                        let meta = elements[id as usize];
-                        TriMesh::from_flat_f32(
-                            Rc::clone(positions),
-                            meta.pos_off,
-                            meta.pos_len,
-                            Rc::clone(indices),
-                            meta.idx_off,
-                            meta.idx_len,
-                            scratch,
-                        )
-                    },
-                    |mesh_a, mesh_b| {
-                        test_pair(&aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch)
-                    },
-                );
+                if !state.cache.touch(a_global) {
+                    let meta = elements[a_global as usize];
+                    let mesh = TriMesh::from_flat_f32(
+                        Rc::clone(positions), meta.pos_off, meta.pos_len,
+                        Rc::clone(indices), meta.idx_off, meta.idx_len,
+                        &mut state.scratch,
+                    );
+                    state.cache.insert(a_global, mesh, Some(b_global));
+                }
+                if !state.cache.touch(b_global) {
+                    let meta = elements[b_global as usize];
+                    let mesh = TriMesh::from_flat_f32(
+                        Rc::clone(positions), meta.pos_off, meta.pos_len,
+                        Rc::clone(indices), meta.idx_off, meta.idx_len,
+                        &mut state.scratch,
+                    );
+                    state.cache.insert(b_global, mesh, Some(a_global));
+                }
+                let (mesh_a, mesh_b) = state.cache.get_pair(a_global, b_global);
+                let result = test_pair(&aabb_a, mesh_a, &aabb_b, mesh_b, mode, tolerance, clearance, report_touch);
                 if let Some(r) = result {
                     depth_floors.push(r.depth_floor);
                     records.push(ClashRecord {

@@ -205,6 +205,8 @@ describe('CameraControls – external pivot orbit', () => {
   });
 
   it('keeps an upright horizon-locked orthonormal basis even at exact ±90° zenith/nadir', () => {
+    // Orbit aggressively in all directions — camera may reach exact ±90°,
+    // must keep unit orthonormal up with up.y >= 0, and must never flip upside-down.
     for (let i = 0; i < 100; i++) {
       controls.orbit(i % 3 === 0 ? 30 : -30, i % 2 === 0 ? 80 : -80);
       const look = sub(state.camera.target, state.camera.position);
@@ -245,7 +247,10 @@ describe('CameraControls – external pivot orbit', () => {
     const look = sub(state.camera.target, state.camera.position);
     const dir = sub(state.camera.position, state.camera.target);
     const phi = Math.acos(clampUnit(dir.y / len(dir)));
-    assert.ok(phi >= 0 && phi <= Math.PI + 1e-6, `phi must stay inside [0, pi] (got ${phi})`);
+    assert.ok(
+      phi >= 0 && phi <= Math.PI + 1e-6,
+      `phi must stay inside [0, pi] (got ${phi})`,
+    );
     assert.ok(look.y / len(look) > 0.999999, `nadir should look straight up (+Y), got look.y=${look.y / len(look)}`);
     assert.ok(state.camera.up.y >= -1e-6, `camera must stay horizon-locked at nadir (up.y=${state.camera.up.y})`);
   });
@@ -260,19 +265,29 @@ describe('CameraControls – zoom', () => {
     controls = new CameraControls(state, () => {});
   });
 
-  it('allows zooming in beyond the old hard floor', () => {
+  it('continues smooth forward dolly without collapsing target distance into sub-mm crawl', () => {
+    const startPos = { ...state.camera.position };
     for (let i = 0; i < 220; i++) {
       controls.zoom(-100);
     }
 
     const distance = len(sub(state.camera.position, state.camera.target));
+    const traveled = len(sub(state.camera.position, startPos));
     assert.ok(
-      distance < 0.001,
-      `camera should zoom closer than the old 0.001 limit (distance=${distance})`,
+      traveled > 20,
+      `camera should push continuously forward past the original target (traveled=${traveled})`,
     );
     assert.ok(
-      distance >= CC.MIN_PERSPECTIVE_DISTANCE,
-      `camera should still respect the minimum zoom floor (distance=${distance})`,
+      distance >= 0.05 - 1e-6,
+      `camera must keep a healthy target depth floor instead of collapsing to 10 um (distance=${distance})`,
+    );
+    for (let i = 0; i < 15; i++) {
+      controls.zoom(100);
+    }
+    const recoveredDist = len(sub(state.camera.position, state.camera.target));
+    assert.ok(
+      recoveredDist >= 0.5,
+      `zoom-out must recover cleanly from close-up without getting stuck (distance=${recoveredDist})`,
     );
   });
 });

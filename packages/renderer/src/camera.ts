@@ -27,7 +27,7 @@ import {
   usableOrthoSize,
 } from './camera-guards.js';
 import { RelativeToEyeFrame } from './relative-to-eye.js';
-import { surfaceZoomStep } from './camera-surface-zoom.js';
+import { advanceSurfaceZoom, createSurfaceZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
 import { canAdmitZoomPose } from './camera-zoom.js';
 import { CAMERA_CONSTANTS } from './constants.js';
 
@@ -42,6 +42,7 @@ export class Camera {
   private readonly relativeToEyeFrame = new RelativeToEyeFrame();
   /** Mirror of the controls' gate, for the surface zoom below (#5393). */
   private interactionMode: InteractionMode = 'all';
+  private surfaceZoom = createSurfaceZoomState();
 
   constructor() {
     // Geometry is converted from IFC Z-up to WebGL Y-up during import
@@ -100,26 +101,18 @@ export class Camera {
     this.updateMatrices();
   }
 
-  /**
-   * Set camera position
-   */
   setPosition(x: number, y: number, z: number): void {
+    resetSurfaceZoomState(this.surfaceZoom);
     this.state.camera.position = { x, y, z };
     this.updateMatrices();
   }
-
-  /**
-   * Set camera target
-   */
   setTarget(x: number, y: number, z: number): void {
+    resetSurfaceZoomState(this.surfaceZoom);
     this.state.camera.target = { x, y, z };
     this.updateMatrices();
   }
-
-  /**
-   * Set camera up vector
-   */
   setUp(x: number, y: number, z: number): void {
+    resetSurfaceZoomState(this.surfaceZoom);
     this.state.camera.up = { x, y, z };
     this.updateMatrices();
   }
@@ -196,6 +189,7 @@ export class Camera {
   orbit(deltaX: number, deltaY: number, addVelocity = false): void {
     // Gate both side effects on whether `orbit` applied, or a rejected gesture half-applies (#2934 review).
     if (!this.controls.orbit(deltaX, deltaY)) return;
+    resetSurfaceZoomState(this.surfaceZoom);
     this.animator.resetPresetTracking();
     if (addVelocity) {
       this.animator.addOrbitVelocity(deltaX, deltaY);
@@ -215,6 +209,7 @@ export class Camera {
     const distance = this.getDistance();
     // Gate inertia on whether `pan` applied, same reason as `orbit` above (#2934 review).
     if (!this.controls.pan(deltaX, deltaY)) return;
+    resetSurfaceZoomState(this.surfaceZoom);
     if (addVelocity && isUsableDistance(distance, 0)) {
       this.animator.addPanVelocity(deltaX, deltaY, distance * 0.001);
     }
@@ -236,12 +231,9 @@ export class Camera {
    */
   zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: Vec3): void {
     if (!Number.isFinite(delta)) return;
-    // Zooming IN over geometry approaches the picked surface instead of the
-    // target plane, so repeated notches stop short of it (#5393). Pure dolly
-    // (fast zoom, Cesium) and orthographic keep the plain path.
     if (surfacePoint && delta < 0 && !fastZoom && this.zoomTowardSurface(delta, surfacePoint)) return;
-    // Gate inertia on whether `zoom` applied, same reason as `orbit` above (#2934 review).
     if (!this.controls.zoom(delta, mouseX, mouseY, canvasWidth, canvasHeight, fastZoom)) return;
+    resetSurfaceZoomState(this.surfaceZoom);
     if (addVelocity) {
       const normalizedDelta = Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1);
       this.animator.addZoomVelocity(normalizedDelta);
@@ -250,17 +242,14 @@ export class Camera {
 
   /** One zoom-in notch toward a picked surface point; false = not applied. */
   private zoomTowardSurface(delta: number, point: Vec3): boolean {
-    // Same gate as CameraControls.zoom: only 'all' may dolly (#2934).
     if (this.interactionMode !== 'all' || this.state.projectionMode !== 'perspective') return false;
-    const fraction = Math.min(Math.abs(delta) * CAMERA_CONSTANTS.ZOOM_SENSITIVITY, CAMERA_CONSTANTS.MAX_ZOOM_DELTA);
-    const next = surfaceZoomStep(this.state.camera, point, fraction);
+    const budget = Math.min(Math.abs(delta) * CAMERA_CONSTANTS.ZOOM_SENSITIVITY, CAMERA_CONSTANTS.MAX_ZOOM_DELTA);
+    const next = advanceSurfaceZoom(this.state, point, budget, this.surfaceZoom);
     if (!next) return false;
-    if (!canAdmitZoomPose(next, this.state.camera)) return true; // Handled, but unsafe: do not fall through to a different zoom.
-    // The orbit centre is left where it is on purpose: the mouse path re-seats
-    // it on every orbit start, and the new target already sits at the surface.
-    // In place, like every other pose writer: callers may hold these objects.
+    if (!canAdmitZoomPose(next, this.state.camera)) return true; // Handled, but unsafe: keep pose & detent unchanged.
     Object.assign(this.state.camera.position, next.position);
     Object.assign(this.state.camera.target, next.target);
+    this.surfaceZoom = next.nextState;
     this.updateMatrices();
     return true;
   }
@@ -269,9 +258,7 @@ export class Camera {
    * Fit view to bounding box. Sets camera to southeast isometric view (typical
    * BIM starting view). Y-up coordinate system: Y is vertical
    */
-  fitToBounds(min: Vec3, max: Vec3): void {
-    this.projection.fitToBounds(min, max);
-  }
+  fitToBounds(min: Vec3, max: Vec3): void { resetSurfaceZoomState(this.surfaceZoom); this.projection.fitToBounds(min, max); }
 
   /**
    * Update camera animation and inertia
@@ -330,6 +317,7 @@ export class Camera {
    * the streaming-complete frame and produce a visible camera jump.
    */
   snapToFitPolicy(policy: FitPolicy): void {
+    resetSurfaceZoomState(this.surfaceZoom);
     this.state.camera.position = { ...policy.position };
     this.state.camera.target = { ...policy.target };
     this.state.camera.up = { ...policy.up };
@@ -468,6 +456,7 @@ export class Camera {
    * Called when loading a new model to ensure clean state
    */
   reset(): void {
+    resetSurfaceZoomState(this.surfaceZoom);
     this.controls.setOrbitCenter(null);
     this.animator.reset();
     // The walk velocity is smoothed in place, so it survives a model swap and
@@ -546,7 +535,7 @@ export class Camera {
 
   getRotation(): { azimuth: number; elevation: number } { return this.orientation.getRotation(); }
 
-  setRotation(azimuth: number, elevation: number): void { this.orientation.setRotation(azimuth, elevation); }
+  setRotation(azimuth: number, elevation: number): void { resetSurfaceZoomState(this.surfaceZoom); this.orientation.setRotation(azimuth, elevation); }
 
   /**
    * Unproject screen coordinates to a ray in world space

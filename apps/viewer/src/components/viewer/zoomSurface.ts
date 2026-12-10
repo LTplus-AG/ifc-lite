@@ -110,8 +110,21 @@ export function createZoomSurfacePicker(
 export interface ZoomPoseCamera {
   getPosition(): SurfacePoint;
   getTarget(): SurfacePoint;
+  /** Camera screen-up vector (included in pose key when available). */
+  getUp?(): SurfacePoint;
   /** Orthographic half-height; a centred ortho zoom changes only this. */
   getOrthoSize?(): number;
+}
+
+/**
+ * True when `point` lies strictly in front of `camera` along its view axis.
+ * Used to invalidate cached surface hits immediately after deliberate interior
+ * push-through carries the eye past an exterior wall face.
+ */
+export function isPointInFrontOfCamera(camera: ZoomPoseCamera, point: SurfacePoint): boolean {
+  const p = camera.getPosition(), t = camera.getTarget();
+  const fx = t.x - p.x, fy = t.y - p.y, fz = t.z - p.z;
+  return (point.x - p.x) * fx + (point.y - p.y) * fy + (point.z - p.z) * fz > 0;
 }
 
 /**
@@ -122,8 +135,8 @@ export interface ZoomPoseCamera {
  * a look-around) left a different one.
  */
 export function cameraPoseKey(c: ZoomPoseCamera): string {
-  const p = c.getPosition(), t = c.getTarget();
-  return `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}`;
+  const p = c.getPosition(), t = c.getTarget(), u = c.getUp?.();
+  return u ? `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}|${u.x},${u.y},${u.z}` : `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}`;
 }
 
 /**
@@ -178,7 +191,9 @@ export function createCentreSurfaceZoom(
       return;
     }
     const now = Date.now();
-    let step = last && last.pose === cameraPoseKey(camera) && now - last.pickedAt < SURFACE_PICK_IDLE_MS ? last : null;
+    let step = last && last.pose === cameraPoseKey(camera) && now - last.pickedAt < SURFACE_PICK_IDLE_MS
+      && (!last.point || isPointInFrontOfCamera(camera, last.point))
+      ? last : null;
     // A live (probe) pick re-picks every step; a miss keeps the known point,
     // which the surface step left on the centre ray.
     if (!step || pickSurface.live?.()) {

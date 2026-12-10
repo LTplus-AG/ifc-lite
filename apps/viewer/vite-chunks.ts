@@ -255,7 +255,7 @@ export const bootPackageLeavesChunkGroups = [
     name: 'geo-crs-aliases',
     priority: 50,
     includeDependenciesRecursively: false,
-    test: /\/packages\/geo\/(?:src|dist)\/well-known-crs\.(?:ts|js)$/,
+    test: /\/packages\/geo\/(?:src|dist)\/(?:well-known-crs|map-unit)\.(?:ts|js)$/,
   },
   {
     name: 'rules-boot-leaves',

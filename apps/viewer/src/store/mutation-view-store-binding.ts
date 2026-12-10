@@ -30,7 +30,7 @@
  * readers this module knows nothing about.
  */
 
-import { configureMutationView, mutationViewBaseStore } from '@/utils/configureMutationView';
+import { mutationViewBaseStore, rebindConfiguredMutationView } from '@/utils/mutation-view-hooks';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { ViewerState } from './index.js';
 
@@ -49,7 +49,7 @@ function rebindMutationViewsToCurrentStores(state: BindingState): void {
     // Only a store with source bytes replaces every base reader (see
     // `configureMutationView`); rebinding to a table-backed one would leave the
     // view half on the old store while recording it as moved.
-    if (current && current !== bound && current.source?.length > 0) configureMutationView(view, current);
+    if (current && current !== bound && current.source?.length > 0) rebindConfiguredMutationView(view, current);
   }
 }
 

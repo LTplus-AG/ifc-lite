@@ -46,7 +46,7 @@
  * underlays" affordance) would branch on.
  */
 
-import { isDxfReferenceFrame } from '@/hooks/dxfReferencePlane';
+import { isDxfReferenceFrame } from '@/hooks/dxfReferenceFrameGuard';
 import type { DxfPlacement, DxfUnderlay } from '@ifc-lite/drawing-2d';
 import type { DxfUnderlayState } from './drawing2DSlice.js';
 

@@ -351,6 +351,10 @@
     {
       "github_id": 50180998,
       "route": "email"
+    },
+    {
+      "email": "petru@bimvoice.com",
+      "route": "github"
     }
   ]
 }

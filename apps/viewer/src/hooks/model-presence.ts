@@ -16,6 +16,11 @@ export function selectHasModelsLoaded(s: ViewerState): boolean {
   return s.models.size > 0 || (s.geometryResult?.meshes?.length ?? 0) > 0;
 }
 
+/** Model-scoped commands can run: a model is loaded, or an IFC data store is open (#12438). */
+export function selectHasModel(s: ViewerState): boolean {
+  return selectHasModelsLoaded(s) || !!s.ifcDataStore;
+}
+
 export function selectModelCount(s: ViewerState): number {
   return s.models.size;
 }

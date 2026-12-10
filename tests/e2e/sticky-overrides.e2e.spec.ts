@@ -20,10 +20,12 @@ test('#5860 saved worker override is visible and resettable in Settings', async 
   await expect(page.getByRole('tooltip')).toContainText('Theme, tooltips, navigation devices and other preferences');
   await settings.click({ force: true });
   const dialog = page.locator('[data-settings-dialog]');
-  await dialog.getByRole('tab', { name: 'Performance' }).click({ force: true });
+  const perfTab = dialog.getByRole('tab', { name: 'Performance', exact: true });
+  await perfTab.click();
+  await expect(perfTab).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByText('Geometry workers: 4')).toBeVisible();
   await expect(dialog.getByText('Saved in this browser', { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Reset Geometry workers' }).click({ force: true });
+  await dialog.getByRole('button', { name: 'Reset Geometry workers', exact: true }).click();
   await expect(dialog.getByText('Geometry workers: 4')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('ifc-lite-geom-workers'))).toBeNull();
 });

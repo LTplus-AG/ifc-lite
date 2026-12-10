@@ -10,7 +10,7 @@ import { PhotorealSceneSync } from './photoreal-scene-sync.js';
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
 import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
-import type { PhotorealExportProgress, PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import type { PhotorealAnimation, PhotorealExportProgress, PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
 import { photorealExportRequest, whenIdle } from './photoreal-export.js';
 import { photorealTraceSize, type PhotorealExportLimits, type PhotorealExportSize } from './photoreal-export-size.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
@@ -345,13 +345,13 @@ export class PhotorealSession {
     return png;
   }
 
-  async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal): Promise<Blob> {
+  async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal, animation?: PhotorealAnimation): Promise<Blob> {
     const exportSignal = signal ? AbortSignal.any([signal, this.active.signal]) : this.active.signal;
     // An edit not seen yet, or made during a rebuild, schedules another rebuild to wait for.
     await whenIdle(() => !this.disposed && !this.parked && !this.checkInvalidated() && this.scene.rebuilding, exportSignal);
     if (this.blocker) throw new PhotorealBlockedError(this.blocker);
-    if (!this.worker || this.invalidated || this.parked) throw new DOMException('Render mode stopped before the still started.', 'AbortError');
-    const input = { camera: readViewerCamera(this.options.renderer), sun: this.lightingSun.direction, settings: this.settings, size, alpha, clearColor: this.options.renderOptions().clearColor };
+    if (!this.worker || this.invalidated || this.parked) throw new DOMException('Render mode stopped before the export started.', 'AbortError');
+    const input = { camera: readViewerCamera(this.options.renderer), sun: this.lightingSun.direction, settings: this.settings, size, alpha, clearColor: this.options.renderOptions().clearColor, animation };
     return this.worker.exportStill(photorealExportRequest(input), onProgress, exportSignal)
       .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
   }

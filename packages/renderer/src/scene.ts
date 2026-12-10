@@ -58,7 +58,7 @@ import type { ColdResidencyHost } from './scene-cold-residency.js';
 import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
-import { composeInstancedOverrideColor, originalColorWithAlpha } from './instanced-override-color.js';
+import { originalColorWithAlpha, writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
 import { writeInstanceLane } from './instance-lane-write.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { SceneInstancePool } from './scene-gpu-instancing.js';
@@ -261,13 +261,14 @@ export class Scene {
   private instancedHidden: Set<number> = new Set();               // currently hidden instanced express_ids (hide/isolate)
   private readonly tombstonedTemplates = new Set<number>();         // template slots holding a deleted entity's records (#10639)
   private instancedOverridden: Set<number> = new Set();            // currently colour-overridden instanced express_ids
-  private instancedGhosted: Set<number> = new Set();               // currently X-Ray ghosted instanced express_ids
+  private instancedGhosted = new Map<number, number>();            // instanced express_ids faded by X-Ray or a per-element alpha (#13179) -> written alpha
+  private readonly occurrenceWriter: OccurrenceColorWriter = { // the private writers, for writeOccurrenceColor
+    writeInstanceColor: (d, eid, c) => this.writeInstanceColor(d, eid, c), writeOriginalInstanceColors: (d, eid, a) => this.writeOriginalInstanceColors(d, eid, a) };
   // The colours the instanced channel was last overridden with. Ghosting reads
   // THIS rather than the flat path's `colorOverrides`: the two are set by
   // different calls and can diverge, and a fade must compose with whatever is
   // actually on the instance buffer.
   private instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null = null;
-  private lastGhostAlpha = 1;                                      // alpha the active X-Ray fade was written with
   // Set when something OTHER than the ghost set changed the instance colour
   // bytes — a shard streaming in, or an override applied/dropped. The
   // membership diff cannot see those, so without this an occurrence can sit
@@ -427,11 +428,16 @@ export class Scene {
 
   getBatchedMeshes(): BatchedMesh[] {
     const live = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
-    return this.gpuBatches.appendTo(this.snapshots.withAdoptedCompact(live));
+    return this.instancedVisible ? this.gpuBatches.appendTo(this.snapshots.withAdoptedCompact(live)) : this.snapshots.withAdoptedCompact(live);
   }
   addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds, this.modelTranslations)) this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.hasBatches(); }
   isGpuTessellatedBatch(batch: BatchedMesh): boolean { return this.gpuBatches.contains(batch); }
+  getGpuTessellatedBatches(): readonly BatchedMesh[] { return this.gpuBatches.getBatches(); }
+  getGpuTessellatedEntityIds(): number[] { return this.gpuBatches.getEntityIds(); }
+  getGpuTessellatedEntityBounds(expressId: number, modelIndex?: number): BoundingBox | null { return this.gpuBatches.getEntityBoundsForModel(expressId, modelIndex); }
+  translateGpuTessellatedBatchEntity(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean { return this.gpuBatches.translateBatchEntity(batch, expressId, delta, this.modelTranslations); }
+  removeGpuTessellatedModel(modelIndex: number): boolean { if (!this.gpuBatches.removeModel(modelIndex)) return false; this.bumpPickGeometryRevision(); return true; }
   getGpuEntityModelMatches(expressId: number, matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean): (number | undefined)[] { return this.gpuBatches.matchingModelIndices(expressId, matchBox); }
   private removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }
 
@@ -1431,9 +1437,10 @@ export class Scene {
     // instanced pass runs last and rebuilds that AABB from the moved occurrence
     // matrices, so a mixed flat+instanced entity never ends up with stranded
     // (null) instanced bounds.
-    const flatMoved = this.translateFlatMeshesForEntity(expressId, delta, beforeWrite);
-    const instancedMoved = this.translateInstancedEntity(expressId, delta);
-    return flatMoved || instancedMoved;
+    const flatMoved = this.translateFlatMeshesForEntity(expressId, delta, beforeWrite), instancedMoved = this.translateInstancedEntity(expressId, delta);
+    const gpuMoved = this.gpuBatches.translateEntity(expressId, delta, this.modelTranslations);
+    if (gpuMoved && !flatMoved && !instancedMoved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) this.bumpPickGeometryRevision();
+    return flatMoved || instancedMoved || gpuMoved;
   }
 
   /**
@@ -3075,7 +3082,7 @@ export class Scene {
     // Paint ids whose override predates their occurrences.
     for (const eid of lateOverriddenEids) {
       const rgba = this.instancedOverrideColors?.get(eid);
-      if (rgba) this.writeInstanceColor(device, eid, composeInstancedOverrideColor(rgba, this.instancedGhosted.has(eid), this.lastGhostAlpha));
+      if (rgba) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
     }
     // New occurrences default to flags=0 (visible). Force the next setInstancedVisibility
     // to recompute so an already-active isolate/hide also applies to geometry that
@@ -3287,7 +3294,7 @@ export class Scene {
     }
     let hasTransparent = false;
     for (const [eid, rgba] of next) {
-      this.writeInstanceColor(device, eid, composeInstancedOverrideColor(rgba, this.instancedGhosted.has(eid), this.lastGhostAlpha));
+      writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
       // Instanced occurrences are opaque by partition; only an override can drop alpha
       // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
       // the transparent instanced sub-pass only when something is actually translucent.
@@ -3346,17 +3353,16 @@ export class Scene {
     ghostExceptIds: ReadonlySet<number> | null | undefined,
     selectedIds: ReadonlySet<number> | null | undefined,
     ghostAlpha: number,
+    overrides?: ReadonlyMap<number, number> | null, // per-element alphas (#13179); an entry beats the ghost alpha, as on the flat path
   ): void {
     const device = this.instancedDevice;
     if (!device || this.instancedTemplates.length === 0) return;
 
     const { next, toFade, toRestore, changed } = planInstancedGhosting({
-      ghostExceptIds,
-      selectedIds,
-      instancedIds: this.instancedEntityMap.keys(),
+      ghostExceptIds, overrides, selectedIds,
+      instancedIds: this.instancedEntityMap,
       current: this.instancedGhosted,
       ghostAlpha,
-      lastGhostAlpha: this.lastGhostAlpha,
       dirty: this.instancedGhostDirty,
     });
     if (!changed) return;
@@ -3365,20 +3371,16 @@ export class Scene {
       // Back to whatever owns the colour now: an override if one is active,
       // otherwise the occurrence's baked colour.
       const override = this.instancedOverrideColors?.get(eid);
-      if (override) this.writeInstanceColor(device, eid, override);
-      else this.restoreInstanceColor(device, eid);
+      if (override) writeOccurrenceColor(this.occurrenceWriter, device, eid, override, undefined); else this.restoreInstanceColor(device, eid);
     }
 
     for (const eid of toFade) {
-      const override = this.instancedOverrideColors?.get(eid);
-      if (override) this.writeInstanceColor(device, eid, [override[0], override[1], override[2], ghostAlpha]);
-      else this.writeOriginalInstanceColors(device, eid, ghostAlpha);
+      writeOccurrenceColor(this.occurrenceWriter, device, eid, this.instancedOverrideColors?.get(eid), next.get(eid) ?? ghostAlpha);
     }
 
     this.instancedGhosted = next;
-    this.lastGhostAlpha = ghostAlpha;
     this.instancedGhostDirty = false;
-    this.instancedGhostTransparent = next.size > 0 && ghostAlpha < OPAQUE_ALPHA_CUTOFF;
+    this.instancedGhostTransparent = next.size > 0; // the plan keeps only alphas below OPAQUE_ALPHA_CUTOFF
   }
 
   /** Write the combined flag lane (selected | hidden) for every occurrence of `eid`
@@ -3609,10 +3611,10 @@ export class Scene {
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
   releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); }
-  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat or instanced piece, placements kept
+  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
-    this.destroyAllInstancedTemplates(); // templates own their buffers; freed slots are already-destroyed holes (no double-destroy)
+    this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); // templates & GPU batches own their buffers
     this.clearFlatGeometry(); freeSceneCodec(this);
   }
 
@@ -3653,7 +3655,6 @@ export class Scene {
     this.streamWork.clear(); freeSceneCodec(this);
     for (const mesh of this.meshes) destroyGpuResources(mesh);
     for (const batch of this.batchedMeshes) destroyGpuResources(batch);
-    this.gpuBatches.clear();
     for (const tm of this.texturedMeshes) {
       tm.vertexBuffer.destroy();
       tm.indexBuffer.destroy();
@@ -3872,7 +3873,7 @@ export class Scene {
     if (this.geometryReleased) {
       const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
       const cpu = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, boxes, hiddenIds, isolatedIds, clip);
-      return this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+      return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpu;
     }
 
     // Full triangle-level raycast with bounding-box pre-filter
@@ -3918,7 +3919,7 @@ export class Scene {
     }
 
     const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
-    return this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+    return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;
   }
 
   /**
@@ -3969,7 +3970,7 @@ export class Scene {
     const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
     const rect = { x0, y0, x1, y1 };
     const selected = selectBoundingBoxesInRect(boxes, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
-    this.gpuBatches.selectRectInto(selected, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
+    if (this.instancedVisible) this.gpuBatches.selectRectInto(selected, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
     return selected;
   }
 }

@@ -1342,9 +1342,6 @@ export class Renderer {
     private sectionOverlayBounds() {
         return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((bounds) => bounds ? [bounds] : []));
     }
-    /**
-     * Set model bounds (used when computing bounds from batches)
-     */
     setModelBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): void {
         this.modelBoundsTracker.set(bounds);
     }
@@ -1737,7 +1734,7 @@ export class Renderer {
         // stopped at the flat geometry: on a model whose facade is instanced,
         // the user asked to fade the building and got a solid facade standing
         // in front of a ghosted interior.
-        this.scene.setInstancedGhosting(options.ghostExceptIds ?? null, selectedExpressIds, ghostAlpha);
+        this.scene.setInstancedGhosting(options.ghostExceptIds ?? null, selectedExpressIds, ghostAlpha, options.transparencyOverrides);
         if (this._xrayAlpha === null || this._xrayAlphaEpoch !== this._partialBatchEpoch) {
             this._xrayAlpha = new XRayAlpha(options, selectedExpressIds);
             this._xrayAlphaEpoch = this._partialBatchEpoch;
@@ -1747,8 +1744,8 @@ export class Renderer {
         const alphaForBatch = (batch: AlphaBatchLike, fallback: number): number => xray.forBatch(batch, fallback);
 
         // Lens / Pset color overrides: when an entity has an override, force
-        // its base draw through the opaque pipeline — the only draws the
-        // entity colour table paints (#6076) — or an entity whose default
+        // its base draw through the opaque pipeline (unless the user faded it,
+        // #13179), where the colour table paints it (#6076), or an entity whose default
         // pipeline is transparent (IfcSpace, IfcOpeningElement, glass, …)
         // would never show it. See issue #677. Pure routing decision lives in
         // overlay-routing.ts and is unit-tested there.
@@ -1834,7 +1831,7 @@ export class Renderer {
                     alpha,
                     transparency,
                     mesh.expressId,
-                    colorOverrides,
+                    colorOverrides, xray.fades,
                 );
 
                 if (isTransparent) {
@@ -1851,11 +1848,7 @@ export class Renderer {
                 });
             }
 
-            // Write uniform data to each mesh's buffer BEFORE recording commands
-            // This ensures each mesh has its own color data
             const allMeshes = [...opaqueMeshes, ...transparentMeshes];
-
-            // Resolve the clip plane and the slider bounds it uses (#2425).
             const sectionFrame = resolveSectionPlaneFrame({
                 options,
                 batchedMeshes: this.scene.getBatchedMeshes(),
@@ -1868,15 +1861,8 @@ export class Renderer {
             const extraClipPlanes = sectionFrame.extraPlanes;
             const { bounds: frameBounds } = sectionFrame;
             this._sectionFrameInput = frameBounds && { primary: options.sectionPlane ?? null, extras: options.extraSectionPlanes ?? [], bounds: frameBounds, buildingRotation: options.buildingRotation };
-            // Section bounds are frame-local: their visible Gaussian union must
-            // never replace persistent fit bounds or discard annotation extents.
-            // Load/overlay paths own model + camera scene bounds; the Gaussian
-            // layer independently updates the camera's depth-only extent (#8564).
-
-            // Stash what we actually clipped this frame so the GPU picker mirrors it (section/crop-clipped
-            // geometry must be unpickable, not just hidden). `flipped` matches the mesh flags packed below;
-            // terrainClipY feeds sectionPlaneData too. Snapshot, don't alias the caller's arrays/object, so
-            // an in-place mutation after render() can't make pick() mirror a different cut.
+            // Keep section bounds frame-local; Gaussian depth and model fitting are independent (#8564).
+            // Snapshot the clip for picking so caller mutations cannot change what was rendered.
             this._activePickSection = sectionPlaneData?.enabled
                 ? {
                     normal: [...sectionPlaneData.normal] as [number, number, number],
@@ -2280,13 +2266,13 @@ export class Renderer {
                 const partialRequests = new PartialBatchRequests(
                     colorOverrides,
                     xray,
-                    (b) => this.scene.canPartitionBatch(b),
+                    (b) => this.scene.canPartitionBatch(b), xray.fades,
                 );
                 const partiallyVisibleBatches = partialRequests.items;
                 const route = (b: BatchedMesh, part: AlphaBatchLike | null): void => {
                     if (part) filtered.set(b, part);
                     const drawn = part ?? b;
-                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides) ? transparentBatches : opaqueBatches).push(b);
+                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides, xray.fades) ? transparentBatches : opaqueBatches).push(b);
                 };
 
                 // Discard-free / no-object-id twins when nothing clips (opaque-draw-variants.ts); clipBox.enabled = packClipBox's bit below.
@@ -2402,10 +2388,10 @@ export class Renderer {
                 packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, tpl, extraClipPlanes);
 
                 // Helper function to render a batch — patches color into the shared template.
-                // `paint` = a depth-writing opaque draw: colour overrides shade it from the
-                // entity colour table (#6076); transparent draws keep their own colour.
+                // Opaque draws shade colour overrides from the entity colour table (#6076).
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                const renderBatch = (batch: typeof allBatchedMeshes[0], paint = false) => {
+                // A transparent draw holding a user-faded id paints every deliberate colour in it, keeping alpha (#13179).
+                const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 
                     // Patch the per-batch colour, and the material its AUTHORED
@@ -2435,8 +2421,9 @@ export class Renderer {
                     tpl[58] = qz ? qz.min[2] : 0;
                     tpl[59] = qz ? qz.step : 0;
 
-                    const painted = paint && batchHasColorOverride(batch, colorOverrides, colorOverrideGen);
-                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true);
+                    const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
+                        && (!transparent || xray.holdsFade(drawnPart(batch)));
+                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit
                     this.uniformOverrideU32.fill(0);
@@ -2470,7 +2457,7 @@ export class Renderer {
                 sortOpaqueFrontToBack(opaqueBatches, this.camera.getPosition());
                 for (const batch of opaqueBatches) {
                     bindPipeline(pipeFor(batch, 'opaque'));
-                    renderBatch(batch, true);
+                    renderBatch(batch, false);
                 }
                 if (this.drawStream.engaged) {
                     tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY;
@@ -2667,7 +2654,7 @@ export class Renderer {
                             const isTransparent = shouldRouteBatchTransparent(
                                 alphaForBatch(subBatch, color[3]),
                                 batchEntities(subBatch),
-                                colorOverrides,
+                                colorOverrides, xray.fades,
                             );
                             if (isTransparent) {
                                 transparentSubBatches.push(subBatch);
@@ -2679,13 +2666,13 @@ export class Renderer {
                             // so culling punched holes (wall read hollow). See the
                             // full-batch path above.
                             bindPipeline(pipeFor(subBatch, 'opaque'));
-                            renderBatch(subBatch, true); // one draw call for the whole subset
+                            renderBatch(subBatch, false); // one draw call for the whole subset
                         }
                     }
                     if (transparentSubBatches.length > 0) holdGlass(true);
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
-                        renderBatch(subBatch);
+                        renderBatch(subBatch, true);
                     }
                 }
 
@@ -2731,7 +2718,7 @@ export class Renderer {
                 if (transparentBatches.length > 0) {
                     for (const batch of transparentBatches) {
                         bindPipeline(pipeFor(batch, 'transparent'));
-                        renderBatch(batch);
+                        renderBatch(batch, true);
                     }
                 }
 

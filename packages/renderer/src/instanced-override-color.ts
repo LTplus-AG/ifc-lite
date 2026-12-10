@@ -10,23 +10,34 @@
  * owns alpha: X-Ray is a stronger statement about visibility than a lens tint,
  * and the flat path resolves it the same way.
  *
- * It lives here because there are now two writers. `setInstancedColorOverrides`
- * applies it when the override changes, and `addInstancedShard` applies it to
- * occurrences that arrive AFTER an override was recorded (#3890) — a shard can
- * stream in long after the colour was chosen, and nothing re-derives the
- * overlay for it. Two copies of a composition rule held together by nothing but
- * proximity is how they drift.
+ * It lives here because several writers apply it: `setInstancedColorOverrides`
+ * when the override changes, `setInstancedGhosting` when the fade changes,
+ * device recovery, and `addInstancedShard` for occurrences that arrive AFTER an
+ * override was recorded (#3890) — a shard can stream in long after the colour
+ * was chosen, and nothing re-derives the overlay for it. Copies of a composition
+ * rule held together by nothing but proximity is how they drift.
  */
 
-export function composeInstancedOverrideColor(
-  rgba: readonly [number, number, number, number],
-  ghosted: boolean,
-  ghostAlpha: number,
-): [number, number, number, number] {
-  return ghosted ? [rgba[0], rgba[1], rgba[2], ghostAlpha] : [rgba[0], rgba[1], rgba[2], rgba[3]];
-}
+import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
 
 /** An occurrence's original colour at `alpha` (X-Ray fade of an un-overridden occurrence). */
 export function originalColorWithAlpha(color: readonly [number, number, number, number], alpha: number): Float32Array {
   return new Float32Array([color[0], color[1], color[2], alpha]);
+}
+
+/** The two colour writers an occurrence needs; `Scene` and the device-recovery host both have them. */
+export interface OccurrenceColorWriter {
+  writeInstanceColor(device: GPUDevice, eid: number, color: readonly [number, number, number, number]): void;
+  writeOriginalInstanceColors(device: GPUDevice, eid: number, alpha: number): void;
+}
+
+/** Write an occurrence's override under its fade, else its original colour at the fade; nothing when neither is set. */
+export function writeOccurrenceColor(
+  writer: OccurrenceColorWriter, device: GPUDevice, eid: number,
+  override: readonly [number, number, number, number] | undefined, fade: number | undefined,
+): void {
+  // A faded occurrence drops a ghost-tier colour and shows its own, as the flat path does (#13179).
+  if (override && (fade === undefined || override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA)) {
+    writer.writeInstanceColor(device, eid, fade === undefined ? override : [override[0], override[1], override[2], fade]);
+  } else if (fade !== undefined) writer.writeOriginalInstanceColors(device, eid, fade);
 }

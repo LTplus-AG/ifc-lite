@@ -30,6 +30,7 @@ import { HARNESS_INIT } from './huge-geometry-page.mjs';
 import { shownFrames } from './huge-geometry-report.mjs';
 
 export const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, '');
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 export const VIEWPORT = Object.freeze({ width: 1600, height: 900 });
 /** `ifc-gpu-check`'s Pop launch (IFC_GPU_CHROME_ARGS) plus the high-performance adapter pin. */
 export const DEFAULT_GPU_ARGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan'];
@@ -71,6 +72,24 @@ export function gpuArgs() {
     '--no-first-run', '--hide-scrollbars', '--enable-precise-memory-info'];
 }
 
+/** Race an operation against a Node-side deadline, closing only its owning context on expiry. */
+async function withLoadDeadline(operation, { timeoutMs, context, onTimeout = () => {} }) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`load timeout must be positive and at most ${MAX_TIMEOUT_MS} ms`);
+  }
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      const result = { ok: false, timedOut: `hard per-load timeout after ${Math.round(timeoutMs / 1000)} s`, harnessTimeout: true };
+      onTimeout();
+      void Promise.resolve().then(() => context.close()).catch(() => {});
+      resolve(result);
+    }, timeoutMs);
+  });
+  try { return await Promise.race([Promise.resolve().then(operation), timeout]); }
+  finally { clearTimeout(timer); }
+}
+
 /**
  * `HUGE_GEOMETRY_GLOBALS="__IFC_LITE_X=1,__IFC_LITE_Y=0"` sets viewer perf
  * globals before boot, so one build can A/B a runtime flag (spike lanes).
@@ -93,6 +112,12 @@ export async function launchGpu({ viewport = VIEWPORT, extraInit = [] } = {}) {
   const context = browser
     ? await browser.newContext({ viewport })
     : await chromium.launchPersistentContext(profileDir, { headless: true, viewport, args: gpuArgs(), timeout: 60000 });
+  const owned = browser ? null : trackChromeProcesses(profileDir);
+  owned?.();
+  const closeContext = () => {
+    owned?.();
+    return context.close();
+  };
   const shared = `globalThis.__hgShownFrames = ${shownFrames.toString()};`; // the report's frame filter, for live HUDs
   for (const script of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT, shared, ...pageGlobalsInit(), ...extraInit]) await context.addInitScript(script);
   const page = context.pages()[0] ?? await context.newPage();
@@ -101,32 +126,74 @@ export async function launchGpu({ viewport = VIEWPORT, extraInit = [] } = {}) {
   page.on('pageerror', (e) => events.pageErrors.push(String(e).slice(0, 2000)));
   page.on('crash', () => { events.crashed = true; });
   page.on('close', () => { events.closed = true; });
-  return { context, page, profileDir, events, version: (browser ?? context.browser())?.version() ?? null, windowsPaths: Boolean(cdpUrl),
+  return { context, page, profileDir, events, closeContext, version: (browser ?? context.browser())?.version() ?? null, windowsPaths: Boolean(cdpUrl),
     async close() {
-      try { await bounded(context.close(), 30000, 'browser close'); }
+      try { await bounded(closeContext(), 30000, 'browser close'); }
       catch (err) { console.warn(`huge-geometry: browser close: ${err.message}`); }
+      const contextLeaked = browser ? browser.contexts().includes(context) : false;
       // A CDP-attached browser stays up for the next run: close() only disconnects it, which lets node exit.
       if (browser) { try { await browser.close(); } catch (err) { console.warn(`huge-geometry: CDP disconnect: ${err.message}`); } }
+      const deadline = Date.now() + 5000;
+      let leakedPids = owned?.() ?? [];
+      while (leakedPids.length && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        leakedPids = owned?.() ?? [];
+      }
+      if (contextLeaked || leakedPids.length) {
+        console.error(`huge-geometry: Chrome leak for owned profile ${profileDir}: ${contextLeaked ? 'CDP context survived close' : leakedPids.join(',')}`);
+        return { contextLeaked, leakedPids, profileDir };
+      }
       rmSync(profileDir, { recursive: true, force: true });
+      return { contextLeaked: false, leakedPids, profileDir };
     } };
 }
 
-/** The profile's browser process(es) plus every descendant (headless children do not name the profile). */
-export function chromeTree(profileDir) {
-  const roots = new Set(chromePids(profileDir));
-  if (!roots.size) return [];
-  const parent = new Map();
+function readProcessTable() {
+  const processes = new Map();
   for (const entry of readdirSync('/proc')) {
     if (!/^\d+$/.test(entry)) continue;
-    try { parent.set(Number(entry), Number(readFileSync(`/proc/${entry}/stat`, 'utf8').split(') ')[1].split(' ')[1])); }
-    catch { /* exited between readdir and read */ }
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+      processes.set(Number(entry), { state: fields[0], parent: Number(fields[1]), group: Number(fields[2]), start: fields[19] });
+    } catch { /* exited between readdir and read */ }
   }
-  const tree = new Set(roots);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [pid, ppid] of parent) if (!tree.has(pid) && tree.has(ppid)) { tree.add(pid); grew = true; }
-  }
-  return [...tree];
+  return processes;
+}
+
+/** Remember observed process identities and dedicated browser groups across reparenting. */
+export function trackChromeProcesses(profileDir, sample = readProcessTable, roots = chromePids) {
+  const owned = new Map();
+  const groups = new Set();
+  const scan = () => {
+    const table = sample();
+    for (const [pid, start] of owned) if (table.get(pid)?.start !== start) owned.delete(pid);
+    for (const pid of roots(profileDir)) {
+      const process = table.get(pid);
+      if (!process) continue;
+      owned.set(pid, process.start);
+      if (process.group === pid) groups.add(pid);
+    }
+    for (const group of groups) {
+      if (table.has(group) && !owned.has(group)) groups.delete(group);
+      else if (![...table.values()].some((process) => process.group === group)) groups.delete(group);
+    }
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [pid, process] of table) {
+        if (owned.has(pid) || !(owned.has(process.parent) || groups.has(process.group))) continue;
+        owned.set(pid, process.start);
+        grew = true;
+      }
+    }
+    return [...owned.keys()].filter((pid) => table.get(pid)?.state !== 'Z');
+  };
+  return scan;
+}
+
+/** The profile's browser process(es) plus every descendant. */
+export function chromeTree(profileDir) {
+  return trackChromeProcesses(profileDir)();
 }
 
 const processType = (pid) => {
@@ -204,56 +271,65 @@ const deviceLossLine = (lines) => lines.find((l) => DEVICE_LOSS_PATTERNS.some((r
  */
 export async function loadModel(session, baseUrl, files, { timeoutMs, url = null }) {
   const { page, context, events } = session;
-  await openViewerPage(context, url ?? `${baseUrl}/?perfTrace=1`);
-  const adapter = await page.evaluate(async () => {
-    const a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
-    if (!a) return null;
-    const i = a.info ?? {};
-    return { vendor: i.vendor ?? '', architecture: i.architecture ?? '', description: i.description ?? '', fallback: a.isFallbackAdapter ?? i.isFallbackAdapter ?? null };
-  });
-  if (isSoftwareAdapter(adapter)) throw Object.assign(new Error(`software or missing WebGPU adapter: ${JSON.stringify(adapter)}`), { fatal: true });
-  const started = Date.now();
-  let settled = false, continued = 0;
-  // Windows Chrome (PC, CDP) reads uploads by Windows path, and Playwright stats paths on the Node
-  // side, so set the converted paths on the input straight through CDP.
-  let target = page;
-  if (session.windowsPaths) {
-    const winFiles = files.map((f) => execFileSync('wslpath', ['-w', f], { encoding: 'utf8' }).trim());
-    const cdp = await context.newCDPSession(page);
-    target = { evaluate: page.evaluate.bind(page), waitForFunction: page.waitForFunction.bind(page),
-      locator: (selector) => ({ setInputFiles: async () => {
-        const { result } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
-        await cdp.send('DOM.setFileInputFiles', { files: winFiles, objectId: result.objectId });
-      } }) };
-  }
-  const loading = openAndWaitInteractive(target, files, { timeoutMs }).then((v) => { settled = true; return { ok: true, value: v }; },
-    (err) => { settled = true; return { ok: false, error: err }; });
-  const watchdog = (async () => {
-    while (!settled) {
-      await new Promise((r) => setTimeout(r, 1000));
-      if (settled) return null;
-      if (events.crashed || events.closed) return { ok: false, crashed: true };
-      const lost = deviceLossLine(events.console);
-      if (lost) return { ok: false, deviceLost: lost };
-      let snap = null;
-      try { snap = await withTimeout(page.evaluate(PAGE_PROBE), 5000, () => null); }
-      catch (err) { if (events.crashed || events.closed) return { ok: false, crashed: true }; console.warn(`huge-geometry: probe: ${err.message}`); }
-      if (snap?.error) return { ok: false, storeError: snap.error, snap };
-      if (snap) session.lastSnap = snap;
-      const dialog = page.locator('[role=dialog],[role=alertdialog]').filter({ hasText: MEMORY_WARNING });
-      // Bounded: on a starved page an unbounded locator call held this loop (and the timeout below) for 30+ minutes.
-      if (await withTimeout(dialog.count().catch(() => 0), 5000, () => 0)) {
-        await dialog.first().locator('button').filter({ hasText: DIALOG_BUTTONS.continue }).first().click({ timeout: 10000 })
-          .catch((err) => console.warn(`huge-geometry: memory dialog: ${err.message}`));
-        continued++;
-      }
-      if (Date.now() - started > timeoutMs) return { ok: false, timedOut: `not interactive after ${Math.round(timeoutMs / 1000)} s; open spans: ${(session.lastSnap?.openSpans ?? []).join(', ')}` };
+  let started = Date.now();
+  let adapter = null, settled = false, deadlineExpired = false, continued = 0;
+  const first = await withLoadDeadline(async () => {
+    await openViewerPage(context, url ?? `${baseUrl}/?perfTrace=1`);
+    if (deadlineExpired) return null;
+    adapter = await page.evaluate(async () => {
+      const a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+      if (!a) return null;
+      const i = a.info ?? {};
+      return { vendor: i.vendor ?? '', architecture: i.architecture ?? '', description: i.description ?? '', fallback: a.isFallbackAdapter ?? i.isFallbackAdapter ?? null };
+    });
+    if (deadlineExpired) return null;
+    if (isSoftwareAdapter(adapter)) throw Object.assign(new Error(`software or missing WebGPU adapter: ${JSON.stringify(adapter)}`), { fatal: true });
+    started = Date.now();
+    // Windows Chrome (PC, CDP) reads uploads by Windows path, and Playwright stats paths on the Node
+    // side, so set the converted paths on the input straight through CDP.
+    let target = page;
+    if (session.windowsPaths) {
+      const winFiles = files.map((f) => execFileSync('wslpath', ['-w', f], { encoding: 'utf8' }).trim());
+      const cdp = await context.newCDPSession(page);
+      target = { evaluate: page.evaluate.bind(page), waitForFunction: page.waitForFunction.bind(page),
+        locator: (selector) => ({ setInputFiles: async () => {
+          const { result } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+          await cdp.send('DOM.setFileInputFiles', { files: winFiles, objectId: result.objectId });
+        } }) };
     }
-    return null;
-  })();
-  const first = await Promise.race([loading, watchdog.then((w) => w ?? loading)]);
+    if (deadlineExpired) return null;
+    const loading = openAndWaitInteractive(target, files, { timeoutMs }).then((v) => { settled = true; return { ok: true, value: v }; },
+      (err) => { settled = true; return { ok: false, error: err }; });
+    const watchdog = (async () => {
+      while (!settled && !deadlineExpired) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (settled || deadlineExpired) return null;
+        if (events.crashed || events.closed) return { ok: false, crashed: true };
+        const lost = deviceLossLine(events.console);
+        if (lost) return { ok: false, deviceLost: lost };
+        let snap = null;
+        try { snap = await withTimeout(page.evaluate(PAGE_PROBE), 5000, () => null); }
+        catch (err) { if (events.crashed || events.closed) return { ok: false, crashed: true }; console.warn(`huge-geometry: probe: ${err.message}`); }
+        if (deadlineExpired) return null;
+        if (snap?.error) return { ok: false, storeError: snap.error, snap };
+        if (snap) session.lastSnap = snap;
+        const dialog = page.locator('[role=dialog],[role=alertdialog]').filter({ hasText: MEMORY_WARNING });
+        // Bounded: on a starved page an unbounded locator call held this loop (and the timeout below) for 30+ minutes.
+        if (await withTimeout(dialog.count().catch(() => 0), 5000, () => 0)) {
+          await dialog.first().locator('button').filter({ hasText: DIALOG_BUTTONS.continue }).first().click({ timeout: 10000 })
+            .catch((err) => console.warn(`huge-geometry: memory dialog: ${err.message}`));
+          continued++;
+        }
+        if (Date.now() - started > timeoutMs) return { ok: false, timedOut: `not interactive after ${Math.round(timeoutMs / 1000)} s; open spans: ${(session.lastSnap?.openSpans ?? []).join(', ')}` };
+      }
+      return null;
+    })();
+    return Promise.race([loading, watchdog.then((w) => w ?? loading)]);
+  }, { timeoutMs, context: { close: session.closeContext ?? (() => context.close()) }, onTimeout: () => { deadlineExpired = true; } });
   const out = { adapter, memoryDialogContinued: continued, wallMs: Date.now() - started };
   if (first.ok) return { ...out, ok: true, timings: first.value };
+  if (first.harnessTimeout || first.timedOut) return { ...out, ok: false,
+    failure: { kind: 'harness-load-timeout', detail: first.timedOut }, notices: [], lastSnap: session.lastSnap ?? null };
   // Bounded: after a timeout the page's main thread may still be blocked.
   const notices = await withTimeout(page.evaluate(NOTICES).catch(() => []), 10000, () => []);
   // A rejected load is a timeout only when it says so (a destroyed context or an upload failure is not).

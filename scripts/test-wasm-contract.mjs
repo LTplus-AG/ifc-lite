@@ -9,34 +9,17 @@
  * Focus on structural invariants, not exact values.
  */
 
-import { runSkipVoidsContracts } from './lib/wasm-skip-voids-contracts.mjs';
-import { runColdLoadContracts } from './lib/wasm-cold-load-contracts.mjs';
-import { readFileSync, existsSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import gltfValidator from 'gltf-validator';
 import {
-  initSync,
-  IfcAPI,
-  Contours2D,
-  union2d,
-  difference2d,
-  intersection2d,
-  resolve2d,
-  meshOutline2d,
-  splitMeshByZones,
-} from '../packages/wasm/pkg/ifc-lite.js';
-import { parseMeshesViaPrePass } from './lib/mesh-via-prepass.mjs';
-import { runPrepassClassBoundaryTests } from './lib/prepass-class-boundary.mjs';
-import { runShardRefusalBoundaryTests } from './lib/shard-refusal-boundary.mjs';
-import { runClassToggleShardContract } from './lib/class-toggle-shard-contract.mjs';
-import { runOverlayFrameContracts } from './lib/wasm-overlay-frame-contracts.mjs';
-import { runRtcPrecisionContracts } from './lib/wasm-rtc-precision-contracts.mjs';
-import { finishContractRun } from './lib/wasm-landxml-contracts.mjs';
-import { runEarlyContracts } from './lib/wasm-early-contracts.mjs';
-import { runScanOutlineContracts } from './lib/wasm-scan-outline-contracts.mjs';
-import * as pipelineContracts from './lib/wasm-pipeline-diagnostics-contracts.mjs';
+  MIN_FULL_CONTRACT_TESTS,
+  checkWasmRuntimePreflight,
+  createContractRunner,
+  fixtureAvailable,
+} from './wasm-contract/harness.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, '..');
 const FIXTURES_DIR = join(ROOT_DIR, 'tests/models');
@@ -57,64 +40,77 @@ const FIXTURES_HINT = 'run `pnpm fixtures`';
 
 console.log('🧪 WASM API Contract Tests\n');
 
-// Per AGENTS.md §Test fixtures: skip cleanly (exit 0) when fixtures or
-// the wasm runtime aren't on disk, pointing at the command that fixes it.
-const WASM_BIN = join(ROOT_DIR, 'packages/wasm/pkg/ifc-lite_bg.wasm');
-if (!existsSync(WASM_BIN)) {
-  console.log('⚠️  wasm runtime missing — run `bash scripts/build-wasm.sh`. Skipping.');
+// Per AGENTS.md §Test fixtures: skip cleanly (exit 0) BEFORE importing the
+// wasm package or any suite module that depends on built dist/ outputs.
+const preflight = checkWasmRuntimePreflight(ROOT_DIR);
+if (!preflight.ready) {
+  console.log(preflight.message);
   process.exit(0);
 }
-/** Whether a fixture is present, warning once (naming what is skipped) when it is not. */
-function fixtureAvailable(path, what, skipped) {
-  if (existsSync(path)) return true;
-  console.log(`⚠️  ${what} fixture missing — run \`pnpm fixtures\`. ${skipped} will be skipped.`);
-  return false;
-}
+
+const [
+  wasmMod,
+  { runSkipVoidsContracts },
+  { runColdLoadContracts },
+  { parseMeshesViaPrePass },
+  { runPrepassClassBoundaryTests },
+  { runShardRefusalBoundaryTests },
+  { runClassToggleShardContract },
+  { runOverlayFrameContracts },
+  { runRtcPrecisionContracts },
+  { finishContractRun },
+  { runEarlyContracts },
+  { runScanOutlineContracts },
+  pipelineContracts,
+  { runExportAndGltfContracts },
+  { run2dAndZoneContracts },
+] = await Promise.all([
+  import('../packages/wasm/pkg/ifc-lite.js'),
+  import('./lib/wasm-skip-voids-contracts.mjs'),
+  import('./lib/wasm-cold-load-contracts.mjs'),
+  import('./lib/mesh-via-prepass.mjs'),
+  import('./lib/prepass-class-boundary.mjs'),
+  import('./lib/shard-refusal-boundary.mjs'),
+  import('./lib/class-toggle-shard-contract.mjs'),
+  import('./lib/wasm-overlay-frame-contracts.mjs'),
+  import('./lib/wasm-rtc-precision-contracts.mjs'),
+  import('./lib/wasm-landxml-contracts.mjs'),
+  import('./lib/wasm-early-contracts.mjs'),
+  import('./lib/wasm-scan-outline-contracts.mjs'),
+  import('./lib/wasm-pipeline-diagnostics-contracts.mjs'),
+  import('./wasm-contract/export-gltf-contracts.mjs'),
+  import('./wasm-contract/2d-zone-contracts.mjs'),
+]);
+
+const {
+  initSync,
+  IfcAPI,
+  Contours2D,
+  union2d,
+  difference2d,
+  intersection2d,
+  resolve2d,
+  meshOutline2d,
+  splitMeshByZones,
+} = wasmMod;
+
 const COLUMN_AVAILABLE = existsSync(COLUMN_IFC);
 const GEOREF_AVAILABLE = fixtureAvailable(GEOREF_IFC, 'georef', 'Georef tests');
 const LAYERED_AVAILABLE = fixtureAvailable(LAYERED_IFC, 'layered-wall', 'geometryClass pin');
 const SPACES_AVAILABLE = fixtureAvailable(SPACES_IFC, 'spaces', 'Energy-model tests');
 
 console.log('📦 Loading WASM...');
-const wasmBuffer = readFileSync(WASM_BIN);
+const wasmBuffer = readFileSync(preflight.wasmBin);
 const ownershipWasmExports = initSync(wasmBuffer);
 console.log('✅ WASM initialized\n');
 
 const columnContent = COLUMN_AVAILABLE ? readFileSync(COLUMN_IFC, 'utf-8') : '';
 const api = new IfcAPI();
-let passed = 0;
-let failed = 0;
-let skipped = 0;
+const { test, skip, drainAndFinish } = createContractRunner();
+
 runSkipVoidsContracts({ test, skip, IfcAPI });
 assert.equal(typeof pipelineContracts.runBudgetRefusalContract, 'function', '#9268 budget WASM contract exists');
 pipelineContracts.runBudgetRefusalContract({ IfcAPI, test });
-
-/**
- * A test (or a whole fixture-gated block of them) that did NOT run.
- *
- * Registering nothing used to be indistinguishable from passing: a missing
- * fixture simply took the assertions out of the run and the summary reported a
- * silently smaller `passed`, which reads as success. Every skip is now named on
- * stdout AND carried into the tally, so "78 passed, 0 failed, 3 skipped" says
- * out loud that less was tested than the run claims to cover.
- */
-function skip(name, reason) {
-  console.log(`  \u23ed\ufe0f  SKIP ${name}`);
-  console.log(`     ${reason}`);
-  skipped++;
-}
-
-function test(name, fn) {
-  try {
-    fn();
-    console.log(`  ✅ ${name}`);
-    passed++;
-  } catch (error) {
-    console.log(`  ❌ ${name}`);
-    console.log(`     ${error.message}`);
-    failed++;
-  }
-}
 runEarlyContracts({ IfcAPI, api, test, skip, root: ROOT_DIR });
 runScanOutlineContracts({ test }); // #6871, fixture-free
 (await import('./lib/wasm-step-page-contracts.mjs')).runStepPageContracts(api, test); // #7540, fixture-free: must precede unrelated fixture early-exit.
@@ -125,8 +121,8 @@ await (await import('./lib/rhino-export-contract.mjs')).runRhinoExportContracts(
 (await import('./lib/usd-export-contract.mjs')).runUsdExportContracts(api, test, skip, ROOT_DIR);
 if (!COLUMN_AVAILABLE) {
   skip('IFC-backed WASM contracts', `column fixture missing — ${FIXTURES_HINT}`);
-  finishContractRun(api, passed, failed, skipped);
-  process.exit(failed > 0 ? 1 : 0);
+  const summary = await drainAndFinish({ api, minExecuted: 1, finish: finishContractRun });
+  process.exit(summary.exitCode);
 }
 // ===== IfcAPI initialization =====
 console.log('📋 IfcAPI initialization');
@@ -784,149 +780,15 @@ test('should handle truncated IFC content gracefully', () => {
   }
 });
 
-// ===== export boundary (Rust ifc-lite-export) =====
-console.log('\n📋 export (exportGlb)');
-
-// A real GLB from the column fixture (also the KMZ packer's input). `isolated` undefined = no filter (#4328).
-const glbBytes = api.exportGlb(new TextEncoder().encode(columnContent), false, new Uint32Array(), undefined, '');
-test('exportGlb: an empty isolation array is an ACTIVE filter and fails closed (NO_RENDER_GEOMETRY), not "no filter"', () =>
-  assert.throws(() => api.exportGlb(new TextEncoder().encode(columnContent), false, new Uint32Array(), new Uint32Array(), ''), /NO_RENDER_GEOMETRY/));
-
-test('exportGlb returns a binary glTF (GLB magic "glTF") with real meshes', () => {
-  assert.ok(glbBytes instanceof Uint8Array, 'GLB should be a Uint8Array');
-  assert.ok(glbBytes.length > 20, 'GLB should be non-trivial');
-  assert.deepEqual(Array.from(glbBytes.slice(0, 4)), [0x67, 0x6c, 0x54, 0x46]); // "glTF"
-  // Guard that the export carried geometry. The IFC source must cross the boundary
-  // as a Uint8Array; arriving empty (e.g. a string coerced to zero bytes), the GLB
-  // would still be structurally valid yet declare zero meshes — caught here.
-  const dv = new DataView(glbBytes.buffer, glbBytes.byteOffset, glbBytes.byteLength);
-  const jsonLen = dv.getUint32(12, true);
-  const gltf = JSON.parse(Buffer.from(glbBytes.buffer, glbBytes.byteOffset + 20, jsonLen).toString('utf-8'));
-  assert.ok(Array.isArray(gltf.meshes) && gltf.meshes.length > 0, 'GLB should declare meshes');
-});
-
-(await import('./lib/wasm-glb-element-node-contracts.mjs')).runGlbElementNodeContracts(api, test, assert, columnContent, glbBytes); // #9011
-// exportGlbFromMeshes assembles a GLB straight from flattened mesh arrays (the viewer's
-// GPU meshes) and fails closed on malformed counts — exercised HERE through the real wasm
-// boundary, since the Rust-level tests can't prove the JS throw contract.
-const fromMeshesGlb = api.exportGlbFromMeshes(
-  new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
-  new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-  new Uint32Array([0, 1, 2]),
-  new Uint32Array([3]), new Uint32Array([3]),
-  new Float32Array([0.5, 0.5, 0.5, 1]), new Float64Array([0, 0, 0]), new Uint32Array([1]),
-  false, true, false,
-);
-
-test('exportGlbFromMeshes returns a GLB for valid flattened meshes', () => {
-  assert.ok(fromMeshesGlb instanceof Uint8Array && fromMeshesGlb.length > 20, 'valid meshes produce a GLB');
-  assert.deepEqual(Array.from(fromMeshesGlb.slice(0, 4)), [0x67, 0x6c, 0x54, 0x46]); // "glTF"
-});
-
-test('exportGlbFromMeshes fails closed on malformed inputs (MALFORMED_MESH_INPUT)', () => {
-  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-  const fullNormals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
-  const indices = new Uint32Array([0, 1, 2]);
-  const vc = new Uint32Array([3]);
-  const color = new Float32Array([0.5, 0.5, 0.5, 1]);
-  const origin = new Float64Array([0, 0, 0]);
-  const ids = new Uint32Array([1]);
-  const startsWithMalformed = (e) => e instanceof Error && e.message.startsWith('MALFORMED_MESH_INPUT');
-
-  // Short normals (6 floats, mesh needs 9): the mesh would silently vanish.
-  assert.throws(
-    () => api.exportGlbFromMeshes(
-      positions, new Float32Array([0, 0, 1, 0, 0, 1]), indices, vc, new Uint32Array([3]),
-      color, origin, ids, false, true, false,
-    ),
-    startsWithMalformed,
-    'short normals must throw MALFORMED_MESH_INPUT',
-  );
-
-  // Fewer index_counts than declared meshes (0 entries for 1 mesh).
-  assert.throws(
-    () => api.exportGlbFromMeshes(
-      positions, fullNormals, indices, vc, new Uint32Array([]),
-      color, origin, ids, false, true, false,
-    ),
-    startsWithMalformed,
-    'missing index_counts must throw MALFORMED_MESH_INPUT',
-  );
-});
-
-// ===== glTF spec conformance (Khronos glTF-Validator) =====
-//
-// Until this block existed, nothing anywhere in the repo checked our glTF
-// against the *format*: the only reader of a GLB we write is our own
-// `parseGLB` (`packages/export/src/glb.ts`), and a writer and a reader that
-// agree with each other prove nothing about the spec — the same self-round-trip
-// shape that hid live defects in other formats. `rust/export/src/gltf_tests.rs`
-// even NAMES glTF-Validator in a comment describing what it would report,
-// without ever invoking it.
-//
-// `gltf-validator` is the Khronos reference implementation, shipped as a
-// self-contained Dart-to-JS bundle (~400 KB, no native deps, no network at
-// runtime), so it runs right here on the bytes the REAL wasm exporter just
-// produced. It is deliberately pinned to an exact version: the validator's
-// output IS the assertion, and a floating range would let a new rule turn this
-// lane red on unchanged output — or silently stop enforcing one.
-console.log('\n📋 glTF conformance (Khronos glTF-Validator)');
-
-async function validateGlb(bytes, uri) {
-  return gltfValidator.validateBytes(new Uint8Array(bytes), {
-    uri,
-    maxIssues: 100,
-    // Every buffer we emit is GLB-embedded. A request for an external resource
-    // would itself be the defect (a URI the artifact cannot satisfy), so reject
-    // rather than resolve one and let it surface as an unresolved-reference issue.
-    externalResourceFunction: (u) =>
-      Promise.reject(new Error(`unexpected external resource request: ${u}`)),
-  });
-}
-
-/** Fail on ERROR (severity 0) *and* WARNING (severity 1), quoting the validator verbatim. */
-function assertClean(report, label) {
-  const { numErrors, numWarnings, messages } = report.issues;
-  const detail = messages
-    .filter((m) => m.severity <= 1)
-    .map((m) => `\n       [${m.severity === 0 ? 'ERROR' : 'WARNING'}] ${m.code} ${m.pointer} :: ${m.message}`)
-    .join('');
-  assert.equal(
-    numErrors + numWarnings,
-    0,
-    `${label}: glTF-Validator reported ${numErrors} error(s), ${numWarnings} warning(s):${detail}`,
-  );
-}
-
-const glbReport = await validateGlb(glbBytes, 'exportGlb.glb');
-const fromMeshesReport = await validateGlb(fromMeshesGlb, 'exportGlbFromMeshes.glb');
-
-test('exportGlb output is spec-conformant glTF 2.0 (0 errors, 0 warnings)', () => {
-  assertClean(glbReport, 'exportGlb');
-});
-
-// A clean report over an EMPTY artifact is the "check that cannot fail" trap:
-// the validator is perfectly happy with a GLB that declares no geometry, so a
-// silently-empty export would read as a pass above. Pin what it actually saw.
-test('the validator saw real geometry, not a vacuously clean empty GLB', () => {
-  assert.equal(glbReport.info.version, '2.0', 'asset.version');
-  assert.ok(glbReport.info.drawCallCount > 0, `drawCallCount was ${glbReport.info.drawCallCount}`);
-  assert.ok(
-    glbReport.info.totalTriangleCount > 0,
-    `totalTriangleCount was ${glbReport.info.totalTriangleCount}`,
-  );
-  assert.ok(
-    glbReport.info.totalVertexCount >= 3,
-    `totalVertexCount was ${glbReport.info.totalVertexCount}`,
-  );
-});
-
-// The from-meshes entry point is a SEPARATE assembler (rust/export/src/gltf/from_meshes.rs)
-// reachable from the viewer's `exportGlbFromMeshes`; validating only the
-// from-bytes path would leave it as unvalidated as before.
-test('exportGlbFromMeshes output is spec-conformant glTF 2.0 (0 errors, 0 warnings)', () => {
-  assertClean(fromMeshesReport, 'exportGlbFromMeshes');
-  assert.equal(fromMeshesReport.info.totalTriangleCount, 1, 'the one triangle handed in');
+await runExportAndGltfContracts({
+  api,
+  columnContent,
+  rootDir: ROOT_DIR,
+  spacesAvailable: SPACES_AVAILABLE,
+  spacesIfc: SPACES_IFC,
+  fixturesHint: FIXTURES_HINT,
+  test,
+  skip,
 });
 
 // ===== schema-local keywords keep their exact type across WASM (#4203) =====
@@ -1360,87 +1222,6 @@ if (LAYERED_AVAILABLE) {
     `${LAYERED_IFC} missing — ${FIXTURES_HINT}`);
 }
 
-// ===== energy-model boundary (exportHbjson / exportDfjson) =====
-//
-// The TypeScript suites mock `GeometryProcessor`, so they cannot catch a
-// binding that is missing from the built runtime or returns the wrong shape.
-// These call the real wasm boundary.
-if (SPACES_AVAILABLE) {
-  console.log('\n📋 energy model (exportHbjson / exportDfjson)');
-  // Read as BYTES, never through a UTF-8 string. STEP/IFC files are routinely
-  // ISO-8859-1, and decoding one as UTF-8 turns every invalid sequence into U+FFFD
-  // — which `TextEncoder.encode` then re-emits as 3 different bytes (0xFC 'ü'
-  // becomes EF BF BD), changing both the content and the length. Handing that to a
-  // REAL-boundary contract test defeats its whole purpose. `readFileSync` without
-  // an encoding already returns a Buffer, which is a Uint8Array.
-  const spacesBytes = new Uint8Array(readFileSync(SPACES_IFC));
-
-  test('exportDfjson returns a Dragonfly Model JSON string across the real boundary', () => {
-    const raw = api.exportDfjson(spacesBytes, 'contract-df');
-    assert.equal(typeof raw, 'string', 'DFJSON should cross the boundary as a string');
-    const model = JSON.parse(raw);
-    assert.equal(model.type, 'Model', 'top-level type discriminator');
-    assert.equal(model.units, 'Meters');
-    assert.equal(model.identifier, 'contract-df', 'the supplied name rides through');
-    assert.ok(Array.isArray(model.buildings), 'buildings must be an array');
-    const room2ds = model.buildings.flatMap((b) => (b.unique_stories ?? []).flatMap((s) => s.room_2ds ?? []));
-    assert.ok(room2ds.length > 0, 'the spaces fixture must yield Room2Ds, else the per-room checks below are vacuous');
-    assert.ok(typeof model.version === 'string' && model.version.length > 0);
-    // Every emitted Room2D must carry the fields Dragonfly requires; a plate
-    // with a missing height or an empty boundary is schema-invalid downstream.
-    for (const b of model.buildings) {
-      for (const s of b.unique_stories ?? []) {
-        assert.equal(s.type, 'Story');
-        for (const r of s.room_2ds ?? []) {
-          assert.equal(r.type, 'Room2D');
-          assert.ok(Array.isArray(r.floor_boundary) && r.floor_boundary.length >= 3);
-          assert.ok(Number.isFinite(r.floor_height), 'floor_height must be finite');
-          assert.ok(Number.isFinite(r.floor_to_ceiling_height) && r.floor_to_ceiling_height > 0);
-        }
-      }
-    }
-  });
-
-  test('exportHbjson returns Honeybee JSON bytes across the real boundary', () => {
-    const out = api.exportHbjson(spacesBytes, 'contract-hb');
-    assert.ok(out instanceof Uint8Array, 'HBJSON should cross the boundary as bytes');
-    const model = JSON.parse(new TextDecoder().decode(out));
-    assert.ok(Array.isArray(model.rooms), 'Honeybee model must declare a rooms array');
-  });
-} else {
-  skip('energy model (exportHbjson / exportDfjson)',
-    `${SPACES_IFC} missing — ${FIXTURES_HINT}`);
-}
-
-// ===== IFCX export boundary (git-tracked hello-wall) =====
-const HELLO_WALL = join(ROOT_DIR, 'apps/landing/samples/hello-wall.ifc');
-if (existsSync(HELLO_WALL)) {
-  const wallBytes = new Uint8Array(readFileSync(HELLO_WALL));
-  // ===== IFCX header, across the language boundary =====
-  // The Rust exporter and the TypeScript writers each hold their own copy of
-  // the version value (`IFCX_VERSION` in rust/export/src/ifc5.rs, and in
-  // @ifc-lite/data re-exported by @ifc-lite/ifcx). Nothing else would notice
-  // them drifting: `parseIfcx` accepts any value containing the substring
-  // `ifcx`, case-insensitively, which is exactly why six call sites said
-  // `ifcx_alpha` and a seventh said `IFCX-1.0` for months without a symptom.
-  //
-  // Pinned to the literal rather than imported: this script runs on plain node
-  // against the built wasm, and asserting "Rust used its own constant" would
-  // pass even if that constant changed. Update BOTH sides and this line.
-  test('exportIfcx stamps the agreed header.ifcxVersion (pins Rust to the TS constant)', () => {
-    const ifcxBytes = api.exportIfcx(wallBytes);
-    assert.ok(ifcxBytes instanceof Uint8Array, 'IFCX should be a Uint8Array');
-    const header = JSON.parse(new TextDecoder().decode(ifcxBytes)).header;
-    assert.equal(header.ifcxVersion, 'ifcx_alpha', 'Rust exporter and @ifc-lite/data must agree');
-    // The key itself, not just its value: writing it under `version` is what
-    // made every exported file unreadable by our own parser until #2556.
-    assert.ok(!('version' in header), 'the pre-#2556 `version` key must not come back');
-  });
-} else {
-  skip('export contracts (IFCX) over hello-wall',
-    `apps/landing/samples/hello-wall.ifc missing — ${FIXTURES_HINT}`);
-}
-
 await pipelineContracts.runPipelineDiagnosticsContracts({ IfcAPI, test, root: ROOT_DIR, columnContent });
 
 // ===== setEntityIndex (production load-start reset path, #1551) =====
@@ -1728,319 +1509,15 @@ test('geometryAabbValues is empty when setComputeGeometryHashes is off', () => {
   });
 });
 
-// ===== 2D boolean contour sets (issue #1863) =====
-console.log('\n📋 2D boolean contour sets');
-
-/** CCW axis-aligned rectangle as a flat ring. */
-function rectCcw(x0, y0, x1, y1) {
-  return [x0, y0, x1, y0, x1, y1, x0, y1];
-}
-
-/** Build a Contours2D from an array of flat rings. */
-function contours(...rings) {
-  const coords = Float64Array.from(rings.flat());
-  const lengths = Uint32Array.from(rings.map((r) => r.length / 2));
-  return new Contours2D(coords, lengths);
-}
-
-/**
- * Covered area read back ACROSS the boundary: sum of signed ring areas, which
- * is the total only because winding carries outer-vs-hole. If the boundary ever
- * normalised winding, holes would start adding area and this would catch it.
- */
-function coveredArea(set) {
-  const coords = set.coords();
-  const lengths = set.ringLengths();
-  let at = 0;
-  let total = 0;
-  for (const n of lengths) {
-    let a = 0;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      a += coords[(at + i) * 2] * coords[(at + j) * 2 + 1]
-        - coords[(at + j) * 2] * coords[(at + i) * 2 + 1];
-    }
-    total += a / 2;
-    at += n;
-  }
-  return total;
-}
-
-test('Contours2D rejects coords that disagree with ringLengths', () => {
-  assert.throws(
-    () => new Contours2D(Float64Array.from(rectCcw(0, 0, 1, 1)), Uint32Array.from([5])),
-    /ringLengths/,
-    'a length mismatch must throw, not silently truncate the ring',
-  );
-});
-
-test('the constructor drops degenerate rings so accessors stay consistent', () => {
-  // A raw set built from a soup must not report state a later boolean would
-  // disagree with: an all-degenerate input is empty, and isEmpty must agree
-  // with bounds() (a 2-vertex ring is not "one ring" that bounds() can't cover).
-  const coords = Float64Array.from([
-    ...[0, 0, 1, 0], // 2-vertex ring — degenerate
-    ...rectCcw(0, 0, 1, 1), // one real ring
-  ]);
-  const set = new Contours2D(coords, Uint32Array.from([2, 4]));
-  try {
-    assert.equal(set.ringCount, 1, 'the 2-vertex ring must be dropped');
-    assert.equal(set.isEmpty, false);
-    assert.ok(Math.abs(coveredArea(set) - 1) < 1e-9);
-  } finally {
-    set.free();
-  }
-
-  const empty = new Contours2D(Float64Array.from([0, 0, 1, 0]), Uint32Array.from([2]));
-  try {
-    assert.equal(empty.ringCount, 0, 'an all-degenerate set holds no rings');
-    assert.equal(empty.isEmpty, true, 'isEmpty must agree with the dropped ring');
-    assert.equal(empty.bounds(), undefined, 'bounds() must agree with isEmpty');
-  } finally {
-    empty.free();
-  }
-
-  // A 3-vertex COLLINEAR ring is structurally valid but covers zero area; it
-  // must not slip past sanitation and leave isEmpty/bounds disagreeing with a
-  // later boolean (the adversarial edge case behind the constructor sanitation).
-  const collinear = new Contours2D(
-    Float64Array.from([0, 0, 1, 0, 2, 0]),
-    Uint32Array.from([3]),
-  );
-  try {
-    assert.equal(collinear.ringCount, 0, 'a zero-area ring must be dropped');
-    assert.equal(collinear.isEmpty, true);
-    assert.equal(collinear.bounds(), undefined, 'bounds() must not span a dropped ring');
-  } finally {
-    collinear.free();
-  }
-});
-
-test('coords/ringLengths round-trip the constructor across the boundary', () => {
-  const ring = rectCcw(0, 0, 2, 3);
-  const set = contours(ring);
-  try {
-    assert.deepEqual(Array.from(set.coords()), ring);
-    assert.deepEqual(Array.from(set.ringLengths()), [4]);
-    assert.equal(set.ringCount, 1);
-    assert.equal(set.isEmpty, false);
-    // A raw ring soup carries no shape grouping until an op resolves it.
-    assert.equal(set.shapeCount, 0);
-  } finally {
-    set.free();
-  }
-});
-
-test('difference2d keeps every disjoint island', () => {
-  // The guarantee `subtract_2d` cannot give: a bar cut in two by a strip must
-  // come back as TWO shapes, not just the larger remnant.
-  const bar = contours(rectCcw(0, 0, 10, 1));
-  const cutter = contours(rectCcw(4, -1, 6, 2));
-  const out = difference2d(bar, cutter);
-  try {
-    assert.equal(out.shapeCount, 2, 'both remnants must survive');
-    assert.deepEqual(Array.from(out.shapeOffsets()), [0, 1]);
-    assert.ok(Math.abs(coveredArea(out) - 8) < 1e-9, `area ${coveredArea(out)}`);
-  } finally {
-    out.free();
-    cutter.free();
-    bar.free();
-  }
-});
-
-test('difference2d punches a hole and reports the holed shape as one region', () => {
-  const outer = contours(rectCcw(0, 0, 10, 10));
-  const inner = contours(rectCcw(4, 4, 6, 6));
-  const holed = difference2d(outer, inner);
-  try {
-    assert.equal(holed.shapeCount, 1);
-    assert.equal(holed.ringCount, 2, 'outer boundary + hole');
-    assert.deepEqual(Array.from(holed.shapeOffsets()), [0]);
-    // Hole ring is CW, so it subtracts: 100 - 4.
-    assert.ok(Math.abs(coveredArea(holed) - 96) < 1e-9, `area ${coveredArea(holed)}`);
-    const bounds = holed.bounds();
-    assert.deepEqual(Array.from(bounds), [0, 0, 10, 10]);
-    // ring() must agree with the bulk coords() readout.
-    assert.deepEqual(Array.from(holed.ring(0)), Array.from(holed.coords()).slice(0, 8));
-    assert.equal(holed.ring(2), undefined, 'out-of-range ring index');
-  } finally {
-    holed.free();
-    inner.free();
-    outer.free();
-  }
-});
-
-test('intersection2d clips to the shared region', () => {
-  const a = contours(rectCcw(0, 0, 2, 2));
-  const b = contours(rectCcw(1, 1, 3, 3));
-  const out = intersection2d(a, b);
-  try {
-    assert.equal(out.shapeCount, 1);
-    assert.ok(Math.abs(coveredArea(out) - 1) < 1e-9);
-  } finally {
-    out.free();
-    b.free();
-    a.free();
-  }
-});
-
-test('an empty operand has a defined answer, not a crash', () => {
-  const a = contours(rectCcw(0, 0, 1, 1));
-  const empty = new Contours2D(new Float64Array(), new Uint32Array());
-  const u = union2d(empty, a);
-  const d = difference2d(empty, a);
-  const i = intersection2d(a, empty);
-  try {
-    assert.equal(empty.isEmpty, true);
-    assert.equal(empty.bounds(), undefined);
-    assert.ok(Math.abs(coveredArea(u) - 1) < 1e-9, 'union with empty is identity');
-    assert.equal(d.isEmpty, true, 'nothing minus something is nothing');
-    assert.equal(i.isEmpty, true, 'intersection with empty is empty');
-  } finally {
-    i.free();
-    d.free();
-    u.free();
-    empty.free();
-    a.free();
-  }
-});
-
-test('Contours2D.fromMeshOutline feeds a real meshOutline2d result into a boolean', () => {
-  // Two triangles forming the unit square in z=0, viewed down Z (axis 2).
-  const positions = Float32Array.from([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
-  const indices = Uint32Array.from([0, 1, 2, 0, 2, 3]);
-  const outline = meshOutline2d(positions, indices, 2, false);
-  assert.ok(outline, 'meshOutline2d must produce a footprint');
-
-  const adopted = Contours2D.fromMeshOutline(outline);
-  const resolved = resolve2d(adopted);
-  const cutter = contours(rectCcw(0.25, -1, 0.75, 2));
-  const cut = difference2d(adopted, cutter);
-  try {
-    assert.equal(adopted.ringCount, outline.contourCount, 'every ring must be adopted');
-    assert.ok(Math.abs(coveredArea(resolved) - 1) < 1e-6, 'outline area survives adoption');
-    assert.equal(cut.shapeCount, 2, 'the strip splits the footprint in two');
-    assert.ok(Math.abs(coveredArea(cut) - 0.5) < 1e-6, `area ${coveredArea(cut)}`);
-  } finally {
-    cut.free();
-    cutter.free();
-    resolved.free();
-    adopted.free();
-    outline.free();
-  }
-});
-
-test('operations return new handles and leave their operands usable', () => {
-  // The accumulating occluder loop depends on this: freeing the result must
-  // not invalidate the operands, and the operands must be unmodified.
-  const a = contours(rectCcw(0, 0, 2, 2));
-  const b = contours(rectCcw(1, 1, 3, 3));
-  const first = union2d(a, b);
-  first.free();
-  const second = union2d(a, b);
-  try {
-    assert.ok(Math.abs(coveredArea(second) - 7) < 1e-9, 'operands survive an op + free');
-    assert.ok(Math.abs(coveredArea(a) - 4) < 1e-9, 'union2d must not mutate its subject');
-  } finally {
-    second.free();
-    b.free();
-    a.free();
-  }
-});
-
-// ===== splitMeshByZones across the real WASM boundary (#2508) =====
-
-/** A 6 x 1 x 1 m box from the origin, as flat f64 positions + indices. */
-function boxMesh(x0, y0, z0, x1, y1, z1) {
-  const positions = Float64Array.from([
-    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
-    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
-  ]);
-  const indices = Uint32Array.from([
-    0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7,
-    0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
-    0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
-  ]);
-  return { positions, indices };
-}
-
-test('splitMeshByZones cuts a wall at a known fraction and the pieces add up', () => {
-  // The wall spans x = 0..6, so a boundary at x = 2 leaves exactly 2 m3 below
-  // it. Crossing the real boundary matters here beyond the Rust unit test:
-  // the zones arrive as a FLAT Float64Array whose stride and field order this
-  // side has to agree on, and a transposed size/centre would still produce a
-  // plausible-looking split.
-  const { positions, indices } = boxMesh(0, 0, 0, 6, 1, 1);
-  const zones = Float64Array.from([
-    0.5, 0.5, 0.5, 3, 4, 4, 0,   // covers x = -1..2
-    4.5, 0.5, 0.5, 5, 4, 4, 0,   // covers x = 2..7
-  ]);
-  const split = splitMeshByZones(positions, indices, zones);
-  try {
-    assert.ok(Math.abs(split.wholeVolume - 6) < 1e-9, `whole volume ${split.wholeVolume}`);
-    assert.ok(split.sumErrorRel < 1e-9, `pieces do not sum to the whole: ${split.sumErrorRel}`);
-    const byZone = new Map();
-    for (let i = 0; i < split.pieceCount; i++) {
-      const piece = split.piece(i);
-      try {
-        byZone.set(piece.zoneIndex, piece.volume);
-        assert.ok(piece.positions.length > 0 && piece.indices.length > 0, 'piece has geometry');
-      } finally {
-        piece.free();
-      }
-    }
-    assert.ok(Math.abs(byZone.get(0) - 2) < 1e-9, `zone 0 got ${byZone.get(0)}`);
-    assert.ok(Math.abs(byZone.get(1) - 4) < 1e-9, `zone 1 got ${byZone.get(1)}`);
-  } finally {
-    split.free();
-  }
-});
-
-test('splitMeshByZones keeps an element no zone reaches, as the remainder', () => {
-  const { positions, indices } = boxMesh(0, 0, 0, 6, 1, 1);
-  const zones = Float64Array.from([100, 0, 0, 2, 2, 2, 0]);
-  const split = splitMeshByZones(positions, indices, zones);
-  try {
-    assert.equal(split.pieceCount, 1);
-    const piece = split.piece(0);
-    try {
-      // -1, not 0: an element in no zone must not be reported as being in the
-      // first one.
-      assert.equal(piece.zoneIndex, -1);
-      assert.ok(Math.abs(piece.volume - 6) < 1e-9);
-    } finally {
-      piece.free();
-    }
-  } finally {
-    split.free();
-  }
-});
-
-test('splitMeshByZones cuts by a prism footprint, not by its bounding box', () => {
-  // The triangle (0,0) - (6,0) - (0,1) halves the wall's 6 x 1 m plan along the
-  // diagonal, so it takes exactly half the volume. Its BOUNDING BOX is the
-  // whole wall, so a binding that dropped the footprint would answer 6.
-  const { positions, indices } = boxMesh(0, 0, 0, 6, 1, 1);
-  const zones = Float64Array.from([3, 0.5, 0.5, 6, 4, 1, 0]);
-  const split = splitMeshByZones(
-    positions,
-    indices,
-    zones,
-    Float64Array.from([0, 0, 6, 0, 0, 1]),
-    Uint32Array.from([3]),
-  );
-  try {
-    const piece = split.piece(0);
-    try {
-      assert.equal(piece.zoneIndex, 0);
-      assert.ok(Math.abs(piece.volume - 3) < 1e-6, `prism piece is ${piece.volume} m3, expected 3`);
-    } finally {
-      piece.free();
-    }
-    assert.ok(split.sumErrorRel < 1e-9, `sum error ${split.sumErrorRel}`);
-  } finally {
-    split.free();
-  }
+run2dAndZoneContracts({
+  Contours2D,
+  union2d,
+  difference2d,
+  intersection2d,
+  resolve2d,
+  meshOutline2d,
+  splitMeshByZones,
+  test,
 });
 
 // ===== Prepass class column across the real WASM boundary (#2088) =====
@@ -2061,8 +1538,11 @@ await runClassToggleShardContract(IfcAPI, test);
 (await import('./lib/indexed-colour-instancing-contract.mjs')).runIndexedColourInstancingContract(IfcAPI, test);
 (await import('./lib/global-instancing-contract.mjs')).runGlobalInstancingContract(IfcAPI, test, skip, ROOT_DIR);
 await (await import('./lib/wasm-remesh-contracts.mjs')).runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, test, skip }); // #6232
-finishContractRun(api, passed, failed, skipped);
-
-if (failed > 0) {
-  process.exit(1);
+const summary = await drainAndFinish({
+  api,
+  minExecuted: MIN_FULL_CONTRACT_TESTS,
+  finish: finishContractRun,
+});
+if (summary.exitCode !== 0) {
+  process.exit(summary.exitCode);
 }

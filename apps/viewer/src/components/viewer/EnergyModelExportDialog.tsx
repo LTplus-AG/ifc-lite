@@ -24,18 +24,9 @@
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useState, useCallback, useMemo } from 'react';
-import { Download, AlertCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Download } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { toast } from '@/components/ui/toast';
@@ -44,6 +35,12 @@ import { produceNativeEnergy } from '@/lib/export/native-energy';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
+import {
+  ExportMissingModelAlert,
+  ExportModelSelectRow,
+  ExportTriggerButton,
+  useSelectedExportModel,
+} from './export-dialog-controls';
 
 type EnergyFormat = 'hbjson' | 'dfjson';
 
@@ -77,7 +74,6 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
   const models = useViewerStore((s) => s.models);
 
   const [format, setFormat] = useState<EnergyFormat>('hbjson');
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
 
   // Any loaded IFC model can be exported — the energy model is rebuilt from the
   // model's analytic geometry (re-serialized with in-app edits applied), not the
@@ -89,15 +85,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
         .map((m) => ({ id: m.id, name: m.name, schemaVersion: m.schemaVersion })),
     [models],
   );
-
-  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
-    setSelectedModelId(modelList[0].id);
-  }
-
-  const selectedModel = useMemo(
-    () => modelList.find((m) => m.id === selectedModelId),
-    [modelList, selectedModelId],
-  );
+  const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const spec = FORMATS[format];
 
@@ -138,14 +126,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
 
   return (
     <ExportDialogShell
-      trigger={
-        trigger || (
-          <Button variant="outline" size="sm">
-            <Download className="h-4 w-4 mr-2" />
-            {t('geometryExport.energy.triggerButton')}
-          </Button>
-        )
-      }
+      trigger={trigger || <ExportTriggerButton label={t('geometryExport.energy.triggerButton')} />}
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.energy.dialogTitle')}
       description={t('geometryExport.energy.dialogDescription')}
@@ -174,29 +155,15 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
             />
           </div>
 
-          {/* Model selector — only shown when multiple are loaded */}
-          {modelList.length > 1 && (
-            <div className="flex items-center gap-4">
-              <Label className="w-32">{t('geometryExport.energy.modelLabel')}</Label>
-              <Select value={selectedModelId} onValueChange={setSelectedModelId} disabled={state.isExporting}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('geometryExport.energy.selectModelPlaceholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {modelList.map((m) => {
-                    const maxLen = 24;
-                    const displayName =
-                      m.name.length > maxLen ? m.name.slice(0, maxLen) + '…' : m.name;
-                    return (
-                      <SelectItem key={m.id} value={m.id} title={m.name}>
-                        {displayName}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          <ExportModelSelectRow
+            models={modelList}
+            value={selectedModelId}
+            onValueChange={setSelectedModelId}
+            label={t('geometryExport.energy.modelLabel')}
+            placeholder={t('geometryExport.energy.selectModelPlaceholder')}
+            disabled={state.isExporting}
+            maxLength={24}
+          />
 
           {/* Output indicator + per-format description */}
           <div className="flex items-center gap-4">
@@ -208,13 +175,10 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
           <p className="text-xs text-muted-foreground">{t(spec.blurbKey)}</p>
 
           {!selectedModel && (
-            <Alert>
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle>{t('geometryExport.energy.noModelTitle')}</AlertTitle>
-              <AlertDescription>
-                {t('geometryExport.energy.noModelDescription')}
-              </AlertDescription>
-            </Alert>
+            <ExportMissingModelAlert
+              title={t('geometryExport.energy.noModelTitle')}
+              description={t('geometryExport.energy.noModelDescription')}
+            />
           )}
         </>
       )}

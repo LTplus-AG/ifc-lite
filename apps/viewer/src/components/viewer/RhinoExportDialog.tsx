@@ -18,17 +18,7 @@
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useState, useCallback, useMemo, useRef } from 'react';
-import { Download, AlertCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { toast } from '@/components/ui/toast';
@@ -45,6 +35,12 @@ import { useTranslation } from '@/i18n';
 import { produceNativeRhino } from '@/lib/export/native-scenes';
 import { isAbortError } from '@/lib/runs/abort';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
+import {
+  ExportMissingModelAlert,
+  ExportModelSelectRow,
+  ExportTriggerButton,
+  useSelectedExportModel,
+} from './export-dialog-controls';
 
 interface RhinoExportDialogProps {
   surface: ExportSurface;
@@ -56,21 +52,12 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
 
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [settings, setSettings] = useState<RhinoExportSettings>(DEFAULT_RHINO_EXPORT_SETTINGS);
   const [progress, setProgress] = useState<RhinoExportProgress | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const modelList = useMemo(() => Array.from(models.values()).filter(isStepSourceModel), [models]);
-
-  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
-    setSelectedModelId(modelList[0].id);
-  }
-
-  const selectedModel = useMemo(
-    () => modelList.find((m) => m.id === selectedModelId),
-    [modelList, selectedModelId],
-  );
+  const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const updateSettings = useCallback(
     (patch: Partial<RhinoExportSettings>) => setSettings((prev) => ({ ...prev, ...patch })),
@@ -127,14 +114,7 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
 
   return (
     <ExportDialogShell
-      trigger={
-        trigger || (
-          <Button variant="outline" size="sm">
-            <Download className="h-4 w-4 mr-2" />
-            {t('rhinoExport.triggerButton')}
-          </Button>
-        )
-      }
+      trigger={trigger || <ExportTriggerButton label={t('rhinoExport.triggerButton')} />}
       icon={<Download className="h-5 w-5" />}
       title={t('rhinoExport.dialogTitle')}
       description={t('rhinoExport.dialogDescription')}
@@ -150,34 +130,24 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
     >
       {({ isExporting }) => (
         <>
-          {modelList.length > 1 && (
-            <div className="flex items-center gap-4">
-              <Label className="w-32">{t('rhinoExport.modelLabel')}</Label>
-              <Select value={selectedModelId} onValueChange={setSelectedModelId} disabled={isExporting}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('rhinoExport.selectModelPlaceholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {modelList.map((m) => (
-                    <SelectItem key={m.id} value={m.id} title={m.name}>
-                      {m.name.length > 32 ? m.name.slice(0, 32) + '…' : m.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          <ExportModelSelectRow
+            models={modelList}
+            value={selectedModelId}
+            onValueChange={setSelectedModelId}
+            label={t('rhinoExport.modelLabel')}
+            placeholder={t('rhinoExport.selectModelPlaceholder')}
+            disabled={isExporting}
+          />
 
           <RhinoExportFields settings={settings} onChange={updateSettings} disabled={isExporting} />
 
           {progress && <RhinoExportProgressRow progress={progress} onStop={() => abortRef.current?.abort()} />}
 
           {!selectedModel && (
-            <Alert>
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle>{t('rhinoExport.noSourceTitle')}</AlertTitle>
-              <AlertDescription>{t('rhinoExport.noSourceDescription')}</AlertDescription>
-            </Alert>
+            <ExportMissingModelAlert
+              title={t('rhinoExport.noSourceTitle')}
+              description={t('rhinoExport.noSourceDescription')}
+            />
           )}
         </>
       )}

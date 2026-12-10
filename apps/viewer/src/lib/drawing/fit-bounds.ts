@@ -28,7 +28,7 @@
  * keeps the previous rule and frames all of its content.
  */
 
-import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import { boundsWithLevelMarkerExtents, type Drawing2D } from '@ifc-lite/drawing-2d';
 
 export type DrawingBounds = Drawing2D['bounds'];
 
@@ -109,5 +109,9 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     grow(frame, min.x, min.y);
     grow(frame, max.x, max.y);
   }
-  return { min: { x: frame.minX, y: frame.minY }, max: { x: frame.maxX, y: frame.maxY } };
+  // Level markers are anchored to this frame (`drawingWithLevelMarkers`), so they join whole.
+  return boundsWithLevelMarkerExtents(
+    { min: { x: frame.minX, y: frame.minY }, max: { x: frame.maxX, y: frame.maxY } },
+    drawing.levelMarkers ?? [],
+  );
 }

@@ -7,8 +7,7 @@
  *
  * Each open window gets a `createPortal` of the *same* panel component into
  * its document body — so the panel keeps running in this tab's React tree and
- * shares the live Zustand store. We only sync the theme class across windows
- * and make sure every child closes when the parent tab unloads.
+ * shares the live Zustand store. This host syncs the theme class across windows.
  */
 
 import { useEffect, type ElementType, type ReactNode } from 'react';
@@ -24,7 +23,6 @@ import {
   subscribePanelWindows,
   getPanelWindowsSnapshot,
   closePanelWindow,
-  closeAllPanelWindows,
   syncPanelWindowsTheme,
   type PanelWindowEntry,
 } from '@/services/panel-windows';
@@ -42,16 +40,6 @@ export function PanelWindowHost() {
   useEffect(() => {
     syncPanelWindowsTheme();
   }, [theme, windows]);
-
-  // Never orphan a child window: close them all when the parent tab unloads.
-  useEffect(() => {
-    const onUnload = () => closeAllPanelWindows();
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      window.removeEventListener('beforeunload', onUnload);
-      onUnload();
-    };
-  }, []);
 
   return (
     <>

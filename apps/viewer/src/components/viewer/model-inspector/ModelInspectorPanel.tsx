@@ -114,7 +114,7 @@ function ModelInspectorBody({ onClose, forceDefaults = false }: { onClose?: () =
               <p className="max-w-[16rem] text-xs text-muted-foreground">{t('modelInspector.empty.noSession')}</p>
               <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => enter()}>
                 <EditElement aria-hidden className="h-3.5 w-3.5" />
-                {t('modelInspector.empty.enter')}
+                {t('common.model')}
               </Button>
             </>
           ) : kindlessCommand ? (
@@ -160,7 +160,7 @@ function InspectorToolbar({ target }: { target: InspectorTarget }) {
       {idle && <p data-model-inspector-idle className="flex-1 text-2xs text-muted-foreground">{t('modelInspector.empty.idle')}</p>}
       {target.selection && (
         <Button size="sm" variant="ghost" className="ml-auto h-6 gap-0.5 px-1.5 text-2xs text-muted-foreground" onClick={openProperties}>
-          {t('modelInspector.properties')}
+          {t('common.properties')}
           <ChevronRight aria-hidden className="!size-3" />
         </Button>
       )}

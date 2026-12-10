@@ -18,6 +18,10 @@ export function main(root = process.cwd()) {
     '--package', 'ifc-lite-export',
     '--test', 'export_golden',
   ], root);
+  assertCargoTargets([
+    '--package', 'ifc-lite-ifcx-kernel',
+    '--test', 'kernel',
+  ], root);
 }
 
 if (isMainEntry(import.meta.url)) {

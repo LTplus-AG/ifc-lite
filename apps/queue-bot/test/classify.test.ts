@@ -37,6 +37,27 @@ const cases: { name: string; job: JobState; want: FailureClass; rule?: RegExp }[
   { name: 'a failing test step is the PR', job: job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'AssertionError: expected 3 to be 4' }), want: 'pr' },
   { name: 'a failing build step is the PR', job: job('Build + WASM + Rust + Node', 'failure', { failedStep: 'Typecheck', logExcerpt: "error TS2322: Type 'string'" }), want: 'pr' },
   { name: 'HTTP 404 in a test log is not infra', job: job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'HTTP 404 Not Found' }), want: 'pr' },
+  {
+    name: 'a Playwright test interrupted by the shard cap is a flake suspect',
+    job: job('Viewer E2E smoke (1/8)', 'failure', { failedStep: 'Run E2E smoke', logExcerpt: '    Test was interrupted.\n\n    Error: page.waitForFunction: Test ended.\n' }),
+    want: 'flake-suspect',
+  },
+  {
+    name: 'a Playwright test timeout stays the PR when a later test is interrupted by the shard cap',
+    job: job('Viewer E2E smoke (1/8)', 'failure', {
+      failedStep: 'Run E2E smoke',
+      logExcerpt: '  1) a\n    Test timeout of 30000ms exceeded.\n\n    Error: page.waitForFunction: Test timeout of 30000ms exceeded.\n  2) b\n    Test was interrupted.\n\n    Error: page.goto: Test ended.\n',
+    }),
+    want: 'pr',
+  },
+  {
+    name: 'a Playwright assertion failure stays the PR when a later test is interrupted by the shard cap',
+    job: job('Viewer E2E smoke (1/8)', 'failure', {
+      failedStep: 'Run E2E smoke',
+      logExcerpt: '  1) a\n    Error: expect(locator).toBeVisible() failed\n  2) b\n    Test was interrupted.\n\n    Error: page.goto: Test ended.\n',
+    }),
+    want: 'pr',
+  },
   { name: 'timed out with no step is unknown', job: job('Rust tests (feature builds)', 'timed_out'), want: 'unknown' },
   { name: 'timed out inside a step is unknown', job: job('Rust tests (feature builds)', 'timed_out', { failedStep: 'cargo test' }), want: 'unknown' },
   { name: 'failure with no step is unknown', job: job('Viewer tests (shard 0)', 'failure'), want: 'unknown' },

@@ -17,7 +17,9 @@
  *
  * Generated GlobalIds are the one difference by design: this exporter draws
  * them at random, the Rust writer derives them. Both halves replace the GlobalId
- * of every record above the source's highest express id with `<GUID>`.
+ * of every record above the source's highest express id with `<GUID>`, unless
+ * it is one of the source's: a regenerated set keeps the GlobalId of the one it
+ * replaces in both writers (#12616).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -47,6 +49,7 @@ interface MergedCase {
   name: string;
   why: string;
   schema?: StepExportOptions['schema'];
+  unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
   models: Array<{ source: string; log: Case['log'] }>;
   expected: string[];
 }
@@ -87,10 +90,11 @@ function configure(view: MutablePropertyView, store: IfcDataStore): void {
   view.setQuantityExtractor((id: number) => extractQuantitiesOnDemand(store, id));
 }
 
-function normalise(lines: string[], maxId: number): string[] {
+/** A generated record keeps a GlobalId from the source when it replaces that record (#12616); any other is `<GUID>`. */
+function normalise(lines: string[], maxId: number, sourceGuids: ReadonlySet<string>): string[] {
   return lines.map((line) => {
     const m = /^#(\d+)=IFC\w+\('([0-9A-Za-z_$]{22})'/.exec(line);
-    return m && Number(m[1]) > maxId ? line.replace(m[2], '<GUID>') : line;
+    return m && Number(m[1]) > maxId && !sourceGuids.has(m[2]) ? line.replace(m[2], '<GUID>') : line;
   });
 }
 
@@ -116,7 +120,8 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       });
       const lines = new TextDecoder().decode(result.content).split('\n');
       if (lines[lines.length - 1] === '') lines.pop();
-      expect(normalise(lines, maxId)).toEqual(c.expected);
+      const sourceGuids = new Set(source.flatMap((l) => [...l.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map((m) => m[1])));
+      expect(normalise(lines, maxId, sourceGuids)).toEqual(c.expected);
     });
   }
 
@@ -140,7 +145,10 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
         view.importMutations(JSON.stringify(m.log));
         inputs.push({ id: `m${i}`, name: `m${i}`, dataStore: store, mutationView: view });
       }
-      const result = await new MergedExporter(inputs).exportAsync({ schema: c.schema ?? 'IFC4' });
+      const result = await new MergedExporter(inputs).exportAsync({
+        schema: c.schema ?? 'IFC4',
+        ...(c.unitReconciliation ? { unitReconciliation: c.unitReconciliation } : {}),
+      });
       const text = new TextDecoder().decode(result.content);
       const lines = text.slice(text.indexOf('DATA;\n')).split('\n');
       if (lines[lines.length - 1] === '') lines.pop();

@@ -278,3 +278,50 @@ it('negotiates one immutable index through the real worker handler and transfer 
   expect(final.source).toBe(early.source);
   expect(extractGeoreferencingOnDemand(final)?.projectedCRS?.name).toBe('EPSG:4326');
 }, 30_000);
+
+/** The bytes above as an out-of-core block-compressed transfer (verbatim 64-byte blocks). */
+function blockedSource() {
+  const raw = new TextEncoder().encode(IFC);
+  const blockSize = 64, count = Math.ceil(raw.length / blockSize);
+  return {
+    kind: 'blocked' as const, blocks: raw, blockSize, totalLength: raw.length, contentKey: 'blocked-key',
+    index: Uint32Array.from({ length: count + 1 }, (_, i) => Math.min(raw.length, i * blockSize)),
+    storedMask: new Uint8Array(count).fill(1),
+  };
+}
+
+describe('parser.worker.ts entity-index wait on an out-of-core source', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  /** Advance the fake clock past the resident 60 s budget; true when the worker gave up waiting. */
+  async function timedOutAfterBudget(source: unknown): Promise<boolean> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    post({ type: 'parse', id: 'req-1', source, waitForEntityIndex: true });
+    // The same fixed flush for both sources: the resident control asserts it reaches the wait (its timer is armed),
+    // so the blocked source has reached the same point when the clock jumps.
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+    if (source instanceof SharedArrayBuffer) expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(61_000);
+    vi.useRealTimers();
+    return warn.mock.calls.some(([m]) => String(m).includes('entity-index timeout'));
+  }
+
+  it('a resident source still gives up after 60 s (control: the fake clock drives the timeout)', async () => {
+    expect(await timedOutAfterBudget(sharedSource())).toBe(true);
+    await settle(); // its fallback scan ends here (no wasm under vitest), not in the next test
+  }, 30_000);
+
+  it('a blocked source waits for the index instead of inflating the whole file, then parses', async () => {
+    expect(await timedOutAfterBudget(blockedSource())).toBe(false);
+    expect(postedMessages.filter((m) => typeOf(m) === 'error')).toEqual([]);
+    const records = [...IFC.matchAll(/#(\d+)=[^;]+;/g)];
+    post({ type: 'set-entity-index',
+      ids: Uint32Array.from(records, r => Number(r[1])),
+      starts: Uint32Array.from(records, r => r.index!),
+      lengths: Uint32Array.from(records, r => r[0].length),
+    });
+    await settle();
+    assertParsed();
+  }, 30_000);
+});

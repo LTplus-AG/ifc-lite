@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
-import { readCopyClipboard, selectedElements, type CopyVerdict } from './copy-clipboard-store.js';
+import { readCopyClipboard, selectedElements, subscribeCopyClipboard, type CopyVerdict } from './copy-clipboard-store.js';
 import { getRegisteredCopySelection, loadCopySelection } from '@/lib/commands/modeling/copy-clipboard-runner.entry';
 import { loadEditCommand } from './lazy-edit-commands.js';
 import { getModelingCommand } from './registry.js';
@@ -32,14 +32,16 @@ function reportCopyVerdict(verdict: CopyVerdict): boolean {
 }
 
 let pendingCopy: Promise<boolean> | null = null;
+let publishingCopy: Promise<boolean> | null = null;
 let copyGeneration = 0;
 
 /** Copy the selection. Declines (false) with nothing selected or with page text selected, so the browser copies that. */
 export function copyShortcut(options: { hasTextSelection?: () => boolean } = {}): boolean {
   const s = useViewerStore.getState();
-  const modelId = s.session?.modelId;
+  const session = s.session;
+  const modelId = session?.modelId;
   const hasText = options.hasTextSelection ?? (() => Boolean(globalThis.getSelection?.()?.toString()));
-  if (!modelId || hasText()) return false;
+  if (!session || !modelId || hasText()) return false;
   const selected = selectedElements(s);
   if (!selected || selected.modelId !== modelId) return false;
   const capturedIds = selected.ids;
@@ -54,9 +56,15 @@ export function copyShortcut(options: { hasTextSelection?: () => boolean } = {})
     ([runCopy]) => {
       if (generation !== copyGeneration) return false;
       const live = useViewerStore.getState();
-      if (live.session?.modelId !== modelId) return false;
-      reportCopyVerdict(runCopy(live, modelId, capturedIds));
-      return true;
+      if (live.session?.entry !== session.entry) return false;
+      publishingCopy = run;
+      try {
+        const verdict = runCopy(live, modelId, capturedIds);
+        reportCopyVerdict(verdict);
+        return verdict.ok;
+      } finally {
+        publishingCopy = null;
+      }
     },
     (error: unknown) => {
       console.error('[modeling] Could not load copy runtime', error);
@@ -70,69 +78,77 @@ export function copyShortcut(options: { hasTextSelection?: () => boolean } = {})
   return true;
 }
 
-let pasteInPlaceGeneration = 0;
+type LaunchCommand = (id: string) => boolean;
+type PasteRequest = { launch: LaunchCommand; inPlace: boolean };
+let pendingPaste: { copy: Promise<boolean> | null; requests: PasteRequest[]; cancel: () => void } | null = null;
 
-function watchPendingPasteCancel(): { isCancelled: () => boolean; cleanup: () => void } {
-  const initial = useViewerStore.getState();
-  const { session, activeTool } = initial;
-  let cancelled = false;
-  const unsubscribe = useViewerStore.subscribe((next) => {
-    if (next.session !== session || next.activeTool !== activeTool) cancelled = true;
-  });
-  const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelled = true; };
-  globalThis.addEventListener?.('keydown', onKeyDown, true);
-  return {
-    isCancelled: () => cancelled,
-    cleanup: () => {
-      unsubscribe();
-      globalThis.removeEventListener?.('keydown', onKeyDown, true);
-    },
-  };
+function executePaste({ launch, inPlace }: PasteRequest): void {
+  if (!launch('element.paste') || !inPlace) return;
+  updateCommandGesture((gesture) => ({ ...(gesture as PasteGesture), inPlace: true }));
+  commitCommand();
 }
 
-/** Start a paste; `inPlace` commits it at once. */
-export function pasteShortcut(launch: (id: string) => boolean, inPlace: boolean): boolean {
-  const commitInPlace = () => {
-    updateCommandGesture((g) => ({ ...(g as PasteGesture), inPlace: true }));
-    commitCommand();
-  };
-  if (pendingCopy) {
-    const waitCopy = pendingCopy;
-    const generation = ++pasteInPlaceGeneration;
-    const guard = watchPendingPasteCancel();
-    void waitCopy.then(async (copied) => {
-      if (!copied || guard.isCancelled() || generation !== pasteInPlaceGeneration) return;
-      if (!readCopyClipboard()) { toast.info(translate('copyArray.paste.empty')); return; }
-      if (inPlace && (!getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded())) {
-        await loadEditCommand('element.paste');
-        if (guard.isCancelled() || generation !== pasteInPlaceGeneration || !readCopyClipboard()) return;
-      }
-      if (!launch('element.paste') || !inPlace) return;
-      commitInPlace();
-    }).catch((error: unknown) => console.error('[modeling] Could not complete paste after copy', error))
-      .finally(guard.cleanup);
-    return true;
+function pasteRuntimeReady(): boolean {
+  return Boolean(getModelingCommand('element.paste')) && isMutationAuthoringRuntimeLoaded();
+}
+
+function queuePaste(request: PasteRequest, copy: Promise<boolean> | null): void {
+  if (pendingPaste) {
+    pendingPaste.requests.push(request);
+    return;
   }
-  if (!readCopyClipboard()) {
+
+  const { session, activeTool } = useViewerStore.getState();
+  const pending = { copy, requests: [request], cancel };
+  pendingPaste = pending;
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    if (state.session !== session || state.activeTool !== activeTool) cancel();
+  });
+  const unsubscribeClipboard = subscribeCopyClipboard(() => {
+    // A paste requested during Copy expects that specific publication.
+    if (!copy || publishingCopy !== copy) cancel();
+  });
+  globalThis.addEventListener?.('keydown', onKeyDown, true);
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') cancel();
+  }
+
+  function cancel(): void {
+    if (pendingPaste !== pending) return;
+    pendingPaste = null;
+    unsubscribe();
+    unsubscribeClipboard();
+    globalThis.removeEventListener?.('keydown', onKeyDown, true);
+  }
+
+  async function complete(): Promise<void> {
+    if (copy && !(await copy)) return;
+    if (pendingPaste !== pending || !readCopyClipboard()) return;
+    if (pending.requests.some((queued) => queued.inPlace) && !pasteRuntimeReady()) {
+      await loadEditCommand('element.paste');
+    }
+    if (pendingPaste !== pending) return;
+    // Release the listeners before replay: the commands change the session.
+    cancel();
+    for (const queued of pending.requests) executePaste(queued);
+  }
+
+  void complete().catch((error: unknown) => {
+    console.error('[modeling] Could not complete paste:', error);
+  }).finally(cancel);
+}
+
+/** Start a paste; in-place requests commit as soon as their command is ready. */
+export function pasteShortcut(launch: LaunchCommand, inPlace: boolean): boolean {
+  const copy = pendingCopy;
+  if (!inPlace || (copy && pendingPaste?.copy !== copy)) pendingPaste?.cancel();
+  if (!copy && !readCopyClipboard()) {
     toast.info(translate('copyArray.paste.empty'));
     return true;
   }
-  if (inPlace && (!getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded())) {
-    const generation = ++pasteInPlaceGeneration;
-    const guard = watchPendingPasteCancel();
-    void loadEditCommand('element.paste').then(() => {
-      guard.cleanup();
-      if (guard.isCancelled() || generation !== pasteInPlaceGeneration || !readCopyClipboard()) return;
-      if (!launch('element.paste')) return;
-      commitInPlace();
-    }, (error: unknown) => {
-      guard.cleanup();
-      console.error('[modeling] Could not load element.paste', error);
-    });
-    return true;
-  }
-  ++pasteInPlaceGeneration;
-  if (!launch('element.paste') || !inPlace) return true;
-  commitInPlace();
+  const request = { launch, inPlace };
+  if (copy || (inPlace && (pendingPaste || !pasteRuntimeReady()))) queuePaste(request, copy);
+  else executePaste(request);
   return true;
 }

@@ -1,0 +1,98 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { planGridSymbols, sectionGridSymbols, withGridSymbols, type Drawing2D, type GridAxisWorld } from '@ifc-lite/drawing-2d';
+import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines';
+import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { displayedTranslation } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
+
+/**
+ * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
+ * hidden set holds, and its displayed translation in the render frame, which the cutter's
+ * meshes already carry and the overlay applies through `placedSymbols`.
+ */
+function gridOwner(
+  { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
+  store: object | null,
+): { modelId: string; visible: boolean; offset: [number, number, number] } {
+  for (const [modelId, model] of models) {
+    if (model.ifcDataStore === store) return { modelId, visible: model.visible !== false, offset: toRenderTranslation(displayedTranslation(modelPlacement, modelId)) };
+  }
+  return { modelId: 'legacy', visible: true, offset: [0, 0, 0] };
+}
+
+/**
+ * The IfcGridAxis lines of the symbolic stream as axes in the render frame. The stream
+ * pairs are render `(x, z)` at the axis's elevation, the plan cutter's own frame. An axis is
+ * two points, so its line is one segment.
+ */
+export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAxisWorld[] {
+  const axes = new Map<number, GridAxisWorld>();
+  for (const line of lines) {
+    if (line.ifcType !== 'IfcGridAxis' || line.entityId === undefined) continue;
+    const { start, end } = line.line;
+    const elevation = line.worldY ?? 0;
+    const known = axes.get(line.entityId);
+    if (known) {
+      known.end = { x: end.x, y: elevation, z: end.y };
+      continue;
+    }
+    axes.set(line.entityId, {
+      entityId: line.entityId,
+      tag: line.gridTag ?? '',
+      start: { x: start.x, y: elevation, z: start.y },
+      end: { x: end.x, y: elevation, z: end.y },
+    });
+  }
+  return [...axes.values()];
+}
+
+/**
+ * The drawing with its design grid (#12776). An IfcGridAxis has no mesh, so the cutter and
+ * the cut-entity gate never see it; the axes come straight from the symbolic stream.
+ * A plan draws every visible axis; a cardinal vertical section draws a vertical line and
+ * bubble where the plane crosses each one, not limited by the annotation depth slab. A
+ * face-pick custom plane draws none. The grid is a reference layer (apps/viewer/AGENTS.md, #8767):
+ * hiding an axis (lens hides too), hiding its model and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
+ * the grid of `store`: `gridSymbols` is set even when empty, so the annotation overlay does not
+ * add back the axes hidden here.
+ */
+export function drawingWithGrid(
+  drawing: Drawing2D,
+  symbolicLines: readonly SymbolicDrawingLine[],
+  view: {
+    axis: 'x' | 'y' | 'z';
+    position: number;
+    flipped: boolean;
+    custom: boolean;
+    /** The model's vertical extent in the render frame; a section whose cut is flat (or empty) still spans it. */
+    elevation: { min: number; max: number };
+    /** Global ids, like every hidden set in the viewer. */
+    hiddenIds: ReadonlySet<number>;
+    /** The data store the symbolic stream was parsed from. */
+    store: object | null;
+  },
+): Drawing2D {
+  if (view.custom || symbolicLines.length === 0) return drawing;
+  const owned: Drawing2D = { ...drawing, gridSymbols: [] };
+  const state = useViewerStore.getState();
+  if (state.typeVisibility?.ifcGrid === false) return owned;
+  const { modelId, visible, offset: [dx, dy, dz] } = gridOwner(state, view.store);
+  if (!visible) return owned;
+  // Hides and lens hides apply, as on the 3D grid overlay.
+  const hidden = (id: number) => view.hiddenIds.has(id) || state.lensHiddenIds.has(id);
+  const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
+  const axes = gridAxesFromLines(symbolicLines)
+    .filter((axis) => !hidden(toGlobalIdFromModels(state.models, modelId, axis.entityId)))
+    .map((axis) => ({ ...axis, start: shift(axis.start), end: shift(axis.end) }));
+  if (axes.length === 0) return owned;
+  if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
+  const elevation = {
+    min: Math.min(drawing.bounds.min.y, Number.isFinite(view.elevation.min) ? view.elevation.min : Infinity),
+    max: Math.max(drawing.bounds.max.y, Number.isFinite(view.elevation.max) ? view.elevation.max : -Infinity),
+  };
+  return withGridSymbols(owned, sectionGridSymbols(axes, { axis: view.axis, position: view.position, flipped: view.flipped }, elevation));
+}

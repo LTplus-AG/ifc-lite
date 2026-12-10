@@ -41,9 +41,10 @@
  * cutter and `MeshData.positions` use (WASM applies `unit_scale` upstream).
  */
 
-import type { SectionPlaneConfig, Vec3, DrawingLine, MeshOutline2D } from './types.js';
-import { projectTo2D, projectTo2DBasis } from './math.js';
-import type { Point2D } from './types.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import type { SectionConfig, SectionPlaneConfig, Vec3, DrawingLine, MeshOutline2D } from './types.js';
+import { OutlineDepthIndex } from './outline-depth.js';
+import { signedAxisDepth, signedDepth, projectPointForPlane } from './projection-depth.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -67,93 +68,34 @@ export interface ProjectionBandDepths {
   above: number;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// AXIS HELPERS
-// ═══════════════════════════════════════════════════════════════════════════
-
-/** The canonical (unflipped) +axis unit normal for a cardinal section axis. */
-function cardinalNormal(axis: 'x' | 'y' | 'z'): Vec3 {
-  switch (axis) {
-    case 'x':
-      return { x: 1, y: 0, z: 0 };
-    case 'y':
-      return { x: 0, y: 1, z: 0 };
-    case 'z':
-      return { x: 0, y: 0, z: 1 };
-  }
+/**
+ * How far past a band's edge geometry still counts as on it, metres. The viewer derives a cardinal cut's position as
+ * `min + (percent / 100) * (max - min)` over the render frame's bounds, so it is off by a few ulps of its own
+ * magnitude (0.4 * 3 is 1.2000000000000002). 1e-9 m covers that for coordinates up to ~1e4 m, and the
+ * `Number.EPSILON * |position|` term keeps the allowance above it at larger ones (a 5e6 m coordinate has an
+ * ulp of 9.3e-10 m). Never below the exact comparison it replaces (0), and under 1e-8 m up to 5e6 m.
+ */
+export function bandEdgeTolerance(position: number): number {
+  return 1e-9 + 8 * Number.EPSILON * Math.abs(position);
 }
 
 /**
- * The unit normal + plane offset used to measure depth. For a custom
- * (face-picked) plane the cutter uses `normal`/`distance` verbatim, so reuse
- * them; for cardinal axes the normal is the +axis unit and the offset is the
- * plane `position`.
+ * The band depths of `config`, each widened by `bandEdgeTolerance` on a cardinal plane (an `x`, `y` or `z` plane with
+ * no picked plane): the band edge is `position - depth`, and the viewer derives a plan's, a section's and an
+ * elevation's position alike from a percentage of the model's extent, so the position carries the rounding of that
+ * round trip and a slab top or a wall face exactly on the edge would otherwise fall one rounding error outside it. A
+ * picked plane keeps its exact depths: its position is the picked face's own offset. A side with no depth stays at
+ * none.
  */
-function planeNormalDistance(plane: SectionPlaneConfig): { normal: Vec3; offset: number } {
-  if (plane.customPlane) {
-    return { normal: plane.customPlane.normal, offset: plane.customPlane.distance };
-  }
-  return { normal: cardinalNormal(plane.axis), offset: plane.position };
-}
-
-/**
- * Flip-adjusted depth of a raw coordinate along the cut axis — the scalar
- * mirror of {@link signedDepth} for callers that only have an axis coordinate
- * (e.g. an element's `axisMin`/`axisMax`) rather than a full 3D point. Keeps
- * the `flipped ? -raw : raw` sign convention in a single place.
- */
-export function signedAxisDepth(coord: number, position: number, flipped: boolean): number {
-  const raw = coord - position;
-  return flipped ? -raw : raw;
-}
-
-/**
- * Flip-adjusted signed depth of a world point from the cut plane.
- * `d < 0` ⇒ below (visible side); `d > 0` ⇒ above (overhead side).
- */
-export function signedDepth(point: Vec3, plane: SectionPlaneConfig): number {
-  const { normal, offset } = planeNormalDistance(plane);
-  const raw = point.x * normal.x + point.y * normal.y + point.z * normal.z - offset;
-  return plane.flipped ? -raw : raw;
-}
-
-/**
- * The camera viewing direction (unit, pointing away from the viewer into the
- * scene) for silhouette detection. For a cardinal axis it is the −axis (or
- * +axis when flipped); for a custom plane it follows the plane normal.
- */
-export function getViewDirectionForPlane(plane: SectionPlaneConfig): Vec3 {
-  const sign = plane.flipped ? 1 : -1;
-  if (plane.customPlane) {
-    const n = plane.customPlane.normal;
-    return { x: n.x * sign, y: n.y * sign, z: n.z * sign };
-  }
-  switch (plane.axis) {
-    case 'x':
-      return { x: sign, y: 0, z: 0 };
-    case 'y':
-      return { x: 0, y: sign, z: 0 };
-    case 'z':
-      return { x: 0, y: 0, z: sign };
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PROJECTION (2D) — single entry point matching the section cutter
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Project a world point into the drawing's 2D space using the SAME basis the
- * section cutter uses, so projected construction lines coincide exactly with
- * the cut polygons. Cardinal axes → `projectTo2D`; custom plane → the
- * tangent/bitangent basis (`projectTo2DBasis`).
- */
-export function projectPointForPlane(point: Vec3, plane: SectionPlaneConfig): Point2D {
-  if (plane.customPlane) {
-    const c = plane.customPlane;
-    return projectTo2DBasis(point, c.origin, c.tangent, c.bitangent);
-  }
-  return projectTo2D(point, plane.axis, plane.flipped);
+export function bandsWithEdgeTolerance(
+  config: Pick<SectionConfig, 'plane' | 'projectionDepth' | 'projectionBelowDepth' | 'projectionAboveDepth'>,
+): ProjectionBandDepths {
+  const slack = config.plane.customPlane ? 0 : bandEdgeTolerance(config.plane.position);
+  const widen = (depth: number) => (depth > 0 ? depth + slack : depth);
+  return {
+    below: widen(config.projectionBelowDepth ?? config.projectionDepth),
+    above: widen(config.projectionAboveDepth ?? config.projectionDepth),
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -243,6 +185,12 @@ export function outlineToProjectionLines(
    * rounding, so it is clamped to that side before classifying (#12652).
    */
   side?: 'visible' | 'overhead',
+  /**
+   * Source mesh used to sample per-segment nearest surface depth along each
+   * contour edge (#12702). When omitted, every edge falls back to the
+   * element's scalar nearest in-band depth.
+   */
+  mesh?: MeshData,
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
   // coordinates along the cardinal cut axis, and the contours are in cardinal
@@ -259,12 +207,20 @@ export function outlineToProjectionLines(
   const visibility = bandVisibility(classifyDepthRange(dMin, dMax, depths));
   if (visibility === null) return [];
 
-  // Contours are 2D-only, so a scalar depth is all the geometry supports:
-  // use the element's nearest in-band extent as VIEW depth (issue #2639).
-  // Nearest is the conservative choice, biased toward visible - it prevents
-  // an element's own raster from hiding its own footprint outline. Accepted
-  // trade-off: base edges of tall elements are slightly under-hidden.
-  const depth = Math.max(0, -Math.max(dMin, dMax));
+  // Fallback view depth (issue #2639): the element's nearest in-band extent,
+  // used when no source mesh is supplied or for an uncovered interval. When
+  // `mesh` is provided for a visible-band outline, each contour edge samples
+  // the element's own nearest kept-half surface along the edge (#12702) so a
+  // sloped member (e.g. a roof rafter) carries its true depth instead of its
+  // single nearest end.
+  const fallbackDepth = Math.max(0, -Math.max(dMin, dMax));
+  const quantizeF32 = outline.contours.some((ring) => ring instanceof Float32Array);
+  const depthIndex = visibility === 'visible' && mesh
+    ? OutlineDepthIndex.build(mesh, {
+      project: (x, y, z) => projectPointForPlane({ x, y, z }, plane),
+      viewDepth: (x, y, z) => -signedDepth({ x, y, z }, plane),
+    }, quantizeF32)
+    : null;
 
   const lines: DrawingLine[] = [];
   for (const ring of outline.contours) {
@@ -277,16 +233,43 @@ export function outlineToProjectionLines(
       const ex = ring[j * 2];
       const ey = ring[j * 2 + 1];
       if (Math.abs(sx - ex) < 1e-7 && Math.abs(sy - ey) < 1e-7) continue;
-      lines.push({
-        line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
-        category: 'projection',
-        visibility,
-        entityId: meta.entityId,
-        ifcType: meta.ifcType,
-        modelIndex: meta.modelIndex,
-        depth,
-        nearestExtent: true,
-      });
+
+      if (!depthIndex) {
+        lines.push({
+          line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: fallbackDepth,
+          nearestExtent: true,
+        });
+        continue;
+      }
+
+      const spans = depthIndex.sampleSegment(sx, sy, ex, ey, fallbackDepth);
+      for (const span of spans) {
+        const p0x = span.t0 === 0 ? sx : sx + (ex - sx) * span.t0;
+        const p0y = span.t0 === 0 ? sy : sy + (ey - sy) * span.t0;
+        const p1x = span.t1 === 1 ? ex : sx + (ex - sx) * span.t1;
+        const p1y = span.t1 === 1 ? ey : sy + (ey - sy) * span.t1;
+        if (Math.abs(p0x - p1x) < 1e-7 && Math.abs(p0y - p1y) < 1e-7) continue;
+        const line: DrawingLine = {
+          line: { start: { x: p0x, y: p0y }, end: { x: p1x, y: p1y } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: span.d0,
+          nearestExtent: true,
+        };
+        if (Math.abs(span.d1 - span.d0) > 1e-7) {
+          line.depthEnd = span.d1;
+        }
+        lines.push(line);
+      }
     }
   }
   return lines;

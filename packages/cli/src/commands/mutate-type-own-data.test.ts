@@ -44,4 +44,32 @@ describe('CLI mutate preserves type-owned siblings and quantities (#8056)', () =
       }
     });
   }
+
+  it('refuses edits on a named, all-unset door lining record without exporting a file (#12375)', async () => {
+    const emptyLining = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('0123456789012345678901',$,'P',$,$,$,$,$,$);
+#91= IFCDOORLININGPROPERTIES('0123456789012345678902',$,'Empty Lining',$,$,$,$,$,$,$,$,$,$,$,$,$,$);
+#90= IFCDOORTYPE('0123456789012345678903',$,'DT',$,$,(#91),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-empty-lining-mutate-'));
+    try {
+      const input = join(dir, 'input.ifc');
+      const output = join(dir, 'output.ifc');
+      await writeFile(input, emptyLining);
+      await expect(mutateCommand([
+        input, '--id', '90', '--set', 'Empty Lining.LiningDepth=0.2', '--out', output,
+      ])).rejects.toThrow(/predefined property set/);
+      await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

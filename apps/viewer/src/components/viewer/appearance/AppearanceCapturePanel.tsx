@@ -4,7 +4,8 @@
 import { nativeCapturedSurfaces } from '@/lib/appearance/appearance-native-capture';
 
 import { selectCreatedAppearanceObject } from './select-created-object';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
@@ -79,42 +80,92 @@ export function AppearanceCapturePanel() {
     else void loadFilesSequentially(files);
   }, [loadFile, loadFilesSequentially, setTranslatedMessage]);
   const prepareAndLoadScan = usePreparedModelFileRoute(routeScanFiles);
-  useEffect(() => () => { operation.current?.abort(); operation.current = null; }, []);
   const [imagesSettled, setImagesSettled] = useState(0);
-  useEffect(() => {
-    operation.current?.abort(); setReady(false); setPrepared(null); setAssetId(null); setMessage(null); setError(false);
-    setPlaceholder(false);
-    if (!candidate) { setTriangles([]); return; }
-    setChosen(candidate.id);
-    try {
-      const first = prepareCapturedRegion(candidate.modelId, candidate.mesh, [0]);
-      const count = candidate.mesh.indices.length / 3;
-      setAssetId(first.assetId);
-      setTriangles(count <= MAX_CAPTURE_ROWS ? Array.from({ length: count }, (_, i) => i) : [0]);
-      setPlaceholder(count > MAX_CAPTURE_ROWS);
-      if (count > MAX_CAPTURE_ROWS) setTranslatedMessage('appearance.capture.surfaceTooLarge', { count });
-    } catch (failure) {
-      setTriangles([]); setRawMessage(failure instanceof Error ? failure.message : String(failure));
-      // A freshly loaded scan is listed before its images settle: wait for them and prepare again.
-      const decoding = modelAppearanceAssets.pendingDecode(candidate.modelId);
-      setError(!decoding);
-      if (!decoding) return;
-      let live = true;
-      void decoding.then(() => { if (live) setImagesSettled(count => count + 1); });
-      return () => { live = false; };
+  const [seenSurface, setSeenSurface] = useState<{
+    modelId: string | undefined;
+    id: string | undefined;
+    mesh: MeshData | undefined;
+    imagesSettled: number;
+  } | null>(null);
+  const [decodeWait, setDecodeWait] = useState<Promise<unknown> | null>(null);
+  const surfaceChanged = !seenSurface
+    || seenSurface.modelId !== candidate?.modelId
+    || seenSurface.id !== candidate?.id
+    || seenSurface.mesh !== candidate?.mesh
+    || seenSurface.imagesSettled !== imagesSettled;
+  if (surfaceChanged) {
+    setSeenSurface({
+      modelId: candidate?.modelId,
+      id: candidate?.id,
+      mesh: candidate?.mesh,
+      imagesSettled,
+    });
+    let nextTriangles: number[] = [];
+    let nextAssetId: string | null = null;
+    let nextPlaceholder = false;
+    let nextMessage: CaptureMessage = null;
+    let nextError = false;
+    let nextDecodeWait: Promise<unknown> | null = null;
+    if (candidate) {
+      setChosen(candidate.id);
+      try {
+        const first = prepareCapturedRegion(candidate.modelId, candidate.mesh, [0]);
+        const count = candidate.mesh.indices.length / 3;
+        nextAssetId = first.assetId;
+        nextTriangles = count <= MAX_CAPTURE_ROWS ? Array.from({ length: count }, (_, i) => i) : [0];
+        nextPlaceholder = count > MAX_CAPTURE_ROWS;
+        if (nextPlaceholder) nextMessage = { kind: 'translated', key: 'appearance.capture.surfaceTooLarge', params: { count } };
+      } catch (failure) {
+        nextMessage = { kind: 'raw', text: failure instanceof Error ? failure.message : String(failure) };
+        // A freshly loaded scan is listed before its images settle: wait for them and prepare again.
+        const decoding = modelAppearanceAssets.pendingDecode(candidate.modelId);
+        nextError = !decoding;
+        nextDecodeWait = decoding ?? null;
+      }
     }
-  }, [candidate?.modelId, candidate?.mesh, imagesSettled, setRawMessage, setTranslatedMessage]);
-  useEffect(() => { setCreated(false); }, [candidate?.mesh, triangles]);
+    setDecodeWait(nextDecodeWait);
+    setReady(false); setPrepared(null); setAssetId(nextAssetId); setTriangles(nextTriangles);
+    setPlaceholder(nextPlaceholder); setMessage(nextMessage); setError(nextError); setCreated(false);
+  }
   useEffect(() => {
-    if (operation.current || created) return;
-    setPrepared(null); if (!candidate || !assetId) return;
-    if (placement.preview) { setTranslatedMessage('appearance.capture.finishRepositioning'); return; }
-    if (!triangles.length) { setTranslatedMessage('appearance.capture.noTriangles'); return; }
-    try { setPrepared(prepareCapturedRegion(candidate.modelId,candidate.mesh,triangles)); setError(false); setTranslatedMessage(placeholder
-      ? 'appearance.capture.overLimitNotice'
-      : 'appearance.capture.reviewRegion'); }
-    catch (failure) { setError(true); setRawMessage(failure instanceof Error ? failure.message : String(failure)); }
-  }, [candidate?.modelId, candidate?.mesh, assetId, triangles, placeholder, placement, created, setRawMessage, setTranslatedMessage]);
+    if (!decodeWait) return;
+    let live = true;
+    void decodeWait.then(() => { if (live) setImagesSettled(count => count + 1); });
+    return () => { live = false; };
+  }, [decodeWait]);
+  // Abort an in-flight create when the surface changes. Leave ownership in place so
+  // that create's finally can clear busy; clearing it here left the panel disabled.
+  useLayoutEffect(() => () => { operation.current?.abort(); }, [candidate?.modelId, candidate?.id, candidate?.mesh, imagesSettled]);
+  const regionMesh = candidate?.mesh;
+  const seenRegion = useRef<{ mesh: typeof regionMesh; triangles: number[] } | null>(null);
+  if (!seenRegion.current || seenRegion.current.mesh !== regionMesh || seenRegion.current.triangles !== triangles) {
+    seenRegion.current = { mesh: regionMesh, triangles };
+    if (created) setCreated(false);
+  }
+  const candidateModelId = candidate?.modelId;
+  const candidateMesh = candidate?.mesh;
+  const preparation = useMemo((): { prepared: CapturedMeshSource | null; error: boolean; message: CaptureMessage } | null => {
+    if (surfaceChanged || created || !candidateModelId || !candidateMesh || !assetId) return null;
+    if (placement.preview) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.finishRepositioning' as const } };
+    if (!triangles.length) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.noTriangles' as const } };
+    try {
+      return {
+        prepared: prepareCapturedRegion(candidateModelId, candidateMesh, triangles),
+        error: false,
+        message: {
+          kind: 'translated' as const,
+          key: placeholder ? 'appearance.capture.overLimitNotice' as const : 'appearance.capture.reviewRegion' as const,
+        },
+      };
+    } catch (failure) {
+      return { prepared: null, error: true, message: { kind: 'raw' as const, text: failure instanceof Error ? failure.message : String(failure) } };
+    }
+  }, [surfaceChanged, created, candidateModelId, candidateMesh, assetId, triangles, placeholder, placement]);
+  const seenPreparation = useRef<typeof preparation>(undefined);
+  if (preparation && !operation.current && seenPreparation.current !== preparation) {
+    seenPreparation.current = preparation;
+    setPrepared(preparation.prepared); setError(preparation.error); setMessage(preparation.message);
+  }
   async function createDestination() {
     if (loading || busy) return;
     setTranslatedMessage('appearance.capture.creatingDestination'); setError(false);

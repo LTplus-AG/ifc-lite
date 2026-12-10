@@ -26,7 +26,6 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 import { anyRibbonCommandAvailable } from '../../surface-command-features';
 import { AUTHOR_GROUPS } from '../ribbon-tabs';
 
-const EDIT_ACTIVE_CLASS = 'bg-overlay-accent-soft text-foreground ring-1 ring-inset ring-overlay-accent/50';
 
 export function AuthorTab() {
   const { t } = useTranslation();
@@ -99,13 +98,12 @@ export function AuthorTab() {
         <>
           {divider('create')}
 
-          <RibbonGroup label={t('ribbon.author.createGroup')}>
+          <RibbonGroup label={t('common.create')}>
             <RibbonCommandLargeButton
               commandId="panel:appearance"
               icon={Appearance}
               tooltip={t('ribbon.author.appearanceTooltip')}
               active={activeWorkspacePanels.has('appearance')}
-              activeClassName={EDIT_ACTIVE_CLASS}
               commandContext={{ activateRightPanel: () => handleToggleRightPanel('appearance') }}
             />
           </RibbonGroup>
@@ -116,7 +114,7 @@ export function AuthorTab() {
         <>
           {divider('properties')}
 
-          <RibbonGroup label={t('ribbon.author.propertiesGroup')}>
+          <RibbonGroup label={t('common.properties')}>
             <RibbonSmallStack>
               <RibbonCommandSmallButton commandId="author:bulk-properties" icon={EditProperty}
                 disabled={loading || !hasData || !canEditInSession || !toolHosts.openBulkProperties} commandContext={event => {

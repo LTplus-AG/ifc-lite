@@ -519,10 +519,10 @@ function CustomRuleItem({
           onClick={onRemove}
         >
           <Trash2 className="h-4 w-4 mr-1" />
-          {t('drawingUnderlay.settings.deleteButton')}
+          {t('common.delete')}
         </Button>
         <Button size="sm" onClick={onSave}>
-          {t('drawingUnderlay.settings.doneButton')}
+          {t('common.done')}
         </Button>
       </div>
     </div>

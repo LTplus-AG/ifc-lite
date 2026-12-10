@@ -13,9 +13,12 @@
  * the drop, never as "names nothing".
  */
 
-import { readStepSlots, splitTopLevelListItems } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { BARE_REF_RE } from './reference-collector.js';
+import { isStepSpaceCode } from './step-slot-grammar.js';
 import { stepBytesLiteralEnd } from './step-ref-scan.js';
+
+export { readLeadingGuid as leadingGuid } from './merged-guid.js';
 
 /** Top-level arguments of a `#id=TYPE(…);` line, or `null` when unparseable. */
 export function topLevelAttrs(line: string): string[] | null {
@@ -31,12 +34,10 @@ export function singleRef(arg: string): number | null {
 
 /** Parse a `(#a,#b,…)` list argument into ids. */
 export function refList(arg: string): number[] {
-  const trimmed = arg.trim();
-  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return [];
-  const inner = trimmed.slice(1, -1).trim();
-  if (inner === '') return [];
+  const list = unwrapStepListSlot(arg);
+  if (list === null) return [];
   const ids: number[] = [];
-  for (const item of splitTopLevelListItems(inner)) {
+  for (const item of splitStepListBody(list.body)) {
     const id = singleRef(item);
     if (id !== null) ids.push(id);
   }
@@ -61,10 +62,9 @@ export function classifyRefs(line: string): Array<[number, boolean]> | null {
       out.push([direct, false]);
       continue;
     }
-    if (attr.startsWith('(') && attr.endsWith(')')) {
-      const inner = attr.slice(1, -1).trim();
-      if (inner === '') continue;
-      for (const item of splitTopLevelListItems(inner)) {
+    const list = unwrapStepListSlot(attr);
+    if (list !== null) {
+      for (const item of splitStepListBody(list.body)) {
         const id = singleRef(item);
         if (id !== null) out.push([id, false]);
         else for (const nested of argRefs(item)) out.push([nested, true]);
@@ -76,18 +76,61 @@ export function classifyRefs(line: string): Array<[number, boolean]> | null {
   return out;
 }
 
+/** Index past the `/* ... *\/` comment opening at `open`, or `bytes.length` when unterminated. */
+function skipBytesComment(bytes: Uint8Array, open: number): number {
+  for (let j = open + 2; j + 1 < bytes.length; j++) {
+    if (bytes[j] === 0x2a && bytes[j + 1] === 0x2f) return j + 2;
+  }
+  return bytes.length;
+}
+
+/** Index past STEP whitespace and `/* ... *\/` comments starting at `start`. */
+function skipBytesTrivia(bytes: Uint8Array, start: number): number {
+  let i = start;
+  while (i < bytes.length) {
+    const b = bytes[i];
+    if (isStepSpaceCode(b)) { i++; continue; }
+    if (b === 0x2f && i + 1 < bytes.length && bytes[i + 1] === 0x2a) {
+      i = skipBytesComment(bytes, i);
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
 /**
- * Every `#N` reference in a chunk of STEP text, skipping quoted strings (where a
- * `#` is literal) and any leading `#id=` (the line's own id). Reads bytes rather
- * than decoded text so the reverse-reference scan never decodes a whole model.
+ * Skip a leading `#id =` entity-record head (with optional STEP trivia) so the
+ * record's own id is not returned as an outgoing reference, while leaving
+ * attribute/item fragments containing `=` inside strings untouched.
+ */
+function skipLeadingRecordHead(bytes: Uint8Array): number {
+  let i = skipBytesTrivia(bytes, 0);
+  if (i >= bytes.length || bytes[i] !== 0x23 /* # */) return 0;
+  const digitsStart = ++i;
+  while (i < bytes.length && bytes[i] >= 0x30 && bytes[i] <= 0x39) i++;
+  if (i === digitsStart) return 0;
+  i = skipBytesTrivia(bytes, i);
+  return i < bytes.length && bytes[i] === 0x3d /* = */ ? i + 1 : 0;
+}
+
+/**
+ * Every `#N` reference in a chunk of STEP text, skipping `/* ... *\/` comments
+ * (#12740, matching Rust `line_edit::arg_refs` / `step_text::ref_spans`),
+ * quoted strings (where `#` is literal), and any leading `#id=` (the line's own
+ * id). Reads bytes rather than decoded text so the reverse-reference scan never
+ * decodes a whole model.
  */
 export function argRefs(text: Uint8Array | string): number[] {
   const bytes = typeof text === 'string' ? new TextEncoder().encode(text) : text;
-  const eq = bytes.indexOf(0x3d /* = */);
-  const from = eq === -1 ? 0 : eq + 1;
+  const from = skipLeadingRecordHead(bytes);
   const out: number[] = [];
   for (let i = from; i < bytes.length; i++) {
     const byte = bytes[i];
+    if (byte === 0x2f && i + 1 < bytes.length && bytes[i + 1] === 0x2a) {
+      i = skipBytesComment(bytes, i) - 1;
+      continue;
+    }
     if (byte === 0x27 /* ' */) {
       // The shared rule for where a literal ends (#7589); unterminated: the rest.
       const end = stepBytesLiteralEnd(bytes, i, bytes.length);
@@ -107,16 +150,4 @@ export function argRefs(text: Uint8Array | string): number[] {
     }
   }
   return out;
-}
-
-/** The GlobalId (first quoted attribute) of a rooted entity's line. */
-export function leadingGuid(line: string): string | null {
-  const open = line.indexOf('(');
-  if (open === -1) return null;
-  const first = line.indexOf("'", open + 1);
-  if (first === -1) return null;
-  const second = line.indexOf("'", first + 1);
-  if (second === -1) return null;
-  const raw = line.slice(first + 1, second);
-  return /^[0-9A-Za-z_$]{22}$/.test(raw) ? raw : null;
 }

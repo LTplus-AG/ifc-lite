@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{plan::GuidRecord, MergedStats};
+use super::{guid::GuidRecord, MergedStats};
 use crate::step_ids::IdAllocator;
 
 impl MergedStats {
@@ -32,9 +32,11 @@ impl MergedStats {
 
 /// A later model can no longer unify onto a record the schema pass will prune. A relationship is never unified, and a
 /// later model's fold can still keep one omitted here, so its GlobalId stays reserved.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn forget_omitted_guids(
     body: &str, schema: &str, seeds: &HashSet<u32>, omitted: &mut HashSet<u32>,
-    guids: &mut HashMap<String, GuidRecord>, emitted: &mut HashSet<String>, parents: &mut super::single_parents::ParentClaims,
+    guids: &mut HashMap<String, GuidRecord<'_>>, emitted: &mut HashSet<String>,
+    parents: &mut super::single_parents::ParentClaims, kept_apart: &mut super::guid::KeptApart,
 ) {
     if seeds.is_empty() {
         return;
@@ -46,6 +48,7 @@ pub(super) fn forget_omitted_guids(
     let Some(dropped) = crate::schema_unrooted_upgrade::omitted_in_body(body, omitted, schema) else { return };
     if dropped.len() > previous_count {
         parents.release_omitted(&dropped);
+        kept_apart.release_omitted(&dropped);
         guids.retain(|guid, record| {
             if record.can_unify && dropped.contains(&record.final_id) {
                 emitted.remove(guid);
@@ -124,6 +127,7 @@ impl MergedUpgrade {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish_output(
     out: &mut String,
@@ -133,9 +137,28 @@ pub(super) fn finish_output(
     checks: &mut crate::schema_enum::ConversionChecks,
     parents: super::single_parents::ParentClaims,
     upgrade: &MergedUpgrade,
+    dropped_shapes: &HashSet<u32>,
     offset: u32,
     data: usize,
 ) -> std::io::Result<()> {
+    let mut kept_apart = super::guid::KeptApart::default();
+    finish_merged_output(out, stats, schema, slot_fill, checks, parents, &mut kept_apart, upgrade, dropped_shapes, offset, data).map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_merged_output(
+    out: &mut String,
+    stats: &mut MergedStats,
+    schema: &str,
+    slot_fill: &crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
+    checks: &mut crate::schema_enum::ConversionChecks,
+    mut parents: super::single_parents::ParentClaims,
+    kept_apart: &mut super::guid::KeptApart,
+    upgrade: &MergedUpgrade,
+    dropped_shapes: &HashSet<u32>,
+    offset: u32,
+    data: usize,
+) -> std::io::Result<Vec<(u32, u32, u32)>> {
     // The deferred passes read a DATA section from its first byte, so each is
     // handed what follows `data`, where the header ends; the header stays as
     // written.
@@ -156,18 +179,22 @@ pub(super) fn finish_output(
     stats.warnings.extend(parents.apply_folds(out, data)); // #5774 folds, after every model is written
     // One product per placement in IFC2X3 (#9209).
     stats.written = stats.written.saturating_add_signed(crate::schema_ifc2x3_placements::place_text_for_schema(schema, out, data));
-    if let Some((pruned, _, losses)) = crate::schema_unrooted_upgrade::prune(&out[data..], &upgrade.omitted, schema) {
+    if let Some((pruned, dropped, losses)) = crate::schema_unrooted_upgrade::prune(&out[data..], &upgrade.omitted, schema) {
+        parents.release_omitted(&dropped);
+        kept_apart.release_omitted(&dropped);
         crate::step_text::put_data_section(out, data, pruned);
         stats.written -= losses.len();
         stats.warnings.extend(losses);
     }
+    let retyped = parents.apply_retypes(out, data, &mut stats.written); // #12741, once pruning settled the later rels
     if !upgrade.varying.is_empty() {
         if let Some((converted, added)) = checks.structural.finish_varying(&out[data..], &mut checks.attribute_values_dropped, Some(&upgrade.varying))? {
             crate::step_text::put_data_section(out, data, converted);
             stats.written += added.len();
         }
     }
+    stats.written = stats.written.saturating_sub(super::orphan_shape::withhold_orphaned_shapes(out, data, dropped_shapes));
     stats.warnings.extend(checks.warnings());
     out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
-    Ok(())
+    Ok(retyped)
 }

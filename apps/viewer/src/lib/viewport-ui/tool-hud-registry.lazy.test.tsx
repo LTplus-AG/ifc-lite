@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import { create } from 'zustand';
 import { cleanup } from '@/test/render.js';
 import { useViewerStore, type ViewerState } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { createMutationSlice } from '@/store/slices/mutationSlice.js';
 import { getModelingCommand } from '@/lib/commands/modeling/registry.js';
 import * as lazyEditCommands from '@/lib/commands/modeling/lazy-edit-commands.js';
 import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry.js';
@@ -22,6 +24,14 @@ type LazyEditApi = typeof lazyEditCommands & {
   loadBuiltinCommands?: () => Promise<void>;
   BUILTIN_COMMAND_IDS?: ReadonlySet<string>;
 };
+
+function importLazyMutationSlice() {
+  const lazyPath = '../../store/slices/mutationSlice.lazy.js';
+  return import(lazyPath).then(
+    (loaded) => loaded as typeof import('@/store/slices/mutationSlice.lazy.js'),
+    () => null,
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -44,12 +54,41 @@ describe('PR 5 deferred modeling commands and mutationSlice.lazy', () => {
     }
   });
 
+  it('#13037 clearing a mutation view drops its georeference edits unless keepGeoref is set', async () => {
+    const lazy = await importLazyMutationSlice();
+    assert.ok(lazy, 'mutationSlice.lazy module must be present to defer authoring runtime off cold boot');
+    assert.equal(lazy.isMutationAuthoringRuntimeLoaded(), false);
+    const georef = { mapConversion: { eastings: 1 } };
+
+    for (const [mode, createSlice] of [['cold', lazy.createMutationSlice], ['eager', createMutationSlice]] as const) {
+      const store = create<ViewerState>()((set, get, api) => ({
+        ...useViewerStore.getState(),
+        ...fixtureModels(fixtureModel('m1'), fixtureModel('m2')),
+        ...createSlice(set, get, api),
+        dirtyModels: new Set(['m1', 'm2']),
+        georefMutations: new Map([['m1', georef], ['m2', georef]]),
+      }));
+      const actions = store.getState();
+      assert.equal(actions.getModifiedEntityCount(), 2, mode);
+      actions.clearMutationView('m1', { keepGeoref: true });
+      assert.deepEqual(actions.getGeorefMutations('m1'), georef, mode);
+      assert.equal(actions.hasChanges('m1'), true, mode);
+
+      actions.clearMutationView('m1');
+      assert.equal(actions.getGeorefMutations('m1'), undefined, mode);
+      assert.equal(actions.hasChanges('m1'), false, mode);
+      assert.equal(actions.hasChanges('m2'), true, mode);
+      assert.equal(actions.getModifiedEntityCount(), 1, mode);
+
+      actions.clearMutationView('m2', { keepGeoref: false });
+      assert.equal(actions.getGeorefMutations('m2'), undefined, mode);
+      assert.equal(actions.hasChanges('m2'), false, mode);
+      assert.equal(actions.getModifiedEntityCount(), 0, mode);
+    }
+  });
+
   it('mutationSlice.lazy handles cold reads/clears, refuses pre-load writes, preserves state, and hydrates once', async () => {
-    const lazyPath = '../../store/slices/mutationSlice.lazy.js';
-    const mod = await import(lazyPath).then(
-      (loaded) => loaded as typeof import('@/store/slices/mutationSlice.lazy.js'),
-      () => null,
-    );
+    const mod = await importLazyMutationSlice();
     assert.ok(mod, 'mutationSlice.lazy module must be present to defer authoring runtime off cold boot');
     const store = create<ViewerState>()((set, get, api) => ({
       ...useViewerStore.getState(),

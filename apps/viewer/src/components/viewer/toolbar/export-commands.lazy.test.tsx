@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe('deferred export dialogs and PropertiesPanel cold-boot facade', () => {
-  for (const id of ['ifc', 'cityjson', '3dm', 'landxml-terrain'] as const) {
+  for (const id of ['ifc', 'cityjson', '3dm', 'landxml-terrain', 'render-still'] as const) {
     it(`keeps "${id}" off Radix DialogTrigger on cold boot and opens on the first click under StrictMode`, async () => {
       act(() => useViewerStore.setState({
         ...fixtureModels(fixtureModel('m')),

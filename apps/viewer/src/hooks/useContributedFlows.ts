@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useOptionalExtensionHost } from '@/sdk/extension-host-context.js';
 import type { ResolveFlowContributionsResult } from '@/services/extensions/host-flows.js';
 
@@ -28,11 +29,9 @@ export function useContributedFlows(): ContributedFlowsState {
   const host = useOptionalExtensionHost();
   const [state, setState] = useState<ContributedFlowsState>(LOADING);
 
+  if (useChanged([host])) setState(LOADING);
   useEffect(() => {
-    if (!host) {
-      setState(NONE);
-      return;
-    }
+    if (!host) return;
     let cancelled = false;
     const refresh = async () => {
       try {
@@ -55,5 +54,5 @@ export function useContributedFlows(): ContributedFlowsState {
     };
   }, [host]);
 
-  return state;
+  return host ? state : NONE;
 }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { InstalledExtensionRecord } from '@ifc-lite/extensions';
 import { useOptionalExtensionHost } from '@/sdk/extension-host-context.js';
 
@@ -15,11 +16,9 @@ export function useInstalledExtensions(): InstalledExtensionRecord[] {
   const host = useOptionalExtensionHost();
   const [records, setRecords] = useState<InstalledExtensionRecord[]>([]);
 
+  if (useChanged([host]) && records.length > 0) setRecords([]);
   useEffect(() => {
-    if (!host) {
-      setRecords([]);
-      return;
-    }
+    if (!host) return;
     let cancelled = false;
     const refresh = async () => {
       try {

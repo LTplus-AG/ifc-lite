@@ -5,7 +5,8 @@
 /**
  * Synchronous per-version entity table lookup shared by `./descendants.ts`
  * so importing `expandTypeNamesToDescendants` does not pull the Pset or
- * attribute tables from `./index.ts`.
+ * attribute tables from `./index.ts`. The compressed entity tables stay
+ * available to synchronous callers and are decoded only on first use.
  */
 
 import { getEntitiesIfc2x3 } from './generated/entities-ifc2x3.js';

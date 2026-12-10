@@ -14,7 +14,7 @@ export const field = 'min-w-0 rounded border border-border bg-transparent px-1.5
 export function WidthEditor({ width, onChange }: { width: BlockWidth | undefined; onChange: (width: BlockWidth) => void }) {
   const { t } = useTranslation();
   return (
-    <label className="inline-flex items-center gap-1 text-muted-foreground">{t('document.block.widthLabel')}
+    <label className="inline-flex items-center gap-1 text-muted-foreground">{t('common.width')}
       <select className={field} value={width ?? 'full'} onChange={(e) => onChange(e.target.value as BlockWidth)} aria-label={t('document.block.widthAriaLabel')} title={t('document.block.widthTitle')}>
         <option value="full">{t('document.block.widthFull')}</option><option value="half">{t('document.block.widthHalf')}</option>
       </select>

@@ -21,7 +21,7 @@
  */
 
 import { trackExportCompleted } from '@/lib/analytics';
-import { useEffect, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Download, Trash2, FileText, Filter, X } from 'lucide-react';
 import type { AuditEvent, AuditEventKind } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';
@@ -83,28 +83,43 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
   const { t, locale } = useTranslation();
   const { confirmDialog } = useDialogs();
   const host = useExtensionHost();
-  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const notifyAuditChange = useRef<(() => void) | null>(null);
   const [filter, setFilter] = useState<AuditEventKind | 'all'>('all');
   // Per-extension filter applied on top of the props-level filter.
   // The prop scopes the panel; this state is the user's runtime
   // narrow-down ("show only events for this extension").
   const [extensionFilter, setExtensionFilter] = useState<string | undefined>(extensionId);
 
-  useEffect(() => {
-    const scope = extensionFilter ?? extensionId;
-    setEvents(host.audit.list(scope ? { extensionId: scope } : {}));
-    const off = host.onChange(() => {
-      setEvents(host.audit.list(scope ? { extensionId: scope } : {}));
-    });
-    return off;
-  }, [host, extensionId, extensionFilter]);
+  const subscribe = useCallback((notify: () => void) => {
+    notifyAuditChange.current = notify;
+    const unsubscribeHost = host.onChange(notify);
+    const unsubscribeAudit = host.audit.subscribe(notify);
+    return () => {
+      unsubscribeAudit();
+      unsubscribeHost();
+      notifyAuditChange.current = null;
+    };
+  }, [host]);
+  const getSnapshot = useMemo(() => {
+    let snapshot: AuditEvent[] = [];
+    return () => {
+      const events = host.audit.list();
+      if (events.length !== snapshot.length || events.some((event, index) => event !== snapshot[index])) {
+        snapshot = events;
+      }
+      return snapshot;
+    };
+  }, [host]);
+  const allEvents = useSyncExternalStore(subscribe, getSnapshot);
+  const scope = extensionFilter ?? extensionId;
+  const events = scope ? allEvents.filter(event => event.extensionId === scope) : allEvents;
 
   const filtered = filter === 'all' ? events : events.filter((e) => e.kind === filter);
 
   // Build the list of distinct extension ids present in the (unfiltered)
   // events for the per-extension chip row.
   const distinctExtensionIds = Array.from(
-    new Set(host.audit.list().map((e) => e.extensionId)),
+    new Set(allEvents.map((e) => e.extensionId)),
   ).sort();
 
   const handleExport = () => {
@@ -122,7 +137,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
     void host.clearPersistedAuditLog().catch((err) => {
       console.warn('[AuditLogPanel] clear persisted audit failed:', err);
     });
-    setEvents([]);
+    notifyAuditChange.current?.();
     toast.success(t('extensionsPanels.auditLogPanel.clearToast'));
   };
 
@@ -156,7 +171,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
           </Button>
           <Button size="sm" variant="ghost" onClick={handleClear} aria-label={t('extensionsPanels.auditLogPanel.clearAriaLabel')}>
             <Trash2 className="mr-1 h-3.5 w-3.5" />
-            {t('extensionsPanels.auditLogPanel.clearButton')}
+            {t('common.clear')}
           </Button>
           {onClose && (
             <IconButton label={t('extensionsPanels.auditLogPanel.closeAriaLabel')} onClick={onClose}>
@@ -168,7 +183,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
 
       <div className="flex items-center gap-1 border-b px-4 py-2 overflow-x-auto">
         <Filter className="h-3 w-3 text-muted-foreground shrink-0" />
-        <FilterChip label={t('extensionsPanels.auditLogPanel.filterAll')} active={filter === 'all'} onClick={() => setFilter('all')} />
+        <FilterChip label={t('common.all')} active={filter === 'all'} onClick={() => setFilter('all')} />
         {(Object.keys(KIND_LABEL_KEYS) as AuditEventKind[]).map((k) => (
           <FilterChip
             key={k}
@@ -186,7 +201,7 @@ export function AuditLogPanel({ extensionId, onClose }: AuditLogPanelProps) {
         <div className="flex items-center gap-1 border-b px-4 py-2 overflow-x-auto">
           <span className="text-2xs text-muted-foreground shrink-0">{t('extensionsPanels.auditLogPanel.extensionFilterLabel')}</span>
           <FilterChip
-            label={t('extensionsPanels.auditLogPanel.filterAll')}
+            label={t('common.all')}
             active={extensionFilter === undefined}
             onClick={() => setExtensionFilter(undefined)}
           />

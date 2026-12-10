@@ -17,7 +17,8 @@ import { convertDxfToUnderlay } from './convert.js';
 import type { DxfUnderlay } from './types.js';
 
 export { parseDxf, readDxfPairs, decodeDxfText, stripMtextFormatting } from './parser.js';
-export { convertDxfToUnderlay, applyDxfPlacement, type DxfConvertOptions } from './convert.js';
+export { convertDxfToUnderlay, type DxfConvertOptions } from './convert.js';
+export { applyDxfPlacement } from './types.js';
 export { aciToCss } from './aci-colors.js';
 export { DXF_TEXT_LINE_HEIGHT_FACTOR, dxfTextLineOffset } from './text-layout.js';
 export { DEFAULT_DXF_PLACEMENT } from './types.js';

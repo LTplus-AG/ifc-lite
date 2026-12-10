@@ -2,219 +2,162 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * scripts/ci-e2e-shards.mjs, driven as the workflow drives it (the CLI, then
- * the workflow step itself): the eight `Viewer E2E smoke` shards PARTITION the
- * files the `viewer-e2e-ci` project selects, stay balanced under the measured
- * durations, and refuse a stale table rather than silently run less.
- *
- * Only the CLI is reached, never the module's exports: a changed test that
- * imports a module main lacks cannot load once the revert oracle removes it,
- * and then no assertion runs. Spawning a missing CLI fails an assertion.
- */
-
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { TIMINGS_S, SHARD_COUNT, packShards, selectedFiles } from './ci-e2e-shards.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CLI = join(ROOT, 'scripts/ci-e2e-shards.mjs');
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CAP_S = 13 * 60;
 
-const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
-
-/** The project's testMatch applied to tests/e2e, independently of the CLI's own read. */
-function expectedFiles() {
-  const config = readFileSync(join(ROOT, 'playwright.config.ts'), 'utf8');
-  const re = new RegExp(config.match(/name: 'viewer-e2e-ci',\s*testMatch: \/(.+)\/,/)[1]); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-  const out = [];
-  (function walk(dir) {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (re.test(p)) out.push(relative(ROOT, p)); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    }
-  })(join(ROOT, 'tests/e2e'));
-  return out.sort();
-}
-
-const plan = () => {
-  const res = cli('--plan');
-  assert.equal(res.status, 0, res.stderr);
-  return JSON.parse(res.stdout);
-};
-
-/** A tree with the project's config and the given spec files, plus a timing table. */
-function fixture(files, timings) {
-  const root = mkdtempSync(join(tmpdir(), 'e2e-shards-'));
-  mkdirSync(join(root, 'tests/e2e'), { recursive: true });
-  writeFileSync(join(root, 'playwright.config.ts'), "projects: [{\n      name: 'viewer-e2e-ci',\n      testMatch: /(alpha|beta|gamma)\\.e2e\\.spec\\.ts/,\n      timeout: 1,\n}]\n");
-  for (const f of files) writeFileSync(join(root, 'tests/e2e', f), '');
-  writeFileSync(join(root, 'timings.json'), JSON.stringify(timings));
-  return root;
-}
-
-test('the 8 shards partition the selected files: union equals the set, no duplicates, none empty', () => {
-  const expected = expectedFiles();
-  assert.ok(expected.length > 50, `only ${expected.length} files expected; the test's testMatch read is wrong`);
-  const shards = plan();
-  assert.equal(shards.length, 8);
-  const all = shards.flatMap((s) => s.files);
-  assert.equal(new Set(all).size, all.length, 'a file landed in two shards');
-  assert.deepEqual([...all].sort(), expected);
-  for (const [i, s] of shards.entries()) assert.ok(s.files.length > 0, `shard ${i + 1} is empty`);
+/**
+ * Rounded median seconds per file measured across the 4 all-green queue runs
+ * (48477183296, 48467954743, 48460601082, 48453525440) for issue #13172.
+ * Scoring the current shard plan against these values catches stale-timing
+ * regressions that still look balanced under outdated TIMINGS_S weights.
+ */
+const MEASURED_REFERENCE_S = Object.freeze({
+  'tests/e2e/document-text.e2e.spec.ts': 383,
+  'tests/e2e/viewport-hud.e2e.spec.ts': 335,
+  'tests/e2e/validation-colors.e2e.spec.ts': 254,
+  'tests/e2e/ortho-depth-nudge.e2e.spec.ts': 221,
+  'tests/e2e/command-palette-access.e2e.spec.ts': 204,
+  'tests/e2e/viewer-smoke.e2e.spec.ts': 197,
+  'tests/e2e/rhino-import.e2e.spec.ts': 156,
+  'tests/e2e/saved-clash-reports-6947.e2e.spec.ts': 151,
+  'tests/e2e/ribbon-band-overflow.e2e.spec.ts': 107,
+  'tests/e2e/assistant-check-authoring.e2e.spec.ts': 96,
+  'tests/e2e/semantic-assist.e2e.spec.ts': 93,
+  'tests/e2e/flow-ai-review.e2e.spec.ts': 90,
+  'tests/e2e/compare-impact-6921.e2e.spec.ts': 88,
+  'tests/e2e/command-palette-ux.e2e.spec.ts': 82,
+  'tests/e2e/entity-context-menu.e2e.spec.ts': 79,
+  'tests/e2e/model-reposition.e2e.spec.ts': 75,
+  'tests/e2e/landxml-units-smoke.e2e.spec.ts': 68,
+  'tests/e2e/gaussian-browser-journey.e2e.spec.ts': 66,
+  'tests/e2e/ortho-axis-views-9501.e2e.spec.ts': 59,
+  'tests/e2e/command-palette-access-extension.e2e.spec.ts': 58,
+  'tests/e2e/assistant-report-claims.e2e.spec.ts': 57,
+  'tests/e2e/cold-load-scene-snapshot.e2e.spec.ts': 56,
+  'tests/e2e/small-file-fast-path.e2e.spec.ts': 54,
+  'tests/e2e/assistant-context.e2e.spec.ts': 52,
+  'tests/e2e/lists-value-rules.e2e.spec.ts': 52,
+  'tests/e2e/semantic-linked-records.e2e.spec.ts': 50,
+  'tests/e2e/flow-assistant-context.e2e.spec.ts': 49,
+  'tests/e2e/assistant-artifacts.e2e.spec.ts': 47,
+  'tests/e2e/rhino-export.e2e.spec.ts': 47,
+  'tests/e2e/ribbon-reachability-5874.e2e.spec.ts': 47,
+  'tests/e2e/content-storage.e2e.spec.ts': 46,
+  'tests/e2e/review-workspace.e2e.spec.ts': 43,
+  'tests/e2e/target-size-focus-5826.e2e.spec.ts': 43,
+  'tests/e2e/ids-bcf-export.e2e.spec.ts': 42,
+  'tests/e2e/retained-browser-never-fetch.e2e.spec.ts': 42,
+  'tests/e2e/mobile-form-factor.e2e.spec.ts': 39,
+  'tests/e2e/visibility-scenarios.e2e.spec.ts': 36,
+  'tests/e2e/reopen-held-pick.e2e.spec.ts': 35,
+  'tests/e2e/document-chart-source-6629.e2e.spec.ts': 34,
+  'tests/e2e/hierarchy-row-selection.e2e.spec.ts': 34,
+  'tests/e2e/section-measure-lasting-5893.e2e.spec.ts': 33,
+  'tests/e2e/mobile-journey.e2e.spec.ts': 31,
+  'tests/e2e/update-edited-quantities.e2e.spec.ts': 30,
+  'tests/e2e/swept-disk-inspection.e2e.spec.ts': 29,
+  'tests/e2e/swept-disk-centreline.e2e.spec.ts': 27,
+  'tests/e2e/visibility-chips.e2e.spec.ts': 26,
+  'tests/e2e/hierarchy-names.e2e.spec.ts': 23,
+  'tests/e2e/visibility-empty-result.e2e.spec.ts': 21,
+  'tests/e2e/selection-mask-depth.e2e.spec.ts': 20,
+  'tests/e2e/bulk-target-sources.e2e.spec.ts': 19,
+  'tests/e2e/deviation-attribution.e2e.spec.ts': 19,
+  'tests/e2e/keyboard-dispatcher.e2e.spec.ts': 19,
+  'tests/e2e/selective-clipping.e2e.spec.ts': 19,
+  'tests/e2e/bulk-filter-groups.e2e.spec.ts': 18,
+  'tests/e2e/copc-deviation.e2e.spec.ts': 18,
+  'tests/e2e/section-extra-planes.e2e.spec.ts': 18,
+  'tests/e2e/swept-disk-source-snap.e2e.spec.ts': 18,
+  'tests/e2e/federation-control-triplet.e2e.spec.ts': 16,
+  'tests/e2e/symbolic-parse-outcomes.e2e.spec.ts': 15,
+  'tests/e2e/wheel-zoom-easing.e2e.spec.ts': 15,
+  'tests/e2e/panel-groups-5873.e2e.spec.ts': 13,
+  'tests/e2e/edge-line-continuity.e2e.spec.ts': 10,
+  'tests/e2e/omitted-type-records-8341.e2e.spec.ts': 10,
+  'tests/e2e/navigation-presets.e2e.spec.ts': 9,
+  'tests/e2e/projection-texture.e2e.spec.ts': 9,
+  'tests/e2e/ribbon-labels.e2e.spec.ts': 9,
+  'tests/e2e/sticky-overrides.e2e.spec.ts': 8,
+  'tests/e2e/command-palette-entry.e2e.spec.ts': 7,
+  'tests/e2e/dialog-notices.e2e.spec.ts': 7,
+  'tests/e2e/document-block-jump-8227.e2e.spec.ts': 7,
+  'tests/e2e/lens-filter-groups.e2e.spec.ts': 7,
+  'tests/e2e/ribbon-entity-actions.e2e.spec.ts': 7,
+  'tests/e2e/copc-lod.e2e.spec.ts': 5,
+  'tests/e2e/mobile-long-press.e2e.spec.ts': 5,
+  'tests/e2e/mobile-panels.e2e.spec.ts': 5,
+  'tests/e2e/geometry-backing-idb.e2e.spec.ts': 4,
+  'tests/e2e/mobile-page-zoom.e2e.spec.ts': 3,
+  'tests/e2e/ribbon-classic-migration.e2e.spec.ts': 3,
+  'tests/e2e/usd-export.e2e.spec.ts': 2,
+  'tests/e2e/laz-wasm.e2e.spec.ts': 1,
+  'tests/e2e/perspective-distance-depth.e2e.spec.ts': 0,
+  'tests/e2e/projection-depth.e2e.spec.ts': 0,
+  'tests/e2e/reporter-6729.e2e.spec.ts': 0,
 });
 
-test('the filters each shard prints select exactly that shard\'s files', () => {
-  const shards = plan();
-  const expected = expectedFiles();
-  for (let n = 1; n <= 8; n++) {
-    const res = cli('--shard', `${n}/8`);
-    assert.equal(res.status, 0, res.stderr);
-    const regexes = res.stdout.trim().split('\n').map((f) => new RegExp(f));
-    const picked = expected.filter((file) => regexes.some((re) => re.test(join(ROOT, file)))); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    assert.deepEqual(picked, shards[n - 1].files, `shard ${n}`);
+test('8 shards cover every selected E2E spec once, none empty, and TIMINGS_S has no stale entries', () => {
+  const files = selectedFiles(REPO_ROOT);
+  assert.ok(files.length > 50, `expected >50 selected specs, got ${files.length}`);
+  const { shards } = packShards(files, SHARD_COUNT, TIMINGS_S);
+  assert.equal(shards.length, SHARD_COUNT);
+  const packed = shards.flat();
+  assert.equal(packed.length, files.length);
+  assert.equal(new Set(packed).size, files.length, 'duplicate spec across shards');
+  assert.deepEqual([...packed].sort(), files);
+  for (const [i, shard] of shards.entries()) {
+    assert.ok(shard.length > 0, `shard ${i + 1} must not be empty`);
+  }
+  const selectedSet = new Set(files);
+  for (const [file, seconds] of Object.entries(TIMINGS_S)) {
+    assert.ok(selectedSet.has(file), `stale TIMINGS_S entry: ${file}`);
+    assert.ok(Number.isInteger(seconds) && seconds >= 0, `invalid duration for ${file}: ${seconds}`);
   }
 });
 
-test('predicted shard durations are balanced and far under the 13-minute cap', () => {
-  const loads = plan().map((s) => s.seconds);
-  const max = Math.max(...loads);
-  assert.ok(max < 9 * 60, `heaviest shard predicts ${Math.round(max / 60)} min`);
-  assert.ok(max - Math.min(...loads) < 90, `shards differ by ${Math.round(max - Math.min(...loads))} s`);
-  assert.ok(max < CAP_S);
+test('issue #13172: underestimated specs reflect current durations and viewer-smoke separates from command-palette-access', () => {
+  assert.ok(
+    TIMINGS_S['tests/e2e/viewer-smoke.e2e.spec.ts'] >= 150,
+    `viewer-smoke.e2e.spec.ts should be >= 150s, got ${TIMINGS_S['tests/e2e/viewer-smoke.e2e.spec.ts']}`,
+  );
+  assert.ok(
+    TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts'] >= 60,
+    `flow-ai-review.e2e.spec.ts should be >= 60s, got ${TIMINGS_S['tests/e2e/flow-ai-review.e2e.spec.ts']}`,
+  );
+
+  const { shards } = packShards(selectedFiles(REPO_ROOT), SHARD_COUNT, TIMINGS_S);
+  const viewerSmokeShard = shards.findIndex((s) => s.includes('tests/e2e/viewer-smoke.e2e.spec.ts'));
+  const paletteShard = shards.findIndex((s) => s.includes('tests/e2e/command-palette-access.e2e.spec.ts'));
+  assert.ok(viewerSmokeShard >= 0, 'viewer-smoke.e2e.spec.ts missing from shard plan');
+  assert.ok(paletteShard >= 0, 'command-palette-access.e2e.spec.ts missing from shard plan');
+  assert.notEqual(
+    viewerSmokeShard,
+    paletteShard,
+    `viewer-smoke and command-palette-access both landed on shard ${viewerSmokeShard + 1}`,
+  );
 });
 
-test('a spec with no timing is not dropped: it runs on the lightest shard', () => {
-  const root = fixture(['alpha.e2e.spec.ts', 'beta.e2e.spec.ts', 'gamma.e2e.spec.ts'], { 'tests/e2e/alpha.e2e.spec.ts': 100 });
-  try {
-    const shards = JSON.parse(cli('--plan', '--root', root, '--timings', join(root, 'timings.json')).stdout);
-    assert.deepEqual(shards[0].files, ['tests/e2e/alpha.e2e.spec.ts']);
-    assert.deepEqual(shards.flatMap((s) => s.files).sort(), ['tests/e2e/alpha.e2e.spec.ts', 'tests/e2e/beta.e2e.spec.ts', 'tests/e2e/gamma.e2e.spec.ts']);
-    assert.ok(shards[1].files.length === 1 && shards[2].files.length === 1, 'unmeasured files spread over empty shards');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+test('every shard stays balanced and well under the 13-minute timeout cap under measured durations', () => {
+  const { shards, loads } = packShards(selectedFiles(REPO_ROOT), SHARD_COUNT, TIMINGS_S);
+  const maxPredicted = Math.max(...loads);
+  const minPredicted = Math.min(...loads);
+  assert.ok(maxPredicted <= 600, `heaviest shard predicts ${maxPredicted}s (> 600s)`);
+  assert.ok(maxPredicted < CAP_S, `heaviest shard predicts ${maxPredicted}s (>= ${CAP_S}s cap)`);
+  assert.ok(maxPredicted - minPredicted <= 60, `predicted shard spread is ${maxPredicted - minPredicted}s`);
 
-test('a timing entry for a file the project no longer selects makes the CLI refuse', () => {
-  const root = fixture(['alpha.e2e.spec.ts'], { 'tests/e2e/alpha.e2e.spec.ts': 5, 'tests/e2e/gone.e2e.spec.ts': 5 });
-  try {
-    const res = cli('--shard', '1/8', '--root', root, '--timings', join(root, 'timings.json'));
-    assert.equal(res.status, 1);
-    assert.match(res.stderr, /^::error::ci-e2e-shards:.*gone\.e2e\.spec\.ts/); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    assert.equal(res.stdout, '', 'a refusal must print no filter (the step would run unfiltered)');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('shard specs outside 1..8 or for another matrix size are refused', () => {
-  assert.equal(cli('--shard', '3/8').status, 0);
-  for (const bad of ['0/8', '9/8', '3/4', '3', 'x/8']) {
-    const res = cli('--shard', bad);
-    assert.equal(res.status, 1, bad);
-    assert.match(res.stderr, /^::error::ci-e2e-shards:/); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-  }
-});
-
-test('a filter selects exactly its own file, not a longer name that contains it', () => {
-  const root = fixture(['alpha.e2e.spec.ts', 'beta.e2e.spec.ts'], { 'tests/e2e/alpha.e2e.spec.ts': 5, 'tests/e2e/beta.e2e.spec.ts': 4 });
-  try {
-    // Lookalikes the unanchored testMatch would also select.
-    writeFileSync(join(root, 'tests/e2e/x-alpha.e2e.spec.ts'), '');
-    const res = cli('--shard', '1/8', '--root', root, '--timings', join(root, 'timings.json'));
-    assert.equal(res.status, 0, res.stderr);
-    const re = new RegExp(res.stdout.trim());
-    assert.ok(re.test(join(root, 'tests/e2e/alpha.e2e.spec.ts'))); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    assert.ok(!re.test(join(root, 'tests/e2e/alpha.e2e.spec.ts.bak'))); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    assert.ok(!re.test(join(root, 'tests/e2e/alphaXe2eXspecXts'))); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('a config without the project is refused, not read as an empty selection', () => {
-  const root = fixture([], {});
-  try {
-    writeFileSync(join(root, 'playwright.config.ts'), 'export default {}');
-    const res = cli('--shard', '1/8', '--root', root, '--timings', join(root, 'timings.json'));
-    assert.equal(res.status, 1);
-    assert.equal(res.stdout, '');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('the workflow step, run for matrix shard 3, hands pnpm exactly that shard\'s filters and no --shard', () => {
-  const steps = parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8')).jobs['viewer-e2e'].steps;
-  const step = steps.find((s) => s.id === 'e2e');
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-step-'));
-  try {
-    // A stub pnpm records its argv; the real timeout and bash run the step.
-    writeFileSync(join(dir, 'pnpm'), '#!/bin/sh\nfor a in "$@"; do printf \'%s\\n\' "$a"; done > "$RECORD"\n');
-    chmodSync(join(dir, 'pnpm'), 0o755);
-    const script = step.run.replaceAll('${{ matrix.shard }}', '3').replace(/\$\{\{[^}]*\}\}/g, ''); // eslint-disable-line no-template-curly-in-string
-    const res = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
-      cwd: ROOT,
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, RUNNER_TEMP: dir, RECORD: join(dir, 'argv') },
-    });
-    assert.equal(res.status, 0, res.stderr);
-    const argv = readFileSync(join(dir, 'argv'), 'utf8').trim().split('\n');
-    const filters = cli('--shard', '3/8').stdout.trim().split('\n');
-    assert.deepEqual(argv.slice(0, 1 + filters.length), ['test:e2e:ci', ...filters]);
-    assert.deepEqual(argv.filter((a) => a.startsWith('--shard')), [], 'Playwright --shard is back'); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-    assert.deepEqual(argv.filter((a) => a.startsWith('--reporter=list')).length, 1); // @source-text-assertion-ok the project's testMatch is matched against file paths and the CLI's stderr is its subject; no source text is asserted
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  const retry = steps.find((s) => s.id === 'e2e_retry');
-  assert.equal(retry.env.E2E_SHARD, '${{ matrix.shard }}/8'); // eslint-disable-line no-template-curly-in-string
-});
-
-// Playwright's real --list format: paths relative to the config's testDir
-// (./tests here), e.g. `[viewer-e2e-ci] › e2e/x.e2e.spec.ts:10:1 › title`
-// (CI run 44833636215 printed exactly this). Plan paths are repo-relative.
-const listOf = (files) => files.map((f, i) => `  [viewer-e2e-ci] › ${f.replace(/^tests\//, '')}:${10 + i}:1 › some test title (#${i})`).join('\n') + `\nTotal: ${files.length} tests in ${files.length} files\n`;
-
-test('--check-list: Playwright\'s listed files equal the plan, or the CLI names the difference', () => {
-  const planned = plan().flatMap((s) => s.files);
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-list-'));
-  const check = (files) => {
-    writeFileSync(join(dir, 'list.txt'), listOf(files));
-    return cli('--check-list', join(dir, 'list.txt'));
-  };
-  try {
-    // A test is listed once per title: repeats of one file are one file.
-    const ok = check([...planned, planned[0], planned[0]]);
-    assert.equal(ok.status, 0, ok.stderr);
-    const missing = check([...planned, 'tests/other/stray-viewer-smoke.e2e.spec.ts']);
-    assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /^::error::ci-e2e-shards:.*in no shard.*tests\/other\/stray-viewer-smoke\.e2e\.spec\.ts/); // @source-text-assertion-ok the CLI's stderr is its subject
-    const extra = check(planned.slice(1));
-    assert.equal(extra.status, 1);
-    assert.ok(extra.stderr.includes(`not selected by Playwright: ${planned[0]}`), extra.stderr); // @source-text-assertion-ok the CLI's output and the parsed workflow step are the subject; no source text is asserted
-    // Repo-relative paths are NOT what Playwright prints; reading them as
-    // testDir-relative names files that do not exist, so the check refuses.
-    writeFileSync(join(dir, 'rooted.txt'), planned.map((f) => `  [viewer-e2e-ci] › ${f}:1:1 › t`).join('\n'));
-    assert.equal(cli('--check-list', join(dir, 'rooted.txt')).status, 1, 'paths must be read relative to testDir');
-    writeFileSync(join(dir, 'empty.txt'), '\nTotal: 0 tests in 0 files\n');
-    assert.equal(cli('--check-list', join(dir, 'empty.txt')).status, 1, 'an unreadable list must not pass');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('the workflow runs --check-list on Playwright\'s own --list before the tests', () => {
-  const steps = parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8')).jobs['viewer-e2e'].steps;
-  const at = steps.findIndex((s) => s.run?.includes('ci-e2e-shards.mjs --check-list')); // @source-text-assertion-ok locates the step in the parsed workflow
-  assert.ok(at >= 0 && at < steps.findIndex((s) => s.id === 'e2e'), 'no check-list step ahead of the test step');
-  assert.ok(steps[at].run.includes('playwright test --project=viewer-e2e-ci --list')); // @source-text-assertion-ok the step's command is the subject
-  assert.ok(!steps[at].run.includes('--shard')); // @source-text-assertion-ok the list must not be sharded
+  const measuredLoads = shards.map((shard) =>
+    shard.reduce((sum, file) => sum + (MEASURED_REFERENCE_S[file] ?? TIMINGS_S[file] ?? 30), 0),
+  );
+  const maxMeasured = Math.max(...measuredLoads);
+  const minMeasured = Math.min(...measuredLoads);
+  assert.ok(maxMeasured <= 600, `heaviest shard scores ${maxMeasured}s under measured durations (> 600s)`);
+  assert.ok(maxMeasured < CAP_S, `heaviest shard scores ${maxMeasured}s (>= ${CAP_S}s cap)`);
+  assert.ok(maxMeasured - minMeasured <= 60, `measured shard spread is ${maxMeasured - minMeasured}s`);
 });

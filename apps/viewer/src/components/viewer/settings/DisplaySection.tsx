@@ -52,7 +52,7 @@ export function DisplaySection() {
             label={t('settings.display.navigationPreset')}
             value={navigationPreset}
             options={[
-              { value: 'default', label: t('settings.display.preset.default') },
+              { value: 'default', label: t('common.default') },
               { value: 'navisworks', label: t('settings.display.preset.navisworks') },
               { value: 'trackpad', label: t('settings.display.preset.trackpad') },
             ]}

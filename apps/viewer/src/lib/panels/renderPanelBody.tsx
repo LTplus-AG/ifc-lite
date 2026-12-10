@@ -50,7 +50,7 @@ const LayersPanel = lazyChunk(() =>
 // Lazy: the Sources panel (cloud-source browser + provider plumbing) is only
 // needed once a user opens it — keep it out of the first-paint bundle.
 const SourcesPanel = lazyChunk(() =>
-  import('@/components/sources/SourcesPanel').then((m) => ({ default: m.SourcesPanel })),
+  import('@/components/sources/SourcesPanelHost').then((m) => ({ default: m.SourcesPanelHost })),
 );
 
 // Lazy: the Point Clouds panel carries scan-to-BIM detection, review and creation (#6894);

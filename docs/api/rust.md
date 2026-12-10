@@ -1785,8 +1785,8 @@ landxml = [...]           # LandXML import/streaming (and terrain export with `e
 clash = [...]             # clash detection (triangle and solid)
 scan = [...]              # point-cloud scan operations
 pdf-vector = [...]        # PDF vector underlay import
-appearance = [...]        # appearance planning, calibration, transfer, captured meshes
-tools = [...]             # door topology, diagnose, room plates, simplify, 2D/zone tools
+appearance = []           # appearance planning, calibration, transfer, captured meshes
+tools = []                # door topology, diagnose, room plates, simplify, 2D/zone tools
 threads = [...]           # threaded bundle via wasm-bindgen-rayon (built separately)
 console-tracing = [...]   # forward structured diagnostics to the DevTools console
 debug_geometry = [...]    # forwards to ifc-lite-geometry/debug_geometry
@@ -1796,6 +1796,7 @@ opening-perf-trace = [...] # opt-in route-work diagnostic
 
 `--no-default-features --features core,tools,appearance,console_error_panic_hook` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
 parsing, mesh streaming, styles, appearance tools, and 2D/grid/alignment helpers.
+Rust consumers using `default-features = false` keep the geometry, appearance, and authoring APIs, including `MeshCollection`.
 The default shipped package builds `pkg/` (`--no-default-features --features core,console_error_panic_hook`) plus the lazy secondary `pkg-extras/` (`--no-default-features --features extras,console_error_panic_hook`).
 
 ---

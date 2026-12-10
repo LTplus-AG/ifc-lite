@@ -61,6 +61,15 @@ echo "📦 Running wasm-pack..."
 EXPECTED_DTS="packages/wasm/pkg/ifc-lite.d.ts"
 EXPECTED_WASM="packages/wasm/pkg/ifc-lite_bg.wasm"
 EXPECTED_EXTRAS_WASM="packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm"
+EXPECTED_JS="packages/wasm/pkg/ifc-lite.js"
+EXPECTED_EXTRAS_JS="packages/wasm/pkg-extras/ifc-lite-extras.js"
+
+has_stitched_runtime() {
+  [ -s "$EXPECTED_WASM" ] && [ -s "$EXPECTED_EXTRAS_WASM" ] &&
+    [ -s "$EXPECTED_JS" ] && [ -s "$EXPECTED_EXTRAS_JS" ] &&
+    grep -q '^export function initExtras(' "$EXPECTED_JS" &&
+    grep -q '^export const ENGINE_BINARY_URL = null;' "$EXPECTED_JS"
+}
 
 WASM_PACK="wasm-pack"
 if ! command -v wasm-pack &> /dev/null; then
@@ -77,11 +86,16 @@ if ! command -v wasm-pack &> /dev/null; then
     # surface is already on disk. Type-checking works either way; running or
     # bundling the app still needs the real runtime (the viewer's vite build
     # demands the .js/.wasm), so this can't silently mask a missing runtime.
-    if [ -f "$EXPECTED_WASM" ] && [ -f "$EXPECTED_EXTRAS_WASM" ]; then
+    if has_stitched_runtime; then
       echo "⚠️  wasm-pack not found — using the wasm runtime already on disk at $EXPECTED_WASM"
       echo "   (To rebuild from Rust sources, install Rust + wasm-pack:"
       echo "    https://rustwasm.github.io/wasm-pack/installer/)"
       exit 0
+    fi
+    if [ -e "$EXPECTED_JS" ] || [ -e "$EXPECTED_WASM" ] || [ -e "$EXPECTED_EXTRAS_JS" ] || [ -e "$EXPECTED_EXTRAS_WASM" ]; then
+      echo "❌ wasm-pack not found and the on-disk WASM runtime is incomplete."
+      echo "   Fetch a complete prebuilt runtime with: pnpm build:wasm:fetch"
+      exit 1
     fi
     if [ -f "$EXPECTED_DTS" ]; then
       echo "⚠️  wasm-pack not found — committed types at $EXPECTED_DTS are present,"
@@ -152,7 +166,7 @@ if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   --no-default-features \
   --features "$CORE_FEATURES"
 then
-  if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ] && [ -f "$EXPECTED_EXTRAS_WASM" ]; then
+  if [ -z "${CI:-}" ] && has_stitched_runtime; then
     echo ""
     echo "⚠️  wasm-pack build FAILED — falling back to the runtime already on disk at $EXPECTED_WASM"
     echo "   That artifact is whatever was built or fetched previously, NOT this checkout's"
@@ -398,20 +412,24 @@ if [ "${BUILD_RETAINED:-}" = "1" ]; then
 fi
 
 echo ""
-# Independent payloads beside the engine: built from their own crates and
-# loaded explicitly by their own package export, so their exports never enter
-# either geometry engine and cannot grow the default geometry download.
-build_payload() { # <label> <crate dir> <package dir> <out name>
-  echo "Building independent $1 engine"
-  rustup run nightly-2025-11-15 "$WASM_PACK" build "$2" \
+# Independent payloads beside the engine, loaded explicitly by their own
+# package exports so they leave the default geometry download unchanged.
+build_payload() { # <label> <crate dir> <package dir> <out name> [cargo options...]
+  local label="$1" crate="$2" dir="$3" name="$4"
+  shift 4
+  echo "Building independent $label engine"
+  rustup run nightly-2025-11-15 "$WASM_PACK" build "$crate" \
     --target web \
-    --out-dir "../../packages/wasm/$3" \
-    --out-name "$4" \
-    --release
-  printf '\n' > "packages/wasm/$3/.npmignore"
-  local dts="packages/wasm/$3/$4.d.ts"
+    --out-dir "../../packages/wasm/$dir" \
+    --out-name "$name" \
+    --release "$@"
+  printf '\n' > "packages/wasm/$dir/.npmignore"
+  local dts="packages/wasm/$dir/$name.d.ts"
   grep -v '__wasm_bindgen_func_elem_' "$dts" > "$dts.tmp" && mv "$dts.tmp" "$dts"
 }
+# @ifc-lite/wasm/ifcx-param: definition slice evaluation and baking in a worker.
+build_payload "IFCX parameter slice" rust/wasm-bindings pkg-ifcx-param ifc-lite-ifcx-param \
+  --no-opt -- --no-default-features --features ifcx-param-slice --example ifcx-param-slice
 # @ifc-lite/wasm/diff: comparison features (#8042).
 build_payload diff rust/diff-wasm pkg-diff ifc-lite-diff
 # @ifc-lite/wasm/rhino: the .3dm scene builder, fetched only when a .3dm export runs.

@@ -121,18 +121,15 @@ export class IfcLiteBridge {
    * Free the WASM handle if one exists, best-effort, then drop the JS-side
    * reference either way. `free()` runs Rust code — if the runtime just
    * trapped (or is what's trapping), `free()` itself can throw or trap
-   * again, so any failure here is logged (never rethrown) and we fall back
-   * to just nulling the reference via `reset()`. This never throws: callers
+   * again. The reference is reset in either case. This never throws: callers
    * rely on that so a secondary `free()` failure can never replace/mask
    * whatever error the caller is already unwinding with.
    */
   private disposeBestEffort(): void {
     try {
-      this.dispose();
+      this.releaseEngine();
     } catch (error) {
-      // Freeing can trap again if the allocator is what trapped: drop the
-      // reference anyway and report via `log.error` (guarded, since a
-      // throwing logger would break this method's never-throw contract).
+      // A throwing logger must not mask the original WASM error.
       try {
         log.error('Secondary failure while disposing WASM handle', error, {
           operation: 'disposeBestEffort',
@@ -140,7 +137,6 @@ export class IfcLiteBridge {
       } catch {
         // A logger that throws must not escape this best-effort path either.
       }
-      this.reset();
     }
   }
 
@@ -244,6 +240,10 @@ export class IfcLiteBridge {
    */
   dispose(): void {
     this.extrasRequested = false;
+    this.releaseEngine();
+  }
+
+  private releaseEngine(): void {
     this.lifetime.dispose();
     // reset() even if free() throws, so the next init() rebuilds.
     try { this.ifcApi?.free(); } finally { this.reset(); }

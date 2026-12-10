@@ -798,6 +798,9 @@
     "ifc_lite_parse_ex": "fn",
     "ifc_lite_parse_with_flags": "fn"
   },
+  "ifc-lite-ifcx-kernel": {
+    "IfcLiteKernel": "struct (unit)"
+  },
   "ifc-lite-wasm": {
     "AlignmentAxisJs": "struct {  }",
     "IfcAPI": "struct {  }",

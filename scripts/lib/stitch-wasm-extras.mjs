@@ -10,12 +10,10 @@
  *
  * Uses Node builtins only (no `node_modules` dependencies) so `build-wasm.sh`
  * works in `pnpm install`-free CI jobs (`wasm-build-cache.yml`, `na-wasm`).
- * Keeps `@ifc-lite/wasm`'s public API surface 100% intact while ensuring
- * browsers never download or compile `ifc-lite-extras_bg.wasm` until a feature
- * calls `initExtras()` (or imports `@ifc-lite/wasm/extras` directly). Under
- * Node.js (20.19+ / 22.12+), calling an extras export auto-initializes
- * `pkg-extras` synchronously via `process.getBuiltinModule('node:module').createRequire`;
- * older Node 20/22 runtimes fall back cleanly to `await initExtras()`.
+ * Keeps extras-backed names on `@ifc-lite/wasm`. Browsers load their WASM
+ * only after a feature requests it through `initExtras()` or initializes
+ * `@ifc-lite/wasm/extras` directly. Node can also initialize synchronously
+ * if `require(esm)` is enabled and the package files are installed on disk.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -143,11 +141,26 @@ function __requireExtras(name) {
 }
 function __wrapExtrasClass(name) {
   const target = function() {};
-  return new Proxy(target, {
+  const wrapper = new Proxy(target, {
     apply() { throw new TypeError(\`Class constructor \${name} cannot be invoked without 'new'\`); },
-    construct(_t, args) { return new (__requireExtras(name)[name])(...args); },
+    construct(t, args, newTarget) {
+      const cls = __requireExtras(name)[name];
+      const prototype = newTarget === wrapper ? null : newTarget.prototype;
+      const instance = new cls(...args);
+      if (prototype && (typeof prototype === 'object' || typeof prototype === 'function')) {
+        // A subclass declared before init extends the placeholder prototype.
+        Object.setPrototypeOf(t.prototype, cls.prototype);
+        Object.setPrototypeOf(instance, prototype);
+      }
+      return instance;
+    },
     get(t, prop) {
-      if (prop === Symbol.hasInstance) return (inst) => __extrasMod !== null && inst instanceof __extrasMod[name];
+      if (prop === Symbol.hasInstance) {
+        return function(inst) {
+          if (this === wrapper) return __extrasMod !== null && inst instanceof __extrasMod[name];
+          return Function.prototype[Symbol.hasInstance].call(this, inst);
+        };
+      }
       if (prop === 'prototype') return __extrasMod ? __extrasMod[name].prototype : t.prototype;
       if (prop === 'name') return name;
       if (__extrasMod === null) {
@@ -164,6 +177,7 @@ function __wrapExtrasClass(name) {
     },
     getPrototypeOf() { return __extrasMod ? Object.getPrototypeOf(__extrasMod[name]) : Function.prototype; },
   });
+  return wrapper;
 }
 for (const __m of ${methodList}) {
   IfcAPI.prototype[__m] = function(...args) {
@@ -282,7 +296,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     ...extrasTypes.map((d) => d.text),
     ...extrasClassDecls.map((d) => d.text),
     ...extrasFnDecls.map((d) => d.text),
-    '/** Lazily load and initialize the secondary `@ifc-lite/wasm/extras` module (exporters, LandXML, clash, scan, appearance, 2D/zone tools). Safe to call repeatedly; in Node.js 20.19+/22.12+ extras also auto-initialize synchronously on first call. */',
+    '/** Lazily load and initialize the secondary `@ifc-lite/wasm/extras` module (exporters, LandXML, clash, scan, appearance, 2D/zone tools). Safe to call repeatedly; in Node.js 20.19+/22.12+ extras can also initialize synchronously if require(esm) is enabled and the package files are installed on disk. */',
     'export function initExtras(module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<void>;',
     '',
   ].join('\n\n');

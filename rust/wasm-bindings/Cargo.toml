@@ -21,9 +21,14 @@ ignored = ["rayon-core"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[example]]
+name = "ifcx-param-slice"
+crate-type = ["cdylib"]
+required-features = ["ifcx-param-slice"]
+
 [features]
 # Opt-in #6516 route-work diagnostic; absent from shipping builds.
-opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace", "dep:serde-wasm-bindgen"]
+opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace"]
 default = ["console_error_panic_hook", "full"]
 # Optional JS API families. `full` (on by default for `cargo test` and
 # `wasm-pack test`) enables both `core` and `extras`. The shipped browser
@@ -33,25 +38,29 @@ default = ["console_error_panic_hook", "full"]
 # (exporters, LandXML, clash, scan, PDF vector, appearance, authoring tools),
 # loaded lazily on first use.
 full = ["core", "extras"]
+# Without either bundle selector, keep the original geometry and authoring
+# surface available to Rust consumers that disable default features.
 core = []
 extras = ["export", "landxml", "clash", "scan", "pdf-vector", "appearance", "tools"]
+# Standalone browser payload for the M0.5 evaluator. The main engine omits it.
+ifcx-param-slice = ["dep:ifcx-param", "dep:ifc-lite-ifcx-kernel"]
 # Domain-format exporters (`export*` methods): glTF/GLB, OBJ, STEP, IFC5,
 # JSON/JSON-LD/CSV, HBJSON/DFJSON, USD, merged.
-export = ["dep:ifc-lite-export", "dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
+export = ["dep:ifc-lite-export"]
 # LandXML import/streaming (and, with `export`, LandXML terrain export).
-landxml = ["dep:ifc-lite-landxml", "dep:serde", "dep:serde-wasm-bindgen"]
+landxml = ["dep:ifc-lite-landxml"]
 # Clash detection (triangle and solid).
 clash = ["dep:ifc-lite-clash"]
 # Point-cloud scan operations: registration, segmentation, element proposals,
 # outlines.
-scan = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
+scan = []
 # PDF vector underlay import.
-pdf-vector = ["dep:serde", "dep:serde_json"]
+pdf-vector = []
 # Appearance planning, calibration, transfer, annotation planes, captured meshes.
-appearance = ["dep:serde", "dep:serde_json"]
+appearance = []
 # On-demand tools: door topology, diagnose, space-plate rooms, mesh simplify,
 # 2D booleans/outlines, zone split, analytic descriptions.
-tools = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
+tools = []
 debug_geometry = ["ifc-lite-geometry/debug_geometry"]
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
@@ -68,10 +77,9 @@ console-tracing = ["dep:tracing", "ifc-lite-processing/observability"]
 # engine bundle every viewer load fetches never carries it, nor the
 # authored-source capture it needs. Built as the separate pkg-retained bundle
 # with `BUILD_RETAINED=1 scripts/build-wasm.sh`.
-retained-browser = ["core", "dep:serde", "dep:serde-wasm-bindgen", "dep:wasm-bindgen-futures", "ifc-lite-geometry/retained-runtime", "ifc-lite-processing/retained-runtime"]
+retained-browser = ["core", "tools", "appearance", "dep:wasm-bindgen-futures", "ifc-lite-geometry/retained-runtime", "ifc-lite-processing/retained-runtime"]
 
 [dependencies]
-serde_json = { workspace = true, optional = true }
 # Optional: only compiled for the threaded bundle (--features threads). Needs
 # the atomics/shared-memory target-features to build, so it must stay optional.
 wasm-bindgen-rayon = { version = "1.3.0", optional = true }
@@ -93,6 +101,8 @@ ifc-lite-clash = { workspace = true, optional = true }
 # encoder out of the default engine; native exporters retain the feature.
 ifc-lite-export = { workspace = true, default-features = false, optional = true }
 ifc-lite-landxml = { workspace = true, optional = true }
+ifc-lite-ifcx-kernel = { workspace = true, optional = true }
+ifcx-param = { workspace = true, optional = true }
 js-sys = "=0.3.107"
 # `ifc-lite-geometry` uses rayon `par_iter` (e.g. FacetedBrep
 # preprocessing). On wasm32 there is no thread pool, so it runs
@@ -103,8 +113,11 @@ js-sys = "=0.3.107"
 # than N-worker baseline before this fix.)
 rayon-core = { version = "1", features = ["web_spin_lock"] }
 rustc-hash.workspace = true
-serde = { workspace = true, optional = true }
-serde-wasm-bindgen = { version = "=0.6.5", optional = true }
+# Used by the Rust no-default-features API as well as the extras and retained
+# builds. The shipped core selector leaves these serialization paths unreferenced.
+serde.workspace = true
+serde_json.workspace = true
+serde-wasm-bindgen = "=0.6.5"
 wasm-bindgen = "=0.2.130"
 tracing = { workspace = true, optional = true, features = ["std"] }
 web-sys = { version = "=0.3.107", features = ["console", "Performance", "Window"] }
@@ -118,7 +131,6 @@ wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 ifc-lite-processing = { workspace = true, features = ["parity-test-support"] }
 # Test-only (publish = false). Path-only: cargo strips it when packaging.
 ifc-lite-testkit = { path = "../testkit" }
-serde_json.workspace = true
 wasm-bindgen-test = "=0.3.80"
 
 [lints]

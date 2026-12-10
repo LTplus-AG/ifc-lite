@@ -3169,7 +3169,7 @@ export function traceScanOutline(plane_xy: Float32Array | number[], options?: Sc
  */
 export function union2d(a: Contours2D, b: Contours2D): Contours2D;
 
-/** Lazily load and initialize the secondary `@ifc-lite/wasm/extras` module (exporters, LandXML, clash, scan, appearance, 2D/zone tools). Safe to call repeatedly; in Node.js 20.19+/22.12+ extras also auto-initialize synchronously on first call. */
+/** Lazily load and initialize the secondary `@ifc-lite/wasm/extras` module (exporters, LandXML, clash, scan, appearance, 2D/zone tools). Safe to call repeatedly; in Node.js 20.19+/22.12+ extras can also initialize synchronously if require(esm) is enabled and the package files are installed on disk. */
 
 export function initExtras(module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<void>;
 

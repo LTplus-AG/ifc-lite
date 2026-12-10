@@ -133,9 +133,11 @@ export interface GeometryDiagnostics {
 
 type BudgetRefusalDetail = NonNullable<GeometryDiagnostics['budgetRefusals']>[number];
 
-/** null sorts first, as Rust orders `None` before `Some`. */
-const cmpNullable = <T extends number | string>(x: T | null, y: T | null): number =>
-  x === y ? 0 : x === null ? -1 : y === null ? 1 : x < y ? -1 : 1;
+/** The native and WASM wire formats use null and undefined for Rust's None. */
+const cmpNullable = <T extends number | string>(x: T | null | undefined, y: T | null | undefined): number => {
+  const left = x ?? null, right = y ?? null;
+  return left === right ? 0 : left === null ? -1 : right === null ? 1 : left < right ? -1 : 1;
+};
 
 /**
  * The key the native pool keeps refusal details by (processing's

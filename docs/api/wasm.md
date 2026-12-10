@@ -101,6 +101,21 @@ await init({ module_or_path: '/path/to/ifc-lite_bg.wasm' });
 const api = new IfcAPI();
 ```
 
+## IFCX parametric slice evaluation
+
+In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
+`evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
+ifcx-param 0.2.1. Pass stored input values as a JSON object with quantities in
+SI units. The profile is an array of representation names. The evaluator
+includes `Body` automatically.
+
+An `ok` result includes the source hash, evaluation records and baked children.
+Each child has a name, node path, output digest, flat `Float64Array` positions
+in the occurrence frame, and flat `Uint32Array` triangle indices. The two mesh
+buffers can be transferred to the host with `postMessage`. Other outcomes are
+`load-error`, `evaluation-error` and `pending`, with a diagnostic message and
+the upstream error code and field path when available.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.
@@ -249,7 +264,7 @@ instance for another model. JavaScript input arrays remain usable after
 
 #### Export
 
-Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle; in a browser, call `await initExtras()` once before invoking them (Node.js 20.19+/22.12+ auto-initializes extras on first call).
+Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle. Call `await initExtras()` once before invoking them. On Node.js 20.19+/22.12+ synchronous initialization on first use also works when `require(esm)` is enabled and the package files are installed on disk.
 
 ```typescript
 exportGlb(content, includeMetadata, hidden, isolated, hiddenTypesCsv, lit?, emissive?): Uint8Array;
@@ -842,6 +857,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
 | GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
 | Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
+| IFCX parameter slice (`@ifc-lite/wasm/ifcx-param`) | `packages/wasm/pkg-ifcx-param/` | Always (`rust/wasm-bindings` with `--no-default-features --features ifcx-param-slice`) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with

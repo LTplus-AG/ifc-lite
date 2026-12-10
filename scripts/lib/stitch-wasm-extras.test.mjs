@@ -120,6 +120,10 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       assert.throws(() => mod.union2d(1, 2), /await initExtras\(\)/);
       assert.throws(() => new mod.ClashSession('x'), /await initExtras\(\)/);
 
+      class EarlySession extends mod.ClashSession {
+        ready() { return this.tag; }
+      }
+
       // Concurrent initExtras(urlA) failing chains cleanly into urlB without racing.
       const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
       const pFail = mod.initExtras({ module_or_path: 'http://example.invalid/a.wasm' });
@@ -133,6 +137,17 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       const session = mod.ClashSession.createDefault();
       assert.equal(session instanceof mod.ClashSession, true);
       assert.equal(session.tag, 'default');
+      class LateSession extends mod.ClashSession {
+        ready() { return this.tag; }
+      }
+      for (const Session of [EarlySession, LateSession]) {
+        const derived = new Session('derived');
+        assert.equal(derived.ready(), 'derived');
+        assert.ok(derived instanceof Session);
+        assert.ok(derived instanceof mod.ClashSession);
+        assert.ok(derived instanceof extrasMod.ClashSession);
+        assert.ok(!(session instanceof Session));
+      }
       // Both sync and async trap paths preserve original error even if ext.free() also throws.
       assert.throws(() => api.exportTrap(), /wasm-trap/);
       await assert.rejects(() => api.exportAsyncReject(), /async-wasm-trap/);

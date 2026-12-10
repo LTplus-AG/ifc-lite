@@ -346,4 +346,23 @@ export class SortedU32PairTable {
     }
     return { keys: Uint32Array.from(outKeys), vals: Uint32Array.from(outVals) };
   }
+
+  /**
+   * Streaming O(1)-RAM scan over finalized SST pages returning the first key
+   * paired with `targetVal`, or `null` if absent or non-uint32.
+   */
+  findFirstKeyForValue(targetVal: number): number | null {
+    if (this.totalRecords === 0 || this.fences.length === 0) return null;
+    if (!Number.isInteger(targetVal) || targetVal < 0 || targetVal > 0xffffffff) return null;
+    const uv = targetVal >>> 0;
+    for (let pg = 0; pg < this.fences.length; pg++) {
+      const count = this.readPage(pg);
+      for (let i = 0; i < count; i++) {
+        if ((this.pageScratch[i * 2 + 1]! >>> 0) === uv) {
+          return this.pageScratch[i * 2]! >>> 0;
+        }
+      }
+    }
+    return null;
+  }
 }

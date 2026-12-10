@@ -21,10 +21,10 @@ extern "C" {
     fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = hostReflectGet)]
     fn reflect_get_into(target: &JsValue, key: &JsValue) -> Result<(), JsValue>;
-    #[cfg(feature = "core")]
+    #[cfg(any(feature = "core", not(feature = "extras")))]
     #[wasm_bindgen(catch, js_name = hostCall0)]
     fn call0_into(callee: &JsValue, receiver: &JsValue) -> Result<(), JsValue>;
-    #[cfg(feature = "core")]
+    #[cfg(any(feature = "core", not(feature = "extras")))]
     #[wasm_bindgen(catch, js_name = hostCall1)]
     fn call1_into(callee: &JsValue, receiver: &JsValue, arg: &JsValue) -> Result<(), JsValue>;
 }
@@ -43,13 +43,13 @@ pub(crate) fn reflect_get(target: &JsValue, key: &JsValue) -> Result<JsValue, Js
 }
 
 /// `callee.call(receiver)`, as `js_sys::Function::call0` calls it.
-#[cfg(feature = "core")]
+#[cfg(any(feature = "core", not(feature = "extras")))]
 pub(crate) fn call0(callee: &JsValue, receiver: &JsValue) -> Result<JsValue, JsValue> {
     taken(call0_into(callee, receiver), take)
 }
 
 /// `callee.call(receiver, arg)`, as `js_sys::Function::call1` calls it.
-#[cfg(feature = "core")]
+#[cfg(any(feature = "core", not(feature = "extras")))]
 pub(crate) fn call1(callee: &JsValue, receiver: &JsValue, arg: &JsValue) -> Result<JsValue, JsValue> {
     taken(call1_into(callee, receiver, arg), take)
 }

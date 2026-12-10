@@ -25,6 +25,7 @@ ifc-lite-clash = { version = "33.0.0", path = "rust/clash" }
 ifc-lite-export = { version = "33.0.0", path = "rust/export", default-features = false }
 ifc-lite-wasm = { version = "33.0.0", path = "rust/wasm-bindings" }
 ifc-lite-landxml = { version = "33.0.0", path = "rust/landxml" }
+ifc-lite-ifcx-kernel = { version = "33.0.0", path = "rust/ifcx-kernel" }
 # The ifcx-param evaluator, a registry crate (LTplus-AG/ifcx-param), one exact version for the
 # workspace: a 0.x minor may break the API, and the kernel pins move with it.
 ifcx-param = "=0.2.1"

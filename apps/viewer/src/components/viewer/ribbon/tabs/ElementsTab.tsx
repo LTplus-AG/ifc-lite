@@ -8,7 +8,9 @@
 
 import { useCallback, useContext } from 'react';
 import { ClassVisibility, CopyGuid, ElementTooltips, EntityActions, FocusSelected, HideSelected, IsolateSelected, Search, Select, DisplayAll, Spatial, Class, Type, Material, Group, Layer } from '@/icons';
-import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ELEMENT_OPACITY_PERCENTS } from '@/store/elementOpacity';
+import { runSurfaceCommand } from '../../surface-command-run';
 import { openSelectedEntityActions, selectedEntityActionTarget } from '../../selected-entity-actions';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -50,6 +52,7 @@ export function ElementsTab() {
     : (selectedEntityId !== null ? 1 : 0);
   const hasSelection = selectionCount > 0;
   const hasEntityActionTarget = useViewerStore((state) => selectedEntityActionTarget(state) !== null);
+  const hasTransparency = useViewerStore((state) => state.elementOpacity.size > 0);
 
   const handleCopyGuid = useCallback(() => {
     if (selectedEntityId === null) return;
@@ -97,6 +100,26 @@ export function ElementsTab() {
           icon={HideSelected}
           disabled={!hasSelection}
         />
+        <RibbonCommandLargeButton
+          commandId="vis:transparent"
+          disabled={!hasSelection}
+        />
+        <RibbonSmallStack>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {ELEMENT_OPACITY_PERCENTS.map((percent) => (
+                <DropdownMenuItem key={percent} data-command-id={`vis:opacity-${percent}`}
+                  onSelect={() => runSurfaceCommand(surfaceCommand(`vis:opacity-${percent}`, 'ribbon'), { surface: 'ribbon' })}>
+                  {t('entityContextMenu.opacityLevel', { percent })}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
+        </RibbonSmallStack>
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="view:frame"

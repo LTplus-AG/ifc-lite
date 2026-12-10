@@ -66,7 +66,7 @@ import {
   type SourceDownloadEvent,
   type SourceDownloadItem,
 } from '@/services/sources/source-host';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { recordDownloadedSourceFile } from '@/lib/sources/persistence';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
@@ -397,6 +397,11 @@ function ViewportContainerLive() {
             clearAllModels();
           }
 
+          if (sourceHost) {
+            await ensureBuiltInSourceProviders(sourceHost).catch((error: unknown) => {
+              console.warn('[sources] Failed to load built-in cloud providers for download batch:', error);
+            });
+          }
           for (let i = 0; i < batch.length; i++) {
             const item = batch[i];
             if (!item) continue;

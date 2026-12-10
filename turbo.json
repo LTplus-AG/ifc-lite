@@ -64,7 +64,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-ifcx-param/**", "pkg-semantic/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-ifcx-param/**", "pkg-semantic/**", "pkg-render-optics/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",

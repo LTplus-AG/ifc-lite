@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#12436: Drop optical terms from winning styles while keeping the Rust lookup callable.",
+  "key": "rust/render-optics-wasm/src/lib.rs",
+  "mutation": "tests/evidence/render-optics-winning-style/behaviour.oracle.patch",
+  "test": "rust/processing/src/prepass_tests.rs"
+}

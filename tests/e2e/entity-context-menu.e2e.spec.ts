@@ -96,7 +96,7 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
   await page.keyboard.press('End');
   await expect(menu.getByRole('menuitem').last()).toBeFocused();
 
-  const submenu = menu.locator('[role="menuitem"][aria-haspopup="menu"]');
+  const submenu = menu.locator('[data-command-disclosure="context:duplicate-direction"]');
   await expect(submenu).toBeVisible();
   await submenu.focus();
   await page.keyboard.press('ArrowRight');
@@ -182,7 +182,7 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
   expect(duplicatedId).not.toBeNull();
   expect(duplicatedId).not.toBe(sourceId);
   await openWallMenu(page);
-  await menu.locator('[role="menuitem"][aria-haspopup="menu"]').hover();
+  await menu.locator('[data-command-disclosure="context:duplicate-direction"]').hover();
   await page.getByRole('menuitem', { name: 'Duplicate −X (west)' }).click();
   await expect(menu).toBeHidden();
   const directionalId = await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId);

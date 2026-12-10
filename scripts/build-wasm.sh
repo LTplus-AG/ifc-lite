@@ -395,6 +395,8 @@ build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
 # @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
 # fetched only when a GeoParquet export runs.
 build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
+# Render loads the optical style lookup only when the user starts tracing.
+build_payload "Render optics" rust/render-optics-wasm pkg-render-optics ifc-lite-render-optics
 # @ifc-lite/wasm/semantic: bounded, fuel-metered Oxigraph RDF/SPARQL runtime for
 # extension rule evaluation, fetched only when an extension with semantic.evaluate runs.
 build_payload semantic rust/semantic-wasm pkg-semantic ifc-lite-semantic

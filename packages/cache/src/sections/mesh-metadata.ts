@@ -11,6 +11,7 @@
  *   - `localBounds`: pre-placement object-space AABB (#1474), f32 at the source.
  *   - `localToWorld`: resolved IfcLocalPlacement chain, row-major 4x4 f64 (#1474).
  *   - `shadingColor`: authored RGB DiffuseColour when distinct from SurfaceColour, f32.
+ *   - `appearanceStyleId` (v30): model-local winning styled item, u32.
  *
  * Layout: one presence-flags byte, then each present payload in flag order.
  * Absent stays absent: nothing is derived from `origin`, chunk AABBs or
@@ -25,7 +26,8 @@ import type { BufferReader, BufferWriter } from '../utils/buffer-utils.js';
 const SHADING_COLOR = 1;
 const LOCAL_BOUNDS = 2;
 const LOCAL_TO_WORLD = 4;
-const KNOWN_FLAGS = SHADING_COLOR | LOCAL_BOUNDS | LOCAL_TO_WORLD;
+const APPEARANCE_STYLE = 8;
+const V25_FLAGS = SHADING_COLOR | LOCAL_BOUNDS | LOCAL_TO_WORLD;
 
 /** Bytes of the v25 trailer when the mesh carries none of the fields. */
 export const MESH_METADATA_ABSENT_BYTES = 1;
@@ -33,7 +35,8 @@ export const MESH_METADATA_ABSENT_BYTES = 1;
 function flagsOf(mesh: MeshData): number {
   return (mesh.shadingColor?.length === 4 ? SHADING_COLOR : 0) |
     (mesh.localBounds?.min?.length === 3 && mesh.localBounds.max?.length === 3 ? LOCAL_BOUNDS : 0) |
-    (mesh.localToWorld?.length === 16 ? LOCAL_TO_WORLD : 0);
+    (mesh.localToWorld?.length === 16 ? LOCAL_TO_WORLD : 0) |
+    (mesh.appearanceStyleId ? APPEARANCE_STYLE : 0);
 }
 
 export function meshMetadataByteLength(mesh: MeshData): number {
@@ -41,7 +44,8 @@ export function meshMetadataByteLength(mesh: MeshData): number {
   return 1 +
     (flags & SHADING_COLOR ? 16 : 0) +
     (flags & LOCAL_BOUNDS ? 24 : 0) +
-    (flags & LOCAL_TO_WORLD ? 128 : 0);
+    (flags & LOCAL_TO_WORLD ? 128 : 0) +
+    (flags & APPEARANCE_STYLE ? 4 : 0);
 }
 
 export function writeMeshMetadata(writer: BufferWriter, mesh: MeshData): void {
@@ -53,15 +57,17 @@ export function writeMeshMetadata(writer: BufferWriter, mesh: MeshData): void {
     for (const value of mesh.localBounds!.max) writer.writeFloat32(value);
   }
   if (flags & LOCAL_TO_WORLD) for (const value of mesh.localToWorld!) writer.writeFloat64(value);
+  if (flags & APPEARANCE_STYLE) writer.writeUint32(mesh.appearanceStyleId!);
 }
 
 function readVec3(reader: BufferReader): [number, number, number] {
   return [reader.readFloat32(), reader.readFloat32(), reader.readFloat32()];
 }
 
-export function readMeshMetadata(reader: BufferReader, mesh: MeshData): void {
+export function readMeshMetadata(reader: BufferReader, mesh: MeshData, version: number): void {
   const flags = reader.readUint8();
-  if (flags & ~KNOWN_FLAGS) {
+  const knownFlags = version >= 30 ? V25_FLAGS | APPEARANCE_STYLE : V25_FLAGS;
+  if (flags & ~knownFlags) {
     throw new Error(`Invalid cache: mesh ${mesh.expressId} has unknown metadata flags 0x${flags.toString(16)}; rebuild this cache.`);
   }
   if (flags & SHADING_COLOR) {
@@ -76,4 +82,5 @@ export function readMeshMetadata(reader: BufferReader, mesh: MeshData): void {
     for (let i = 0; i < 16; i++) matrix[i] = reader.readFloat64();
     mesh.localToWorld = matrix;
   }
+  if (flags & APPEARANCE_STYLE) mesh.appearanceStyleId = reader.readUint32();
 }

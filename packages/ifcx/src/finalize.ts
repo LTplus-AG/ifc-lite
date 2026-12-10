@@ -12,7 +12,7 @@
  */
 
 import type { ComposedNode } from './types.js';
-import type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
+import type { IfcxParseResult } from './parse-result.js';
 import type { FederatedIfcxParseResult, FederatedParseOptions } from './index.js';
 import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
@@ -32,6 +32,8 @@ import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
 import type { LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
+import { evaluateOccurrences } from './param/evaluate-occurrences.js';
+import type { InternalIfcxParseOptions } from './param/evaluator.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -41,7 +43,7 @@ export async function finalizeIfcx(
   composed: Map<string, ComposedNode>,
   fileSize: number,
   startTime: number,
-  options: IfcxParseOptions
+  options: InternalIfcxParseOptions
 ): Promise<IfcxParseResult> {
   const georeferencing = extractGeoreference(composed);
 
@@ -58,7 +60,12 @@ export async function finalizeIfcx(
 
   // Phase 5: Extract geometry
   options.onProgress?.({ phase: 'geometry', percent: 0 });
-  const { meshes, pointClouds } = extractImportedScene(composed, pathToId);
+  const pending = evaluateOccurrences(composed, pathToId, options);
+  const evaluated = pending ? await pending : undefined;
+  const { meshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated?.maskedEdges);
+  if (evaluated) {
+    for (const mesh of evaluated.meshes) meshes.push(mesh);
+  }
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
   // Phase 6: Build hierarchy
@@ -108,7 +115,7 @@ export async function finalizeFederatedResult(
   compositionResult: FederatedCompositionResult,
   totalSize: number,
   startTime: number,
-  options: FederatedParseOptions
+  options: FederatedParseOptions & InternalIfcxParseOptions
 ): Promise<FederatedIfcxParseResult> {
   // Convert composed nodes to standard ComposedNode format for extractors
   const composed = new Map<string, ComposedNode>();

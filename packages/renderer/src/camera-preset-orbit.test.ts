@@ -6,7 +6,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { Camera } from './camera.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { Vec3 } from './types.js';
 
 type PresetView = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
@@ -61,7 +60,7 @@ function finishPreset(camera: Camera, view: PresetView): void {
 }
 
 describe('Camera preset orbit behavior', () => {
-  it('top preset sits exactly on the pole with a horizontal up, and its first orbit steps to MIN_PHI without a screen snap (#9501)', () => {
+  it('top preset sits exactly on the pole with a horizontal up, and its first horizontal orbit spins smoothly in plan at 90.0° (#9501)', () => {
     const camera = new Camera();
     finishPreset(camera, 'top');
 
@@ -71,20 +70,29 @@ describe('Camera preset orbit behavior', () => {
     approxEqual(camera.getUp().z, -1);
 
     camera.orbit(100, 0);
-    approxEqual(phiFromCamera(camera), CC.MIN_PHI, 1e-6);
+    approxEqual(phiFromCamera(camera), 0, 1e-9);
+    approxEqual(camera.getUp().y, 0, 1e-9);
+    assert.ok(Math.abs(camera.getUp().x) > 0.1, 'horizontal drag at top must spin the plan heading');
   });
 
-  it('top preset ignores off-axis click pivot while near pole to prevent sideways drift', () => {
+  it('top preset honors off-axis click pivot without screen-space drift on vertical tilt', () => {
     const camera = new Camera();
+    camera.setAspect(16 / 9);
     finishPreset(camera, 'top');
-    camera.setOrbitCenter({ x: 25, y: 0, z: -15 });
+    const pivot = { x: 25, y: 0, z: -15 };
+    camera.setOrbitCenter(pivot);
+    const before = camera.projectToScreen(pivot, 1280, 720);
+    assert.ok(before, 'clicked pivot must project on screen from top preset');
 
     camera.orbit(0, -50);
 
-    approxEqual(camera.getPosition().x, 0, 1e-6);
+    const after = camera.projectToScreen(pivot, 1280, 720);
+    assert.ok(after, 'clicked pivot must remain on screen after vertical tilt');
+    assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 0.5, 'clicked pivot drifted on screen');
+    assert.ok(Math.hypot(camera.getTarget().y, camera.getTarget().z) > 0.1, 'target must orbit rigidly around clicked pivot');
   });
 
-  it('bottom preset sits exactly on the pole and its first orbit steps to MAX_PHI (#9501)', () => {
+  it('bottom preset sits exactly on the pole and its first horizontal orbit spins smoothly in plan at -90.0° (#9501)', () => {
     const camera = new Camera();
     finishPreset(camera, 'bottom');
 
@@ -92,8 +100,12 @@ describe('Camera preset orbit behavior', () => {
     approxEqual(camera.getUp().y, 0);
     approxEqual(Math.hypot(camera.getUp().x, camera.getUp().z), 1);
 
+    const upBefore = { ...camera.getUp() };
     camera.orbit(100, 0);
-    approxEqual(phiFromCamera(camera), CC.MAX_PHI, 1e-6);
+    approxEqual(phiFromCamera(camera), Math.PI, 1e-9);
+    approxEqual(camera.getUp().y, 0, 1e-9);
+    const spinDot = upBefore.x * camera.getUp().x + upBefore.z * camera.getUp().z;
+    assert.ok(spinDot < 0.99, `horizontal drag at bottom must spin the plan heading (dot=${spinDot})`);
   });
 
   it('side presets start at the horizon and do not lift on first horizontal orbit', () => {

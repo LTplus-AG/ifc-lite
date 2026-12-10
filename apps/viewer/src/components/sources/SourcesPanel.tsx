@@ -102,7 +102,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   const pins = useSourceProviderPins();
   const pinnedIds = useRef(pins.ids);
   pinnedIds.current = pins.ids;
-  const didAutoOpen = useRef(false);
+  const [didAutoOpen, setDidAutoOpen] = useState(false);
   const [readyProviders, setReadyProviders] = useState<ReadonlySet<string>>(() => new Set());
   const [downloadContext, setDownloadContext] = useState<{ providerId: string; projectId: string } | null>(null);
   const downloadOwner = downloadContext?.providerId ?? null;
@@ -140,22 +140,19 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
       return next;
     });
   }, []);
-  useEffect(() => {
-    if (didAutoOpen.current || browsing) return;
-    const pinned = pins.ids.find((id) => readyProviders.has(id));
-    if (pinned) { didAutoOpen.current = true; setBrowsing(pinned); }
-  }, [pins.ids, readyProviders, browsing]);
+  if (!didAutoOpen && !browsing) {
+    const pinned = pins.ids.find(id => readyProviders.has(id));
+    if (pinned) { setDidAutoOpen(true); setBrowsing(pinned); }
+  }
 
   const closeBrowser = useCallback(() => {
     setBrowsing(null);
     setBrowseTarget(null);
   }, []);
 
-  useEffect(() => {
-    if (browsing && liveIdentities.has(browsing) && !readyProviders.has(browsing)) {
-      setBrowsing(null); setBrowseTarget(null);
-    }
-  }, [browsing, liveIdentities, readyProviders]);
+  if (browsing && liveIdentities.has(browsing) && !readyProviders.has(browsing)) {
+    setBrowsing(null); setBrowseTarget(null);
+  }
 
   const activeProvider = browsing ? sourceHost.get(browsing) : undefined;
   const settingsProvider = settingsFor ? sourceHost.get(settingsFor) : undefined;
@@ -250,7 +247,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
 
   const openFavourite = useCallback((favourite: SourceFavourite) => {
     if (navigationLock.current.busy) return;
-    didAutoOpen.current = true;
+    setDidAutoOpen(true);
     setBrowseTarget(favourite);
     setBrowsing(favourite.providerId);
   }, []);
@@ -287,7 +284,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
           variant="ghost"
           size="sm"
           className="h-7 w-7 p-0 rounded-sm"
-          aria-label={t('sources.sourcesPanel.closeAria')}
+          aria-label={t('common.close')}
           onClick={onClose}
         >
           <X className="h-4 w-4" aria-hidden />
@@ -323,7 +320,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
 
         <ul className="space-y-2">
           {registryEnabled && <RegistrySources expanded={browsing === 'oci-registry'} navigationDisabled={downloading} onBusyChange={setRegistryBusy}
-            onToggle={() => { if (navigationLock.current.busy) return; didAutoOpen.current = true; setBrowseTarget(null); setBrowsing(previous => previous === 'oci-registry' ? null : 'oci-registry'); }} />}
+            onToggle={() => { if (navigationLock.current.busy) return; setDidAutoOpen(true); setBrowseTarget(null); setBrowsing(previous => previous === 'oci-registry' ? null : 'oci-registry'); }} />}
           {[...providers].sort((a, b) => Number(pins.ids.includes(b.manifest.name)) - Number(pins.ids.includes(a.manifest.name))).map((p) => (
             <SourceProviderRow
               key={p.manifest.name}
@@ -333,7 +330,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
               onOpenSettings={() => setSettingsFor(p.manifest.name)}
               onBrowse={() => {
                 if (navigationLock.current.busy && navigationLock.current.providerId !== p.manifest.name) return;
-                didAutoOpen.current = true;
+                setDidAutoOpen(true);
                 setBrowseTarget(null);
                 setBrowsing((previous) => previous === p.manifest.name ? null : p.manifest.name);
               }}
@@ -348,7 +345,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
                 <div className="flex h-[min(65vh,600px)] min-h-64 flex-col">
                   <SourceBrowser key={JSON.stringify([browsing, prefsVersion, browseTarget?.projectId, browseTarget?.fileAreaId, browseTarget?.containerId, browseTarget?.fileId])} provider={activeProvider} ctx={browsingCtx}
                     onDownload={(selection) => { navigationLock.current = { busy: true, providerId: p.manifest.name }; setDownloadContext({ providerId: p.manifest.name, projectId: selection.projectId }); void handleDownload(selection); }}
-                    onBack={() => { didAutoOpen.current = true; closeBrowser(); }}
+                    onBack={() => { setDidAutoOpen(true); closeBrowser(); }}
                     busy={downloading} onCancelDownload={cancelDownload} downloadStates={downloadOwner === browsing ? downloadStates : new Map()}
                     downloadProjectId={downloadContext?.projectId ?? null}
                     openTarget={browseTarget} onFavouritesChanged={bumpFavourites} favouritesVersion={favouritesVersion} />

@@ -32,9 +32,9 @@ function standardFontMetrics(): Promise<ComposeDocumentInput['measure']> {
 export function useDocumentLayout(input: DocumentPdfInput, imageSizes: ReadonlyMap<string, PreviewImageSize>) {
   const [value, setValue] = useState<PreparedLayout | null>(null);
   const [error, setError] = useState<LayoutError | null>(null);
+  if (error && (error.input !== input || error.imageSizes !== imageSizes)) setError(null);
   useEffect(() => {
     let current = true;
-    setError(null);
     const prepare = async () => {
       const measure = await standardFontMetrics();
       const imageSize = async (dataUrl: string) => imageSizes.get(dataUrl) ?? { w: 1, h: 1 };

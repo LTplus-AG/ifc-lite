@@ -269,6 +269,9 @@ const glb2 = gp.exportGlbFromMeshes(
 
 `exportGlb` always emits a single binary **GLB** (`model/gltf-binary`). Per-element
 RTC origins ride a glTF node translation so large-coordinate models stay precise.
+For both IFC bytes and loaded meshes, the exporter carries available metallic and
+roughness values into the glTF material. Meshes without these values use metallic
+`0` and roughness `1`.
 
 ### glTF Options
 
@@ -689,6 +692,12 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Save with source bytes preserved
+
+Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
+
+The viewer uses `preserveSource: 'prefer'` for a whole-model STEP export to the loaded schema when geometry is included: explicit `description` and `application` values do not force a rewrite (they are ignored when the source save is eligible and applied only if export falls back to the regular STEP writer). Other explicit header overrides (`author`, `organization`, `authorization`, `originatingSystem`, `filename`, and `timeStamp` on an unchanged save), missing terminators, filters, normalization and schema conversion use the regular STEP writer.
+
 #### Map units for interoperability
 
 STEP export preserves authored map units by default. For a consumer that needs
@@ -1022,7 +1031,7 @@ in `result.stats.droppedPropertySetIds`. The CLI equivalent is
 Export a parsed model as an IFC5 IFCX document (JSON with USD-style composition):
 
 ```typescript
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { Ifc5Exporter, exportIfcxToStep } from '@ifc-lite/export';
 
 // geometryResult and mutationView are optional
 const exporter = new Ifc5Exporter(dataStore, geometryResult);
@@ -1030,9 +1039,24 @@ const result = exporter.export({
   includeGeometry: true,     // USD meshes (default true)
   includeProperties: true,   // default true
   prettyPrint: true,         // default true
+  preserveStep: true,        // requires original STEP source bytes for lossless IFCX -> STEP
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
+
+// Convert STEP-backed IFCX back to its preserved STEP schema (or native IFC5 to IFC4)
+const restored = exportIfcxToStep(result.content);
+await saveFile('restored.ifc', restored.content);
 ```
+
+When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
+provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
+concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
+materials, property sets, and georeferencing) plus a compact
+`IfcLite_IfcxDocument` property set on `IfcProject` referencing the native
+`IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
+`Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
+restores the exact IFCX document while reconciling pending `MutablePropertyView`
+attribute, property, property-set, and entity-deletion edits.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

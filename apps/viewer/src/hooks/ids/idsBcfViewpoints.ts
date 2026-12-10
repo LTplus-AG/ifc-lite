@@ -136,7 +136,7 @@ function readCamera(renderer: Renderer) {
 function captureTopic(renderer: Renderer, viewpoint: BCFViewpoint, ids: Set<number>, isolate: boolean, signal?: AbortSignal): Promise<string | null> {
   const camera = renderer.getCamera();
   return captureViewportFrame(renderer, {
-    options: { hiddenIds: undefined, isolatedIds: isolate ? ids : null, ghostExceptIds: null,
+    options: { hiddenIds: undefined, isolatedIds: isolate ? ids : null, ghostExceptIds: null, transparencyOverrides: null,
       selectedId: null, selectedIds: undefined, selectedModelIndex: undefined, hoverOutline: null,
       sectionPlane: undefined, extraSectionPlanes: undefined, clipBox: undefined, terrainClipY: undefined,
       emphasizeOverrides: false, clearColor: [0.102, 0.106, 0.149, 1] },

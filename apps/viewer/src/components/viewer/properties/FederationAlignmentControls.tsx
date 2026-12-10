@@ -48,7 +48,7 @@ function statusLabelKey(status: FederatedModel['federationAlignmentStatus']): {
 }
 
 const toneClasses = {
-  anchor: 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200',
+  anchor: 'border-line-strong bg-muted text-foreground',
   ok: 'border-ok-border bg-ok-surface text-ok',
   warn: 'border-danger-border bg-danger-surface text-danger',
   neutral: 'border-border bg-muted text-muted-foreground',

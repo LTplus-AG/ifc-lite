@@ -94,16 +94,16 @@ function PropertyFields({ facet, facetId, gate, versions, entities, dispatch }: 
     dispatch([setFieldOp(facetId, 'property.baseName', equals(name)), ...extra]);
   };
   const showAllToggle = entities.length > 0 && <label className="flex items-center gap-1 text-2xs text-muted-foreground">
-    <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />{t('idsStudio.picker.showAll')}
+    <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />{t('common.showAll')}
   </label>;
   return <>
     <NameField label={t('idsStudio.field.propertySet')} required constraint={facet.propertySet} options={psets} labelAction={showAllToggle}
       onPick={pickPset} onCommit={(input) => set('property.propertySet', input)} />
-    <NameField label={t('idsStudio.field.property')} required constraint={facet.baseName} options={propertyPicks}
+    <NameField label={t('common.property')} required constraint={facet.baseName} options={propertyPicks}
       onPick={pickProperty} onCommit={(input) => set('property.baseName', input)} />
     <NameField label={t('idsStudio.field.dataType')} constraint={facet.dataType} options={dataTypeOptions(gate, versions).map((value) => ({ value }))}
       onPick={(v) => dispatch(typeOps(equals(v)))} onCommit={(input) => dispatch(typeOps(input))} />
-    <ValueEditor label={t('idsStudio.field.value')} constraint={facet.value}
+    <ValueEditor label={t('common.value')} constraint={facet.value}
       base={dataType ? dataTypeBase(gate, versions, dataType) : undefined} siUnit={siUnitOf(dataType)}
       onCommit={(input) => set('property.value', input)}
       onAddEnum={(v) => dispatch([addEnumValueOp(facetId, 'property.value', v)])}
@@ -123,10 +123,10 @@ export function FacetFields(props: FacetFieldsProps) {
     case 'entity': return <EntityFields {...props} prefix="entity" />;
     case 'property': return <PropertyFields {...props} />;
     case 'attribute': return <>
-      <NameField label={t('idsStudio.field.attribute')} required constraint={facet.name}
+      <NameField label={t('common.attribute')} required constraint={facet.name}
         options={attributeOptions(gate, versions, entities).map((value) => ({ value }))}
         onPick={(v) => set('attribute.name', equals(v))} onCommit={(input) => set('attribute.name', input)} />
-      <ValueEditor label={t('idsStudio.field.value')} constraint={facet.value} onCommit={(input) => set('attribute.value', input)} {...enumOps('attribute.value')} />
+      <ValueEditor label={t('common.value')} constraint={facet.value} onCommit={(input) => set('attribute.value', input)} {...enumOps('attribute.value')} />
     </>;
     case 'classification': return <>
       <ValueEditor label={t('idsStudio.field.system')} constraint={facet.system} onCommit={(input) => set('classification.system', input)} {...enumOps('classification.system')} />

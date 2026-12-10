@@ -150,7 +150,7 @@ export function LayersSection({ modelId, live, kind, initial, inheritedFromType,
             ]}
           />
           <Button size="sm" variant="outline" data-inspector-apply-layers className="h-7 px-2.5 text-2xs" onClick={apply}>
-            {t('modelInspector.layers.apply')}
+            {t('common.apply')}
           </Button>
         </div>
       </div>

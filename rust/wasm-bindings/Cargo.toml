@@ -21,6 +21,11 @@ ignored = ["rayon-core"]
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[example]]
+name = "ifcx-param-slice"
+crate-type = ["cdylib"]
+required-features = ["ifcx-param-slice"]
+
 [features]
 # Opt-in #6516 route-work diagnostic; absent from shipping builds.
 opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace"]
@@ -33,6 +38,8 @@ default = ["console_error_panic_hook", "full"]
 # whole `IfcAPI` impl modules (`src/api/mod.rs`), never a code path inside the
 # mesh pipeline, so both bundles mesh with the same code.
 full = ["export", "landxml", "clash", "scan", "pdf-vector"]
+# Standalone browser payload for the M0.5 evaluator. The main engine omits it.
+ifcx-param-slice = ["dep:ifcx-param", "dep:ifc-lite-ifcx-kernel"]
 # Domain-format exporters (`export*` methods): glTF/GLB, OBJ, STEP, IFC5,
 # JSON/JSON-LD/CSV, HBJSON/DFJSON, USD, merged.
 export = ["dep:ifc-lite-export"]
@@ -49,7 +56,7 @@ debug_geometry = ["ifc-lite-geometry/debug_geometry"]
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
 # Off by default — the default bundle stays single-threaded.
-threads = ["dep:wasm-bindgen-rayon"]
+threads = ["dep:wasm-bindgen-rayon", "ifc-lite-geometry/wasm-threads"]
 # Browser-console tracing: forwards the geometry/processing crates'
 # structured diagnostics (the `observability` feature) to the DevTools
 # console via a minimal Subscriber. OFF by default - the shipped bundle
@@ -86,6 +93,8 @@ ifc-lite-clash = { workspace = true, optional = true }
 # encoder out of the default engine; native exporters retain the feature.
 ifc-lite-export = { workspace = true, default-features = false, optional = true }
 ifc-lite-landxml = { workspace = true, optional = true }
+ifc-lite-ifcx-kernel = { workspace = true, optional = true }
+ifcx-param = { workspace = true, optional = true }
 js-sys = "=0.3.107"
 # `ifc-lite-geometry` uses rayon `par_iter` (e.g. FacetedBrep
 # preprocessing). On wasm32 there is no thread pool, so it runs

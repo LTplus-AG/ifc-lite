@@ -158,9 +158,9 @@ test('ifc-lite-geometry-runtime is enrolled, after geometry, and published LAST'
   );
 });
 
-test('both crate-count floors match the enrolled list (nine, runtime included)', () => {
+test('both crate-count floors match the enrolled list (ten, including the IFCX adapter)', () => {
   const order = publishOrder();
-  assert.equal(order.length, 9, `CRATES has ${order.length} entries: ${order.join(', ')}`);
+  assert.equal(order.length, 10, `CRATES has ${order.length} entries: ${order.join(', ')}`);
   assert.equal(semverFloor, order.length, 'check-rust-semver CRATE_FLOOR must equal the published crate count');
   assert.equal(apiSurfaceFloor, order.length, 'check-rust-api-surface CRATE_FLOOR must equal the published crate count');
 });

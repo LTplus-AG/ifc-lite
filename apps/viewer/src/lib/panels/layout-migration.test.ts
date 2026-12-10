@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WORKSPACE_PANELS } from './registry';
-import { migrateSidebarLayout } from './layout-migration';
+import { DEFAULT_SIDEBAR_ORDER, migrateSidebarLayout } from './layout-migration';
 
 test('#6927 old custom layouts keep ordering and unknown extension placements while adding all registered tools', () => {
   const input = { order: ['clash', 'extension:custom', 'ids', 'properties'], hiddenIds: ['extension:custom', 'ids'], mode: 'collapsed', widthPct: 30 };
@@ -34,4 +34,18 @@ test('#6927 a newly shipped Assistant joins the final captured Coordinate panel 
   const result = migrateSidebarLayout(input);
   assert.equal(result.layout.order[result.layout.order.indexOf('properties') + 1], 'assistant');
   assert.deepEqual(result.layout.order.filter(id => id !== 'assistant'), input.order);
+});
+
+test('untouched prior 6-group default order regroups cleanly into the current 7-group default', () => {
+  const priorSixGroupOrder = [
+    'hierarchy', 'properties', 'collab', 'sources', 'zones', 'placement', 'assistant', 'semantic', 'review',
+    'compare', 'bcf', 'validation', 'lens', 'clash', 'layers', 'loadReport', 'changes', 'idsStudio',
+    'gantt', 'lists', 'charts', 'cost', 'measurements',
+    'extensions', 'script', 'flow',
+    'appearance', 'document', 'environment', 'drawing', 'pointclouds', 'presentation', 'influx', 'render',
+    'model', 'changeSets',
+  ];
+  const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 22, order: priorSixGroupOrder, hiddenIds: [], preserved: [] });
+  assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
+  assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
 });

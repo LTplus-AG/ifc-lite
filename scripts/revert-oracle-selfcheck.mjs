@@ -97,7 +97,7 @@ function buildFixture(adapter, mode, dir) {
     writeFileSync(join(dir, testFile), `import { test, expect } from '@playwright/test';\nimport { value } from '../../src/value.mjs';\ntest('probe', async ({ page }) => { void value; ${body} });\n`);
   } else if (adapter.id === 'typescript') {
     mkdirSync(join(dir, 'scripts/lib'), { recursive: true }); mkdirSync(join(dir, 'pkg/src'), { recursive: true });
-    for (const file of ['scripts/typecheck-tests.mjs', 'scripts/lib/is-main-entry.mjs']) copyFileSync(join(ROOT, file), join(dir, file));
+    for (const file of ['scripts/typecheck-tests.mjs', 'scripts/tsc7.mjs', 'scripts/lib/is-main-entry.mjs']) copyFileSync(join(ROOT, file), join(dir, file));
     copyFileSync(join(ROOT, 'tsconfig.tests.base.json'), join(dir, 'tsconfig.tests.base.json'));
     symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction');
     writeFileSync(join(dir, 'package.json'), '{"private":true}\n');

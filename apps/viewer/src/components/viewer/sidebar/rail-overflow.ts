@@ -30,6 +30,14 @@ export interface RailFit<Id extends string> {
   overflow: Id[];
 }
 
+export interface RailLayout<Id extends string> extends RailFit<Id> {
+  /** Currently open/rendered panels or tour anchor outside `curated`, shown in
+   *  a stable slot below a divider so pinned icons never jump vertically. */
+  activeSlot: Id[];
+  /** Panels waiting in the directory until a model is loaded. */
+  waiting: Id[];
+}
+
 /** Height a run of entries takes, dividers between groups included. */
 export function railHeight<Id extends string>(entries: readonly RailEntry<Id>[]): number {
   let height = RAIL_PADDING_PX;
@@ -147,15 +155,65 @@ export function foldModelPanels<Id extends string>(
 export function layoutRail<Id extends string>(
   entries: readonly RailEntry<Id>[],
   availablePx: number,
-  { anchors = [], rendered = new Set<Id>(), waits = null }: {
+  { anchors = [], rendered = new Set<Id>(), waits = null, curated = null }: {
     anchors?: readonly (Id | null | undefined)[];
     rendered?: ReadonlySet<Id>;
     waits?: ((id: Id) => boolean) | null;
+    curated?: ReadonlySet<Id> | null;
   } = {},
-): RailFit<Id> & { waiting: Id[] } {
+): RailLayout<Id> {
   const pinned = [...new Set([...anchors.filter((id): id is Id => !!id), ...entries.map((e) => e.id).filter((id) => rendered.has(id))])];
   const { rail, waiting } = waits ? foldModelPanels(entries, waits, pinned) : { rail: [...entries], waiting: [] as Id[] };
+
+  if (curated && availablePx > 0) {
+    const tourAnchor = anchors[0] ?? null;
+    const staticEntries = rail.filter((entry) => curated.has(entry.id));
+    // Tour anchor takes priority even when outside the curated set so guided
+    // tours always keep a live DOM anchor; ordinary open/rendered panels
+    // outside `curated` mount in `activeSlot` only when remaining height
+    // permits, so they never displace curated icons or shift them vertically.
+    const tourEntry = tourAnchor && !curated.has(tourAnchor)
+      ? rail.find((entry) => entry.id === tourAnchor) ?? null
+      : null;
+    const baseEntries = tourEntry
+      ? [...staticEntries, { ...tourEntry, group: '__active_slot__' }]
+      : staticEntries;
+    const basePinned = pinned.filter((id) => curated.has(id) || id === tourEntry?.id);
+    const hasDirectory = rail.length > staticEntries.length || waiting.length > 0;
+    const fit = fitRail(baseEntries, availablePx, basePinned, { moreRequired: hasDirectory });
+    const visibleSet = new Set(fit.visible);
+    const visibleEntries = staticEntries.filter((entry) => visibleSet.has(entry.id));
+    const visible = visibleEntries.map((entry) => entry.id);
+    const activeSlotEntries: RailEntry<Id>[] = tourEntry && visibleSet.has(tourEntry.id)
+      ? [{ ...tourEntry, group: '__active_slot__' }]
+      : [];
+
+    if (visibleEntries.length === staticEntries.length) {
+      const budget = hasDirectory ? availablePx - RAIL_ITEM_PX : availablePx;
+      const railById = new Map(rail.map((entry) => [entry.id, entry]));
+      for (const id of pinned) {
+        if (curated.has(id) || id === tourEntry?.id) continue;
+        const entry = railById.get(id);
+        if (!entry) continue;
+        const candidate: RailEntry<Id> = { ...entry, group: '__active_slot__' };
+        if (railHeight([...visibleEntries, ...activeSlotEntries, candidate]) <= budget) {
+          activeSlotEntries.push(candidate);
+        }
+      }
+    }
+
+    const activeSlotSet = new Set(activeSlotEntries.map((entry) => entry.id));
+    const activeSlot = rail.filter((entry) => activeSlotSet.has(entry.id)).map((entry) => entry.id);
+    const shown = new Set<Id>([...visible, ...activeSlot]);
+    return {
+      visible,
+      activeSlot,
+      overflow: entries.map((e) => e.id).filter((id) => !shown.has(id)),
+      waiting,
+    };
+  }
+
   const fit = fitRail(rail, availablePx, pinned, { moreRequired: waiting.length > 0 });
   const over = new Set([...fit.overflow, ...waiting]);
-  return { visible: fit.visible, overflow: entries.map((e) => e.id).filter((id) => over.has(id)), waiting };
+  return { visible: fit.visible, activeSlot: [], overflow: entries.map((e) => e.id).filter((id) => over.has(id)), waiting };
 }

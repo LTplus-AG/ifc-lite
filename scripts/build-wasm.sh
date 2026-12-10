@@ -95,6 +95,23 @@ if ! command -v wasm-pack &> /dev/null; then
   fi
 fi
 
+# Custom `--profile wasm-core` requires wasm-pack >= 0.14.0 (0.14 added `--profile`).
+WASM_PACK_VER="$("$WASM_PACK" --version 2>/dev/null | awk '{print $2}' || true)"
+if [ -n "$WASM_PACK_VER" ]; then
+  WASM_PACK_MAJOR="${WASM_PACK_VER%%.*}"
+  WASM_PACK_REST="${WASM_PACK_VER#*.}"
+  WASM_PACK_MINOR="${WASM_PACK_REST%%.*}"
+  case "$WASM_PACK_MAJOR:$WASM_PACK_MINOR" in
+    [0-9]*:[0-9]*)
+      if [ "$WASM_PACK_MAJOR" -eq 0 ] && [ "$WASM_PACK_MINOR" -lt 14 ]; then
+        echo "❌ Error: wasm-pack $WASM_PACK_VER is too old; --profile wasm-core requires wasm-pack >= 0.14.0."
+        echo "   Upgrade with: cargo install wasm-pack --locked (see docs/contributing/setup.md)"
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
 # Check if debug_geometry feature should be enabled
 FEATURES=""
 if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then
@@ -117,17 +134,21 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # NEVER on CI: a real build failure there must stay a failure, so the fallback
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
-# Export and embedded JPEG decoding run on demand. Size-optimize those
-# crates in the main engine bundle while leaving WASM geometry and parsing
-# at -O3. Native builds keep their existing profiles.
-if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
+# Scoped `[profile.wasm-core]` lives in workspace `Cargo.toml`: keeps our own
+# engine crates (`ifc-lite-*`) and exact-CSG deps at `-O3` with full Fat LTO,
+# size-optimizes the cold export, LandXML, clash and decoding paths
+# (#12982, #12990), keeps `panic = "abort"` (`#1196/#2527`
+# panic-location telemetry intact), and keeps default std sort algorithms
+# (avoiding `optimize_for_size` heapsort divergence). Native builds keep their
+# existing profiles.
+if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
+  rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
-  --release \
-  $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
-    --config 'profile.release.package.jpeg-decoder.opt-level="s"'
+  --profile wasm-core \
+  --no-opt \
+  $FEATURES
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then
     echo ""
@@ -153,12 +174,13 @@ fi
 # list remains the authoritative package allowlist. Keep this generated.
 printf '\n' > packages/wasm/pkg/.npmignore
 
-# NOTE: wasm-opt is disabled. The bundle is single-threaded (SIMD128 only,
-# no atomics/shared-memory), and the Rust compiler's LLVM -O3 (release
-# profile) already provides sufficient optimization. wasm-opt also has a
-# history of miscompiling the wasm-bindgen closure/async machinery
-# (RuntimeError: unreachable in production), so it stays off.
-echo "ℹ️  wasm-opt disabled — using LLVM -O3 only"
+# NOTE: wasm-opt is disabled (`--no-opt` on custom `--profile wasm-core`
+# because `[package.metadata.wasm-pack.profile.release]` only binds `--release`).
+# The bundle is single-threaded (SIMD128 only, no atomics/shared-memory), and
+# LLVM's Fat LTO + `strip = true` already provides the optimization we want.
+# wasm-opt also has a history of miscompiling the wasm-bindgen closure/async
+# machinery (RuntimeError: unreachable in production), so it stays off.
+echo "ℹ️  wasm-opt disabled — using LLVM only"
 
 # Strip wasm-bindgen's internal trampoline indices from the committed type
 # surface (#952). The `__wasm_bindgen_func_elem_<N>` members of `InitOutput`
@@ -224,11 +246,13 @@ if [ "${BUILD_CORE:-}" = "1" ]; then
   if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_FEATURES="$CORE_FEATURES,debug_geometry"; fi
   echo ""
   echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features)"
+  CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
     --target web \
     --out-dir "$CORE_OUT" \
     --out-name ifc-lite \
-    --release \
+    --profile wasm-core \
+    --no-opt \
     --no-default-features \
     --features "$CORE_FEATURES"
   CORE_REL="$(echo "$CORE_OUT" | sed 's|^../../||')"
@@ -346,20 +370,24 @@ if [ "${BUILD_RETAINED:-}" = "1" ]; then
 fi
 
 echo ""
-# Independent payloads beside the engine: built from their own crates and
-# loaded explicitly by their own package export, so their exports never enter
-# either geometry engine and cannot grow the default geometry download.
-build_payload() { # <label> <crate dir> <package dir> <out name>
-  echo "Building independent $1 engine"
-  rustup run nightly-2025-11-15 "$WASM_PACK" build "$2" \
+# Independent payloads beside the engine, loaded explicitly by their own
+# package exports so they leave the default geometry download unchanged.
+build_payload() { # <label> <crate dir> <package dir> <out name> [cargo options...]
+  local label="$1" crate="$2" dir="$3" name="$4"
+  shift 4
+  echo "Building independent $label engine"
+  rustup run nightly-2025-11-15 "$WASM_PACK" build "$crate" \
     --target web \
-    --out-dir "../../packages/wasm/$3" \
-    --out-name "$4" \
-    --release
-  printf '\n' > "packages/wasm/$3/.npmignore"
-  local dts="packages/wasm/$3/$4.d.ts"
+    --out-dir "../../packages/wasm/$dir" \
+    --out-name "$name" \
+    --release "$@"
+  printf '\n' > "packages/wasm/$dir/.npmignore"
+  local dts="packages/wasm/$dir/$name.d.ts"
   grep -v '__wasm_bindgen_func_elem_' "$dts" > "$dts.tmp" && mv "$dts.tmp" "$dts"
 }
+# @ifc-lite/wasm/ifcx-param: definition slice evaluation and baking in a worker.
+build_payload "IFCX parameter slice" rust/wasm-bindings pkg-ifcx-param ifc-lite-ifcx-param \
+  --no-opt -- --no-default-features --features ifcx-param-slice --example ifcx-param-slice
 # @ifc-lite/wasm/diff: comparison features (#8042).
 build_payload diff rust/diff-wasm pkg-diff ifc-lite-diff
 # @ifc-lite/wasm/rhino: the .3dm scene builder, fetched only when a .3dm export runs.
@@ -367,5 +395,31 @@ build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
 # @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
 # fetched only when a GeoParquet export runs.
 build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
+# Render loads the optical style lookup only when the user starts tracing.
+build_payload "Render optics" rust/render-optics-wasm pkg-render-optics ifc-lite-render-optics
+# @ifc-lite/wasm/semantic: bounded, fuel-metered Oxigraph RDF/SPARQL runtime for
+# extension rule evaluation, fetched only when an extension with semantic.evaluate runs.
+build_payload semantic rust/semantic-wasm pkg-semantic ifc-lite-semantic
+# Ensure every initSync/__wbg_init call instantiates a fresh Wasm instance and linear
+# memory rather than returning a cached instance (prevents cross-run memory retention or
+# stale state after a fuel-exhaustion trap in direct Node/in-realm callers).
+SEMANTIC_JS="packages/wasm/pkg-semantic/ifc-lite-semantic.js"
+if ! grep -q 'if (wasm !== undefined) return wasm;' "$SEMANTIC_JS"; then
+  echo "❌ Expected wasm-bindgen init guard in $SEMANTIC_JS"
+  exit 1
+fi
+sed -i.bak 's/if (wasm !== undefined) return wasm;//g' "$SEMANTIC_JS"
+if ! grep -qF '__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });' "$SEMANTIC_JS"; then
+  echo "❌ Expected wasm-bindgen init promise cleanup in $SEMANTIC_JS"
+  exit 1
+fi
+sed -i.bak 's/__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });/__wbg_init_promise.then(() => { __wbg_init_promise = undefined; }, () => { __wbg_init_promise = undefined; });/g' "$SEMANTIC_JS"
+rm -f "$SEMANTIC_JS.bak"
+echo "Metering semantic WebAssembly binary (fuel + bulk ops + 32 MiB linear memory cap)"
+env -u CARGO_UNSTABLE_BUILD_STD -u CARGO_UNSTABLE_TRIM_PATHS -u CARGO_PROFILE_RELEASE_TRIM_PATHS \
+  rustup run nightly-2025-11-15 cargo run --locked --release -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm -- \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    --max-memory-pages 512 --default-fuel 1000000000
 
 echo "✨ Build complete!"

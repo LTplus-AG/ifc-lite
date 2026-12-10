@@ -29,12 +29,19 @@ test('Refs #7955 notice bundle preserves attribution bytes and refuses corrupted
   assert.match(renderNotices({ components: [{ ...component, notices: [] }] }, () => ''), /OPEN: upstream package contains no licence text/);
 });
 
+test('#13183 an MPL-2.0 crates.io component names where its source code is', () => {
+  const crate = { name: 'ifcx-param', version: '0.2.1', license: 'MPL-2.0 AND MIT', source: 'registry+https://github.com/rust-lang/crates.io-index', scope: 'pkg-ifcx-param', notices: [] };
+  assert.match(renderNotices({ components: [crate] }, () => ''), /^Source code: https:\/\/crates\.io\/api\/v1\/crates\/ifcx-param\/0\.2\.1\/download$/m);
+  assert.doesNotMatch(renderNotices({ components: [{ ...crate, license: 'MIT' }] }, () => ''), /^Source code:/m);
+  assert.match(renderNotices({ components: [{ ...crate, source: 'git+https://example.org/ifcx-param' }] }, () => ''), /^OPEN: MPL-2\.0 component from outside crates\.io/m);
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'notice-inputs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   put('Cargo.toml', '[workspace]\n[workspace.package]\nversion="0.1.0"\n');
-  const roots = [['wasm', 'ifc-lite-wasm'], ['diff', 'ifc-lite-diff-wasm'], ['rhino', 'ifc-lite-rhino-wasm'], ['geoparquet', 'ifc-lite-geoparquet-wasm']];
+  const roots = [['wasm', 'ifc-lite-wasm'], ['diff', 'ifc-lite-diff-wasm'], ['rhino', 'ifc-lite-rhino-wasm'], ['geoparquet', 'ifc-lite-geoparquet-wasm'], ['semantic', 'ifc-lite-semantic-wasm']];
   for (const [dir, name] of roots) {
     put(`rust/${dir}/Cargo.toml`, `[package]\nname="${name}"\nversion.workspace=true\n[dependencies]\nexternal="1"\n`);
   }
@@ -105,6 +112,7 @@ test('Refs #7955 diff-, rhino- and geoparquet-only dependencies are bound to the
   assert.equal(inputs.cargoClosures['ifc-lite-diff-wasm'][0].name, 'external');
   assert.equal(inputs.cargoClosures['ifc-lite-rhino-wasm'][0].name, 'external');
   assert.equal(inputs.cargoClosures['ifc-lite-geoparquet-wasm'][0].name, 'external');
+  assert.equal(inputs.cargoClosures['ifc-lite-semantic-wasm'][0].name, 'external');
   assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
 });
 

@@ -65,11 +65,15 @@ fn point_inside_bvh(
 }
 
 pub(super) fn to_f64_pt(arr: &Arrangement, v: Vid) -> [f64; 3] {
+    let pt = arr.interner.get(v);
+    if let ImplicitPoint::Explicit(p) = *pt {
+        // The integer and rational paths materialize explicit zero as +0.0.
+        return p.map(|coordinate| coordinate + 0.0);
+    }
     let idx = v as usize;
     if let Some(Some(p)) = arr.f64_cache.borrow().get(idx).copied() {
         return p;
     }
-    let pt = arr.interner.get(v);
     // Reuse the interner's already-cached I512 lambda (computed once at intern time)
     // rather than re-deriving it at I1024 in `point_to_f64`; fall to the from-scratch
     // fixed-width path on a cache miss (overflow), then to exact BigRational `point_of`
@@ -336,8 +340,9 @@ impl<'a> BComponents<'a> {
 
     fn on_boundary(&self, arr: &Arrangement, tri: [Vid; 3]) -> bool {
         let Some(centroid) = BoundaryCentroid::new(arr, tri) else { return false };
-        for comp in self.comps {
+        for (k, comp) in self.comps.iter().enumerate() {
             if super::super::budget::tripped() { return false; }
+            if centroid.outside_aabb(&self.aabbs[k]) { continue; }
             if centroid.on_surface(comp) { return true; }
         }
         false

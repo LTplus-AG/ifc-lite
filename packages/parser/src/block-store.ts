@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 
 /**
  * Reject a payload that cannot describe a real source.
@@ -65,6 +66,21 @@ function assertValidPayload(p: BlockedPayload): void {
     throw new Error(
       `BlockStore: index ends at ${p.index[blockCount]} but blocks hold ${p.blocks.byteLength} bytes`,
     );
+  }
+  for (let i = 0; i < blockCount; i++) {
+    const mode = p.storedMask[i];
+    if (mode > 2) {
+      throw new Error(`BlockStore: unsupported storedMask mode ${mode} at block ${i}`);
+    }
+    if (mode === 1) {
+      const expectedLen = i === blockCount - 1
+        ? p.totalLength - i * p.blockSize
+        : p.blockSize;
+      const storedLen = p.index[i + 1] - p.index[i];
+      if (storedLen !== expectedLen) {
+        throw new Error(`BlockStore: verbatim block ${i} length ${storedLen} !== expected ${expectedLen}`);
+      }
+    }
   }
 }
 
@@ -111,9 +127,9 @@ export interface BlockedPayload {
    */
   index: Uint32Array;
   /**
-   * One byte per block: 1 = stored verbatim, 0 = deflated. Incompressible
-   * blocks (already-compressed payloads embedded in a STEP file) would
-   * otherwise grow, and a store that can grow is not one you can gate on size.
+   * One byte per block: 0 = deflated, 1 = stored verbatim, 2 = LZ4 raw block.
+   * Incompressible blocks (already-compressed payloads embedded in a STEP file)
+   * stay verbatim so a block store can never grow past the source size.
    */
   storedMask: Uint8Array;
   blockSize: number;
@@ -141,6 +157,8 @@ export class BlockStore {
   readonly #cache = new Map<number, Uint8Array>();
   readonly #pool: Uint8Array[] = [];
   readonly #maxCachedBlocks: number;
+  #lastIdx = -1;
+  #lastBlock: Uint8Array | null = null;
 
   readonly counters: BlockStoreCounters = {
     inflates: 0, hits: 0, misses: 0, boundaryStitches: 0,
@@ -178,11 +196,14 @@ export class BlockStore {
    * handing it to a caller.
    */
   #block(i: number): Uint8Array {
+    if (i === this.#lastIdx && this.#lastBlock !== null) return this.#lastBlock;
     const cached = this.#cache.get(i);
     if (cached !== undefined) {
       // Refresh recency: delete + re-set moves it to the end of the Map order.
       this.#cache.delete(i);
       this.#cache.set(i, cached);
+      this.#lastIdx = i;
+      this.#lastBlock = cached;
       return cached;
     }
 
@@ -192,23 +213,30 @@ export class BlockStore {
     const length = this.#blockLength(i);
 
     let out: Uint8Array;
-    if (this.#storedMask[i] === 1) {
-      // Stored verbatim: still copied, because the caller-visible bytes must
-      // not alias the compressed backing store. NOT counted as an inflate --
-      // conflating the two would make the dev counter overstate decompression
-      // work on exactly the models with incompressible content.
+    const mode = this.#storedMask[i];
+    if (mode === 1) {
+      if (compressed.byteLength !== length) throw new Error(`BlockStore corrupt verbatim block ${i}: expected ${length}, got ${compressed.byteLength}`);
       out = this.#take(length);
-      out.set(compressed.subarray(0, length));
-    } else {
+      out.set(compressed);
+    } else if (mode === 2) {
+      out = this.#take(length);
+      const decoded = decompressLz4Block(compressed, out);
+      if (decoded !== length) throw new Error(`BlockStore corrupt LZ4 block ${i}: expected ${length}, got ${decoded}`);
+      this.counters.inflates++;
+      this.counters.bytesInflated += decoded;
+    } else if (mode === 0) {
       const reused = this.#takeExact(length);
-      out = reused !== null
-        ? inflateSync(compressed, { out: reused })
-        : inflateSync(compressed);
+      out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);
+      if (out.byteLength !== length) throw new Error(`BlockStore corrupt deflate block ${i}: expected ${length}, got ${out.byteLength}`);
       this.counters.inflates++;
       this.counters.bytesInflated += out.byteLength;
+    } else {
+      throw new Error(`BlockStore unsupported block mode ${mode} at block ${i}`);
     }
     this.#cache.set(i, out);
     this.#evictIfNeeded();
+    this.#lastIdx = i;
+    this.#lastBlock = out;
     return out;
   }
 
@@ -234,56 +262,70 @@ export class BlockStore {
       const oldest = this.#cache.keys().next().value as number;
       const buf = this.#cache.get(oldest);
       this.#cache.delete(oldest);
+      if (oldest === this.#lastIdx) { this.#lastIdx = -1; this.#lastBlock = null; }
       this.counters.evictions++;
       if (buf !== undefined && this.#pool.length < MAX_POOLED_BUFFERS) this.#pool.push(buf);
     }
   }
 
-  /**
-   * Bytes in `[start, end)`, as a fresh array.
-   *
-   * Always a copy, never a view: the bytes live in cache blocks that later
-   * reads may evict and hand to the pool for overwriting. A view would go
-   * stale silently, which is the worst possible failure for a byte range.
-   * Callers were already told `slice` only returns a view when `isResident`.
-   */
-  read(start: number, end: number): Uint8Array {
-    if (end <= start) return new Uint8Array(0);
-
-    const first = Math.floor(start / this.blockSize);
-    const last = Math.floor((end - 1) / this.blockSize);
-
-    // Counted BEFORE reading, while it is still knowable: once #block() has
-    // run, every block it touched is cached and the distinction is gone.
+  #recordRangeCounters(first: number, last: number): void {
+    // Counted BEFORE reading, while still knowable (before #block populates #cache).
     let served = true;
     for (let i = first; i <= last; i++) {
       if (!this.#cache.has(i)) { served = false; break; }
     }
     if (served) this.counters.hits++;
     else this.counters.misses++;
+    if (first !== last) this.counters.boundaryStitches++;
+  }
 
-    if (first === last) {
-      const block = this.#block(first);
-      const offset = start - first * this.blockSize;
-      // slice() on the cached block copies, which is what we want here.
-      return block.slice(offset, offset + (end - start));
-    }
-
-    this.counters.boundaryStitches++;
-    const out = new Uint8Array(end - start);
+  #copyBlocks(first: number, last: number, start: number, end: number, dst: Uint8Array, dstOffset: number): number {
     let written = 0;
     for (let i = first; i <= last; i++) {
       const block = this.#block(i);
       const blockStart = i * this.blockSize;
       const from = Math.max(start, blockStart) - blockStart;
-      // #blockLength, not block.byteLength: for a well-formed store they are
-      // equal, and for a malformed one trusting the payload would overflow
-      // the output with a RangeError instead of reading short.
+      // #blockLength, not block.byteLength: for a malformed payload, trusting byteLength would overflow.
       const to = Math.min(end, blockStart + this.#blockLength(i)) - blockStart;
-      out.set(block.subarray(from, to), written);
-      written += to - from;
+      if (to > from) {
+        dst.set(block.subarray(from, to), dstOffset + written);
+        written += to - from;
+      }
     }
+    return written;
+  }
+
+  /** Bytes in `[start, end)`, always copied (never a view into an evictable cache block). */
+  read(start: number, end: number): Uint8Array {
+    if (end <= start) return new Uint8Array(0);
+    const first = Math.floor(start / this.blockSize);
+    const last = Math.floor((end - 1) / this.blockSize);
+    this.#recordRangeCounters(first, last);
+    if (first === last) {
+      const block = this.#block(first);
+      const offset = start - first * this.blockSize;
+      return block.slice(offset, offset + (end - start));
+    }
+    const out = new Uint8Array(end - start);
+    this.#copyBlocks(first, last, start, end, out, 0);
     return out;
+  }
+
+  /** Copy `[start, end)` into `dst` at `dstOffset` without allocating a temporary buffer. */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      throw new RangeError(`BlockStore readInto invalid range: start=${start}, end=${end}`);
+    }
+    const s = Math.max(0, Math.min(this.totalLength, Math.trunc(start)));
+    const e = Math.max(s, Math.min(this.totalLength, Math.trunc(end)));
+    if (e <= s) return 0;
+    if (!Number.isInteger(dstOffset) || dstOffset < 0 || dstOffset + (e - s) > dst.length) {
+      throw new RangeError(`BlockStore readInto destination out of bounds: dstOffset=${dstOffset}, len=${e - s}, dst=${dst.length}`);
+    }
+    const first = Math.floor(s / this.blockSize);
+    const last = Math.floor((e - 1) / this.blockSize);
+    this.#recordRangeCounters(first, last);
+    return this.#copyBlocks(first, last, s, e, dst, dstOffset);
   }
 
   /**
@@ -330,6 +372,8 @@ export class BlockStore {
   clearCache(): void {
     this.#cache.clear();
     this.#pool.length = 0;
+    this.#lastIdx = -1;
+    this.#lastBlock = null;
   }
 
   /** The payload, for handing this store to a worker without inflating. */

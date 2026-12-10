@@ -94,6 +94,11 @@ export class GitHubClient {
     }
   }
 
+  /** The API origin `Link` headers are validated against (`linkRel`). */
+  get baseUrl(): string {
+    return this.apiBase;
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }
@@ -124,12 +129,18 @@ export class GitHubClient {
 
   /** GET every page of a list endpoint, following `Link: rel="next"`. */
   async paginate<T>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<T[]> {
-    const out: T[] = [];
+    const pages = await this.paginatePages<T[]>(path, options, maxPages);
+    return pages.flat();
+  }
+
+  /** GET every page of a response-wrapped endpoint (e.g. `{ workflow_runs }`), following `Link: rel="next"`. */
+  async paginatePages<P>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<P[]> {
+    const out: P[] = [];
     let next: string | undefined = path;
     let query: RequestOptions['query'] = { per_page: 100, ...options.query };
     for (let page = 0; next && page < maxPages; page++) {
-      const res: GitHubResponse<T[]> = await this.request<T[]>('GET', next, { ...options, query });
-      out.push(...res.data);
+      const res: GitHubResponse<P> = await this.request<P>('GET', next, { ...options, query });
+      out.push(res.data);
       next = nextLink(res.headers.get('link'), this.apiBase);
       query = undefined; // the next link carries its own query
     }
@@ -184,7 +195,12 @@ export class GitHubClient {
         this.recordQuota(res.headers);
         if (res.status === 304 && cached) {
           this.counters.notModified++;
-          return { status: cached.status, data: cached.data as T, headers: res.headers, notModified: true };
+          const headers = new Headers(res.headers);
+          const link = headers.get('link');
+          // A 304 carrying `Link` refreshes the stored one, so a later bare 304 never restores a stale link (#13196).
+          if (link !== null && link !== cached.link) this.etags.set(url, { ...cached, etag: headers.get('etag') ?? cached.etag, link });
+          else if (link === null && cached.link !== undefined) headers.set('link', cached.link);
+          return { status: cached.status, data: cached.data as T, headers, notModified: true };
         }
         text = await res.text();
       } catch (error) {
@@ -231,7 +247,8 @@ export class GitHubClient {
       }
 
       const etag = res.headers.get('etag');
-      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body });
+      const link = res.headers.get('link');
+      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body, ...(link !== null ? { link } : {}) });
       return { status: res.status, data: body as T, headers: res.headers, notModified: false };
     }
   }

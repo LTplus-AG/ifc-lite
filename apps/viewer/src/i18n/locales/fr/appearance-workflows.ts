@@ -171,7 +171,6 @@ export const appearanceWorkflowsFr = {
 
   // AppearanceScopeFields
   'appearance.scopeFields.heading': 'Appliquer à',
-  'appearance.scopeFields.modelLabel': 'Modèle',
   'appearance.scopeFields.modelAriaLabel': 'Modèle de l’apparence',
   'appearance.scopeFields.chooseModel': 'Choisir un modèle',
   'appearance.scopeFields.loadIfcModel': 'Chargez un modèle IFC',
@@ -229,7 +228,6 @@ export const appearanceWorkflowsFr = {
   'appearance.pdfFields.incorrectPassword': 'Ce mot de passe n’a pas déverrouillé le PDF. Réessayez.',
   'appearance.pdfFields.passwordLabel': 'Mot de passe du PDF',
   'appearance.pdfFields.passwordAriaLabel': 'Mot de passe du PDF',
-  'appearance.pdfFields.cancel': 'Annuler',
   'appearance.pdfFields.unlocking': 'Déverrouillage…',
 
   // AppearanceCapturePanel
@@ -297,13 +295,11 @@ export const appearanceWorkflowsFr = {
   'appearance.scan.checkOption': 'Contrôle',
   'appearance.scan.notMeasured': 'Non mesuré',
   'appearance.scan.removeLandmarkAriaLabel': 'Supprimer {landmark}',
-  'appearance.scan.remove': 'Supprimer',
   'appearance.scan.resultsAriaLabel': 'Résultats de l’alignement',
   'appearance.scan.fitRms': 'RMS d’ajustement {rms} · maximum {max}',
   'appearance.scan.checkRms': 'RMS de contrôle {rms} · maximum {max}',
   'appearance.scan.spreadRatio': 'Rapport de dispersion des points d’ajustement {ratio}. Des points de repère presque alignés ne sont pas fiables.',
   'appearance.scan.inspectNote': 'Examinez chaque erreur au regard de la tolérance de votre projet. L’aperçu de l’alignement ne repositionne aucun des deux modèles.',
-  'appearance.scan.cancel': 'Annuler',
   'appearance.scan.revalidateLandmarks': 'Revalider les points de repère conservés',
   'appearance.scan.restart': 'Recommencer avec les modèles actuels',
   'appearance.scan.calculateAlignment': 'Calculer l’alignement',

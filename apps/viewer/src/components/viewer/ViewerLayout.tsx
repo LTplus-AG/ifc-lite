@@ -271,7 +271,9 @@ export function ViewerLayout() {
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
         <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
-        {isMobile ? <Suspense fallback={null}><MobileSearchInline /></Suspense> : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
+        {isMobile
+          ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
+          : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
         <WorkspaceMigrationNotice />
 
         {/* Main Content Area - Desktop Layout */}

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { Sparkles } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -39,7 +39,7 @@ export function useAssistantAction({ source: explicit, labelKey = 'assistant.exp
   return {
     id: 'assistant',
     label: t(labelKey),
-    icon: <Sparkles className="h-4 w-4" />,
+    icon: <MessageSquare className="h-4 w-4" />,
     onSelect: () => {
       replaceEvidence(captureEvidence(source));
       // The user's placement choice decides the host; the source panel stays visible or becomes the return target.

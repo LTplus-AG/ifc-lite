@@ -9,8 +9,8 @@
  *
  * The renderer treats a colour override as a ROUTING decision, not just a
  * tint: an entity carrying a deliberate override (alpha >= 0.2) is promoted
- * from the transparent pipeline to the opaque, depth-writing one, the only
- * draws the renderer's colour table paints (#6076,
+ * from the transparent pipeline to the opaque, depth-writing one, where the
+ * renderer's colour table paints it (#6076,
  * `packages/renderer/src/overlay-routing.ts`). `ghostExceptIds` fades an
  * entity through the transparent-pipeline alpha path
  * (`packages/renderer/src/renderer.ts`'s `alphaForMesh`/`alphaForBatch`) and

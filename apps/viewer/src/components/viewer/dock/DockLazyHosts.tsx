@@ -8,11 +8,11 @@
  * a panel.
  */
 
-import { Suspense, useSyncExternalStore } from 'react';
+import { Suspense, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
-import { getPanelWindowsSnapshot, subscribePanelWindows } from '@/services/panel-windows';
+import { closeAllPanelWindows, getPanelWindowsSnapshot, subscribePanelWindows } from '@/services/panel-windows';
 
 const FloatingPanelHost = lazyChunk(() =>
   import('./FloatingPanelHost').then((m) => ({ default: m.FloatingPanelHost })),
@@ -39,6 +39,15 @@ export function PanelWindowHostLazy() {
     () => false,
   );
   const activated = useLatch(hasWindows);
+
+  // Native windows open on the click, before the portal chunk can commit.
+  useLayoutEffect(() => {
+    window.addEventListener('beforeunload', closeAllPanelWindows);
+    return () => {
+      window.removeEventListener('beforeunload', closeAllPanelWindows);
+      closeAllPanelWindows();
+    };
+  }, []);
 
   if (!activated) return null;
   return (

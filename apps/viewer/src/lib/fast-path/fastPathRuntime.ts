@@ -30,7 +30,6 @@ import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/
 import type { PickStartContext, PickStarter } from '@/hooks/ingest/pickStart';
 import { sameMeshingSettings, type FastClaim, type FastGeometryRun } from '@/hooks/ingest/fastPath';
 import { inSmallFileTier } from '@ifc-lite/geometry';
-import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig';
 
 /**
@@ -80,6 +79,8 @@ export interface FastPathDeps {
   /** Shipped samples for the warm-ups. */
   warmSamples(): Promise<Uint8Array[]>;
   spawnGeometryWorker(): Worker;
+  /** Optional standby geometry worker pool warmed alongside the spares and released together. */
+  standbyPool?: { prepare(): Promise<void>; has?: () => boolean; release(): void };
   parser: {
     prepare(options: { warmSource: SharedArrayBuffer | null }): Promise<boolean>;
     has(): boolean;
@@ -132,6 +133,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
     pending?.cancel(); // a run started at a pick and not claimed yet holds a worker too
     pending = null;
     releaseGeometry();
+    deps.standbyPool?.release();
     deps.parser.release();
     released = true;
     deps.log?.(`[fast-path] spares released (${why})`);
@@ -163,7 +165,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
   const prepare = async () => {
     cancelIdle = null;
     if (stopped || preparing || deps.isLoading() || deps.isHidden()) return;
-    if ((!parts.geometry || geometry) && (!parts.parser || deps.parser.has())) return;
+    if ((!parts.geometry || (geometry && (!deps.standbyPool?.has || deps.standbyPool.has()))) && (!parts.parser || deps.parser.has())) return;
     preparing = true;
     const generation = releases;
     // Checked again after every await: never start a spare while a load runs, in a hidden tab, or after a release.
@@ -181,6 +183,8 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
         }
         await deps.parser.prepare({ warmSource });
       }
+      if (interrupted()) return;
+      if (parts.geometry && deps.standbyPool) await deps.standbyPool.prepare();
       if (interrupted()) return;
       if (parts.geometry && !geometry) await prepareGeometry(module, samples);
       if (generation !== releases) return; // released meanwhile: stay released, so the next visible input re-arms
@@ -200,8 +204,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
   };
 
   const startRun = (spare: GeometrySpare, file: File, settings: GeometryMeshingSettings): FastGeometryRun => {
-    // Count the user's geometry run without including the spare's prewarm.
-    const worker = accountWorkerMessages(spare.worker, 'geometry');
+    const { worker } = spare;
     const queue: StreamingGeometryEvent[] = [];
     let waiter: { resolve: () => void } | null = null;
     let ended = false;

@@ -21,7 +21,7 @@ pub struct SymbolicPolyline {
     /// IfcRelAggregates leaves storeys orphaned but encodes the elevation
     /// on each item's geometry.
     world_y: f32,
-    /// Representation identifier: "Plan", "Annotation", "FootPrint", "Axis"
+    /// Representation identifier: "Plan", "Annotation", "FootPrint", "Axis", or any identifier of a 2D / Annotation2D symbol (e.g. Bonsai's "Body")
     rep_identifier: String,
 }
 
@@ -57,7 +57,7 @@ impl SymbolicPolyline {
         self.is_closed
     }
 
-    /// Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis")
+    /// Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis", or e.g. "Body" for a Plan-context symbol)
     #[wasm_bindgen(getter, js_name = repIdentifier)]
     pub fn rep_identifier(&self) -> String {
         self.rep_identifier.clone()
@@ -262,7 +262,7 @@ pub struct SymbolicText {
     /// + outlines emit at a larger value (~30 px) so the bubble stays
     /// proportional to the inscribed tag at every zoom level.
     target_px: f32,
-    /// "Plan" | "Annotation" | "FootPrint" | "Axis"
+    /// "Plan" | "Annotation" | "FootPrint" | "Axis", or e.g. "Body" for a Plan-context symbol
     rep_identifier: String,
 }
 
@@ -372,8 +372,9 @@ impl SymbolicText {
 /// rings (holes). Both rings are stored flat in `points` so the JS side can
 /// view the buffer as one Float32Array. The optional `hatch_*` fields encode
 /// IfcFillAreaStyleHatching (line spacing, primary/secondary angles, line
-/// width) when the IfcStyledItem chain resolves to a hatching style; absent
-/// styles render as a solid fill.
+/// width) when the IfcStyledItem chain resolves to a hatching style.
+/// `has_solid` marks an authored flat colour; a fill with neither flag has no
+/// style (outline only for a drawing; the overlay paints the default colour).
 ///
 /// `holes_offsets` is an inclusive-prefix array describing where each hole
 /// begins. The outer ring is implicitly at `points[0..holes_offsets[0]]`
@@ -395,6 +396,14 @@ pub struct SymbolicFillArea {
     fill_g: f32,
     fill_b: f32,
     fill_a: f32,
+    /// Whether the fill carries an authored solid colour
+    /// (`SymbolicFillStyle::Solid`). With `has_hatching` false too, the fill
+    /// has no style and the colour above is only a default.
+    has_solid: bool,
+    /// Background colour of a hatched fill (the `IfcColour` beside the
+    /// `IfcFillAreaStyleHatching`), sRGB 0..1; valid only when `has_background`.
+    has_background: bool,
+    background: [f32; 4],
     /// Whether this fill has a hatching style applied.
     has_hatching: bool,
     /// Hatching primary line spacing in model units. Only valid when has_hatching.
@@ -441,6 +450,23 @@ impl SymbolicFillArea {
     pub fn fill_b(&self) -> f32 { self.fill_b }
     #[wasm_bindgen(getter, js_name = fillA)]
     pub fn fill_a(&self) -> f32 { self.fill_a }
+    /// True when `fillR..fillA` is an authored solid colour; false for a
+    /// hatched fill (the colour is then the line colour) and for an unstyled
+    /// one (the colour is only a default).
+    #[wasm_bindgen(getter, js_name = hasSolid)]
+    pub fn has_solid(&self) -> bool { self.has_solid }
+    /// True when a hatched fill also carries a background colour, painted
+    /// under the lines (`backgroundR..backgroundA`).
+    #[wasm_bindgen(getter, js_name = hasBackground)]
+    pub fn has_background(&self) -> bool { self.has_background }
+    #[wasm_bindgen(getter, js_name = backgroundR)]
+    pub fn background_r(&self) -> f32 { self.background[0] }
+    #[wasm_bindgen(getter, js_name = backgroundG)]
+    pub fn background_g(&self) -> f32 { self.background[1] }
+    #[wasm_bindgen(getter, js_name = backgroundB)]
+    pub fn background_b(&self) -> f32 { self.background[2] }
+    #[wasm_bindgen(getter, js_name = backgroundA)]
+    pub fn background_a(&self) -> f32 { self.background[3] }
     #[wasm_bindgen(getter, js_name = hasHatching)]
     pub fn has_hatching(&self) -> bool { self.has_hatching }
     #[wasm_bindgen(getter, js_name = hatchSpacing)]
@@ -483,6 +509,9 @@ impl SymbolicFillArea {
             fill_g: fill_rgba[1],
             fill_b: fill_rgba[2],
             fill_a: fill_rgba[3],
+            has_solid: false,
+            has_background: false,
+            background: [0.0; 4],
             has_hatching: false,
             hatch_spacing: 0.0,
             hatch_angle: 0.0,
@@ -491,6 +520,19 @@ impl SymbolicFillArea {
             world_y,
             rep_identifier,
         }
+    }
+
+    /// Builder method: mark the colour as an authored solid fill.
+    pub fn with_solid(mut self) -> Self {
+        self.has_solid = true;
+        self
+    }
+
+    /// Builder method: give a hatched fill the solid colour painted under its lines.
+    pub fn with_background(mut self, rgba: [f32; 4]) -> Self {
+        self.has_background = true;
+        self.background = rgba;
+        self
     }
 
     /// Builder method: attach a hatching style to an existing fill area.
@@ -647,6 +689,9 @@ impl SymbolicRepresentationCollection {
             fill_g: f.fill_g,
             fill_b: f.fill_b,
             fill_a: f.fill_a,
+            has_solid: f.has_solid,
+            has_background: f.has_background,
+            background: f.background,
             has_hatching: f.has_hatching,
             hatch_spacing: f.hatch_spacing,
             hatch_angle: f.hatch_angle,

@@ -20,7 +20,7 @@ import { contiguousSourceBytes } from '@ifc-lite/parser';
 import type { LandXmlTerrainExport, LandXmlTerrainExportOptions } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
-import { render, cleanup, click, waitFor, advance, type as typeInto } from '@/test/render';
+import { render, renderCommits, cleanup, click, waitFor, advance, type as typeInto } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import type { LandXmlTerrainProcessor } from '@/lib/export/landXmlTerrainExport';
@@ -138,6 +138,21 @@ describe('LandXmlTerrainExportDialog (#7600)', () => {
     assert.equal(exportButton().disabled, true);
     assert.deepEqual(calls.ids, [[10]]);
     assert.equal(calls.disposed, 1, 'the processor is freed after a refusal');
+  });
+
+  it('#12305 disables Export on the first commit after the terrain selection changes', async () => {
+    const { create } = stubProcessor(() => DOCUMENT);
+    select(10);
+    const ui = renderCommits(<LandXmlTerrainExportDialog surface="ribbon" createProcessor={create} />, () =>
+      [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Export')?.disabled);
+    open();
+    await waitFor(() => !exportButton().disabled, 'the initial terrain passed preflight');
+
+    const commits = ui.during(() => {
+      useViewerStore.setState({ selectedEntitiesSet: new Set(['Site.ifc:10', 'Site.ifc:12']) });
+    });
+    assert.equal(commits[0], true, 'the new selection cannot use the previous preflight');
+    await waitFor(() => !exportButton().disabled, 'the current terrain passed preflight');
   });
 
   it('re-checks when the selection changes, then exports with the chosen units, precision and names', async () => {

@@ -24,12 +24,10 @@ import type { TreeNode } from './types';
 import type { HierarchyNodeAriaProps } from './HierarchyNode';
 import { ModelRowTags } from './ModelRowTags';
 import { FederationSlotRetry } from './FederationSlotRetry';
-import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 
-const SourceWriteBackAction = lazyChunk(() => Promise.all([
-  import('@/components/sources/SourceWriteBackAction'),
-  ensureBuiltInSourceProviders(),
-]).then(([module]) => ({ default: module.SourceWriteBackAction })));
+const SourceWriteBackAction = lazyChunk(() =>
+  import('@/components/sources/SourceWriteBackAction').then(module => ({ default: module.SourceWriteBackAction })),
+);
 
 const ModelSourceSyncIcon = lazyChunk(() =>
   import('@/components/sources/SourceDownloadStatus').then(module => ({ default: module.ModelSourceSyncIcon })),
@@ -218,7 +216,7 @@ export function ModelHeaderRow({
                 aria-label={t('hierarchy.node.removeModelAriaLabel', { name: node.name })}
                 className="p-[5px] opacity-0 group-hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:opacity-100"
               >
-                <X className="h-3.5 w-3.5 text-zinc-400 hover:text-red-500" />
+                <X className="h-3.5 w-3.5 text-zinc-400 hover:text-foreground" />
               </button>
             </TooltipTrigger>
             <TooltipContent>

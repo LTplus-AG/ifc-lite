@@ -17,7 +17,9 @@ export type DeviceRecoveryOmission =
   | 'reference-images'
   | 'line-overlays'
   | 'symbolic-overlays'
-  | 'section-2d-overlay';
+  | 'section-2d-overlay'
+  | 'gpu-tessellated-batches'
+  | 'external-tile-layer';
 
 /** Stable failure categories returned by {@link Renderer.recoverDevice}. */
 export type DeviceRecoveryFailureReason =
@@ -42,6 +44,8 @@ export interface RendererRecoveryHost {
   scene: Scene;
   overlays: { recoveryOmissions(): DeviceRecoveryOmission[] };
   pointCloudRenderer: Pick<PointCloudRenderer, 'hasAssets' | 'getOptions' | 'setOptions'> | null;
+  getExternalTileLayer(): unknown | null;
+  setPointCloudOptions?(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void;
   recovery: {
     inFlight: Promise<DeviceRecoveryResult> | null;
     lostReferenceImages: boolean;
@@ -203,6 +207,8 @@ async function recoverRendererDeviceOnce(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
+  if (host.getExternalTileLayer()) host.recovery.omissions.add('external-tile-layer');
   // Assets are GPU-only and intentionally omitted, but their presentation is
   // durable UI state. The replacement renderer must receive the old options
   // before the viewer re-uploads its CPU-backed IFCx point clouds; its sync
@@ -225,7 +231,6 @@ async function recoverRendererDeviceOnce(
     perfCount('gpu.deviceReplacements');
     phase = 'device';
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (host.recovery.pointCloudOptions) host.pointCloudRenderer?.setOptions(host.recovery.pointCloudOptions);
     if (generation !== host.initGeneration || host.destroyed) {
       // A newer public init/destroy owns the next lifecycle. Recovery already
       // discarded the old scene's GPU handles, and teardown(false) would also
@@ -240,6 +245,11 @@ async function recoverRendererDeviceOnce(
       throw replacementLostError(host, 'initialization');
     }
     if (!sourceValid()) return sourceRefused();
+    const restoredPointCloudOptions = host.recovery.pointCloudOptions;
+    if (restoredPointCloudOptions) {
+      if (host.pointCloudRenderer) host.pointCloudRenderer.setOptions(restoredPointCloudOptions);
+      else host.setPointCloudOptions?.(restoredPointCloudOptions);
+    }
     const initializedPreparation = host.scene.prepareDeviceRecovery();
     if (!initializedPreparation.ok) {
       host.deviceLost = true;

@@ -10,8 +10,9 @@ import type { BimContext } from '@ifc-lite/sdk';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 
-type BroadcastReplay = (data: unknown) => void;
-type LoaderMod = { ViewerRuntimeBoot: (props: { onUpdate: (h: unknown) => void; onBroadcastReady?: (replay: BroadcastReplay) => void }) => null };
+import type { ViewerRuntimeBootProps } from './viewer-runtime-impl.js';
+
+type LoaderMod = { ViewerRuntimeBoot: (props: ViewerRuntimeBootProps) => null };
 type DeferredProvidersType = ComponentType<{ children: ReactNode; loadRuntime?: () => Promise<LoaderMod> }>;
 
 let DeferredRuntimeProviders: DeferredProvidersType | undefined;
@@ -44,21 +45,23 @@ function fakeHandles(): { bim: BimContext; extensions: ExtensionHostService; rev
   return { bim: {} as BimContext, extensions: {} as ExtensionHostService, revision: 1 };
 }
 
-function makeFakeBoot(handles = fakeHandles(), onHostBroadcast?: (data: unknown) => void) {
-  return function FakeRuntimeBoot({ onUpdate, onBroadcastReady }: { onUpdate: (h: unknown) => void; onBroadcastReady?: (replay: BroadcastReplay) => void }): null {
+function makeFakeBoot(
+  handles = fakeHandles(),
+  onHostBroadcast?: (data: unknown) => void,
+  beforeHandoff?: () => void,
+) {
+  return function FakeRuntimeBoot({ onUpdate, setBroadcastHandler }: ViewerRuntimeBootProps): null {
     useLayoutEffect(() => { onUpdate(handles); }, [onUpdate]);
     useLayoutEffect(() => () => onUpdate(null), [onUpdate]);
     useEffect(() => {
       let cancelled = false;
-      const ch = onHostBroadcast ? new BroadcastChannel('ifc-lite') : null;
-      if (ch && onHostBroadcast) ch.onmessage = (event) => onHostBroadcast(event.data);
-      if (onBroadcastReady) {
-        queueMicrotask(() => {
-          if (!cancelled) onBroadcastReady((payload) => onHostBroadcast?.(payload));
-        });
-      }
-      return () => { cancelled = true; ch?.close(); };
-    }, [onBroadcastReady]);
+      queueMicrotask(() => {
+        if (cancelled) return;
+        beforeHandoff?.();
+        setBroadcastHandler?.((request) => onHostBroadcast?.(request));
+      });
+      return () => { cancelled = true; setBroadcastHandler?.(null); };
+    }, [setBroadcastHandler]);
     return null;
   };
 }
@@ -121,7 +124,7 @@ describe('DeferredRuntimeProviders', () => {
     await waitFor(() => ui.querySelector('[data-mounted="ok"]') !== null, 'lazy child mounts with populated contexts');
   });
 
-  it('ignores non-request BroadcastChannel events and locally replays multiple SdkRequests under StrictMode', async () => {
+  it('keeps buffered and browser-pending SDK requests on one receiver under StrictMode (#12983)', async () => {
     assert.ok(DeferredRuntimeProviders);
     const gate = deferred<LoaderMod>();
     let loads = 0;
@@ -143,13 +146,33 @@ describe('DeferredRuntimeProviders', () => {
       const req1 = { id: 'r1', namespace: 'viewer', method: 'getSelection', args: [] };
       const req2 = { id: 'r2', namespace: 'viewer', method: 'getSelection', args: [] };
       sender.postMessage(req1);
-      sender.postMessage(req2);
-      await new Promise((r) => setTimeout(r, 20));
-      assert.equal(loads, 1);
+      await waitFor(() => loads === 1, 'the first request triggered runtime loading');
       assert.equal(received.length, 0, 'host not listening before chunk resolves');
-      gate.resolve({ ViewerRuntimeBoot: makeFakeBoot(fakeHandles(), (msg) => received.push(msg)) });
-      await waitFor(() => received.length === 2, 'both buffered SdkRequests replayed locally under StrictMode');
+      gate.resolve({
+        ViewerRuntimeBoot: makeFakeBoot(fakeHandles(), (msg) => received.push(msg),
+          () => sender.postMessage(req2)),
+      });
+      await waitFor(() => received.length >= 2, 'buffered and browser-pending requests reach the same host');
       assert.deepEqual(received, [req1, req2]);
+    } finally {
+      sender.close();
+    }
+  });
+
+  it('replies to a cold SDK caller when runtime loading fails (#12983)', async () => {
+    assert.ok(DeferredRuntimeProviders);
+    const gate = deferred<LoaderMod>();
+    let requested = false;
+    render(<DeferredRuntimeProviders loadRuntime={() => { requested = true; return gate.promise; }}><span /></DeferredRuntimeProviders>);
+    const sender = new BroadcastChannel('ifc-lite');
+    let response: unknown;
+    sender.onmessage = (event) => { response = event.data; };
+    try {
+      sender.postMessage({ id: 'offline', namespace: 'viewer', method: 'getSelection', args: [] });
+      await waitFor(() => requested, 'SDK request triggers runtime loading');
+      gate.reject(new Error('runtime offline'));
+      await waitFor(() => response !== undefined, 'SDK request receives a failure response');
+      assert.match(JSON.stringify(response), /"id":"offline".*"message":"runtime offline"/);
     } finally {
       sender.close();
     }

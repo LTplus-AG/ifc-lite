@@ -13,8 +13,15 @@
  * open dialog that could not read back retries on its own, without reopening).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import {
+  gpuParametricGlobalRevision,
+  hasPendingGpuParametricBlobs,
+  hasRetainedGpuParametricBlobs,
+  subscribeGpuParametricBlobs,
+} from '@/store/gpuParametricQueue';
 import { readViewPdfSource } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { geometryReleased, withReleasedExportGeometry } from '@/utils/instancedExport';
@@ -26,32 +33,80 @@ export type ViewPdfSourceStatus = 'none' | 'ready' | 'loading' | 'unavailable';
 /** `triggers` are invalidation keys only; the values are read from the store. */
 export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): { source: ViewPdfSource | null; status: ViewPdfSourceStatus } {
   const revision = useReleasedGeometryRevision();
+  const gpuRevision = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
+  const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
+  const gpuPending = hasPendingGpuParametricBlobs();
+  const hasGpuGeometry = hasGpuBatches || hasRetainedGpuParametricBlobs();
+  const needsAsyncReadback = geometryReleased() || hasGpuGeometry;
   const resident = useMemo(
-    () => (open && !geometryReleased() ? readViewPdfSource(useViewerStore.getState()) : null),
+    () => (open && !gpuPending && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().
-    [open, revision, ...triggers],
+    [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
   );
   // A token per request, minted during render: a source read for an older request (a previous
   // visibility, backing or view revision) is never returned, not even for the render before its
   // effect runs. Until the current request's source arrives the dialog sees `loading`.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- same invalidation triggers as the resident source.
-  const request = useMemo(() => ({}), [open, revision, ...triggers]);
-  const [released, setReleased] = useState<{ request: object | null; source: ViewPdfSource | null; status: ViewPdfSourceStatus }>(
-    { request: null, source: null, status: 'none' });
+  const request = useMemo(() => ({}), [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
+  const [released, setReleased] = useState<{ request: object; source: ViewPdfSource | null; status: ViewPdfSourceStatus }>();
+  const shouldRead = open && !gpuPending && needsAsyncReadback;
+  // Drop the previous mesh buffers as soon as the dialog closes or the view changes.
+  if (released && (!shouldRead || released.request !== request)) setReleased(undefined);
+
+  // Coalesce superseded readbacks: keep at most one PDF readback active on `withReleasedExportGeometry`
+  // and replace any queued request with the latest token so obsolete GPU copies are skipped.
+  const latestRequestRef = useRef<object | null>(null);
+  const inFlightRef = useRef(false);
+  const queuedRequestRef = useRef<object | null>(null);
+
   useEffect(() => {
-    if (!open || !geometryReleased()) { setReleased({ request, source: null, status: 'none' }); return; }
-    setReleased({ request, source: null, status: 'loading' });
-    let cancelled = false;
-    withReleasedExportGeometry((context) => readViewPdfSource(useViewerStore.getState(), context)).then(
-      (prepared) => { if (!cancelled) setReleased({ request, source: prepared, status: 'ready' }); },
-      (error: unknown) => {
-        console.error('[PdfViewExport] released geometry could not be read back', error);
-        if (!cancelled) setReleased({ request, source: null, status: 'unavailable' });
-      },
-    );
-    return () => { cancelled = true; };
-  }, [request]);
+    if (!shouldRead) {
+      latestRequestRef.current = null;
+      queuedRequestRef.current = null;
+      return undefined;
+    }
+    latestRequestRef.current = request;
+    const startRead = (req: object): void => {
+      inFlightRef.current = true;
+      withReleasedExportGeometry(
+        (context) => readViewPdfSource(useViewerStore.getState(), context),
+        undefined,
+        undefined,
+        { isCurrent: () => latestRequestRef.current === req },
+      ).then(
+        (prepared) => {
+          if (latestRequestRef.current === req && prepared !== undefined) {
+            setReleased({ request: req, source: prepared, status: 'ready' });
+          }
+        },
+        (error: unknown) => {
+          console.error('[PdfViewExport] released geometry could not be read back', error);
+          if (latestRequestRef.current === req) {
+            setReleased({ request: req, source: null, status: 'unavailable' });
+          }
+        },
+      ).finally(() => {
+        inFlightRef.current = false;
+        const next = queuedRequestRef.current;
+        queuedRequestRef.current = null;
+        if (next && latestRequestRef.current === next) {
+          startRead(next);
+        }
+      });
+    };
+    if (inFlightRef.current) {
+      queuedRequestRef.current = request;
+    } else {
+      startRead(request);
+    }
+    return () => {
+      if (latestRequestRef.current === request) latestRequestRef.current = null;
+      if (queuedRequestRef.current === request) queuedRequestRef.current = null;
+    };
+  }, [request, shouldRead]);
+
+  if (open && gpuPending) return { source: null, status: 'loading' };
   if (resident) return { source: resident, status: 'ready' };
-  if (!open) return { source: null, status: 'none' };
-  return released.request === request ? { source: released.source, status: released.status } : { source: null, status: 'loading' };
+  if (!shouldRead) return { source: null, status: 'none' };
+  return released?.request === request ? { source: released.source, status: released.status } : { source: null, status: 'loading' };
 }

@@ -11,8 +11,9 @@
  * Folding rules, all fail-closed (the check-context rules, from check runs
  * and commit statuses, are in check-run-fold.ts):
  * - More than 100 check contexts: the reader pages the rest (heads carry 120
- *   to 180 check runs); if paging stops early the head is treated as having
- *   unread checks and every required check that was not seen stays missing.
+ *   to 180 check runs), several heads per follow-up query. If paging stops
+ *   early the head is treated as having unread checks and every required
+ *   check that was not seen stays missing.
  * - More than 100 review threads with none unresolved in the first page
  *   counts as one unresolved thread: the queue never admits a PR it could not
  *   read fully. A truncated file list is completed by REST in the reader.
@@ -48,12 +49,23 @@ fragment QueuePr on PullRequest {
   body
   isDraft
   isCrossRepository
+  baseRefName
   headRefName
   headRefOid
   mergeable
   mergeStateStatus
+  reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
+  timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+    filteredCount
+    pageInfo { hasPreviousPage hasNextPage }
+    nodes {
+      __typename
+      ... on LabeledEvent { label { name } actor { login } }
+      ... on UnlabeledEvent { label { name } }
+    }
+  }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
   reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
   commits(last: 50) { nodes { commit { oid message committedDate } } }
@@ -124,6 +136,12 @@ export interface RawContexts {
   nodes: Array<RawContext | Record<string, never>>;
 }
 
+export interface RawLabelEvent {
+  __typename: 'LabeledEvent' | 'UnlabeledEvent';
+  label: { name: string } | null;
+  actor?: { login: string } | null;
+}
+
 export interface RawPr {
   number: number;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -131,12 +149,20 @@ export interface RawPr {
   body: string | null;
   isDraft: boolean;
   isCrossRepository: boolean;
+  baseRefName?: string;
   headRefName: string;
   headRefOid: string;
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;
+  reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
+  /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
+  timelineItems?: {
+    filteredCount?: number;
+    pageInfo?: { hasPreviousPage: boolean; hasNextPage: boolean };
+    nodes: Array<RawLabelEvent | null>;
+  };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
@@ -162,8 +188,42 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
   }
 }`;
 
+/** Heads whose next context page is fetched in one `QueueContextsBatch` round. A lone head stays on `QueueContexts`. */
+const CONTEXTS_BATCH_SIZE = 10;
+
+const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContextConnection {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on CheckRun { databaseId name status conclusion startedAt completedAt }
+    ... on StatusContext { context state }
+  }
+}`;
+
+/**
+ * One follow-up page of check contexts for `count` commit oids.
+ * Variables are `$owner`, `$name`, then `$oid0` / `$after0` through `count - 1`.
+ */
+export function buildContextsBatchQuery(count: number): string {
+  if (!Number.isInteger(count) || count < 1 || count > CONTEXTS_BATCH_SIZE) {
+    throw new Error(`context batch covers 1..${CONTEXTS_BATCH_SIZE} commits, not ${count}`);
+  }
+  const vars = ['$owner: String!', '$name: String!'];
+  const selections: string[] = [];
+  for (let i = 0; i < count; i++) {
+    vars.push(`$oid${i}: GitObjectID!`, `$after${i}: String`);
+    selections.push(`    c${i}: object(oid: $oid${i}) { ... on Commit { statusCheckRollup { contexts(first: 100, after: $after${i}) { ...QueueContextPage } } } }`);
+  }
+  return [`query QueueContextsBatch(${vars.join(', ')}) {`, `  repository(owner: $owner, name: $name) {`, ...selections, `  }`, `}`, QUEUE_CONTEXT_PAGE].join('\n');
+}
+
 export interface RawContextsPage {
   repository: { object: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
+}
+
+/** `QueueContextsBatch`: alias `c0` .. `c{n-1}` is that head's next context page, or null when GitHub omitted it. */
+export interface RawContextsBatchPage {
+  repository: { [alias: `c${number}`]: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
 }
 
 export interface RawWorldPage {
@@ -206,6 +266,20 @@ export function unresolvedThreads(pr: RawPr): number {
   return n === 0 && pr.reviewThreads.pageInfo.hasNextPage ? 1 : n;
 }
 
+/** Only the latest event for a currently applied queue label can authorize it. */
+export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maintainers: readonly string[]): string[] {
+  const latest = new Map<string, string | null>();
+  for (const event of pr.timelineItems?.nodes ?? []) {
+    const name = event?.label?.name;
+    if (!name || !queueLabels.includes(name)) continue;
+    latest.set(name, event?.__typename === 'LabeledEvent' ? event.actor?.login.toLowerCase() ?? null : null);
+  }
+  const authorized = new Set(maintainers.map((login) => login.toLowerCase()));
+  return pr.labels.nodes.map(({ name }) => name).filter(
+    (name) => !queueLabels.includes(name) || authorized.has(latest.get(name) ?? ''),
+  );
+}
+
 /**
  * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
  * filled in by the reader. `headSeenAt` is when the reader first saw the
@@ -218,6 +292,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     number: pr.number,
     headSha: pr.headRefOid,
     headRef: pr.headRefName,
+    ...(pr.baseRefName !== undefined ? { baseRef: pr.baseRefName } : {}),
     headRepoIsFork: pr.isCrossRepository,
     forkWorkflowsApproved: false,
     draft: pr.isDraft,
@@ -226,6 +301,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     checks,
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     unresolvedThreads: unresolvedThreads(pr),
+    ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),
     workflowApproval: workflowApproval(pr, headSeenAt),
@@ -301,5 +377,5 @@ export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApprova
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
   }
   if (!latest) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body) };
+  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
 }

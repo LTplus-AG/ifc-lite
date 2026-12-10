@@ -31,11 +31,10 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
   const [selectedId, setSelectedId] = useState('');
   const [renamed, setRenamed] = useState('');
   const [confirming, setConfirming] = useState<SavedComparison | null>(null);
-  useEffect(() => {
-    if (confirming && !saved.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
-      setConfirming(null); setSelectedId('');
-    }
-  }, [confirming, saved, storage.items]);
+  if (confirming && !saved.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
+    setConfirming(null);
+    setSelectedId('');
+  }
   const requested = useSavedComparisonFocus(s => s.record);
   const consumed = useRef<typeof requested>(null);
   useEffect(() => {
@@ -91,7 +90,7 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
         <div className="space-y-1" data-saved-comparison-summary>{comparisonSummary(selected).map((line, i) => <p key={i}>{line}</p>)}</div>
         <div className="flex flex-wrap gap-2">
           <input className="min-w-32 flex-1 rounded border bg-background px-2" value={renamed} onChange={(e) => setRenamed(e.target.value)} aria-label={t('comparePanel.saved.renameName')} />
-          <Button size="sm" variant="outline" disabled={!renamed.trim()} onClick={() => void rename(selected.id, renamed).then(persisted)}>{t('comparePanel.saved.rename')}</Button>
+          <Button size="sm" variant="outline" disabled={!renamed.trim()} onClick={() => void rename(selected.id, renamed).then(persisted)}>{t('common.rename')}</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'csv')}>CSV</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'json')}>JSON</Button>
           <Button size="sm" variant="outline" onClick={() => setConfirming(selected)}>{t('comparePanel.saved.delete')}</Button>

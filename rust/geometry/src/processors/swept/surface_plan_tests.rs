@@ -276,6 +276,170 @@ fn only_a_centred_round_section_ignores_the_reference() {
     assert!(roll_of("IFCCIRCLEPROFILEDEF(.AREA.,$,#8,0.1)").is_some());
     assert!(roll_of("IFCRECTANGLEPROFILEDEF(.AREA.,$,#7,0.2,0.1)").is_some());
 }
+
+/// A 0.2 m square section centred on the directrix.
+fn square_section() -> Profile2D {
+    Profile2D::new(vec![
+        nalgebra::Point2::new(-0.1, -0.1),
+        nalgebra::Point2::new(0.1, -0.1),
+        nalgebra::Point2::new(0.1, 0.1),
+        nalgebra::Point2::new(-0.1, 0.1),
+    ])
+}
+
+/// A 0.2 m square section around a closed 10 m square outline, as BlenderBIM
+/// writes a parapet or ground beam (ISSUE_171). Each corner is mitred, the
+/// closing one too, so the section keeps its full width along every leg, and
+/// the sweep closes on its first section with no caps (#13107). The same
+/// samples off a curve keep square sections.
+#[test]
+fn polyline_corners_are_mitred_and_a_closed_outline_closes_on_its_mitre() {
+    let square = square_section();
+    let outline = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)];
+    let plan = |roll, mitre_corners| SurfaceCurveSweepPlan {
+        regions: vec![square.clone()],
+        points: outline.iter().map(|&(x, y)| Point3::new(x, y, 0.0)).collect(),
+        entity_id: 1,
+        roll,
+        mitre_corners,
+        ..lower("IFCSURFACECURVESWEPTAREASOLID")
+    };
+    let near = |a: &[f32], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+    for roll in [Some(SectionRoll::Projected(Vector3::new(0.0, 0.0, 1.0))), None] {
+        let mesh = plan(roll.clone(), true).evaluate().unwrap();
+        // One ring of 4 per corner; the closing corner's is the first ring.
+        let rings: Vec<&[f32]> = mesh.positions.chunks(12).collect();
+        assert_eq!(rings.len(), outline.len() - 1, "{roll:?}");
+        // Every corner's section reaches the outer mitre corner.
+        for (ring, &(x, y)) in rings.iter().zip(&outline) {
+            let (x, y) = (x as f32, y as f32);
+            let outer = [x + if x > 5.0 { 0.1 } else { -0.1 }, y + if y > 5.0 { 0.1 } else { -0.1 }];
+            for z in [-0.1, 0.1] {
+                let hit = ring.chunks(3).any(|v| near(v, [outer[0], outer[1], z]));
+                assert!(hit, "{roll:?}: {ring:?} at ({x}, {y})");
+            }
+        }
+        assert_closed_without_caps(&mesh, 4, &format!("{roll:?}"));
+        let (min, max) = ifc_lite_testkit::mesh::bbox(&mesh.positions);
+        assert_eq!((min[0], min[1], max[0], max[1]), (-0.1, -0.1, 10.1, 10.1), "{roll:?}");
+    }
+    // Control: curve samples keep the section square to the tangent, so the
+    // legs between them come out narrower than the section.
+    let (_, max) = ifc_lite_testkit::mesh::bbox(&plan(None, false).evaluate().unwrap().positions);
+    assert!(max[0] < 10.08, "a curve's samples were mitred: max x {}", max[0]);
+}
+
+/// Closed with no caps: `walls` walls of four quads, every edge used once
+/// each way.
+fn assert_closed_without_caps(mesh: &Mesh, walls: usize, label: &str) {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    assert_eq!(mesh.indices.len(), walls * 4 * 2 * 3, "{label}: caps or missing walls");
+    let ledger = EdgeLedger::build(mesh, VertexKey::Index, Degenerate::Reject);
+    assert!(ledger.strictly_paired(), "{label}: open or non-manifold edge");
+}
+
+/// An outline that starts mid-edge closes on a straight seam, where no
+/// corner is mitred. Its two end sections are the same, so it still wraps
+/// onto the first one with no caps (#13107, review on #13123).
+#[test]
+fn a_closed_outline_with_a_straight_seam_closes_without_caps() {
+    let square = square_section();
+    let outline = [(5.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0), (5.0, 0.0)];
+    for roll in [Some(SectionRoll::Projected(Vector3::new(0.0, 0.0, 1.0))), None] {
+        let mesh = SurfaceCurveSweepPlan {
+            regions: vec![square.clone()],
+            points: outline.iter().map(|&(x, y)| Point3::new(x, y, 0.0)).collect(),
+            entity_id: 1,
+            roll: roll.clone(),
+            mitre_corners: true,
+            ..lower("IFCSURFACECURVESWEPTAREASOLID")
+        }
+        .evaluate()
+        .unwrap();
+        assert_eq!(mesh.positions.len(), (outline.len() - 1) * 4 * 3, "{roll:?}");
+        assert_closed_without_caps(&mesh, outline.len() - 1, &format!("{roll:?}"));
+        let (min, max) = ifc_lite_testkit::mesh::bbox(&mesh.positions);
+        assert_eq!((min[0], min[1], max[0], max[1]), (-0.1, -0.1, 10.1, 10.1), "{roll:?}");
+    }
+}
+
+/// Under a reference, each leg's section is square to the leg and rolled by
+/// the reference there. Where the two legs' sections cannot meet on one mitre
+/// (a reference along the bisector or along a leg, or a surface normal read
+/// across a turn past 90°), the corner keeps its square section, as before
+/// #13107, instead of twisting the next leg or dropping the reference for the
+/// whole sweep (review on #13123).
+#[test]
+fn a_corner_whose_legs_disagree_under_the_reference_keeps_its_square_section() {
+    // Off-centre, so a frame rolled by any angle moves the section.
+    let rectangle = Profile2D::new(vec![
+        nalgebra::Point2::new(0.0, -1.0),
+        nalgebra::Point2::new(0.2, -1.0),
+        nalgebra::Point2::new(0.2, 0.0),
+        nalgebra::Point2::new(0.0, 0.0),
+    ]);
+    let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+    let back = Vector3::new(-0.5, 0.75_f64.sqrt(), 0.0);
+    let cases = [
+        ("reference along the bisector", vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 5.0, 0.0)], SectionRoll::Projected(Vector3::new(1.0, 1.0, 0.0))),
+        ("reference along the middle leg", vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (20.0, 10.0, 5.0)], SectionRoll::Projected(Vector3::new(0.0, 1.0, 0.0))),
+        ("corner normal of the outgoing leg, 120° turn", vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (5.0, 75f64.sqrt(), 0.0)], SectionRoll::Normals(vec![x.cross(&z), back.cross(&z), back.cross(&z)])),
+    ];
+    for (label, points, roll) in cases {
+        let plan = |mitre_corners| SurfaceCurveSweepPlan {
+            regions: vec![rectangle.clone()],
+            points: points.iter().map(|&(x, y, z)| Point3::new(x, y, z)).collect(),
+            entity_id: 1,
+            roll: Some(roll.clone()),
+            mitre_corners,
+            ..lower("IFCSURFACECURVESWEPTAREASOLID")
+        };
+        let mitred = plan(true).evaluate().unwrap();
+        assert_eq!(mitred.positions, plan(false).evaluate().unwrap().positions, "{label}");
+        let rmf = SurfaceCurveSweepPlan { roll: None, ..plan(true) }.evaluate().unwrap();
+        assert_ne!(mitred.positions, rmf.positions, "{label}: the reference was dropped");
+    }
+}
+
+/// A U-turn whose middle leg is shorter than the two corners' mitres keeps
+/// square sections at both corners, as a swept disk skips its short
+/// reversals: mitred, the inner corners would cross over each other. Each
+/// mitre alone (0.14 m) would fit the 0.15 m leg.
+#[test]
+fn a_leg_shorter_than_the_mitre_keeps_square_sections() {
+    let square = square_section();
+    let plan = |mitre_corners| SurfaceCurveSweepPlan {
+        regions: vec![square.clone()],
+        points: [(0.0, 0.0), (1.0, 0.0), (1.0, 0.15), (0.0, 0.15)].iter().map(|&(x, y)| Point3::new(x, y, 0.0)).collect(),
+        entity_id: 1,
+        roll: Some(SectionRoll::Projected(Vector3::new(0.0, 0.0, 1.0))),
+        mitre_corners,
+        ..lower("IFCSURFACECURVESWEPTAREASOLID")
+    };
+    let positions = |mitre_corners| plan(mitre_corners).evaluate().unwrap().positions;
+    assert_eq!(positions(true), positions(false));
+}
+
+/// A closed loop that leaves its plane brings the rotation-minimising frame
+/// back rolled. Wrapping onto the first section would twist the last leg, so
+/// the loop keeps its caps there, as before.
+#[test]
+fn a_closed_loop_whose_frame_comes_back_rolled_keeps_its_caps() {
+    let square = square_section();
+    // Asymmetric, so the frame comes back rolled (by about 6°).
+    let corners = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 3.0), (0.0, 10.0, 8.0), (0.0, 0.0, 0.0)];
+    let plan = SurfaceCurveSweepPlan {
+        regions: vec![square],
+        points: corners.iter().map(|&(x, y, z)| Point3::new(x, y, z)).collect(),
+        entity_id: 1,
+        roll: None,
+        mitre_corners: true,
+        ..lower("IFCSURFACECURVESWEPTAREASOLID")
+    };
+    let mesh = plan.evaluate().unwrap();
+    assert_eq!(mesh.positions.len(), corners.len() * 4 * 3, "the loop wrapped onto a rolled frame");
+}
+
 /// A 1000 m straight plan layout under a constant `grade` from 100 m, as an
 /// IFC4x3 `IfcGradientCurve`, swept with a 3 x 0.5 rectangle whose 3 m side
 /// the FixedReference (+Z) stands up. `range` is the solid's
@@ -672,4 +836,115 @@ fn sweeps_up_to_a_vertical_profile_end_stay_finite_and_continuous() {
     let mesh = round.evaluate().unwrap();
     assert!(mesh.normals.iter().all(|c| c.is_finite()), "non-finite sweep normal");
     assert_rings_continuous(&mesh.positions, round.regions[0].outer.len(), round.points.len());
+}
+
+fn signed_volume_and_boundary_defects(mesh: &Mesh) -> (f64, usize) {
+    use std::collections::HashMap;
+    let mut vol = 0.0;
+    let mut weld_map: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut weld = |id: u32| -> u32 {
+        let base = id as usize * 3;
+        let key = (
+            (mesh.positions[base] as f64 * 1e5).round() as i64,
+            (mesh.positions[base + 1] as f64 * 1e5).round() as i64,
+            (mesh.positions[base + 2] as f64 * 1e5).round() as i64,
+        );
+        let next = weld_map.len() as u32;
+        *weld_map.entry(key).or_insert(next)
+    };
+    let mut directed_edges: HashMap<(u32, u32), usize> = HashMap::new();
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+        let p = |id: u32| {
+            nalgebra::Vector3::new(
+                mesh.positions[id as usize * 3] as f64,
+                mesh.positions[id as usize * 3 + 1] as f64,
+                mesh.positions[id as usize * 3 + 2] as f64,
+            )
+        };
+        let (v0, v1, v2) = (p(i0), p(i1), p(i2));
+        if (v1 - v0).cross(&(v2 - v0)).norm_squared() <= 1e-18 {
+            continue;
+        }
+        vol += v0.dot(&v1.cross(&v2)) / 6.0;
+        let (w0, w1, w2) = (weld(i0), weld(i1), weld(i2));
+        for (a, b) in [(w0, w1), (w1, w2), (w2, w0)] {
+            *directed_edges.entry((a, b)).or_insert(0) += 1;
+        }
+    }
+    let defects = directed_edges
+        .iter()
+        .filter(|&(&(a, b), &count)| count != 1 || directed_edges.get(&(b, a)).copied() != Some(1))
+        .count();
+    (vol, defects)
+}
+
+#[test]
+fn cw_arbitrary_profile_sweep_emits_watertight_positive_volume() {
+    for kind in [
+        "IFCSURFACECURVESWEPTAREASOLID",
+        "IFCFIXEDREFERENCESWEPTAREASOLID",
+    ] {
+        // CW 2x4 outer loop along directrix Z in [0, 3] => exact signed volume +24.0.
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+            #2=IFCCARTESIANPOINT((0.,0.,3.));\n\
+            #3=IFCPOLYLINE((#1,#2));\n\
+            #10=IFCCARTESIANPOINT((-1.,-2.));\n\
+            #11=IFCCARTESIANPOINT((-1.,2.));\n\
+            #12=IFCCARTESIANPOINT((1.,2.));\n\
+            #13=IFCCARTESIANPOINT((1.,-2.));\n\
+            #14=IFCPOLYLINE((#10,#11,#12,#13,#10));\n\
+            #4=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#14);\n\
+            #7={kind}(#4,$,#3,$,$,$);"
+        );
+        let mut decoder = EntityDecoder::new(&source);
+        let entity = decoder.decode_by_id(7).unwrap();
+        let mesh = SurfaceCurveSweptAreaSolidProcessor::new(IfcSchema::new())
+            .lower(&entity, &mut decoder, TessellationQuality::Medium)
+            .unwrap()
+            .unwrap()
+            .evaluate()
+            .unwrap();
+        let (vol, defects) = signed_volume_and_boundary_defects(&mesh);
+        assert!(
+            (vol - 24.0).abs() < 1e-4,
+            "{kind} CW profile expected signed volume +24.0, got {vol}"
+        );
+        assert_eq!(defects, 0, "{kind} CW profile must have 0 open/non-manifold half-edges");
+    }
+}
+
+#[test]
+fn cw_outer_with_ccw_hole_profile_sweep_emits_watertight_positive_volume() {
+    // CW 4x4 outer + CCW 2x2 inner hole along directrix Z in [0, 3] => +(16 - 4) * 3 = +36.0.
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #2=IFCCARTESIANPOINT((0.,0.,3.));\n\
+        #3=IFCPOLYLINE((#1,#2));\n\
+        #10=IFCCARTESIANPOINT((-2.,-2.));\n\
+        #11=IFCCARTESIANPOINT((-2.,2.));\n\
+        #12=IFCCARTESIANPOINT((2.,2.));\n\
+        #13=IFCCARTESIANPOINT((2.,-2.));\n\
+        #14=IFCPOLYLINE((#10,#11,#12,#13,#10));\n\
+        #20=IFCCARTESIANPOINT((-1.,-1.));\n\
+        #21=IFCCARTESIANPOINT((1.,-1.));\n\
+        #22=IFCCARTESIANPOINT((1.,1.));\n\
+        #23=IFCCARTESIANPOINT((-1.,1.));\n\
+        #24=IFCPOLYLINE((#20,#21,#22,#23,#20));\n\
+        #4=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#14,(#24));\n\
+        #7=IFCSURFACECURVESWEPTAREASOLID(#4,$,#3,$,$,$);";
+    let mut decoder = EntityDecoder::new(source);
+    let entity = decoder.decode_by_id(7).unwrap();
+    let mesh = SurfaceCurveSweptAreaSolidProcessor::new(IfcSchema::new())
+        .lower(&entity, &mut decoder, TessellationQuality::Medium)
+        .unwrap()
+        .unwrap()
+        .evaluate()
+        .unwrap();
+    let (vol, defects) = signed_volume_and_boundary_defects(&mesh);
+    assert!(
+        (vol - 36.0).abs() < 1e-4,
+        "CW outer + CCW hole expected signed volume +36.0, got {vol}"
+    );
+    assert_eq!(defects, 0, "CW outer + CCW hole sweep must have 0 open/non-manifold half-edges");
 }

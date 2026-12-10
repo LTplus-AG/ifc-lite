@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { InstancedRteDeltaStream } from './instanced-rte.js';
+import { invalidateInstancedRteDeltas, type InstancedRteDeltaStream } from './instanced-rte.js';
 
 export interface InstancedTemplateGPU {
   /** Owning model (federation index). Templates are identified by
@@ -47,6 +47,7 @@ export interface InstancedOccurrence {
   /** Originating `IfcRepresentationItem` id (#2985), absent when the shard
    *  carried none. CPU-side by design — see `InstancedRenderTemplate.itemIds`. */
   itemId?: number;
+  appearanceStyleId?: number;
   /** The occurrence's finish bits in the flags lane (#5984,
    *  `INSTANCE_FINISH_FLAGS_MASK`), re-ORed by every selection/visibility write. */
   finishBits?: number;
@@ -80,5 +81,5 @@ export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU): voi
   template.vertexBuffer.destroy();
   template.indexBuffer.destroy();
   template.instanceBuffer.destroy();
-  template.rteDeltas.buffer.destroy();
+  invalidateInstancedRteDeltas(template.rteDeltas, true);
 }

@@ -7,15 +7,15 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of packages/wasm/pkg/ifc-lite_bg.wasm, the single-thread engine bundle; its brotli size is reported, not gated",
-      "ceiling": 11179391,
+      "ceiling": 10911717,
       "headroom": 0.01,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "42400acb365058f17ab52da2f68554c223b9fc99",
-        "measuredAt": "2026-12-04T15:00:00.000Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:42:23.883Z"
       }
     },
     {
@@ -23,14 +23,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of the single <script type=\"module\" src> chunk of apps/viewer/dist/index.html",
-      "ceiling": 2012040,
+      "ceiling": 538100,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "a50001da9a4fe85cc2a6cefd4215d49f63c3b32f",
-        "measuredAt": "2026-11-20T18:38:09.350Z"
+        "commit": "8ebc98755bf03d44d26467c50ec7c0b13b01a645",
+        "measuredAt": "2026-12-10T17:36:12.281Z"
       }
     },
     {
@@ -38,14 +38,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "summed raw size of every JS file dist/index.html loads eagerly: the module <script src> plus <link rel=modulepreload>",
-      "ceiling": 13344381,
+      "ceiling": 7390043,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "d968820bcc5931134636bd6984283bad2652f5ab",
-        "measuredAt": "2026-12-03T11:28:50.000Z"
+        "commit": "8ebc98755bf03d44d26467c50ec7c0b13b01a645",
+        "measuredAt": "2026-12-10T17:36:12.281Z"
       }
     },
     {
@@ -53,14 +53,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of apps/viewer/dist/assets/parser.worker-*.js, the parser worker's own chunk (chunks it imports on demand are not counted)",
-      "ceiling": 1478074,
+      "ceiling": 1389059,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "21c3fffd375e7894856b287818046acb22853f6b",
-        "measuredAt": "2026-12-02T05:54:31.000Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:42:23.883Z"
       }
     }
   ]

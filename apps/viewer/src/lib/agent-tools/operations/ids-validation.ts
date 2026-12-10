@@ -5,8 +5,7 @@
 import { parseIDS, type ValidationReport } from '@ifc-lite/ids';
 import { parseRuleSetFile } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
-import { MAX_DEFINITIONS } from '@/lib/validation/definition-library';
-import { ensureDefinitionLibraryRuntime } from '@/lib/validation/definition-library.entry';
+import { ensureDefinitionLibraryRuntime, MAX_DEFINITIONS } from '@/lib/validation/definition-library.entry';
 import { operation, viewerOperation, emptySchema } from './contract';
 import { assertToolActive } from '../cancellation';
 import type { IdsReportBlock } from '@/lib/document/ids-report-types';
@@ -53,6 +52,7 @@ const runInput = { type: 'object' as const, properties: { run_id: { type: 'strin
 export const nativeValidationOperations = [
   viewerOperation(meta('validation.state', 'Inspect current native IDS/rule definitions, active drafts, definition revision and live report summary.'), emptySchema, () => {
     const s = useViewerStore.getState(); return out({ definitions: s.validationDefinitions, revision: s.validationDefinitionRevision, errors: s.validationDefinitionsError,
+      validationDefinitionsHydrating: s.validationDefinitionsHydrating,
       ruleDraft: s.validationRuleSetDraft, ruleEditing: s.validationRuleSetEditing, idsDocument: s.idsDocument, reportSummary: s.idsValidationReport?.summary ?? null });
   }),
   viewerOperation<{ action: 'rules.import' | 'ids.import' | 'activate' | 'remove' | 'deactivate' | 'rules.draft'; id: string; kind: 'rules' | 'ids'; content: string; definition_revision: number }>(meta('validation.definitions.write', 'Import/replace/select/remove a native check definition or edit the active rule draft using its authoritative parser and definition-library writer. Empty id creates a new imported definition.', 'configuration'), {

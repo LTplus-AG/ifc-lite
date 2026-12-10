@@ -202,13 +202,13 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
                 reads clearly. */}
             <TabsTrigger
               value="detection"
-              className="data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('clashTools.settings.detectionTab')}
             </TabsTrigger>
             <TabsTrigger
               value="rules"
-              className="data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('clashTools.settings.rulesTab')}
             </TabsTrigger>
@@ -327,13 +327,13 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
                         <SetSummary selector={p.selectorB} filter={p.filterB} />
                       </div>
                     </div>
-                    <IconButton label={t('clashTools.settings.editTooltip')} className="h-6 w-6" onClick={() => startEdit(p)}>
+                    <IconButton label={t('common.edit')} className="h-6 w-6" onClick={() => startEdit(p)}>
                       <Pencil className="h-3 w-3" />
                     </IconButton>
                     {p.builtin ? (
                       <span className="w-6" />
                     ) : (
-                      <IconButton label={t('clashTools.settings.deleteTooltip')} className="h-6 w-6" onClick={() => reportSaveFailure(deletePreset(p.id))}>
+                      <IconButton label={t('common.delete')} className="h-6 w-6" onClick={() => reportSaveFailure(deletePreset(p.id))}>
                         <Trash2 className="h-3 w-3" />
                       </IconButton>
                     )}

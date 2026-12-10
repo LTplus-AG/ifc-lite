@@ -1,10 +1,11 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useEffect } from 'react';
 import { CloudUpload } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useViewerStore } from '@/store';
-import { useOptionalSourceHost } from '@/services/sources/source-host-context';
+import { ensureBuiltInSourceProvidersInBackground, useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { useShallow } from 'zustand/react/shallow';
 import { canWriteBackModel } from '@/services/sources/model-writeback-binding';
 import { openSourceWriteBack } from '@/services/sources/source-writeback-command';
@@ -15,6 +16,9 @@ export function SourceWriteBackAction({ modelId }: { modelId: string }) {
   const writable = useViewerStore(() => canWriteBackModel(host, modelId));
   const name = useViewerStore(state => state.models.get(modelId)?.name ?? '');
   const { t } = useTranslation();
+  useEffect(() => {
+    if (host) ensureBuiltInSourceProvidersInBackground(host);
+  }, [host]);
   if (!writable) return null;
   return <IconButton size="icon-xs" className="size-6"
     tooltip={t('sources.writeBack.open')} label={t('sources.writeBack.openModel', { name })}

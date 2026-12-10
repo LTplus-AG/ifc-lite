@@ -8,6 +8,7 @@ import { ownedWasmBuffer } from './wasm-owned-buffer.js'; import { packFlatBatch
 import { readSpecularMaterial } from './mesh-specular.js';
 import { attachMeshTexture } from './worker-mesh-texture.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact, type GeometryWorkerSetCompactGeometryMessage } from './worker-compact.js';
+import { applyWorkerGpuParametric, collectSessionGpuParametric, hasSessionGpuParametric, setWorkerGpuParametricFlag, takeSessionGpuParametric, type GeometryWorkerSetGpuParametricMessage } from './worker-gpu-parametric.js';
 import { publishPrepassFingerprint, runPrepassWithFingerprint } from './prepass-source-fingerprint.js';
 import { canReuseWorkerSource, type BytePrepassApi, type SourcePrepassApi, type FinalizeStyleArgs } from './worker-prepass-source.js';
 import { applyStyleFinishes, forgetAppliedFinishes } from './style-finishes.js';
@@ -46,21 +47,11 @@ import { WorkerGlobalPlan, type GeometryWorkerAddKeyPlanMessage, type GlobalKeyP
 export interface GeometryWorkerInitMessage {
   type: 'init';
   wasmModule?: WebAssembly.Module;
-  /**
-   * Explicit URL to the wasm-bindgen `.wasm` binary. When provided,
-   * `init(wasmUrl)` is called instead of relying on wasm-bindgen's
-   * default `import.meta.url`-based resolution.
-   *
-   * Why: consumers whose bundler doesn't transform
-   * `new URL('ifc-lite_bg.wasm', import.meta.url)` inside the worker's
-   * dist (or who serve the wasm from a CDN at a different origin than
-   * the worker) need to resolve the URL on the main thread and pass it
-   * in. Default-undefined preserves the wasm-bindgen built-in path so
-   * Vite/webpack/Rollup consumers that already work keep working.
-   */
+  /** Explicit URL to the wasm-bindgen `.wasm` binary (overrides `import.meta.url` resolution). */
   wasmUrl?: string;
 }
 
+import { handlePrefixScout, runInlineWarmup, type GeometryWorkerPrefixScoutMessage, type GeometryWorkerWarmupInlineMessage } from './worker-prefix-scout.js';
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
 import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSetSparseSourceMessage, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 /**
@@ -281,13 +272,15 @@ export type GeometryWorkerRequest =
   | GeometryWorkerSetComputeGeometryHashesMessage
   | GeometryWorkerSetTessellationQualityMessage
   | GeometryWorkerSetSkipSmallCutsMessage
-  | GeometryWorkerSetCompactGeometryMessage
+  | GeometryWorkerSetCompactGeometryMessage | GeometryWorkerSetGpuParametricMessage
   | GeometryWorkerScanShardMessage
   | GeometryWorkerResolveStylesShardMessage
   | GeometryWorkerPrePassShardedMessage
   | GeometryWorkerFinalizeStylesMessage
   | GeometryWorkerSetSparseSourceMessage
-  | GeometryWorkerPrePassMessage;
+  | GeometryWorkerPrePassMessage
+  | GeometryWorkerWarmupInlineMessage
+  | GeometryWorkerPrefixScoutMessage;
 
 /**
  * SPIKE response to `scan-shard`: one shard's entity-index columns + the
@@ -490,6 +483,7 @@ export interface GeometryWorkerMemoryMessage {
 }
 
 let api: IfcAPI | null = null;
+let wasmInstantiated = false;
 
 /**
  * Captured at the explicit `init` message and used for every subsequent
@@ -527,7 +521,7 @@ function installFreshApi(): IfcAPI {
   freeWasmInstanceQuietly(api);
   api = meterTypedArrayArgs(new IfcAPI(), 'wasm'); // #6957: bytes copied into wasm (identity unless traced)
   mergeLayersApplied = false;
-  applyMergeLayersToApi();
+  applyMergeLayersToApi(); applyWorkerGpuParametric(api);
   geometryHashApplied = false;
   applyComputeGeometryHashesToApi();
   tessellationQualityApplied = false;
@@ -895,13 +889,7 @@ function flushPending(session: ProcessingSession): void {
   // Drain the instanced-only geometry-fingerprint side-channel into transferable arrays (#924 / #1891 compare parity). Cleared every flush so it can't leak across batches.
   const fingerprintEntries = session.pendingInstancedGeometry;
   session.pendingInstancedGeometry = new Map();
-  if (
-    session.pendingMeshes.length === 0 &&
-    instancedShards.length === 0 &&
-    fingerprintEntries.size === 0
-  ) {
-    return;
-  }
+  if (session.pendingMeshes.length === 0 && instancedShards.length === 0 && fingerprintEntries.size === 0 && !hasSessionGpuParametric(session)) return;
   const meshes = session.pendingMeshes;
   const transfers = session.pendingTransfers;
   session.pendingMeshes = [];
@@ -948,8 +936,9 @@ function flushPending(session: ProcessingSession): void {
       transfers.push(instancedGeometryVolumeValues.buffer as ArrayBuffer);
     }
   }
-  // Total counts both routes: flat meshes + instanced occurrences (the latter left the flat array but are still rendered geometry).
-  session.totalMeshesEmitted += meshes.length + instancedOccurrences;
+  const gpPayload = takeSessionGpuParametric(session, transfers);
+  // Total counts all routes: flat meshes + instanced occurrences + GPU parametric items.
+  session.totalMeshesEmitted += meshes.length + instancedOccurrences + (gpPayload.gpuParametricItems ?? 0);
   const postSpan = traceGeometryWorkerMessage.begin('worker.batch.post');
   try {
   (self as unknown as Worker).postMessage(
@@ -957,6 +946,7 @@ function flushPending(session: ProcessingSession): void {
       type: 'batch',
       ...packFlatBatch(meshes, transfers),
       ...takeSessionCompact(session, transfers),
+      ...gpPayload,
       ...(instancedShards.length > 0 ? { instancedShards } : {}),
       ...(instancedOccurrences > 0 ? { instancedOccurrences } : {}),
       ...(instancedGeometryHashIds ? { instancedGeometryHashIds } : {}),
@@ -989,6 +979,7 @@ function collectMeshes(
     // and emitted via a side-channel so compare still sees instanced geometry.
     const flatMeshedIds = new Set<number>();
     const compactRows = encodeSessionCompact(session, collection); // before any mesh is read: an encoded mesh's arrays come back empty
+    collectSessionGpuParametric(session, collection);
 
     for (let i = 0; i < collection.length; i++) {
       // #1097: takeMesh MOVES the mesh out (no clone) — each mesh is read once.
@@ -1041,6 +1032,7 @@ function collectMeshes(
           ...(localBounds ? { localBounds } : {}),
           ...(localToWorld ? { localToWorld } : {}),
           geometryClass: mesh.geometryClass ?? 0, // 0=occurrence 1=orphan type 2=instanced type; older wasm lacks all three getters here
+          ...(mesh.appearanceStyleId !== undefined ? { appearanceStyleId: mesh.appearanceStyleId } : {}),
           ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}), // #3199: two DISJOINT ids, TWO
           ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}), // spreads as in convertMeshCollectionToBatch
           ...(specularMaterial ? { material: specularMaterial } : {}), // #5582
@@ -1130,6 +1122,7 @@ function consumePartitioned(session: ProcessingSession, partitioned: Partitioned
     // viewer's "N meshes" reflects ALL rendered geometry (flat + instanced),
     // not just the flat MeshCollection (these occurrences left the flat path).
     session.pendingInstancedOccurrences += partitioned.instancedOccurrences ?? 0;
+    collectSessionGpuParametric(session, partitioned);
   } finally {
     // Free the now-empty PartitionedBatch wrapper (its contents were moved out).
     partitioned.free?.();
@@ -1553,19 +1546,24 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'init') {
       if (e.data.wasmUrl) cachedWasmUrl = e.data.wasmUrl;
       if (e.data.wasmModule) {
-        // Instantiate from the pre-compiled module the host compiled ONCE and
-        // structured-cloned to every worker — no per-worker recompile of the
-        // multi-MB binary. NB: wasm-bindgen's `initSync` destructures the
-        // `.module` key (see `initSync(module)` in the generated glue); the
-        // older `{ module_or_path }` shape here silently destructured to
-        // `undefined` and threw `new WebAssembly.Module(undefined)`, which is
-        // why the shared-module path was never actually taken.
-        initSync({ module: e.data.wasmModule });
+        if (!wasmInstantiated) {
+          initSync({ module: e.data.wasmModule });
+          wasmInstantiated = true;
+        }
         installFreshApi();
-      } else {
-        await ensureInit();
-      }
+      } else { await ensureInit(); }
       (self as unknown as Worker).postMessage({ type: 'ready' });
+      return;
+    }
+    if (e.data.type === 'warmup-inline') {
+      const ifcApi = await ensureInit();
+      runInlineWarmup(ifcApi);
+      installFreshApi();
+      Reflect.apply(self.postMessage, self, [{ type: 'warmed' }]);
+      return;
+    }
+    if (e.data.type === 'prefix-scout') {
+      await handlePrefixScout(await ensureInit(), e.data);
       return;
     }
 
@@ -1685,10 +1683,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       // so omitting this message keeps existing behaviour intact.
       mergeLayersFlag = e.data.enabled === true;
       mergeLayersApplied = false;
-      applyMergeLayersToApi();
+      applyMergeLayersToApi(); applyWorkerGpuParametric(api);
       return;
     }
     if (e.data.type === 'set-compact-geometry') { setCompactCellSize(e.data.cellSize); return; }
+    if (e.data.type === 'set-gpu-parametric') { setWorkerGpuParametricFlag(e.data.enabled, api); return; }
     if (e.data.type === 'set-instancing-enabled') {
       // Default on; the host disables it for federated loads so their geometry stays
       // on the flat path (processBatch falls back to plain processGeometryBatch).

@@ -25,11 +25,21 @@ type RootContainerMode = typeof ROOT_CONTAINER_MODES[number];
 const STOREY_MODES = ['by-name', 'by-elevation', 'by-name-then-elevation'] as const;
 type StoreyMode = typeof STOREY_MODES[number];
 
+const MERGE_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'] as const;
+const isMergeSchema = (v: string): v is (typeof MERGE_SCHEMAS)[number] => (MERGE_SCHEMAS as readonly string[]).includes(v);
+/** The schemas the conversion pre-check previews; as in MCP model_merge, IFC5 is not previewed. */
+const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
+
 export async function mergeCommand(args: string[]): Promise<void> {
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required: ifc-lite merge <file1.ifc> <file2.ifc> --out merged.ifc');
 
-  const schema = getFlag(args, '--schema') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | undefined;
+  // Read as convert reads it, so a lowercase value is neither passed on nor let past the pre-check (#12710).
+  if (hasFlag(args, '--schema') && getFlag(args, '--schema') === undefined) {
+    fatal(`--schema requires a value: one of ${MERGE_SCHEMAS.join(', ')}`);
+  }
+  const schema = getFlag(args, '--schema')?.toUpperCase();
+  if (schema !== undefined && !isMergeSchema(schema)) fatal(`--schema must be one of: ${MERGE_SCHEMAS.join(', ')}`);
   const jsonOutput = hasFlag(args, '--json');
 
   // How to reconcile models whose length unit differs from the first file's.
@@ -91,22 +101,31 @@ export async function mergeCommand(args: string[]): Promise<void> {
 
   process.stderr.write(`Loading ${files.length} files...\n`);
 
+  // Dynamic import to avoid loading the exporter unless needed
+  const { MergedExporter, analyzeConversionLoss } = await import('@ifc-lite/export');
+  const target = schema ?? 'IFC4';
+  // A model in another schema is converted on the way in: the pre-check MCP model_merge runs, so a type the
+  // merge cannot convert is refused by name before anything is written (#12710), and before the rest is
+  // parsed. MergedExporter runs no source pre-pass (#12692).
   const models = [];
   for (let i = 0; i < files.length; i++) {
     const store = await loadIfcFile(files[i]);
-    models.push({
-      id: `model-${i}`,
-      name: basename(files[i]),
-      dataStore: store,
-    });
+    const name = basename(files[i]);
+    models.push({ id: `model-${i}`, name, dataStore: store });
     process.stderr.write(`  Loaded ${files[i]} (${store.entityCount} entities)\n`);
+    const from = store.schemaVersion;
+    if (from === target || !previewed(from) || !previewed(target)) continue;
+    const loss = analyzeConversionLoss(store, from, target, { sourcePrePasses: false });
+    for (const line of loss.describe()) process.stderr.write(`  ${name} (${from} to ${target}): ${line}\n`);
+    if (loss.hasBlocking) {
+      fatal(`Cannot merge ${name} into ${target}: some of its entity types have no ${target} representation and can be ` +
+        'neither dropped nor replaced (see the entries logged above).');
+    }
   }
 
-  // Dynamic import to avoid loading the exporter unless needed
-  const { MergedExporter } = await import('@ifc-lite/export');
   const exporter = new MergedExporter(models);
   const result = exporter.export({
-    schema: (schema ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
+    schema: target,
     unitReconciliation,
     mergeSites: mergeSitesFlag,
     mergeBuildings: mergeBuildingsFlag,

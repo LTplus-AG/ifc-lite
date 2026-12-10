@@ -127,6 +127,56 @@ describe('PR 8 entry-chunk deferrals', () => {
     }
   });
 
+  it('downloads both cold Federation Setup Save snapshots in dispatch order (#13051)', async (test) => {
+    const hostMod = await import('./FederationSetupControlsHost').then((m) => m, () => null);
+    assert.ok(hostMod, 'FederationSetupControlsHost must be present');
+
+    const blobs: Blob[] = [];
+    test.mock.method(URL, 'createObjectURL', (blob: Blob) => {
+      blobs.push(blob);
+      return `blob:http://localhost/${blobs.length}`;
+    });
+    const filenames: string[] = [];
+    test.mock.method(HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) {
+      filenames.push(this.download);
+    });
+    const modelA = { ...fixtureModel('A.ifc'), fileSize: 42, collapsed: false };
+    const modelB = { ...fixtureModel('B.ifc'), fileSize: 73, collapsed: true };
+    useViewerStore.setState({ ...fixtureModels(modelA), anchorModelIdOverride: modelA.id });
+    render(<hostMod.FederationSetupControlsHost />);
+
+    act(() => {
+      window.dispatchEvent(new Event('ifc-lite:save-federation-setup'));
+      useViewerStore.setState({ ...fixtureModels(modelB), anchorModelIdOverride: modelB.id });
+      window.dispatchEvent(new Event('ifc-lite:save-federation-setup'));
+    });
+    assert.deepEqual(filenames, [], 'both requests were dispatched before the controls mounted');
+    await waitFor(() => filenames.length === 2, 'each Save must download its own setup');
+    assert.deepEqual(filenames, ['A.ifc.federation.json', 'B.ifc.federation.json']);
+
+    const setups = await Promise.all(blobs.map(async (blob) => JSON.parse(await blob.text())));
+    assert.deepEqual(setups.map((setup) => setup.slots), [
+      [{ name: 'A.ifc', fileSize: 42, fingerprintHex: null, visible: true, collapsed: false, anchor: true, tagIds: [] }],
+      [{ name: 'B.ifc', fileSize: 73, fingerprintHex: null, visible: true, collapsed: true, anchor: true, tagIds: [] }],
+    ]);
+  });
+
+  it('opens the model selected at the cold Model Tags request even if the active model changes (#13051)', async () => {
+    const hostMod = await import('./FederationSetupControlsHost').then((m) => m, () => null);
+    assert.ok(hostMod, 'FederationSetupControlsHost must be present');
+
+    useViewerStore.setState(fixtureModels(fixtureModel('A.ifc'), fixtureModel('B.ifc')));
+    render(<hostMod.FederationSetupControlsHost />);
+    act(() => {
+      window.dispatchEvent(new Event('ifc-lite:edit-model-tags'));
+      useViewerStore.setState({ activeModelId: 'B.ifc' });
+    });
+    await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the tag editor opens after the request');
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? '', /A\.ifc/);
+    assert.doesNotMatch(dialog?.textContent ?? '', /B\.ifc/);
+  });
+
   it('useKeyboardControls clears pending walkStart on walk->select cancel and applies queued collision toggles on spawn', async () => {
     const pose = { position: { x: 0, y: 1.6, z: 0 }, target: { x: 0, y: 1.6, z: 5 } };
     const scene = {

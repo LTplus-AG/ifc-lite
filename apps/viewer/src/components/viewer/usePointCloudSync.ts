@@ -18,10 +18,14 @@ import { isRenderablePointCloud } from '@ifc-lite/renderer/core';
 import type { PointColorMode, PointSizeMode, Renderer } from '@ifc-lite/renderer/core';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { toast } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { afterChunkReloadWindow } from '@/lib/chunk-version-skew';
 
 export interface UsePointCloudSyncParams {
   rendererRef: MutableRefObject<Renderer | null>;
   isInitialized: boolean;
+  gpuRecoveryEpoch: number;
   pointClouds: ReadonlyArray<PointCloudAsset> | null | undefined;
   /** True when the scene has triangle meshes — the geometry streaming
    *  hook owns fit-to-view in that case and we shouldn't fight it. */
@@ -29,7 +33,7 @@ export interface UsePointCloudSyncParams {
 }
 
 export function usePointCloudSync(params: UsePointCloudSyncParams): void {
-  const { rendererRef, isInitialized, pointClouds, hasMeshes } = params;
+  const { rendererRef, isInitialized, gpuRecoveryEpoch, pointClouds, hasMeshes } = params;
   const colorMode = useViewerStore((s) => s.pointCloudColorMode) as PointColorMode;
   const fixedColor = useViewerStore((s) => s.pointCloudFixedColor);
   const sizeMode = useViewerStore((s) => s.pointCloudSizeMode) as PointSizeMode;
@@ -51,7 +55,8 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
     fittedRef.current = false;
   }, [pointClouds]);
 
-  // Replace IFCx-owned assets when the merged list changes
+  // The CPU-backed IFCx assets also need uploading after recovery. An upload
+  // that was waiting for the renderer chunk left no GPU assets to report lost.
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
@@ -114,22 +119,27 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
     };
 
     let cancelled = false;
+    const isStale = () => cancelled || rendererRef.current !== renderer;
     try {
       applyAssets();
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes('@ifc-lite/renderer/core')) throw error;
       void import('@ifc-lite/renderer')
         .then(() => {
-          if (cancelled || rendererRef.current !== renderer) return;
+          if (isStale()) return;
           if (typeof renderer.isReady === 'function' && !renderer.isReady()) return;
           applyAssets();
         })
         .catch((loadError: unknown) => {
-          console.error('[usePointCloudSync] Failed to load point-cloud renderer support:', loadError);
+          if (isStale()) return;
+          console.error('[usePointCloudSync] Could not display inline IFCx point clouds:', loadError);
+          afterChunkReloadWindow(() => {
+            if (!isStale()) toast.error(resolve('pointCloudPanel.inlineRenderFailed'));
+          });
         });
     }
     return () => { cancelled = true; };
-  }, [pointClouds, isInitialized, rendererRef, setAssetCount, setClassCounts, hasMeshes]);
+  }, [pointClouds, isInitialized, gpuRecoveryEpoch, rendererRef, setAssetCount, setClassCounts, hasMeshes]);
 
   // Push color + sizing + shape preferences to the renderer whenever the
   // user changes them. The slice already clamps numeric ranges so the

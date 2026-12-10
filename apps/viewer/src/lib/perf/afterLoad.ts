@@ -13,7 +13,7 @@ import { useViewerStore } from '../../store/index.js';
 import { hasPendingInstancedShards, subscribeInstancedShards } from '../../store/instancedShardQueue.js';
 import type { AfterLoadEnv } from './afterLoadIdle.js';
 
-export type AfterLoadJob = 'snapshot-write' | 'overlay-parse' | 'source-compaction' | 'search-index';
+export type AfterLoadJob = 'snapshot-write' | 'overlay-parse' | 'source-compaction' | 'search-index' | 'opfs-revalidate';
 
 export interface AfterLoadOptions {
   job: AfterLoadJob;

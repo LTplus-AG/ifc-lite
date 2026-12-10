@@ -13,7 +13,7 @@ import type { UnsupportedRequirement } from '@/lib/check-authoring/proposal-json
 export function UnsupportedList({ items }: { items: readonly UnsupportedRequirement[] }) {
   const { t } = useTranslation();
   if (!items.length) return null;
-  return <section aria-label={t('checkAuthoring.unsupportedTitle')} className="rounded border border-amber-500/40 bg-amber-500/10 p-2 space-y-1">
+  return <section aria-label={t('checkAuthoring.unsupportedTitle')} className="rounded border border-line-strong bg-muted p-2 space-y-1">
     <p className="flex items-center gap-1 font-medium"><CircleSlash className="h-3.5 w-3.5" aria-hidden="true" />{t('checkAuthoring.unsupportedTitle')}</p>
     <p className="text-muted-foreground">{t('checkAuthoring.unsupportedHint')}</p>
     <ol className="list-decimal pl-4 space-y-0.5">{items.map((item, index) => <li key={index} className="break-words">
@@ -44,7 +44,7 @@ export function TextField({ id, label, value, onChange, disabled, multiline }: {
 }
 
 export function Notice({ tone, children }: { tone: 'error' | 'success' | 'warning'; children: ReactNode }) {
-  const tones = { error: 'border-destructive/40 bg-destructive/10 text-destructive', success: 'border-emerald-500/40 bg-emerald-500/10',
-    warning: 'border-amber-500/40 bg-amber-500/10' };
+  const tones = { error: 'border-destructive/40 bg-destructive/10 text-destructive', success: 'border-line-strong bg-muted',
+    warning: 'border-line-strong bg-muted' };
   return <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded border p-2 space-y-1.5 break-words ${tones[tone]}`}>{children}</div>;
 }

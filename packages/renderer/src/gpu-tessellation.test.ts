@@ -921,28 +921,42 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 941, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0], rollMode: 'projected', rollVector: [0, 0, 1], closed: true, transform: IDENTITY_3X4 },
       // Open sweep WITH hole: 1 strip * 8 pts * 2 = 16 wall tris + 2*(10-2)=16 cap tris = 32 tris (96 verts/indices)
       { entityId: 942, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
+      // Closed sweep WITH hole: 4 strips * 8 pts * 2 = 64 wall tris, 0 cap tris = 192 verts/indices
+      { entityId: 943, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], holes: [[-0.2, -0.2, 0.2, -0.2, 0.2, 0.2, -0.2, 0.2]], points: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0], rollMode: 'projected', rollVector: [0, 0, 1], closed: true, transform: IDENTITY_3X4 },
       // Fallbacks: < 2 stations, hole outside outer, non-finite point, closed 2-station
       { entityId: 950, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0], transform: IDENTITY_3X4 },
       { entityId: 951, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[10, 10, 11, 10, 11, 11, 10, 11]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
       { entityId: 952, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, Number.POSITIVE_INFINITY, 0, 1], transform: IDENTITY_3X4 },
       { entityId: 953, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, 1, 0, 0], closed: true, transform: IDENTITY_3X4 },
     ]);
-    assert.equal(surf.count, 3);
+    assert.equal(surf.count, 4);
     assert.equal(surf.spans[2]!.vertexCount, 96);
     assert.equal(surf.spans[2]!.indexCount, 96);
-    assert.deepEqual(surf.fallbackIndices, [3, 4, 5, 6]);
+    assert.equal(surf.spans[3]!.vertexCount, 192);
+    assert.equal(surf.spans[3]!.indexCount, 192);
+    assert.deepEqual(surf.fallbackIndices, [4, 5, 6, 7]);
     // Projected roll along +Y with ref +X puts perp1 = +X, perp2 = +Y x +X = -Z.
     assert.ok(Math.abs(surf.frames3d[4]! - 1) < 1e-6 && Math.abs(surf.frames3d[10]! + 1) < 1e-6);
-    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2); 3rd sweep adds 2 stations (total 8).
+    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2); 3rd adds 2, 4th adds 4 (total 12).
     const st2Off = 2 * 12;
-    assert.equal(surf.frames3d.length, 8 * 12);
+    assert.equal(surf.frames3d.length, 12 * 12);
     assert.ok(Math.abs(Math.hypot(surf.frames3d[st2Off + 8]!, surf.frames3d[st2Off + 9]!, surf.frames3d[st2Off + 10]!) - Math.SQRT2) < 1e-4);
 
-    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in all three packers.
+    // Bridged-vertex cap boundary on partial revolve (30+32+2=64 accepted, 30+33+2=65 fallback) vs full-circle (30+34=64 accepted, 30+35=65 fallback)
     const ringCircle = (n: number, r: number, cx = 0) => Array.from({ length: n * 2 }, (_, k) => {
       const a = (2 * Math.PI * Math.floor(k / 2)) / n;
       return k % 2 === 0 ? cx + r * Math.cos(a) : r * Math.sin(a);
     });
+    const revBound = gpuTess.packRevolvedSolids([
+      { entityId: 956, outer: ringCircle(30, 5, 10), holes: [ringCircle(32, 2, 10)], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 957, outer: ringCircle(30, 5, 10), holes: [ringCircle(33, 2, 10)], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      { entityId: 958, outer: ringCircle(30, 5, 10), holes: [ringCircle(34, 2, 10)], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
+      { entityId: 959, outer: ringCircle(30, 5, 10), holes: [ringCircle(35, 2, 10)], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
+    ]);
+    assert.equal(revBound.count, 2);
+    assert.deepEqual(revBound.fallbackIndices, [1, 3]);
+
+    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in all three packers.
     const bigOuter = ringCircle(2000, 10, 15);
     const bigHole = ringCircle(2000, 5, 15);
     const arbBig = gpuTess.packArbitraryExtrusions([{ entityId: 960, outer: bigOuter, holes: [bigHole], depth: 1, transform: IDENTITY_3X4 }]);

@@ -183,15 +183,22 @@ function appliedQueueLabels(pr: RawPr, queueLabels: readonly string[]): string[]
 /**
  * True only when the GraphQL slice is the whole label history: every label
  * event (`filteredCount`; `totalCount` counts all timeline items) was
- * returned, neither page flag is set, and every applied queue label has an
- * event in it. A missing `filteredCount` is not proof.
+ * returned, each is a readable label event, neither page flag is set, and
+ * every applied queue label has an event in it. A missing `filteredCount` is
+ * not proof.
  */
 export function graphqlHistoryComplete(pr: RawPr, applied: readonly string[]): boolean {
   const items = pr.timelineItems;
   if (!items || typeof items.filteredCount !== 'number' || items.nodes.length !== items.filteredCount) return false;
   if (items.pageInfo?.hasNextPage || items.pageInfo?.hasPreviousPage) return false;
+  // A null or unreadable node is an event of unknown effect, possibly the newest one (#13196): REST decides.
+  if (!items.nodes.every(isLabelEvent)) return false;
   const seen = new Set(items.nodes.map((n) => n?.label?.name));
   return applied.every((name) => seen.has(name));
+}
+
+function isLabelEvent(n: RawLabelEvent | null): boolean {
+  return n != null && (n.__typename === 'LabeledEvent' || n.__typename === 'UnlabeledEvent') && typeof n.label?.name === 'string';
 }
 
 /** Labels still unresolved after the walk (page cap, never labelled) have no maintainer: null. */

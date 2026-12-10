@@ -255,8 +255,9 @@ GitHub can return fewer nodes than the connection's `filteredCount` (label
 events only; `totalCount` counts every timeline item) with both page flags
 false: on #12042 it returned the 47 oldest of 56 label events and dropped the
 newest `queue`. `src/github/label-provenance.ts` trusts that slice only when
-`nodes.length === filteredCount`, neither page flag is set, and every applied
-queue label has an event in it. Otherwise the verdict comes from:
+`nodes.length === filteredCount`, every node is a readable label event (a
+null node may be the newest event), neither page flag is set, and every
+applied queue label has an event in it. Otherwise the verdict comes from:
 
 1. the verdict cached for that PR in the command cursor (`heads[pr].labelEvents`),
    while `filteredCount` is unchanged, so no label event happened since; or

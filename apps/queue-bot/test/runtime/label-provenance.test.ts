@@ -49,7 +49,7 @@ const gql = (event: Kind, login: string, name = 'queue'): RawLabelEvent =>
   event === 'labeled' ? { __typename: 'LabeledEvent', label: { name }, actor: { login } } : { __typename: 'UnlabeledEvent', label: { name } };
 
 /** A GraphQL slice: `nodes` returned out of `filteredCount` label events, both page flags false (as on #12042). */
-function slice(filteredCount: number, nodes: RawLabelEvent[]): RawPr['timelineItems'] {
+function slice(filteredCount: number, nodes: Array<RawLabelEvent | null>): RawPr['timelineItems'] {
   return { filteredCount, pageInfo: { hasPreviousPage: false, hasNextPage: false }, nodes };
 }
 
@@ -252,6 +252,21 @@ describe('LabelProvenance', () => {
 });
 
 describe('LabelProvenance completeness, caching and budget (#13196)', () => {
+  it('falls back to REST when a GraphQL node is null or unreadable, even with the counts matching (#13196)', async () => {
+    const { gh, client } = harness();
+    const withNull = rawPr(91, { timelineItems: slice(2, [gql('labeled', 'louistrue'), null]) });
+    // GraphQL alone would admit on the stale maintainer event: the null may be the newer, unauthorized relabel.
+    expect(admissionLabels(withNull, POLICY.labels.queue, POLICY.maintainers)).toEqual(['queue']);
+    expect(graphqlHistoryComplete(withNull, ['queue'])).toBe(false);
+    serveEvents(gh, 91, [[rest('labeled', 'louistrue'), rest('unlabeled', 'other-writer'), rest('labeled', 'other-writer')]]);
+    expect(await labelsOf(client, withNull)).toEqual([]);
+    expect(eventPages(gh, 91)).toEqual([1]);
+    const nameless = rawPr(92, {
+      timelineItems: slice(2, [gql('labeled', 'louistrue'), { __typename: 'UnlabeledEvent', label: null }]),
+    });
+    expect(graphqlHistoryComplete(nameless, ['queue'])).toBe(false);
+  });
+
   it('compares nodes with filteredCount, not the unfiltered totalCount', async () => {
     const { gh, client } = harness();
     // #13186: totalCount 81 timeline items, filteredCount 11 label events, 11 nodes: complete, no REST.

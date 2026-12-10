@@ -231,13 +231,24 @@ export function advanceSurfaceZoom(
   }
 
   // Match detent surface by exact entity identity + local anchor radius for
-  // identified hits, or exact same world point (`vecClose`) for unidentified hits
-  // so distinct unidentified surfaces (e.g. 1 cm apart) never merge detents.
-  const sameDetentAnchor = active.detentAnchor !== null
-    && (pointKey !== null
-      ? pointKey === active.detentEntityKey
-        && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= Math.max(standoff * 3, 0.15)
-      : active.detentEntityKey === null && vecClose(point, active.detentAnchor));
+  // identified hits; for xyz-only unidentified hits, allow lateral drift along
+  // the same wall within local anchor radius (e.g. touch-pinch midpoint jitter)
+  // while rejecting depth shifts along the view ray (> 2 mm) so distinct closer
+  // or farther surfaces never merge detents.
+  const anchorMatchRadius = Math.max(standoff * 3, 0.15);
+  let sameDetentAnchor = false;
+  if (active.detentAnchor !== null) {
+    const adx = point.x - active.detentAnchor.x;
+    const ady = point.y - active.detentAnchor.y;
+    const adz = point.z - active.detentAnchor.z;
+    const withinRadius = Math.hypot(adx, ady, adz) <= anchorMatchRadius;
+    if (pointKey !== null) {
+      sameDetentAnchor = pointKey === active.detentEntityKey && withinRadius;
+    } else if (active.detentEntityKey === null) {
+      const depthShift = Math.abs(adx * forward.x + ady * forward.y + adz * forward.z);
+      sameDetentAnchor = withinRadius && depthShift <= 0.002;
+    }
+  }
 
   const entryMargin = Math.min(standoff * 0.5, 0.05);
   let eye = { ...p };
@@ -320,7 +331,9 @@ export function advanceSurfaceZoom(
       nextState: {
         ...createSurfaceZoomState(),
         pushPressure: nextPressure,
-        detentAnchor: { x: point.x, y: point.y, z: point.z },
+        detentAnchor: sameDetentAnchor && active.detentAnchor
+          ? { ...active.detentAnchor }
+          : { x: point.x, y: point.y, z: point.z },
         detentEntityKey: pointKey,
         lastEye: { ...eye },
         lastTarget: { ...target },

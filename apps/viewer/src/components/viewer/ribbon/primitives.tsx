@@ -96,6 +96,8 @@ export interface RibbonContentButtonProps extends Omit<React.ButtonHTMLAttribute
   hasMenu?: boolean;
   /** Corner count badge (e.g. peers in room, basket size). */
   badge?: React.ReactNode;
+  /** Hide the visible text label (icon-only compact button; aria-label & tooltip remain). */
+  iconOnly?: boolean;
 }
 
 /**
@@ -156,7 +158,7 @@ export const RibbonContentLargeButton = forwardRef<HTMLButtonElement, RibbonCont
  */
 export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonContentButtonProps>(
   function RibbonContentSmallButton(
-    { icon: Icon, contentLabel: label, contentSource, contentId, active, activeClassName, tooltip, shortcut, hasMenu, badge, className, onClick, ...rest },
+    { icon: Icon, contentLabel: label, contentSource, contentId, active, activeClassName, tooltip, shortcut, hasMenu, badge, iconOnly, className, onClick, ...rest },
     ref,
   ) {
     const descriptionId = useId();
@@ -185,7 +187,7 @@ export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonCont
           data-ribbon-content-id={contentId}
         >
           <Icon className={cn('h-4 w-4 shrink-0', active && !activeClassName && RIBBON_ACTIVE_ICON_CLASS)} aria-hidden="true" />
-          <span className="truncate">{label}</span>
+          {!iconOnly && <span className="truncate">{label}</span>}
           {hasMenu && <ChevronDown className="ml-auto h-2.5 w-2.5 shrink-0 opacity-60" aria-hidden="true" />}
           {badge}
           {description && <span id={descriptionId} className="sr-only">{description}</span>}

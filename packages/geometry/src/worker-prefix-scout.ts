@@ -162,6 +162,7 @@ function runScoutBatch(api: ScoutWasmApi, bytes: Uint8Array, maxJobs: number, di
           expressId: mesh.expressId, ifcType: mesh.ifcType, positions, normals, indices,
           color: [color[0], color[1], color[2], color[3]], geometryClass: mesh.geometryClass ?? 0,
           ...(origin ? { origin } : {}), ...(material ? { material } : {}),
+          ...(mesh.appearanceStyleId !== undefined ? { appearanceStyleId: mesh.appearanceStyleId } : {}),
           ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}),
           ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}),
         });

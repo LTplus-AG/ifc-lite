@@ -8,6 +8,18 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Authored optics in Render (#12436)
+
+The native FZK-Haus A/B retained the same mesh count, triangle count and ordered
+mesh fingerprint (`062a63cfc3cabb10`) in all interleaved runs. Build activity
+on the host varied during the samples, so the run establishes output identity
+without a throughput verdict.
+
+Carrying only the winning style ID in the geometry bundle keeps the lookup
+off the model-load path. The first implementation included the IFC optics
+reader in that bundle and exceeded the byte cap. Loading that reader when
+Render starts kept the default bundle within the cap.
+
 ## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
 
 **Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on

@@ -3,15 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The status bar's Model workspace chip (charter #6232, WP2): names the
- * storey new geometry lands on while the workspace is open, and enters or
- * leaves it on click — the same toggle as the ribbon's Model button and E.
- * Hidden when no model is loaded, and for roles that cannot edit.
+ * Passive status-bar readout for the active Model workspace (#6232, WP2):
+ * names the storey new geometry lands on ONLY while Model mode is open.
+ * Entering/leaving Model mode lives solely in the persistent top-strip
+ * Model toggle (#9296) and the `M` shortcut, so the status bar stays
+ * strictly passive telemetry with zero duplicate mode launchers.
  */
 
 import { isFeatureEnabled } from '@/lib/features';
 import { PenLine } from 'lucide-react';
-import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { useViewerStore } from '@/store';
@@ -27,30 +27,20 @@ export function StatusBarWorkspaceChip() {
     if (!session || session.storeyId === null) return null;
     return modelStoreys(s, session.modelId).find(level => level.expressId === session.storeyId)?.name ?? null;
   });
-  const toggleEditEnabled = useViewerStore((s) => s.toggleEditEnabled);
-  if (!hasModel || !canEdit || !isFeatureEnabled('edit.model')) return null;
+  if (!active || !hasModel || !canEdit || !isFeatureEnabled('edit.model')) return null;
 
-  const label = active && storeyName
+  const label = storeyName
     ? t('shellChrome.statusBar.modelWorkspaceStorey', { storey: storeyName })
     : t('common.model');
-  const title = active ? t('shellChrome.statusBar.leaveModelWorkspace') : t('shellChrome.statusBar.enterModelWorkspace');
   return (
     <>
-      <button
-        type="button"
-        onClick={toggleEditEnabled}
-        aria-pressed={active}
-        title={title}
+      <span
         data-workspace-chip
-        className={cn(
-          // Same hit-slop idiom as the Presentation button beside it (#5826).
-          'relative flex items-center gap-1.5 rounded px-1 -mx-1 transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[\'\'] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-          active && 'text-foreground',
-        )}
+        className="flex items-center gap-1.5 text-foreground"
       >
-        <PenLine className={cn('h-3.5 w-3.5', active ? 'text-foreground' : 'text-ink-3')} />
+        <PenLine className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
         <span>{label}</span>
-      </button>
+      </span>
       <Separator orientation="vertical" className="h-3.5" />
     </>
   );

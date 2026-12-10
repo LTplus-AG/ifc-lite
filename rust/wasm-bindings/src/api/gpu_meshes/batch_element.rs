@@ -134,6 +134,7 @@ impl IfcAPI {
         state.outputs.push(ElementMeshOutput {
             id,
             finishes: batch_finishes.for_sources(&mesh_styles),
+            styles: mesh_styles.iter().map(|source| source.style().unwrap_or(0)).collect(),
             meshes: produced.meshes,
             geometry_hash: produced.geometry_hash,
             geometry_aabb: produced.geometry_aabb,

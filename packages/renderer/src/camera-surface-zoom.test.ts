@@ -268,10 +268,23 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     assert.ok(cSame.getPosition().z < 2.005, `same entity nearby face should still break detent (z=${cSame.getPosition().z})`);
 
     // Distinct unidentified face 1 cm closer (z=2.01 vs z=2.00) must NOT inherit pressure,
-    // while repeated hits on the exact same unidentified face at z=2 still cross (#13193).
+    // while lateral touch-pinch jitter (±5 mm in X/Y on the same z=2 wall) and repeated
+    // hits on the same unidentified face still accumulate pressure and push through (#13193).
     const cUnidDistinct = atDetent();
     cUnidDistinct.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.01 });
     assert.ok(cUnidDistinct.getPosition().z > 2.01, `distinct unidentified face at z=2.01 inherited detent pressure (z=${cUnidDistinct.getPosition().z})`);
+    const cUnidLateral = camera();
+    cUnidLateral.setPosition(0, 0, WALL_Z + 0.02);
+    cUnidLateral.setTarget(0, 0, 0);
+    for (const hit of [
+      { x: 0.0, y: 0.0, z: WALL_Z },
+      { x: 0.005, y: -0.004, z: WALL_Z },
+      { x: -0.004, y: 0.005, z: WALL_Z },
+      { x: 0.003, y: 0.002, z: WALL_Z },
+    ]) {
+      cUnidLateral.zoom(-100, false, undefined, undefined, undefined, undefined, false, hit);
+    }
+    assert.ok(cUnidLateral.getPosition().z < WALL_Z, `lateral pinch jitter on same xyz-only wall should still push through (z=${cUnidLateral.getPosition().z})`);
     const cUnidSame = atDetent();
     cUnidSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
     assert.ok(cUnidSame.getPosition().z < wall.z, `same unidentified face at z=2 should still break detent (z=${cUnidSame.getPosition().z})`);

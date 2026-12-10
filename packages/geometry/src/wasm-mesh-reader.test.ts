@@ -59,7 +59,7 @@ describe('wasm-mesh-reader', () => {
       normals: countOnce('normals', normals),
       indices: countOnce('indices', indices),
       color: countOnce('color', new Float32Array([0.1, 0.2, 0.3, 1])),
-      shadingColor: countOnce('shadingColor', new Float32Array([0.4, 0.5, 0.6, 1])),
+      shadingColor: countOnce('shadingColor', new Float32Array([0.25, 0.5, 0.75, 1])),
       origin: countOnce('origin', new Float64Array([10, 20, 30])),
       localBounds: countOnce('localBounds', new Float32Array([-1, -2, -3, 1, 2, 3])),
       localToWorld: countOnce('localToWorld', new Float64Array(16).fill(1)),
@@ -84,7 +84,7 @@ describe('wasm-mesh-reader', () => {
 
     expect(meshData.expressId).toBe(42);
     expect(meshData.ifcType).toBe('IfcSlab');
-    expect(meshData.shadingColor).toEqual([0.4, 0.5, 0.6, 1]);
+    expect(meshData.shadingColor).toEqual([0.25, 0.5, 0.75, 1]);
     expect(meshData.origin).toEqual([10, 20, 30]);
     expect(meshData.localBounds).toEqual({ min: [-1, -2, -3], max: [1, 2, 3] });
     expect(meshData.localToWorld).toHaveLength(16);

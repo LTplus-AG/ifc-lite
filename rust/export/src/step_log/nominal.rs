@@ -308,6 +308,25 @@ pub(crate) fn serialize_nominal_value(value: &Value, ty: u8, data_type: Option<&
     }
 }
 
+/// Like `serialize_nominal_value`, but when `explicit_data_type` was declared on
+/// the edit itself (rather than inherited from the source record), a valid
+/// member for `ty`'s EXPRESS base takes precedence over `Label`/`Identifier`/`Text`
+/// while preserving `#3715` inherited-source-token precedence when absent.
+pub(crate) fn serialize_nominal_value_with_override(
+    value: &Value,
+    ty: u8,
+    data_type: Option<&str>,
+    explicit_data_type: Option<&str>,
+) -> String {
+    if let Some(dt) = explicit_data_type.map(str::trim).filter(|s| !s.is_empty()) {
+        let base_ty = if matches!(ty, pvt::LABEL | pvt::IDENTIFIER | pvt::TEXT) { pvt::STRING } else { ty };
+        if let Some(declared) = declared_type(value, base_ty, Some(dt)) {
+            return super::values::typed_marker(declared, value).unwrap_or_else(|_| "$".to_string());
+        }
+    }
+    serialize_nominal_value(value, ty, data_type)
+}
+
 #[cfg(test)]
 #[path = "nominal_tests.rs"]
 mod tests;

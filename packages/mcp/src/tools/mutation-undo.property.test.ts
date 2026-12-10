@@ -31,6 +31,19 @@ describe('undoPendingMutations of a property delete (#10810)', () => {
     expect([row?.value, row?.type, row?.dataType]).toEqual([0.2, PropertyValueType.Real, 'IFCLENGTHMEASURE']);
   });
 
+  it('restores the dataType an undone update replaced, not the dataType of the update (#12585)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    const dataType = () => view.getPropertyMutation(1, 'Pset_Test', 'Status')?.dataType;
+    view.setProperty(1, 'Pset_Test', 'Status', 'EXISTING', PropertyValueType.String, undefined, true, 'IfcText');
+    view.setProperty(1, 'Pset_Test', 'Status', 'NEW', PropertyValueType.String, undefined, false, 'IfcLabel');
+    expect(undoPendingMutations(view, 1)).toBe(1);
+    expect([view.getPropertyValue(1, 'Pset_Test', 'Status'), dataType()]).toEqual(['EXISTING', 'IfcText']);
+    view.setProperty(1, 'Pset_Test', 'Status', 'PLAIN', PropertyValueType.String, undefined, true);
+    view.setProperty(1, 'Pset_Test', 'Status', 'NEW', PropertyValueType.String, undefined, false, 'IfcLabel');
+    expect(undoPendingMutations(view, 1)).toBe(1);
+    expect([view.getPropertyValue(1, 'Pset_Test', 'Status'), dataType()]).toEqual(['PLAIN', undefined]);
+  });
+
   it('restores the unit the delete recorded', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setProperty(1, 'Pset_Test', 'Width', 200, PropertyValueType.Real, 'mm', true, 'IFCLENGTHMEASURE');

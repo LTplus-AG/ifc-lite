@@ -57,7 +57,7 @@ function FlowPatchReview() {
       })}>{t('assistant.reviewFlowAnswer')}</Button>
       {review.proposal && <>
         <p className="font-medium break-words">{t('assistant.flowTarget', { id: review.proposal.target.id, name: review.proposal.target.name })}</p>
-        <p>{t('assistant.flowGrants', { capabilities: review.proposal.addedCapabilities.join(', ') || t('assistant.none') })}</p>
+        <p>{t('assistant.flowGrants', { capabilities: review.proposal.addedCapabilities.join(', ') || t('common.none') })}</p>
         {review.proposal.diagnosis && <div className="rounded border border-border p-2 space-y-1">
           <p className="font-semibold">{t('flowAssistant.diagnosisTitle')}</p>
           <ul className="space-y-1">{review.proposal.diagnosis.nodes.map(node => <li key={node.nodeId} className="break-words">

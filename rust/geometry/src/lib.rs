@@ -84,7 +84,7 @@ pub mod analytic;
 mod axis_projection;
 mod curve_source;
 mod trimmed_curve;
-mod swept_disk_range;
+mod sweep_range;
 pub(crate) mod gradient;
 pub(crate) mod curve_segment;
 pub(crate) mod bool2d;
@@ -206,6 +206,7 @@ pub(crate) mod tessellation;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod space_dcel;
+pub mod space_index;
 pub mod space_portal;
 pub mod space_volume;
 pub(crate) mod triangulation;
@@ -246,7 +247,7 @@ pub use extrusion::{extrude_profile, extrude_profile_lofted, extrude_profile_wit
 pub use instancing::{
     bake_source_at_world, collate_and_encode, collate_instances, collate_refs,
     collate_refs_in_basis, collate_refs_verified_in, compose_instance_world_row_major, decode_instance_finishes, decode_instanced,
-    encode_instanced, encode_refs, encode_refs_with_finishes, instance_rel_row_major_f32, recomposes, verify_recomposition, Collated,
+    encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, instance_rel_row_major_f32, recomposes, verify_recomposition, Collated,
     DecodedInstance, DecodedInstanced, DecodedTemplate, InstanceMeshRef, InstanceOccurrence,
     InstanceTemplate, INSTANCED_MAGIC, INSTANCED_VERSION,
 };
@@ -286,6 +287,10 @@ pub use terrain_cdt::{
 };
 pub use kernel::plane_weld::take_plane_weld_stats;
 pub use router::take_bool2d_stats;
+#[cfg(not(target_arch = "wasm32"))]
+pub use router::voids::cut_cache::{
+    cut_cache_collect_groups, cut_cache_enabled, cut_cache_set_enabled_override, take_cut_cache_groups, take_cut_cache_stats, CutCache, CutCacheStats, SharedCutCache,
+};
 pub use router::{take_prism_defers, take_prism_stats};
 pub use router::{
     aggregate_diagnostics, count_attributed_products, format_unsupported_breakdown,
@@ -311,7 +316,7 @@ pub use void_index::{
     build_aggregate_children_index, compute_parts_to_skip, propagate_voids_to_parts,
     propagate_voids_via_aggregates, VoidIndex,
 };
-pub use void_rels::{compute_parts_to_skip_with_index, resolve_void_index, void_index_from_content};
+pub use void_rels::{compute_parts_to_skip_with_index, fold_aggregate_rels, resolve_void_index, void_index_from_content};
 
 mod exact_topology;
 

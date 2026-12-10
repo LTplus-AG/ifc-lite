@@ -187,15 +187,15 @@ export function FloatingPanel({
       ref={ref}
       style={{ ...computeFloatingPanelStyle(panel, bounds, area), zIndex }}
       onMouseDown={onFocus}
-      className="absolute pointer-events-auto flex flex-col rounded-lg border border-border bg-background shadow-2xl overflow-hidden"
+      className="absolute pointer-events-auto flex flex-col border border-foreground bg-background overflow-hidden"
     >
       {/* Title bar — drag handle + dock controls */}
       <div
         onMouseDown={onDragStart}
-        className="flex items-center gap-1 px-2 h-8 shrink-0 border-b border-border bg-muted/40 cursor-move select-none"
+        className="flex items-center gap-1 px-2 h-8 shrink-0 border-b border-border bg-muted cursor-move select-none"
       >
         <GripVertical className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="text-xs font-medium truncate min-w-0 flex-1">{title}</span>
+        <span className="font-mono text-xs truncate min-w-0 flex-1">{title}</span>
         <div className="flex items-center gap-0.5 shrink-0">
           {/* Float positioning (overlay); the model stays full size behind it. */}
           {snapBtn('left', PanelLeft, t('shellChrome.floatingPanel.snapLeft'))}
@@ -217,7 +217,7 @@ export function FloatingPanel({
           <button
             type="button"
             data-no-drag
-            title={t('viewerShell.dialog.close')}
+            title={t('common.close')}
             onClick={onClose}
             className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >

@@ -155,7 +155,7 @@ export function DrawingPdfExportDialog({
             </p>
           </div>
           {omissions.length > 0 && (
-            <div role="note" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+            <div role="note" className="rounded-md border border-line-strong bg-muted p-3 text-sm">
               <p className="font-medium">{t('section2d.export.omission.pdfTitle')}</p>
               <ul className="mt-1 list-disc pl-5">
                 {omissions.map((omission) => (
@@ -167,7 +167,7 @@ export function DrawingPdfExportDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('section2d.pdf.cancel')}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
           <Button onClick={handleExport}>{t('section2d.pdf.export')}</Button>
         </DialogFooter>
       </DialogContent>

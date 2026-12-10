@@ -7,7 +7,13 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup } from './vite-chunks';
+import {
+  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup,
+  drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
+  drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
+  processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
+  stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
+} from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import { pureViewerIcons } from './vite-plugins/pure-icons';
@@ -21,6 +27,7 @@ import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
 import { brandMark } from './vite-plugins/brand-mark';
+import { wasmBootPrewarm } from './vite-plugins/wasm-boot-prewarm';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -240,9 +247,8 @@ export default defineConfig(({ mode }) => {
     // thread when it runs, inside the app-start task. The worker build below
     // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
-    cesiumStaticAssets(),
-    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
-    oauthCallbackRoutes(),
+    cesiumStaticAssets(), brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
+    wasmBootPrewarm(), oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
     // Dalux's API sends no CORS headers, so it must go through a same-origin
@@ -303,17 +309,13 @@ export default defineConfig(({ mode }) => {
   build: {
     target: 'esnext',
     assetsDir, // #4886
+    manifest: true, // Browser tests use the emitted paths for lazy entries.
     chunkSizeWarningLimit: 6000,
-    // Opt-in production source maps for PostHog error tracking: without them every
-    // captured stack frame is minified soup ("Could not find sourcemap for source url").
-    //
-    // Gated on VITE_SOURCEMAP rather than always-on for two reasons: rollup's
-    // map generation for this bundle costs real build time and memory, and the
-    // Vercel builder is already tight enough that the WASM link has OOM'd it
-    // before. scripts/vercel-build.sh turns this on only when a PostHog CLI key
-    // is present - i.e. only when the maps will actually be uploaded and then
-    // deleted from the output. Declared in turbo.json's build `env` so toggling
-    // it busts the task cache instead of restoring a map-less dist.
+    // PostHog uses these maps to symbolicate production errors. Generating
+    // them costs build time and memory, which is tight during Vercel's WASM link.
+    // scripts/vercel-build.sh enables them only with a PostHog CLI key, uploads
+    // them and removes them from the dist. Turbo tracks VITE_SOURCEMAP so a
+    // cached build without maps cannot satisfy a build that requests them.
     sourcemap: process.env.VITE_SOURCEMAP === '1',
     rollupOptions: {
       // @ifc-lite/geometry's NativeBridge does a dynamic `import('@tauri-apps/api/event')`
@@ -341,15 +343,15 @@ export default defineConfig(({ mode }) => {
               includeDependenciesRecursively: false,
               test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
-            tslibChunkGroup,
-            quickjsRuntimeChunkGroup,
+            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
+            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
             stepExportChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,
             ...bootPackageLeavesChunkGroups,
-            drawingSharedChunkGroup,
+            drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,
             {

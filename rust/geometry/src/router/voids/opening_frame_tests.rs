@@ -284,3 +284,39 @@ fn c2_5b_all_frame_callers_match_verbatim_legacy() {
         }
     }
 }
+
+/// A box turned by `sin_turn` about the vertical through its centre, whose
+/// plan centre is `(cx, 0.1)`: 1 m along x, 0.2 m along y, 1 m tall.
+fn plan_turned_box(cx: f64, sin_turn: f64) -> Mesh {
+    let cos_turn = (1.0 - sin_turn * sin_turn).sqrt();
+    let mut boxed = crate::GeometryRouter::make_box_mesh(
+        crate::Point3::new(-0.5, -0.1, 0.0),
+        crate::Point3::new(0.5, 0.1, 1.0),
+    );
+    for p in boxed.positions.chunks_exact_mut(3) {
+        let (dx, dy) = (f64::from(p[0]), f64::from(p[1]));
+        p[0] = (cx + dx * cos_turn - dy * sin_turn) as f32;
+        p[1] = (0.1 + dx * sin_turn + dy * cos_turn) as f32;
+    }
+    boxed
+}
+
+/// The corner test compares each axis against that axis's own bounds, so
+/// its tolerance is the f32 step of that axis. A box 500 m out along x but
+/// on y = 0 stores its y coordinates as finely as one at the origin; a turn
+/// that spreads its y corners by 30 um is a turn there too, not rounding.
+#[test]
+fn a_turned_box_far_out_on_another_axis_is_not_its_bounds() {
+    let sin_turn = 3e-5;
+    assert!(!bounds_are_the_box(&plan_turned_box(0.5, sin_turn)), "near the origin");
+    assert!(!bounds_are_the_box(&plan_turned_box(500.5, sin_turn)), "500 m out along x");
+    // Unturned, the box is its bounds at either distance, and far out on
+    // every axis.
+    assert!(bounds_are_the_box(&plan_turned_box(0.5, 0.0)));
+    assert!(bounds_are_the_box(&plan_turned_box(500.5, 0.0)));
+    let far = crate::GeometryRouter::make_box_mesh(
+        crate::Point3::new(80_000.0, 120_000.0, 300.0),
+        crate::Point3::new(80_001.0, 120_000.2, 301.0),
+    );
+    assert!(bounds_are_the_box(&far));
+}

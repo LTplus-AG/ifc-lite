@@ -50,6 +50,7 @@ mod jsonld;
 mod kmz;
 mod landxml_terrain;
 mod merged;
+mod material_key;
 mod mesh_input;
 mod model;
 mod quantity_analysis;
@@ -69,16 +70,21 @@ pub mod rooted_type;
 mod scene_input;
 mod schema_attr_maps;
 mod schema_convert;
+mod schema_type_maps;
 mod schema_structural;
 mod schema_structural_diagnostics;
 mod schema_structural_axes;
 mod schema_structural_axis_carriers;
 mod schema_structural_values;
+mod schema_port_links;
 mod schema_structural_carriers;
 mod schema_structural_links;
 mod schema_document_links;
+mod schema_georef_psets;
+mod schema_georef_records;
 mod schema_project_time_unit;
 mod schema_value_forms;
+mod schema_port_nesting;
 mod schema_material_referent;
 mod schema_space_boundary;
 mod schema_structural_varying;
@@ -91,8 +97,13 @@ mod schema_ifc2x3_placements;
 mod schema_ifc2x3_records;
 mod schema_ifc2x3_slots;
 mod schema_enum;
+mod schema_conversion_sources;
 mod schema_ifc4_slots;
 mod schema_ifc4x3_upgrade;
+mod schema_tessellation;
+mod schema_tessellation_omit;
+mod schema_tessellation_plan;
+mod schema_tessellation_read;
 mod schema_owner_history;
 mod schema_grid_frames;
 mod schema_plan;
@@ -135,6 +146,7 @@ pub use error::ExportError;
 pub use gltf::{
     export_gltf_streaming, export_gltf_streaming_with_index,
     project_glb_size, project_glb_size_with_index, try_export_glb, try_export_glb_from_meshes,
+    try_export_glb_from_meshes_with_finishes,
     try_export_glb_streaming_bounded, try_export_glb_streaming_bounded_with_index,
     try_export_glb_with_stats, try_export_glb_with_stats_with_index, GlbSizeProjection,
     GltfBuffer, GltfOptions, GltfStats,

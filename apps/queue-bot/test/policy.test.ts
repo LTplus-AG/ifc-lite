@@ -3,20 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { parse as parseYaml } from 'yaml';
 
 import { DEFAULT_SETUP_STEPS, PolicyError, parsePolicy, parsePolicyData } from '../src/core/policy.js';
-import { POLICY_TEXT } from './helpers.js';
-
-function raw(): Record<string, unknown> {
-  return parseYaml(POLICY_TEXT) as Record<string, unknown>;
-}
+import { POLICY_TEXT, rawFixturePolicy } from './helpers.js';
 
 const DELETE = Symbol('delete');
 
 /** Returns the committed policy data with the value at a dotted path replaced (or deleted). */
 function mutate(path: string, value: unknown): unknown {
-  const d = raw();
+  const d = rawFixturePolicy();
   const keys = path.split('.');
   let node = d;
   for (const k of keys.slice(0, -1)) node = node[k] as Record<string, unknown>;
@@ -36,9 +31,8 @@ function rejects(data: unknown, path: string): void {
 }
 
 describe('parsePolicy: the committed .github/queue-bot.yml', () => {
-  const p = parsePolicy(POLICY_TEXT);
-
   it('parses into the typed policy', () => {
+    const p = parsePolicy(POLICY_TEXT);
     expect(p.version).toBe(1);
     expect(p.base).toBe('main');
     expect(p.labels).toEqual({ queue: ['queue', 'mergify-trial'], hold: 'queue:hold', hotfix: 'queue:hotfix', halt: 'grok-bot:halt' });
@@ -54,12 +48,13 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
-    expect(p.batching).toEqual({ maxSize: 1, adaptiveBelowFailureRate: 0.15, parallel: 2 });
-    expect(p.singletons.paths).toEqual(['tests/perf-ratchets/**']);
+    expect(p.batching).toEqual({ maxSize: 5, minSize: 3, adaptiveBelowFailureRate: 0.95, parallel: 4 });
+    expect(p.singletons.paths).toEqual([]);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
     expect(p.failure.rerunFlakeOnce).toBe(true);
     expect(p.failure.rerunUnclassifiedOnce).toBe(false); // a real failure ejects at once on ifc-lite
     expect(p.failure.flakeSignatures.length).toBeGreaterThan(0); // tuned on real queue failures, see test/classify
+    expect(p.failure.flakeSignatures).toContain('not published: SkippedConcurrentWriter');
     expect(p.failure.setupSteps).toEqual([...DEFAULT_SETUP_STEPS]);
     expect(p.hooks.admit).toEqual({ deadlineS: 120, default: 'admit' });
     expect(p.hooks.admitHighRisk).toEqual({ deadlineS: null, default: 'hold' });
@@ -70,6 +65,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
   });
 
   it('keeps the regex escapes from YAML', () => {
+    const p = parsePolicyData(rawFixturePolicy());
     expect(p.failure.infraSignatures).toContain('HTTP 5\\d\\d');
     expect(new RegExp(p.failure.infraSignatures[3]).test('HTTP 503')).toBe(true);
   });
@@ -92,12 +88,25 @@ describe('parsePolicy: strictness', () => {
     expect(p.readiness.requireReviewPostedAtHead).toBe(false);
     expect(p.failure.rerunUnclassifiedOnce).toBe(false);
   });
+  it('defaults min_size to 1 when absent', () =>
+    expect(parsePolicyData(mutate('batching.min_size', DELETE)).batching.minSize).toBe(1));
+  it('accepts min_size equal to max_size', () =>
+    expect(parsePolicyData(mutate('batching.min_size', 5)).batching.minSize).toBe(5));
+  it.each([0, 1.5, 6, '3', null])('rejects invalid min_size %s', (size) =>
+    rejects(mutate('batching.min_size', size), '$.batching.min_size'));
   it('rejects parallel 0', () => rejects(mutate('batching.parallel', 0), '$.batching.parallel'));
   it('rejects a fractional timeout', () => rejects(mutate('queue_ref.batch_timeout_min', 1.5), '$.queue_ref.batch_timeout_min'));
   it('rejects a failure rate above 1', () =>
     rejects(mutate('batching.adaptive_below_failure_rate', 1.5), '$.batching.adaptive_below_failure_rate'));
   it('rejects a prefix without trailing slash', () => rejects(mutate('queue_ref.prefix', 'queue/main'), '$.queue_ref.prefix'));
   it('rejects an empty required_checks list', () => rejects(mutate('queue_ref.required_checks', []), '$.queue_ref.required_checks'));
+  it('defaults fail_fast_jobs to none (fail fast off) when absent', () =>
+    expect(parsePolicyData(mutate('queue_ref.fail_fast_jobs', DELETE)).queueRef.failFastJobs).toEqual([]));
+  it('reads a fail_fast_jobs list', () =>
+    expect(parsePolicyData(mutate('queue_ref.fail_fast_jobs', ['Lint', 'Node tests (shard */4)'])).queueRef.failFastJobs).toEqual(['Lint', 'Node tests (shard */4)']));
+  it('rejects a fail_fast_jobs value that is not a list', () => rejects(mutate('queue_ref.fail_fast_jobs', 'Lint'), '$.queue_ref.fail_fast_jobs'));
+  it('rejects a duplicate fail_fast_jobs entry', () => rejects(mutate('queue_ref.fail_fast_jobs', ['Lint', 'Lint']), '$.queue_ref.fail_fast_jobs'));
+  it('rejects an empty fail_fast_jobs entry', () => rejects(mutate('queue_ref.fail_fast_jobs', ['']), '$.queue_ref.fail_fast_jobs[0]'));
   it('rejects a duplicate label', () => rejects(mutate('labels.queue', ['queue', 'queue']), '$.labels.queue'));
   it('rejects an unknown verdict', () => rejects(mutate('hooks.admit', [120, 'merge']), '$.hooks.admit[1]'));
   it('rejects a default that is another hook\'s verdict (it would leave the PR waiting forever)', () => {

@@ -14,8 +14,9 @@
  * moving the parse into a worker.
  *
  * Unlike the overlay's assembly this keeps EVERY owner type (the flatten is
- * asked for `mode: 'all'`): a plan drawing draws the symbolic representation of
- * walls, doors and furniture, not just annotations and grid axes.
+ * asked for `mode: 'all'`): a plan drawing draws the plan symbols of walls,
+ * doors and furniture, not just annotations and grid axes (a product's Axis
+ * centre line is dropped there, #12671).
  *
  * This is a transcription, not a redesign. Segment order, the closing-segment
  * rule, the centroid arithmetic, the arc tessellation counts, and which express
@@ -42,6 +43,8 @@ export type SymbolicDrawingLine = DrawingLine & {
   worldX?: number;
   worldY?: number;
   worldZ?: number;
+  /** IfcGridAxis.AxisTag, stamped by `tagGridAxisLines` (#12776). */
+  gridTag?: string;
 };
 
 export interface SymbolicDrawingGeometry {

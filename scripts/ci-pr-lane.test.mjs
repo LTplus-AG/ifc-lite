@@ -21,6 +21,7 @@ import { parse } from 'yaml';
 
 import { BATCH_REF_EXPRESSION, QUEUE_PUSH_EXPRESSION, QUEUE_REF_PREFIXES } from './lib/queue-ref.mjs';
 import { FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, isBatch, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
+import { FAST_SKIPPED_JOB_NAMES, ranFullLane } from './ci-full-oneshot.mjs';
 import { matrixSkipAliases, parseWorkflowJobs } from './lib/pr-review-signal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -373,4 +374,32 @@ test('Mergify cannot merge a batch unless full-lane jobs succeeded, and is label
   assert.notEqual(rustFull.name, 'Rust tests (feature builds)', 'a skipped run must not publish the required name');
   assert.ok(names.includes('Build + WASM + Rust + Node'), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.ok(names.some((n) => String(n).startsWith('Viewer tests (shard')), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
+});
+
+test('fast lane defers scripts-tests and docs-site and stays aligned with ci-full-oneshot prefixes', () => {
+  for (const job of ['scripts-tests', 'docs-site']) {
+    assert.ok(FAST_SKIPPED_JOBS.includes(job), `FAST_SKIPPED_JOBS must include ${job}`);
+  }
+  assert.deepEqual(Object.keys(FAST_SKIPPED_JOB_NAMES).sort(), [...FAST_SKIPPED_JOBS].sort());
+  for (const [key, prefix] of Object.entries(FAST_SKIPPED_JOB_NAMES)) {
+    const jobName = String(jobs[key]?.name ?? '');
+    assert.ok(jobName.startsWith(prefix), `test.yml job ${key} name "${jobName}" must start with "${prefix}"`); // @source-text-assertion-ok parsed workflow job metadata
+  }
+  assert.equal(ranFullLane([{ name: 'Docs site build (mkdocs --strict)', conclusion: 'success' }]), true);
+  assert.equal(ranFullLane([{ name: 'Node scripts tests (shard 1/2)', conclusion: 'success' }]), true);
+});
+
+test('heavy non-required PR workflows skip the generated release PR changeset-release/main', () => {
+  const checks = [
+    ['server-binaries.yml', ['validate-server-binaries']],
+    ['sdk-canary.yml', ['canary']],
+    ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
+  ];
+  for (const [file, jobKeys] of checks) {
+    const parsedWf = parse(readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8'));
+    for (const key of jobKeys) {
+      const prGuard = String(parsedWf.jobs[key]?.if ?? '').replace(/\s+/g, ' ');
+      assert.ok(prGuard.includes("github.event.pull_request.head.ref != 'changeset-release/main'"), `${file}:${key}: ${prGuard}`); // @source-text-assertion-ok parsed workflow condition
+    }
+  }
 });

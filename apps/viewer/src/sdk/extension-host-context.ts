@@ -9,12 +9,14 @@
  */
 
 import { createContext, useContext } from 'react';
+import type { BimContext } from '@ifc-lite/sdk';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
 
 export const ExtensionHostContext = createContext<ExtensionHostService | null>(null);
 
-/** True inside the live viewer root even while the extension/SDK runtime is still deferred. */
-export const ViewerRuntimePresentContext = createContext(false);
+/** Activation is scoped to the provider serving the current component. */
+type RuntimeActivator = () => Promise<BimContext | null>;
+export const ViewerRuntimeActivationContext = createContext<RuntimeActivator | null>(null);
 
 export function useExtensionHost(): ExtensionHostService {
   const ctx = useContext(ExtensionHostContext);
@@ -29,13 +31,12 @@ export function useOptionalExtensionHost(): ExtensionHostService | null {
 }
 
 export function useViewerRuntimePresent(): boolean {
-  return useContext(ViewerRuntimePresentContext);
+  return useContext(ViewerRuntimeActivationContext) !== null;
 }
 
 export const HAS_INSTALLED_EXTENSIONS_KEY = 'ifc-lite:has-installed-extensions';
 export const HAS_CUSTOM_FLAVOR_KEY = 'ifc-lite:has-custom-flavor';
 
-type RuntimeActivator = () => Promise<void>;
 interface PendingActivation {
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -72,7 +73,7 @@ export function registerViewerRuntimeActivator(activator: RuntimeActivator | nul
  * `ExtensionHostProvider` directly, resolves on that microtask.
  */
 export function ensureViewerRuntime(): Promise<void> {
-  if (activeActivator) return activeActivator();
+  if (activeActivator) return activeActivator().then(() => undefined);
   return new Promise<void>((resolve, reject) => {
     pendingBeforeMount.push({ resolve, reject });
     if (!microtaskScheduled) {

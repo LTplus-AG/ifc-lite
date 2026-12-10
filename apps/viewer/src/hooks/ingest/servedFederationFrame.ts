@@ -66,6 +66,7 @@ function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
       transform[3] += z.x; transform[7] += z.y; transform[11] += z.z;
       return { templateIndex: instance.templateIndex, entityId: instance.entityId, color: instance.color, transform,
         ...(instance.itemId !== undefined ? { itemId: instance.itemId } : {}),
+        ...(instance.appearanceStyleId !== undefined ? { appearanceStyleId: instance.appearanceStyleId } : {}),
         ...(instance.metallic !== undefined ? { metallic: instance.metallic } : {}),
         ...(instance.roughness !== undefined ? { roughness: instance.roughness } : {}) };
     }),

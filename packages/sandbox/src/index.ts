@@ -43,14 +43,15 @@ export {
   isSandboxRuntimeAborted,
 } from './sandbox.js';
 export { buildBridge } from './bridge.js';
-export { NAMESPACE_SCHEMAS, marshalValue } from './bridge-schema.js';
+export { NAMESPACE_SCHEMAS } from './bridge-namespaces.js';
+export { marshalValue } from './bridge-marshal.js';
 export type {
   NamespaceSchema,
   MethodSchema,
   MethodSemanticContract,
   MethodPlacementKind,
   LlmTaskIntent,
-} from './bridge-schema.js';
+} from './bridge-namespaces.js';
 export { transpileTypeScript } from './transpile.js';
 // Only the GATED entry point is public. The mechanical primitive under it
 // (`executeUngatedRequest`, which has no allow-list) is package-private: it is
@@ -69,6 +70,25 @@ export type {
   NetworkRequestInit,
   NetworkResponse,
 } from './network-request.js';
+export {
+  validateSemanticRuleRequest,
+  SEMANTIC_RULE_DEFAULTS,
+} from './semantic-rules.js';
+export type {
+  SemanticRdfFormat,
+  SemanticRdfInput,
+  SemanticRuleOperation,
+  SemanticSelectQuery,
+  SemanticRuleLimits,
+  SemanticRuleRequest,
+  SemanticRuleStepResult,
+  SemanticShaclFinding,
+  SemanticTerm,
+  SemanticQueryResult,
+  SemanticRuleMetrics,
+  SemanticRuleResult,
+  SemanticRuleRunner,
+} from './semantic-rules.js';
 
 export type {
   SandboxConfig,

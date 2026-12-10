@@ -21,7 +21,7 @@ import {
   type ElevationRebase,
   type ParseResult,
 } from '../lib/overlay-parse/symbolic-parse.js';
-import { getWholeSourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/overlay-parse/index.js';
+import { getOverlaySourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/overlay-parse/index.js';
 import { createEmptyFlatSymbolic, type FlatSymbolic } from '../lib/overlay-parse/symbolic-flat.js';
 import { OVERLAY_OWNER_TYPE_NAMES } from '../lib/overlay-parse/overlay-channels.js';
 import {
@@ -61,7 +61,11 @@ async function parseFlatAnnotations(
     if (debugEnabled()) console.log('[annotations] skip: missing/empty source');
     return markFlatParse(createEmptyFlatSymbolic(), { kind: 'skip', reason: 'empty-source' });
   }
-  const parsed = await parseSymbolicFlatWithOutcome(getWholeSourceForWorker({ source }), debugEnabled(), 'overlay', frame);
+  const rawSource = getOverlaySourceForWorker(store, source, frame !== undefined, {
+    rootTypes: ['IFCGRID', 'IFCGRIDAXIS', 'IFCANNOTATION'], includeAnnotationRelations: true,
+  });
+  const workerSource = rawSource instanceof Promise ? await rawSource : rawSource;
+  const parsed = await parseSymbolicFlatWithOutcome(workerSource, debugEnabled(), 'overlay', frame);
   return markFlatParse(parsed.flat, { kind: parsed.kind });
 }
 
@@ -101,8 +105,8 @@ async function parseAnnotations(
   // ~471 MB on a 342 MB model (#2183). Only the flat primitive stream crosses
   // back — bucketing stays here, so the storey lookups never leave the main
   // thread and `ensureBucket` keeps its exact semantics.
-  // `getWholeSourceForWorker` is the single seam for handing a model's bytes
-  // to a worker — see `lib/overlay-parse/source-handoff.ts`.
+  // `getOverlaySourceForWorker` extracts a sparse subgraph when an explicit RTC
+  // frame is known, falling back to `getWholeSourceForWorker` otherwise.
   let flat = sourceFlat ?? await parseFlatAnnotations(store, source, frame);
   const completion = flatParseCompletion(flat);
   if (roomSource) flat = placeRoomSymbolic(flat, roomSource);
@@ -384,9 +388,7 @@ installSymbolicParseOutcomeReader({
   epoch: symbolicCompletionEpoch,
   read: (store, mutationView, mutationVersion) => {
     const roomSource = roomSymbolicSource(store);
-    const rtc = roomSource
-      ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined }
-      : overlayRtcContextFor(store);
+    const rtc = roomSource ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined } : overlayRtcContextFor(store);
     return readObservedSymbolicParse(
       { store, mutationView, mutationVersion, roomSource, rtc, elevationRebase: elevationRebaseFor(store) },
       (key) => ({

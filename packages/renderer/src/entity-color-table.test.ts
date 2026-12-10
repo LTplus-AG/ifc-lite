@@ -123,7 +123,7 @@ describe('lane -> federated id (#6076)', () => {
   });
 
   it('packs overrideParams: zeros unless painting with an anchor', async () => {
-    const { packOverrideParams, OVERRIDE_PARAM_PAINT, OVERRIDE_PARAM_EMPHASIZE } = await requireColorTable();
+    const { packOverrideParams, OVERRIDE_PARAM_PAINT, OVERRIDE_PARAM_EMPHASIZE, OVERRIDE_PARAM_KEEP_ALPHA } = await requireColorTable();
     const out = new Uint32Array([9, 9, 9, 9]);
     packOverrideParams(out, 77, true, false);
     assert.deepEqual([...out], [77, OVERRIDE_PARAM_PAINT, 0, 0]);
@@ -132,6 +132,10 @@ describe('lane -> federated id (#6076)', () => {
     packOverrideParams(out, null, true, true);
     assert.deepEqual([...out], [0, 0, 0, 0]);
     packOverrideParams(out, 77, false, false);
+    assert.deepEqual([...out], [0, 0, 0, 0]);
+    packOverrideParams(out, 77, true, false, true);
+    assert.deepEqual([...out], [77, OVERRIDE_PARAM_PAINT | OVERRIDE_PARAM_KEEP_ALPHA, 0, 0], 'a user-faded draw keeps its alpha (#13179)');
+    packOverrideParams(out, 77, false, false, true);
     assert.deepEqual([...out], [0, 0, 0, 0]);
   });
 

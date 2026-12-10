@@ -7,6 +7,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { objectIdentity } from '../utils/objectIdentity.js';
 
 let globalRendererRef: RefObject<Renderer | null> | null = null;
+const unconfiguredRenderers = new WeakSet<Renderer>();
 const rendererRefListeners = new Set<() => void>();
 export function subscribeGlobalRenderer(listener: () => void): () => void {
   rendererRefListeners.add(listener);
@@ -14,11 +15,29 @@ export function subscribeGlobalRenderer(listener: () => void): () => void {
 }
 
 /**
- * Set the global renderer reference (called by ViewportContainer)
+ * Set the global renderer reference (called by ViewportContainer / Viewport).
+ * Pass `{ awaitingConfiguration: true }` when scene policy (chunking/LOD) will
+ * be configured asynchronously after `renderer.init()` resolves.
  */
-export function setGlobalRendererRef(ref: RefObject<Renderer | null> | null): void {
+export function setGlobalRendererRef(
+  ref: RefObject<Renderer | null> | null,
+  options?: { awaitingConfiguration?: boolean },
+): void {
   globalRendererRef = ref;
+  const current = ref?.current;
+  if (current && options?.awaitingConfiguration) unconfiguredRenderers.add(current);
   for (const listener of rendererRefListeners) listener();
+}
+
+/** Signal that scene policy configuration (chunking/LOD) has finished for `renderer`. */
+export function markGlobalRendererConfigured(renderer: Renderer): void {
+  unconfiguredRenderers.delete(renderer);
+  for (const listener of rendererRefListeners) listener();
+}
+
+/** True once `renderer` has completed Viewport policy setup (or did not opt into deferred setup). */
+export function isGlobalRendererConfigured(renderer: Renderer): boolean {
+  return !unconfiguredRenderers.has(renderer);
 }
 
 /**

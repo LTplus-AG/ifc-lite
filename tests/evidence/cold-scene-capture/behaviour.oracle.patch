@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/hooks/coldSceneCapture.ts
++++ b/apps/viewer/src/hooks/coldSceneCapture.ts
+@@ -37,3 +37,3 @@
+ export function snapshotKey(scene: SceneContents): string {
+-  return scene.sceneSnapshotPolicy();
++  return sceneSnapshotKey(scene.sceneSnapshotPolicy());
+ }

@@ -39,7 +39,7 @@ const paletteAndRibbon = ['palette', 'ribbon'] as const;
 const paletteOnly = ['palette'] as const;
 const FILE_AND_VIEW_SURFACE_COMMANDS = [
   {
-    id: 'file:open', labelKey: 'commandPalette.file.open.label', ribbonLabelKey: 'ribbon.file.open', ribbonTooltipKey: 'ribbon.file.openTooltip',
+    id: 'file:open', labelKey: 'commandPalette.file.open.label', ribbonLabelKey: 'common.open', ribbonTooltipKey: 'ribbon.file.openTooltip',
     keywords: 'ifc ifcx glb load model browse',
     category: 'File', icon: FolderOpen, surfaces: ['palette', 'mobile', 'ribbon'], enabled: alwaysEnabled,
     mobileLabelKey: () => 'shellChrome.mobileToolbar.openFileAriaLabel',

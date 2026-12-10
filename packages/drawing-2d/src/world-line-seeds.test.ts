@@ -26,7 +26,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { buildCameraSectionPlane, type WorldBounds3D } from './view-plane.js';
 import { projectWorldLineSeeds, type WorldLineSeed } from './world-line-seeds.js';
-import { signedDepth } from './projection-bands.js';
+import { signedDepth } from './projection-depth.js';
 import { vec3 } from './math.js';
 import type { DrawingLine, SectionConfig } from './types.js';
 

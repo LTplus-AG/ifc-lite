@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { FORMAT_VERSION } from '@ifc-lite/cache';
+import { OPFS_SNAPSHOT_FORMAT_VERSION } from '../services/opfs-cache/opfs-format.js';
 
 // #4056: pre-revision flat caches have reversed winding after a proper rotation.
 // #4934: a 1-10km model cached under an older revision carries the pre-lowered
@@ -22,7 +23,15 @@ import { FORMAT_VERSION } from '@ifc-lite/cache';
 // #7584: IFC4x3 sectioned solids place profile +X left of travel (asymmetric
 // profiles such as pavement courses were mirrored), read gradient-curve
 // stations as horizontal distance, and are wound outward.
-const GEOMETRY_OUTPUT_REVISION = 6;
+export const GEOMETRY_OUTPUT_REVISION = 6;
+
+/**
+ * Bump when the compact encoder changes which meshes it encodes or how, without changing the cache format: a
+ * compact (`-cg`) entry holds the encoder's rows, so an older entry replays its old decisions. It keys compact
+ * entries only; exact f32 entries are unaffected. 2: #12879, meshes whose millimetre detail the lattice distorts
+ * (bolt holes) stay f32 meshes; a `-cg` entry written before still holds their jagged rows.
+ */
+const COMPACT_RECORDS_REVISION = 2;
 
 /**
  * Build the persisted geometry cache key for a loaded model.
@@ -53,7 +62,7 @@ const GEOMETRY_OUTPUT_REVISION = 6;
  *     discriminate the key or a skipped display cache would be served where a
  *     full-fidelity build is expected (and vice versa).
  *   - `compactRecords`: the entry holds compact GPU records (cache v29 rows a reopen
- *     pages again). A lookup serves one only as `servableCacheEntries` allows (a
+ *     pages again), keyed with `COMPACT_RECORDS_REVISION`. A lookup serves one only as `servableCacheEntries` allows (a
  *     compact load whose compact code loaded), else the f32 entry, which any load
  *     serves; a write keys by the records its load returned.
  *   - `tessellationTier`: the load-time vertex-density tier (auto-low for heavy
@@ -79,5 +88,15 @@ export function buildGeometryCacheKey(
   compactRecords = false
 ): string {
   const tier = tessellationTier && tessellationTier !== 'medium' ? `-t${tessellationTier}` : '';
-  return `ifc-${byteLength}-${fingerprint}-v${formatVersion}-g${GEOMETRY_OUTPUT_REVISION}${mergeLayers ? '-ml' : ''}${skipSmallCuts ? '-sc' : ''}${tier}${compactRecords ? '-cg' : ''}`;
+  return `ifc-${byteLength}-${fingerprint}-v${formatVersion}-g${GEOMETRY_OUTPUT_REVISION}${mergeLayers ? '-ml' : ''}${skipSmallCuts ? '-sc' : ''}${tier}${compactRecords ? `-cg${COMPACT_RECORDS_REVISION}` : ''}`;
+}
+
+/** Options discriminator for OPFS Tier-A/Tier-B cache lookups; bumps with format or geometry output revisions. */
+export function buildOpfsOptionsKey(opts: {
+  mergeLayers: boolean;
+  skipSmallCuts: boolean;
+  tessellationTier: string | undefined;
+  compact: boolean;
+}): string {
+  return `v${OPFS_SNAPSHOT_FORMAT_VERSION}|f${FORMAT_VERSION}|g${GEOMETRY_OUTPUT_REVISION}|m${opts.mergeLayers ? 1 : 0}|s${opts.skipSmallCuts ? 1 : 0}|t${opts.tessellationTier ?? 'medium'}|c${opts.compact ? COMPACT_RECORDS_REVISION : 0}`;
 }

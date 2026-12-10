@@ -43,14 +43,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogFooter,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogFooter, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn, formatDuration } from '@/lib/utils';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
@@ -67,9 +60,11 @@ import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
 import type { LogEntry } from '@/store/slices/scriptSlice';
 import { useScriptState, formatLogArgs } from './scriptPanelState';
 import { AssistantAction } from './assistant/AssistantAction';
+import { useHostShowsPanelTitle } from '@/components/ui/panel-host-header';
 
 export function ScriptPanel() {
   const { t } = useTranslation();
+  const hostShowsTitle = useHostShowsPanelTitle();
   const {
     editorContent,
     setEditorContent,
@@ -222,7 +217,9 @@ export function ScriptPanel() {
         <div className="flex items-center gap-1 px-2 py-1.5 border-b shrink-0">
           <FileCode2 className="h-4 w-4 text-muted-foreground shrink-0" />
           <span className="text-sm font-medium truncate">
-            {activeScript ? activeScript.name : t('scriptPanel.header.defaultTitle')}
+            {/* The script's own name is content and stays; the generic panel
+                title only where no host (the dock's tab) shows it already. */}
+            {activeScript ? activeScript.name : hostShowsTitle ? null : t('scriptPanel.header.defaultTitle')}
             {editorDirty && <span className="text-muted-foreground ml-1">*</span>}
           </span>
           <div className="flex-1" />
@@ -256,7 +253,7 @@ export function ScriptPanel() {
                     className="text-destructive"
                   >
                     <Trash2 className="h-3.5 w-3.5 mr-2" />
-                    {t('scriptPanel.header.deleteMenuItem')}
+                    {t('common.delete')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -326,7 +323,7 @@ export function ScriptPanel() {
                 {...tourAnchor(TOUR_ANCHORS.scriptRun)}
               >
                 <Play className="h-3.5 w-3.5" />
-                {t('scriptPanel.toolbar.runButton')}
+                {t('common.run')}
               </Button>
             </TooltipTrigger>
             <TooltipContent>{t('scriptPanel.toolbar.runTooltip', { keys: shortcutLabel('script.run') })}</TooltipContent>
@@ -361,7 +358,7 @@ export function ScriptPanel() {
           </Tooltip>
 
           <IconButton
-            label={t('scriptPanel.toolbar.undoAriaLabel')}
+            label={t('common.undo')}
             tooltip={t('scriptPanel.toolbar.undoTooltip', { keys: shortcutLabel('script.undo') })}
             size="icon-xs"
             onClick={undoScriptEditor}
@@ -432,7 +429,7 @@ export function ScriptPanel() {
           {executionState === 'error' && (
             <span className="text-xs text-destructive flex items-center gap-1">
               <AlertCircle className="h-3 w-3" />
-              {t('scriptPanel.status.error')}
+              {t('common.error')}
             </span>
           )}
         </div>
@@ -557,10 +554,10 @@ export function ScriptPanel() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeleteConfirmId(null)}>
-              {t('scriptPanel.deleteDialog.cancelButton')}
+              {t('common.cancel')}
             </Button>
             <Button variant="destructive" onClick={handleDeleteConfirm}>
-              {t('scriptPanel.deleteDialog.deleteButton')}
+              {t('common.delete')}
             </Button>
           </DialogFooter>
         </DialogContent>

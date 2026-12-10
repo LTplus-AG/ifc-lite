@@ -6,6 +6,7 @@ import { isGeometryHeld, isGeometryRestoreHeld } from '@/lib/pick-gating';
 import type { EdgeLockInput } from '@ifc-lite/renderer';
 import { EDGE_LOCK_DEFAULTS } from '@/store/constants';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { addTranslation, toRenderTranslation, fromRenderTranslation, orthogonalAxis, constrainTranslation, subtractTranslation } from '@/lib/model-placement/translation';
@@ -28,6 +29,8 @@ export type PickCapture = (role: 'source' | 'target', anchor: PlacementAnchor) =
  * available on the other mouse buttons while left-click selects an anchor. */
 export function useRepositionPicking(role: PickRole, finish: (role: PickRole) => void, onError: (message: string) => void, reference = '', capture?: PickCapture) {
   const [hover, setHover] = useState<PlacementAnchor | null>(null);
+  const currentRenderer = getGlobalRenderer();
+  if ((useChanged([role]) || !role || !currentRenderer?.getCanvas()) && hover !== null) setHover(null);
   const models = useViewerStore((state) => state.models);
   const previewModelIds = useViewerStore((state) => state.modelPlacement.preview?.modelIds);
   const instanceRevision = useInstancedMembershipRevision(role !== null);
@@ -38,7 +41,7 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
   }, [role, models, instanceRevision]);
   useEffect(() => {
     const renderer = getGlobalRenderer(), canvas = renderer?.getCanvas();
-    if (!role || !renderer || !canvas) { setHover(null); return; }
+    if (!role || !renderer || !canvas) return;
     const state = useViewerStore.getState(), preview = state.modelPlacement.preview;
     if (!preview) return;
     state.setRepositionPicking(true);

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let anyone with write, or a Grok-marked comment, run train hotfix, resume safety or approve-workflows.",
-  "key": "apps/queue-bot/src/core/commands.ts",
-  "mutation": "tests/evidence/queue-bot-command-maintainer/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/commands.test.ts"
-}

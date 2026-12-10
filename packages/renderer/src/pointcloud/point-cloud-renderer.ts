@@ -372,13 +372,12 @@ export class PointCloudRenderer {
 
   /**
    * Issue draw calls into an already-open render pass. The caller owns
-   * the encoder/pass and is responsible for the depth attachment.
+   * the encoder/pass and is responsible for the depth attachment. Returns whether any splats were submitted.
    */
-  draw(pass: GPURenderPassEncoder, state: PointCloudDrawState): void {
-    if (this.nodes.size === 0) return;
-
+  draw(pass: GPURenderPassEncoder, state: PointCloudDrawState): boolean {
+    if (this.nodes.size === 0) return false;
+    let drewPoints = false;
     pass.setPipeline(this.pipeline.getPipeline());
-
     const { normal, distance, enabled } = resolveSectionPlaneUniform(state.sectionPlane);
 
     const bounds = this.getBounds();
@@ -421,12 +420,13 @@ export class PointCloudRenderer {
       pass.setBindGroup(0, node.bindGroup);
       for (const chunk of node.chunks) {
         pass.setVertexBuffer(0, chunk.vertexBuffer);
-        // 2nd buffer: per-point deviation float (location 4 in shader).
+        // Second buffer holds per-point deviation. Draw six verts per splat.
         pass.setVertexBuffer(1, chunk.deviationBuffer);
-        // Six verts per splat, one instance per source point.
         pass.draw(POINT_QUAD_VERTS, chunk.pointCount, 0, 0);
+        drewPoints = true;
       }
     }
+    return drewPoints;
   }
 
   /** Resolve an objectId rgba8 sample, or null when it matches no asset. */

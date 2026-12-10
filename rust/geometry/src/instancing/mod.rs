@@ -160,7 +160,7 @@ pub use collate::{
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};
 pub use wire::{
-    collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, DecodedInstance,
+    collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, DecodedInstance,
     DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION,
 };
 pub use wire_decode::{decode_instance_finishes, decode_instanced};

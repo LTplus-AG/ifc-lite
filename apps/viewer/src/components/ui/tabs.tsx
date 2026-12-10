@@ -23,7 +23,9 @@ const TabsList = React.forwardRef<
     <TabsPrimitive.List
       ref={setStrip}
       className={cn(
-        'inline-flex h-9 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground',
+        // No rule of its own: the strip usually sits under a titled header that
+        // already draws one, and the 2 px underline marks the selected tab.
+        'inline-flex h-9 items-center justify-center bg-transparent p-0 text-muted-foreground',
         className
       )}
       data-scroll-strip={scrollable ? '' : undefined}
@@ -41,7 +43,10 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      'inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm',
+      // Mono labels; the selected tab wears a 2 px ink underline (IFClite tabs).
+      // A tab fills a horizontal strip's height; in a vertical list it keeps
+      // its own, or the first tab would take the whole list.
+      'inline-flex h-full data-[orientation=vertical]:h-auto items-center justify-center whitespace-nowrap px-3 py-1 font-mono text-xs transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=active]:text-foreground data-[state=active]:shadow-[inset_0_-2px_0_currentColor]',
       className
     )}
     {...props}
@@ -56,7 +61,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      'mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+      'mt-2',
       className
     )}
     {...props}

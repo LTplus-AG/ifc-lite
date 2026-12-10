@@ -29,7 +29,7 @@ export function SourceEntityList<T extends { id: string; name: string }>({
     return (
       <output className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
         <Spinner size="lg" className="text-muted-foreground" />
-        {t('sources.sourceEntityList.loading')}
+        {t('common.loading')}
       </output>
     );
   }
@@ -75,7 +75,7 @@ export function LoadMoreRow({ hasMore, loading, onLoadMore, label }: LoadMoreRow
         onClick={onLoadMore}
       >
         {loading && <Spinner size="sm" />}
-        {loading ? t('sources.sourceEntityList.loading') : label}
+        {loading ? t('common.loading') : label}
       </button>
     </div>
   );

@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Highest GLIBC symbol version a linux-*-gnu binary may require. Keep this
+  # and the gnu legs' runner in step with server-binaries.yml, including its
+  # note on what to do when GitHub retires the ubuntu-22.04 image (#12658).
+  GLIBC_BASELINE: '2.35'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
 
@@ -24,13 +30,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Match the release-server-binaries target and libc choices.
+        # Match the release-server-binaries target and libc choices,
+        # including ubuntu-22.04 for the gnu legs (see GLIBC_BASELINE).
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
           - target: linux-arm64
-            os: ubuntu-latest
+            os: ubuntu-22.04
             rust-target: aarch64-unknown-linux-gnu
           - target: linux-x64-musl
             os: ubuntu-latest
@@ -98,6 +105,12 @@ jobs:
           else
             CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo build --locked --release -p ifc-lite-cache --bin ifc-build-cache --target "$RUST_TARGET"
           fi
+
+      - name: Check the glibc baseline
+        # Fails when the binary needs a GLIBC symbol version above
+        # GLIBC_BASELINE, naming the offending symbols (#12676).
+        if: endsWith(matrix.rust-target, '-linux-gnu')
+        run: scripts/check-glibc-baseline.sh "target/${{ matrix.rust-target }}/release/ifc-build-cache" "$GLIBC_BASELINE"
 
       - name: Create Tarball and Checksum
         shell: bash

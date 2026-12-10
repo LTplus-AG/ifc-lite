@@ -5,6 +5,7 @@ import { stageNativeScanTransfer } from '@/lib/appearance/appearance-native-tran
 import { compareNativeAppearancePreview } from '@/lib/appearance/appearance-native-preview';
 
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -54,11 +55,14 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
     const worker = createAppearancePlanner(); planner.current = worker;
     return () => { worker.dispose(); release(); planner.current = null; };
   }, []);
+  if (useChanged([work.targetId])) setProductIds([]);
+  if (useChanged([work.result]) && settings.reviewed) setSettings({ ...settings, reviewed: false });
+  if (useChanged([work.session, work.result, work.stale, settings, productIds])) {
+    setReady(false); setOriginal(false); setCoverage(null);
+  }
   useEffect(() => {
-    previewRun.reset(); release(); setReady(false); setOriginal(false); setCoverage(null);
+    previewRun.reset(); release();
   }, [work.session, work.result, work.stale, settings, productIds, previewRun.reset]);
-  useEffect(() => { setProductIds([]); }, [work.targetId]);
-  useEffect(() => { setSettings(value => value.reviewed ? { ...value, reviewed: false } : value); }, [work.result]);
   async function preview() {
     const session = work.session, registration = work.result, worker = planner.current;
     if (!session || !registration || work.stale || work.busy || !worker || busy) return;

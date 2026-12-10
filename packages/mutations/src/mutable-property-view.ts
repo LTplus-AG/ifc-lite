@@ -10,6 +10,7 @@ import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
+import { editableOwner, normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
@@ -32,6 +33,7 @@ export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, o
   name: string;
   globalId?: string;
   properties: Array<{ name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
+  predefined?: true;
 }>;
 
 /**
@@ -82,6 +84,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
     snapshot.attributeExtractor = this.attributeExtractor;
+    snapshot.predefinedSetNames = this.predefinedSetNames;
     snapshot.restoreOverlayState(state, this.getMutationRevision());
     return snapshot;
   }
@@ -143,6 +146,15 @@ export class MutablePropertyView extends MutableOverlayState {
   }
 
   /**
+   * Names of the predefined property sets (`IfcDoorLiningProperties` and its
+   * kin) an entity carries, empty ones included. Only the edit refusal reads it.
+   */
+  setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void {
+    this.predefinedSetNames = lookup ?? undefined;
+  }
+  private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
+
+  /**
    * Set an on-demand property extractor function
    * This is used when properties are extracted lazily from the source buffer
    */
@@ -191,28 +203,11 @@ export class MutablePropertyView extends MutableOverlayState {
    * duplicate inherits its source's psets without paying the cost of
    * eagerly cloning them into the overlay.
    */
-  private getBasePropertiesForEntity(entityId: number): PropertySet[] {
+  getBasePropertiesForEntity(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
     // Prefer on-demand extraction if available (client-side WASM parsing)
     if (this.onDemandExtractor) {
-      // Normalize the result to PropertySet[] (globalId defaults to empty string)
-      return this.onDemandExtractor(baseId, this, entityId).map(pset => ({
-        name: pset.name,
-        globalId: pset.globalId || '',
-        properties: pset.properties.map(prop => ({
-          name: prop.name,
-          type: prop.type as PropertyValueType,
-          value: prop.value as PropertyValue,
-          ...(prop.values ? { values: [...prop.values] } : {}),
-          // Rules read a list / table member by member (#5475); a base
-          // property seen through the overlay must keep saying it is one.
-          ...(prop.structure ? { structure: prop.structure } : {}),
-          ...(prop.unit ? { unit: prop.unit } : {}),
-          ...(prop.unitSiScale !== undefined ? { unitSiScale: prop.unitSiScale } : {}),
-          ...(prop.unitSiOffset !== undefined ? { unitSiOffset: prop.unitSiOffset } : {}),
-          dataType: prop.dataType,
-        })),
-      }));
+      return normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId));
     }
     // Fallback to pre-built property table
     if (this.baseTable) {
@@ -233,13 +228,11 @@ export class MutablePropertyView extends MutableOverlayState {
       ? baseProvider(this.resolveBaseEntityId(entityId))
       : this.getBasePropertiesForEntity(entityId);
 
-    // Two base psets can share a name (type pset + occurrence pset); a
-    // mutation key has no per-instance identity, so figure out up front
-    // which instance an edit -- or a brand-new property -- is claimed by:
-    // decides both an EXISTING property's SET/DELETE and where a brand-new
-    // property lands. Same mechanism `getQuantitiesForEntity` below uses,
-    // via `same-name-set-claims.ts`.
-    const claims = computeSetClaims(basePsets, pset => pset.properties);
+    // Same-named type and occurrence sets share mutation keys. Resolve which
+    // instance claims each existing or new member before applying edits.
+    // A predefined set takes no edit (it refuses them), so it never claims a
+    // member: an ordinary same-named set keeps the edits recorded against it.
+    const claims = computeSetClaims(basePsets, pset => pset.properties, pset => !pset.predefined);
 
     for (const pset of basePsets) {
       // Skip deleted property sets
@@ -283,6 +276,7 @@ export class MutablePropertyView extends MutableOverlayState {
           name: pset.name,
           globalId: pset.globalId,
           properties: mutatedProperties,
+          ...(pset.predefined ? { predefined: true as const } : {}),
         });
       }
     }
@@ -331,14 +325,27 @@ export class MutablePropertyView extends MutableOverlayState {
     // pset (an entity can carry two, e.g. type + occurrence), not just the
     // first -- see findQuantityInBaseSets's doc for why this doesn't import
     // @ifc-lite/query's version.
-    const basePsets = this.getBasePropertiesForEntity(entityId);
-    for (const pset of basePsets) {
-      if (pset.name !== psetName) continue;
-      const prop = pset.properties.find(p => p.name === propName);
-      if (prop) return prop.value;
-    }
+    // An ordinary set wins over a predefined one of the same name, as the edit path resolves it.
+    const owner = editableOwner(this.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName);
+    return owner?.properties.find(p => p.name === propName)?.value ?? null;
+  }
 
-    return null;
+  /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
+  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
+    const baseSets = this.getBasePropertiesForEntity(entityId);
+    const predefinedNames = this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this);
+    // Only resolve effective ownership when a predefined set shares this name.
+    if (!baseSets.some(set => set.predefined && set.name === psetName)
+      && !predefinedNames?.includes(psetName)
+      && !this.newPsets.get(entityId)?.get(psetName)?.predefined) return;
+
+    const refusal = predefinedSetRefusal(
+      this.getForEntity(entityId, () => baseSets), psetName, action, propName,
+      baseSets,
+      name => this.deletedPsets.has(`${entityId}:${name}`),
+      predefinedNames, preferOrdinary,
+    );
+    if (refusal) throw new Error(refusal);
   }
 
   /**
@@ -361,10 +368,13 @@ export class MutablePropertyView extends MutableOverlayState {
     skipHistory: boolean = false,
     dataType?: string
   ): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
     const key = propertyKey(entityId, psetName, propName);
 
     // Get old value for undo
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
+    const prior = this.propertyMutations.get(key);
+    const oldDataType = prior?.dataType;
 
     // Check if this pset exists in base
     const basePsets = this.getBasePropertiesForEntity(entityId);
@@ -396,7 +406,7 @@ export class MutablePropertyView extends MutableOverlayState {
     // the user had deleted.
     const maskedInSession =
       this.deletedPsets.has(`${entityId}:${psetName}`) ||
-      this.propertyMutations.get(key)?.operation === 'DELETE';
+      prior?.operation === 'DELETE';
 
     const propExistedBefore =
       oldValue !== null ||
@@ -406,6 +416,7 @@ export class MutablePropertyView extends MutableOverlayState {
         )) ||
       !!this.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
 
+    const newProp = { name: propName, type: valueType, value, unit, dataType };
     // If pset doesn't exist anywhere, create it in newPsets
     if (!psetExistsInBase && !psetExistsInNew) {
       let entityPsets = this.newPsets.get(entityId);
@@ -413,38 +424,13 @@ export class MutablePropertyView extends MutableOverlayState {
         entityPsets = new Map();
         this.newPsets.set(entityId, entityPsets);
       }
-      // Create new property set with this single property
-      const pset: PropertySet = {
-        name: psetName,
-        globalId: `new_${generateMutationId()}`,
-        properties: [{
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        }],
-      };
-      entityPsets.set(psetName, pset);
+      entityPsets.set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
     } else if (psetExistsInNew) {
       // If pset exists in newPsets, add/update the property there
-      const entityPsets = this.newPsets.get(entityId)!;
-      const pset = entityPsets.get(psetName)!;
+      const pset = this.newPsets.get(entityId)!.get(psetName)!;
       const existingPropIndex = pset.properties.findIndex(p => p.name === propName);
-      if (existingPropIndex >= 0) {
-        pset.properties[existingPropIndex] = {
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        };
-      } else {
-        pset.properties.push({
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        });
-      }
+      if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
+      else pset.properties.push(newProp);
     }
 
     // Always store in propertyMutations for tracking
@@ -467,6 +453,8 @@ export class MutablePropertyView extends MutableOverlayState {
       oldValue,
       newValue: value,
       valueType,
+      ...(dataType !== undefined ? { dataType } : {}),
+      ...(oldDataType !== undefined ? { oldDataType } : {}),
     };
 
     if (!skipHistory) {
@@ -480,10 +468,11 @@ export class MutablePropertyView extends MutableOverlayState {
    * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
    */
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
+    this.refusePredefinedSet(entityId, psetName, 'delete from', propName);
     const key = propertyKey(entityId, psetName, propName);
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
     // The row's types, from any set of that name, so an undo restores it as it was rather than as text (a replay records no undo).
-    const row = skipHistory ? undefined : this.getForEntity(entityId).flatMap(set => set.name === psetName ? set.properties : []).find(prop => prop.name === propName);
+    const row = skipHistory ? undefined : editableOwner(this.getForEntity(entityId).filter(set => set.name === psetName), propName)?.properties.find(prop => prop.name === propName);
 
     // A property can legitimately exist with a null value — an unset Boolean
     // added from bSDD lives in `newPsets` with value=null (issue #1107). So
@@ -505,7 +494,7 @@ export class MutablePropertyView extends MutableOverlayState {
     // 2(b)) — so drop the mutation entry outright instead.
     const basePsets = this.getBasePropertiesForEntity(entityId);
     const propExistsInBase = basePsets.some(
-      p => p.name === psetName && p.properties.some(prop => prop.name === propName),
+      p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
     );
     if (propExistsInBase) {
       this.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, propName]);
@@ -558,8 +547,9 @@ export class MutablePropertyView extends MutableOverlayState {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>
   ): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'replace');
     const before = this.captureSetOverlay('property', entityId, psetName);
     let entityPsets = this.newPsets.get(entityId);
     if (!entityPsets) {
@@ -575,6 +565,7 @@ export class MutablePropertyView extends MutableOverlayState {
         type: p.type ?? PropertyValueType.String,
         value: p.value,
         unit: p.unit,
+        ...(p.dataType !== undefined ? { dataType: p.dataType } : {}),
       })),
     };
 
@@ -588,6 +579,7 @@ export class MutablePropertyView extends MutableOverlayState {
         value: prop.value,
         valueType: prop.type ?? PropertyValueType.String,
         unit: prop.unit,
+        ...(prop.dataType !== undefined ? { dataType: prop.dataType } : {}),
       }, [psetName, prop.name]);
     }
 
@@ -610,6 +602,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * Delete an entire property set
    */
   deletePropertySet(entityId: number, psetName: string): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'delete');
     const before = this.captureSetOverlay('property', entityId, psetName);
     // Also remove from new psets if it was created in this session
     const entityPsets = this.newPsets.get(entityId);
@@ -1704,18 +1697,16 @@ export class MutablePropertyView extends MutableOverlayState {
    * drop edits.
    */
   hasPendingChanges(): boolean {
+    return this.getPendingWriteGroupCount() > 0;
+  }
+
+  /** Count stored overlay rows or groups, including type-only and unit-only writes. */
+  getPendingWriteGroupCount(): number {
     return (
-      this.propertyMutations.size > 0 ||
-      this.quantityMutations.size > 0 ||
-      this.attributeMutations.size > 0 ||
-      this.positionalAttrMutations.size > 0 ||
-      this.typeMutations.size > 0 ||
-      this.newPsets.size > 0 ||
-      this.newQsets.size > 0 ||
-      this.deletedPsets.size > 0 ||
-      this.deletedQsets.size > 0 ||
-      this.newEntities.size > 0 ||
-      this.tombstones.size > 0
+      this.propertyMutations.size + this.quantityMutations.size + this.attributeMutations.size
+      + this.positionalAttrMutations.size + this.typeMutations.size
+      + this.newPsets.size + this.newQsets.size + this.deletedPsets.size + this.deletedQsets.size
+      + this.newEntities.size + this.tombstones.size
     );
   }
 

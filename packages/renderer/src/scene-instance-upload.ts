@@ -9,9 +9,10 @@
  */
 
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
-import { createInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
+import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {
   foldOccurrenceWorldBox,
   INSTANCE_COLOR_OFFSET,
@@ -35,6 +36,8 @@ export interface InstanceUploadHost {
   boundingBoxes: Map<number, BoundingBox>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
+  bumpPickGeometryRevision?(): void;
+  requestRenderAfterInstanceRecovery?(): void;
 }
 
 /** Ids whose selection or colour override predates occurrences an upload added. */
@@ -88,47 +91,55 @@ export function uploadInstancedTemplate(
   t: InstancedRenderTemplate,
   modelIndex: number,
   late: LateInstanceIds,
+  batch?: InstancedUploadBatch,
 ): void {
   if (Math.floor(t.positions.length / 3) === 0 || t.indices.length === 0 || t.instanceCount === 0) return;
-  const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
-  const indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
   // instanceBuffer is already the interleaved mat4 + entityId + rgba block
   // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
   host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
-  const instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
-  let rteDeltas: InstancedRteDeltaStream;
+  const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): { templateIndex: number; template: InstancedTemplateGPU } => {
+    let pool: ReturnType<typeof host.instancePool.ensure>, poolBase = -1, poolRadii: Float32Array | null = null;
+    try {
+      pool = host.instancePool.ensure(device);
+      if (pool && (poolBase = pool.allocate(t.instanceCount)) >= 0) poolRadii = new Float32Array(t.instanceCount).fill(Infinity);
+    } catch (err) {
+      vertexBuffer.destroy(); indexBuffer.destroy(); instanceBuffer.destroy(); invalidateInstancedRteDeltas(rteDeltas, true);
+      throw err;
+    }
+    const templateIndex = host.instancedTemplates.length;
+    const template: InstancedTemplateGPU = {
+      modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
+      canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
+    };
+    host.instancedTemplates[templateIndex] = template;
+    const box = templateLocalBox(t.positions);
+    // Retain the compact CPU geometry + the packed instance records (mat4 per
+    // occurrence) so CPU consumers can reach instanced geometry without a full
+    // per-occurrence MeshData each. These are references into the decoded shard.
+    // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
+    host.instancedTemplateCpu[templateIndex] = {
+      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
+      canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
+      localMin: box.min, localMax: box.max,
+    };
+    registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
+    if (pool && poolRadii) {
+      template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+    }
+    return { templateIndex, template };
+  };
+  const codec = batch && getGpuCodecFor(device);
+  if (codec) return codec.tpl(device, host, t, pooled ? poolStandInBuffer : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
+  const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
+  let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;
   try {
+    indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
+    instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
     rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
-  } catch (error) {
-    // Nothing references this template's buffers yet; free them rather than leak them.
-    vertexBuffer.destroy(); indexBuffer.destroy(); instanceBuffer.destroy();
-    throw error;
-  }
-  const templateIndex = host.instancedTemplates.length;
-  const template: InstancedTemplateGPU = {
-    modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
-    canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
-  };
-  host.instancedTemplates[templateIndex] = template;
-  const box = templateLocalBox(t.positions);
-  // Retain the compact CPU geometry + the packed instance records (mat4 per
-  // occurrence) so CPU consumers can reach instanced geometry without a full
-  // per-occurrence MeshData each. These are references into the decoded shard.
-  // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
-  host.instancedTemplateCpu[templateIndex] = {
-    modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
-    canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
-    localMin: box.min, localMax: box.max,
-  };
-  const pool = host.instancePool.ensure(device);
-  const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
-  const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
-  registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
-  if (pool && poolRadii) {
-    template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
-  }
+  } catch (error) { vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy(); throw error; }
+  commit(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas);
 }
 
 /**
@@ -174,7 +185,7 @@ export function registerInstancedOccurrences(
     }
     // #2985; no id column or the 0 sentinel ⇒ none. ASSIGNED, never conditionally spread: ONE object shape for records that outlive the shard.
     arr.push({
-      templateIndex, byteOffset: (firstSlot + i) * INSTANCE_STRIDE_BYTES, originalColor, itemId: t.itemIds?.[i] || undefined,
+      templateIndex, byteOffset: (firstSlot + i) * INSTANCE_STRIDE_BYTES, originalColor, itemId: t.itemIds?.[i] || undefined, appearanceStyleId: t.appearanceStyleIds?.[i] || undefined,
       finishBits: (cdv.getUint32(byteOffset + INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FINISH_FLAGS_MASK) >>> 0,
       poolIndex: poolBase >= 0 ? poolBase + i : -1,
     });

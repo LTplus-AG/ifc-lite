@@ -3,11 +3,30 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 
 /** A source mesh and its placed copy, which shares the source's typed arrays. */
 export interface MeshPlacement {
   source: MeshData;
   placed: MeshData;
+}
+
+/**
+ * Point a cached placed copy at the arrays its source holds now. The viewer's
+ * heading bake swaps a source's arrays for new ones and moves its origin
+ * (#13079); a copy that kept the old arrays drew unturned vertices about the
+ * turned origin, so each element spun about its own frame. A compact source
+ * is skipped: its copy reads the same shared decode through the shell. Reading
+ * a shell copy's arrays here decodes nothing: a source only leaves compact by
+ * reading that same shared decode (its setter, `materializeCompactMesh`, a spread).
+ */
+export function followSourceGeometry(placed: MeshData, source: MeshData): void {
+  if (source.compact) return;
+  if (placed.positions === source.positions && placed.normals === source.normals && placed.indices === source.indices) return;
+  materializeCompactMesh(placed); // its row describes the old geometry
+  placed.positions = source.positions;
+  placed.normals = source.normals;
+  placed.indices = source.indices;
 }
 
 /**

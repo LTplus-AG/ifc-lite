@@ -9,7 +9,8 @@
  * it, and fed by `useRepositionPicking`'s `capture` hook so the existing pick
  * machinery (snapping, per-role model eligibility) is reused unchanged.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { PlacementAnchor } from '@/lib/model-placement/state';
@@ -53,7 +54,6 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   const revisionRef = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const revision = useViewerStore((s) => s.modelPlacement.revision);
 
   const ensurePreview = useCallback(() => {
     const store = useViewerStore.getState();
@@ -113,18 +113,28 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
 
   // A placement change after a pick (gizmo drag, nudge, undo) moves the models
   // the points were read off, so they no longer describe the scene: start over.
-  useEffect(() => {
-    if (!activeRef.current || revision === revisionRef.current || !useViewerStore.getState().repositionOpen) return;
+  useEffect(() => useViewerStore.subscribe((state, previous) => {
+    const revision = state.modelPlacement.revision;
+    if (revision === previous.modelPlacement.revision || revision === revisionRef.current
+      || !activeRef.current || !state.repositionOpen) return;
+    revisionRef.current = revision;
     // Committing a typed rotation or undoing placement ends the move preview.
     try { ensurePreview(); }
     catch (error) { exit(); setError(error instanceof Error ? error.message : String(error)); return; }
     if (pointsRef.current.a) { commitPoints({}); setCleared(true); setRole('source'); }
-    else revisionRef.current = useViewerStore.getState().modelPlacement.revision;
-  }, [revision, commitPoints, ensurePreview, exit, setError, setRole]);
+  }), [commitPoints, ensurePreview, exit, setError, setRole]);
 
   // The picked points belong to the current moving models and reference.
-  const selectionKey = selected.join('|');
-  useEffect(() => { if (activeRef.current) exit(); }, [selectionKey, reference, exit]);
+  const selectionKey = JSON.stringify(selected);
+  if (useChanged([selectionKey, reference]) && active) {
+    activeRef.current = false;
+    pointsRef.current = {};
+    setActive(false); setCleared(false); setPoints({}); setRole(null);
+  }
+  useLayoutEffect(() => () => {
+    activeRef.current = false;
+    pointsRef.current = {};
+  }, [selectionKey, reference]);
 
   return { active, points, step: nextAlignStep(points), result, cleared, start, cancel: exit, repick, apply, capture };
 }

@@ -29,7 +29,7 @@ export function SavedValidationElements({ snapshot, rowId, request }: {
     {evidence.gaps.map(gap => <p key={gap} className="text-warn">{gap}</p>)}
     {rows.map(row => <article key={row.id} ref={row.id === rowId ? focused : undefined} tabIndex={-1}
       aria-current={row.id === rowId ? 'true' : undefined} data-saved-validation-row={row.id}
-      className="break-words rounded border border-border p-2 focus:outline focus:outline-2 focus:outline-primary">
+      className="break-words border border-border p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary aria-[current=true]:border-active-border aria-[current=true]:bg-active-surface aria-[current=true]:text-active">
       <p className="font-medium">{row.title} · {row.nativeStatus}</p>
       <p>{row.modelName} · {row.ifcType}{row.Name !== undefined ? ` · ${row.Name}` : ''}</p>
       {row.GlobalId && <p>{t('validationPanel.history.globalId', { value: row.GlobalId })}</p>}

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Save, Sparkles } from 'lucide-react';
+import { Save, SwatchBook } from 'lucide-react';
 import type { CapturedEntityScope } from '@ifc-lite/rules';
 import type { Lens, AutoColorSpec, DiscoveredLensData } from '@/store/slices/lensSlice';
 import { AUTO_COLOR_SOURCES, ENTITY_ATTRIBUTE_NAMES } from '@/store/slices/lensSlice';
@@ -118,7 +118,7 @@ export function AutoColorEditor({
 
       <div className="border-t border-zinc-200 dark:border-zinc-700 px-3 py-2 space-y-2 bg-zinc-50/50 dark:bg-zinc-800/50">
         <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
-          <Sparkles className="h-3 w-3" />
+          <SwatchBook className="h-3 w-3" aria-hidden="true" />
           <span>{t('lensPanel.autoColor.byDistinctValues')}</span>
         </div>
 
@@ -204,7 +204,7 @@ export function AutoColorEditor({
           disabled={!canSave}
         >
           <Save className="h-3 w-3 mr-1" />
-          {t('lensPanel.editor.save')}
+          {t('common.save')}
         </Button>
         <Button
           variant="ghost"
@@ -212,7 +212,7 @@ export function AutoColorEditor({
           className="h-7 text-2xs uppercase tracking-wider rounded-sm"
           onClick={onCancel}
         >
-          {t('lensPanel.editor.cancel')}
+          {t('common.cancel')}
         </Button>
       </div>
     </div>

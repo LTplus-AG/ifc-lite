@@ -27,7 +27,7 @@ export function FilenameRulesEditor({ value, onChange, filenames = [] }: { value
       <label><input type="checkbox" checked={rule.caseSensitive ?? false}
         onChange={(event) => replace(index, { caseSensitive: event.target.checked })} />{t('automationEditor.caseSensitive')}</label>
       <button className={automationButton} type="button" disabled={index === 0} onClick={() => { const next = [...rules]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; onChange(next); }}>{t('automationEditor.up')}</button>
-      <button className={automationButton} type="button" onClick={() => onChange(rules.filter((_, i) => i !== index))}>{t('automationEditor.remove')}</button>
+      <button className={automationButton} type="button" onClick={() => onChange(rules.filter((_, i) => i !== index))}>{t('common.remove')}</button>
     </fieldset>)}
     <button className={automationButton} type="button" onClick={() => onChange([...rules, { operator: 'glob', pattern: '*.ifc', tags: ['Model'] }])}>{t('automationEditor.addRule')}</button>
     {filenames.length > 0 && <div>

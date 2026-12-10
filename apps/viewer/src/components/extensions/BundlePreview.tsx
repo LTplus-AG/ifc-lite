@@ -82,7 +82,7 @@ export function BundlePreview({ bundle }: BundlePreviewProps) {
             aria-label={t('extensionsFlavors.bundlePreview.copyAriaLabel')}
           >
             <Copy className="mr-1 h-3 w-3" />
-            {t('extensionsFlavors.bundlePreview.copyButton')}
+            {t('common.copy')}
           </Button>
         </div>
         <ScrollArea className="flex-1">

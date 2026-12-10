@@ -13,7 +13,7 @@ import { destroyGpuResources, splitMeshDataForBufferLimit } from './scene-geomet
 import { cloneOverrides } from './scene-derived-batches.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
-import { composeInstancedOverrideColor } from './instanced-override-color.js';
+import { writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { createSceneBatchShell } from './scene-batch-upload.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
@@ -32,7 +32,7 @@ interface WorldBox {
   maxX: number; maxY: number; maxZ: number;
 }
 
-export interface SceneRecoveryHost {
+export interface SceneRecoveryHost extends OccurrenceColorWriter {
   geometryReleased: boolean;
   ephemeralStreamingMode: boolean;
   finalizeInProgress: boolean;
@@ -67,8 +67,7 @@ export interface SceneRecoveryHost {
   instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   instancedOverridden: Set<number>;
   instancedHasTransparent: boolean;
-  instancedGhosted: Set<number>;
-  lastGhostAlpha: number;
+  instancedGhosted: ReadonlyMap<number, number>;
   instancedDevice?: GPUDevice;
   cachedMaxBufferSize: number;
   lastDrawnFrame: Pick<BatchUseFrames, 'delete' | 'clear'>;
@@ -89,8 +88,6 @@ export interface SceneRecoveryHost {
   createTexturedMesh(mesh: MeshData, device: GPUDevice, pipeline: RenderPipeline): void;
   setColorOverrides(colors: Map<number, [number, number, number, number]>, device: GPUDevice, pipeline: RenderPipeline): void;
   writeInstanceFlags(device: GPUDevice, eid: number): void;
-  writeInstanceColor(device: GPUDevice, eid: number, color: readonly [number, number, number, number]): void;
-  writeOriginalInstanceColors(device: GPUDevice, eid: number, alpha: number): void;
   unionInstancedWorldAabb(
     eid: number, view: DataView, offset: number, anchors: Float64Array,
     minX: number, minY: number, minZ: number,
@@ -106,7 +103,7 @@ export type SceneDeviceRecoveryPreparation =
   | { ok: false; reason: 'cpu-geometry-released' | 'scene-not-settled' | 'unsupported-authored-meshes' | 'cold-restore-failed' };
 
 function recoveryBlocker(host: SceneRecoveryHost): Exclude<SceneDeviceRecoveryPreparation, { ok: true }> | null {
-  if (host.geometryReleased || host.ephemeralStreamingMode) {
+  if (host.geometryReleased || host.ephemeralStreamingMode || host.instancedTemplateCpu.some((cpu) => cpu?.positions.length === 0)) {
     return { ok: false, reason: 'cpu-geometry-released' };
   }
   if (
@@ -360,12 +357,7 @@ function hasRenderableTexture(mesh: MeshData): boolean {
 function restoreInstancedAppearance(host: SceneRecoveryHost, device: GPUDevice): void {
   for (const eid of host.instancedEntityMap.keys()) {
     host.writeInstanceFlags(device, eid);
-    const override = host.instancedOverrideColors?.get(eid);
-    if (override) {
-      host.writeInstanceColor(device, eid, composeInstancedOverrideColor(override, host.instancedGhosted.has(eid), host.lastGhostAlpha));
-    } else if (host.instancedGhosted.has(eid)) {
-      host.writeOriginalInstanceColors(device, eid, host.lastGhostAlpha);
-    }
+    writeOccurrenceColor(host, device, eid, host.instancedOverrideColors?.get(eid), host.instancedGhosted.get(eid));
   }
 }
 

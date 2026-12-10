@@ -6,8 +6,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
-import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
-import { collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
+import { MaterialTable, photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
+import {
+  collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP, type PhotorealGroup, type PhotorealSceneData, type PhotorealSceneGroup,
+} from './photoreal-scene';
+
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
+const fresh = (scene: PhotorealSceneData) => scene.groups.filter(isFreshGroup);
 
 const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {
   const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180;
@@ -95,6 +101,43 @@ function triangle(expressId: number, origin: [number, number, number], color: [n
 
 const sourceOf = (meshes: MeshData[]) => ({ iterateMeshData: () => meshes });
 
+it('keeps authored optics in the OpenPBR material, grouping and scene signature (#12436)', () => {
+  const color: MeshData['color'] = [0.2, 0.2, 0.2, 0.5];
+  const optics: NonNullable<Parameters<typeof photorealMaterialParams>[0]['surfaceOptics']> = {
+    SurfaceColour: [1, 0, 0],
+    TransmissionColour: 0.5,
+    ReflectionColour: [0, 1, 0],
+  };
+  const glass = triangle(1, [0, 0, 0], color, { appearanceStyleId: 21 });
+  const params = photorealMaterialParams({ color, surfaceOptics: optics });
+  assert.equal(params.transmissionWeight, 1);
+  assert.ok(Math.abs(params.transmissionColor[0] - 0.21404114048223255) < 1e-10);
+  assert.deepEqual(params.transmissionColor.slice(1), [0, 0]);
+  assert.deepEqual(params.specularColor, [0, 1, 0]);
+
+  const nearOpaque = photorealMaterialParams({
+    color: [0.2, 0.2, 0.2, 0.99],
+    preset: 'concrete',
+    surfaceOptics: { ...optics, TransmissionColour: 0 },
+  });
+  assert.equal(nearOpaque.transmissionWeight, 0);
+  assert.equal(nearOpaque.geometryThinWalled, false);
+  assert.deepEqual(nearOpaque.transmissionColor, [0, 0, 0]);
+
+  const table = new MaterialTable();
+  const duplicate = { ...optics, SurfaceColour: [1, 0, 0], ReflectionColour: [0, 1, 0] } satisfies typeof optics;
+  assert.equal(table.get(glass, undefined, optics), table.get(glass, undefined, duplicate));
+
+  const changed = { ...optics, ReflectionColour: 0 };
+  const original = collectPhotorealScene(sourceOf([glass]), { surfaceOptics: () => optics });
+  const next = collectPhotorealScene(sourceOf([glass]), { surfaceOptics: () => changed });
+  assert.notEqual(original.signature, next.signature);
+  const mixed = collectPhotorealScene(sourceOf([glass, { ...glass, expressId: 2, appearanceStyleId: 22 }]), {
+    surfaceOptics: (_, styleId) => styleId === 21 ? optics : changed,
+  });
+  assert.equal(mixed.groups.length, 2);
+});
+
 describe('collectPhotorealScene', () => {
   const grey: [number, number, number, number] = [0.5, 0.5, 0.5, 1];
   const red: [number, number, number, number] = [1, 0, 0, 1];
@@ -108,7 +151,7 @@ describe('collectPhotorealScene', () => {
     ]));
     assert.equal(scene.groups.length, 2);
     assert.equal(scene.triangles, 3);
-    const greyGroup = scene.groups.find((g) => g.material.color === grey);
+    const greyGroup = fresh(scene).find((g) => g.material.color === grey);
     assert.ok(greyGroup);
     assert.deepEqual(Array.from(greyGroup!.indices), [0, 1, 2, 3, 4, 5]);
     // Second piece's first vertex is at world far + 10.
@@ -155,7 +198,9 @@ describe('collectPhotorealScene', () => {
     const expected = collectPhotorealScene(sourceOf([wall]));
     for (const ifcType of ['IfcSpace', 'IfcWall']) {
       const scene = collectPhotorealScene(sourceOf([{ ...mixed, ifcType }]), { ownerType });
-      assert.deepEqual(scene.groups, expected.groups);
+      // Same traced geometry; the ids differ because they fingerprint the source pieces.
+      const traced = ({ groups }: PhotorealSceneData) => groups.map(({ id: _id, ...group }) => group);
+      assert.deepEqual(traced(scene), traced(expected));
       assert.deepEqual(scene.bounds, expected.bounds);
     }
   });
@@ -204,10 +249,127 @@ describe('collectPhotorealScene', () => {
     assert.ok(sliced, 'no unchangedFrom: always a scene');
     assert.deepEqual(sliced.anchor, sync.anchor);
     assert.equal(sliced.triangles, sync.triangles);
-    assert.deepEqual(sliced.groups.map((g) => Array.from(g.positions)), sync.groups.map((g) => Array.from(g.positions)));
+    assert.deepEqual(fresh(sliced).map((g) => Array.from(g.positions)), fresh(sync).map((g) => Array.from(g.positions)));
     const aborted = new AbortController();
     aborted.abort();
     const big = Array.from({ length: 20_000 }, (_, i) => triangle(i, [i, 0, 0], grey));
     await assert.rejects(collectPhotorealSceneAsync(sourceOf(big), {}, { signal: aborted.signal }), { name: 'AbortError' });
+  });
+
+  const worldBounds = ({ anchor, bounds }: PhotorealSceneData) =>
+    bounds && [...bounds.min.map((v, i) => v + anchor[i]), ...bounds.max.map((v, i) => v + anchor[i])];
+
+  it('copies only the groups that changed since the scene the worker holds (#12593)', () => {
+    const pieces = [triangle(1, [0, 0, 0], grey), triangle(2, [10, 0, 0], red), triangle(3, [20, 0, 0], red)];
+    const held = collectPhotorealScene(sourceOf(pieces));
+    const hidden = { hiddenIds: new Set([3]) };
+    const next = collectPhotorealScene(sourceOf(pieces), hidden, held);
+    assert.equal(next.anchor, held.anchor, 'a nearby centre keeps the anchor');
+    const greyId = fresh(held).find((g) => g.material.color === grey)?.id;
+    assert.deepEqual(next.groups.filter((g) => !isFreshGroup(g)).map((g) => g.id), [greyId]);
+    assert.deepEqual(fresh(next).map((g) => g.material.color), [red]);
+
+    const cold = collectPhotorealScene(sourceOf(pieces), hidden);
+    assert.equal(next.triangles, cold.triangles);
+    assert.equal(next.signature, cold.signature);
+    const [reused, built] = [worldBounds(next), worldBounds(cold)];
+    assert.ok(reused && built, 'both scenes have bounds');
+    assert.equal(reused.length, 6);
+    reused.forEach((v, i) => assert.ok(Math.abs(v - built[i]) < 1e-4, `bounds ${v} vs ${built[i]}`));
+  });
+
+  it('copies a group whose vertices were mirrored in place (#12593)', () => {
+    // Two sign flips used to cancel in the FNV hash, so the old mesh was kept.
+    const wall = triangle(1, [0, 0, 0], grey);
+    const held = collectPhotorealScene(sourceOf([wall, triangle(2, [10, 0, 0], red)]));
+    const mirrored = { ...wall, positions: Float32Array.from(wall.positions, (v, i) => (i === 3 || i === 7 ? -v : v)) };
+    const next = collectPhotorealScene(sourceOf([mirrored, triangle(2, [10, 0, 0], red)]), {}, held);
+    assert.deepEqual(fresh(next).map((g) => g.material.color), [grey]);
+  });
+
+  it('re-anchors and copies everything when the scene moves far away (#12593)', () => {
+    const held = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey)]));
+    const moved = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey), triangle(2, [5000, 0, 0], red)]), {}, held);
+    assert.notEqual(moved.anchor, held.anchor);
+    assert.equal(fresh(moved).length, moved.groups.length);
+  });
+
+  it('consumes iterateFlatMeshData + iterateInstancedPieces without materializing via iterateMeshData (#12881)', async () => {
+    const flat = triangle(1, [0, 0, 0], grey);
+    const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
+    const tplNormals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+    const tplIndices = new Uint32Array([0, 1, 2]);
+    // 90° rotation about X: (x, y, z) -> (x, -z, y), translated to (10, 20, 30)
+    // Rotates [0, 0, 1] normals to [0, -1, 0] so an untransformed normal copy fails.
+    const linear = [1, 0, 0, 0, 0, 1, 0, -1, 0] as const;
+    const origin = [10, 20, 30] as const;
+    let currentOrigin: readonly [number, number, number] = origin;
+
+    const directSource = {
+      iterateMeshData() {
+        throw new Error('iterateMeshData must not be called when direct flat + instanced iterators exist');
+      },
+      *iterateFlatMeshData() {
+        yield flat;
+      },
+      *iterateInstancedPieces() {
+        yield {
+          expressId: 2,
+          modelIndex: 0,
+          templateIndex: 0,
+          byteOffset: 0,
+          positions: tplPositions,
+          normals: tplNormals,
+          indices: tplIndices,
+          linear,
+          origin: currentOrigin,
+          color: red,
+          occurrenceKey: '2:inst:0:0',
+          appearanceStyleId: 37,
+        };
+      },
+    };
+
+    const materializedInst = triangle(2, [0, 0, 0], red, {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 0, 2]),
+      normals: new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0]),
+      indices: tplIndices,
+      origin: [...origin],
+    });
+    const expected = collectPhotorealScene(sourceOf([flat, materializedInst]));
+    const actual = collectPhotorealScene(directSource);
+
+    assert.equal(actual.pieces, 2);
+    assert.equal(actual.triangles, 2);
+    assert.deepEqual(actual.anchor, expected.anchor);
+    assert.deepEqual(actual.bounds, expected.bounds);
+    assert.deepEqual(
+      fresh(actual).map((g) => Array.from(g.positions)),
+      fresh(expected).map((g) => Array.from(g.positions)),
+    );
+    assert.deepEqual(
+      fresh(actual).map((g) => Array.from(g.normals)),
+      fresh(expected).map((g) => Array.from(g.normals)),
+    );
+
+    // Unchanged walk short-circuits via signature without rebuilding.
+    assert.equal(await collectPhotorealSceneAsync(directSource, {}, { unchangedFrom: actual.signature }), null);
+
+    const polished = collectPhotorealScene(directSource, {
+      surfaceOptics: (id, style) => id === 2 && style === 37
+        ? { SurfaceColour: [1, 0, 0], ReflectionColour: 0.2 } : undefined,
+    });
+    assert.notEqual(polished.signature, actual.signature); // #12436
+    assert.equal(fresh(polished).find(g => g.material.surfaceOptics)?.material.surfaceOptics?.ReflectionColour, 0.2);
+
+    // Moving the instance origin changes the signature and triggers a rebuild.
+    currentOrigin = [15, 20, 30];
+    const moved = await collectPhotorealSceneAsync(directSource, {}, { unchangedFrom: actual.signature });
+    assert.ok(moved && moved.signature !== actual.signature);
+
+    // Visibility filters apply to instanced pieces too.
+    assert.equal(collectPhotorealScene(directSource, { hiddenIds: new Set([2]) }).pieces, 1);
+    assert.equal(collectPhotorealScene(directSource, { isolatedIds: new Set([2]) }).pieces, 1);
+    assert.equal(collectPhotorealScene(directSource, { ownerType: (id) => (id === 2 ? 'IfcSpace' : undefined) }).pieces, 1);
   });
 });

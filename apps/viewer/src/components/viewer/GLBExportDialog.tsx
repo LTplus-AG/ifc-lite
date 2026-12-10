@@ -17,11 +17,9 @@
  */
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Download } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -42,6 +40,12 @@ import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { exportableModels } from '@/lib/export/capture-export';
 import { useTranslation } from '@/i18n';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
+import {
+  ExportModelSelectRow,
+  ExportSwitchRow,
+  ExportTriggerButton,
+  useSelectedExportModel,
+} from './export-dialog-controls';
 type ColorSource = 'rendering' | 'shading';
 
 interface GLBExportDialogProps {
@@ -58,7 +62,6 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
   // STEP store.
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
 
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [colorSource, setColorSource] = useState<ColorSource>('rendering');
   const [visibleOnly, setVisibleOnly] = useState(false);
   const [includeMetadata, setIncludeMetadata] = useState(true);
@@ -84,24 +87,7 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
 
     return list;
   }, [models, legacyGeometryResult, t]);
-
-  // Default to the first model in the list whenever the menu opens.
-  useEffect(() => {
-    if (modelList.length > 0 && !selectedModelId) {
-      setSelectedModelId(modelList[0].id);
-    }
-  }, [modelList, selectedModelId]);
-
-  const selectedModel = useMemo(() => {
-    if (selectedModelId === '__legacy__' && legacyGeometryResult) {
-      return {
-        id: '__legacy__',
-        name: t('geometryExport.shared.currentModelFallbackName'),
-        geometryResult: legacyGeometryResult,
-      };
-    }
-    return modelList.find((m) => m.id === selectedModelId);
-  }, [modelList, selectedModelId, legacyGeometryResult, t]);
+  const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
     // #8415: the dialog can stay open while the selected model changes kernels.
@@ -188,50 +174,27 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
 
   return (
     <ExportDialogShell
-      trigger={
-        trigger || (
-          <Button variant="outline" size="sm">
-            <Download className="h-4 w-4 mr-2" />
-            {t('geometryExport.glb.triggerButton')}
-          </Button>
-        )
-      }
+      trigger={trigger || <ExportTriggerButton label={t('geometryExport.glb.triggerButton')} />}
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.glb.dialogTitle')}
       description={t('geometryExport.glb.dialogDescription')}
-      cancelLabel={t('geometryExport.glb.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.glb.exportButton')}
       exportingLabel={t('geometryExport.glb.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('geometryExport.glb.successTitle')}
-      errorTitle={t('geometryExport.glb.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={filenamePreview}
       exportDisabled={!selectedModel?.geometryResult}
       onExport={handleExport}
     >
-      {/* Model selector — only shown when multiple are loaded */}
-      {modelList.length > 1 && (
-        <div className="flex items-center gap-4">
-          <Label className="w-32">{t('geometryExport.glb.modelLabel')}</Label>
-          <Select value={selectedModelId} onValueChange={setSelectedModelId}>
-            <SelectTrigger>
-              <SelectValue placeholder={t('geometryExport.glb.selectModelPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent>
-              {modelList.map((m) => {
-                const maxLen = 32;
-                const displayName =
-                  m.name.length > maxLen ? m.name.slice(0, maxLen) + '…' : m.name;
-                return (
-                  <SelectItem key={m.id} value={m.id} title={m.name}>
-                    {displayName}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+      <ExportModelSelectRow
+        models={modelList}
+        value={selectedModelId}
+        onValueChange={setSelectedModelId}
+        label={t('common.model')}
+        placeholder={t('geometryExport.glb.selectModelPlaceholder')}
+      />
 
       {/* Colour source */}
       <div className="flex items-start gap-4">
@@ -266,38 +229,24 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
         <span className="text-xs text-muted-foreground">{t('geometryExport.glb.fileExtension')}</span>
       </div>
 
-      {/* Visible only */}
-      <div className="flex items-center justify-between">
-        <div>
-          <Label>{t('geometryExport.glb.visibleOnlyLabel')}</Label>
-          <p className="text-xs text-muted-foreground">
-            {t('geometryExport.glb.visibleOnlyHint')}
-          </p>
-        </div>
-        <Switch checked={visibleOnly} onCheckedChange={setVisibleOnly} />
-      </div>
-
-      {/* Include metadata */}
-      <div className="flex items-center justify-between">
-        <div>
-          <Label>{t('geometryExport.glb.includeMetadataLabel')}</Label>
-          <p className="text-xs text-muted-foreground">
-            {t('geometryExport.glb.includeMetadataHint')}
-          </p>
-        </div>
-        <Switch checked={includeMetadata} onCheckedChange={setIncludeMetadata} />
-      </div>
-
-      {/* Lit materials */}
-      <div className="flex items-center justify-between">
-        <div>
-          <Label>{t('geometryExport.glb.litLabel')}</Label>
-          <p className="text-xs text-muted-foreground">
-            {t('geometryExport.glb.litHint')}
-          </p>
-        </div>
-        <Switch checked={lit} onCheckedChange={setLit} />
-      </div>
+      <ExportSwitchRow
+        label={t('geometryExport.glb.visibleOnlyLabel')}
+        hint={t('geometryExport.glb.visibleOnlyHint')}
+        checked={visibleOnly}
+        onCheckedChange={setVisibleOnly}
+      />
+      <ExportSwitchRow
+        label={t('geometryExport.glb.includeMetadataLabel')}
+        hint={t('geometryExport.glb.includeMetadataHint')}
+        checked={includeMetadata}
+        onCheckedChange={setIncludeMetadata}
+      />
+      <ExportSwitchRow
+        label={t('geometryExport.glb.litLabel')}
+        hint={t('geometryExport.glb.litHint')}
+        checked={lit}
+        onCheckedChange={setLit}
+      />
     </ExportDialogShell>
   );
 }

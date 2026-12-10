@@ -10,7 +10,7 @@ use ifc_lite_core::EntityDecoder;
 use rustc_hash::FxHashMap;
 
 use crate::prepass::{collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, Span};
-use crate::style::{GeometryStyleInfo, SpecularMaterial};
+use crate::style::{GeometryStyleInfo, SpecularMaterial, SurfaceOptics};
 
 /// Pre-resolved styled maps: `(orphan id -> rgba, geometry id -> style info)`.
 pub type StyleSeeds = (FxHashMap<u32, [f32; 4]>, FxHashMap<u32, GeometryStyleInfo>);
@@ -54,6 +54,81 @@ pub fn resolve_styled_items_into(
     }
 }
 
+/// Parallel native variant of [`resolve_styled_items_into`] for non-deferred
+/// prepasses with thousands of `IfcStyledItem` records (e.g. Holter 92k, O-S1-BWK 26k).
+/// Resolves contiguous file-order chunks in parallel and merges in chunk order
+/// with identical precedence (orphan last-wins, geometry first-wins), returning
+/// any refused record ids so the caller can replay their diagnostic recording.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub fn resolve_styled_items_parallel<'c>(
+    styled_items: &[Span],
+    make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,
+) -> (StyleSeeds, Vec<u32>) {
+    use rayon::prelude::*;
+    const CHUNK_SIZE: usize = 2048;
+    let chunks: Vec<_> = styled_items
+        .par_chunks(CHUNK_SIZE)
+        .map(|chunk| {
+            let mut dec = make_decoder();
+            let mut orphan = FxHashMap::default();
+            let mut geom = FxHashMap::default();
+            let mut deferred = Vec::new();
+            resolve_styled_items_into(chunk, &mut dec, false, &mut orphan, &mut geom, &mut deferred);
+            let refused = dec.refused_record_ids();
+            (orphan, geom, refused)
+        })
+        .collect();
+    let mut orphan_all = FxHashMap::default();
+    let mut geom_all = FxHashMap::default();
+    let mut refused_all = Vec::new();
+    for (orphan, geom, refused) in chunks {
+        orphan_all.extend(orphan);
+        for (id, info) in geom {
+            geom_all.entry(id).or_insert(info);
+        }
+        refused_all.extend(refused);
+    }
+    ((orphan_all, geom_all), refused_all)
+}
+
+/// Native helper: resolve `PrepassSpans` with parallel styled-item resolution
+/// when non-deferred and large, otherwise delegate straight to `resolve_prepass`.
+#[inline(always)]
+pub(crate) fn resolve_prepass_native<'c>(
+    spans: &mut crate::prepass::PrepassSpans,
+    decoder: &mut EntityDecoder<'c>,
+    defer_attached_styles: bool,
+    make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,
+) -> crate::prepass::ResolvedPrepass {
+    let opts = crate::prepass::ResolveOptions {
+        collect_indexed_colour_full: true,
+        defer_attached_styles,
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (saved_styled, seeds) = if !defer_attached_styles
+        && spans.styled_items.len() > 2048
+        && rayon::current_num_threads() > 1
+    {
+        let styled = std::mem::take(&mut spans.styled_items);
+        let (seeds, refused) = resolve_styled_items_parallel(&styled, make_decoder);
+        for id in refused { let _ = decoder.refuse_record(id); }
+        (Some(styled), Some(seeds))
+    } else {
+        (None, None)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (saved_styled, seeds): (Option<Vec<Span>>, Option<StyleSeeds>) = {
+        let _ = make_decoder;
+        (None, None)
+    };
+    let resolved = crate::prepass::resolve_prepass_with_style_seeds(spans, decoder, opts, seeds);
+    if let Some(styled) = saved_styled {
+        spans.styled_items = styled;
+    }
+    resolved
+}
+
 
 /// IFC-authored metallic/roughness per styled geometry item (#5582), keyed
 /// exactly like the colour index [`resolve_styled_items_into`] builds: the
@@ -68,31 +143,51 @@ pub fn resolve_styled_items_into(
 ///
 /// A separate pass instead of a field on `GeometryStyleInfo` / `ResolvedPrepass`
 /// so this crate's public structs stay unchanged (semver-additive, #5582).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_geometry_finishes(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, SpecularMaterial> {
-    let mut finishes: FxHashMap<u32, SpecularMaterial> = FxHashMap::default();
-    let mut claimed_without_finish: rustc_hash::FxHashSet<u32> = Default::default();
+    resolve_geometry_style_values(styled_items, decoder, crate::style::extract_surface_style_specular)
+}
+
+/// Authored SurfaceColour and optical terms of each winning styled item.
+/// A later style cannot supply optics when the winning style has none.
+pub fn resolve_geometry_optics(
+    styled_items: &[Span],
+    decoder: &mut EntityDecoder,
+) -> FxHashMap<u32, ([f32; 3], SurfaceOptics)> {
+    let mut values = resolve_geometry_style_values(styled_items, decoder, crate::style::read_surface_style_optics);
+    values.retain(|_, (_, optics)| *optics != SurfaceOptics::default());
+    values
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn resolve_geometry_style_values<T: Default>(
+    styled_items: &[Span],
+    decoder: &mut EntityDecoder,
+    read: fn(u32, &mut EntityDecoder) -> Option<T>,
+) -> FxHashMap<u32, T> {
+    let mut values = FxHashMap::default();
+    let mut claimed_without_surface: rustc_hash::FxHashSet<u32> = Default::default();
     for &(id, start, end) in styled_items {
         let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else { continue };
         let Some(geometry_id) = styled_item.get_ref(0) else { continue };
-        if finishes.contains_key(&geometry_id) || claimed_without_finish.contains(&geometry_id) {
+        if values.contains_key(&geometry_id) || claimed_without_surface.contains(&geometry_id) {
             continue;
         }
         match surface_style_from_styled_item(&styled_item, decoder) {
             Some((style_id, _)) => {
-                let finish = crate::style::extract_surface_style_specular(style_id, decoder).unwrap_or_default();
-                finishes.insert(geometry_id, finish);
+                values.insert(geometry_id, read(style_id, decoder).unwrap_or_default());
             }
             // A fill-only style claims the colour but has no rendering finish.
             None if extract_style_info_from_styled_item(&styled_item, decoder).is_some() => {
-                claimed_without_finish.insert(geometry_id);
+                claimed_without_surface.insert(geometry_id);
             }
             None => {}
         }
     }
-    finishes
+    values
 }
 
 /// [`crate::prepass::flat_styles_rgba8`] with the (dominant) geometry-style

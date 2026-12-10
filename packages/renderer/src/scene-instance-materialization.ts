@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import type { SceneInstancedPiece } from './scene-contents.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
-interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number }
+interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {
   const anchorOffset = (b / INSTANCE_STRIDE_BYTES) * 3;
@@ -18,6 +19,54 @@ export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [numbe
   const m13 = canonical ? anchors[anchorOffset + 1] : raw13;
   const m14 = canonical ? anchors[anchorOffset + 2] : raw14;
   return [m12, m13, m14];
+}
+
+/**
+ * Walk every unsuppressed instanced occurrence without allocating world-space
+ * position/normal copies (#12881). Consumers transform template-local vertices
+ * on demand using `linear` and `origin`.
+ */
+export function* iterateInstancedPieces(
+  entityMap: ReadonlyMap<number, readonly Occurrence[]>,
+  templates: readonly (Template | undefined)[],
+  suppressed: { has(id: number): boolean },
+): IterableIterator<SceneInstancedPiece> {
+  const views: (DataView | undefined)[] = [];
+  for (const [expressId, occ] of entityMap) {
+    if (occ.length === 0 || suppressed.has(expressId)) continue;
+    for (const o of occ) {
+      const tpl = templates[o.templateIndex];
+      if (!tpl || tpl.positions.length === 0) continue;
+      let dv = views[o.templateIndex];
+      if (!dv || dv.buffer !== tpl.instanceData) {
+        dv = new DataView(tpl.instanceData);
+        views[o.templateIndex] = dv;
+      }
+      const b = o.byteOffset;
+      const linear: readonly [number, number, number, number, number, number, number, number, number] = [
+        dv.getFloat32(b + 0, true), dv.getFloat32(b + 4, true), dv.getFloat32(b + 8, true),
+        dv.getFloat32(b + 16, true), dv.getFloat32(b + 20, true), dv.getFloat32(b + 24, true),
+        dv.getFloat32(b + 32, true), dv.getFloat32(b + 36, true), dv.getFloat32(b + 40, true),
+      ];
+      const origin = occurrenceOrigin(tpl, b, dv);
+      const occurrenceKey = `${expressId}:inst:${o.templateIndex}:${o.byteOffset}`;
+      yield {
+        expressId,
+        modelIndex: tpl.modelIndex,
+        templateIndex: o.templateIndex,
+        byteOffset: o.byteOffset,
+        positions: tpl.positions,
+        normals: tpl.normals,
+        indices: tpl.indices,
+        linear,
+        origin,
+        color: o.originalColor,
+        occurrenceKey,
+        ...(o.itemId !== undefined ? { geometryItemId: o.itemId } : {}),
+        ...(o.appearanceStyleId !== undefined ? { appearanceStyleId: o.appearanceStyleId } : {}),
+      };
+    }
+  }
 }
 
 /** CPU expansion retains the canonical f64 occurrence anchor rather than
@@ -71,6 +120,7 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       // and carry its model-scoped slot onto the materialized occurrence.
       const indices = tpl.indices;
       out.push({ expressId, modelIndex: tpl.modelIndex, positions, normals, indices, color, origin: [m12, m13, m14], occurrenceKey, ...item,
+        appearanceStyleId: o.appearanceStyleId,
         appearanceSource: { kind: 'canonical-item', indices, sourceIndices: indices } });
     }
     return out.length > 0 ? out : undefined;
@@ -108,7 +158,7 @@ export function materializeShardOccurrences(
       const originalColor: [number, number, number, number] = [view.getFloat32(at, true), view.getFloat32(at + 4, true),
         view.getFloat32(at + 8, true), view.getFloat32(at + 12, true)];
       const occurrences = byEntity.get(entityId) ?? [];
-      occurrences.push({ templateIndex: slot, byteOffset, originalColor, itemId: t.itemIds?.[i] || undefined });
+      occurrences.push({ templateIndex: slot, byteOffset, originalColor, itemId: t.itemIds?.[i] || undefined, appearanceStyleId: t.appearanceStyleIds?.[i] || undefined });
       byEntity.set(entityId, occurrences);
     }
   });

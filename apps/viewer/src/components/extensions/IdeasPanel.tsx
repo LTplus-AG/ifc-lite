@@ -19,7 +19,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { ArrowRight, Lightbulb, MessageSquarePlus, Sparkles, Wrench } from 'lucide-react';
+import { ArrowRight, Lightbulb, MessageSquarePlus, Wrench, RefreshCw } from 'lucide-react';
 import {
   STARTER_IDEAS,
   type AuthoringPlan,
@@ -203,7 +203,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
           }}
           aria-label={t('extensionsPanels.ideasPanel.remineAriaLabel')}
         >
-          <Sparkles className="mr-1 h-3.5 w-3.5" />
+          <RefreshCw className="mr-1 h-3.5 w-3.5" />
           {t('extensionsPanels.ideasPanel.remineButton')}
         </Button>
       </div>

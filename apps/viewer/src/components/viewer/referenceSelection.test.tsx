@@ -224,3 +224,40 @@ test('#9232 a refused Select click breaks the double-click chain so Ctrl still t
     assert.deepEqual(f.calls.toggled, [19], 'a refused middle click must not turn Ctrl-click into a double-click');
   } finally { Date.now = dateNow; unregister(); }
 });
+
+test('#12878 non-visual updateModel metadata writes preserve an in-flight Select pick while pick-relevant model changes still invalidate it', async () => {
+  for (const kind of ['spatial-index', 'source-hash', 'collapsed'] as const) {
+    const f = await fixture();
+    f.setReferencePick(async () => null);
+    let resolveIfc!: (hit: PickResult | null) => void;
+    f.ctx.renderer.pick = (() => new Promise<PickResult | null>((yes) => { resolveIfc = yes; })) as Renderer['pick'];
+    const job = handleSelectionClick(f.ctx, clickEvent());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const model = useViewerStore.getState().models.get('model-0')!;
+    if (kind === 'spatial-index') useViewerStore.getState().updateModel('model-0', { ifcDataStore: model.ifcDataStore });
+    if (kind === 'source-hash') useViewerStore.getState().updateModel('model-0', { sourceContentHash: 'sha256:abc' });
+    if (kind === 'collapsed') useViewerStore.getState().updateModel('model-0', { collapsed: !model.collapsed });
+    resolveIfc({ expressId: 19, modelIndex: 0 });
+    await job;
+    assert.equal(f.calls.selected.at(-1)?.expressId, 19, `non-visual model update (${kind}) must not drop in-flight pick`);
+    useViewerStore.setState({ appearanceReferences: new Map(), referenceUndo: [], referenceRedo: [], selectedEntityId: null });
+  }
+
+  for (const kind of ['visible', 'restore-pending', 'id-offset', 'geometry', 'remove'] as const) {
+    const f = await fixture();
+    f.setReferencePick(async () => null);
+    let resolveIfc!: (hit: PickResult | null) => void;
+    f.ctx.renderer.pick = (() => new Promise<PickResult | null>((yes) => { resolveIfc = yes; })) as Renderer['pick'];
+    const job = handleSelectionClick(f.ctx, clickEvent());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (kind === 'visible') useViewerStore.getState().updateModel('model-0', { visible: false });
+    if (kind === 'restore-pending') useViewerStore.getState().updateModel('model-0', { geometryRestorePending: true });
+    if (kind === 'id-offset') useViewerStore.getState().updateModel('model-0', { idOffset: 100 });
+    if (kind === 'geometry') useViewerStore.getState().updateModel('model-0', { geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, hasLargeCoordinates: false } } });
+    if (kind === 'remove') useViewerStore.setState({ models: new Map() });
+    resolveIfc({ expressId: 19, modelIndex: 0 });
+    await job;
+    assert.deepEqual(f.calls.selected, [], `pick-relevant model change (${kind}) must invalidate in-flight pick`);
+    useViewerStore.setState({ appearanceReferences: new Map(), referenceUndo: [], referenceRedo: [], selectedEntityId: null });
+  }
+});

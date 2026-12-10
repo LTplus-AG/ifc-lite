@@ -114,10 +114,10 @@ export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
                     <span className="ml-1 text-2xs text-muted-foreground">{t('sectionPlanes.views.planeCount', { count: cut.planes.length })}</span>
                   </button>
                 )}
-                <button type="button" title={t('sectionPlanes.views.renameTitle')} aria-label={t('sectionPlanes.views.renameTitle')} onClick={() => setRenaming({ id: cut.id, text: cut.name })} className={ICON_BUTTON}>
+                <button type="button" title={t('common.rename')} aria-label={t('common.rename')} onClick={() => setRenaming({ id: cut.id, text: cut.name })} className={ICON_BUTTON}>
                   <Pencil aria-hidden className="h-3 w-3" />
                 </button>
-                <button type="button" title={t('sectionPlanes.views.deleteTitle')} aria-label={t('sectionPlanes.views.deleteTitle')} onClick={() => removeSavedSectionCut(cut.id)} className={ICON_BUTTON}>
+                <button type="button" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => removeSavedSectionCut(cut.id)} className={ICON_BUTTON}>
                   <Trash2 aria-hidden className="h-3 w-3" />
                 </button>
               </li>

@@ -900,7 +900,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1073,7 +1073,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1125,6 +1125,8 @@ jobs:
             packages/*/pkg-diff
             packages/*/pkg-rhino
             packages/*/pkg-geoparquet
+            packages/*/pkg-semantic
+            packages/*/pkg-render-optics
           retention-days: 1
           if-no-files-found: error
 
@@ -1190,7 +1192,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1355,7 +1357,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1550,7 +1552,9 @@ jobs:
     name: Typecheck
     needs: [changes, build]
     if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true'
-    # tsc is not CPU-bound; the free 2-core runner is fine and costs nothing.
+    # TypeScript 7 (scripts/tsc7.mjs) on every program. A TS7 shadow of the
+    # apps, package test programs and typecheck:tail matched TS6's diagnostics
+    # in 166 runs (2026-11-30 to 2026-12-06). Builds and emit stay on TS6.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:
@@ -1559,7 +1563,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1579,46 +1583,9 @@ jobs:
       # commit. `--only` typechecks against the artifact instead, the same move
       # node-tests made for `test`. A dist missing from the artifact fails tsc
       # loudly; it cannot pass vacuously.
-      # The viewer program alone reaches ~4.8 GB heap (11.3k files, 1.15M types,
-      # measured 2026-11-03), past Node's ~4.2 GB default, so tsc ran out of memory
-      # on hosted runners. Hosted runners have 16 GB.
+      # Memory: tsc7.mjs caps each program (the viewer peaks at ~6.3 GB RSS), as
+      # turbo runs the viewer and viewer-embed programs side by side on 16 GB.
       - run: pnpm typecheck:ci
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-
-  # SHADOW: the native TypeScript 7 compiler on the Typecheck lane's programs
-  # (apps, package test programs, typecheck:tail), diffed against TS6 by error
-  # location (scripts/typecheck-native-shadow.mjs).
-  # Report only: continue-on-error, absent from the aggregate's `needs:`, and
-  # not a ruleset or Mergify context. The required Typecheck stays on TS6.
-  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal from it.
-  typecheck-native:
-    name: Typecheck (TS7 shadow)
-    needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true'
-    continue-on-error: true
-    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: false
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
-      - name: Restore pnpm store
-        if: github.ref != 'refs/heads/main'
-        uses: ./.github/actions/restore-pnpm-store
-      - run: pnpm install --frozen-lockfile
-      - name: Download build artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: build-output
-          path: packages
-      - run: pnpm typecheck:native
 
   lint:
     name: Lint
@@ -1645,7 +1612,7 @@ jobs:
           # than passing, so a depth guess would turn into a flaky red.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1760,7 +1727,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -2016,7 +1983,7 @@ jobs:
           persist-credentials: false
           # HEAD is the PR merge commit; HEAD^1 is the base tip the diff is taken against.
           fetch-depth: 2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # The entry status again, from this job's own inputs: a re-run of this
@@ -2051,7 +2018,7 @@ jobs:
         run: node scripts/ci-viewer-select.mjs --select "$RUNNER_TEMP/viewer-selection"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.select.outputs.run == 'true'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.select.outputs.run == 'true'
         with:
           node-version: 22
@@ -2148,7 +2115,7 @@ jobs:
           # which is the failure mode this repo's gates exist to prevent.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -2584,7 +2551,7 @@ jobs:
   scripts-tests:
     name: Node scripts tests (shard ${{ matrix.shard }}/2)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
@@ -2613,7 +2580,7 @@ jobs:
           # gate refuses on a depth-1 clone. See the same note in node-guards.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -2789,7 +2756,7 @@ jobs:
           # Preserve the original checkout contract in both split jobs.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -2999,7 +2966,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -3074,7 +3041,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -3125,7 +3092,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -3294,7 +3261,7 @@ jobs:
           fetch-depth: 2
           lfs: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         timeout-minutes: 1
         with:
           node-version: 22
@@ -3308,7 +3275,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.plan.outputs.run == 'true'
         timeout-minutes: 1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.plan.outputs.run == 'true'
         timeout-minutes: 2
         with:
@@ -3736,7 +3703,7 @@ jobs:
         run: node scripts/ci-rust-metrics.mjs retained-browser-boundary command node scripts/retained-browser-runtime-tests.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.leg == 'cli'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.leg != 'browser'
         with:
           node-version: 22
@@ -4264,7 +4231,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -4314,7 +4281,7 @@ jobs:
           lfs: false
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -4340,7 +4307,7 @@ jobs:
   docs-site:
     name: Docs site build (mkdocs --strict)
     needs: changes
-    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     # Build declarations and the searchable reference before MkDocs; no Rust setup is needed.
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -4470,7 +4437,7 @@ jobs:
             /AGENTS.md
             /**/AGENTS.md
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check AGENTS.md size and line length
@@ -4519,7 +4486,7 @@ jobs:
         with:
           lfs: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check the license-header classifier's own regressions
@@ -4588,7 +4555,7 @@ jobs:
           lfs: false
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # The guard's own tests run FIRST: a broken detector must fail here rather
@@ -4646,7 +4613,7 @@ jobs:
         with:
           lfs: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Setup Rust (pinned by rust-toolchain.toml)
@@ -4710,7 +4677,7 @@ jobs:
         with:
           lfs: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # Fails the job when `build-checks` produced no measurement: a gate that cannot
@@ -4828,7 +4795,7 @@ jobs:
         with:
           lfs: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # A version-only diff can still need this: it catches a release whose

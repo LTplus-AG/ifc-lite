@@ -137,7 +137,9 @@ pub struct ResolvedPrepass {
     pub deferred_attached_styled_spans: Vec<(usize, usize)>,
 }
 
-pub use crate::prepass_styled::{resolve_geometry_finishes, resolve_styled_items_into, StyleSeeds};
+pub use crate::prepass_styled::{
+    resolve_geometry_finishes, resolve_geometry_optics, resolve_styled_items_into, StyleSeeds,
+};
 
 /// THE canonical post-scan resolution (file-order, first-wins precedence).
 pub fn resolve_prepass(
@@ -151,6 +153,7 @@ pub fn resolve_prepass(
 /// [`resolve_prepass`] with PRE-RESOLVED styled maps (sharded pre-pass). Seeds
 /// MUST install before the material/void loops: the material chain consults
 /// `orphan_styled_items` — injecting after loses material-dependent styles.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_prepass_with_style_seeds(
     spans: &PrepassSpans,
     decoder: &mut EntityDecoder,

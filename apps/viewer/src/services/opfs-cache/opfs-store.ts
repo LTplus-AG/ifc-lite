@@ -23,6 +23,8 @@ import { PER_ENTRY_MAX_BYTES } from '../ifc-cache.js';
 import {
   computeHeadHash,
   entryDirName,
+  OPFS_CACHE_ROOT_DIR,
+  OPFS_GENERATION_LOCK_PREFIX,
   type OpfsManifest,
   type OpfsManifestEntry,
 } from './opfs-format.js';
@@ -37,6 +39,10 @@ export interface OpfsStreamingRead {
   gpu: Promise<ArrayBuffer | null>;
   meta: Promise<ArrayBuffer | null>;
   source: Promise<ArrayBuffer | null>;
+}
+
+export interface RetainedOpfsRead extends OpfsStreamingRead {
+  release(): void;
 }
 
 export function isOpfsAvailable(): boolean {
@@ -286,9 +292,33 @@ export async function lookupOpfsSnapshot(opts: {
   return { entry, matchTier: entry.lastModified > 0 && entry.lastModified === file.lastModified ? 'mtime-head' : 'sampled' };
 }
 
-/** Open a pipelined zero-copy OPFS read for a matched entry. */
-export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): OpfsStreamingRead {
-  return client.readSnapshotFiles(entry.dirName);
+/** Retain the generation before starting the pipelined zero-copy read. */
+export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): RetainedOpfsRead {
+  const lease = new Promise<(() => void) | null>((ready) => {
+    // Acquisitions take the same origin lock as eviction. Once the shared
+    // generation lock is held, release the origin lock so reads can proceed.
+    void navigator.locks.request(OPFS_CACHE_ROOT_DIR, () => new Promise<void>((acquired, reject) => {
+      void navigator.locks.request(OPFS_GENERATION_LOCK_PREFIX + entry.dirName, { mode: 'shared' }, () =>
+        new Promise<void>(release => {
+          ready(release);
+          acquired();
+        }),
+      ).catch(reject);
+    })).catch(error => {
+      console.warn('[OPFS Cache] generation retention failed:', error);
+      ready(null);
+    });
+  });
+  const stream = lease.then(release => release ? client.readSnapshotFiles(entry.dirName) : null).catch(error => {
+    console.warn('[OPFS Cache] retained snapshot read failed:', error);
+    return null;
+  });
+  return {
+    gpu: stream.then(read => read?.gpu ?? null),
+    meta: stream.then(read => read?.meta ?? null),
+    source: stream.then(read => read?.source ?? null),
+    release: () => { void lease.then(release => release?.()); },
+  };
 }
 
 export function readOpfsCpuFile(entry: OpfsManifestEntry): Promise<ArrayBuffer | null> {

@@ -6,6 +6,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
+import { recordOpfsEntityTranslation, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { emptyPlacementState, importPlacements } from './state';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from './selection-bounds';
 
@@ -26,4 +27,28 @@ it('frames the placed building shell while excluding the site extent (#4226)', (
   const site = { ...wall, expressId: 2, ifcType: 'IfcSite', origin: [500, 0, 0] as [number, number, number] };
   assert.deepEqual(placedBoundsExcludingTypes([wall, site], new Set(['IfcSite'])),
     { min: { x: 100_000, y: 100, z: 0 }, max: { x: 100_002, y: 102, z: 0 } });
+});
+
+it('#12980 frames a cached flat wall in the placed render frame without reading triangles', t => {
+  const before = useViewerStore.getState();
+  t.after(() => useViewerStore.setState(before, true));
+  const model = fixtureModel('m', { idOffset: 1_000_000, entities: [{ expressId: 1, type: 'IfcWall' }] });
+  const store = model.ifcDataStore!;
+  const shiftedBounds = { min: { x: 1, y: 2, z: 3 }, max: { x: 3, y: 4, z: 3 } };
+  const coordinateInfo = {
+    shiftedBounds, originalBounds: shiftedBounds, hasLargeCoordinates: true,
+    originShift: { x: 100, y: 0, z: 200 }, wasmRtcOffset: { x: 900, y: 1700, z: 3000 },
+  };
+  setOpfsAnalysisBacking(store, {
+    flatEvidence: [{ expressId: 1, geometryAabb: { min: [1001, 3002, -1497], max: [1003, 3004, -1497] } }],
+    readMeshes: async () => assert.fail('framing does not read triangles'),
+  });
+  useViewerStore.setState({
+    ...fixtureModels({ ...model, geometryResult: { meshes: [], coordinateInfo, totalVertices: 3, totalTriangles: 1 } }),
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([['m', { translation: [10, 20, 30], locked: false }]])),
+  });
+  recordOpfsEntityTranslation(store, 1_000_001, [2, 3, 4]);
+  const lookup = createPlacedEntityBoundsLookup([]);
+  assert.deepEqual(lookup(1_000_001), { min: { x: 13, y: 35, z: -13 }, max: { x: 15, y: 37, z: -13 } });
+  assert.equal(lookup(1_000_002), null);
 });

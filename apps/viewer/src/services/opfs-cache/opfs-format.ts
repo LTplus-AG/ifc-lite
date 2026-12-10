@@ -23,6 +23,7 @@ export const OPFS_MANIFEST_FILE = 'manifest.json';
 
 /** Bump on any incompatible change to OPFS directory or binary file layout. */
 export const OPFS_SNAPSHOT_FORMAT_VERSION = 2;
+export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"
 export const GPU_MAGIC = 0x50474649;  // "IFGP"

@@ -14,7 +14,7 @@ import {
   snapshotTypeIndex, subscribeSnapshotTypeIndex,
 } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
-import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { computeHeadHash, OPFS_GENERATION_LOCK_PREFIX, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cache/opfs-io.worker.js';
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
@@ -86,7 +86,14 @@ it('#12980 a warm replacement preserves the open visibility index on refusal and
   replace(globalThis, 'Worker', SnapshotWorker);
   replace(navigator, 'gpu', {});
   replace(navigator, 'storage', { getDirectory() {} });
-  replace(navigator, 'locks', { request() {} });
+  const held = new Set<string>();
+  replace(navigator, 'locks', {
+    async request(name: string, options: object | (() => Promise<void>), callback?: () => Promise<void>) {
+      if (!name.startsWith(OPFS_GENERATION_LOCK_PREFIX)) return (typeof options === 'function' ? options : callback!)();
+      held.add(name);
+      try { return await callback!(); } finally { held.delete(name); }
+    },
+  });
 
   const preparePicking = t.mock.fn(async () => true);
   const device = {}, pipeline = {};
@@ -179,5 +186,7 @@ END-ISO-10303-21;`;
     }
     assert.equal(snapshotTypeIndex(), originalIndex, 'the open model keeps its acknowledged visibility index');
   }
+  await Promise.resolve();
+  assert.equal(held.size, 0, 'unadopted reads release their generation locks');
   assert.equal(preparePicking.mock.callCount(), 1, 'World View compatibility is checked before the GPU-only path');
 });

@@ -49,6 +49,7 @@ import { unionEntityBounds } from '@/utils/viewportUtils';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { geometryForOwningModel } from '../owningModelMeshes.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
+import { queueCommittedEntityTranslation } from '@/lib/model-placement/committed-entity-translation';
 import type { AuthoredElement } from './authoredElement.js';
 import { completeAuthoredGeometry, revealAddedGeometryInModelView } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
@@ -1383,7 +1384,7 @@ export const createMutationSlice: StateCreator<
       //   renderer.z = -ifc.y
       const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
       const rendererDelta: [number, number, number] = [delta[0], delta[2], -delta[1]];
-      get().setPendingMeshTranslations(new Map([[globalId, rendererDelta]]));
+      queueCommittedEntityTranslation(get(), modelId, globalId, rendererDelta);
 
       // Record the mesh translation against the mutation id so undo /
       // redo can move the rendered mesh back / forward — the mutation
@@ -1461,7 +1462,7 @@ export const createMutationSlice: StateCreator<
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
         const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
         const rendererDelta: [number, number, number] = [dx, dz, -dy];
-        get().setPendingMeshTranslations(new Map([[globalId, rendererDelta]]));
+        queueCommittedEntityTranslation(get(), modelId, globalId, rendererDelta);
         // Record so undo / redo can move the rendered mesh — see the
         // matching note in `translateEntity`.
         if (mutation) {

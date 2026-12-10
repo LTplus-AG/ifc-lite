@@ -11,6 +11,7 @@ import {
   computeHeadHash,
   GPU_MAGIC,
   META_MAGIC,
+  OPFS_GENERATION_LOCK_PREFIX,
   OPFS_SNAPSHOT_FORMAT_VERSION,
   PayloadPacker,
   packFramedSection,
@@ -237,6 +238,7 @@ describe('OPFS worker manifest transactions', () => {
     };
 
     const locks = new Map<string, Promise<unknown>>();
+    const held = new Set<string>();
     const listeners: Array<(event: MessageEvent<OpfsWorkerRequest>) => void> = [];
     const pending = new Map<number, (reply: OpfsWorkerResponse) => void>();
     const globals = {
@@ -244,6 +246,7 @@ describe('OPFS worker manifest transactions', () => {
       postMessage: (reply: OpfsWorkerResponse) => { if ('id' in reply) pending.get(reply.id)?.(reply); },
       navigator: {
         locks: {
+          async query() { return { held: [...held].map(name => ({ name, mode: 'shared' })) }; },
           request<T>(name: string, fn: () => Promise<T>): Promise<T> {
             const next = (locks.get(name) ?? Promise.resolve()).then(fn, fn);
             locks.set(name, next);
@@ -372,6 +375,37 @@ describe('OPFS worker manifest transactions', () => {
         assert.equal(reply.written, true);
         assert.deepEqual(Object.keys(await read(0)).sort(), ['a', 'b']);
         assert.equal(directories.has('e_abandoned'), false);
+        quota = Infinity;
+        await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('#12980 quota and same-key replacement preserve a generation held by another tab', async () => {
+        await write(0, 'a');
+        await write(1, 'b');
+        const lease = OPFS_GENERATION_LOCK_PREFIX + 'e_a';
+        held.add(lease);
+        quota = QUOTA_HEADROOM_BYTES + 16;
+        const next = await write(1, 'c');
+        assert.equal(next.kind, 'manifest');
+        assert.equal(next.written, true);
+        assert.deepEqual(Object.keys(await read(0)).sort(), ['a', 'c'], 'quota evicts the idle generation');
+        assert.ok(directories.has('e_a'));
+
+        const replaced = await send(1, {
+          kind: 'writeEntry', entry: { ...makeManifestEntry('a', 8, 2), dirName: 'e_new_a' },
+          files: [{ name: 'gpu.bin', buffer: new ArrayBuffer(8) }],
+        });
+        assert.equal(replaced.kind, 'manifest');
+        assert.equal(replaced.written, true);
+        assert.equal((await read(0)).a.dirName, 'e_new_a');
+        assert.ok(directories.has('e_a'), 'the old generation remains readable');
+
+        held.delete(lease);
+        const reclaimed = await write(1, 'd');
+        assert.equal(reclaimed.kind, 'manifest');
+        assert.equal(reclaimed.written, true);
+        assert.equal(directories.has('e_a'), false, 'quota reclaims the old directory after release');
+        assert.ok(directories.has('e_new_a'));
         quota = Infinity;
         await send(0, { kind: 'clearAll' });
       });

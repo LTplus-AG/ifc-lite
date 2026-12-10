@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
-import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, getOpfsEntityTranslation } from '@/services/opfs-cache/opfs-analysis-backing';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
+import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { ClashFederationIdentity } from './federation-identity';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
@@ -24,25 +25,35 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
     for (const [modelId, model] of state.models) {
       if (modelIds && !modelIds.has(modelId)) continue;
       const store = model.ifcDataStore;
-      let geometryResult = model.geometryResult;
+      const geometryResult = model.geometryResult;
       if (!store || !geometryResult) continue;
       const backing = getOpfsAnalysisBacking(store);
-      if (backing) {
-        const flat = await backing.readMeshes();
-        if (useViewerStore.getState().models.get(modelId)?.geometryResult !== geometryResult) {
-          throw new Error('Model geometry changed while preparing clash detection.');
-        }
+      const flat = backing ? await backing.readMeshes() : null;
+      const current = useViewerStore.getState();
+      const live = current.models.get(modelId);
+      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store
+        || current.modelPlacement.revision !== state.modelPlacement.revision || current.mutationVersion !== state.mutationVersion) {
+        throw new Error('Model geometry or placement changed while preparing clash detection.');
+      }
+      const pending = current.pendingMeshTranslations;
+      const resident = pending?.size ? geometryResult.meshes.map(mesh => {
+        const delta = pending.get(mesh.expressId);
+        return delta ? translatedMesh(mesh, delta) : mesh;
+      }) : geometryResult.meshes;
+      let flatMeshes = resident;
+      if (flat) {
         // The backing describes the original load. Keep a newer resident
         // piece for an edited entity and exclude entities deleted since then.
-        const edited = new Set(geometryResult.meshes.map(mesh => mesh.expressId));
+        const edited = new Set(resident.map(mesh => mesh.expressId));
         const edits = state.getMutationView(modelId);
-        geometryResult = {
-          ...geometryResult,
-          meshes: [
-            ...flat.filter(mesh => !edited.has(mesh.expressId) && !edits?.isDeleted(mesh.expressId)),
-            ...geometryResult.meshes,
-          ],
-        };
+        flatMeshes = [];
+        for (const mesh of flat) {
+          const globalId = state.toGlobalId(modelId, mesh.expressId);
+          if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
+          const piece = mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId };
+          flatMeshes.push(translatedMesh(piece, getOpfsEntityTranslation(store, globalId)));
+        }
+        for (const mesh of resident) flatMeshes.push(mesh);
       }
       // Every entity whose geometry went fully GPU-instanced (8+ repeats,
       // `INSTANCE_MIN_OCCURRENCES` in the wasm mesher) is ABSENT from
@@ -65,7 +76,8 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       // when there is nothing to add (no renderer mounted, or nothing
       // instanced for this model), so this is a no-op for every case this bug
       // did not touch.
-      const meshes = withInstancedMeshes(geometryResult, {
+      const geometry = flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes };
+      const meshes = withInstancedMeshes(geometry, {
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
       }, context).meshes;

@@ -5,11 +5,9 @@
 /**
  * Pre-preflight OPFS instant re-open path for primary local IFC loads.
  *
- * Runs BEFORE `localAdmission.preflight()` and `acquireFileBuffer(file)`:
- * - Cold open (empty manifest or unknown file size): returns `'miss'` in 0.01 ms.
+ * Runs before `localAdmission.preflight()` and `acquireFileBuffer(file)`.
  * - Warm hit: starts pipelined OPFS worker `SyncAccessHandle` reads IMMEDIATELY
- *   in parallel with the 4 KB `file.slice(0, 4096)` header check, skipping both
- *   the 160 ms dense-geometry preflight read and any full-file read or WASM parse.
+ *   in parallel with the header check, skipping the full-file read and WASM parse.
  * - Verifies `headHash` (or 160 KB spread sample if mtime changed), adopts the
  *   GPU snapshot (flat + compact pages + LOD1 + instanced shards) onto the
  *   pre-warmed WebGPU renderer, restores zero-copy metadata + cached georef
@@ -63,7 +61,7 @@ import {
   peekOpfsMtimeCandidate,
   readOpfsSnapshotFiles, readOpfsCpuFile,
   touchOpfsEntry,
-  type OpfsStreamingRead,
+  type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
@@ -115,6 +113,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let beginLoadThrew = false;
   let typeToken: object | null = null;
   let matchedEntry: OpfsManifestEntry | null = null;
+  let retainedRead: RetainedOpfsRead | null = null;
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) clearDirectSnapshotOwner({ modelId, adoption: committedAdoption });
@@ -135,7 +134,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     // Speculatively start OPFS worker SyncAccessHandle read in parallel with 4 KB header check!
     const specEntry = peekOpfsMtimeCandidate(file, optKey(compactKey))
       ?? (compactKey ? peekOpfsMtimeCandidate(file, optKey(false)) : null);
-    let specStream: OpfsStreamingRead | null = specEntry ? readOpfsSnapshotFiles(specEntry) : null;
+    retainedRead = specEntry ? readOpfsSnapshotFiles(specEntry) : null;
 
     const headBuf = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
     if (isStale()) return 'stale';
@@ -153,7 +152,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       }
     }
     if (!entry) {
-      specStream = null;
+      retainedRead?.release();
+      retainedRead = null;
       const hit = await trace.span('cache.lookup', async () => {
         const lookup = (compact: boolean) => lookupOpfsSnapshot({
           file, headBuf, optionsKey: optKey(compact),
@@ -182,7 +182,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
 
     // Read, decode, and policy-validate gpu.bin, meta.bin, and source.bin BEFORE calling
     // beginLoad(true) so a miss or corrupt/incomplete snapshot never wipes the previously open primary model.
-    const stream = specStream ?? readOpfsSnapshotFiles(entry);
+    const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
@@ -373,6 +373,15 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       },
       () => supersession?.stop(),
     );
+    if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
+      const release = stream.release;
+      const unsubscribe = useViewerStore.subscribe(state => {
+        if (state.models.get(modelId)?.ifcDataStore === dataStore) return;
+        unsubscribe();
+        release();
+      });
+      retainedRead = null;
+    }
     return 'served';
   } catch (err) {
     if (beginLoadThrew) {
@@ -382,6 +391,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
     await cleanupOnMiss(true);
     return 'miss';
+  } finally {
+    retainedRead?.release();
   }
 }
 

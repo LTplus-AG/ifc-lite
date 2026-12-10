@@ -2,9 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/test/setup-dom.js';
+import '@/lib/placement-edit.boot';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
@@ -12,6 +15,8 @@ import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import { decodeOpfsCpuGeometry, encodeOpfsCpuGeometry } from '@/services/opfs-cache/opfs-cpu-geometry';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
+import { beginPlacement, cancelPlacement, emptyPlacementState, previewPlacement } from '@/lib/model-placement/state';
 import { gatherClashElements } from './gather-elements';
 
 it('#12980 gathers flat and instanced clash triangles after a GPU-only reopen', async t => {
@@ -22,8 +27,11 @@ FILE_NAME('clash.ifc','',(),(),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);
+#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,#3,$,$,.STANDARD.);
 #2=IFCDOOR('0bbbbbbbbbbbbbbbbbbbbb',$,'Door',$,$,$,$,$,2.,1.,.DOOR.,.SINGLE_SWING_LEFT.,$);
+#3=IFCLOCALPLACEMENT($,#4);
+#4=IFCAXIS2PLACEMENT3D(#5,$,$);
+#5=IFCCARTESIANPOINT((0.,0.,0.));
 ENDSEC;
 END-ISO-10303-21;`);
   const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
@@ -39,18 +47,64 @@ END-ISO-10303-21;`);
   const before = useViewerStore.getState();
   t.after(() => { setGlobalRendererRef(null); useViewerStore.setState(before, true); });
   setGlobalRendererRef({ current: { getScene: () => ({ getAllInstancedMeshData: () => [door] }) } as unknown as Renderer });
-  const model = { ...fixtureModel('snapshot-model'), ifcDataStore: store, maxExpressId: 2, geometryResult: geometry };
-  useViewerStore.setState(fixtureModels(model));
+  const modelId = 'snapshot-model';
+  const model = { ...fixtureModel(modelId), ifcDataStore: store, maxExpressId: 5, geometryResult: geometry };
+  useViewerStore.setState({ ...fixtureModels(model), modelPlacement: emptyPlacementState(), editEnabled: true,
+    mutationViews: new Map([[modelId, new MutablePropertyView(store.properties ?? null, modelId)]]) });
   const cold = await gatherClashElements();
   assert.equal(cold.elements.length, 2);
+  const state = useViewerStore.getState;
+  const coldMove = state().translateEntity(modelId, 1, [5, 0, 0]);
+  assert.ok(coldMove.ok, coldMove.ok ? '' : coldMove.reason);
+  const movedCold = await gatherClashElements();
+  assert.equal(movedCold.elements.find(element => element.ref === 1)?.positions[0], 5);
+  state().undo(modelId);
+  state().clearPendingMeshTranslations();
+
   const reopened = { ...geometry, meshes: [] };
+  let beforeRead: Promise<void> | undefined;
   setOpfsAnalysisBacking(store, {
     flatEvidence: [],
-    readMeshes: () => decodeOpfsCpuGeometry(cpu, 1),
+    async readMeshes() {
+      await beforeRead;
+      return decodeOpfsCpuGeometry(cpu, 1);
+    },
   });
   useViewerStore.setState(fixtureModels({ ...model, geometryResult: reopened }));
   const warm = await gatherClashElements();
   assert.deepEqual(warm.elements, cold.elements);
   assert.deepEqual(warm.exclusions, cold.exclusions);
   assert.equal(reopened.meshes.length, 0, 'analysis does not replace the displayed GPU snapshot');
+
+  await t.test('uses committed moves, undo and redo after the render queue has drained', async () => {
+    const result = state().translateEntity(modelId, 1, [5, 0, 0]);
+    assert.ok(result.ok, result.ok ? '' : result.reason);
+    // The renderer drains an empty resident flat list. Future CPU reads still need the delta.
+    state().clearPendingMeshTranslations();
+    assert.deepEqual((await gatherClashElements()).elements, movedCold.elements);
+    state().undo(modelId);
+    state().clearPendingMeshTranslations();
+    assert.deepEqual((await gatherClashElements()).elements, cold.elements);
+    state().redo(modelId);
+    state().clearPendingMeshTranslations();
+    assert.deepEqual((await gatherClashElements()).elements, movedCold.elements);
+  });
+
+  await t.test('rejects placement previews cancelled during a read or before publication', async () => {
+    const roundTripPreview = () => {
+      const { modelPlacement } = state();
+      useViewerStore.setState({ modelPlacement: previewPlacement(beginPlacement(modelPlacement, [modelId], new Set([modelId])), [4, 0, 0]) });
+      useViewerStore.setState({ modelPlacement: cancelPlacement(state().modelPlacement) });
+    };
+    let finishRead!: () => void;
+    beforeRead = new Promise<void>(resolve => { finishRead = resolve; });
+    const racing = gatherClashElements();
+    roundTripPreview();
+    finishRead();
+    await assert.rejects(racing, /placement changed/);
+    const gathered = await gatherClashElements();
+    assert.equal(jobPlacementIsCurrent(gathered.federationIdentity, state()), true);
+    roundTripPreview();
+    assert.equal(jobPlacementIsCurrent(gathered.federationIdentity, state()), false);
+  });
 });

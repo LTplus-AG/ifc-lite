@@ -11,12 +11,13 @@
 //! from the same list.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::base::{BaseSets, PSet, HAS_PROPERTIES_SLOT};
 use super::cow::attribute_edit;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
+use super::overlay::Op;
 use super::pass::Pass;
 use super::readers::property_ids_in_set;
 use super::values::{attribute_slot, Unwritable};
@@ -33,36 +34,103 @@ pub(crate) struct LiveMember {
     pub(crate) attrs: Vec<JsVal>,
 }
 
+/// A member whose overlay edit the writer cannot serialize, retained so
+/// regeneration validates and refuses it whenever the member is not deleted.
+pub(crate) struct UnwritableMember {
+    pub(crate) name: String,
+    pub(crate) error: Unwritable,
+}
+
+enum MemberRead {
+    Ok(String, Vec<JsVal>),
+    Unwritable { record: Option<(String, Vec<JsVal>)>, name: String, error: Unwritable },
+    Missing,
+}
+
 /// Set name -> its live members in set order. A set name left out reuses nothing from its source.
 pub(crate) type LiveMembers = HashMap<String, Vec<LiveMember>>;
 
+/// Per-set list of member records whose overlay edit the writer could not serialize.
+pub(crate) type UnwritableMembers = Vec<(String, Vec<UnwritableMember>)>;
+
 /// Member `id` as the export writes it, as `nativeSetLine` reads a set: a
 /// created member's authored record or a source one, with the session's
-/// edits applied when `edited`; `None` when it has no readable record. A source
-/// member with an edit the writer cannot spell reads as its source record under
-/// the Name the session gives it, so it stays the property it is and the writer
-/// refuses that edit wherever it writes it.
-fn member_record(pass: &Pass<'_, '_>, id: u32, edited: bool) -> Option<(String, Vec<JsVal>)> {
+/// edits applied when `edited`; `Missing` when it has no readable record. A
+/// member with an edit the writer cannot spell returns `Unwritable` with its
+/// fallback record under the Name the session gives it, so regeneration keeps
+/// the row aligned and refuses the unwritable edit unless deleted.
+fn member_record(pass: &Pass<'_, '_>, id: u32, edited: bool) -> MemberRead {
+    let fallback_name = |record: Option<&(String, Vec<JsVal>)>| -> String {
+        if let Some(name) = attribute_edit(pass, id, PROPERTY_NAME_SLOT, "Name") {
+            return name.unwrap_or_default().to_string();
+        }
+        if let Some(name) = record.and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str)) {
+            return name.to_string();
+        }
+        if let Some(name) = pass.overlay.created(id).and_then(|e| e.attributes.first()).and_then(|v| v.as_str()) {
+            return name.to_string();
+        }
+        String::new()
+    };
     let line = match pass.overlay.created(id) {
         Some(e) => {
             let upper = e.entity_type.to_uppercase();
-            let args: Result<Vec<String>, _> = e.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, pass.schema)).collect();
-            Cow::Owned(format!("#{id}={upper}({});", args.ok()?.join(",")))
+            let args: Result<Vec<String>, _> =
+                e.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, pass.schema)).collect();
+            match args {
+                Ok(args) => Cow::Owned(format!("#{id}={upper}({});", args.join(","))),
+                Err(error) => return MemberRead::Unwritable { record: None, name: fallback_name(None), error },
+            }
         }
-        None => pass.src.line(id)?,
+        None => match pass.src.line(id) {
+            Some(line) => line,
+            None => return MemberRead::Missing,
+        },
     };
     let text = match edited.then(|| pass.mutated_line(id, &line, &mut Vec::new())) {
         Some(Ok((text, _))) => Cow::Owned(text),
-        Some(Err(_)) => {
-            let (ty, mut attrs) = pass.src.entity(id)?;
-            if let (Some(name), Some(slot)) = (attribute_edit(pass, id, PROPERTY_NAME_SLOT, "Name"), attrs.first_mut()) {
-                *slot = JsVal::Str(name.unwrap_or_default().to_string());
+        Some(Err(error)) => {
+            let mut record = pass.src.entity(id);
+            let edit_name = attribute_edit(pass, id, PROPERTY_NAME_SLOT, "Name");
+            let name = fallback_name(record.as_ref());
+            if let (Some(_), Some((_, attrs))) = (edit_name, record.as_mut()) {
+                if let Some(slot) = attrs.first_mut() {
+                    *slot = JsVal::Str(name.clone());
+                }
             }
-            return Some((ty, attrs));
+            return MemberRead::Unwritable { record, name, error };
         }
         None => line,
     };
-    extract_entity(&text).map(|(_, ty, attrs)| (ty, attrs))
+    match extract_entity(&text) {
+        Some((_, ty, attrs)) => MemberRead::Ok(ty, attrs),
+        None => MemberRead::Missing,
+    }
+}
+
+/// Refuse any unwritable edit on a member of a regenerated property set whose
+/// host will be emitted and whose property was not deleted in the overlay.
+pub(crate) fn refuse_unwritable_members(
+    pass: &Pass<'_, '_>,
+    entity: u32,
+    regenerated: &HashSet<String>,
+    unwritable: UnwritableMembers,
+) -> Result<(), Unwritable> {
+    if !pass.will_be_emitted(entity) || unwritable.is_empty() {
+        return Ok(());
+    }
+    for (set_name, entries) in unwritable {
+        if !regenerated.contains(&set_name) {
+            continue;
+        }
+        for UnwritableMember { name, error } in entries {
+            if !name.is_empty() && pass.overlay.props.get(&(entity, set_name.clone(), name)).is_some_and(|m| m.op == Op::Delete) {
+                continue;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// `getPropertyIdsInSet`: the members of source set `set`'s closing list, read
@@ -82,8 +150,14 @@ fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable>
 /// members. A set whose name the base lists twice is left out, so it reuses
 /// nothing. An edit of the set the writer cannot spell is an error, as
 /// `getPropertyIdsInSet` throws on it.
-pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, mut base: Vec<PSet>, offers: &[(String, u32, Option<u32>)]) -> Result<(Vec<PSet>, LiveMembers), Unwritable> {
+pub(crate) fn live_set_members(
+    pass: &Pass<'_, '_>,
+    reader: &BaseSets<'_, '_>,
+    mut base: Vec<PSet>,
+    offers: &[(String, u32, Option<u32>)],
+) -> Result<(Vec<PSet>, LiveMembers, UnwritableMembers), Unwritable> {
     let mut live = LiveMembers::new();
+    let mut unwritable = Vec::new();
     let mut sets: Vec<(&str, Option<u32>)> = Vec::new();
     for (name, id, _) in offers {
         match sets.iter_mut().find(|(n, _)| n == name) {
@@ -101,6 +175,7 @@ pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, m
     for (set_name, set) in sets {
         let Some(set) = set else { continue };
         let mut members = Vec::new();
+        let mut set_unwritable = Vec::new();
         let mut touched = attribute_edit(pass, set, HAS_PROPERTIES_SLOT, "HasProperties").is_some();
         for id in set_member_ids(pass, set)? {
             if pass.is_deleted(id) {
@@ -109,10 +184,21 @@ pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, m
             }
             let changed = edited(id);
             touched |= changed;
-            let Some((ty, attrs)) = member_record(pass, id, changed) else { continue };
+            let (ty, attrs) = match member_record(pass, id, changed) {
+                MemberRead::Ok(ty, attrs) => (ty, attrs),
+                MemberRead::Unwritable { record, name, error } => {
+                    set_unwritable.push(UnwritableMember { name, error });
+                    let Some(pair) = record else { continue };
+                    pair
+                }
+                MemberRead::Missing => continue,
+            };
             if let Some(name) = attrs.first().and_then(JsVal::as_str).filter(|n| !n.is_empty()) {
                 members.push(LiveMember { id, name: name.to_string(), ty, attrs });
             }
+        }
+        if !set_unwritable.is_empty() {
+            unwritable.push((set_name.to_string(), set_unwritable));
         }
         if touched {
             let Some(at) = base.iter().position(|s| s.name == set_name) else { continue };
@@ -123,5 +209,5 @@ pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, m
         }
         live.insert(set_name.to_string(), members);
     }
-    Ok((base, live))
+    Ok((base, live, unwritable))
 }

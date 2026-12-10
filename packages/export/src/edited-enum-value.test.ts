@@ -510,6 +510,43 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(exportOf(again.store, again.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
   });
 
+  it.each([false, true])('fails when a renamed member with an unwritable edit is replaced under its new name (#12585, view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    unwritable(view);
+    view.setProperty(8, 'Pset_WallCommon', 'Phase', 'EXISTING', PropertyValueType.String);
+    expect(() => exportOf(store, view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => new StepExporter(store, view).exportPropertiesOnly({ schema: 'IFC4', applyMutations: true }))
+      .toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+    const hidden = await setup(FIXTURE, viewAware);
+    unwritable(hidden.view);
+    hidden.view.setProperty(8, 'Pset_WallCommon', 'Phase', 'EXISTING', PropertyValueType.String);
+    const hiddenOut = decode(new StepExporter(hidden.store, hidden.view).export({ schema: 'IFC4', applyMutations: true, visibleOnly: true, hiddenEntityIds: new Set([8]) }).content);
+    expect(hiddenOut).not.toMatch(/Pset_WallCommon|^#21=/m);
+
+    const deleted = await setup(FIXTURE, viewAware);
+    unwritable(deleted.view);
+    if (viewAware) {
+      deleted.view.deleteProperty(8, 'Pset_WallCommon', 'Phase');
+    } else {
+      deleted.view.deleteEntity(21);
+      deleted.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    }
+    expect(exportOf(deleted.store, deleted.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  });
+
+  it.each([false, true])('fails when an unrenamed member or unwritable Name slot is withheld during regeneration (#12585, view-aware base: %s)', async (viewAware) => {
+    const unrenamed = await setup(FIXTURE, viewAware);
+    unwritable(unrenamed.view, false);
+    unrenamed.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    expect(() => exportOf(unrenamed.store, unrenamed.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+    const badName = await setup(FIXTURE, viewAware);
+    badName.view.setPositionalAttribute(21, 0, { typed: { type: 'IFC;BAD', value: 'Phase' } });
+    badName.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    expect(() => exportOf(badName.store, badName.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  });
+
   it.each([false, true])('fails on a renamed member\'s unwritable edit rather than leaving the member out (view-aware base: %s)', async (viewAware) => {
     const { store, view } = await setup(FIXTURE, viewAware);
     view.setAttribute(21, 'Name', 'Phase');

@@ -10180,6 +10180,55 @@
     "exportedAt": 0
    },
    "error": "Cannot write \"IFC;BAD\" as a STEP type name"
+  },
+  {
+   "name": "renamed-member-with-an-unwritable-edit-replaced-under-new-name",
+   "why": "UPDATE_ATTRIBUTE renames enumerated member #20 from Status to Phase, UPDATE_POSITIONAL_ATTRIBUTE gives it a typed value with no STEP spelling, then UPDATE_PROPERTY edits Phase (#12585 review): regeneration withholds #20 so the writer never sees #20 directly, yet live-member validation retains and refuses the unwritable edit rather than letting regeneration succeed.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Phase",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IFC;BAD",
+        "value": 1
+       }
+      }
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Phase",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot write \"IFC;BAD\" as a STEP type name"
   }
  ]
 }

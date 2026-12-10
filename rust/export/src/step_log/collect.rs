@@ -18,7 +18,7 @@ use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
-use super::live_members::live_set_members;
+use super::live_members::{live_set_members, refuse_unwritable_members};
 
 /// What the generation phase consumes.
 #[derive(Default)]
@@ -154,10 +154,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
         // Each regenerated row and what it reuses come from one live source member, by id (#12585).
         let sets = base.psets(entity);
-        let (base_sets, live) = live_set_members(pass, base, sets, &offers)?;
+        let (base_sets, live, unwritable) = live_set_members(pass, base, sets, &offers)?;
         let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
+        refuse_unwritable_members(pass, entity, &regenerated, unwritable)?;
         let mut reuse = ReuseByName::default();
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));

@@ -22,7 +22,7 @@ import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodif
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
-import { liveSetMembers } from './step-pset-live-members.js';
+import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
@@ -180,7 +180,7 @@ export function collectPropertyAndQuantitySetMutations(
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
     // Each regenerated row and what it reuses come from one live source member, by id (#12585).
-    const { base, live } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
+    const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
     // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
@@ -215,6 +215,7 @@ export function collectPropertyAndQuantitySetMutations(
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
       }
     }
+    refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers, pass.willBeEmitted(entityId), options.deltaOnly === true);
     if (relevantPsets.length > 0) {
       pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
     }

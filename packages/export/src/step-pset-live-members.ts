@@ -138,12 +138,37 @@ export function liveSetMembers(
   // A created member, or one the session retyped or edited by name or position. Probed: callers pass partial, duck-typed views.
   const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
     || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
-  const sets = new Map<string, number | null>();
-  for (const [name, id] of offers) sets.set(name, sets.has(name) && sets.get(name) !== id ? null : id);
+  const sets = new Map<string, number[]>();
+  for (const [name, id] of offers) {
+    const ids = sets.get(name);
+    if (!ids) sets.set(name, [id]);
+    else if (!ids.includes(id)) ids.push(id);
+  }
   let base: PropertySet[] | undefined;
-  for (const [setName, setId] of sets) {
-    if (setId === null) continue;
-    const members: LiveMember[] = [];
+  for (const [setName, setIds] of sets) {
+    if (setIds.length > 1) {
+      // Conflicting set names disable reuse, yet every offered set and edited member still collects deferred errors (#12585).
+      const conflictUnwritable: UnwritableMember[] = [];
+      for (const offerId of setIds) {
+        let offerMemberIds: number[];
+        try {
+          offerMemberIds = getPropertyIdsInSet(ctx, offerId);
+        } catch (error) {
+          // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host (#12585)
+          conflictUnwritable.push({ id: offerId, name: '', error });
+          continue;
+        }
+        for (const propId of offerMemberIds) {
+          if (deleted(propId) || !edited(propId)) continue;
+          const read = memberRecord(ctx, extractor, view, propId, true);
+          if (read.error !== undefined) conflictUnwritable.push({ id: propId, name: read.name, error: read.error });
+        }
+      }
+      if (conflictUnwritable.length > 0) unwritable.set(setName, conflictUnwritable);
+      continue;
+    }
+    const setId = setIds[0];
+    let members: LiveMember[] = [];
     const setUnwritable: UnwritableMember[] = [];
     let touched = attributeEdit(view, setId, HAS_PROPERTIES_SLOT, 'HasProperties') !== undefined;
     let ids: number[];
@@ -164,18 +189,23 @@ export function liveSetMembers(
       if (read.record && read.name !== '') members.push({ id, name: read.name, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
+    let activeMembers = members;
     if (touched) {
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
-      base ??= [...current];
-      const at = base.findIndex((set) => !set.predefined && set.name === setName);
-      if (at < 0 || base.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
-      base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record)) };
+      const at = current.findIndex((set) => !set.predefined && set.name === setName);
+      if (at >= 0) {
+        if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
+        base ??= [...current];
+        base[at] = { ...base[at], properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, activeMembers.map((m) => m.record)) };
+      } else {
+        activeMembers = activeMembers.filter((m) => view.getPropertyMutation?.(entityId, setName, m.name)?.operation === 'SET');
+      }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
     live.set(setName, view.getNewEntity?.(setId)
-      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
-      : members);
+      ? activeMembers.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
+      : activeMembers);
   }
   return { base: base ?? sourceBase, live, unwritable };
 }

@@ -431,3 +431,85 @@ fn a_deleted_property_set_with_unwritable_has_properties_is_removed_12585() {
         .expect_err("regenerated set with unwritable HasProperties must be refused");
     assert!(err.to_string().contains(r#"Cannot write "IFC;BAD" as a STEP type name"#), "{err}");
 }
+
+#[test]
+fn a_source_set_with_only_empty_named_enumerated_member_keeps_enumeration_after_rename_12585() {
+    let base = source("IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')");
+    let only_empty = base
+        .replace(
+            "#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+            "#21=IFCPROPERTYENUMERATEDVALUE('',$,(IFCLABEL('NEW')),#20);",
+        )
+        .replace("(#21,#22)", "(#21)");
+    for rename in [
+        r#"{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Status"}"#,
+        r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@0","newValue":"Status"}"#,
+    ] {
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{rename},{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"EXISTING","valueType":0}}]}}"#
+        ))
+        .expect("log");
+        let (out, _) = export_step_with_log(only_empty.as_bytes(), &StepOptions::default(), &log).expect("export");
+        assert!(!out.contains("IFCPROPERTYSINGLEVALUE('Status'"), "{rename}: {out}");
+        assert!(
+            out.contains("=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#20);"),
+            "{rename}: {out}"
+        );
+    }
+
+    let two_empty = base
+        .replace(
+            "#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);",
+            "#21=IFCPROPERTYENUMERATEDVALUE('',$,(IFCLABEL('NEW')),#20);",
+        )
+        .replace(
+            "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+            "#22=IFCPROPERTYSINGLEVALUE('',$,IFCLABEL('hello'),$);",
+        );
+    let sibling_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Status"},{"type":"UPDATE_ATTRIBUTE","entityId":22,"attributeName":"Name","newValue":"Note"},{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"EXISTING","valueType":0}]}"#,
+    )
+    .expect("log");
+    let (sibling_out, _) = export_step_with_log(two_empty.as_bytes(), &StepOptions::default(), &sibling_log).expect("export");
+    assert!(!sibling_out.contains("IFCPROPERTYSINGLEVALUE('Status'"), "{sibling_out}");
+    let status_id = id_of(&sibling_out, "=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#20);")
+        .unwrap_or_else(|| panic!("{sibling_out}"));
+    assert!(!sibling_out.lines().any(|l| l.starts_with("#22=")), "{sibling_out}");
+    assert_eq!(wall_common_members(&sibling_out), Some(format!("#{status_id}").as_str()), "{sibling_out}");
+
+    let delete_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Status"},{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon"}]}"#,
+    )
+    .expect("log");
+    let (deleted_out, _) = export_step_with_log(only_empty.as_bytes(), &StepOptions::default(), &delete_log).expect("export");
+    assert!(!deleted_out.contains("Pset_WallCommon"), "{deleted_out}");
+    assert!(!deleted_out.lines().any(|l| l.starts_with("#21=") || l.starts_with("#23=")), "{deleted_out}");
+}
+
+#[test]
+fn conflicting_set_names_retain_deferred_unwritable_errors_12585() {
+    let duplicate_named = source("IFCLABEL('NEW'),IFCLABEL('EXISTING')").replace(
+        "#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);",
+        "#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+#27=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('other'),$);\n\
+#28=IFCPROPERTYSET('28KOgExr53LPlg5lwhO6kd',$,'Pset_WallCommon',$,(#27));\n\
+#29=IFCRELDEFINESBYPROPERTIES('4RvuyBKU97PewBz7cjM$Sj',$,$,$,(#8),#28);",
+    );
+
+    let edit_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":23,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Note","oldValue":"hello","newValue":"changed","valueType":0}]}"#,
+    )
+    .expect("log");
+    let err = export_step_with_log(duplicate_named.as_bytes(), &StepOptions::default(), &edit_log)
+        .expect_err("regenerated conflicting set with unwritable HasProperties must be refused");
+    assert!(err.to_string().contains(r#"Cannot write "IFC;BAD" as a STEP type name"#), "{err}");
+
+    let delete_log = MutationLog::from_json(
+        r#"{"mutations":[{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":23,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon"}]}"#,
+    )
+    .expect("log");
+    let (deleted_out, _) = export_step_with_log(duplicate_named.as_bytes(), &StepOptions::default(), &delete_log)
+        .expect("deleted conflicting set with unwritable HasProperties should export cleanly");
+    assert!(!deleted_out.contains("Pset_WallCommon"), "{deleted_out}");
+    assert!(!deleted_out.lines().any(|l| l.starts_with("#23=") || l.starts_with("#28=")), "{deleted_out}");
+}

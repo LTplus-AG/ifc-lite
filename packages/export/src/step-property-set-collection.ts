@@ -205,14 +205,14 @@ export function collectPropertyAndQuantitySetMutations(
         sourceMembers.set(psetName, unmodifiedSourceMembers(mutationView, entityId, psetName, members));
         sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, members));
         sourceUnits.set(psetName, editedSourceMemberUnits(mutationView, entityId, psetName, members));
-        const text = sourceSetText(ctx, psetId, false);
+        const text = sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId));
         if (text) sourceText.set(psetName, text);
       } else if (noted === 'conflict') {
         sourceMembers.set(psetName, new Map());
         sourceEnums.set(psetName, new Map());
         sourceUnits.set(psetName, new Map());
         // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
-        if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
+        if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId)))) sourceText.delete(psetName);
       }
     }
     refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers, pass.willBeEmitted(entityId), options.deltaOnly === true);
@@ -340,9 +340,9 @@ export function collectPropertyAndQuantitySetMutations(
         if (regenerated) {
           const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);
           if (noted === 'first') {
-            const text = sourceSetText(ctx, relatedPsetId, true);
+            const text = sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId));
             if (text) sourceText.set(qsetName, text);
-          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
+          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId)))) sourceText.delete(qsetName);
         }
         if (regenerated || deleted) {
           // Same copy on write as the property branch above (#5794).

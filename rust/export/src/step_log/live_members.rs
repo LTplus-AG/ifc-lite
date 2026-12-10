@@ -146,23 +146,31 @@ fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable>
 
 /// `liveSetMembers`: the live members of each set name one source set carries
 /// among `offers`, `base` with the rows of every set whose membership or
-/// members the session edited or deleted rebuilt from those members, and any
+/// members the session edited or deleted rebuilt from those members (or, when
+/// `base` has no row for a touched source set, retaining only members with an
+/// active `SET` overlay edit so renamed-from-empty properties keep their
+/// source metadata without leaking unedited siblings or deleted sets), and any
 /// unwritable member or `HasProperties` errors deferred until regeneration
 /// confirms the set is still written for an emitted host. A set whose name the
 /// base lists twice is left out, so it reuses nothing.
 pub(crate) fn live_set_members(
     pass: &Pass<'_, '_>,
     reader: &BaseSets<'_, '_>,
+    entity: u32,
     mut base: Vec<PSet>,
     offers: &[(String, u32, Option<u32>)],
 ) -> (Vec<PSet>, LiveMembers, UnwritableMembers) {
     let mut live = LiveMembers::new();
     let mut unwritable = Vec::new();
-    let mut sets: Vec<(&str, Option<u32>)> = Vec::new();
+    let mut sets: Vec<(&str, Vec<u32>)> = Vec::new();
     for (name, id, _) in offers {
         match sets.iter_mut().find(|(n, _)| n == name) {
-            Some(entry) => entry.1 = entry.1.filter(|seen| seen == id),
-            None => sets.push((name, Some(*id))),
+            Some(entry) => {
+                if !entry.1.contains(id) {
+                    entry.1.push(*id);
+                }
+            }
+            None => sets.push((name, vec![*id])),
         }
     }
     // A created member, or one the session retyped or edited by name or position.
@@ -172,8 +180,33 @@ pub(crate) fn live_set_members(
             || pass.attribute_edits(id).is_some_and(|e| !e.is_empty())
             || !pass.overlay.positionals(id).is_empty()
     };
-    for (set_name, set) in sets {
-        let Some(set) = set else { continue };
+    for (set_name, set_ids) in sets {
+        if set_ids.len() > 1 {
+            // Conflicting set names disable reuse, yet every offered set and edited member still collects deferred errors (#12585).
+            let mut conflict_unwritable = Vec::new();
+            for offer in set_ids {
+                let offer_ids = match set_member_ids(pass, offer) {
+                    Ok(ids) => ids,
+                    Err(error) => {
+                        conflict_unwritable.push(UnwritableMember { name: String::new(), error });
+                        continue;
+                    }
+                };
+                for prop_id in offer_ids {
+                    if pass.is_deleted(prop_id) || !edited(prop_id) {
+                        continue;
+                    }
+                    if let MemberRead::Unwritable { name, error, .. } = member_record(pass, prop_id, true) {
+                        conflict_unwritable.push(UnwritableMember { name, error });
+                    }
+                }
+            }
+            if !conflict_unwritable.is_empty() {
+                unwritable.push((set_name.to_string(), conflict_unwritable));
+            }
+            continue;
+        }
+        let set = set_ids[0];
         let mut members = Vec::new();
         let mut set_unwritable = Vec::new();
         let mut touched = attribute_edit(pass, set, HAS_PROPERTIES_SLOT, "HasProperties").is_some();
@@ -208,11 +241,16 @@ pub(crate) fn live_set_members(
             unwritable.push((set_name.to_string(), set_unwritable));
         }
         if touched {
-            let Some(at) = base.iter().position(|s| s.name == set_name) else { continue };
-            if base[at + 1..].iter().any(|s| s.name == set_name) {
-                continue;
+            if let Some(at) = base.iter().position(|s| s.name == set_name) {
+                if base[at + 1..].iter().any(|s| s.name == set_name) {
+                    continue;
+                }
+                base[at].properties = reader.member_rows(set, &members);
+            } else {
+                members.retain(|m| {
+                    pass.overlay.props.get(&(entity, set_name.to_string(), m.name.clone())).is_some_and(|p| p.op == Op::Set)
+                });
             }
-            base[at].properties = reader.member_rows(set, &members);
         }
         live.insert(set_name.to_string(), members);
     }

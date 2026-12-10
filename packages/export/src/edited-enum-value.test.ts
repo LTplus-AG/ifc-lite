@@ -9,10 +9,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { COMPLEX_PROPERTY_BUDGET_MARKER, IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
+import { COMPLEX_PROPERTY_BUDGET_MARKER, IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { StepExporter } from './step-exporter.js';
+import { StepExporter, type StepExportOptions } from './step-exporter.js';
 import { generatePropertySetEntities } from './step-property-set-generators.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
@@ -47,8 +47,8 @@ async function setup(fixture = FIXTURE, viewAware = false) {
   return { store, view };
 }
 
-const exportOf = (store: IfcDataStore, view: MutablePropertyView) =>
-  decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+const exportOf = (store: IfcDataStore, view: MutablePropertyView, extra?: Partial<StepExportOptions>) =>
+  decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, ...extra }).content);
 
 describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
   it('parses the enum property', async () => {
@@ -638,5 +638,101 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(groupB && 'members' in groupB ? groupB.members : undefined).toEqual([
       expect.objectContaining({ name: COMPLEX_PROPERTY_BUDGET_MARKER, value: COMPLEX_PROPERTY_BUDGET_MARKER }),
     ]);
+  });
+
+  const onlyEmptySource = FIXTURE
+    .replace("#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+      "#21=IFCPROPERTYENUMERATEDVALUE('',$,(IFCLABEL('NEW')),#20);")
+    .replace('(#21,#22)', '(#21)');
+
+  const emptyEnumRenames = ([
+    ['by attribute name', (view: MutablePropertyView) => view.setAttribute(21, 'Name', 'Status')],
+    ['by position', (view: MutablePropertyView) => view.setPositionalAttribute(21, 0, 'Status')],
+  ] as const).flatMap(([how, rename]) => [false, true].map((viewAware) => [how, viewAware, rename] as const));
+
+  it.each(emptyEnumRenames)('keeps the enumeration when the source set held only empty-named members before renaming to Status (%s, view-aware base: %s)', async (_how, viewAware, rename) => {
+    const { store, view } = await setup(onlyEmptySource, viewAware);
+    rename(view);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
+  });
+
+  it.each([false, true])('keeps Status enumerated without leaking an unedited empty-named sibling renamed alongside it (view-aware base: %s)', async (viewAware) => {
+    const twoEmpty = FIXTURE
+      .replace("#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);",
+        "#21=IFCPROPERTYENUMERATEDVALUE('',$,(IFCLABEL('NEW')),#20);")
+      .replace("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+        "#22=IFCPROPERTYSINGLEVALUE('',$,IFCLABEL('hello'),$);");
+    const { store, view } = await setup(twoEmpty, viewAware);
+    view.setAttribute(21, 'Name', 'Status');
+    view.setAttribute(22, 'Name', 'Note');
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+    const status = /#(\d+)=IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/.exec(out)?.[1];
+    expect(status).toBeDefined();
+    if (viewAware) {
+      expect(out).toContain("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);");
+      expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${status},#22\\)\\);`));
+    } else {
+      expect(out).not.toMatch(/^#22=/m);
+      expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${status}\\)\\);`));
+    }
+  });
+
+  it.each([false, true])('removes a set whose only empty-named member was renamed and then deleted via deletePropertySet (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(onlyEmptySource, viewAware);
+    view.setAttribute(21, 'Name', 'Status');
+    view.deletePropertySet(8, 'Pset_WallCommon');
+    const out = exportOf(store, view);
+    expect(out).not.toContain('Pset_WallCommon');
+    expect(out).not.toMatch(/^#(?:21|23|24)=/m);
+  });
+
+  it('retains deferred unwritable errors when conflicting source sets share a name, while keeping deleted and hidden-host exemptions', async () => {
+    const duplicateNamed = FIXTURE
+      .replace("#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);",
+        "#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n#25=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('other'),$);\n#26=IFCPROPERTYSET('28KOgExr53LPlg5lwhO6kd',$,'Pset_WallCommon',$,(#25));\n#27=IFCRELDEFINESBYPROPERTIES('4RvuyBKU97PewBz7cjM$Sj',$,$,$,(#8),#26);");
+
+    const emittedEdit = await setup(duplicateNamed);
+    emittedEdit.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } } as never);
+    emittedEdit.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    expect(() => exportOf(emittedEdit.store, emittedEdit.view)).toThrow(/Cannot write "IFC;BAD" as a STEP type name/);
+
+    const deletedSet = await setup(duplicateNamed);
+    deletedSet.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } } as never);
+    deletedSet.view.deletePropertySet(8, 'Pset_WallCommon');
+    const deletedOut = exportOf(deletedSet.store, deletedSet.view);
+    expect(deletedOut).not.toContain('Pset_WallCommon');
+    expect(deletedOut).not.toMatch(/^#(?:23|24|26|27)=/m);
+
+    const hiddenHost = await setup(duplicateNamed);
+    hiddenHost.view.setPositionalAttribute(23, 4, { typed: { type: 'IFC;BAD', value: 1 } } as never);
+    hiddenHost.view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    const hiddenOut = exportOf(hiddenHost.store, hiddenHost.view, { visibleOnly: true, hiddenEntityIds: new Set([8]) });
+    expect(hiddenOut).not.toContain('#8=IFCWALL');
+  });
+
+  it('refuses an unwritable IfcElementQuantity edit on an emitted host while preserving hidden-host omission', async () => {
+    const quantSource = FIXTURE.replace(
+      "#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);",
+      "#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n#30=IFCQUANTITYLENGTH('Length',$,$,2.5,$);\n#31=IFCELEMENTQUANTITY('0qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#30));\n#32=IFCRELDEFINESBYPROPERTIES('0qtoRel000000000000001',$,$,$,(#8),#31);",
+    );
+    const wire = async () => {
+      const { store, view } = await setup(quantSource);
+      view.setQuantityExtractor((id) => extractQuantitiesOnDemand(store, id));
+      view.setPositionalAttribute(31, 5, { typed: { type: 'IFC;BAD', value: 1 } } as never);
+      view.setQuantity(8, 'Qto_WallBaseQuantities', 'Length', 4.5, QuantityType.Length);
+      return { store, view };
+    };
+
+    const emitted = await wire();
+    expect(() => exportOf(emitted.store, emitted.view)).toThrow(/Cannot write "IFC;BAD" as a STEP type name/);
+
+    const hidden = await wire();
+    const hiddenOut = exportOf(hidden.store, hidden.view, { visibleOnly: true, hiddenEntityIds: new Set([8]) });
+    expect(hiddenOut).not.toContain('#8=IFCWALL');
   });
 });

@@ -236,7 +236,7 @@ export function encodeOpfsMeta(store: IfcDataStore, geometry: OpfsGeometrySummar
     ...(deferredEntityIndex ? { deferredEntityIndex } : {}),
     ...(extras && 'georefFacts' in extras ? { hasGeorefFacts: true as const, georefFacts: extras.georefFacts ?? null } : {}),
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
-    ...(extras?.analysis ? { analysis: packAnalysisEvidence(extras.analysis.meshes, extras.analysis.instanced, packer) } : {}),
+    ...(extras?.analysis ? { analysis: packAnalysisEvidence(extras.analysis.meshes, extras.analysis.instanced, packer, geometry.coordinateInfo) } : {}),
     ...(symbolicFlat ? { symbolicFlat, ...(extras?.symbolicFlatComplete ? { symbolicFlatComplete: true } : {}) } : {}),
     stringsOffsets,
     stringsData,

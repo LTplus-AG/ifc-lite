@@ -34,7 +34,7 @@ function flatBoundsById(store: IfcDataStore): Map<number, EntityWorldAabb | unde
   if (!entry.bounds) {
     entry.bounds = new Map();
     for (const row of entry.backing.flatEvidence) {
-      entry.bounds.set(row.expressId, row.geometryAabb);
+      entry.bounds.set(row.expressId, row.placementAabb ?? row.geometryAabb);
     }
   }
   return entry.bounds;

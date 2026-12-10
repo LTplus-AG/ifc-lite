@@ -4,6 +4,9 @@
 import '@/test/setup-dom.js';
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
+import { decodeOpfsMeta, encodeOpfsMeta } from '@/services/opfs-cache/opfs-meta-codec';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -30,37 +33,63 @@ it('frames the placed building shell while excluding the site extent (#4226)', (
     { min: { x: 100_000, y: 100, z: 0 }, max: { x: 100_002, y: 102, z: 0 } });
 });
 
-it('#12980 frames cached elements and excludes the site, spaces, and hidden IDs without reading triangles', t => {
+it('#12980 frames a GPU-only reopen without precomputed wall bounds or triangle reads', async t => {
   const before = useViewerStore.getState();
   t.after(() => useViewerStore.setState(before, true));
-  const model = fixtureModel('m', { idOffset: 1_000_000, entities: [
-    { expressId: 1, type: 'IfcWall' }, { expressId: 2, type: 'IfcSite' },
-    { expressId: 3, type: 'IfcSpace' }, { expressId: 4, type: 'IfcDoor' },
-  ] });
-  const store = model.ifcDataStore!;
+  const source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);
+#2=IFCSITE('0bbbbbbbbbbbbbbbbbbbbb',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCSPACE('0ccccccccccccccccccccc',$,'Space',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#4=IFCDOOR('0ddddddddddddddddddddd',$,'Door',$,$,$,$,$,2.,1.,.DOOR.,.SINGLE_SWING_LEFT.,$);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true });
+  const model = { ...fixtureModel('m', { idOffset: 1_000_000 }), ifcDataStore: store, maxExpressId: 4 };
   const shiftedBounds = { min: { x: 1, y: 2, z: 3 }, max: { x: 3, y: 4, z: 3 } };
   const coordinateInfo = {
     shiftedBounds, originalBounds: shiftedBounds, hasLargeCoordinates: true,
     originShift: { x: 100, y: 0, z: 200 }, wasmRtcOffset: { x: 900, y: 1700, z: 3000 },
   };
-  setOpfsAnalysisBacking(store, {
-    flatEvidence: [
-      { expressId: 1, geometryAabb: { min: [1001, 3002, -1497], max: [1003, 3004, -1497] } },
-      { expressId: 2, geometryAabb: { min: [500, 2700, -1600], max: [1500, 3010, -1400] } },
-      { expressId: 3, geometryAabb: { min: [998, 3000, -1499], max: [1008, 3008, -1492] } },
-      { expressId: 4, geometryAabb: { min: [1010, 3002, -1497], max: [1012, 3004, -1497] } },
-    ],
-    readMeshes: async () => assert.fail('framing does not read triangles'),
-  });
+  const piece: MeshData = {
+    expressId: 1, ifcType: 'IfcWall', origin: [1, 2, 3], positions: Float32Array.of(0, 0, 0, 2, 0, 0, 0, 2, 0),
+    normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1],
+  };
+  const meshes: MeshData[] = [
+    piece,
+    { ...piece, expressId: 2, ifcType: 'IfcSite', origin: [800, 0, 0] },
+    { ...piece, expressId: 3, ifcType: 'IfcSpace', origin: [50, 0, 0] },
+    { ...piece, expressId: 4, ifcType: 'IfcDoor', origin: [10, 0, 0] },
+  ];
+  const summary = { coordinateInfo, meshCount: meshes.length, totalVertices: 12, totalTriangles: 4, maxExpressId: 4 };
+  const original = { ...model, geometryResult: { ...summary, meshes } };
   useViewerStore.setState({
-    ...fixtureModels({ ...model, geometryResult: { meshes: [], coordinateInfo, totalVertices: 3, totalTriangles: 1 } }),
+    ...fixtureModels(original),
     modelPlacement: importPlacements(emptyPlacementState(), new Map([['m', { translation: [10, 20, 30], locked: false }]])),
   });
+  const excluded = new Set(['IfcSite', 'IfcSpace']);
+  const hidden = new Set([1_000_004]);
+  const coldBounds = placedBoundsExcludingTypes(meshes.map((mesh, i) => ({ ...mesh, expressId: 1_000_001 + i })), excluded, hidden);
+  const meta = encodeOpfsMeta(store, summary, { analysis: { meshes, instanced: {} } });
+  const decoded = decodeOpfsMeta(meta, store.source, () => undefined, true);
+  assert.ok(decoded?.analysis);
+  const reopened = { ...original, ifcDataStore: decoded.dataStore, geometryResult: { ...summary, meshes: [] } };
+  setOpfsAnalysisBacking(decoded.dataStore, {
+    flatEvidence: decoded.analysis.flat,
+    readMeshes: async () => assert.fail('framing does not read triangles'),
+  });
+  useViewerStore.setState(fixtureModels(reopened));
   const wall = { min: { x: 11, y: 32, z: -17 }, max: { x: 13, y: 34, z: -17 } };
   const lookup = createPlacedEntityBoundsLookup([]);
   assert.deepEqual(lookup(1_000_001), wall);
   assert.equal(lookup(1_000_005), null);
-  assert.deepEqual(placedBoundsExcludingTypes(null, new Set(['IfcSite', 'IfcSpace']), new Set([1_000_004])), wall);
+  assert.deepEqual(coldBounds, wall);
+  assert.deepEqual(placedBoundsExcludingTypes(null, excluded, hidden), coldBounds);
 });
 
 it('excludes distant resident and cached walls in a hidden model from building extent (#13182, #12980)', t => {

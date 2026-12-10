@@ -147,7 +147,19 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     const meshes: MeshData[] = [
       { ...piece, geometryAabb: { min: [1, 20, -9], max: [2, 24, -5] } },
       { ...piece, geometryAabb: { min: [8, -4, 0], max: [9, -3, 4] } },
-      piece,
+      {
+        ...piece,
+        origin: [15, 0, 0],
+        compact: {
+          origin: [5, 0, 0], row: 0,
+          payload: {
+            bounds: Float64Array.of(5, 0, 0, 6, 1, 0),
+            records: new Uint8Array(36), indices: Uint16Array.of(0, 1, 2),
+            table: Uint32Array.of(0, 0, 3, 0, 3, 10, 3), windows: new Float64Array(3), cells: new Int32Array(3),
+          },
+        },
+        get positions(): Float32Array { return assert.fail('compact placement bounds should not decode vertices'); },
+      },
     ];
     const buffer = encodeOpfsMeta(store, { ...emptyGeometry, meshCount: meshes.length, maxExpressId: 100 },
       { analysis: { meshes, instanced: {} } });
@@ -156,6 +168,7 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     const rows = [...decoded.analysis.flat];
     assert.deepEqual(rows.map(row => row.expressId), [100]);
     assert.deepEqual(rows[0].geometryAabb, { min: [1, -4, -9], max: [9, 24, 4] });
+    assert.deepEqual(rows[0].placementAabb, { min: [1, -4, -9], max: [16, 24, 4] });
     assert.deepEqual(meshes[0].geometryAabb, { min: [1, 20, -9], max: [2, 24, -5] });
   });
 

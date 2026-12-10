@@ -22,7 +22,7 @@ export const OPFS_CACHE_ROOT_DIR = 'ifc-lite-opfs';
 export const OPFS_MANIFEST_FILE = 'manifest.json';
 
 /** Bump on any incompatible change to OPFS directory or binary file layout. */
-export const OPFS_SNAPSHOT_FORMAT_VERSION = 2;
+export const OPFS_SNAPSHOT_FORMAT_VERSION = 3;
 export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"

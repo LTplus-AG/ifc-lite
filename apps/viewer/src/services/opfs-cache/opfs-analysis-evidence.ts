@@ -2,11 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { EntityWorldAabb, GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { compactMeshBounds, NORMAL_COORD_THRESHOLD_M, type EntityWorldAabb, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { AABBUtils } from '@ifc-lite/spatial';
 import { type PayloadPacker, type PayloadRef, validPayloadRef } from './opfs-format.js';
 
 type Evidence = Pick<MeshData, 'expressId' | 'geometryHash' | 'geometryAabb' | 'geometryVolume'>;
+type FlatEvidence = Evidence & { placementAabb?: EntityWorldAabb };
 
 export type InstancedEvidence = Pick<GeometryResult,
   'instancedGeometryHashes' | 'instancedGeometryAabbs' | 'instancedGeometryVolumes'>;
@@ -23,6 +26,8 @@ interface SerializedColumns {
   hashes: PayloadRef;
   hashPresent: PayloadRef;
   measurements: PayloadRef;
+  /** Sparse rows of flat column index followed by six world-AABB components. */
+  placement?: PayloadRef;
 }
 
 export interface SerializedAnalysisEvidence {
@@ -30,8 +35,26 @@ export interface SerializedAnalysisEvidence {
   instanced: SerializedColumns;
 }
 
-export function packAnalysisEvidence(meshes: readonly MeshData[], instanced: InstancedEvidence, packer: PayloadPacker): SerializedAnalysisEvidence {
-  const flat = new Map<number, Evidence>();
+const PLACEMENT_STRIDE = 7;
+
+function meshPlacementAabb(mesh: MeshData, offset: ReturnType<typeof totalYupOffset>): EntityWorldAabb | undefined {
+  const compact = compactMeshBounds(mesh);
+  if (compact?.length === 6 && compact.every(value => Math.abs(value) < NORMAL_COORD_THRESHOLD_M)) {
+    return { min: [compact[0] + offset.x, compact[1] + offset.y, compact[2] + offset.z],
+      max: [compact[3] + offset.x, compact[4] + offset.y, compact[5] + offset.z] };
+  }
+  const bounds = getEntityBounds([mesh], mesh.expressId);
+  if (bounds) return {
+    min: [bounds.min.x + offset.x, bounds.min.y + offset.y, bounds.min.z + offset.z],
+    max: [bounds.max.x + offset.x, bounds.max.y + offset.y, bounds.max.z + offset.z],
+  };
+}
+
+export function packAnalysisEvidence(
+  meshes: readonly MeshData[], instanced: InstancedEvidence, packer: PayloadPacker, coordinateInfo: GeometryResult['coordinateInfo'],
+): SerializedAnalysisEvidence {
+  const flat = new Map<number, FlatEvidence>();
+  const offset = totalYupOffset(coordinateInfo);
   for (const mesh of meshes) {
     let row = flat.get(mesh.expressId);
     if (!row) {
@@ -40,8 +63,14 @@ export function packAnalysisEvidence(meshes: readonly MeshData[], instanced: Ins
     }
     // Preserve the first defined whole-entity hash, matching buildEntityFingerprints.
     row.geometryHash ??= mesh.geometryHash;
-    if (mesh.geometryAabb && row.geometryAabb !== mesh.geometryAabb) {
-      row.geometryAabb = row.geometryAabb ? AABBUtils.union(row.geometryAabb, mesh.geometryAabb) : mesh.geometryAabb;
+    if (mesh.geometryAabb) {
+      if (row.geometryAabb !== mesh.geometryAabb) {
+        row.geometryAabb = row.geometryAabb ? AABBUtils.union(row.geometryAabb, mesh.geometryAabb) : mesh.geometryAabb;
+      }
+    } else {
+      // Keep derived render bounds out of the canonical comparison fingerprints.
+      const bounds = meshPlacementAabb(mesh, offset);
+      if (bounds) row.placementAabb = row.placementAabb ? AABBUtils.union(row.placementAabb, bounds) : bounds;
     }
     if (mesh.geometryVolume !== undefined) row.geometryVolume = mesh.geometryVolume;
   }
@@ -59,11 +88,12 @@ export function packAnalysisEvidence(meshes: readonly MeshData[], instanced: Ins
   return { flat: packColumns(flat.values(), flat.size, packer), instanced: packColumns(occurrences, occurrences.length, packer) };
 }
 
-function packColumns(rows: Iterable<Evidence>, count: number, packer: PayloadPacker): SerializedColumns {
+function packColumns(rows: Iterable<FlatEvidence>, count: number, packer: PayloadPacker): SerializedColumns {
   const ids = new Uint32Array(count);
   const hashes = new BigUint64Array(count);
   const hashPresent = new Uint8Array(count);
   const measurements = new Float64Array(count * 7).fill(NaN);
+  const placement: number[] = [];
   let i = 0;
   for (const row of rows) {
     ids[i] = row.expressId;
@@ -76,13 +106,20 @@ function packColumns(rows: Iterable<Evidence>, count: number, packer: PayloadPac
       measurements.set(row.geometryAabb.max, i * 7 + 3);
     }
     if (row.geometryVolume !== undefined) measurements[i * 7 + 6] = row.geometryVolume;
+    if (row.placementAabb) {
+      const bounds = row.geometryAabb ? AABBUtils.union(row.geometryAabb, row.placementAabb) : row.placementAabb;
+      placement.push(i, ...bounds.min, ...bounds.max);
+    }
     i++;
   }
-  return { ids: packer.place(ids), hashes: packer.place(hashes), hashPresent: packer.place(hashPresent), measurements: packer.place(measurements) };
+  return {
+    ids: packer.place(ids), hashes: packer.place(hashes), hashPresent: packer.place(hashPresent), measurements: packer.place(measurements),
+    ...(placement.length ? { placement: packer.place(Float64Array.from(placement)) } : {}),
+  };
 }
 
 export interface AnalysisEvidence {
-  flat: Iterable<Evidence>;
+  flat: Iterable<FlatEvidence>;
   instanced: Iterable<Evidence>;
 }
 
@@ -102,13 +139,31 @@ export function unpackAnalysisEvidence(buffer: ArrayBuffer, start: number, lengt
   if (!packed || typeof packed !== 'object') return null;
   const flat = columns(packed.flat);
   const instanced = columns(packed.instanced);
-  return flat && instanced ? { flat: evidenceRows(flat), instanced: evidenceRows(instanced) } : null;
+  if (!flat || !instanced || packed.instanced.placement !== undefined) return null;
+  let placement: Float64Array | undefined;
+  if (packed.flat.placement !== undefined) {
+    const ref = packed.flat.placement;
+    if (!validPayloadRef(ref, length, 8) || ref[1] % (PLACEMENT_STRIDE * 8) !== 0) return null;
+    placement = new Float64Array(buffer, start + ref[0], ref[1] / 8);
+    let previous = -1;
+    for (let i = 0; i < placement.length; i += PLACEMENT_STRIDE) {
+      const row = placement[i];
+      if (!Number.isInteger(row) || row <= previous || row >= flat.ids.length) return null;
+      for (let axis = 1; axis <= 3; axis++) {
+        const min = placement[i + axis], max = placement[i + axis + 3];
+        if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+      }
+      previous = row;
+    }
+  }
+  return { flat: evidenceRows(flat, placement), instanced: evidenceRows(instanced) };
 }
 
-function evidenceRows(columns: Columns): Iterable<Evidence> {
+function evidenceRows(columns: Columns, placement?: Float64Array): Iterable<FlatEvidence> {
   return {
     *[Symbol.iterator]() {
       const { ids, hashes, hashPresent, measurements } = columns;
+      let cursor = 0;
       for (let i = 0; i < ids.length; i++) {
         const a = i * 7;
         let geometryAabb: EntityWorldAabb | undefined;
@@ -117,10 +172,19 @@ function evidenceRows(columns: Columns): Iterable<Evidence> {
           max: [measurements[a + 3], measurements[a + 4], measurements[a + 5]],
         };
         const geometryVolume = measurements[a + 6];
+        let placementAabb: EntityWorldAabb | undefined;
+        if (placement && placement[cursor] === i) {
+          placementAabb = {
+            min: [placement[cursor + 1], placement[cursor + 2], placement[cursor + 3]],
+            max: [placement[cursor + 4], placement[cursor + 5], placement[cursor + 6]],
+          };
+          cursor += PLACEMENT_STRIDE;
+        }
         yield {
           expressId: ids[i],
           geometryHash: hashPresent[i] === 1 ? hashes[i] : undefined,
           geometryAabb,
+          ...(placementAabb ? { placementAabb } : {}),
           geometryVolume: Number.isFinite(geometryVolume) ? geometryVolume : undefined,
         };
       }

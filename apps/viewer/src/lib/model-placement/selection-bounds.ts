@@ -51,8 +51,8 @@ export function placedBoundsExcludingTypes(
     const cached = getOpfsAnalysisBacking(store);
     if (!cached) continue;
     residentIds ??= new Set(meshes?.map(mesh => mesh.expressId));
-    for (const { expressId, geometryAabb } of cached.flatEvidence) {
-      if (!geometryAabb || excluded.has(store.entities.getTypeName(expressId))) continue;
+    for (const { expressId, placementAabb, geometryAabb } of cached.flatEvidence) {
+      if (!(placementAabb ?? geometryAabb) || excluded.has(store.entities.getTypeName(expressId))) continue;
       const id = toGlobalIdFromModels(models, model.id, expressId);
       if (!residentIds.has(id) && !hiddenIds?.has(id) && !inHiddenModel?.(id)) ids.add(id);
     }

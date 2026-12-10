@@ -33,7 +33,6 @@ import {
   createCompactRuleCoverage,
   decodeCatalogElementGeometry,
   pairKeyForCatalog,
-  type ClashCatalog,
   type SharedCoverageTable,
 } from './clash-catalog-geom';
 import { createLazyElementTypesBuilder } from './clash-page-reduce';

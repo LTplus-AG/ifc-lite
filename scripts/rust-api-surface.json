@@ -121,11 +121,18 @@
   },
   "ifc-lite-clash": {
     "Aabb": "struct { max: [f64; 3]; min: [f64; 3] }",
+    "BoundedRuleResult": "struct { candidates_dropped: u32; candidates_processed: u32; depth_floors: Vec<Option<f64>>; records: Vec<ClashRecord> }",
+    "BroadPage": "struct { accepted: u32; done: bool; dropped: u32; pairs: Vec<u32>; start_ordinal: u32 }",
+    "BroadPhaseCursor": "struct {  }",
+    "ChunkResult": "struct { bounds: Vec<f64>; candidates_examined: u32; depth_floor: Vec<f64>; distance: Vec<f64>; distance_kind: Vec<u8>; invalid_elements: u32; orig_pair_idx: Vec<u32>; points: Vec<f64>; status: Vec<u8> }",
+    "ChunkWorker": "struct {  }",
     "ClashRecord": "struct { a: u32; b: u32; bounds: [f64; 6]; distance: f64; distance_kind: DistanceKind; point: [f64; 3]; status: ClashStatus }",
     "ClashSession": "struct {  }",
     "ClashStatus": "enum (variants: unparsed)",
     "DistanceKind": "enum (variants: unparsed)",
-    "RuleResult": "struct { records: Vec<ClashRecord> }"
+    "DuplicateCandidate": "struct { a: u32; b: u32; box_exact: bool }",
+    "RuleResult": "struct { records: Vec<ClashRecord> }",
+    "find_duplicates_sweep": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)"
   },
   "ifc-lite-geometry": {
     "AccountedMappedItemCache": "struct {  }",

@@ -18,7 +18,8 @@ function isMesh(value: unknown): value is EvaluationMesh {
     && positions.length % 3 === 0
     && positions.every(Number.isFinite)
     && indices instanceof Uint32Array && indices.length % 3 === 0
-    && indices.every(index => index < vertexCount);
+    && indices.every(index => index < vertexCount)
+    && (mesh.invisible === undefined || typeof mesh.invisible === 'boolean');
 }
 
 export function readEvaluationResult(value: unknown): EvaluationResult {
@@ -74,6 +75,8 @@ export function applyEvaluatedMeshes(
     for (const key of PRESENTATION) {
       if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
     }
+    // A new envelope has no stored edge to copy from; the bake says it is hidden.
+    if (mesh.invisible) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.
     const prefix = `\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`;
     let index = 0;

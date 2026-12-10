@@ -51,10 +51,10 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
       assert.equal(definition, a.definitionJson);
       assert.deepEqual(profile, ['Body', 'Clearance']);
       const width = JSON.parse(values).width;
-      if (width === 2) return { status: 'evaluation-error', message: 'Bad input', code: 'range', path: '#/width' };
+      if (width === 2) return { status: 'evaluation-error', message: 'Bad input', code: 'range', path: '#/width', at: '#/ops/3' };
       return {
         status: 'ok', sourceHash: 'test-hash', records: { width },
-        children: [{ name: 'Body', path: 'body', outputDigest: 'mesh-digest',
+        children: [{ name: 'Body', path: 'body', outputDigest: 'mesh-digest', invisible: false,
           mesh: { positions: new Float64Array([0, 0, 0, width, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) } }],
       };
     }, message.input);
@@ -78,26 +78,33 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
     assert.equal(success.sourceHash, 'test-hash');
     assert.deepEqual(success.records, { width: 1 });
     assert.deepEqual(success.meshes, [{
-      name: 'Body', positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+      name: 'Body', invisible: false, positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
     }]);
-    assert.deepEqual(failure, { status: 'failed', message: 'Bad input (#/width)', code: 'range' });
+    assert.deepEqual(failure, { status: 'failed', message: 'Bad input (#/width at #/ops/3)', code: 'range' });
   } finally {
     evaluator.dispose();
   }
   assert.equal(worker.terminated, true);
 });
 
-test('#13035 a deadline kills the worker and releases every waiting evaluation', async () => {
-  const worker = new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
-  const evaluator = createIfcxEvaluator({ createWorker: () => worker, requestTimeoutMs: 10 });
+test('#13035 a deadline kills the worker, releases waiting evaluations, and the next one gets a new worker', async () => {
+  const hung = new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
+  const healthy = new TestWorker(message => message.type === 'init'
+    ? { type: 'ready' }
+    : { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } });
+  const workers = [hung, healthy];
+  const evaluator = createIfcxEvaluator({ createWorker: () => workers.shift()!, requestTimeoutMs: 10 });
   try {
     const pending = Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(request(2))]);
     for (const result of await pending) {
       assert.equal(result.status, 'rejected');
       assert.match(String(result.reason), /did not answer within 10 ms/);
     }
-    assert.equal(worker.terminated, true);
-    await assert.rejects(evaluator.evaluate(request(3)), /did not answer within 10 ms/);
+    assert.equal(hung.terminated, true);
+    // The second request was queued, so it never reached the hung worker.
+    assert.deepEqual(hung.requests.map(message => message.type), ['init', 'evaluate']);
+    assert.deepEqual(await evaluator.evaluate(request(3)), { status: 'pending', message: 'later' });
+    assert.equal(workers.length, 0);
   } finally {
     evaluator.dispose();
   }

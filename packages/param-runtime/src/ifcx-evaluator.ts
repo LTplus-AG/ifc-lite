@@ -12,7 +12,8 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
   return {
     async evaluate({ definitionJson, definitionDigest, valuesJson, profile }) {
       if (disposed) throw new Error('IFCX evaluator is disposed');
-      client ??= createEvaluatorClient(options);
+      // A dead worker (timeout, crash, failed start) is replaced for the next request.
+      if (!client?.alive) client = createEvaluatorClient(options);
       return client.evaluate({ definitionJson, definitionDigest, valuesJson, profile });
     },
     dispose() {

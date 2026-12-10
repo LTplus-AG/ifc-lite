@@ -179,6 +179,17 @@ it('#13035 admits evaluated geometry through the same placement and visibility a
   assert.deepEqual(changedMeshes(await parseIfcx(fixture(true, 'invisible'), options)), []);
 });
 
+it('#13035 hides a new evaluated envelope that has no stored edge to copy visibility from', async () => {
+  const withEnvelope: Evaluator['evaluate'] = async request => {
+    const result = await evaluate(request);
+    if (result.status !== 'ok') return result;
+    const envelope = { ...result.meshes[0], name: 'Clearance.functional', invisible: true };
+    return { ...result, meshes: [...result.meshes, envelope] };
+  };
+  const model = await parseIfcx(base(2), { evaluator: { evaluate: withEnvelope } });
+  assert.deepEqual(meshWidths(model, 'changed'), [2, 3]);
+});
+
 it('#13035 keeps the entire shared-use group baked when either the parent or child is stale', async () => {
   // UUIDv5(identity namespace, "changed/leaf/left/handle/sash1").
   const childPath = 'b05ef677-48da-5b15-9476-c9ea34645d29';

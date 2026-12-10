@@ -11,6 +11,8 @@ export interface EvaluationMesh {
   positions: Float64Array;
   /** Flat triplets of vertex indices. */
   indices: Uint32Array;
+  /** An envelope the bake marks invisible, such as a clearance volume. */
+  invisible?: boolean;
 }
 
 /** Per-load overrides: replacement child edges and the meshes their new nodes carry. */

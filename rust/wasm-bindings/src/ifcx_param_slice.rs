@@ -36,6 +36,8 @@ export interface IfcxParamBakedChild {
     name: string;
     path: string;
     outputDigest: string;
+    /** An envelope: the bake marks it invisible. */
+    invisible: boolean;
     mesh: { positions: Float64Array; indices: Uint32Array };
 }
 "#;
@@ -212,6 +214,13 @@ fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
         ("name", name.into()),
         ("path", child.path.as_str().into()),
         ("outputDigest", child.output_digest.as_str().into()),
+        (
+            "invisible",
+            child
+                .attributes
+                .contains_key("usd::usdgeom::visibility")
+                .into(),
+        ),
         ("mesh", mesh),
     ])
 }

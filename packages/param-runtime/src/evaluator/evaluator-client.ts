@@ -46,10 +46,17 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     timeoutMs: options.startTimeoutMs ?? 120_000,
   });
 
+  // One request at a time, so a queued request's deadline starts when the worker can take it.
+  let queue: Promise<unknown> = ready;
   return {
-    async evaluate(input: WorkerInput): Promise<WorkerResult> {
-      await ready;
-      return rpc.request<WorkerResult>(id => ({ type: 'evaluate', id, input } satisfies EvaluatorWorkerInbound));
+    get alive(): boolean {
+      return rpc.alive;
+    },
+    evaluate(input: WorkerInput): Promise<WorkerResult> {
+      const run = () => rpc.request<WorkerResult>(id => ({ type: 'evaluate', id, input } satisfies EvaluatorWorkerInbound));
+      const result = queue.then(run, run);
+      queue = result.catch(() => undefined);
+      return result;
     },
     dispose(): void {
       rpc.dispose(new Error('IFCX evaluator is disposed'));

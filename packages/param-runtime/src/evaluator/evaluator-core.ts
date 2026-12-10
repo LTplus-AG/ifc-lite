@@ -11,13 +11,13 @@ export function evaluateOnApi(
 ): WorkerResult {
   const result = evaluate(definitionJson, valuesJson, [...profile]);
   if (result.status === 'ok') {
-    const meshes = result.children.map(({ name, mesh }) => ({ name, ...mesh }));
+    const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));
     return { status: 'ok', sourceHash: result.sourceHash, records: result.records, meshes };
   }
-  const { message, path } = result;
-  const detail = path ? `${message} (${path})` : message;
-  if (result.status === 'pending') return { status: 'pending', message: detail };
-  return { status: 'failed', message: detail, code: result.code };
+  if (result.status === 'pending') return { status: 'pending', message: `${result.message} (${result.path})` };
+  const location = [result.path, result.at && `at ${result.at}`].filter(Boolean).join(' ');
+  const message = location ? `${result.message} (${location})` : result.message;
+  return { status: 'failed', message, code: result.code };
 }
 
 export function meshTransferables(result: WorkerResult): ArrayBuffer[] {

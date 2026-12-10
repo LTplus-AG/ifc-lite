@@ -8,7 +8,6 @@ import assert from 'node:assert';
 import type { Vec3, Camera, Mat4 } from './types.js';
 import { CameraControls } from './camera-controls.js';
 import type { CameraInternalState } from './camera-state.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -270,19 +269,31 @@ describe('CameraControls – zoom', () => {
     controls = new CameraControls(state, () => {});
   });
 
-  it('allows zooming in beyond the old hard floor', () => {
-    for (let i = 0; i < 220; i++) {
-      controls.zoom(-100);
-    }
+  it('continues smooth forward dolly without collapsing target distance into sub-mm crawl', () => {
+    // Reach the depth floor first, then measure continued forward displacement over a fixed run.
+    for (let i = 0; i < 180; i++) controls.zoom(-100);
+    const distAtFloor = len(sub(state.camera.position, state.camera.target));
+    assert.ok(distAtFloor <= 0.06, `expected camera to reach depth floor first (dist=${distAtFloor})`);
+    const posAtFloor = { ...state.camera.position };
+    const lookAtFloor = sub(state.camera.target, state.camera.position);
+    const lookLen = len(lookAtFloor);
 
+    for (let i = 0; i < 40; i++) controls.zoom(-100);
+    const delta = sub(state.camera.position, posAtFloor);
+    const forwardProgress = (delta.x * lookAtFloor.x + delta.y * lookAtFloor.y + delta.z * lookAtFloor.z) / lookLen;
     const distance = len(sub(state.camera.position, state.camera.target));
+    assert.ok(forwardProgress > 0.1, `camera must keep moving forward at floor (progress=${forwardProgress})`);
     assert.ok(
-      distance < 0.001,
-      `camera should zoom closer than the old 0.001 limit (distance=${distance})`,
+      distance >= 0.05 - 1e-6,
+      `camera must keep a healthy target depth floor instead of collapsing to 10 um (distance=${distance})`,
     );
+    for (let i = 0; i < 15; i++) {
+      controls.zoom(100);
+    }
+    const recoveredDist = len(sub(state.camera.position, state.camera.target));
     assert.ok(
-      distance >= CC.MIN_PERSPECTIVE_DISTANCE,
-      `camera should still respect the minimum zoom floor (distance=${distance})`,
+      recoveredDist >= 0.5,
+      `zoom-out must recover cleanly from close-up without getting stuck (distance=${recoveredDist})`,
     );
   });
 });

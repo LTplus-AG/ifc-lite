@@ -559,18 +559,25 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.throws(() => ctrl.lookupEntityRels(4200), /no ready session/);
     assert.throws(() => ctrl.lookupGuid(h.hi, h.lo), /no ready session/);
     assert.throws(() => ctrl.readTileProducts(1), /no ready session/);
+    assert.throws(() => ctrl.findTileForProduct(4200), /no ready session/);
     assert.throws(() => ctrl.lookupTileSideData(new Uint32Array([4200])), /no ready session/);
     assert.throws(() => ctrl.readCachedTile(1), /no ready session/);
 
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
+    assert.equal(warm.manifest?.version, 2, 'manifest version must be bumped to 2 for TMT2/UTL2 (#13206)');
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
     assert.deepEqual(ctrl.lookupGuid(h.hi, h.lo), [4200]);
     assert.deepEqual(ctrl.lookupEntityRels(4200), { psetIds: [5000], typeIds: [6000] });
     assert.deepEqual(Array.from(ctrl.readTileProducts(1)), [4200]);
+    assert.equal(ctrl.findTileForProduct(4200), 1);
+    assert.equal(ctrl.findTileForProduct(4200, 1), 1);
+    assert.equal(ctrl.findTileForProduct(4200, 999), 1, 'wrong hintTileId must fall back to exact tile_products.sst scan');
+    assert.equal(ctrl.findTileForProduct(999_999), null);
+    assert.equal(ctrl.findTileForProduct(-5), null);
     const side = ctrl.lookupTileSideData(new Uint32Array([4200]));
     assert.deepEqual(Array.from(side.voidVals), [7000]);
     assert.deepEqual(Array.from(side.styleVals), [8000]);
@@ -588,9 +595,18 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       /session phase "ready"/,
     );
 
-    // Warm misses on changed lastModified or fileSize.
+    // Warm misses on changed lastModified, fileSize, or legacy manifest version (#13206).
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
     assert.equal((await ctrl.checkWarm({ key, fileSize: fileSize + 1, lastModified })).hit, false);
+    const savedManifestBytes = host.dirs.get(key)!.get('manifest.json')!;
+    const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version: 1 };
+    host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(legacyManifest)));
+    assert.equal(
+      (await ctrl.checkWarm({ key, fileSize, lastModified })).hit,
+      false,
+      'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
+    );
+    host.dirs.get(key)!.set('manifest.json', savedManifestBytes);
 
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
     host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
@@ -714,6 +730,30 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     await Promise.all([pOpen, pClose, pLookup]);
     assert.deepEqual(replies.map((r) => [r.id, r.ok]), [[1, true], [2, true], [3, false]]);
     assert.ok(host.openHandles.every((h) => h.closed), 'handles opened by beginCold must be closed by queued close');
+
+    // Serialized worker RPC exposes exact `findTileForProduct` lookup over `tile_products.sst`.
+    replies.length = 0;
+    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile' });
+    await dispatch({
+      id: 11,
+      kind: 'appendScan',
+      tileKeys: new Uint32Array([1, 2, 2]),
+      tileProductIds: new Uint32Array([500, 100, 999]),
+    });
+    await dispatch({
+      id: 12,
+      kind: 'finalizeCold',
+      manifestBase: makeManifestBase(2048, 42),
+      blocksBuf: new Uint8Array([1]).buffer,
+      tilesMetaBuf: new Uint8Array([2]).buffer,
+    });
+    await dispatch({ id: 13, kind: 'findTileForProduct', productId: 999, hintTileId: 1 });
+    await dispatch({ id: 14, kind: 'findTileForProduct', productId: 12345 });
+    await dispatch({ id: 15, kind: 'close' });
+    await dispatch({ id: 16, kind: 'findTileForProduct', productId: 999 });
+    assert.equal(replies.find((r) => r.id === 13)?.tileId, 2, 'wrong hint must resolve exact tile 2');
+    assert.equal(replies.find((r) => r.id === 14)?.tileId, null);
+    assert.equal(replies.find((r) => r.id === 16)?.ok, false, 'findTileForProduct after close must fail');
   });
 });
 

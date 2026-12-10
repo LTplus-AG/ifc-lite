@@ -47,16 +47,20 @@ function walkFiles(dir, predicate, skipDirs, out) {
   }
 }
 
-/**
- * Blank out test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`,
- * and `#[test]`) while preserving line count and avoiding over-blanking past a test-gated
- * struct/enum field (comma-terminated at depth 0).
- */
+/** Blank test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`). */
 export function stripRustCfgTest(strippedCode) {
-  if (/^\s*#\s*!\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)\s*\]/m.test(strippedCode)) {
-    return strippedCode.replace(/[^\n]/g, ' ');
+  const chars = strippedCode.split('');
+  const innerRe = /#\s*!\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)\s*\]/g;
+  for (let m; (m = innerRe.exec(strippedCode)) !== null; ) {
+    let depth = 0;
+    for (let j = 0; j < m.index; j += 1) depth += chars[j] === '{' ? 1 : chars[j] === '}' ? -1 : 0;
+    if (depth <= 0) return strippedCode.replace(/[^\n]/g, ' ');
+    for (let j = m.index, d = 0; j < chars.length; j += 1) {
+      if (chars[j] === '{') d += 1;
+      else if (chars[j] === '}' && --d < 0) break;
+      if (chars[j] !== '\n') chars[j] = ' ';
+    }
   }
-  const chars = [...strippedCode];
   const attrRe = /#\s*\[\s*(?:cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)|test)\s*\]/g;
   let match;
   while ((match = attrRe.exec(strippedCode)) !== null) {

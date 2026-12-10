@@ -33,6 +33,11 @@ test('stripRustCfgTest blanks file-level #![cfg(test)] and cfg(all(test, ...))',
   const compound = '#[cfg(all(test, feature = "extra"))]\nfn t() { None::<u8>.unwrap(); }\nfn p() { Some(1).unwrap(); }\n';
   const stripped = stripRustCfgTest(compound);
   assert.equal((stripped.match(/\.unwrap\(/g) ?? []).length, 1);
+
+  const innerMod = 'fn prod() { Some(1).unwrap(); }\nmod t {\n  #![cfg(test)]\n  fn k() { None::<u8>.unwrap(); }\n}\nfn tail() { Some(2).unwrap(); }\n';
+  const strippedInner = stripRustCfgTest(innerMod);
+  assert.equal((strippedInner.match(/\.unwrap\(/g) ?? []).length, 2);
+  assert.doesNotMatch(strippedInner, /fn k/);
 });
 
 test('isRustExempt matches Rust source_walk.rs exemptions including *_test.rs', () => {

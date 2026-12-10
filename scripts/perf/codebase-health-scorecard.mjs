@@ -241,7 +241,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const floatSortCheck = runFloatSortCheck(root, { allowlist: floatSortAllow });
 
   return {
-    meta: { commit, dirty, nodeVersion: process.version, generatedAt: new Date().toISOString(), skipped },
+    meta: { commit, dirty, nodeVersion: process.version, skipped },
     moduleSize: {
       ts: tsMod,
       rust: {

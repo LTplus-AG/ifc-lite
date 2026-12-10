@@ -368,7 +368,7 @@ export function BCFTopicDetail({
             <p className="text-sm text-muted-foreground mb-4">{t('bcf.topicDetail.deleteConfirmBody')}</p>
             <div className="flex gap-2 justify-end">
               <Button variant="outline" size="sm" onClick={() => setShowDeleteConfirm(false)}>
-                {t('bcf.shared.cancel')}
+                {t('common.cancel')}
               </Button>
               <Button
                 variant="destructive"
@@ -378,7 +378,7 @@ export function BCFTopicDetail({
                   setShowDeleteConfirm(false);
                 }}
               >
-                {t('bcf.topicDetail.deleteConfirmButton')}
+                {t('common.delete')}
               </Button>
             </div>
           </div>

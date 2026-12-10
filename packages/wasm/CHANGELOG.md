@@ -1,5 +1,111 @@
 # @ifc-lite/wasm
 
+## 16.0.0
+
+### Major Changes
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - `model_door_topology` accepts `door` to return one door with every authored boundary, so a page that lists fewer boundaries than `authored_boundary_count` can be followed up. The WASM `doorTopology` docs state that callers pass no endpoints or two positive integer space IDs. Fractional and out-of-range endpoint IDs now throw.
+
+### Minor Changes
+
+- [#12570](https://github.com/LTplus-AG/ifc-lite/pull/12570) [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a) Thanks [@louistrue](https://github.com/louistrue)! - Add opt-in sampled room occupancy, shared-wall inference, and stair and ramp endpoints. Spatial routing can traverse eligible vertical connectors alongside hosted doors.
+
+### Patch Changes
+
+- [#12708](https://github.com/LTplus-AG/ifc-lite/pull/12708) [`ae898f2`](https://github.com/LTplus-AG/ifc-lite/commit/ae898f2fb996365d5ab48f54f5823382a1b04419) Thanks [@louistrue](https://github.com/louistrue)! - A file whose only georeference is an `ePSet_ProjectedCRS` property set, with no `ePSet_MapConversion`, `ePSet_MapConversionScaled` or `ePSet_RigidOperation`, now reads back as that CRS (name, datum and map unit) with no placement, as an `IfcProjectedCRS` without an `IfcMapConversion` does ([#12665](https://github.com/LTplus-AG/ifc-lite/issues/12665)). The TypeScript and Rust readers agree, and `bim.georef.get()` on an edited IFC2X3 model says the same. Such a file no longer falls back to the IfcSite location, as with a lone `IfcProjectedCRS`. A blank `ePSet_ProjectedCRS` Name now counts as no name in TypeScript, as it already did in Rust: alone it declares nothing, and beside an operation set the operation's `TargetCRS` names the CRS.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Door topology accepts usable openings it used to refuse: a finely subdivided opening body no longer swaps width and depth, a cutter centred outside the host connects, and a door passes when enough contiguous width stays clear even if one reveal narrows it.
+
+- [#12686](https://github.com/LTplus-AG/ifc-lite/pull/12686) [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db) Thanks [@louistrue](https://github.com/louistrue)! - The 2D plan symbol extraction now reads a representation in a `Plan` context, or of type `Annotation2D`, whatever its identifier. Bonsai writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan subcontext, so those symbols were skipped and the windows drew no authored symbol. Representations identified Plan, Annotation, FootPrint or Axis are read as before.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Door, shared-wall and stair and ramp room probes stop at a separate wall, or a curtain wall with its own body, touching the path from the element's centre plane to the probe point, so a thin partition flush with the face no longer lets a probe reach the room behind it. Door analysis now also meshes those elements.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Door topology reads the `Reference` shape of an opening that has no body, such as the opening left by an evaluated appearance conversion of its host wall. The door was reported as `unusable_opening` before.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Topology probes look rooms up through a bounding-volume tree over space bounds, so large models with many rooms no longer exhaust the work budget on rooms far from the door.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Door and spatial topology join a space body that rendering splits into several meshes (for example by a two-colour `IfcIndexedColourMap`), so the space stays available and doors next to it are probed.
+
+- [#12721](https://github.com/LTplus-AG/ifc-lite/pull/12721) [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3) Thanks [@louistrue](https://github.com/louistrue)! - Spatial topology pairs rooms locally along each wall, so a wall between several rooms reports each pair instead of none. Near-square ramps and stairs now connect their landings; the rising section picks the run axis.
+
+## 15.0.0
+
+### Major Changes
+
+- [#12387](https://github.com/LTplus-AG/ifc-lite/pull/12387) [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7) Thanks [@louistrue](https://github.com/louistrue)! - The LandXML terrain export (`exportLandXmlTerrain`) no longer merges terrains whose coordinate systems disagree. It used to write one `CoordinateSystem` whenever their `IfcProjectedCRS` had the same `Name`, `GeodeticDatum` and `VerticalDatum`, so two UTM zones under one name, or compound CRSs that differ only in their height code (`EPSG:2056+5728` and `EPSG:2056+5703` in `Description`), were written as one and one terrain landed in the wrong frame.
+  
+  The declaration is now compared exactly on `Name`, `GeodeticDatum`, `VerticalDatum`, `MapProjection`, `MapZone`, and the IFC4X3 `IfcWellKnownText` (one terrain having one and the other none also counts). `MapUnit` is compared as the resolved unit, so an omitted `MapUnit` (which IFC reads as the project unit) and an explicit metre in a metre project still merge. `Description` is free text and counts only when both state a compound as their whole value (`EPSG:<h>+<v>`, `EPSG:<h>+EPSG:<v>` or the OGC compound URN) and the codes differ. Any difference refuses the export with `TERRAIN_REFUSED`, naming both terrains and the attribute. The error quotes both values, except when two WKT definitions differ: it then names the terrains but not the WKT text. A single terrain is written exactly as before.
+  
+  **Migration:** a selection that exported before can now fail if its terrains' CRS declarations differ in any of those attributes. Export each terrain on its own (one `exportLandXmlTerrain` call per product id, or one per group of terrains with the same declaration). If the declarations mean the same CRS, make them identical in the IFC.
+
+### Minor Changes
+
+- [#12569](https://github.com/LTplus-AG/ifc-lite/pull/12569) [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767) Thanks [@louistrue](https://github.com/louistrue)! - Expose hosted door topology and minimum-door routes from IFC STEP models. Door evidence includes inferred rooms and authored boundary references, and route queries exclude disputed pairs. Routing requires clear passage through the host, and found and missing routes report whether the door analysis reached its work limit.
+
+### Patch Changes
+
+- [#12367](https://github.com/LTplus-AG/ifc-lite/pull/12367) [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02) Thanks [@petruconduraru](https://github.com/petruconduraru)! - An IFC2X3 `IfcDiscreteAccessoryType`, `IfcFastenerType` or `IfcMechanicalFastenerType` converted to IFC4 or IFC4X3 now gets `.NOTDEFINED.` in `PredefinedType`, which those schemas require, instead of `$`. The slot did not exist in IFC2X3, so the source offers no value, and `ElementType` and every other carried value are unchanged. The TypeScript and Rust converters read one generated table of required slots whose enum has `NOTDEFINED`, so no other type changes.
+
+- [#12664](https://github.com/LTplus-AG/ifc-lite/pull/12664) [`63b0cef`](https://github.com/LTplus-AG/ifc-lite/commit/63b0cef669d38ea692e49db9d21bd16734caa2c3) Thanks [@louistrue](https://github.com/louistrue)! - The Rust mutation-log STEP writer behind `exportStep` no longer drops a property set that something else still names when an edit detaches an element from it. An element related to the set by two relationships, another element's untouched relationship, or a type object's HasPropertySets kept a reference to the withheld set, so the file named a record it did not contain. The set is now withheld only when no surviving relationship or type object names it, as the TypeScript export already did.
+
+- [#12398](https://github.com/LTplus-AG/ifc-lite/pull/12398) [`1c7b954`](https://github.com/LTplus-AG/ifc-lite/commit/1c7b95444303cbab253d893201c8d0420d9effa0) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve members whose edge sits in an `IfcShapeRepresentation` typed `Edge` now vote for the RTC offset, so an analysis-only model written that way keeps its tubes at national-grid coordinates. A mapped source whose raw coordinates the model RTC leaves far away, because its `MappingTarget` or placement moves or turns it, is now rebased by its own anchor in f64, so mapped member tubes and mapped faces keep their precision near 5,000,000 m. Textured mapped face sets are not covered yet.
+
+## 14.3.0
+
+### Minor Changes
+
+- [#12361](https://github.com/LTplus-AG/ifc-lite/pull/12361) [`0668e66`](https://github.com/LTplus-AG/ifc-lite/commit/0668e66165a5913d6e321b5c56d8905814645f6e) Thanks [@louistrue](https://github.com/louistrue)! - The GeoParquet footprint export (`ifc-lite export --format geoparquet`, `@ifc-lite/wasm/geoparquet`, and the `.bos` `Entities.parquet`) writes the resolved EPSG CRS as full PROJJSON in `geo.columns.Footprint.crs`, so GDAL, DuckDB spatial and GeoPandas read the footprints in that CRS. It had always been `null`. Definitions are bundled for the UTM zones of WGS 84, ETRS89 and NAD83 and for 15 further projected CRSs (among them EPSG:2056, 21781, 27700, 28992, 32119, 2154 and 3857). A compound CRS, a non-metre map unit or a code without a bundled definition keeps `crs: null` (unknown), now with a warning; the code is still reported as before.
+
+- [#12295](https://github.com/LTplus-AG/ifc-lite/pull/12295) [`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b) Thanks [@louistrue](https://github.com/louistrue)! - Georeferencing now reads the IFC4X3 coordinate operations carried as property sets in IFC2x3 and IFC4 files: `ePset_MapConversionScaled`, `ePset_RigidOperation` and `ePset_GeographicCRS` (any casing), with the entity attribute names as property names. They are read after the IFC4 entities, where `ePset_MapConversion` already was.
+  
+  - `ePset_MapConversionScaled` places the model like `IfcMapConversionScaled`, FactorX/Y/Z included. Beside an `ePset_MapConversion` it supplies the factors, and `ePset_MapConversion` wins where both name a property.
+  - `ePset_RigidOperation` (FirstCoordinate, SecondCoordinate, Height) is a pure translation, like `IfcRigidOperation`. It is refused in the same cases: mixed or untyped coordinates, plane angles without a geographic CRS, lengths against one, or an angle unit that cannot be resolved. The viewer shows it read-only.
+  - `ePset_GeographicCRS` declares a lon/lat CRS. Plane-angle coordinates use its `AngleUnit` label (DEGREE, RADIAN, GRAD), else the project's plane-angle unit.
+  
+  All three report the `ePSetMapConversion` source, so their offsets are read in the project length unit as before. FactorX/Y/Z are now also read from an `ePset_MapConversion` that carries them, and refuse the placement when out of range, like its other members.
+  
+  An `ePset_RigidOperation` is treated like an `IfcRigidOperation` downstream: the SDK's `bim.georef.get()` reports it as `RigidOperation` and `update` refuses it, georef-check labels it (and an `ePset_GeographicCRS`) as the rigid operation and geographic CRS it carries, and `ifc-lite site-context` refuses it as no map conversion. `bim.georef` counts the three new sets as convention sets when the reader uses them: `update` refuses while one is present (it does not edit them), and `remove` and `set` with `replace` delete every convention copy and list it. While one is present, a property edit makes `get()` report the file's own reading as `untrusted`, with a map unit no write carries. A set the reader ignores (an `ePset_GeographicCRS` beside an `ePset_ProjectedCRS`) neither georeferences the model nor blocks a write.
+  
+  A normalized merge (`unitReconciliation: 'normalize'`) keeps an `ePset_RigidOperation` model where it was: its coordinates stay as written when the CRS set names a MapUnit, and are rescaled as project lengths otherwise.
+
+### Patch Changes
+
+- [#12360](https://github.com/LTplus-AG/ifc-lite/pull/12360) [`141b44e`](https://github.com/LTplus-AG/ifc-lite/commit/141b44e8f10dd84c0f07c04266c640c6f4d3b1a3) Thanks [@louistrue](https://github.com/louistrue)! - CityJSON and the GeoParquet footprints read two more `IfcProjectedCRS` forms. A UTM zone written only in `MapProjection` as `Universal Transverse Mercator zone 32N` now resolves like `UTM zone 32N` (EPSG:32632 with WGS 84). An `IfcWellKnownText` that repeats its own top-level identifier (`ID["EPSG",2056]` and `ID["EPSG",2056,9]`) gives that code instead of being refused; different identifiers are still refused.
+  
+  When `MapProjection` and `MapZone` name different UTM zones (`UTM zone 33N` with `32N`), the CRS is now unresolved with a warning, where `MapZone` was taken before. A code spelled in `Name` still wins. A compound URN after other text in `Name` is still not read (other places may still state the code), and the warning now says why: the text may name an earlier CRS.
+
+## 14.2.0
+
+### Minor Changes
+
+- [#12231](https://github.com/LTplus-AG/ifc-lite/pull/12231) [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite export <file> --format geoparquet --out footprints.parquet` writes a GeoParquet 1.1
+  file: one row per entity with its plan footprint as WKB (`Footprint`) and `FootprintBbox`, in map
+  coordinates when the model's `IfcMapConversion` resolves to an EPSG CRS, else IFC world metres.
+  The CRS, or a warning saying why there is none, goes to stderr. A model with no footprint is
+  refused. The writer is the Rust BOS footprint exporter, shipped as its own on-demand wasm
+  (`@ifc-lite/wasm/geoparquet`, `exportGeoParquet`) and exposed as `exportGeoParquet` in
+  `@ifc-lite/geometry`; the default engine and the `@ifc-lite/wasm/rhino` export payload are
+  unchanged.
+
+- [#12200](https://github.com/LTplus-AG/ifc-lite/pull/12200) [`f961878`](https://github.com/LTplus-AG/ifc-lite/commit/f96187893032cea9f8dd5ff9e4d05d64f742dae8) Thanks [@louistrue](https://github.com/louistrue)! - CityJSON and the GeoParquet footprints read the EPSG code of an `IfcProjectedCRS` from every place a file states it, not only a `Name` written `EPSG:<code>`. Accepted: `Name` as `EPSG 2056`, `EPSG::2056`, an OGC URN or URL; a bare-number `Name` when `MapProjection` is `EPSG` or `Description` starts with EPSG; `MapProjection 'EPSG'` with the code in `MapZone` (Bentley OpenRoads writes `Name 'NC83'` this way); a UTM zone and hemisphere with a WGS 84, ETRS89 or NAD83 datum; EPSG CRS names such as `ETRS89 / UTM zone 32N`; and the top-level identifier of an IFC4X3 `IfcWellKnownText` (which does not replace a missing `Name`: a CRS without one stays unresolved). A label such as `NC83` alone is not looked up.
+  
+  A code spelled in `Name` wins over any other place; CityJSON and GeoParquet warn with the other code. Without one, places that state different codes leave the CRS unresolved, with a warning naming both.
+  
+  Compound OGC URNs in `Name` now give their horizontal component, where the previous reader returned the last, vertical one: `urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728` is EPSG:2056, not 5728, and `urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720` gives no CRS instead of the vertical EPSG:5720, with a warning saying why. A compound URN after text other than an `EPSG:` prefix also gives no CRS (`EPSG: <compound URN>` now resolves to its horizontal code). A URN in `Name` followed by any further text (`urn:ogc:def:crs:EPSG::2056 ex urn:ogc:def:crs:EPSG::21781`) gives no CRS, where the previous reader took the last colon-separated number. Every other `Name` form CityJSON and GeoParquet resolved gives the same code.
+  
+  The LandXML terrain export is unchanged: it accepts and refuses the same selections, and writes `epsgCode` only when `Name` is exactly `EPSG:<n>`, because importing LandXML names the CRS `EPSG:<epsgCode>` and a code read from elsewhere would rename it on a round trip.
+
+- [#12287](https://github.com/LTplus-AG/ifc-lite/pull/12287) [`8fc9e9f`](https://github.com/LTplus-AG/ifc-lite/commit/8fc9e9ff3efeb1a5aa2f4929211afadeeaa9ba71) Thanks [@louistrue](https://github.com/louistrue)! - Rust-only: in `ifc-lite-export`, a `Skeleton` can place its site in the project's world through `site_placement` (or `with_site_placement`), a row-major 4x4 in metres like `NewPlacement::matrix`. The site's `IfcLocalPlacement` is written with that `Location`, `Axis` and `RefDirection`, and the building stays at the site's origin, placed relative to it. A matrix that is not a rotation and a translation (scaled, sheared, mirrored or non-finite) is refused. Without one the skeleton writes the same bytes as before.
+
+### Patch Changes
+
+- [#12194](https://github.com/LTplus-AG/ifc-lite/pull/12194) [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve and surface members whose topology is placed through an `IfcMappedItem` (`MappedRepresentation`) now mesh like directly represented ones: a curve member's edge becomes its tube and a surface member's face its slab, placed by the mapping once. The member's `Axis` and `Thickness` are read in the member's frame, so a rotated or uniformly scaled mapping no longer turns the tube's sides or changes the slab's thickness. A non-uniformly scaled mapping takes its mean scale. Georeferenced mapped surface members now anchor the model's RTC offset like direct ones.
+
+- [#12201](https://github.com/LTplus-AG/ifc-lite/pull/12201) [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895) Thanks [@louistrue](https://github.com/louistrue)! - Structural curve members in georeferenced models keep their 10 cm tube. At coordinates near 5,000,000 m the tube's corners were narrowed to f32 at world magnitude, where f32 spacing is 0.5 m, so the tube collapsed to a flat strip. Its edge points are now rebased by the model's RTC offset in f64 before narrowing, as structural faces already were, including for a member whose edge is reached through a mapped item (with the offset taken into the mapped source's frame). A curve member whose edge sits in an `IfcTopologyRepresentation` with its georeference in the edge coordinates (origin placement) now also votes in RTC detection, so such an analysis-only model gets an offset. A curve member whose edge or map sits in an `IfcShapeRepresentation` does not vote yet.
+
+- [#12185](https://github.com/LTplus-AG/ifc-lite/pull/12185) [`8a195ae`](https://github.com/LTplus-AG/ifc-lite/commit/8a195ae3c5839a8ed7aec300fe168032c8088488) Thanks [@louistrue](https://github.com/louistrue)! - README: the `encodeCompact` example now passes record format `2`. Without it the call encodes
+  nothing, so the example returned an empty batch.
+
 ## 14.1.1
 
 ### Patch Changes

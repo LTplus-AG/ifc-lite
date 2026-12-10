@@ -22,7 +22,7 @@ parts are unit-tested by `flag-qualify.test.mjs`, which CI runs with the other
 ## Flag sets
 
 `--flags` takes a registry flag id, a preset or a spec. A flag id
-(`gpuInstancing`, `compactGeom`, ...) sets the URL param and the global of its
+(`gpuInstancing`, `hugeGeometry`, ...) sets the URL param and the global of its
 inline `bindings` in `apps/viewer/src/lib/perf/flags.ts` to `1`, so a new flag
 needs no edit here. The preset `drawStream-full` adds the draw stream's arenas and HLOD (URL params only, so the unit stage skips it). A spec
 is `name=value,...`: a `__IFC_LITE_*` name sets that page global (JSON value,
@@ -91,7 +91,9 @@ three reads at an idle renderer with the mouse off the canvas):
 
 Plus: the load completes, the flag was forced, and diagnostic single-sample
 no-regression checks of first frame, interactive time, GPU bytes and JS heap
-(`small-model` rows for the committed models). These numbers are never timing
+(`small-model` rows for the committed models). Render-target bytes (the
+screen-sized attachments) are reported beside them, ungated, because a render
+flag such as `rasterHdr` changes them by design. These numbers are never timing
 evidence: an A/B needs the exclusive benchmark admission (fleet policy).
 
 Model compare has no renderer path of its own; it is covered by the e2e stage

@@ -26,6 +26,7 @@ import { useDialogs } from '@/components/ui/confirm-dialog';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { Badge } from '@/components/ui/badge';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { posthog } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
@@ -183,23 +184,22 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
   // A snapshot is offered only while a viewport can capture one: with no model
   // loaded the viewport is not mounted, and a topic is created without one.
   const canCaptureSnapshot = getGlobalRenderer() !== null;
-  // Grab a viewpoint when the create form opens; drop it when it closes.
+  if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
+
+  // Grab a viewpoint when the form opens and cancel pending work on close.
   useEffect(() => {
     if (showCreateForm) {
       void captureCreateViewpoint();
     } else {
       captureFlight.reset();
       createFlight.reset();
-      setCreateViewpoint(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showCreateForm]);
 
   // Close the edit form whenever the active topic changes (back, delete, or
   // selecting another topic) so it never reopens onto a different topic. (#1461)
-  useEffect(() => {
-    setShowEditForm(false);
-  }, [activeTopicId]);
+  if (useChanged([activeTopicId])) setShowEditForm(false);
 
   const runCreate = createFlight.start;
   const handleCreateTopic = useCallback(

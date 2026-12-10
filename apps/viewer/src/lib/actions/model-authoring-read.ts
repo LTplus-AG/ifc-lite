@@ -17,8 +17,7 @@ import { liveEntityConforms, liveEntityType, readRelatedLists } from '@ifc-lite/
 import { remeshContextRoots } from '@ifc-lite/export';
 import type { ViewerState } from '@/store';
 import { entityName, typeOf } from '@/lib/commands/modeling/authored-kinds';
-import { pointToMetres } from '@/lib/length-unit-scale';
-import { resolvePlacementChain, resolveRotationState } from '@/lib/placement-edit';
+import { resolveRotationState } from '@/lib/placement-edit';
 import type { ModelReader } from './model-change-values';
 import { readOnlyModelEditTarget } from './model-authoring-read-target';
 
@@ -57,12 +56,6 @@ export function materialNameOf(reader: AuthoringReader, expressId: number): stri
   const relating = readRelatedLists(reader.dataStore, 'IfcRelAssociatesMaterial', reader.view)
     .find((rel) => rel.relatedIds.includes(expressId))?.relatingId;
   return relating === undefined ? null : nameOf(reader, relating);
-}
-
-/** Placement location relative to the parent placement, metres; null when the chain is not a plain local placement. */
-export function placementLocation(reader: AuthoringReader, expressId: number): [number, number, number] | null {
-  const chain = resolvePlacementChain(reader.dataStore, reader.view, reader.editor, expressId);
-  return chain ? pointToMetres(reader.dataStore, chain.coordinates) : null;
 }
 
 /** Yaw about Z in degrees, and whether the placement carries the explicit RefDirection a turn rewrites. */

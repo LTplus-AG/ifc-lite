@@ -104,7 +104,7 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
           title={t('shellChrome.customizeSidebar.resetTitle')}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
-          <RotateCcw className="h-3 w-3" /> {t('shellChrome.customizeSidebar.resetLabel')}
+          <RotateCcw className="h-3 w-3" /> {t('common.reset')}
         </button>
       </div>
 

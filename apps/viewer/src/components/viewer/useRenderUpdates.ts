@@ -17,13 +17,14 @@ import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { SectionPlane } from '@/store';
 import { useViewerStore } from '@/store';
 import { capOverlayBasis, capOverlayHasContent, capOverlayInput } from '@/lib/section/cap-overlay';
-import { capSignature } from '@/lib/section/section-cut-config';
+import { capSignature } from '@/lib/section/cap-signature';
 import { cuttingSectionBoxCapPlanes } from '@/lib/section/section-box-caps';
 import { boxHoldingPlane, planeRange, type RangeBounds } from '@/lib/section/section-render-clip';
 import { getThemeClearColor } from '../../utils/viewportUtils.js';
 import { rendererOverlayTheme } from '@/lib/viewport-ui/overlay-theme-renderer';
 import { setClashColorsFromTheme } from '@/lib/clash/clash-colors';
 import { isGeometryHeld } from '@/lib/pick-gating';
+import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { markSectionCapApplied } from '@/lib/section-drawing-settled';
 import type { ThemeMode } from '@/store/slices/uiSlice';
 
@@ -71,6 +72,8 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   const inactiveSectionPlanes = useViewerStore((s) => s.inactiveSectionPlanes);
   const extraCaps = useViewerStore((s) => s.sectionExtraCaps);
   const geometryHeld = useViewerStore((s) => isGeometryHeld(s));
+  const loading = useViewerStore((s) => s.loading);
+  const geometryStreamingActive = useViewerStore((s) => s.geometryStreamingActive);
   const {
     rendererRef,
     isInitialized,
@@ -182,13 +185,16 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     renderer.requestRender();
   }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld]);
 
-  // Re-render when visibility, selection, or section plane changes
+  // Re-render when visibility, selection, or section plane changes, and once post-load work settles so deferred post-passes engage.
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
 
     renderer.requestRender();
-  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld]);
+    if (!loading && !geometryStreamingActive && !isSceneSettled()) {
+      return afterSceneSettled((settled) => { if (settled) rendererRef.current?.requestRender(); });
+    }
+  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
 }
 
 export default useRenderUpdates;

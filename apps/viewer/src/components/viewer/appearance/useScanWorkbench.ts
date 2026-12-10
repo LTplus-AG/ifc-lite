@@ -5,6 +5,7 @@ import { nativeAppearanceScanSources } from '@/lib/appearance/appearance-native-
 import { appendNativeScanPair, registerNativeScanSession, refreshNativeScanBinding, changeNativeScanPartition } from '@/lib/appearance/appearance-native-scan';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -20,6 +21,7 @@ export type ScanWorkflowMessage =
   | { kind: 'raw'; text: string };
 const translated = (key: TranslationKey, params?: TranslationParameters): ScanWorkflowMessage => ({ kind: 'translated', key, params });
 const raw = (text: string): ScanWorkflowMessage => ({ kind: 'raw', text });
+const CHOOSE_MODELS_STATUS: ScanWorkflowMessage = translated('appearance.scan.status.chooseModels');
 export interface ScanSourceOption {
   id: string;
   modelId: string;
@@ -45,35 +47,69 @@ export function useScanWorkbench() {
   const [pending, setPending] = useState<{ point: ScanLandmark; partition: 'fit' | 'check' } | null>(null);
   const [result, setResult] = useState<{ request: ScanRegistrationRequest; report: ScanRegistrationReport } | null>(null);
   const [taskBusy, setBusy] = useState(false), [stale, setStale] = useState(false), [previewReady, setPreviewReady] = useState(false);
-  const [status, setStatus] = useState<ScanWorkflowMessage>(() => translated('appearance.scan.status.openModels')), [error, setError] = useState(false), [aligned, setAligned] = useState(false);
+  const [status, setStatus] = useState<ScanWorkflowMessage>(() => CHOOSE_MODELS_STATUS), [error, setError] = useState(false), [aligned, setAligned] = useState(false);
   const appearanceRun = useAsyncRun();
+  const { reset: resetAppearance } = appearanceRun;
   const busy = taskBusy || appearanceRun.busy;
   const planner = useRef<ReturnType<typeof createAppearancePlanner> | null>(null), operation = useRef<AbortController | null>(null);
   const ownAppearance = useRef(false);
   const recovery = useRef<{ request: ScanRegistrationRequest; rebind: (next: ScanSession) => void } | null>(null);
   const rows = useRef(pairs); rows.current = pairs;
   useEffect(() => { const p = createAppearancePlanner(); planner.current = p; return () => { operation.current?.abort(); p.dispose(); planner.current = null; }; }, []);
-  useEffect(() => { if (!sourceId && sources[0]) setSourceId(sources[0].id); if (!targetId && targets[0]) setTargetId(targets[0].id); }, [sources, targets, sourceId, targetId]);
+  if (!sourceId && sources[0]) setSourceId(sources[0].id);
+  if (!targetId && targets[0]) setTargetId(targets[0].id);
+  const chosenSource = sources.find(item => item.id === sourceId);
+  const readySelection = !!chosenSource && models.has(targetId);
+  const selectionChanged = useChanged([sourceId, targetId, restart]);
+  if (selectionChanged) {
+    setSession(null); setPending(null); setPairs([]); setResult(null); setAligned(false); setStale(false); setError(false);
+    setBusy(readySelection);
+    setStatus(readySelection ? translated('appearance.scan.status.preparingFrames') : CHOOSE_MODELS_STATUS);
+  }
+
   useEffect(() => {
-    appearanceRun.reset(); ownAppearance.current = false;
-    const source = sources.find(item => item.id === sourceId);
-    const controller = new AbortController(); operation.current?.abort(); planner.current?.cancel(); operation.current = controller;
-    recovery.current = null; setSession(null); setPending(null); setPairs([]); setResult(null); setAligned(false); setStale(false); setError(false);
-    if (!source || !models.has(targetId)) { setBusy(false); setStatus(translated('appearance.scan.status.chooseModels')); return () => controller.abort(); }
-    setBusy(true); setStatus(translated('appearance.scan.status.preparingFrames'));
-    void prepareScanSession(source.modelId, source.selector, targetId, controller.signal).then(prepared => {
-      if (controller.signal.aborted) return; setSession(prepared); setStatus(translated('appearance.scan.status.pickLandmark'));
-    }).catch(failure => { if (!controller.signal.aborted) { setError(true); setStatus(raw(message(failure))); } }).finally(() => { if (!controller.signal.aborted) setBusy(false); if (operation.current === controller) operation.current = null; });
+    resetAppearance(); ownAppearance.current = false;
+    operation.current?.abort(); planner.current?.cancel(); operation.current = null;
+    recovery.current = null;
+    const currentModels = useViewerStore.getState().models;
+    const source = nativeAppearanceScanSources(currentModels).find(item => item.id === sourceId);
+    const controller = new AbortController();
+    operation.current = controller;
+    const run = source && currentModels.has(targetId)
+      ? prepareScanSession(source.modelId, source.selector, targetId, controller.signal)
+      : Promise.resolve<ScanSession | null>(null);
+    void run.then(prepared => {
+      if (controller.signal.aborted) return;
+      if (!prepared) { setStatus(CHOOSE_MODELS_STATUS); return; }
+      setSession(prepared); setStatus(translated('appearance.scan.status.pickLandmark'));
+    }).catch(failure => {
+      if (!controller.signal.aborted) { setError(true); setStatus(raw(message(failure))); }
+    }).finally(() => {
+      if (!controller.signal.aborted) setBusy(false);
+      if (operation.current === controller) operation.current = null;
+    });
     return () => controller.abort();
     // Model/frame changes invalidate the pinned session below; they never replace its source silently.
-  }, [sourceId, targetId, restart, appearanceRun.reset]);
+  }, [sourceId, targetId, restart, resetAppearance]);
+
+  const [invalidSession, setInvalidSession] = useState<ScanSession | null>(null);
+  if (invalidSession && invalidSession !== session) setInvalidSession(null);
+  const validationChanged = useChanged([session, models, mutationViews, mutationVersion, placement, room, section, terrain, cesium, appearanceRun.busy]);
+  if (validationChanged && !selectionChanged && session && !stale && !ownAppearance.current && !appearanceRun.busy) {
+    try { session.validate(); }
+    catch (failure) {
+      setInvalidSession(session);
+      setBusy(false); setStale(true); setPending(null); setResult(null); setAligned(false); setError(true); setStatus(raw(message(failure)));
+    }
+  }
   useEffect(() => {
-    if (!session || ownAppearance.current || appearanceRun.busy) return;
-    try { session.validate(); } catch (failure) { operation.current?.abort(); planner.current?.cancel(); setBusy(false); setStale(true); setPending(null); setResult(null); setAligned(false); setError(true); setStatus(raw(message(failure))); }
-  }, [session, models, mutationViews, mutationVersion, placement, room, section, terrain, cesium, appearanceRun.busy]);
+    if (invalidSession && invalidSession === session) { operation.current?.abort(); planner.current?.cancel(); }
+  }, [invalidSession, session]);
+
   useEffect(() => {
     if (!pending || !session || stale) return;
-    const renderer = getGlobalRenderer(); if (!renderer) { setError(true); setStatus(translated('appearance.scan.status.viewNotReady')); return; }
+    const renderer = getGlobalRenderer();
+    if (!renderer) return;
     const canvas = renderer.getCanvas();
     let down: { x: number; y: number; id: number } | null = null;
     const start = (event: PointerEvent) => { if (event.button !== 0) return; down = { x: event.clientX, y: event.clientY, id: event.pointerId }; };
@@ -92,6 +128,7 @@ export function useScanWorkbench() {
   /** The preview resolves its own pick (triangle barycentrics or a retained point) into a native-frame landmark. */
   function pickSource(landmark: ScanLandmark) {
     if (!session || stale || busy || aligned) return;
+    if (!getGlobalRenderer()) { setError(true); setStatus(translated('appearance.scan.status.viewNotReady')); return; }
     try { session.validate(); setPending({ point: landmark, partition }); setError(false); setStatus(translated('appearance.scan.status.pickIfcPoint')); }
     catch (failure) { setError(true); setStatus(raw(message(failure))); }
   }

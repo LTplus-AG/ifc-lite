@@ -1,0 +1,17 @@
+{
+  "id": "140430628188",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 1)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "      ...\n    # Subtest: offers a moving model with a visible renderer-only instance and hidden baked geometry (\\#11419)\n    not ok 28 - offers a moving model with a visible renderer-only instance and hidden baked geometry (\\#11419)\n      ---\n      duration_ms: 31.15156\n      type: 'test'\n      location: '<repo>/apps/viewer/src/components/viewer/placement/LocalTab.test.tsx:1:22405'\n      failureType: 'testCodeFailure'\n      error: |-\n        The input did not match the regular expression /Pick a source point on a moving model \\(ifc\\)/. Input:\n        \"Local workspace placement · metres · Z is elevationCancelMoving modelsifcUnlockedReference modelChoose referenceFrame movingFrame referenceFrame bothMove near referenceMove near uses bounds c\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n      actual: \"Local workspace placement · metres · Z is elevationCancelMoving modelsifcUnlockedReference modelChoose referenceFrame movingFrame referenceFrame bothMove near referenceMove near uses bo\n      operator: 'match'\n      stack: |-\n        TestContext.<anonymous> (<repo>/apps/viewer/src/components/viewer/placement/LocalTab.test.tsx:442:14)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n…\n  ...\n1..1\n# tests 33\n# suites 1\n# pass 32\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6428.126139\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 1\nThe first attempt failed. Retried once: **failed** (src/components/viewer/placement/LocalTab.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| offers a moving model with a visible renderer-only instance and hidden baked geometry (#11419) | `src/components/viewer/placement/LocalTab.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

@@ -1,0 +1,70 @@
+name: Queue bot deploy
+
+# Deploys the queue-bot Cloudflare Worker (apps/queue-bot, build plan D-9).
+#
+# Inert until a maintainer opts in: the job runs only when the repository
+# variable QUEUE_BOT_DEPLOY_ENABLED is exactly "true". Each target has its own
+# GitHub environment with a required reviewer:
+#   queue-bot-prod     push to main touching apps/queue-bot/**, or dispatch from main
+#   queue-bot-sandbox  workflow_dispatch with target=sandbox (any ref)
+# Each environment holds the secret CLOUDFLARE_API_TOKEN (Workers, Queues and
+# D1 edit on the one account) and the variable CLOUDFLARE_ACCOUNT_ID.
+# Worker secrets (App key, webhook secret, relay and control tokens) are set
+# once with `wrangler secret put` and never pass through this workflow.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/queue-bot/**'
+      - '.github/workflows/queue-bot-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Worker environment to deploy
+        type: choice
+        options: [sandbox, prod]
+        default: sandbox
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-bot-deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.repository == 'LTplus-AG/ifc-lite' &&
+      vars.QUEUE_BOT_DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'sandbox' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: queue-bot-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+    env:
+      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'prod' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test and typecheck the Worker
+        run: pnpm turbo run test typecheck --filter=@ifc-lite/queue-bot
+      - name: Apply D1 telemetry migrations
+        working-directory: apps/queue-bot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler d1 migrations apply "queue-bot-${TARGET}" --env "${TARGET}" --remote
+      - name: Deploy
+        working-directory: apps/queue-bot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler deploy --env "${TARGET}"

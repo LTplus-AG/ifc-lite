@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use ifc_lite_export::{
     export_merged_models_with_logs, export_step_with_log, export_step_with_log_to_writer, MergedModel, MergedOptions,
-    MutationLog, StepOptions,
+    MutationLog, StepOptions, UnitReconciliation,
 };
 use serde::Deserialize;
 
@@ -43,12 +43,15 @@ struct MergedInput {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MergedCase {
     name: String,
     #[allow(dead_code)] // documentation for the reader of the fixture
     why: String,
     #[serde(default)]
     schema: Option<String>,
+    #[serde(default)]
+    unit_reconciliation: Option<String>,
     models: Vec<MergedInput>,
     expected: Vec<String>,
 }
@@ -71,15 +74,17 @@ fn fixture() -> Fixture {
     serde_json::from_str(include_str!("fixtures/step_log_parity_vectors.json")).expect("fixture parses")
 }
 
-/// Replace the GlobalId of every record above `max_id` with `<GUID>`.
-fn normalise(out: &str, max_id: u32) -> Vec<String> {
+/// Replace the GlobalId of every record above `max_id` with `<GUID>`, unless it
+/// is one of the source's: a regenerated set keeps the GlobalId of the one it
+/// replaces in both writers (#12616).
+fn normalise(out: &str, max_id: u32, source_guids: &std::collections::HashSet<String>) -> Vec<String> {
     out.lines()
         .map(|line| {
             let Some(rest) = line.strip_prefix('#') else { return line.to_string() };
             let Some((id, body)) = rest.split_once('=') else { return line.to_string() };
             let Ok(id) = id.parse::<u32>() else { return line.to_string() };
             match body.split_once("('") {
-                Some((_, tail)) if id > max_id && is_guid_then_quote(tail) => {
+                Some((_, tail)) if id > max_id && is_guid_then_quote(tail) && !source_guids.contains(&tail[..22]) => {
                     line.replacen(&tail[..22], "<GUID>", 1)
                 }
                 _ => line.to_string(),
@@ -117,7 +122,7 @@ fn rust_writer_matches_typescript_step_exporter() {
             ..StepOptions::default()
         };
         let (out, _) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
-        let got = normalise(&out, max_id(source));
+        let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));
             failures.push(format!(
@@ -160,8 +165,13 @@ fn a_repeated_export_is_byte_identical_including_generated_ids() {
 
 /// Every quoted 22-character GlobalId-shaped token in the sources.
 fn source_guids(fx: &Fixture) -> std::collections::HashSet<String> {
+    guids_in(fx.sources.values().flatten())
+}
+
+/// Every quoted 22-character GlobalId-shaped token in `lines`.
+fn guids_in<'a>(lines: impl IntoIterator<Item = &'a String>) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
-    for line in fx.sources.values().flatten() {
+    for line in lines {
         for part in line.split('\'').skip(1).step_by(2) {
             if part.len() == 22 && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$') {
                 out.insert(part.to_string());
@@ -191,7 +201,16 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             })
             .collect();
         let log_refs: Vec<Option<&MutationLog>> = logs.iter().map(Some).collect();
-        let opts = MergedOptions { schema: Some(case.schema.clone().unwrap_or_else(|| "IFC4".into())), ..MergedOptions::default() };
+        let unit_reconciliation = match case.unit_reconciliation.as_deref() {
+            Some("assume-shared") => UnitReconciliation::AssumeShared,
+            Some("normalize") => UnitReconciliation::Normalize,
+            _ => UnitReconciliation::Auto,
+        };
+        let opts = MergedOptions {
+            schema: Some(case.schema.clone().unwrap_or_else(|| "IFC4".into())),
+            unit_reconciliation,
+            ..MergedOptions::default()
+        };
         let (out, _) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];
         let got: Vec<String> = data

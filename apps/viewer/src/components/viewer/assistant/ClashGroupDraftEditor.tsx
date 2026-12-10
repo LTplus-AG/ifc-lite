@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { cn } from '@/lib/utils';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Crosshair, Pencil } from 'lucide-react';
 import type { Clash } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
@@ -74,7 +75,7 @@ function GroupHeader({ group, draft, resolve, focusClashes, apply }: {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [mergeTarget, setMergeTarget] = useState('');
   // A pending rename or merge choice belongs to one draft revision, like the move destination below.
-  useEffect(() => { setRenaming(null); setMergeTarget(''); }, [draft]);
+  if (useChanged([draft])) { setRenaming(null); setMergeTarget(''); }
   const live = group.members.flatMap(occurrence => resolve(occurrence) ?? []);
   const others = draft.groups.filter(other => other.key !== group.key);
   return <>
@@ -95,7 +96,7 @@ function GroupHeader({ group, draft, resolve, focusClashes, apply }: {
       <input aria-label={t('clashApply.groupName')} className={grow} maxLength={100} value={renaming}
         onChange={event => setRenaming(event.target.value)} />
       <Button type="submit" size="sm" className="h-7">{t('clashApply.saveName')}</Button>
-      <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setRenaming(null)}>{t('clashApply.cancelRename')}</Button>
+      <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setRenaming(null)}>{t('common.cancel')}</Button>
     </form>}
     {others.length > 0 && <div className="flex flex-wrap items-center gap-1">
       <select aria-label={t('clashApply.mergeInto', { name: group.name })} className={grow} value={mergeTarget}
@@ -118,7 +119,7 @@ export function ClashGroupDraftEditor({ draft, onChange, resolve, focusClash, fo
   const [error, setError] = useState<string | null>(null);
   // Selection and destination belong to one draft revision: an applied edit or a new proposal clears both
   // (group keys restart at g1 in a new proposal, so a kept destination could name an unrelated group).
-  useEffect(() => { setSelected(new Set()); setTarget(''); }, [draft]);
+  if (useChanged([draft])) { setSelected(new Set()); setTarget(''); }
   const apply = (edit: DraftEdit): boolean => {
     if (!edit.ok) { setError(t(`clashApply.edit.${edit.reason}`)); return false; }
     setError(null);

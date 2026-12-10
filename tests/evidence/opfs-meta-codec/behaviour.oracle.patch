@@ -1,0 +1,14 @@
+--- a/apps/viewer/src/services/opfs-cache/opfs-meta-codec.ts
++++ b/apps/viewer/src/services/opfs-cache/opfs-meta-codec.ts
+@@ -332,7 +332,10 @@
+     ? (validPayloadRef(table.meshedExpressIds, payloadBytes, 4) ? u32(table.meshedExpressIds) : null)
+     : undefined;
+   if (meshedExpressIds === null) return null;
+-  const symbolicFlat = undefined;
++  const symbolicFlat = table.symbolicFlat
++    ? unpackFlatSymbolic(buffer, payloadStart, payloadBytes, table.symbolicFlat)
++    : undefined;
++  if (table.symbolicFlat && !symbolicFlat) return null;
+ 
+   const storeData: IfcStoreData = {
+     schemaVersion: table.schemaVersion,

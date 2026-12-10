@@ -269,33 +269,58 @@ pub(super) fn resolve_object_placement(
     }
 }
 
+/// How [`resolve_context_transform`] treats a valid, finite
+/// `IfcGeometricRepresentationContext.WorldCoordinateSystem`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ContextWcsPolicy {
+    /// Standalone annotation or symbol with no selected 3D product body:
+    /// compose the context's WCS into the symbol transform (#2256, #4799).
+    Compose,
+    /// Plan symbol accompanying a selected product body: match the 3D mesher's
+    /// context-free frame (#12531), returning identity for a finite WCS while
+    /// preserving unresolved/refused sentinels for malformed references.
+    IgnoreForProductBody,
+}
+
 pub(super) fn resolve_context_transform(
     shape_rep: &DecodedEntity,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
+    policy: ContextWcsPolicy,
 ) -> Transform2D {
-    // ContextOfItems WCS: some Plan reps use a different coord
-    // system than Body. Compose it in when present and non-trivial.
-    // `ContextOfItems` (IfcRepresentation attr 0) and
-    // `WorldCoordinateSystem` (IfcGeometricRepresentationContext
-    // attr 4) are both MANDATORY, so a dangling ref or absent
-    // attribute is malformed data, not a legitimate default —
-    // `unresolved()` per #2352's convention. A resolved
-    // `IfcGeometricRepresentationSubContext`, in contrast, derives
-    // its WCS from `ParentContext` and legitimately does not store
-    // one inline, so it alone stays `identity()`.
+    // When a plan symbol accompanies a selected product body (#12531), match
+    // the 3D placement path — which never reads the context WCS — by returning
+    // identity for a valid finite WCS. Standalone annotations keep the resolved
+    // WCS (#2256, #4799). In both modes, `ContextOfItems` (IfcRepresentation
+    // attr 0) and `WorldCoordinateSystem` (IfcGeometricRepresentationContext
+    // attr 4) are MANDATORY, so a dangling ref, absent attribute, or malformed
+    // WCS placement keeps its `unresolved()` / `refused()` sentinel. A resolved
+    // `IfcGeometricRepresentationSubContext` derives its WCS from
+    // `ParentContext` and legitimately does not store one inline, so it stays
+    // `identity()`.
     // Named fixed slots preserve the existing malformed-reference recovery;
     // this extraction does not add a typed accessor's debug owner assertion.
-    match shape_rep
-        .get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index())
-    {
+    match shape_rep.get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index()) {
         Some(context_ref) => match decoder.decode_by_id(context_ref) {
             Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationContext => {
                 match context.get_ref(
                     slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM.index(),
                 ) {
                     Some(wcs_ref) => match decoder.decode_by_id(wcs_ref) {
-                        Ok(wcs) => parse_axis2_placement_2d(&wcs, decoder, unit_scale),
+                        // Parse even under `IgnoreForProductBody` so a WCS whose
+                        // Location is absent or refused stays unresolved/refused.
+                        Ok(wcs) => {
+                            let frame = parse_axis2_placement_2d(&wcs, decoder, unit_scale);
+                            if policy == ContextWcsPolicy::IgnoreForProductBody
+                                && frame.tx.is_finite()
+                                && frame.ty.is_finite()
+                                && frame.tz.is_finite()
+                            {
+                                Transform2D::identity()
+                            } else {
+                                frame
+                            }
+                        }
                         Err(_) => Transform2D::unresolved(),
                     },
                     None => Transform2D::unresolved(),

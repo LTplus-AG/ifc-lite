@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/viewer-embed",
-  "version": "1.15.36",
+  "version": "1.15.39",
   "private": true,
   "description": "Embeddable IFC-Lite 3D viewer for iframes (Power BI, Superset, etc.)",
   "type": "module",
@@ -35,6 +35,7 @@
     "@ifc-lite/geo": "workspace:^",
     "@ifc-lite/geodata-ch": "workspace:^",
     "@ifc-lite/geometry": "workspace:^",
+    "@ifc-lite/georef-check": "workspace:^",
     "@ifc-lite/host-protocol": "workspace:^",
     "@ifc-lite/ids": "workspace:^",
     "@ifc-lite/ids-agent": "workspace:^",

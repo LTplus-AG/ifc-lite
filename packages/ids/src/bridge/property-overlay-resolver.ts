@@ -7,6 +7,7 @@ import { type IfcDataStore } from '@ifc-lite/parser';
 import type { PropertySetInfo } from '../types.js';
 
 import { fromSi, isIdentity, toSi } from './measure-conversion.js';
+import { isPredefinedProperty, ordinaryViewGroupOf } from './predefined-property-sets.js';
 import { collectAllPropertySets } from './properties.js';
 import { copyOwnUnit, ownUnitOf } from './project-property.js';
 import {
@@ -99,15 +100,23 @@ export function resolveEffectivePropertySets(
 
   // Deep-clone only what we might mutate (psets/properties arrays), so the
   // base projection's cached/shared objects are never touched.
-  const result = base.map((pset) => ({
-    ...pset,
-    properties: pset.properties.map((p) => {
-      const copy = { ...p };
-      copyOwnUnit(p, copy);
-      if (writtenWithoutUnit.has(p)) writtenWithoutUnit.add(copy);
-      return copy;
-    }),
-  }));
+  const viewGroupByCopy = new WeakMap<PropertySetInfo, symbol>();
+  const predefinedPropCopy = new WeakSet<object>();
+  const result = base.map((pset) => {
+    const copySet: PropertySetInfo = {
+      ...pset,
+      properties: pset.properties.map((p) => {
+        const copy = { ...p };
+        copyOwnUnit(p, copy);
+        if (writtenWithoutUnit.has(p)) writtenWithoutUnit.add(copy);
+        if (isPredefinedProperty(p)) predefinedPropCopy.add(copy);
+        return copy;
+      }),
+    };
+    const group = ordinaryViewGroupOf(pset);
+    if (group) viewGroupByCopy.set(copySet, group);
+    return copySet;
+  });
 
   // The overlay's raw values (a `PropertyOverride.value` mirrors whatever
   // was written through `MutablePropertyView.setProperty`, e.g. an IDS
@@ -151,34 +160,45 @@ export function resolveEffectivePropertySets(
       continue;
     }
 
-    // The specific same-named set that actually carries this property, if
-    // any. An update must land on THAT set — not on the first same-named
-    // set, which may carry a different property entirely and would
-    // otherwise receive a wrongly-placed duplicate while the real property
-    // (on a later same-named set) stays stale.
-    const targetSet = matchingSets.find((p) =>
-      p.properties.some((prop) => prop.name.toLowerCase() === propLower)
-    );
+    // The specific same-named set that actually carries this property, preferring
+    // ordinary-owned properties over predefined attributes when both exist.
+    const targetSet =
+      matchingSets.find((p) =>
+        p.properties.some((prop) => prop.name.toLowerCase() === propLower && !predefinedPropCopy.has(prop))
+      ) ??
+      matchingSets.find((p) =>
+        p.properties.some((prop) => prop.name.toLowerCase() === propLower)
+      );
 
     if (targetSet) {
-      const idx = targetSet.properties.findIndex((p) => p.name.toLowerCase() === propLower);
-      // Keep the property's OWN stored name/casing AND dataType — only
-      // its value changes. The existing entry's `dataType` (resolved by
-      // `projectProperty` from the IFC schema, not from this override)
-      // is what tells `toBaseSI` whether — and by which dimension — to
-      // scale: a non-measure property (IFCLABEL, boolean, identifier)
-      // has no scale and passes through untouched.
-      const existing = targetSet.properties[idx];
-      const withoutUnit = writtenWithoutUnit.has(existing);
-      const replacement = {
-        ...existing,
-        value: existingToBaseSI(existing, withoutUnit, override.value, scales),
-      };
-      // Keep its own Unit so a later override of the same property in this
-      // array converts in that unit too. An entry written with no unit now
-      // holds such a value, so a later override reads in the project unit.
-      if (!withoutUnit) copyOwnUnit(existing, replacement);
-      targetSet.properties[idx] = replacement;
+      const baseIdx = targetSet.properties.findIndex((p) => p.name.toLowerCase() === propLower);
+      const baseExisting = targetSet.properties[baseIdx];
+      const baseWithoutUnit = writtenWithoutUnit.has(baseExisting);
+      const group = viewGroupByCopy.get(targetSet);
+      // Propagate updates across every fanned-out view sharing this ordinary set
+      // without touching independent same-named sets.
+      const targets = group ? matchingSets.filter((p) => viewGroupByCopy.get(p) === group) : [targetSet];
+      for (const set of targets) {
+        const idx = set.properties.findIndex((p) => p.name.toLowerCase() === propLower);
+        const template = idx >= 0 ? set.properties[idx] : baseExisting;
+        const withoutUnit = idx >= 0 ? writtenWithoutUnit.has(template) : baseWithoutUnit;
+        // Keep the property's OWN stored name/casing AND dataType — only
+        // its value changes. The existing entry's `dataType` (resolved by
+        // `projectProperty` from the IFC schema, not from this override)
+        // is what tells `toBaseSI` whether — and by which dimension — to
+        // scale: a non-measure property (IFCLABEL, boolean, identifier)
+        // has no scale and passes through untouched.
+        const replacement = {
+          ...template,
+          value: existingToBaseSI(template, withoutUnit, override.value, scales),
+        };
+        // Keep its own Unit so a later override of the same property in this
+        // array converts in that unit too. An entry written with no unit now
+        // holds such a value, so a later override reads in the project unit.
+        if (!withoutUnit) copyOwnUnit(template, replacement);
+        if (idx >= 0) set.properties[idx] = replacement;
+        else set.properties.push(replacement);
+      }
     } else if (matchingSets.length > 0) {
       // No same-named set carries this property yet — a PROPERTY_MISSING
       // correction (#3943): the property is being CREATED, not updated, so
@@ -189,25 +209,31 @@ export function resolveEffectivePropertySets(
       //
       // Which same-named set a brand-new property should land on is
       // genuinely ambiguous when more than one exists — IFC does not
-      // distinguish between them. We put it on the FIRST same-named set:
-      // that matches this function's own pre-existing single-pset
-      // behaviour exactly (there is only one candidate when a collision
-      // isn't present), and it guarantees the new property is the one
-      // `getPropertyValue`'s first-match-wins scan returns on the very
-      // next read, regardless of how many same-named sets exist.
+      // distinguish between them. We put it on the FIRST same-named set (and
+      // every fanned-out view sharing that ordinary set): that matches this
+      // function's own pre-existing single-pset behaviour exactly (there is
+      // only one candidate when a collision isn't present), and it guarantees
+      // the new property is the one `getPropertyValue`'s first-match-wins scan
+      // returns on the very next read, regardless of how many same-named sets
+      // exist.
       const first = matchingSets[0];
-      first.properties.push({
-        name: override.propName,
-        value: toBaseSI(override.value, override.dataType, scales),
-        // Carry `undefined` through as-is when the caller didn't supply
-        // a dataType — do NOT default to `''`. `''` is falsy exactly like
-        // `undefined` at every dataType gate, so defaulting to it here
-        // used to silently disable dataType-constrained IDS checks on a
-        // property a user created to fix a PROPERTY_MISSING finding
-        // (ifc-lite #5224). `undefined` is the correct "unrecorded"
-        // representation per `PropertySetInfo`'s dataType doc.
-        dataType: override.dataType,
-      });
+      const group = viewGroupByCopy.get(first);
+      const targets = group ? matchingSets.filter((p) => viewGroupByCopy.get(p) === group) : [first];
+      const value = toBaseSI(override.value, override.dataType, scales);
+      for (const set of targets) {
+        set.properties.push({
+          name: override.propName,
+          value,
+          // Carry `undefined` through as-is when the caller didn't supply
+          // a dataType — do NOT default to `''`. `''` is falsy exactly like
+          // `undefined` at every dataType gate, so defaulting to it here
+          // used to silently disable dataType-constrained IDS checks on a
+          // property a user created to fix a PROPERTY_MISSING finding
+          // (ifc-lite #5224). `undefined` is the correct "unrecorded"
+          // representation per `PropertySetInfo`'s dataType doc.
+          dataType: override.dataType,
+        });
+      }
     } else {
       // No same-named set at all yet — a correction whose pset doesn't
       // exist on the entity. Same "no existing entry" dataType reasoning
@@ -273,11 +299,20 @@ export function propertyValueToRaw(
   const propLower = propName.toLowerCase();
   const writtenWithoutUnit = new Set<object>();
   let existing: ProjectedProperty | undefined;
+  let predefinedMatch: ProjectedProperty | undefined;
   for (const pset of collectAllPropertySets(store, expressId, writtenWithoutUnit)) {
     if (pset.name.toLowerCase() !== psetLower) continue;
-    existing = pset.properties.find((p) => p.name.toLowerCase() === propLower);
+    for (const p of pset.properties) {
+      if (p.name.toLowerCase() !== propLower) continue;
+      if (!isPredefinedProperty(p)) {
+        existing = p;
+        break;
+      }
+      predefinedMatch ??= p;
+    }
     if (existing) break;
   }
+  existing ??= predefinedMatch;
   const effectiveType = dataType ?? existing?.dataType;
   const own = existing && !writtenWithoutUnit.has(existing) ? ownUnitOf(existing) : undefined;
   if (own) {

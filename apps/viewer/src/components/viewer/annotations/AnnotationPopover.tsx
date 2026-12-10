@@ -7,41 +7,17 @@
  * an existing annotation. Read mode shows the note + relative time
  * + entity context; edit mode swaps in a textarea with Enter-to-save
  * / Shift+Enter-newline / Esc-cancel semantics.
- *
- * The shell moved onto Radix (`ui/popover.tsx`, #5817): it used to be a
- * hand-rolled `HudSurface` with `role="dialog"` and its own
- * `document`-level `mousedown`/no dedicated Escape-for-dismissal listener
- * (Escape only cancelled an in-progress edit; nothing closed the popover
- * itself on Escape before). There's no real DOM trigger to anchor to — the
- * pin is a projected SVG point, re-anchored every camera tick by the shared
- * `SceneProjector` (`AnnotationLayer.tsx`) — so this builds a *virtual*
- * Radix anchor: a zero-size rect at the `anchorX`/`anchorY` canvas-relative
- * point, resolved against a hidden 0×0 probe planted at the canvas's own
- * viewport origin. `updatePositionStrategy="always"` on `PopoverContent`
- * re-reads it every animation frame, matching how the pin itself moves.
- * Radix's own flip/shift collision avoidance (`side="right"`,
- * `collisionPadding`) replaces the old manual `wantsLeft`/clamp math —
- * equivalent in effect (flips toward the side with room, stays on-screen),
- * not pixel-identical to the old formula. `collisionBoundary` is set to
- * `boundaryEl` (`AnnotationLayer`'s own canvas-sized layer element, #5817
- * review) rather than left at Radix's default (the viewport): without it,
- * a pin near the canvas edge with a side panel docked gets positioned past
- * the layer and clipped, since the layer is smaller than the window.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Pencil, Trash2, X, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { HudSurface } from '@/components/viewport-ui/hud';
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey, TranslationParameters } from '@/i18n';
 import type { Annotation } from '@/store/slices/annotationsSlice';
-
-const MAX_NOTE_LEN = 2000;
-const SOFT_NOTE_LIMIT = 200;
+import { AnnotationAnchoredPopover, AnnotationNoteField, MAX_NOTE_LEN } from './AnnotationAnchoredShell';
 
 export interface AnnotationPopoverProps {
   annotation: Annotation;
@@ -50,8 +26,7 @@ export interface AnnotationPopoverProps {
   anchorY: number;
   /** `AnnotationLayer`'s own canvas-sized layer element, passed as Radix's
    *  `collisionBoundary` so the popover clamps to the canvas rather than
-   *  the whole window (edge clamping — the popover never falls off the
-   *  canvas even with a side panel docked). */
+   *  the whole window. */
   boundaryEl: HTMLElement | null;
   /** Resolved entity type, when the pin is anchored to a known IfcRoot. */
   entityType?: string | null;
@@ -59,9 +34,6 @@ export interface AnnotationPopoverProps {
   onDelete: () => void;
   onClose: () => void;
 }
-
-const POPOVER_WIDTH = 280;
-const POPOVER_OFFSET_X = 16;
 
 function formatRelativeTime(timestamp: number, t: (key: TranslationKey, params?: TranslationParameters) => string): string {
   const diff = Date.now() - timestamp;
@@ -91,38 +63,12 @@ export function AnnotationPopover({
   const [draft, setDraft] = useState(annotation.note);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // The canvas-relative anchor point, read fresh on every
-  // `virtualAnchorRef.getBoundingClientRect()` call (Radix/floating-ui
-  // calls this repeatedly, including from `updatePositionStrategy="always"`'s
-  // per-frame re-measure) — a plain closure over `anchorX`/`anchorY` would
-  // go stale between renders, since `virtualAnchorRef` itself is never
-  // reassigned.
-  const anchorPointRef = useRef({ x: anchorX, y: anchorY });
-  anchorPointRef.current = { x: anchorX, y: anchorY };
-  // 0×0 probe at the canvas's own top-left (this component renders as a
-  // child of `AnnotationLayer`'s canvas-aligned `absolute inset-0`
-  // container), so its `getBoundingClientRect()` gives the viewport offset
-  // `anchorX`/`anchorY` are relative to.
-  const originRef = useRef<HTMLDivElement>(null);
-  const virtualAnchorRef = useRef({
-    getBoundingClientRect: () => {
-      const origin = originRef.current?.getBoundingClientRect();
-      const left = (origin?.left ?? 0) + anchorPointRef.current.x;
-      const top = (origin?.top ?? 0) + anchorPointRef.current.y;
-      return new DOMRect(left, top, 0, 0);
-    },
-  });
-
-  // Reset editor state when the popover is reused for a different
-  // annotation. Without this, switching pins would carry the previous
-  // pin's draft into the new popover.
-  useEffect(() => {
+  // Reset editor state when the popover is reused for a different annotation.
+  if (useChanged([annotation.id, annotation.note])) {
     setEditing(annotation.note.length === 0);
     setDraft(annotation.note);
-  }, [annotation.id, annotation.note]);
+  }
 
-  // When the user enters edit mode, focus + select the textarea so
-  // typing replaces the existing body cleanly.
   useEffect(() => {
     if (editing && textareaRef.current) {
       textareaRef.current.focus();
@@ -138,11 +84,7 @@ export function AnnotationPopover({
   const handleCancel = useCallback(() => {
     setDraft(annotation.note);
     setEditing(false);
-    if (annotation.note.length === 0) {
-      // No saved body — user backed out of an edit on a freshly
-      // committed pin with no body. Close the popover entirely.
-      onClose();
-    }
+    if (annotation.note.length === 0) onClose();
   }, [annotation.note, onClose]);
 
   const handleKeyDown = useCallback(
@@ -158,81 +100,45 @@ export function AnnotationPopover({
     [handleSave, handleCancel],
   );
 
-  const charCountVisible = editing && draft.length >= SOFT_NOTE_LIMIT;
-  const overSoftLimit = draft.length > SOFT_NOTE_LIMIT;
   const overHardLimit = draft.length > MAX_NOTE_LEN;
 
   return (
-    <Popover
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose();
+    <AnnotationAnchoredPopover
+      anchorX={anchorX}
+      anchorY={anchorY}
+      boundaryEl={boundaryEl}
+      ariaLabel={t('annotations.popover.ariaLabel')}
+      onDismiss={onClose}
+      // Editing keeps the textarea's own Escape (cancel-the-edit, not close) in charge.
+      onEscapeKeyDown={(e) => {
+        if (editing) {
+          e.preventDefault();
+          handleCancel();
+        }
+      }}
+      // The pin's own onClick toggles selection — ignore pointerdown on the same pin.
+      onPointerDownOutside={(e) => {
+        const realTarget = e.detail.originalEvent.target as HTMLElement | null;
+        const closestPin = realTarget?.closest?.('[data-annotation-pin-id]');
+        if (closestPin?.getAttribute('data-annotation-pin-id') === annotation.id) e.preventDefault();
+      }}
+      onOpenAutoFocus={(e) => {
+        if (!editing) e.preventDefault();
       }}
     >
-      {/* pure 0x0 measurement probe, never focusable */}
-      <div ref={originRef} aria-hidden style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0 }} />
-      <PopoverAnchor virtualRef={virtualAnchorRef} />
-      <PopoverContent
-        updatePositionStrategy="always"
-        side="right"
-        align="start"
-        sideOffset={POPOVER_OFFSET_X}
-        collisionPadding={8}
-        collisionBoundary={boundaryEl}
-        avoidCollisions
-        // Editing keeps the textarea's own Escape (cancel-the-edit, not
-        // close) in charge; read mode defers to Radix's default (closes via
-        // `onOpenChange` above).
-        onEscapeKeyDown={(e) => {
-          if (editing) {
-            e.preventDefault();
-            handleCancel();
-          }
-        }}
-        // The pin's own `onClick` toggles selection itself — without this,
-        // clicking it while its popover is open would both re-toggle
-        // selection AND have Radix dismiss the popover as an "outside"
-        // click, double-handling the same gesture.
-        onPointerDownOutside={(e) => {
-          // `e.target` is the CustomEvent's own dispatch target (the
-          // Content node), not the click's real target — that's
-          // `e.detail.originalEvent.target`.
-          const realTarget = e.detail.originalEvent.target as HTMLElement | null;
-          const closestPin = realTarget?.closest?.('[data-annotation-pin-id]');
-          if (closestPin?.getAttribute('data-annotation-pin-id') === annotation.id) e.preventDefault();
-        }}
-        onOpenAutoFocus={(e) => {
-          if (!editing) e.preventDefault();
-        }}
-        asChild
-      >
-        {/* Radix supplies dialog focus and dismissal while HudSurface owns the viewport styling. */}
-        {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-        <HudSurface role="dialog"
-          aria-label={t('annotations.popover.ariaLabel')}
-          style={{ width: POPOVER_WIDTH }}
-          className={cn(
-            // The shared viewport card (#5491): no bespoke hue, border or shadow.
-            'z-[60] overflow-hidden p-0',
-            'animate-in fade-in-0 zoom-in-95 duration-150',
-          )}
-        >
-      {/* Header — entity context + close. The ink dot echoes the pin this
-          popover belongs to. */}
+      {/* Header — entity context + close. */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border">
         <div className="flex items-center gap-2 min-w-0">
           <span className="h-2 w-2 rounded-full bg-overlay-ink shrink-0" aria-hidden />
           <span className="font-mono text-xs uppercase tracking-wider text-popover-foreground truncate">
             {entityType ? entityType : t('annotations.popover.headerFallbackLabel')}
             {annotation.entityExpressId !== null && (
-              <span className="ml-1 text-muted-foreground">
-                #{annotation.entityExpressId}
-              </span>
+              <span className="ml-1 text-muted-foreground">#{annotation.entityExpressId}</span>
             )}
           </span>
         </div>
         <IconButton
-          label={t('annotations.popover.closeButtonTitle')}
+          label={t('common.close')}
           className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
           onClick={onClose}
         >
@@ -244,54 +150,19 @@ export function AnnotationPopover({
       <div className="px-3 py-2.5">
         {editing ? (
           <>
-            <textarea
-              ref={textareaRef}
+            <AnnotationNoteField
+              textareaRef={textareaRef}
               value={draft}
-              aria-label={t('annotations.popover.placeholder')}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={setDraft}
               onKeyDown={handleKeyDown}
+              ariaLabel={t('annotations.popover.placeholder')}
               placeholder={t('annotations.popover.placeholder')}
+              keyHints={t('annotations.popover.keyHints')}
               rows={4}
-              maxLength={MAX_NOTE_LEN + 100}
-              className={cn(
-                'w-full resize-none font-mono text-xs leading-relaxed',
-                'bg-background/60 text-popover-foreground',
-                'border border-border rounded-sm',
-                'px-2 py-1.5 outline-none focus:ring-1',
-                overHardLimit
-                  ? 'focus:ring-red-400 border-danger-border'
-                  : 'focus:ring-overlay-accent/50 focus:border-overlay-accent',
-              )}
-              spellCheck
-              autoCorrect="on"
             />
-            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs font-mono">
-              <span className="text-muted-foreground">
-                {t('annotations.popover.keyHints')}
-              </span>
-              {charCountVisible && (
-                <span
-                  className={cn(
-                    'tabular-nums',
-                    overHardLimit
-                      ? 'text-danger'
-                      : overSoftLimit
-                        ? 'text-status-warn'
-                        : 'text-muted-foreground',
-                  )}
-                >
-                  {draft.length}/{MAX_NOTE_LEN}
-                </span>
-              )}
-            </div>
             <div className="mt-2 flex items-center justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={handleCancel}
-              >
-                {t('annotations.popover.cancelButton')}
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={handleCancel}>
+                {t('common.cancel')}
               </Button>
               <Button
                 size="sm"
@@ -300,7 +171,7 @@ export function AnnotationPopover({
                 disabled={overHardLimit}
               >
                 <Check className="h-3 w-3 mr-1" />
-                {t('annotations.popover.saveButton')}
+                {t('common.save')}
               </Button>
             </div>
           </>
@@ -342,8 +213,6 @@ export function AnnotationPopover({
           </>
         )}
       </div>
-        </HudSurface>
-      </PopoverContent>
-    </Popover>
+    </AnnotationAnchoredPopover>
   );
 }

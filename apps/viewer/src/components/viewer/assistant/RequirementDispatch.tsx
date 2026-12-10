@@ -120,10 +120,8 @@ export function RequirementDispatch({ proposal, review, passages, loadSchema = l
   // So do models of other IFC versions: the drafts' types were chosen for the versions loaded when they were prepared.
   const stale = prepared !== null && (prepared.proposal !== proposal || prepared.versions !== ifcVersions.join()
     || citedSources(proposal, prepared.included, sources) !== prepared.cited);
-  useEffect(() => {
-    // Withdrawn drafts are gone for good: the reviewer prepares them again from the current classification.
-    if (stale) { setPrepared(null); setWithdrawn(true); }
-  }, [stale]);
+  // Withdrawn drafts are gone for good: the reviewer prepares them again from the current classification.
+  if (stale) { setPrepared(null); setWithdrawn(true); }
   const prepare = () => {
     const included = classified.filter(row => !excluded.has(row.requirement.id));
     const drafts = prepareNativeDrafts(proposal, classified, excluded,

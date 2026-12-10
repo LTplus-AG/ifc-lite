@@ -35,7 +35,7 @@ export interface ObjectStyleLineProps {
 export interface ObjectStyleHatch {
   /** SVG / architectural hatch pattern type */
   pattern: HatchPatternType;
-  /** Spacing between hatch lines in mm at 1:1 scale */
+  /** Spacing between hatch lines in paper mm (on the printed sheet), at every drawing scale */
   spacing: number;
   /** Primary angle in degrees */
   angle: number;
@@ -245,7 +245,7 @@ export const DEFAULT_OBJECT_STYLES: ObjectStylesConfig = {
 
   /**
    * IfcOpeningElement — hidden by default in 2D per the project requirement.
-   * The drawing generator will also filter these out from the mesh pipeline.
+   * The drawing session drops them before cutting, so a headless plan omits them too.
    */
   IfcOpeningElement: {
     label: 'Opening Elements',

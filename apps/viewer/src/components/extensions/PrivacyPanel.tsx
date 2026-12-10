@@ -19,6 +19,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §7.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';
@@ -47,7 +48,8 @@ export function PrivacyPanel() {
   const { t, locale } = useTranslation();
   const { confirmDialog } = useDialogs();
   const host = useExtensionHost();
-  const [logSize, setLogSize] = useState({ events: 0, bytes: 0 });
+  const [logSize, setLogSize] = useState(() => ({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() }));
+  if (useChanged([host])) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
   const [activeFlavor, setActiveFlavor] = useState<Flavor | undefined>();
   const [overlayDraft, setOverlayDraft] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -61,30 +63,29 @@ export function PrivacyPanel() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
-  const refresh = async () => {
-    try {
-      setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
-      const flavor = await host.flavors.getActive();
-      setActiveFlavor(flavor);
-      if (flavor && !dirtyRef.current) {
-        setOverlayDraft(flavor.promptOverlay?.content ?? '');
-      }
-    } catch (err) {
-      console.warn('[PrivacyPanel] refresh failed:', err);
-    }
-  };
-
   useEffect(() => {
+    let live = true;
+    const refresh = () => host.flavors.getActive().then(flavor => {
+      if (!live) return;
+      setActiveFlavor(flavor);
+      if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
+    }, err => {
+      console.warn('[PrivacyPanel] refresh failed:', err);
+    }).finally(() => {
+      // Hydration loads persisted events without notifying subscribers. Re-read after it can
+      // have finished, even if loading the active flavor rejected.
+      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+    });
     void refresh();
     const offFlavor = host.flavors.onChange(() => void refresh());
     const offLog = host.actionLog.subscribe(() => {
-      setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     });
     return () => {
+      live = false;
       offFlavor();
       offLog();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
 
   const handleExportLog = () => {
@@ -218,7 +219,7 @@ export function PrivacyPanel() {
                 </Button>
                 <Button size="sm" variant="outline" onClick={handleClearLog} disabled={logSize.events === 0}>
                   <Eraser className="mr-1 h-3.5 w-3.5" />
-                  {t('extensionsPanels.privacyPanel.clearButton')}
+                  {t('common.clear')}
                 </Button>
               </div>
             </div>
@@ -299,7 +300,7 @@ export function PrivacyPanel() {
                     </ul>
                     <div className="flex items-center justify-end gap-1">
                       <Button size="sm" variant="ghost" onClick={() => setProposals([])}>
-                        {t('extensionsPanels.privacyPanel.discardButton')}
+                        {t('common.discard')}
                       </Button>
                       <Button size="sm" onClick={handleAcceptProposals}>
                         {t('extensionsPanels.privacyPanel.addToOverlayButton')}

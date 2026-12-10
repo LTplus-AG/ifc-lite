@@ -1050,7 +1050,8 @@ describe('MergedExporter', () => {
       ]);
       const b = buildModel('b', 'Struct', [
         [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('projB')}',$,'B',$,$,$,$,$,$);`],
-        [2, 'IFCWALL', `#2=IFCWALL('${wallShared}',$,'WB',$,$,$,$,$);`],
+        // The same wall: a repeat whose content differs is kept apart (#12648).
+        [2, 'IFCWALL', `#2=IFCWALL('${wallShared}',$,'WA',$,$,$,$,$);`],
         [3, 'IFCMATERIALPROFILEWITHOFFSETS', `#3=IFCMATERIALPROFILEWITHOFFSETS('${matName}',$,$,#1,$,$,(20.,30.));`],
       ]);
 
@@ -1505,10 +1506,10 @@ describe('MergedExporter', () => {
     });
 
     it.each([
-      ['no profile value', null, true],
-      ['a value with an explicit unit', '#18=IFCPROPERTYSINGLEVALUE(\'Section datum\',$,IFCMASSPERLENGTHMEASURE(50.),#23);', true],
-      ['a value that inherits the unit', '#18=IFCPROPERTYSINGLEVALUE(\'Section datum\',$,IFCMASSPERLENGTHMEASURE(50.),$);', false],
-    ])('an unresolvable declared profile unit fails the merge only for a value that inherits it: %s (#11329)', (_case, property, exports) => {
+      ['no profile value', null],
+      ['a value with an explicit unit', '#18=IFCPROPERTYSINGLEVALUE(\'Section datum\',$,IFCMASSPERLENGTHMEASURE(50.),#23);'],
+      ['a value that inherits the unit', '#18=IFCPROPERTYSINGLEVALUE(\'Section datum\',$,IFCMASSPERLENGTHMEASURE(50.),$);'],
+    ])('keeps a separate project when a declared profile unit cannot be resolved: %s (#12720)', async (_case, property) => {
       const secondary = mmModel([
         ...(property ? [[18, 'IFCPROPERTYSINGLEVALUE', property] as [number, string, string]] : []),
         [19, 'IFCCONTEXTDEPENDENTUNIT', "#19=IFCCONTEXTDEPENDENTUNIT(#24,.MASSUNIT.,'lump');"],
@@ -1518,9 +1519,19 @@ describe('MergedExporter', () => {
         [23, 'IFCDERIVEDUNIT', '#23=IFCDERIVEDUNIT((#21,#22),.MASSPERLENGTHUNIT.,$);'],
         [24, 'IFCDIMENSIONALEXPONENTS', '#24=IFCDIMENSIONALEXPONENTS(0,1,0,0,0,0,0);'],
       ], [23]);
-      const run = () => new MergedExporter([metreModel(), secondary]).export({ schema: 'IFC4', unitReconciliation: 'normalize' });
-      if (exports) expect(run().stats.normalizedModelCount).toBe(1);
-      else expect(run).toThrow('Cannot normalize IFCMASSPERLENGTHMEASURE: its declared unit scale cannot be resolved');
+      const exporter = new MergedExporter([metreModel(), secondary]);
+      const options = { schema: 'IFC4', unitReconciliation: 'normalize' } as const;
+      for (const result of [exporter.export(options), await exporter.exportAsync(options)]) {
+        const output = decode(result.content);
+        expect(result.stats.normalizedModelCount).toBe(0);
+        expect(output.match(/=IFCPROJECT\(/g)).toHaveLength(2);
+        const derivedUnitId = output.match(/#(\d+)=IFCDERIVEDUNIT\([^;]*\.MASSPERLENGTHUNIT\./)?.[1];
+        expect(derivedUnitId).toBeDefined();
+        if (property) {
+          expect(output).toContain(property.slice(property.indexOf('=') + 1).replace('#23', `#${derivedUnitId}`));
+        }
+        expect(findDanglingRefs(output)).toEqual([]);
+      }
     });
 
     it.each([

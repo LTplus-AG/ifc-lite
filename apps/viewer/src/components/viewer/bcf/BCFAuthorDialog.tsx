@@ -21,8 +21,8 @@ export function BCFAuthorDialog({ value, onChange, onCancel, onSave }: {
           className="mb-4"
         />
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" size="sm" onClick={onCancel}>{t('bcf.shared.cancel')}</Button>
-          <Button size="sm" onClick={onSave}>{t('bcf.shared.save')}</Button>
+          <Button variant="outline" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
+          <Button size="sm" onClick={onSave}>{t('common.save')}</Button>
         </div>
       </div>
     </div>

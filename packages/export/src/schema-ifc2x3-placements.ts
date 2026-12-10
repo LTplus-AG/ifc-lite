@@ -40,7 +40,8 @@
  * the intersection of the two axes' chords, each shifted along its left
  * normal by its offset, lifted by the third offset; `PlacementRefDirection`
  * turns local +X towards a second intersection. IFC4 and IFC4X3 outputs never
- * reach this pass. Twin of `rust/export/src/schema_ifc2x3_placements.rs`,
+ * reach this pass. Twin of `rust/export/src/schema_ifc2x3_placements.rs`
+ * (its `users` in `schema_ifc2x3_users.rs`),
  * pinned for both by `rust/export/tests/fixtures/schema_grid_placement_vectors.json`.
  */
 

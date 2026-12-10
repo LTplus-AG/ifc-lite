@@ -92,7 +92,7 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent scrollBody className={DIALOG_CLASS} data-settings-dialog>
         <div className="shrink-0 border-b px-5 pb-3 pt-5">
-          <DialogTitle>{t('settings.title')}</DialogTitle>
+          <DialogTitle>{t('common.settings')}</DialogTitle>
           <DialogDescription className="text-xs">{t('settings.description')}</DialogDescription>
         </div>
         <Tabs

@@ -304,12 +304,12 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       title={t('sheetsPdf.pdfView.dialogTitle')}
       description={t('sheetsPdf.pdfView.dialogDescription')}
       contentClassName="sm:max-w-md overflow-hidden"
-      cancelLabel={t('sheetsPdf.pdfView.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('sheetsPdf.pdfView.exportButton')}
       exportingLabel={phase ? `${phase}...` : t('sheetsPdf.pdfView.exportingLabel')}
       exportIcon={<FileText className="h-4 w-4 mr-2" />}
       successTitle={t('sheetsPdf.pdfView.successTitle')}
-      errorTitle={t('sheetsPdf.pdfView.errorTitle')}
+      errorTitle={t('common.error')}
       exportDisabled={!canExport}
       onExport={handleExport}
       onOpenStateChange={handleOpenStateChange}

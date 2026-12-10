@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useCallback, useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,8 @@ export function AppearancePdfFields({ pdf, disabled, onInvalid }: {
   const { t, locale } = useTranslation();
   const [pageText, setPageText] = useState(String(pdf.pageNumber));
   const pageValid = pageText.trim() !== '' && Number.isInteger(Number(pageText)) && Number(pageText) >= 1 && Number(pageText) <= pdf.pageCount;
-  useEffect(() => { setPageText(String(pdf.pageNumber)); onInvalid('pdfPage', false); }, [pdf.pageNumber, onInvalid]);
+  if (useChanged([pdf.pageNumber, onInvalid])) setPageText(String(pdf.pageNumber));
+  useEffect(() => { onInvalid('pdfPage', false); }, [pdf.pageNumber, onInvalid]);
   useEffect(() => () => onInvalid('pdfPage', false), [onInvalid]);
   const cropInvalid = useCallback((name: string, invalid: boolean) => onInvalid(`pdfCrop${name}`, invalid), [onInvalid]);
   const commitPage = () => { if (pageValid && Number(pageText) !== pdf.pageNumber) pdf.onPageChange(Number(pageText)); };
@@ -97,7 +99,7 @@ export function AppearancePdfPassword({ prompt, disabled }: { prompt: Appearance
         className="h-8 text-xs" onChange={event => setPassword(event.currentTarget.value)} />
     </label>
     <div className="flex justify-end gap-2">
-      {prompt.onCancel && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={prompt.onCancel}>{t('appearance.pdfFields.cancel')}</Button>}
+      {prompt.onCancel && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={prompt.onCancel}>{t('common.cancel')}</Button>}
       <Button type="submit" size="sm" disabled={disabled || prompt.busy || !password.length}>{prompt.busy ? t('appearance.pdfFields.unlocking') : t('appearance.pdfFields.unlockPdfHeading')}</Button>
     </div>
   </form>;

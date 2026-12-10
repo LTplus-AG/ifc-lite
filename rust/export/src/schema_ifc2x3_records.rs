@@ -6,6 +6,7 @@
 //! the third offset, its +X turned towards a second intersection. Twin of the
 //! `Records` class in `packages/export/src/schema-ifc2x3-placements.ts`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::step_log::format_step_real;
@@ -34,9 +35,11 @@ pub(crate) const EPS: f64 = 1e-9;
 
 pub(crate) struct Rec<'a> {
     pub(crate) id: u32,
-    pub(crate) ty: String,
+    /// The type name in upper case, borrowed from `text` when it already is.
+    pub(crate) ty: Cow<'a, str>,
     pub(crate) text: &'a str,
     pub(crate) open: usize,
+    /// Where the record starts in the text it was read from, a chunk's or not.
     pub(crate) start: usize,
 }
 
@@ -115,19 +118,42 @@ pub(crate) struct Records<'a> {
     owners: std::cell::OnceCell<HashMap<u32, Option<u32>>>,
 }
 
+/// `bytes` as text, one char per byte when they are not UTF-8: the pass writes
+/// ASCII or what it copies, so every char maps back to its byte. Not
+/// `plan::source_text`, whose private-use mapping would move the pass's offsets.
+pub(crate) fn text_of(bytes: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) => Cow::Owned(widened(bytes)),
+    }
+}
+
+/// `bytes` one char per byte, as [`text_of`] reads bytes that are not UTF-8.
+pub(crate) fn widened(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// The records of a DATA section's `chunk` in order, read as they are
+/// reached; `None` for an entity whose head does not read. [`Records::scan`]
+/// lists them; a pass that needs one look at each reads them from here and
+/// holds none.
+pub(crate) fn each_record(chunk: &str) -> impl Iterator<Item = Option<Rec<'_>>> {
+    let mut scanner = crate::step_text::data_scanner(chunk);
+    std::iter::from_fn(move || {
+        let (id, _, start, end) = scanner.next_entity()?;
+        let text = &chunk[start..end];
+        Some(record_head(text).map(|head| {
+            let name = head.type_name(text);
+            let ty = if name.bytes().any(|b| b.is_ascii_lowercase()) { Cow::Owned(name.to_ascii_uppercase()) } else { Cow::Borrowed(name) };
+            Rec { id, ty, text, open: head.open, start }
+        }))
+    })
+}
+
 impl<'a> Records<'a> {
     pub(crate) fn scan(body: &'a str) -> Self {
         let mut records = Records { list: Vec::new(), by_id: HashMap::new(), max_id: 0, owners: std::cell::OnceCell::new() };
-        let mut scanner = ifc_lite_core::EntityScanner::new(body.as_bytes());
-        while let Some((id, _, start, end)) = scanner.next_entity() {
-            let text = &body[start..end];
-            let rec = record_head(text).map(|head| Rec {
-                id,
-                ty: head.type_name(text).to_ascii_uppercase(),
-                text,
-                open: head.open,
-                start,
-            });
+        for rec in each_record(body) {
             if let Some(rec) = &rec {
                 records.by_id.insert(rec.id, records.list.len());
                 records.max_id = records.max_id.max(rec.id);

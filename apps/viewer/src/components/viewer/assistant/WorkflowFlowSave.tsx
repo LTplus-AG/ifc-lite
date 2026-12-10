@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { create } from 'zustand';
 import type { FlowDocument } from '@ifc-lite/flow';
 import { Button } from '@/components/ui/button';
@@ -34,7 +35,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
   const [actions, setActions] = useState<ReviewedAction[]>(() => [...(review.intent?.reviewedActionTypes ?? [])]);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setApproved(false), [review.proposal?.digest]);
+  if (useChanged([review.proposal?.digest])) setApproved(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const currentGraph = useViewerStore(state => state.flowDoc);
@@ -83,7 +84,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
         {review.proposal.order.map(id => <li key={id}>{id} · {doc.nodes.find(node => node.id === id)?.type}</li>)}
       </ol>
       <details><summary>{t('workflowFlow.graphDetails')}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(doc, null, 2)}</pre></details>
-      <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('assistant.none') })}</p>
+      <p>{t('flowAssistant.createCapabilities', { capabilities: review.proposal.capabilities.join(', ') || t('common.none') })}</p>
       {!!review.proposal.writers.length && <p>{t('flowAssistant.createWriters', { nodes: review.proposal.writers.join(', ') })}</p>}
       {!!review.proposal.unavailable.length && <p role="alert">{t('flowAssistant.createUnavailable', { nodes: review.proposal.unavailable.join('; ') })}</p>}
       <FlowTrackingImpacts impacts={review.proposal.tracking} /><FlowCodeParams code={review.proposal.code} />

@@ -92,7 +92,7 @@ was split out of `CommandPalette.tsx` into `commandPaletteCommandsCore.ts` /
 `commandPaletteCommandsPanels.ts` (data + `labelKey` rows, no `t()` call of
 their own — same pattern as slice 2's registries) so the component stays
 under its module-size budget. Recent-file names, script-template labels,
-tour titles, and extension-contributed labels stay uncatalogued, same
+and extension-contributed labels stay uncatalogued, same
 reasoning as slice 2: each is runtime content, not a literal in this repo.
 
 The Measure tool catalogue (#4918 slice 6, tools) covers `MeasurePanel.tsx` (now the HUD bar `MeasureToolbar.tsx`, `MeasureHudReadouts.tsx` and the `MeasurementsPanel.tsx` side panel, #5502),
@@ -284,11 +284,9 @@ root, and `ui/` (a companion slice covers `extensions/**`):
   is a locale-formatted number (`style: 'percent'`), not a message.
 - `tours.en.ts` covers the tour UI's own chrome (Learn tab, per-panel
   launcher, prerequisite card, first-run invite, step card controls).
-  `tour.title` / `description` / `step.title` / `step.body` /
+  Registry titles resolve the shared `tours.title.*` keys. Tour descriptions / `step.title` / `step.body` /
   `step.action.label` come from `TOUR_REGISTRY` (`@/lib/tours/registry`,
-  outside this slice) — authored tour content, not UI copy in these
-  components, so they are deliberately NOT catalogued, same reasoning as
-  the command-palette catalogue's tour entries.
+  outside this slice) and remain authored tour content.
 - `viewer-shell.en.ts` covers the components root's `ChunkErrorBoundary`
   fallback and the shared `ui/dialog.tsx` primitive's sr-only close label.
 
@@ -840,9 +838,7 @@ decimals select other, and million multiples select many. Keep exact placeholder
 in each branch, using the corresponding English branch or other as the contract.
 
 `italian-catalogue.test.ts` checks every eager/lazy key, placeholder branches and
-value-pinned identical exceptions in `locales/it-identical.json`.
-`italian-startup.test.ts` checks ownership before lazy English registration;
-`italian-ids.test.tsx` checks IDS synchronization. The Settings language choice persists;
+value-pinned identical exceptions in `locales/it-identical.json`. The Settings language choice persists;
 browser `it-CH` negotiates to Italian and updates HTML lang.
 The acceptance checklist, bounded round ledger and actual validation evidence
 live in `tools/localization-italian/`. Runtime model names remain unmodified.

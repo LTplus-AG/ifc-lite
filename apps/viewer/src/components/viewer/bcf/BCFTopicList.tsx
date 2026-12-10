@@ -225,7 +225,7 @@ export function BCFTopicList({
                         }}
                         className="h-7 text-xs"
                       >
-                        {t('bcf.shared.cancel')}
+                        {t('common.cancel')}
                       </Button>
                       <Button
                         size="sm"
@@ -233,7 +233,7 @@ export function BCFTopicList({
                         disabled={!emailInput.trim() || !emailInput.includes('@')}
                         className="h-7 text-xs"
                       >
-                        {t('bcf.shared.save')}
+                        {t('common.save')}
                       </Button>
                     </div>
                   </div>

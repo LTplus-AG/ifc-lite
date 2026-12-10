@@ -57,6 +57,10 @@ jobs:
   lower:
     name: Measure main and lower ceilings
     runs-on: ubuntu-latest
+    # PERF_RATCHET_PAT live in the `perf-ratchet` environment, which only `main` may
+    # deploy to, so a PR branch that edits this workflow cannot read them
+    # (docs/contributing/grok-bot-secrets-migration.md).
+    environment: perf-ratchet
     timeout-minutes: 75
     outputs:
       over_ceiling: ${{ steps.check.outputs.over_ceiling }}
@@ -78,16 +82,20 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
 
       - name: Setup WASM build toolchain
         if: steps.wasm.outputs.eligible != 'true'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: perf-ratchet
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -127,6 +135,7 @@ jobs:
           prefix-key: perf-ratchet-native-ir
           shared-key: main
           workspaces: ". -> target/phase-markers"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install valgrind
         run: bash -e scripts/perf-ratchet/install-valgrind.sh

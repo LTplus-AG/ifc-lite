@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { useViewerStore, type ViewerState } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId';
@@ -99,7 +100,7 @@ export function useInspectorTarget(): InspectorTarget {
   const running = commandKind(activeCommandId, { slabClass, beamClass });
   const defaultsKind = session ? running ?? (selection || activeCommandId ? null : lastKind) : null;
   const [picked, setPicked] = useState<InspectorMode | null>(null);
-  useEffect(() => setPicked(null), [selectedEntityId, session?.activeCommandId]);
+  if (useChanged([selectedEntityId, session?.activeCommandId])) setPicked(null);
   // "The kind built last": whatever the rail's command builds is next.
   useEffect(() => { if (running && running !== lastKind) setAuthoringDefaults({ lastKind: running }); }, [running, lastKind, setAuthoringDefaults]);
 

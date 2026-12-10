@@ -4,6 +4,7 @@
 
 import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
+import type { IfcxParseResult } from '@ifc-lite/ifcx';
 import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-lite/geometry';
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
@@ -125,15 +126,21 @@ export async function parseIfcxViewerModel(
   // Dynamic: the IFCX parser carries the generated imported-geometry kernel
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
-  const ifcxResult = await parseIfcx(buffer, {
-    onProgress: (progress) => {
-      onProgress?.({
-        phase: `IFCX ${progress.phase}`,
-        percent: 10 + (progress.percent * 0.8),
-      });
-    },
-  });
+  const ifcxResult = await parseIfcx(buffer, { onProgress: ifcxLoadProgress(onProgress) });
+  return ifcxViewerPayload(ifcxResult, buffer, opts);
+}
 
+/** Maps IFCX parser progress into the load's 10-90% band. */
+export function ifcxLoadProgress(onProgress?: (progress: { phase: string; percent: number }) => void) {
+  return (progress: { phase: string; percent: number }) => onProgress?.({ phase: `IFCX ${progress.phase}`, percent: 10 + (progress.percent * 0.8) });
+}
+
+/**
+ * The viewer model of a parsed IFCX result, single file or composed layers:
+ * one mesh conversion, bounds and coordinate info for both. `buffer` becomes
+ * the store's source.
+ */
+export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuffer, opts?: ParseIfcxOptions): ViewerModelPayload {
   const meshes = convertIfcxMeshes(ifcxResult.meshes);
   const pointClouds = convertIfcxPointClouds(ifcxResult.pointClouds ?? []);
   // Treat as overlay-only ONLY when neither meshes nor pointclouds were extracted.

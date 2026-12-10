@@ -117,13 +117,13 @@ fn write_synthesized<W: std::io::Write>(
 #[allow(clippy::type_complexity)]
 fn group_property_mutations<'a>(
     mutations: &'a [crate::PropMutation],
-    included: &HashSet<u32>,
+    written_ids: &HashSet<u32>,
 ) -> (Vec<((u32, String), Vec<(&'a str, &'a str)>)>, usize) {
     let mut refused = 0usize;
     let mut groups: Vec<((u32, String), Vec<(&str, &str)>)> = Vec::new();
     let mut index_of: HashMap<(u32, String), usize> = HashMap::new();
     for m in mutations {
-        if !included.contains(&m.express_id) || !crate::step_slot::is_step_value(&m.value) {
+        if !written_ids.contains(&m.express_id) || !crate::step_slot::is_step_value(&m.value) {
             refused += 1;
             continue;
         }
@@ -216,6 +216,8 @@ fn emit<W: std::io::Write>(
     let mut slot_fill = crate::schema_ifc2x3_slots::Ifc2x3SlotFill::new(
         owner_histories.into_iter().find(|id| included.contains(id)),
     );
+    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
+    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     // IFC4-required `$` slots (#5307) and enum members the target lacks (#5365).
     let mut ids = crate::step_ids::IdAllocator::after(max_id);
     let mut checks = crate::schema_enum::ConversionChecks::for_source(content, &source_schema, &schema, opts, true, &|id, start| index.is_kept(id, start), &mut || ids.allocate());
@@ -226,8 +228,6 @@ fn emit<W: std::io::Write>(
     // valid IFC2X3.
     let targets_ifc2x3 = crate::schema_convert::targets_ifc2x3(&schema);
 
-    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
-    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     let mut withheld_warnings: Vec<String> = Vec::new();
 
     // Emit copies and repointed referrers together. Share the allocator with property sets (#7682).
@@ -254,8 +254,10 @@ fn emit<W: std::io::Write>(
     if targets_ifc2x3 || temporal_buffer { checks.forms.defer_temporal_values(); }
 
     let mut written = 0usize;
+    let track_written = !opts.property_mutations.is_empty();
+    let mut written_ids = HashSet::new();
     for id in order {
-        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) {
+        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) && !checks.georef.drops(*id) {
             if let Some(&(s, e)) = line_of.get(id) {
                 let raw = crate::schema_typed_properties::source_text(&content[s..e], checks.typed_properties.enabled);
                 // Apply root-attribute edits first (original-schema positions), then convert.
@@ -284,6 +286,7 @@ fn emit<W: std::io::Write>(
                 }
                 body.write_all(b"\n")?;
                 written += 1;
+                if track_written { written_ids.insert(*id); }
             }
         }
     }
@@ -316,13 +319,14 @@ fn emit<W: std::io::Write>(
             }
             body.write_all(b"\n")?;
             written += 1;
+            if track_written { written_ids.insert(*copy_id); }
         }
     }
 
     // 4. Synthesize new property sets from property mutations (fresh ids past
     // max_id). Every mutation that does not reach the file is counted
     // (#7682, EXPORT-STEP-10).
-    let (groups, mut property_mutations_refused) = group_property_mutations(&opts.property_mutations, &included);
+    let (groups, mut property_mutations_refused) = group_property_mutations(&opts.property_mutations, &written_ids);
     for ((express_id, pset_name), props) in &groups {
         // One property set costs one id per property plus one for the set
         // and one for the relationship, reserved together: a group that does

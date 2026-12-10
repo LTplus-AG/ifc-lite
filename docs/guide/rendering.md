@@ -2,6 +2,13 @@
 
 Guide to the WebGPU rendering pipeline in IFClite, including section planes, snap detection, and GPU picking.
 
+For callers that need CPU triangles, `renderer.getScene().iterateMeshData()`
+visits deduplicated mesh pieces and materializes instanced occurrences lazily.
+A caller can yield between pieces to keep the main thread responsive. If
+geometry changes while a caller is paused, discard the partial result and
+start a new iterator.
+
+
 ## Overview
 
 IFClite uses WebGPU for modern, high-performance 3D rendering:
@@ -81,6 +88,15 @@ function animate() {
 }
 animate();
 ```
+
+Renderer integrations can opt into the experimental floating-point scene target
+with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
+the SDR canvas before screen-space effects. The scene retains its current
+display-encoded shading, and the built-in viewer uses the direct canvas path
+unless it is opened with `?perf.rasterHdr=1`, a qualification flag.
+The floating-point target adds approximately 24 bytes per drawing-buffer pixel
+with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
+`renderer.getRenderTargetBytes()` for the allocation estimate.
 
 The viewer renders navigation frames at CSS resolution and restores HiDPI
 sharpness when movement settles. This reduces fill work on dense displays;
@@ -713,6 +729,8 @@ canvas.addEventListener('click', async (e) => {
   renderer.render({ selectedIds });
 });
 ```
+
+When restoring a GPU-only scene snapshot, await `renderer.prepareDirectSnapshotPicking(withInstanced)` before committing the adoption. If preparation or `scene.commitDirectSnapshot(adoption)` returns `false`, hydrate the adoption with its source meshes or abandon it and load the geometry normally.
 
 ### Which representation item was picked
 
@@ -1698,3 +1716,19 @@ compares to a bound depth texture as requested (`greater`, or its complement
 `less-equal`). The split reaches it only through `GaussianBackendScene.encode(…,
 interval)`, so another backend (for example a GPU-sorting one) can implement the
 same hook.
+
+## Experimental Render mode
+
+Render is a live path-traced view. One press of the View ribbon's Render button (or opening the Render panel) starts it; pressing it again, the panel's Stop button or closing the panel stops it. The raster renderer still owns navigation, picking, and the viewport. Render collects the visible IFC mesh data in interruptible main-thread slices, rebases it around a model-local origin, and transfers the resulting buffers to a dedicated worker. The worker owns its OffscreenCanvas, WebGPU device, acceleration structures, and denoising.
+
+The viewer streams every camera change to the worker without pausing it. While the camera moves, MuTracer's RenderLoop presents its preview render: an adaptive, reduced resolution with few bounces, denoised every sample, with camera edits coalesced so each preview completes. When the camera stops, the full-resolution final render takes over with batched sampling and progressive denoising. The overlay stays up through navigation and through light, sun, HDRI, and quality edits, which keep the previous image until the new one arrives. A geometry or viewport-size change hides it until an image of the new scene is ready. The shadow-catching ground is composed outside the denoiser, so the moving preview can show sparse specks on it; the final image is clean.
+
+Visibility filters apply to triangle ownership inside merged batches. Sections, terrain clipping, and World context suspend Render because the worker cannot reproduce those views. The traced scene covers IFC mesh geometry and its basic material inputs. Raster inspection overlays, selection paint, and non-mesh content are outside that scene.
+
+Exposure and grading can update the completed frame without retracing. Lens, lighting, and quality changes restart accumulation and reuse the geometry. Settings persist per set of identified model sources or processed model hashes. Render uses transient settings for unidentified sources and clears them when the model set changes. HDRI files stay in browser storage.
+
+### Render stills
+
+**File → Export → Export rendered image (PNG)**, the command palette and the Render panel open one dialog. It renders the current view at the viewport size, 1080p, 4K or a custom size, and starts Render mode first if it is off. The still is a separate fixed-size MuTracer render with its own camera at the export aspect, so the viewport keeps its own image and samples, unless the still commits changes the viewport's image lacks, which restarts accumulation as above. It uses the current quality preset's sample count, lighting and grading, and the OIDN denoiser. With a Transparent background, the export’s alpha checkbox preserves transparency where no surface was hit. Turn it off to composite the PNG over the viewer colour while the viewport continues to show its checkerboard. The sky background is always opaque.
+
+The dialog refuses sizes the Render worker's GPU device cannot hold: a side above `maxTextureDimension2D`, or more pixels than one storage buffer allows for MuTracer's 48-byte-per-pixel shadow-catcher accumulation, with both dimensions padded to multiples of 16. WebGPU's default limits admit 1080p. 4K needs a storage binding of about 400 MB, so it depends on the limits the adapter reports. While a still renders, the worker queues viewer commands so the scene it converges on cannot change. Stopping the export cancels convergence in the worker, and the viewport's trace resumes.

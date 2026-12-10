@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Render the still export dialog whatever the export and Render flags say: the Render panel offers its PNG button with either off and the gate test must go red.",
+  "key": "apps/viewer/src/components/viewer/RenderStillExportDialog.tsx",
+  "mutation": "tests/evidence/12437-render-export-gate/ungated.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/RenderPanel.render-export.test.tsx"
+}

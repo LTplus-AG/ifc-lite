@@ -1,0 +1,17 @@
+{
+  "id": "140430628218",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 11)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# Subtest: the zone table against a real store\n    # Subtest: names each element from the model rather than from its id\n    not ok 1 - names each element from the model rather than from its id\n      ---\n      duration_ms: 23.052832\n      type: 'test'\n      location: '<repo>/apps/viewer/src/hooks/useZoneTableExport.test.ts:20:1557'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be strictly equal:\n        + actual - expected\n        + undefined\n        - '0Wall00000000000000042'\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected: '0Wall00000000000000042'\n      operator: 'strictEqual'\n      stack: |-\n        TestContext.<anonymous> (<repo>/apps/viewer/src/hooks/useZoneTableExport.test.ts:111:12)\n…\n# pass 1\n# fail 5\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 4191.272288\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 11\nThe first attempt failed. Retried once: **failed** (src/hooks/useZoneTableExport.test.ts: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| names each element from the model rather than from its id | `src/hooks/useZoneTableExport.test.ts` |\n| reports SI cubic metres, whatever the model declares | `src/hooks/useZoneTableExport.test.ts` |\n| agrees with what the write-back puts in the model, to the last digit | `src/hooks/useZoneTableExport.test.ts` |\n| states a reason rather than dropping an element it cannot measure | `src/hooks/useZoneTableExport.test.ts` |\n| downloads a CSV whose header and row count match what it reports | `src/hooks/useZoneTableExport.test.ts` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

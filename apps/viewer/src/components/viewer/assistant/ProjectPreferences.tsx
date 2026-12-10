@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -32,12 +33,12 @@ export function ProjectPreferences() {
   const [houseRules, setHouseRules] = useState(preferences?.houseRules ?? '');
   const [message, setMessage] = useState<{ alert: boolean; key: TranslationKey } | null>(null);
   // Show the stored values whenever the project (or its saved entry) changes.
-  useEffect(() => {
+  if (useChanged([scope?.id, preferences])) {
     setModel(preferences?.model ?? ''); setLanguage(preferences?.language ?? '');
     setOutputTokens(preferences?.outputTokens?.toString() ?? ''); setMaxRequests(preferences?.maxRequests?.toString() ?? '');
     setHouseRules(preferences?.houseRules ?? '');
     setMessage(null);
-  }, [scope?.id, preferences]);
+  }
   const names = useMemo(() => {
     try { return new Intl.DisplayNames([locale], { type: 'language' }); }
     catch (error) { console.debug('[Assistant] Language names unavailable', error); return null; }
@@ -59,7 +60,7 @@ export function ProjectPreferences() {
           <p className="text-muted-foreground">{model ? getModelById(model)?.name ?? model : t('assistantReuse.prefsModelNone')}</p>
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant="outline" className="h-7" onClick={() => setModel(currentModel)}>{t('assistantReuse.prefsUseCurrent')}</Button>
-            {model && <Button size="sm" variant="ghost" className="h-7" onClick={() => setModel('')}>{t('assistantReuse.prefsClearModel')}</Button>}
+            {model && <Button size="sm" variant="ghost" className="h-7" onClick={() => setModel('')}>{t('common.clear')}</Button>}
           </div>
         </div>
         <label className="block space-y-1"><span className="block font-medium">{t('assistantReuse.prefsLanguage')}</span>

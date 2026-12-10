@@ -42,13 +42,13 @@ function JobRow({ row, onOpen }: { row: ActivityRow; onOpen: (row: ActivityRow) 
             {row.cancel && (
               <Button variant="outline" size="sm" className="h-6 px-2 text-2xs" aria-label={t('activityTray.cancelLabel', { title })}
                 onClick={row.cancel}>
-                {t('activityTray.cancel')}
+                {t('common.cancel')}
               </Button>
             )}
             {row.panel && (
               <Button variant="ghost" size="sm" className="h-6 px-2 text-2xs" aria-label={t('activityTray.openLabel', { title })}
                 onClick={() => onOpen(row)}>
-                {t('activityTray.open')}
+                {t('common.open')}
               </Button>
             )}
           </span>

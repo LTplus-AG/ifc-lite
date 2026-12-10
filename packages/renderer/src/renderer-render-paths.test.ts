@@ -93,10 +93,12 @@ interface Harness {
         /** label of every `beginRenderPass` in call order (so a test can assert
          *  the sun shadow depth pass IS or is NOT encoded). */
         passes: string[];
+        renderPasses: { descriptor: GPURenderPassDescriptor; groups: Map<number, GPUBindGroupDescriptor> }[];
+        canvasViews: GPUTextureView[];
         /** number of GPU textures allocated after the harness is constructed */
         createdTextures: number;
         /** label and size of every texture allocated, in call order */
-        textures: { label: string; width: number; height: number }[];
+        textures: { label: string; width: number; height: number; format: GPUTextureFormat; views: GPUTextureView[] }[];
         /** label of every texture whose `destroy()` fired (shadow depth-texture
          *  release on toggle-off). */
         destroyedTextures: string[];
@@ -145,8 +147,8 @@ const OPAQUE_PIPELINE = { label: 'opaque', getBindGroupLayout: () => ({}) };
 const TRANSPARENT_PIPELINE = { label: 'transparent' };
 const GHOST_PIPELINE = { label: 'ghost' };
 
-function makeHarness(): Harness {
-    const stats: Harness['stats'] = { push: 0, pop: 0, submissions: 0, draws: [], createdBuffers: [], mapAsync: 0, writes: [], gpuBytes: new Map(), commands: [], passes: [], createdTextures: 0, textures: [], destroyedTextures: [], boundColorTables: [] };
+function makeHarness(rasterHdr = false, maxSampleCount = 4): Harness {
+    const stats: Harness['stats'] = { push: 0, pop: 0, submissions: 0, draws: [], createdBuffers: [], mapAsync: 0, writes: [], gpuBytes: new Map(), commands: [], passes: [], renderPasses: [], canvasViews: [], createdTextures: 0, textures: [], destroyedTextures: [], boundColorTables: [] };
     const knobs: Harness['knobs'] = {
         textureMode: 'texture', visibilityCompilation: null, encodeThrows: false, submitThrows: false, popRejects: false, gpuDead: false,
         deferMaps: false, pickFault: null, scopeOutcome: null,
@@ -187,6 +189,7 @@ function makeHarness(): Harness {
     };
 
     let boundVertexBuffer: unknown = null;
+    let currentPass: Harness['stats']['renderPasses'][number] | undefined;
     const pass = new Proxy({} as Record<string | symbol, unknown>, {
         get(_t, prop) {
             if (prop === 'setVertexBuffer') {
@@ -196,7 +199,10 @@ function makeHarness(): Harness {
                 return (pipeline: unknown) => { stats.commands.push({ op: 'setPipeline', pipeline }); };
             }
             if (prop === 'setBindGroup') {
-                return (index: number, bindGroup: GPUBindGroupDescriptor) => { stats.commands.push({ op: 'setBindGroup', index, bindGroup }); };
+                return (index: number, bindGroup: GPUBindGroupDescriptor) => {
+                    stats.commands.push({ op: 'setBindGroup', index, bindGroup });
+                    currentPass?.groups.set(index, bindGroup);
+                };
             }
             if (prop === 'drawIndexed') {
                 return (indexCount: number) => {
@@ -219,8 +225,10 @@ function makeHarness(): Harness {
     const encoder = new Proxy({} as Record<string | symbol, unknown>, {
         get(_t, prop) {
             if (prop === 'beginRenderPass') {
-                return (desc?: { label?: string }) => {
-                    stats.passes.push(desc?.label ?? '');
+                return (descriptor: GPURenderPassDescriptor) => {
+                    stats.passes.push(descriptor.label ?? '');
+                    currentPass = { descriptor, groups: new Map() };
+                    stats.renderPasses.push(currentPass);
                     if (knobs.encodeThrows) throw new Error('boom mid-encode');
                     return pass;
                 };
@@ -268,7 +276,7 @@ function makeHarness(): Harness {
         get(_t, prop) {
             switch (prop) {
                 case 'lost': return lost;
-                case 'limits': return { maxTextureDimension2D: 8192, maxBufferSize: 256 * 1024 * 1024, maxStorageBufferBindingSize: 128 * 1024 * 1024 };
+                case 'limits': return { maxSampleCount, maxTextureDimension2D: 8192, maxBufferSize: 256 * 1024 * 1024, maxStorageBufferBindingSize: 128 * 1024 * 1024 };
                 case 'queue': return queue;
                 case 'pushErrorScope': return (filter: GPUErrorFilter) => { stats.push++; scopes.push(filter); };
                 case 'popErrorScope': return () => {
@@ -282,13 +290,18 @@ function makeHarness(): Harness {
                 case 'createCommandEncoder': return () => encoder;
                 case 'createBuffer': return (desc: { size: number }) => makeBuffer(desc);
                 case 'createBindGroup': return (descriptor: GPUBindGroupDescriptor) => descriptor;
-                case 'createTexture': return (desc: { label?: string; size: { width: number; height: number } }) => {
+                case 'createTexture': return (desc: { label?: string; size: { width: number; height: number }; format: GPUTextureFormat }) => {
                     stats.createdTextures++;
-                    stats.textures.push({ label: desc.label ?? '', width: desc.size.width, height: desc.size.height });
+                    const views: GPUTextureView[] = [];
+                    stats.textures.push({ label: desc.label ?? '', width: desc.size.width, height: desc.size.height, format: desc.format, views });
                     return {
                         width: desc.size.width,
                         height: desc.size.height,
-                        createView: () => ({}),
+                        createView() {
+                            const view = {} as GPUTextureView;
+                            views.push(view);
+                            return view;
+                        },
                         destroy() { stats.destroyedTextures.push(desc.label ?? ''); },
                     };
                 };
@@ -314,7 +327,14 @@ function makeHarness(): Harness {
     const fakeContext = {
         configure() { /* no-op */ },
         getCurrentTexture() {
-            return knobs.textureMode === 'texture' ? { createView: () => ({}) } : null;
+            if (knobs.textureMode !== 'texture') return null;
+            return {
+                createView() {
+                    const view = {} as GPUTextureView;
+                    stats.canvasViews.push(view);
+                    return view;
+                },
+            };
         },
     };
 
@@ -324,7 +344,7 @@ function makeHarness(): Harness {
         getBoundingClientRect: () => ({ width: 256, height: 256 }),
     } as unknown as HTMLCanvasElement;
 
-    const renderer = new Renderer(canvas);
+    const renderer = new Renderer(canvas, { rasterHdr });
     // Wire the stub GPU into the real WebGPUDevice wrapper (init() needs a
     // browser); keep lastWidth/lastHeight in sync so no reconfigure fires.
     const wdev = renderer['device'] as unknown as Record<string, unknown>;
@@ -428,6 +448,54 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     const red = batches.find((b) => b.expressIds.includes(3))!;
     return { grey, red };
 }
+
+it('#12435 allocates and resolves floating-point scene colour only when enabled', async () => {
+    for (const [rasterHdr, sampleCount] of [[false, 1], [false, 4], [true, 1], [true, 4]] as const) {
+        const h = makeHarness(rasterHdr, sampleCount);
+        h.renderer['pipeline'] = null;
+        h.renderer['device'].init = async () => { /* stub is already initialized */ };
+        h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+        try {
+            await h.renderer.init();
+            assert.equal(h.renderer.loadGeometry([triangle(1, GREY)]).ok, true);
+            for (let frame = 0; frame < 2; frame++) {
+                const firstPass = h.stats.renderPasses.length;
+                h.render();
+                const canvas = h.stats.canvasViews[frame];
+                assert.ok(canvas, 'frame acquires a canvas view');
+                const passes = h.stats.renderPasses.slice(firstPass);
+                const main = passes.find(record => record.descriptor.depthStencilAttachment);
+                assert.ok(main, 'frame encodes a main scene pass');
+                const [attachment] = main.descriptor.colorAttachments;
+                assert.ok(attachment, 'main pass has a color attachment');
+                const target = sampleCount > 1 ? attachment.resolveTarget : attachment.view;
+                const resolves = passes.filter(record => record.descriptor.label === 'Raster resolve');
+                const textures = h.stats.textures.filter(t => t.label === 'Raster HDR scene');
+                assert.equal(textures.length, Number(rasterHdr), 'scene texture is allocated once only for HDR');
+                assert.equal(resolves.length, Number(rasterHdr), 'resolve runs once only for HDR');
+                if (!rasterHdr) {
+                    assert.equal(target, canvas, 'direct path presents the scene to the canvas');
+                    continue;
+                }
+                const [scene] = textures;
+                assert.equal(scene.format, 'rgba16float', 'HDR scene texture uses float format');
+                const [sceneView] = scene.views;
+                assert.ok(sceneView, 'HDR scene texture has a view');
+                assert.equal(target, sceneView, 'main pass presents to the HDR scene view');
+                const [resolve] = resolves;
+                const [output] = resolve.descriptor.colorAttachments;
+                const input = resolve.groups.get(0)?.entries;
+                const source = input && Array.from(input).find(entry => entry.binding === 0)?.resource;
+                assert.notEqual(source, output?.view, 'resolve must sample and write distinct views');
+                assert.equal(source, sceneView, 'resolve samples the HDR scene view');
+                assert.equal(output?.view, canvas, 'resolve presents to the canvas');
+            }
+        } finally {
+            h.renderer.destroy();
+        }
+        assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster HDR scene').length, Number(rasterHdr));
+    }
+});
 
 // #8564 round 5: section resolution used to persist the visible Gaussian union
 // into fit bounds. Exercise the real render/submit path, not just layer callbacks.
@@ -1992,6 +2060,42 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
         assert.deepStrictEqual(await h.renderer.pickRect(0, 0, 8, 8), new Set());
     });
 
+    it('still picks supported templates when another instance is outside the source envelope (#12490)', async () => {
+        const h = makeHarness();
+        const device = h.renderer['device'];
+        const scene = sceneOf(h);
+        const transform = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        scene.addInstancedShard(device.getDevice(), {
+            carriesItemIds: false,
+            templates: [0, 1003742820.7033234].map(x => ({
+                positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                indices: new Uint32Array([0, 1, 2]),
+                origin: [x, 0, 0] as [number, number, number],
+            })),
+            instances: [
+                { templateIndex: 0, entityId: 21, color: GREY, transform },
+                { templateIndex: 1, entityId: 22, color: RED, transform },
+            ],
+        }, 0);
+        const [near, unsupported] = scene.getInstancedTemplates();
+        assert.equal(unsupported!.canonicalAnchors[0], 1003742820.7033234);
+
+        const picker = new Picker(device, 256, 256);
+        h.renderer['pickingManager'].setPicker(picker);
+        try {
+            // This harness records draw commands and returns an empty GPU readback.
+            assert.equal(await h.renderer.pick(10, 10), null);
+            assert.equal(h.stats.mapAsync, 1);
+            assert.deepEqual(h.stats.draws, [near!.vertexBuffer]);
+            h.stats.draws.length = 0;
+            assert.deepEqual(await h.renderer.pickRect(0, 0, 8, 8), new Set());
+            assert.deepEqual(h.stats.draws, [near!.vertexBuffer]);
+        } finally {
+            picker.destroy();
+        }
+    });
+
     it('the colour frame draws the near mesh, skips the far one, and does not degrade', () => {
         const h = makeHarness();
         const { near, far } = seedNearAndFar(h);
@@ -2000,6 +2104,23 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
         assert.ok(h.stats.draws.includes(near.vertexBuffer), 'the near mesh is drawn');
         assert.ok(!h.stats.draws.includes(far.vertexBuffer), 'the far mesh is skipped');
     });
+});
+
+it('#12979 prepares the lazy picker before allowing a direct snapshot commit', async () => {
+    const { renderer } = makeHarness();
+    renderer['pickerReady'] = true; // GPU setup completed, as it would after init().
+    const scene = renderer.getScene();
+    const device = renderer.getGPUDevice();
+    const pipeline = renderer.getPipeline();
+    assert.ok(device && pipeline);
+    const adoption = scene.adoptSceneSnapshot({
+        policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(),
+        nextSplitId: 0, batches: [], sharedFrameOrigins: [], activeBuckets: [],
+    }, device, pipeline);
+    assert.ok(adoption);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false, 'a fresh renderer starts with no picker');
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
 });
 
 /**
@@ -3111,6 +3232,21 @@ describe('ambient occlusion post pass (#5384)', () => {
         },
     });
     const aoTargets = (h: Harness) => h.stats.textures.filter((t) => t.label === 'ao-target' || t.label === 'ao-scratch');
+
+    it('encodes AO for visible point-cloud draws with EDL disabled (#12962)', () => {
+        const h = makeHarness();
+        h.renderer.setEdlOptions({ enabled: false });
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+
+        h.render({ ...aoFrame('low'), hiddenIds: new Set([42]) });
+        assert.ok(!h.stats.passes.includes('ao'), 'an entirely hidden cloud leaves the frame empty');
+        h.render(aoFrame('low'));
+        assert.deepEqual(h.stats.passes.filter((label) => AO_PASSES.includes(label)), AO_PASSES);
+        assert.ok(!h.stats.passes.includes('edl'));
+    });
 
     it('encodes AO, a separable blur and the composite after the scene pass', () => {
         const h = makeHarness();

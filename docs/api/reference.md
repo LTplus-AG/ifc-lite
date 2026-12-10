@@ -19,11 +19,13 @@ release you installed.
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm docs:api
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements-docs.txt
 pnpm docs:serve
 ```
 
-`docs:api` builds package declarations through root Turbo, then generates the
+`docs:serve` runs `docs:api` before starting MkDocs. `docs:api` builds package declarations through root Turbo, then generates the
 reference and search assets with TypeDoc. The API compatibility snapshot and
 reference share one declaration-entry resolver. Output in `docs/api/generated/`
 is regenerated during CI and the documentation deployment; edit source JSDoc

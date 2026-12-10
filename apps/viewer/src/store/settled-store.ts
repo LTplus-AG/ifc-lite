@@ -24,7 +24,7 @@ import type { StoreApi } from 'zustand';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getLegacySourceMutationView, isLegacySourceRef } from '@/sdk/adapters/model-compat';
-import { mutationViewBaseStore, snapshotMutationViewForInspection } from '@/utils/configureMutationView';
+import { mutationViewBaseStore, snapshotMutationViewForInspection } from '@/utils/mutation-view-hooks';
 import type { ViewerState } from './index.js';
 import { captureSettledGeometry } from './settled-geometry.js';
 

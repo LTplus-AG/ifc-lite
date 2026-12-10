@@ -12,6 +12,7 @@
  */
 
 import React, { useCallback, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ArrowLeft, Plus, Settings2, Table2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
@@ -45,8 +46,9 @@ const AUTO_REFRESH_MAX_RUN_MS = 1000;
 export function ListPanel() {
   const { t, locale } = useTranslation();
   const assistant = useAssistantAction();
-  const [view, setView] = useState<PanelView>('library');
-  const [editingList, setEditingList] = useState<ListDefinition | null>(null);
+  const pendingListDraft = useViewerStore((s) => s.pendingListDraft);
+  const [view, setView] = useState<PanelView>(() => (pendingListDraft ? 'builder' : 'library'));
+  const [editingList, setEditingList] = useState<ListDefinition | null>(() => pendingListDraft);
 
   const listDefinitions = useViewerStore((s) => s.listDefinitions);
   const activeListId = useViewerStore((s) => s.activeListId);
@@ -60,17 +62,20 @@ export function ListPanel() {
   const setListExecuting = useViewerStore((s) => s.setListExecuting);
   const listError = useViewerStore((s) => s.listError);
   const setListError = useViewerStore((s) => s.setListError);
-  const pendingListDraft = useViewerStore((s) => s.pendingListDraft);
-  const setPendingListDraft = useViewerStore((s) => s.setPendingListDraft);
 
   // A draft handed off from "Create list" (search filter) opens straight into
   // the builder for column configuration, then is cleared so it fires once.
-  React.useEffect(() => {
-    if (!pendingListDraft) return;
+  if (useChanged([pendingListDraft]) && pendingListDraft) {
     setEditingList(pendingListDraft);
     setView('builder');
-    setPendingListDraft(null);
-  }, [pendingListDraft, setPendingListDraft]);
+  }
+  React.useEffect(() => {
+    if (!pendingListDraft) return;
+    const state = useViewerStore.getState();
+    if (state.pendingListDraft === pendingListDraft) {
+      state.setPendingListDraft(null);
+    }
+  }, [pendingListDraft]);
 
   const importInputRef = React.useRef<HTMLInputElement>(null);
   const listRunRef = React.useRef<AbortController | null>(null);
@@ -232,6 +237,7 @@ export function ListPanel() {
     <div className="flex flex-col h-full">
       <PanelHeader
         icon={<Table2 />}
+        showHostedTitle={view !== 'library'}
         title={view === 'library' ? t('lists.panel.title') : view === 'builder'
           ? (editingList ? t('lists.panel.editList') : t('lists.panel.newList')) : t('lists.panel.results')}
         meta={view === 'results' && listResult && (
@@ -245,7 +251,7 @@ export function ListPanel() {
         )}
         leading={view === 'builder' && (
           <Button variant="ghost" size="sm" onClick={() => setView('library')} className="h-7 px-2 text-xs">
-            {t('lists.panel.cancel')}
+            {t('common.cancel')}
           </Button>
         )}
         actions={view === 'library' ? [

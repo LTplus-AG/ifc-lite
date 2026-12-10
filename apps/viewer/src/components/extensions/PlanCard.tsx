@@ -204,7 +204,7 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button variant="ghost" size="sm" onClick={onCancel}>
             <X className="mr-1 h-3.5 w-3.5" />
-            {t('extensionsPanels.planCard.cancelButton')}
+            {t('common.cancel')}
           </Button>
           <Button size="sm" onClick={() => onApprove(draft)}>
             <Check className="mr-1 h-3.5 w-3.5" />

@@ -40,7 +40,7 @@ export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
       title: t('changeSets.newTitle'),
       description: t('changeSets.newDescription'),
       defaultValue: t('changeSets.defaultName', { number: changeSets.size + 1 }),
-      confirmLabel: t('changeSets.new'),
+      confirmLabel: t('common.new'),
     });
     if (name?.trim()) createChangeSet(name.trim());
   };
@@ -69,7 +69,7 @@ export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
       </div>
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <Button type="button" size="sm" onClick={() => void create()}>
-          <Plus className="h-3 w-3" aria-hidden="true" />{t('changeSets.new')}
+          <Plus className="h-3 w-3" aria-hidden="true" />{t('common.new')}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={() => fileInput.current?.click()}>
           <Upload className="h-3 w-3" aria-hidden="true" />{t('changeSets.import')}

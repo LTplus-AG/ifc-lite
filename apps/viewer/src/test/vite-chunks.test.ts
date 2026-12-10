@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 // Namespace import: a missing export reads as undefined and fails an assertion
 // below, instead of failing the module load.
 import * as chunks from '../../vite-chunks';
+import ts from 'typescript';
 
 type Group = { name: string; priority: number; includeDependenciesRecursively?: boolean; test: RegExp };
 
@@ -22,7 +23,7 @@ function tslibGroup(): Group {
 test('tslib is claimed by its own chunk before the recursive vendor groups', () => {
   const group = tslibGroup();
   assert.equal(group.name, 'tslib');
-  // legacyManualChunk runs at priority 0 and pulls dependencies recursively.
+  // The vendor group runs at priority 0.
   assert.ok(group.priority > 0, 'must outrank the legacy group');
   assert.equal(group.includeDependenciesRecursively, false);
   for (const id of [
@@ -40,7 +41,9 @@ test('the tslib group claims nothing else', () => {
     '/repo/node_modules/.pnpm/@swc+helpers@0.5.21/node_modules/@swc/helpers/esm/index.js',
     '/repo/node_modules/tslib-extra/index.js',
   ]) assert.equal(group.test.test(id), false, id);
-  assert.equal(chunks.legacyManualChunk('/repo/node_modules/tslib/tslib.es6.mjs'), undefined);
+  const vendor = (chunks as Record<string, unknown>).vendorChunk;
+  assert.equal(typeof vendor, 'function', 'vite-chunks must export vendorChunk');
+  assert.equal((vendor as (id: string) => string | undefined)('/repo/node_modules/tslib/tslib.es6.mjs'), undefined);
 });
 
 // #9200: the recursive `sandbox` chunk is eager (eager code imports
@@ -136,7 +139,12 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'schema-structural-varying-effective.ts',
     'generated/ifc2x3-required-slots.ts',
     'step-header.ts',
+    'step-pass-source-conversion.ts',
     'step-property-set-readers.ts',
+    // Imports step-property-set-readers; eager, it pulled step-exporter.ts into startup (#12512).
+    'step-property-set-source-text.ts',
+    'step-pset-live-members.ts',
+    'step-source-property.ts', 'step-source-save.ts',
   ]) assert.ok(group.test.test(`/repo/packages/export/src/${file}`), file);
   for (const file of [
     'appearance-dependencies.ts',
@@ -145,4 +153,43 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'step-coordinate-options.ts',
     'declared-property-type.ts',
   ]) assert.equal(group.test.test(`/repo/packages/export/src/${file}`), false, file);
+});
+
+test('drawing-2d core and light helpers stay self-contained so the generator stays lazy', () => {
+  const groups = chunks as Record<string, unknown>;
+  const core = groups.drawing2dCoreChunkGroup as Group | undefined;
+  const light = groups.drawing2dLightChunkGroup as Group | undefined;
+  const rest = groups.drawing2dChunkGroup as Group | undefined;
+  const coreMembers = groups.drawing2dCoreModules as readonly string[] | undefined;
+  const lightMembers = groups.drawing2dLightModules as readonly string[] | undefined;
+  assert.ok(core && light && rest && coreMembers && lightMembers, 'vite-chunks must export the drawing-2d groups');
+  // The lazy group must not pull @ifc-lite/geometry modules that startup code shares.
+  for (const group of [core, light, rest]) assert.equal(group.includeDependenciesRecursively, false, group.name);
+  // A module in both lists goes to core (higher priority), silently making it eager.
+  assert.deepEqual(lightMembers.filter((member) => coreMembers.includes(member)), []);
+  assert.ok(core.priority > light.priority && light.priority > rest.priority && rest.priority > 0, 'core, then light, claim their members first');
+  for (const file of [
+    'drawing-generator.ts', 'drawing-session.ts', 'dxf/parser.ts', 'dxf/convert.ts', 'index.ts',
+    'dxf-exporter.ts', 'dxf-annotations.ts', 'svg-annotation-text.ts', 'svg-annotation-fill.ts',
+  ]) {
+    assert.equal(core.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
+    assert.equal(light.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
+    assert.ok(rest.test.test(`/repo/packages/drawing-2d/src/${file}`), file);
+  }
+  const src = resolve(dirname(new URL(import.meta.url).pathname), '../../../../packages/drawing-2d/src');
+  // Core may import only core (or the lazy chunk turns eager); light only core or light (or the generator loads with it).
+  for (const [group, members, allowed] of [[core, coreMembers, new Set(coreMembers)], [light, lightMembers, new Set([...coreMembers, ...lightMembers])]] as const) {
+    for (const member of members) {
+      const file = join(src, `${member}.ts`);
+      assert.ok(existsSync(file), `${member}.ts exists`);
+      assert.ok(group.test.test(`/repo/packages/drawing-2d/src/${member}.ts`), `${group.name} claims ${member}`);
+      // Transpiling erases type-only imports, as the build does.
+      const emitted = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+      for (const node of ts.createSourceFile(`${member}.js`, emitted, ts.ScriptTarget.Latest).statements) {
+        if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+        const target = join(dirname(member), node.moduleSpecifier.text).replace(/\.js$/, '');
+        assert.ok(allowed.has(target), `${member} imports ${target}, outside ${group.name}`);
+      }
+    }
+  }
 });

@@ -1,0 +1,244 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Opt-in HDR resolve pass for the WebGPU raster viewer (#12435).
+ *
+ * Resolves the single-sample `rgba16float` scene colour target onto the SDR
+ * canvas. Defaults to `'none'` at `0 EV` (exact passthrough of the existing
+ * display-encoded shading pipeline from #12446), and supports opt-in exposure
+ * and filmic tone mapping (`'aces'` / `'agx'`) for HDR scene lighting without
+ * adding extra render targets or passes.
+ */
+
+export type RasterToneMapping = 'none' | 'aces' | 'agx';
+
+export interface RasterResolveOptions {
+  toneMapping?: RasterToneMapping;
+  /** Exposure adjustment in photographic stops (`2^exposureEv`), clamped to [-8, 8]. */
+  exposureEv?: number;
+}
+
+const TONE_MAP_MODE: Readonly<Record<RasterToneMapping, number>> = {
+  none: 0,
+  aces: 1,
+  agx: 2,
+};
+
+function clampExposureEv(ev: number | undefined): number {
+  if (ev === undefined || !Number.isFinite(ev)) return 0;
+  return Math.max(-8, Math.min(8, ev));
+}
+
+function acesChannel(x: number): number {
+  const c = Math.max(0, x);
+  const a = 2.51, b = 0.03, cc = 2.43, d = 0.59, e = 0.14;
+  return Math.max(0, Math.min(1, (c * (a * c + b)) / (c * (cc * c + d) + e)));
+}
+
+function agxDefaultContrastApprox(x: number): number {
+  const x2 = x * x;
+  const x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+function agxRgb(r: number, g: number, b: number): [number, number, number] {
+  const cr = Math.max(0, r), cg = Math.max(0, g), cb = Math.max(0, b);
+  // AgX inset matrix (column-major in WGSL, row-major dot products here)
+  const ir = 0.842479062253094 * cr + 0.0784335999999992 * cg + 0.0792237451477643 * cb;
+  const ig = 0.0423282422610123 * cr + 0.878468636469772 * cg + 0.0791661274605434 * cb;
+  const ib = 0.0423756549057051 * cr + 0.0784336 * cg + 0.879142973793104 * cb;
+  const minEv = -12.47393;
+  const maxEv = 4.026069;
+  const encode = (v: number): number => {
+    const clamped = Math.max(1e-10, v);
+    const log2 = Math.max(minEv, Math.min(maxEv, Math.log2(clamped)));
+    const norm = (log2 - minEv) / (maxEv - minEv);
+    return agxDefaultContrastApprox(norm);
+  };
+  const er = encode(ir), eg = encode(ig), eb = encode(ib);
+  // AgX outset matrix
+  const or = 1.19687900512017 * er - 0.0980208811401368 * eg - 0.0990297440797205 * eb;
+  const og = -0.0528968517574562 * er + 1.15190312990417 * eg - 0.0989611768448433 * eb;
+  const ob = -0.0529716355144438 * er - 0.0980434501171241 * eg + 1.15107367264116 * eb;
+  return [
+    Math.max(0, Math.min(1, or)),
+    Math.max(0, Math.min(1, og)),
+    Math.max(0, Math.min(1, ob)),
+  ];
+}
+
+/**
+ * Pure CPU mirror of the WGSL resolve tone-mapping shader, used to verify
+ * monotonicity, HDR highlight compression and exact `'none'` passthrough.
+ */
+export function resolveToneMapRgb(
+  r: number,
+  g: number,
+  b: number,
+  toneMapping: RasterToneMapping = 'none',
+  exposureEv = 0,
+): [number, number, number] {
+  const ev = clampExposureEv(exposureEv);
+  const scale = ev === 0 ? 1 : Math.pow(2, ev);
+  const sr = r * scale;
+  const sg = g * scale;
+  const sb = b * scale;
+  if (toneMapping === 'none') return [sr, sg, sb];
+  if (toneMapping === 'aces') return [acesChannel(sr), acesChannel(sg), acesChannel(sb)];
+  return agxRgb(sr, sg, sb);
+}
+
+/** Pack resolve shader uniforms: `[mode, exposureScale, 0, 0]` (16 bytes). */
+export function packRasterResolveUniforms(options: RasterResolveOptions = {}): Float32Array {
+  const mode = TONE_MAP_MODE[options.toneMapping ?? 'none'] ?? 0;
+  const ev = clampExposureEv(options.exposureEv);
+  const exposure = ev === 0 ? 1 : Math.pow(2, ev);
+  return new Float32Array([mode, exposure, 0, 0]);
+}
+
+export const RASTER_RESOLVE_SHADER = `
+  struct ResolveParams {
+    mode: f32,
+    exposure: f32,
+    _pad0: f32,
+    _pad1: f32,
+  };
+
+  @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(vec2f(f32(index & 1u), f32(index >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
+  }
+
+  @group(0) @binding(0) var scene: texture_2d<f32>;
+  @group(0) @binding(1) var<uniform> params: ResolveParams;
+
+  fn aces(c: vec3f) -> vec3f {
+    let x = max(c, vec3f(0.0));
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+  }
+
+  fn agxContrast(x: vec3f) -> vec3f {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+  }
+
+  fn agx(c: vec3f) -> vec3f {
+    let x = max(c, vec3f(0.0));
+    let inset = mat3x3f(
+      vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+      vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
+      vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104),
+    );
+    let outset = mat3x3f(
+      vec3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+      vec3f(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+      vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116),
+    );
+    let minEv = -12.47393;
+    let maxEv = 4.026069;
+    let val = clamp((log2(max(inset * x, vec3f(1e-10))) - minEv) / (maxEv - minEv), vec3f(0.0), vec3f(1.0));
+    return clamp(outset * agxContrast(val), vec3f(0.0), vec3f(1.0));
+  }
+
+  @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let texel = textureLoad(scene, vec2i(pixel.xy), 0);
+    let exposed = texel.rgb * params.exposure;
+    if (params.mode < 0.5) {
+      return vec4f(exposed, texel.a);
+    }
+    if (params.mode < 1.5) {
+      return vec4f(aces(exposed), texel.a);
+    }
+    return vec4f(agx(exposed), texel.a);
+  }
+`;
+
+/**
+ * Single-sample floating-point scene colour target and SDR resolve pass.
+ * Defaults to exact passthrough (`toneMapping: 'none'`, `exposureEv: 0`).
+ */
+export class RasterResolve {
+  private readonly pipeline: GPURenderPipeline;
+  private readonly uniformBuffer: GPUBuffer;
+  private target: { texture: GPUTexture; view: GPUTextureView; binding: GPUBindGroup } | null = null;
+  private options: Required<RasterResolveOptions> = { toneMapping: 'none', exposureEv: 0 };
+
+  constructor(private readonly device: GPUDevice, canvasFormat: GPUTextureFormat, initialOptions?: RasterResolveOptions) {
+    const shader = device.createShaderModule({ code: RASTER_RESOLVE_SHADER, label: 'Raster resolve' });
+    this.pipeline = device.createRenderPipeline({
+      label: 'Raster resolve', layout: 'auto',
+      vertex: { module: shader, entryPoint: 'vertex' },
+      fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: canvasFormat }] },
+    });
+    this.uniformBuffer = device.createBuffer({
+      label: 'Raster resolve params',
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.setOptions(initialOptions ?? {});
+  }
+
+  get texture(): GPUTexture | null { return this.target?.texture ?? null; }
+
+  getOptions(): Readonly<Required<RasterResolveOptions>> { return this.options; }
+
+  setOptions(next: RasterResolveOptions): void {
+    const toneMapping = next.toneMapping ?? this.options.toneMapping;
+    const exposureEv = next.exposureEv !== undefined ? clampExposureEv(next.exposureEv) : this.options.exposureEv;
+    this.options = { toneMapping, exposureEv };
+    const packed = packRasterResolveUniforms(this.options);
+    this.device.queue.writeBuffer(this.uniformBuffer, 0, packed.buffer, packed.byteOffset, packed.byteLength);
+  }
+
+  sceneView(width: number, height: number): GPUTextureView {
+    if (this.target && this.target.texture.width === width && this.target.texture.height === height) {
+      return this.target.view;
+    }
+
+    const texture = this.device.createTexture({
+      label: 'Raster HDR scene', size: { width, height }, format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    try {
+      const view = texture.createView();
+      const binding = this.device.createBindGroup({
+        layout: this.pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: view },
+          { binding: 1, resource: { buffer: this.uniformBuffer } },
+        ],
+      });
+      this.destroyTarget();
+      this.target = { texture, view, binding };
+      return view;
+    } catch (error) {
+      texture.destroy();
+      throw error;
+    }
+  }
+
+  encode(encoder: GPUCommandEncoder, canvas: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites): void {
+    if (!this.target) return;
+    const pass = encoder.beginRenderPass({
+      label: 'Raster resolve',
+      timestampWrites,
+      colorAttachments: [{ view: canvas, loadOp: 'clear', storeOp: 'store' }],
+    });
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, this.target.binding);
+    pass.draw(3);
+    pass.end();
+  }
+
+  private destroyTarget(): void {
+    this.target?.texture.destroy();
+    this.target = null;
+  }
+
+  destroy(): void {
+    this.destroyTarget();
+    this.uniformBuffer.destroy();
+  }
+}

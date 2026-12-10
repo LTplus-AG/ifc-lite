@@ -56,7 +56,7 @@ export function SourceResourceDetails({ provider, ctx, projectId, file, selected
           })}
         </ul>
         {versions.hasMore && <Button variant="outline" size="sm" disabled={versions.loadingMore} onClick={versions.loadMore}>{t('sources.resourceDetails.more')}</Button>}
-        {error && <Button variant="outline" size="sm" onClick={() => { setError(null); versions.start(); }}>{t('sources.resourceDetails.retry')}</Button>}
+        {error && <Button variant="outline" size="sm" onClick={() => { setError(null); versions.start(); }}>{t('common.retry')}</Button>}
       </div>
     </details>
   );

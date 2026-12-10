@@ -6,8 +6,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { IfcParser } from '@ifc-lite/parser';
-import { applyRelMemberStrip, inverseRules } from './merged-inverse-claims.js';
+import { applyRelMemberStrip, InverseClaims, inverseRules } from './merged-inverse-claims.js';
 import { MergedExporter } from './merged-exporter.js';
+import { readStepSlots } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 describe('applyRelMemberStrip', () => {
@@ -221,6 +222,43 @@ describe('every inverse rule keeps one relationship per GlobalId-unified entity 
       }
     }
   }
+
+  it('folds an IFC2X3 property-set relationship into an earlier owner whose record head carries a comment (#12740)', async () => {
+    const parse = async (tag: string, lines: string[]) => {
+      const text = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('m.ifc','',(''),(''),'','','');",
+        `FILE_SCHEMA(('IFC2X3'));`, 'ENDSEC;', 'DATA;', ...lines, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
+      return { id: tag, name: tag, dataStore: await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer) };
+    };
+    const a = await parse('a', [
+      `#1=IFCPROJECT('${guid('pa')}',$,'a',$,$,$,$,$,$);`,
+      `#3=IFCPROPERTYSET('${guid('ps')}',$,'Pset_Common',$,(#5));`,
+      `#5=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`,
+      `#10=IFCWALL('${guid('wa')}',$,'WallA',$,$,$,$,$);`,
+      `#4/*c*/=IFCRELDEFINESBYPROPERTIES('${guid('ra')}',$,$,$,(#10),/*p*/#3);`,
+    ]);
+    const b = await parse('b', [
+      `#1=IFCPROJECT('${guid('pb')}',$,'b',$,$,$,$,$,$);`,
+      `#3=IFCPROPERTYSET('${guid('ps')}',$,'Pset_Common',$,(#5));`,
+      `#5=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`,
+      `#10=IFCDOOR('${guid('db')}',$,'DoorB',$,$,$,$,$,$,$);`,
+      `#4=IFCRELDEFINESBYPROPERTIES('${guid('rb')}',$,$,$,(#10),#3);`,
+    ]);
+    const res = new MergedExporter([a, b]).export({ schema: 'IFC2X3' });
+    const out = new TextDecoder().decode(res.content);
+    const wallId = Number(new RegExp(`^#(\\d+)=IFCWALL\\('${guid('wa')}'`, 'm').exec(out)![1]);
+    const doorId = Number(new RegExp(`^#(\\d+)=IFCDOOR\\('${guid('db')}'`, 'm').exec(out)![1]);
+    const relLines = out.split('\n').filter(l => l.includes('IFCRELDEFINESBYPROPERTIES('));
+    expect(relLines, out).toHaveLength(1);
+    const relatedSlot = readStepSlots(relLines[0])?.slots[4]?.trim();
+    expect(relatedSlot).toMatch(/^\(.*\)$/);
+    const relatedIds = relatedSlot!.slice(1, -1).split(',').map((token) => {
+      const m = /^#(\d+)$/.exec(token.trim());
+      expect(m, token).not.toBeNull();
+      return Number(m![1]);
+    });
+    expect(relatedIds.sort((x, y) => x - y)).toEqual([wallId, doorId].sort((x, y) => x - y));
+    expect(res.stats.warnings.filter(w => w.includes('lost that relationship'))).toEqual([]);
+  });
 });
 
 /**
@@ -257,5 +295,33 @@ describe('the inverse rule table fixture shared with Rust (#5923)', () => {
     if (process.env.UPDATE_INVERSE_RULES) writeFileSync(fixturePath, text);
     // NOT guarded by existsSync: a missing fixture means the Rust pin is not enforced.
     expect(readFileSync(fixturePath, 'utf8')).toBe(text);
+  });
+});
+
+describe('InverseClaims.releaseOmitted', () => {
+  it('cancels a retype whose later rel or edited type is omitted, and gives the occurrence back (#12741)', () => {
+    const claims = new InverseClaims('IFC4');
+    const typed = claims.membersOf('IsTypedBy');
+    typed.set(6, 141);
+    typed.set(7, 142);
+    claims.typeOfRel.set(41, 40);
+    claims.typeOfRel.set(141, 140);
+    claims.typeOfRel.set(142, 143);
+    claims.separateIds.add(140);
+    claims.separateIds.add(143);
+    claims.retyped.push({ occurrence: 6, type: 140, rel: 141, from: 41, live: true }, { occurrence: 7, type: 143, rel: 142, from: 42, live: true });
+
+    // 1) Omitting the later rel cancels its retype: the occurrence goes back to the rel it was taken from.
+    claims.releaseOmitted(new Set([141]));
+    expect(claims.retyped.map(r => r.live)).toEqual([false, true]);
+    expect(typed.get(6)).toBe(41);
+    expect(claims.typeOfRel.has(141)).toBe(false);
+    expect(claims.separateIds.has(140)).toBe(true);
+
+    // 2) Omitting the edited type cancels the retype naming it; an omitted earlier rel gets nothing back.
+    claims.releaseOmitted(new Set([142, 143, 42]));
+    expect(claims.retyped.map(r => r.live)).toEqual([false, false]);
+    expect(claims.separateIds.has(143)).toBe(false);
+    expect(typed.has(7)).toBe(false);
   });
 });

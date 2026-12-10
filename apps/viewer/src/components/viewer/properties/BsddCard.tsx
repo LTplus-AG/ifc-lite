@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { BookOpen, Plus, Check, ExternalLink, ChevronDown, ChevronRight, ArrowRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { IconButton } from '@/components/ui/icon-button';
@@ -98,7 +99,7 @@ export function BsddCard({
 }: BsddCardProps) {
   const { t, locale } = useTranslation();
   const [classInfo, setClassInfo] = useState<BsddClassInfo | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(entityType));
   // The raw failure, translated at render so it follows a locale switch that
   // lands while the request is in flight: `''` = failed without a message.
   const [error, setError] = useState<string | null>(null);
@@ -114,16 +115,16 @@ export function BsddCard({
   const setPropertiesActiveTab = useViewerStore((s) => s.setPropertiesActiveTab);
   const setPendingPropertyFocus = useViewerStore((s) => s.setPendingPropertyFocus);
 
-  // Fetch class info from bSDD when entity type changes
-  useEffect(() => {
-    let cancelled = false;
+  if (useChanged([entityType])) {
     setClassInfo(null);
     setError(null);
     setAddedKeys(new Set());
-
+    setLoading(Boolean(entityType));
+  }
+  // Fetch class info from bSDD when entity type changes
+  useEffect(() => {
     if (!entityType) return;
-
-    setLoading(true);
+    let cancelled = false;
     fetchClassInfo(entityType).then(
       (info) => {
         if (cancelled) return;
@@ -151,9 +152,7 @@ export function BsddCard({
   // leaves `entityType` (and the fetch above) unchanged. Without this the "N
   // added · Edit in Properties" bar and the per-row check marks leak onto the
   // next element (issue #1107 review).
-  useEffect(() => {
-    setAddedKeys(new Set());
-  }, [entityId, modelId]);
+  if (useChanged([entityId, modelId])) setAddedKeys(new Set());
 
   // Group properties by property set name
   const groupedProps = useMemo(() => {

@@ -11,7 +11,7 @@ import { listExportModels, resolveExportModel } from '@/components/viewer/export
 import { omittedCaptureCount } from '@/lib/export/capture-export';
 import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
-import { exportGuard, refuseComposedLayer } from './export-native-runtime';
+import { exportGuard } from './export-native-runtime';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 export const ifcxExportOperations = [
@@ -51,7 +51,6 @@ export const ifcxExportOperations = [
     type: 'object', properties: { target_model_id: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['target_model_id'], additionalProperties: false,
   }, async (i, c) => {
     const current = exportCheckpoint(c, [i.target_model_id]); current();
-    refuseComposedLayer(i.target_model_id);
     const state = useViewerStore.getState();
     const model = resolveExportModel(state.models, i.target_model_id, state.ifcDataStore, state.geometryResult);
     if (!model || ('gaussianSplat' in model && model.gaussianSplat)) throw invalidInput('unknown-target', 'Unknown native Export dialog model ID.');

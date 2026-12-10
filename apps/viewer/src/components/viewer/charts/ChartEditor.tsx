@@ -378,7 +378,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
         )}
       </div>
       <div className="flex justify-end gap-1">
-        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onCancel}>{t('chartEditor.cancelButton')}</Button>
+        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button type="submit" size="sm" className="h-6 px-2 text-xs" disabled={!valid}>{t('chartEditor.saveButton')}</Button>
       </div>
     </form>

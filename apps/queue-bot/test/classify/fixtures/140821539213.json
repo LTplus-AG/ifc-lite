@@ -1,0 +1,17 @@
+{
+  "id": "140821539213",
+  "runId": 46094112176,
+  "date": "2026-11-28",
+  "queuePr": 11423,
+  "job": "CSG accept gates (both)",
+  "failedStep": "Rust tests",
+  "conclusion": "failure",
+  "logExcerpt": "failures:\n---- tilted::each_host_preserves_merge_base stdout ----\nthread 'tilted::each_host_preserves_merge_base' (12308) panicked at rust/geometry/tests/split_wall_recess/tilted.rs:112:5:\nexact\nrunning 1 test\ntest tilted::each_host_preserves_merge_base ... FAILED\nfailures:\nfailures:\n    tilted::each_host_preserves_merge_base\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.97s\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n[issue-635] AABB fallback used: opening=12 tris (CSG produced no change)\n…\nrunning 7 tests\ntest wall_555082_1_opening_matches_ios ... ok\ntest wall_552611_2_openings_matches_ios ... ok\ntest wall_552761_2_openings_matches_ios ... ok\ntest wall_553010_opening_does_not_empty_wall ... ok\ntest wall_612315_bbox_must_not_collapse ... ok\ntest wall_555268_7_openings_cuts_take_effect ... ok\ntest wall_555433_engulfing_opening_does_not_collapse_wall ... ok\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.24s\n   Doc-tests ifc_lite_geometry\nrunning 4 tests\ntest rust/geometry/src/lib.rs - (line 34) ... ignored\ntest rust/geometry/src/lib.rs - (line 54) ... ignored\ntest rust/geometry/src/lib.rs - diag (line 152) ... ignored\ntest rust/geometry/src/kernel/budget.rs - kernel::budget::ElementScope (line 242) - compile fail ... ok\ntest result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.03s\nerror: 1 target failed:\n    `-p ifc-lite-geometry --test split_wall_recess`\nRust CI metrics: {\"schema\":1,\"sha\":\"3e8b1bf2189c4c3cb95ae95faed96f94941641e9\",\"job\":\"csg-accept-gates\",\"run\":\"46094112176\",\"attempt\":\"1\",\"label\":\"csg-ifc-lite-geometry-native-csg_manifold_gate,csg_top\n##[error]Process completed with exit code 101.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test target split_wall_recess fails in both CSG lanes of the run.",
+  "evidence": "deterministic, both lanes"
+}

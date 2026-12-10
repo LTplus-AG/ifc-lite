@@ -201,7 +201,7 @@ export function FederationSetupControls() {
             })}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={closeReview} disabled={applying}>{t('federationSetupControls.cancel')}</Button>
+            <Button variant="outline" onClick={closeReview} disabled={applying}>{t('common.cancel')}</Button>
             <Button
               onClick={handleApply}
               disabled={applying || !matches?.some((m) => m.file !== null)}

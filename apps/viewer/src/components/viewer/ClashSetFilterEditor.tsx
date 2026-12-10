@@ -78,7 +78,7 @@ export function ClashSetFilterEditor({ label, filter, onChange }: ClashSetFilter
             }}
             title={t('clashTools.setFilter.clearTooltip')}
           >
-            <Trash2 className="h-3 w-3" /> {t('clashTools.setFilter.clearLabel')}
+            <Trash2 className="h-3 w-3" /> {t('common.clear')}
           </Button>
         )}
       </div>

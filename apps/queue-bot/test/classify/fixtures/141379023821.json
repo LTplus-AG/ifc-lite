@@ -1,0 +1,17 @@
+{
+  "id": "141379023821",
+  "runId": 46272032694,
+  "date": "2026-11-29",
+  "queuePr": 11839,
+  "job": "Node tests (shard 4/4)",
+  "failedStep": "Package tests (shard 4/4)",
+  "conclusion": "failure",
+  "logExcerpt": "   ❯ tests/models/ara3d/AC20-FZK-Haus.ifc (pnpm fixtures) (2)\n     ✓ agrees with ifcopenshell.validate finding for finding 2289ms\n     × validates the 2.5 MB model in under a second 1329ms\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n FAIL  test/real-models.test.ts:38 > tests/models/ara3d/AC20-FZK-Haus.ifc (pnpm fixtures) > validates the 2.5 MB model in under a second\nAssertionError: expected 1200.5844670000006 to be less than 1000\n ❯ test/real-models.test.ts:42:41\n     40|     const started = performance.now();\n     41|     await validateDataStore(store);\n     42|     expect(performance.now() - started).toBeLessThan(1000);\n       |                                         ^\n     43|   }, 60_000);\n     44| });\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\n Test Files  1 failed | 8 passed (9)\n      Tests  1 failed | 453 passed (454)\n   Start at  14:41:45\n   Duration  10.40s (tests 77%, transform 11%, import 10%, setup 1%)\n##[error]AssertionError: expected 1200.5844670000006 to be less than 1000\n…\ncache bypass, force executing a728bb69801f6b43\n##[group]@ifc-lite/bcf:test\ncache bypass, force executing 069b105652344901\n##[group]@ifc-lite/collab:test\ncache bypass, force executing 7b1f0d281cabbaab\n##[group]@ifc-lite/codegen:test\ncache bypass, force executing 9e37b3f40234f65e\n##[group]@ifc-lite/ifcx:test\ncache bypass, force executing fda76ee6e435c808\n##[group]@ifc-lite/lists:test\ncache bypass, force executing a966ee82fd5bb158\n##[group]@ifc-lite/mutations:test\ncache bypass, force executing f49baca330f5bb19\n##[group]@ifc-lite/regex-guard:test\ncache bypass, force executing f1643d7e9f2fe789\n Tasks:    13 successful, 68 total\nCached:    0 cached, 68 total\n  Time:    2m0.522s\nFailed:    @ifc-lite/validate#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "flake-suspect",
+  "reason": "Wall-clock budget \"validates the 2.5 MB model in under a second\" missed by 1-23 % (1012-1231 ms); the same test file passes in the green runs of the window and the miss appears on seven unrelated PRs.",
+  "evidence": "timing threshold, 7 PRs"
+}

@@ -8,9 +8,9 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 1280, height: 900 } });
 
 const TAB_BUTTON_COUNTS = [
-  ['File', 22], // includes the Cesium ion upload command (#6587), LandXML (terrain) (#7600), Rhino .3dm and CityJSON export
+  ['File', 23], // includes Render still export (#12437)
   ['Home', 8], // Walk from point beside Walk (#12224)
-  ['View', 26], // Settings moved to the persistent header (#5857); Site context and Surface runoff; Structural group (#10604)
+  ['View', 27], // Settings moved to the persistent header (#5857); Site context and Surface runoff; Structural group (#10604); Render (#12386)
   ['Elements', 18], // includes selected mesh hover outline (#5748) and Presentation layers (#7619)
   ['Analyze', 18], // commands including Linked records (#6643) plus the panel-browser content trigger (#5873)
   ['Author', 7], // includes Change sets (#6232 D4); every create kind is a Model workspace command, not a button (#6232 B1); Model itself sits in the tab row (#9296)

@@ -19,7 +19,7 @@
  */
 
 import type { StepExportOptions } from '@ifc-lite/export';
-import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
+import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, relevantSetsOf, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import { compact, emptyGeoreferencingState, rotationOf } from './read.js';
 import { rejectUnknownKeys, requireMapUnit, requireNumber, requirePresent, requireText, resolveFactors, resolveRotation } from './validate.js';
@@ -150,10 +150,6 @@ function existingRecords(facts: GeorefModelFacts): Array<{ id: number; label: st
   ];
 }
 
-function existingEPSets(facts: GeorefModelFacts): string[] {
-  return facts.ePSets.map(describeSet);
-}
-
 /** Deleting every copy of the convention sets, by identity: a delete per host and name, and the unattached ones tombstoned. */
 export function deleteCopyOps(sets: readonly EPSetLocation[]): { ops: PropertySetOp[]; tombstone: number[] } {
   const hosted = new Map(sets.filter((p) => p.orphan === undefined).map((p) => [`${p.hostId}|${p.name}`, p]));
@@ -219,6 +215,12 @@ export function unresolvedMapUnit(where: string): GeoreferencingError {
   );
 }
 
+/** An empty read-back name can be carried through an existing unnamed IFC2X3 CRS. */
+export function restatesUnnamedEPSet(current: GeoreferencingState, name: unknown): boolean {
+  return name === '' && current.storage === 'propertySets'
+    && current.ProjectedCRS?.type === 'ePSet_ProjectedCRS' && current.ProjectedCRS.Name === '';
+}
+
 /** Validated, complete attribute sets for a `set`. */
 export function resolveFullInput(
   input: Pick<GeoreferencingSetInput, 'ProjectedCRS' | 'MapConversion' | 'rotationDegrees'>,
@@ -232,7 +234,8 @@ export function resolveFullInput(
     ['MapConversion.Northings', mcIn.Northings],
     ['MapConversion.OrthogonalHeight', mcIn.OrthogonalHeight],
   ], 'A georeferencing');
-  const crs: GeorefProjectedCRSAttributes = { Name: requireText(crsIn.Name, 'ProjectedCRS.Name') };
+  const unnamed = restatesUnnamedEPSet(ctx.current, crsIn.Name);
+  const crs: GeorefProjectedCRSAttributes = { Name: unnamed ? '' : requireText(crsIn.Name, 'ProjectedCRS.Name') };
   for (const f of CRS_FIELDS.slice(1, 6)) {
     if (crsIn[f] !== undefined) crs[f] = requireText(crsIn[f], `ProjectedCRS.${f}`);
   }
@@ -244,6 +247,9 @@ export function resolveFullInput(
     Northings: requireNumber(mcIn.Northings, 'MapConversion.Northings'),
     OrthogonalHeight: requireNumber(mcIn.OrthogonalHeight, 'MapConversion.OrthogonalHeight'),
   };
+  if (unnamed && mc.Eastings === 0 && mc.Northings === 0 && mc.OrthogonalHeight === 0) {
+    throw new GeoreferencingError('INVALID_INPUT', 'ProjectedCRS.Name is required when all three ePSet offsets are zero.', ['ProjectedCRS.Name']);
+  }
   const notes: string[] = [];
   const rotation = resolveRotation(mcIn, input.rotationDegrees);
   if (rotation.given === 'none') {
@@ -305,7 +311,10 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const anchor = requireAnchor(ctx.facts, storage);
   const records = storage === 'entities' ? existingRecords(ctx.facts) : [];
   // Convention sets are read from every schema (the reader's fallback), so they count as existing whatever the storage.
-  const epsets = existingEPSets(ctx.facts);
+  // The copies that georeference the model refuse a set without replace. A replace deletes every copy, a set the
+  // reader ignores too (it could become one the reader uses once the others are gone), and lists what it deletes.
+  const epsets = relevantSetsOf(ctx.facts).map(describeSet);
+  const deleted = input.replace === true ? ctx.facts.ePSets : [];
   const sessionOnly = ctx.current.pending && (ctx.current.ProjectedCRS || ctx.current.MapConversion || ctx.current.RigidOperation) && records.length === 0 && epsets.length === 0;
   const existing = [...records.map((r) => r.label), ...epsets, ...(sessionOnly ? ['the georeferencing set earlier in this session'] : [])];
   if (existing.length > 0 && input.replace !== true) {
@@ -322,17 +331,17 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const base = {
     action: 'set' as const, storage, mapUnit, notes,
     next: stateAfter(ctx, storage, crs, mc),
-    removed: [...records.map((r) => r.label), ...epsets],
+    removed: [...records.map((r) => r.label), ...deleted.map(describeSet)],
   };
-  // A replace removes every copy of the convention sets (any host, or none). IFC2X3 then has one pair under the
-  // convention's own spelling: a lone copy on the anchor is rewritten in place, otherwise a fresh pair is written
-  // (an explicit `createSet` after the delete: the view keeps a deleted set's name masked otherwise).
+  // IFC2X3 then has one pair under the convention's own spelling: a lone copy on the anchor is rewritten in place,
+  // otherwise a fresh pair is written (an explicit `createSet` after the delete: the view keeps a deleted set's name
+  // masked otherwise).
   const lone = (canonical: string) => {
     const here = ctx.facts.ePSets.filter((p) => p.orphan === undefined && p.hostId === anchor && p.name.toLowerCase() === canonical.toLowerCase());
     return here.length === 1 ? here[0] : null;
   };
   const keep = storage === 'propertySets' ? [lone(EPSET_MAP_CONVERSION), lone(EPSET_PROJECTED_CRS)] : [];
-  const gone = deleteCopyOps(ctx.facts.ePSets.filter((p) => !keep.includes(p)));
+  const gone = deleteCopyOps(deleted.filter((p) => !keep.includes(p)));
   if (storage === 'entities') {
     return { ...base, tombstone: [...records.map((r) => r.id), ...gone.tombstone], georefMutations: withSourceCrs(toExporterMutations(crs, mc), ctx.facts), propertySetOps: gone.ops };
   }
@@ -340,9 +349,10 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const write = (canonical: string, kept: EPSetLocation | null, values: Array<[string, string | number, EPSetDataType]>): PropertySetOp[] => {
     const pset = kept?.name ?? canonical;
     const wanted = new Set(values.map(([prop]) => prop));
+    const existing = new Set(kept?.nominals.map(([name]) => name));
     return [
       ...(!kept && deletedHere.has(pset) ? [{ op: 'createSet' as const, hostId: anchor, pset }] : []),
-      ...Object.keys(kept?.values ?? {}).filter((prop) => !wanted.has(prop)).map((prop) => ({ op: 'deleteProperty' as const, hostId: anchor, pset, prop })),
+      ...[...existing].filter((prop) => !wanted.has(prop)).map((prop) => ({ op: 'deleteProperty' as const, hostId: anchor, pset, prop })),
       ...values.map(([prop, value, dataType]) => ({ op: 'set' as const, hostId: anchor, pset, prop, value, dataType })),
     ];
   };
@@ -353,7 +363,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     propertySetOps: [
       ...gone.ops,
       ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc as unknown as Record<string, unknown>, MC_FIELDS)),
-      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, CRS_FIELDS)),
+      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
     ],
   };
 }
@@ -363,7 +373,8 @@ export function planRemove(ctx: PlanContext): GeorefWritePlan {
   const records = storage === 'entities' ? existingRecords(ctx.facts) : [];
   const sets = ctx.facts.ePSets;
   const gone = deleteCopyOps(sets);
-  if (records.length === 0 && sets.length === 0 && !(ctx.current.pending && ctx.current.hasGeoreference)) {
+  // Every copy goes, but only copies the reader can place by make the model georeferenced (#12262).
+  if (records.length === 0 && relevantSetsOf(ctx.facts).length === 0 && !(ctx.current.pending && ctx.current.hasGeoreference)) {
     throw new GeoreferencingError('NOT_GEOREFERENCED', 'The model carries no IfcMapConversion, IfcRigidOperation, CRS or IFC2X3 ePSet_MapConversion to remove.');
   }
   return {

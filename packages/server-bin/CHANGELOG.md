@@ -1,5 +1,33 @@
 # @ifc-lite/server-bin
 
+## 4.2.2
+
+### Patch Changes
+
+- [#12669](https://github.com/LTplus-AG/ifc-lite/pull/12669) [`9d21199`](https://github.com/LTplus-AG/ifc-lite/commit/9d21199c1841fa72ccd2bd5ba7e0532045e8f8bd) Thanks [@louistrue](https://github.com/louistrue)! - The linux-x64 and linux-arm64 server binaries run on glibc 2.35 again, so
+  Ubuntu 22.04 and Debian 12 (including `node:*-bookworm-slim` images) work. 4.2.0 needed
+  glibc 2.38 and exited at startup on those systems ([#12658](https://github.com/LTplus-AG/ifc-lite/issues/12658)).
+
+## 4.2.1
+
+### Patch Changes
+
+- [#12392](https://github.com/LTplus-AG/ifc-lite/pull/12392) [`5f884ea`](https://github.com/LTplus-AG/ifc-lite/commit/5f884eae013e08edce111f712896816a3024f9d0) Thanks [@louistrue](https://github.com/louistrue)! - The 400 for an upload that is not IFC-SPF now names every header the server
+  accepts: `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;`, in any letter case.
+  It used to name only `ISO-10303-21;`.
+
+## 4.2.0
+
+### Minor Changes
+
+- [#12196](https://github.com/LTplus-AG/ifc-lite/pull/12196) [`224fdb2`](https://github.com/LTplus-AG/ifc-lite/commit/224fdb2d41b4795c4654c2479d98a0b987adf2f6) Thanks [@louistrue](https://github.com/louistrue)! - Every parse route now refuses an upload that is not IFC-SPF with a `400 BAD_REQUEST`. ifcXML (plain or gzipped), an empty file and arbitrary bytes used to return `200` with an empty model (0 entities, 0 meshes).
+  
+  Uploads must now start with the ISO 10303-21 signature, as the standard requires and as the CLI and viewer already enforce: after an optional UTF-8 BOM, whitespace and `/* */` comments, the identifier `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21` (any letter case), then optional whitespace or comments and `;`. Files without it, including headerless `DATA` fragments, get `400` where the parser used to read them.
+
+### Patch Changes
+
+- [#12193](https://github.com/LTplus-AG/ifc-lite/pull/12193) [`676696a`](https://github.com/LTplus-AG/ifc-lite/commit/676696a3a42d52a1eb12b2c46602764622d27e56) Thanks [@louistrue](https://github.com/louistrue)! - The parse routes now refuse an `.ifcZIP` whose model entry is ifcXML with a `400` saying ifcXML is not supported. The server reads IFC-SPF only, so such an upload used to return `200` with an empty model (0 entities, 0 meshes).
+
 ## 4.1.0
 
 ### Minor Changes

@@ -1,0 +1,17 @@
+{
+  "id": "142610152892",
+  "runId": 46635340823,
+  "date": "2026-12-01",
+  "queuePr": 12196,
+  "job": "Node tests (shard 4/4)",
+  "failedStep": "Package tests (shard 4/4)",
+  "conclusion": "failure",
+  "logExcerpt": "  ...\n# Subtest: \\#8564 preserves exact source/row order across 96 runs and contiguous partitions\nnot ok 3 - \\#8564 preserves exact source/row order across 96 runs and contiguous partitions\n  ---\n  duration_ms: 9.155766\n  type: 'test'\n  location: '<repo>/examples/gaussian-splat-spike/test/exact-runs.test.mjs:86:32'\n  failureType: 'testCodeFailure'\n  error: 'Unexpected upstream renderer: c7d7eca1bfc26524af5f92e6d761f75c0f55ab5ba3c90355828a6300e491c827'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    readPublishedRenderer (file://<repo>/examples/gaussian-splat-spike/depth-patch.mjs:117:47)\n    async Object.load (file://<repo>/examples/gaussian-splat-spike/contract/exact-runs-plugin.mjs:20:22)\n    async loadRendererClass (file://<repo>/examples/gaussian-splat-spike/test/exact-runs.test.mjs:31:23)\n    async fixture (file://<repo>/examples/gaussian-splat-spike/test/exact-runs.test.mjs:73:20)\n    async TestContext.<anonymous> (file://<repo>/examples/gaussian-splat-spike/test/exact-runs.test.mjs:87:13)\n    async Test.run (node:internal/test_runner/test:1054:7)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n…\n# todo 0\n# duration_ms 5741.341753\n ELIFECYCLE  Test failed. See above for more details.\n##[group]@ifc-lite/host-protocol:test\ncache bypass, force executing 04c2d22b42f5ff3f\n##[group]@ifc-lite/a2ui:test\ncache bypass, force executing 397069c746fbef2b\n##[group]@ifc-lite/validate:test\ncache bypass, force executing dbb078d205d88c6d\n##[group]@ifc-lite/autodesk-service:test\ncache bypass, force executing a6b7aa4f6875c473\n##[group]@ifc-lite/oauth-pkce:test\ncache bypass, force executing 8cdda48c5ee95f12\n##[group]ifc-lite-headless-workflows:test\ncache bypass, force executing 61be3701f5055296\n Tasks:    63 successful, 70 total\nCached:    0 cached, 70 total\n  Time:    5m26.338s\nFailed:    ifc-lite-gaussian-splat-spike#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "unknown",
+  "reason": "Same \"Unexpected upstream renderer\" hash on two unrelated queue PRs 13 min apart; points at the runner's renderer but no log proves it.",
+  "evidence": "env hash, two PRs"
+}

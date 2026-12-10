@@ -1,4 +1,12 @@
 {
+  "ribbon.view.render": {
+    "value": "Render",
+    "reason": "ribbon.view.render: “render” is the established Italian term for a computed image and for the command that makes one."
+  },
+  "renderPanel.start": {
+    "value": "Render",
+    "reason": "renderPanel.start: the button that starts a render; “render” is the established Italian term, as on the ribbon (ribbon.view.render)."
+  },
   "activityTray.announce": {
     "value": "{title}: {status}",
     "reason": "activityTray.announce: Announcement joins the supplied title, optional subject and already resolved status; punctuation adds no English wording."
@@ -1774,5 +1782,13 @@
   "a2ui.table.group": {
     "value": "{group} ({count})",
     "reason": "Group header made only of runtime placeholders (the group value and its row count); no English prose."
+  },
+  "geometryExport.renderStill.size.1080p": {
+    "value": "1080p (1920 × 1080)",
+    "reason": "geometryExport.renderStill.size.1080p: Italian uses the same video resolution name and pixel dimensions."
+  },
+  "geometryExport.renderStill.size.4k": {
+    "value": "4K (3840 × 2160)",
+    "reason": "geometryExport.renderStill.size.4k: Italian uses the same video resolution name and pixel dimensions."
   }
 }

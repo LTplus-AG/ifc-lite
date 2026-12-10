@@ -25,6 +25,15 @@ mod work_control_durations;
 
 #[path = "schema_calendar_dates.rs"]
 mod calendar_dates;
+pub(crate) use calendar_dates::carrier as date_carrier;
+
+pub(crate) fn duration_key_from_seconds(value: &str, scale: f64) -> Option<String> {
+    durations::from_scaled_seconds(value, scale)
+}
+
+pub(crate) fn key_duration(value: &str) -> Option<String> {
+    durations::from_seconds(&durations::to_seconds(value)?)
+}
 
 /// The form of one STEP value as written, or `None` for `$`, `*` and anything unread.
 fn value_form(value: &str) -> Option<String> {
@@ -160,6 +169,11 @@ impl ValueForms {
         self.dates.enabled = true;
     }
 
+    /// Resolve an IFC2X3 date slot to its value in a comparison key.
+    pub(crate) fn defer_key_date(&mut self, id: u32, slot: u8, kind: &str) {
+        self.dates.defer(id, slot, &format!("C+:{kind}"), false, String::new);
+    }
+
     /// Buffer only upgrades with legacy dates or work-control durations to finish after edits.
     pub(crate) fn buffers_temporal_values(content: &[u8], from: &str, to: &str) -> bool {
         crate::schema_convert::canon(from) == "IFC2X3"
@@ -169,6 +183,11 @@ impl ValueForms {
                 std::iter::from_fn(|| scanner.next_entity()).any(|(_, ty, _, _)| calendar_dates::carrier(ty)
                     || ty.eq_ignore_ascii_case("IFCWORKPLAN") || ty.eq_ignore_ascii_case("IFCWORKSCHEDULE"))
             }
+    }
+
+    /// Whether [`Self::finish_temporal_values`] may rewrite the section.
+    pub(crate) fn defers_temporal_values(&self) -> bool {
+        self.durations.defers() || self.dates.defers()
     }
 
     pub(crate) fn finish_temporal_values(&mut self, text: &str, dropped: &mut usize, pruned: &mut dyn FnMut(&str)) -> Option<(String, isize)> {

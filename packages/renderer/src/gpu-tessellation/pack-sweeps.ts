@@ -173,26 +173,29 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
     let holeInvalid = false;
     for (const rawH of inp.holes ?? []) {
       if (rawH.length === 0) continue;
-      if (!inp.fullCircle) { holeInvalid = true; break; }
       const cleaned = sanitizeRing2d(rawH);
       const hc = cleaned.length / 2;
+      const nextHoles = holes.length + 1;
+      const nextPts = totalPts + hc;
+      const nextBridged = nextPts + (inp.fullCircle ? 0 : 2 * nextHoles);
       if (
         hc < 3
-        || holes.length + 1 > MAX_SWEEP_HOLES
-        || totalPts + hc > MAX_SWEEP_POLY_VERTS
-        || segs * (totalPts + hc) > MAX_SWEEP_THREAD_QUADS
+        || nextHoles > MAX_SWEEP_HOLES
+        || nextBridged > MAX_SWEEP_POLY_VERTS
+        || segs * nextPts > MAX_SWEEP_THREAD_QUADS
         || !hasNonDegenerateRingArea2d(cleaned)
         || !isHoleStrictlyInsideOuter2d(cleaned, outer, outerBounds)
       ) {
         holeInvalid = true; break;
       }
-      totalPts += hc;
+      totalPts = nextPts;
       holes.push(ensureRingWinding2d(cleaned, false));
     }
     if (holeInvalid || segs * totalPts > MAX_SWEEP_THREAD_QUADS) {
       fallbackIndices.push(i); continue;
     }
-    const tris = segs * totalPts * 2 + (inp.fullCircle ? 0 : 2 * (outerCount - 2));
+    const bridgedCapVerts = totalPts + (inp.fullCircle ? 0 : 2 * holes.length);
+    const tris = segs * totalPts * 2 + (inp.fullCircle ? 0 : 2 * (bridgedCapVerts - 2));
     const verts = tris * 3, indices = tris * 3;
     if (sumV + verts > MAX_U32 || sumI + indices > MAX_U32 || totalPtsAll + totalPts > MAX_U32 || totalHolesAll + holes.length > MAX_U32) {
       fallbackIndices.push(i); continue;
@@ -247,13 +250,13 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
 
 export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]): PackedSurfaceSweepBatch {
   type Entry = {
-    input: SurfaceCurveSweepInput; idx: number; outer: number[]; outerCount: number;
+    input: SurfaceCurveSweepInput; idx: number; outer: number[]; outerCount: number; holes: number[][];
     n: number; closed: boolean; verts: number; indices: number; frames: Float32Array;
     boundsMin: [number, number, number]; boundsMax: [number, number, number];
   };
   const accepted: Entry[] = [];
   const fallbackIndices: number[] = [];
-  let totalPtsAll = 0, totalFrames = 0, sumV = 0, sumI = 0;
+  let totalPtsAll = 0, totalHolesAll = 0, totalFrames = 0, sumV = 0, sumI = 0;
 
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i]!;
@@ -271,7 +274,6 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
     const hasPreAxes = Boolean(inp.uAxes && inp.vAxes && inp.uAxes.length >= n * 3 && inp.vAxes.length >= n * 3);
     if (hasPartialAxes || ((inp.uAxes || inp.vAxes) && !hasPreAxes)) { fallbackIndices.push(i); continue; }
     if (hasPreAxes && (!allF32Finite(inp.uAxes!, n * 3) || !allF32Finite(inp.vAxes!, n * 3))) { fallbackIndices.push(i); continue; }
-    if ((inp.holes ?? []).some((h) => h.length > 0)) { fallbackIndices.push(i); continue; }
 
     const outer = ensureRingWinding2d(sanitizeRing2d(inp.outer), true);
     const outerCount = outer.length / 2;
@@ -279,10 +281,35 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
       fallbackIndices.push(i); continue;
     }
     const strips = closed ? n : n - 1;
-    if (strips * outerCount > MAX_SWEEP_THREAD_QUADS) { fallbackIndices.push(i); continue; }
-    const tris = strips * outerCount * 2 + (closed ? 0 : 2 * (outerCount - 2));
+    const outerBounds = ringBounds2d(outer);
+    const holes: number[][] = [];
+    let totalPts = outerCount;
+    let holeInvalid = false;
+    for (const rawH of inp.holes ?? []) {
+      if (rawH.length === 0) continue;
+      const cleaned = sanitizeRing2d(rawH);
+      const hc = cleaned.length / 2;
+      const nextHoles = holes.length + 1;
+      const nextPts = totalPts + hc;
+      const nextBridged = nextPts + (closed ? 0 : 2 * nextHoles);
+      if (
+        hc < 3
+        || nextHoles > MAX_SWEEP_HOLES
+        || nextBridged > MAX_SWEEP_POLY_VERTS
+        || strips * nextPts > MAX_SWEEP_THREAD_QUADS
+        || !hasNonDegenerateRingArea2d(cleaned)
+        || !isHoleStrictlyInsideOuter2d(cleaned, outer, outerBounds)
+      ) {
+        holeInvalid = true; break;
+      }
+      totalPts = nextPts;
+      holes.push(ensureRingWinding2d(cleaned, false));
+    }
+    if (holeInvalid || strips * totalPts > MAX_SWEEP_THREAD_QUADS) { fallbackIndices.push(i); continue; }
+    const bridgedCapVerts = totalPts + (closed ? 0 : 2 * holes.length);
+    const tris = strips * totalPts * 2 + (closed ? 0 : 2 * (bridgedCapVerts - 2));
     const verts = tris * 3, indices = tris * 3;
-    if (sumV + verts > MAX_U32 || sumI + indices > MAX_U32 || totalPtsAll + outerCount > MAX_U32 || totalFrames + n > MAX_U32) {
+    if (sumV + verts > MAX_U32 || sumI + indices > MAX_U32 || totalPtsAll + totalPts > MAX_U32 || totalHolesAll + holes.length > MAX_U32 || totalFrames + n > MAX_U32) {
       fallbackIndices.push(i); continue;
     }
 
@@ -305,26 +332,32 @@ export function packSurfaceCurveSweeps(inputs: readonly SurfaceCurveSweepInput[]
       fallbackIndices.push(i); continue;
     }
 
-    sumV += verts; sumI += indices; totalPtsAll += outerCount; totalFrames += n;
-    accepted.push({ input: inp, idx: i, outer, outerCount, n, closed, verts, indices, frames: frames3d, boundsMin: bMin, boundsMax: bMax });
+    sumV += verts; sumI += indices; totalPtsAll += totalPts; totalHolesAll += holes.length; totalFrames += n;
+    accepted.push({ input: inp, idx: i, outer, outerCount, holes, n, closed, verts, indices, frames: frames3d, boundsMin: bMin, boundsMax: bMax });
   }
 
   const descriptors = new ArrayBuffer(accepted.length * SURFACE_SWEEP_STRIDE_WORDS * 4);
   const u = new Uint32Array(descriptors), f = new Float32Array(descriptors);
   const points2d = new Float32Array(Math.max(totalPtsAll, 1) * 2);
-  const holeMeta = new Uint32Array(2);
+  const holeMeta = new Uint32Array(Math.max(totalHolesAll, 1) * 2);
   const frames3d = new Float32Array(Math.max(totalFrames, 1) * 12);
   const spans: GpuMeshSpan[] = [];
-  let ptCur = 0, frameCur = 0, totalVertices = 0, totalIndices = 0;
+  let ptCur = 0, holeCur = 0, frameCur = 0, totalVertices = 0, totalIndices = 0;
 
   for (let k = 0; k < accepted.length; k++) {
-    const { input, idx, outer, outerCount, n, closed, verts, indices, frames, boundsMin, boundsMax } = accepted[k]!;
+    const { input, idx, outer, outerCount, holes, n, closed, verts, indices, frames, boundsMin, boundsMax } = accepted[k]!;
     const ptOff = ptCur;
     for (let j = 0; j < outerCount; j++) { points2d[ptCur * 2] = outer[j * 2]!; points2d[ptCur * 2 + 1] = outer[j * 2 + 1]!; ptCur++; }
+    const holeOff = holeCur;
+    for (const h of holes) {
+      const hc = h.length / 2;
+      holeMeta[holeCur * 2] = ptCur; holeMeta[holeCur * 2 + 1] = hc; holeCur++;
+      for (let j = 0; j < hc; j++) { points2d[ptCur * 2] = h[j * 2]!; points2d[ptCur * 2 + 1] = h[j * 2 + 1]!; ptCur++; }
+    }
     frames3d.set(frames, frameCur * 12);
     const o = k * SURFACE_SWEEP_STRIDE_WORDS;
     u[o + 0] = input.entityId >>> 0; u[o + 1] = ptOff; u[o + 2] = outerCount;
-    u[o + 3] = 0; u[o + 4] = 0; u[o + 5] = frameCur; u[o + 6] = n;
+    u[o + 3] = holeOff; u[o + 4] = holes.length; u[o + 5] = frameCur; u[o + 6] = n;
     u[o + 7] = totalVertices; u[o + 8] = totalIndices; u[o + 9] = verts; u[o + 10] = indices; u[o + 11] = closed ? 1 : 0;
     writeAffine(f, o + 16, input.transform);
     spans.push({ entityId: input.entityId, inputIndex: idx, vertexOffset: totalVertices, vertexCount: verts, indexOffset: totalIndices, indexCount: indices, boundsMin, boundsMax });

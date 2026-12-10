@@ -898,16 +898,19 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 920, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 2, 0], angle: Math.PI / 2, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       // Full revolution with 1 hole (unit-normalized axisDirection)
       { entityId: 921, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 },
-      // Fallbacks: zero axisDir, zero angle partial, partial with hole, out-of-XY axis, TDR segments > 512, hole outside outer
+      // Partial revolution WITH hole: 4 outer + 4 hole -> 10 bridged cap verts -> 2*(10-2)=16 cap tris + 8*8*2=128 wall tris = 144 tris (432 verts/indices)
+      { entityId: 922, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
+      // Fallbacks: zero axisDir, zero angle partial, out-of-XY axis, TDR segments > 512, hole outside outer
       { entityId: 930, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 931, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 0, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
-      { entityId: 932, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 933, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 1], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 934, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 600, fullCircle: true, transform: IDENTITY_3X4 },
       { entityId: 935, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[5, 5, 6, 5, 6, 6, 5, 6]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
     ]);
-    assert.equal(rev.count, 2);
-    assert.deepEqual(rev.fallbackIndices, [2, 3, 4, 5, 6, 7]);
+    assert.equal(rev.count, 3);
+    assert.equal(rev.spans[2]!.vertexCount, 432);
+    assert.equal(rev.spans[2]!.indexCount, 432);
+    assert.deepEqual(rev.fallbackIndices, [3, 4, 5, 6, 7]);
     const rf = new Float32Array(rev.descriptors);
     assert.ok(Math.abs(rf[17]! - 1) < 1e-6); // axisDirection normalized from [0,2,0] to [0,1,0]
 
@@ -916,22 +919,26 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 940, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 0, 5, 0], rollMode: 'projected', rollVector: [1, 0, 0], transform: IDENTITY_3X4 },
       // Closed 90° square frame with closing duplicate (5 raw -> 4 stations, mitre corners stretched by sqrt(2))
       { entityId: 941, outer: [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], points: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0], rollMode: 'projected', rollVector: [0, 0, 1], closed: true, transform: IDENTITY_3X4 },
-      // Fallbacks: < 2 stations, non-empty hole, non-finite point, closed 2-station
+      // Open sweep WITH hole: 1 strip * 8 pts * 2 = 16 wall tris + 2*(10-2)=16 cap tris = 32 tris (96 verts/indices)
+      { entityId: 942, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
+      // Fallbacks: < 2 stations, hole outside outer, non-finite point, closed 2-station
       { entityId: 950, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0], transform: IDENTITY_3X4 },
-      { entityId: 951, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
+      { entityId: 951, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[10, 10, 11, 10, 11, 11, 10, 11]], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 },
       { entityId: 952, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, Number.POSITIVE_INFINITY, 0, 1], transform: IDENTITY_3X4 },
       { entityId: 953, outer: [0, 0, 1, 0, 1, 1], points: [0, 0, 0, 1, 0, 0], closed: true, transform: IDENTITY_3X4 },
     ]);
-    assert.equal(surf.count, 2);
-    assert.deepEqual(surf.fallbackIndices, [2, 3, 4, 5]);
+    assert.equal(surf.count, 3);
+    assert.equal(surf.spans[2]!.vertexCount, 96);
+    assert.equal(surf.spans[2]!.indexCount, 96);
+    assert.deepEqual(surf.fallbackIndices, [3, 4, 5, 6]);
     // Projected roll along +Y with ref +X puts perp1 = +X, perp2 = +Y x +X = -Z.
     assert.ok(Math.abs(surf.frames3d[4]! - 1) < 1e-6 && Math.abs(surf.frames3d[10]! + 1) < 1e-6);
-    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2).
+    // Second sweep deduplicated 5 -> 4 stations, and its mitred corner perp2 stretches to sqrt(2); 3rd sweep adds 2 stations (total 8).
     const st2Off = 2 * 12;
-    assert.equal(surf.frames3d.length, 6 * 12);
+    assert.equal(surf.frames3d.length, 8 * 12);
     assert.ok(Math.abs(Math.hypot(surf.frames3d[st2Off + 8]!, surf.frames3d[st2Off + 9]!, surf.frames3d[st2Off + 10]!) - Math.SQRT2) < 1e-4);
 
-    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in both packers.
+    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in all three packers.
     const ringCircle = (n: number, r: number, cx = 0) => Array.from({ length: n * 2 }, (_, k) => {
       const a = (2 * Math.PI * Math.floor(k / 2)) / n;
       return k % 2 === 0 ? cx + r * Math.cos(a) : r * Math.sin(a);
@@ -944,6 +951,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const revBig = gpuTess.packRevolvedSolids([{ entityId: 961, outer: bigOuter, holes: [bigHole], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 }]);
     assert.equal(revBig.count, 0);
     assert.deepEqual(revBig.fallbackIndices, [0]);
+    const surfBig = gpuTess.packSurfaceCurveSweeps([{ entityId: 962, outer: bigOuter, holes: [bigHole], points: [0, 0, 0, 0, 0, 3], transform: IDENTITY_3X4 }]);
+    assert.equal(surfBig.count, 0);
+    assert.deepEqual(surfBig.fallbackIndices, [0]);
   });
 
   it('dispatches swept disks, revolved solids, and surface-curve sweeps with error-scope cleanup', async () => {

@@ -64,7 +64,7 @@ END-ISO-10303-21;`);
   const reopened = { ...geometry, meshes: [] };
   let beforeRead: Promise<void> | undefined;
   setOpfsAnalysisBacking(store, {
-    flatEvidence: [],
+    flatEvidence: [{ expressId: wall.expressId }],
     async readMeshes() {
       await beforeRead;
       return decodeOpfsCpuGeometry(cpu, 1);
@@ -76,18 +76,24 @@ END-ISO-10303-21;`);
   assert.deepEqual(warm.exclusions, cold.exclusions);
   assert.equal(reopened.meshes.length, 0, 'analysis does not replace the displayed GPU snapshot');
 
-  await t.test('uses committed moves, undo and redo after the render queue has drained', async () => {
-    const result = state().translateEntity(modelId, 1, [5, 0, 0]);
-    assert.ok(result.ok, result.ok ? '' : result.reason);
-    // The renderer drains an empty resident flat list. Future CPU reads still need the delta.
-    state().clearPendingMeshTranslations();
-    assert.deepEqual((await gatherClashElements()).elements, movedCold.elements);
-    state().undo(modelId);
-    state().clearPendingMeshTranslations();
+  await t.test('refuses GPU-only flat placement before mutating IFC, undo history, or clash geometry', async () => {
+    const before = state();
+    const coordinates = before.readEntityPosition(modelId, 1);
+    assert.ok(coordinates);
+    for (const result of [
+      before.translateEntity(modelId, 1, [5, 0, 0]),
+      before.setEntityPosition(modelId, 1, [5, 0, 0]),
+      before.rotateEntity(modelId, 1, Math.PI / 2),
+    ]) {
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.match(result.reason, /Reopen this IFC with Edit mode on/);
+    }
+    assert.deepEqual(state().readEntityPosition(modelId, 1), coordinates);
+    assert.equal(state().undoStacks, before.undoStacks);
+    assert.equal(state().mutationVersion, before.mutationVersion);
+    assert.equal(state().pendingMeshTranslations, null);
+    assert.equal(state().pendingMeshRotations, null);
     assert.deepEqual((await gatherClashElements()).elements, cold.elements);
-    state().redo(modelId);
-    state().clearPendingMeshTranslations();
-    assert.deepEqual((await gatherClashElements()).elements, movedCold.elements);
   });
 
   await t.test('rejects placement previews cancelled during a read or before publication', async () => {

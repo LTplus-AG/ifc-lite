@@ -4,7 +4,6 @@
 
 import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { addTranslation, ZERO_TRANSLATION, type Translation } from '@/lib/model-placement/translation';
 import type { AnalysisEvidence } from './opfs-analysis-evidence.js';
 
 export interface OpfsAnalysisBacking {
@@ -16,40 +15,35 @@ export interface OpfsAnalysisBacking {
 // An abandoned adoption cannot attach data to a newer store with the same ID.
 interface AnalysisState {
   backing: OpfsAnalysisBacking;
-  bounds?: Map<number, EntityWorldAabb>;
-  translations: Map<number, Translation>;
+  bounds?: Map<number, EntityWorldAabb | undefined>;
 }
 const byStore = new WeakMap<IfcDataStore, AnalysisState>();
 
 export function setOpfsAnalysisBacking(store: IfcDataStore, backing: OpfsAnalysisBacking): void {
-  byStore.set(store, { backing, translations: new Map() });
+  byStore.set(store, { backing });
 }
 
 export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking | undefined {
   return byStore.get(store)?.backing;
 }
 
-/** Build the bounds lookup only when an open snapshot is queried for selection. */
-export function getOpfsFlatBounds(store: IfcDataStore, localId: number): EntityWorldAabb | undefined {
+/** Build the flat lookup on demand. Presence is useful even for pieces without bounds. */
+function flatBoundsById(store: IfcDataStore): Map<number, EntityWorldAabb | undefined> | undefined {
   const entry = byStore.get(store);
   if (!entry) return undefined;
   if (!entry.bounds) {
     entry.bounds = new Map();
     for (const row of entry.backing.flatEvidence) {
-      if (row.geometryAabb) entry.bounds.set(row.expressId, row.geometryAabb);
+      entry.bounds.set(row.expressId, row.geometryAabb);
     }
   }
-  return entry.bounds.get(localId);
+  return entry.bounds;
 }
 
-export function recordOpfsEntityTranslation(store: IfcDataStore, globalId: number, delta: Translation): void {
-  const translations = byStore.get(store)?.translations;
-  if (!translations) return;
-  const next = addTranslation(translations.get(globalId) ?? ZERO_TRANSLATION, delta);
-  if (next.every(value => value === 0)) translations.delete(globalId);
-  else translations.set(globalId, next);
+export function getOpfsFlatBounds(store: IfcDataStore, localId: number): EntityWorldAabb | undefined {
+  return flatBoundsById(store)?.get(localId);
 }
 
-export function getOpfsEntityTranslation(store: IfcDataStore, globalId: number): Translation {
-  return byStore.get(store)?.translations.get(globalId) ?? ZERO_TRANSLATION;
+export function hasOpfsFlatEntity(store: IfcDataStore, localId: number): boolean {
+  return flatBoundsById(store)?.has(localId) ?? false;
 }

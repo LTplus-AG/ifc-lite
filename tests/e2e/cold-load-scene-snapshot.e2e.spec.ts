@@ -201,6 +201,25 @@ test.describe('optional snapshot chunks', () => {
   }
 });
 
+test('#12980 viewport prewarming leaves welcome-screen arrow keys available', async ({ page }) => {
+  test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
+  await page.goto('/?perfTrace=1&perf.opfsCache=0');
+  await page.waitForFunction(() => {
+    const state = (globalThis as Record<string, any>).__ifc_lite_viewer_store__?.getState();
+    return !!state?.cameraCallbacks?.getViewpoint?.();
+  }, null, { timeout: LOAD_TIMEOUT_MS });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const arrowIsHandled = () => page.evaluate(() => {
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true });
+    window.dispatchEvent(event);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown' }));
+    return event.defaultPrevented;
+  });
+  expect(await arrowIsHandled()).toBe(false);
+  await openFixture(page, WARM_UP_FIXTURE);
+  await expect.poll(arrowIsHandled, { timeout: LOAD_TIMEOUT_MS }).toBe(true);
+});
+
 test('#12980 opening a file retries a failed welcome-screen viewport', async ({ page }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
   await page.addInitScript(() => {

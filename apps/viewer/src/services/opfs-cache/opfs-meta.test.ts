@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
 import {
   EntityTableBuilder,
   IfcTypeEnum,
@@ -134,6 +135,30 @@ const emptyGeometry: OpfsGeometrySummary = {
 };
 
 describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
+  it('round-trips one enclosing AABB for disjoint flat pieces of the same entity (#12980)', () => {
+    const store = makeTestStore();
+    const piece: MeshData = {
+      expressId: 100,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [1, 1, 1, 1],
+    };
+    const meshes: MeshData[] = [
+      { ...piece, geometryAabb: { min: [1, 20, -9], max: [2, 24, -5] } },
+      { ...piece, geometryAabb: { min: [8, -4, 0], max: [9, -3, 4] } },
+      piece,
+    ];
+    const buffer = encodeOpfsMeta(store, { ...emptyGeometry, meshCount: meshes.length, maxExpressId: 100 },
+      { analysis: { meshes, instanced: {} } });
+    const decoded = decodeOpfsMeta(buffer, store.source, () => {}, true);
+    assert.ok(decoded?.analysis);
+    const rows = [...decoded.analysis.flat];
+    assert.deepEqual(rows.map(row => row.expressId), [100]);
+    assert.deepEqual(rows[0].geometryAabb, { min: [1, -4, -9], max: [9, 24, 4] });
+    assert.deepEqual(meshes[0].geometryAabb, { min: [1, 20, -9], max: [2, 24, -5] });
+  });
+
   it('round-trips meta.bin with LazyUtf8StringTable, byType CSR, SpatialHierarchy, georef, and FlatSymbolic', () => {
     const store = makeTestStore();
     const symbolic: FlatSymbolic = {

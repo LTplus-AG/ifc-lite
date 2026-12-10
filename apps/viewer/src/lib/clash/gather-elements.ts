@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
-import { getOpfsAnalysisBacking, getOpfsEntityTranslation } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
@@ -50,8 +50,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
         for (const mesh of flat) {
           const globalId = state.toGlobalId(modelId, mesh.expressId);
           if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-          const piece = mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId };
-          flatMeshes.push(translatedMesh(piece, getOpfsEntityTranslation(store, globalId)));
+          flatMeshes.push(mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId });
         }
         for (const mesh of resident) flatMeshes.push(mesh);
       }

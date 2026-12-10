@@ -645,6 +645,7 @@ function ViewportContainerLive() {
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
           <Viewport
             key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
+            prewarming={showEmptyState}
             onPrewarmFailure={showEmptyState ? retirePrewarm : undefined}
             geometry={sceneGeometry}
             typeHidden={typeHidden}

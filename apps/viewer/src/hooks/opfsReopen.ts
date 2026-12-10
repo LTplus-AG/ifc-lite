@@ -105,7 +105,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     revalidateServedCacheHit, watchLoadSupersession,
   } = params;
 
-  if (target.kind !== 'primary' || options?.ifcxOverlays) return 'miss';
+  if (target.kind !== 'primary' || options?.ifcxOverlays || useViewerStore.getState().editEnabled) return 'miss';
   if (file.size < OPFS_MIN_BYTES || file.size > OPFS_MAX_BYTES) return 'miss';
   if (isDefiniteOpfsMissSync(file)) return 'miss';
 
@@ -250,7 +250,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
 
     const rendererChanged = () => getGlobalRenderer() !== renderer
       || renderer.getGPUDevice() !== device || renderer.getPipeline() !== pipeline;
-    if (rendererChanged()) return 'miss';
+    if (rendererChanged() || useViewerStore.getState().editEnabled) return 'miss';
 
     // Admission may throw and leave the current model open. Only publish the validated replacement's
     // visibility index after that guard has accepted it, and wait for the viewport before drawing.

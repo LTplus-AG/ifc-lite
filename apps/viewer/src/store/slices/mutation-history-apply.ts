@@ -18,7 +18,6 @@ import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-me
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
-import { queueCommittedEntityTranslation } from '@/lib/model-placement/committed-entity-translation';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -147,9 +146,13 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // move), reverse it so the rendered mesh follows the undo.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      queueCommittedEntityTranslation(get(), modelId, meshMove.globalId, [
-        -meshMove.rendererDelta[0], -meshMove.rendererDelta[1], -meshMove.rendererDelta[2],
-      ]);
+      get().setPendingMeshTranslations(
+        new Map([[meshMove.globalId, [
+          -meshMove.rendererDelta[0],
+          -meshMove.rendererDelta[1],
+          -meshMove.rendererDelta[2],
+        ]]]),
+      );
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -253,7 +256,9 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     // follows the redo — mirror of the undo reversal above.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      queueCommittedEntityTranslation(get(), modelId, meshMove.globalId, meshMove.rendererDelta);
+      get().setPendingMeshTranslations(
+        new Map([[meshMove.globalId, meshMove.rendererDelta]]),
+      );
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;

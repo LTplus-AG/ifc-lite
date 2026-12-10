@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EntityWorldAabb, GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { AABBUtils } from '@ifc-lite/spatial';
 import { type PayloadPacker, type PayloadRef, validPayloadRef } from './opfs-format.js';
 
 type Evidence = Pick<MeshData, 'expressId' | 'geometryHash' | 'geometryAabb' | 'geometryVolume'>;
@@ -38,7 +39,9 @@ export function packAnalysisEvidence(meshes: readonly MeshData[], instanced: Ins
       flat.set(mesh.expressId, row);
     }
     row.geometryHash ??= mesh.geometryHash;
-    if (mesh.geometryAabb) row.geometryAabb = mesh.geometryAabb;
+    if (mesh.geometryAabb && row.geometryAabb !== mesh.geometryAabb) {
+      row.geometryAabb = row.geometryAabb ? AABBUtils.union(row.geometryAabb, mesh.geometryAabb) : mesh.geometryAabb;
+    }
     if (mesh.geometryVolume !== undefined) row.geometryVolume = mesh.geometryVolume;
   }
   const ids = new Set([

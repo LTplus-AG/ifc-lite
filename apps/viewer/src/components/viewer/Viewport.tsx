@@ -110,6 +110,7 @@ interface ViewportProps {
   modelIdToIndex?: Map<string, number>;
   /** When true, the WebGPU canvas clears transparent so the CesiumJS globe behind it is visible. */
   cesiumActive?: boolean;
+  prewarming?: boolean;
   onPrewarmFailure?: () => void;
   releaseGeometryAfterStream?: boolean;
   onGeometryReleased?: () => void;
@@ -122,7 +123,7 @@ export function Viewport({
   coordinateInfo, sectionCoordinateInfo,
   computedIsolatedIds,
   modelIdToIndex,
-  cesiumActive, onPrewarmFailure,
+  cesiumActive, prewarming = false, onPrewarmFailure,
   releaseGeometryAfterStream = false, onGeometryReleased,
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1304,7 +1305,7 @@ export function Viewport({
 
   useKeyboardControls({
     rendererRef,
-    isInitialized,
+    isInitialized: isInitialized && !prewarming,
     keyboardHandlersRef,
     firstPersonModeRef,
     geometryBoundsRef,

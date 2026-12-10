@@ -166,6 +166,17 @@ END-ISO-10303-21;`;
       await assert.rejects(reopen, error => error === refusal);
       assert.equal(beginLoad.mock.callCount(), 1);
 
+      await t.test('#12980 Edit mode opens through the mesh-supplying path', async () => {
+        useViewerStore.setState({ editEnabled: true });
+        try {
+          assert.equal(await reopen(), 'miss');
+          assert.equal(beginLoad.mock.callCount(), 1);
+          assert.equal(preparePicking.mock.callCount(), 1);
+        } finally {
+          useViewerStore.setState({ editEnabled: false });
+        }
+      });
+
       await t.test('#12980 an mtime rejection preserves the generation written after lookup', async () => {
         const newerFile = new File([buffer], file.name, { lastModified: file.lastModified + 1 });
         replaceOn = 'touchEntry';

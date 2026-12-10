@@ -4,7 +4,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { createEntityBoundsLookup, unionEntityBounds } from '@/utils/viewportUtils';
-import { getOpfsEntityTranslation, getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { displayedTranslation } from './state';
 import { toRenderTranslation } from './translation';
@@ -24,9 +24,8 @@ export function createPlacedEntityBoundsLookup(meshes: MeshData[] | null) {
     const fallback = getOpfsFlatBounds(store, ref.expressId);
     if (!fallback || state.getMutationView(ref.modelId)?.isDeleted(ref.expressId)) return null;
     const offset = totalYupOffset(model.geometryResult?.coordinateInfo);
-    const [dx, dy, dz] = getOpfsEntityTranslation(store, id);
     const toPlaced = ([bx, by, bz]: readonly [number, number, number]) =>
-      ({ x: bx - offset.x + dx + x, y: by - offset.y + dy + y, z: bz - offset.z + dz + z });
+      ({ x: bx - offset.x + x, y: by - offset.y + y, z: bz - offset.z + z });
     return { min: toPlaced(fallback.min), max: toPlaced(fallback.max) };
   };
 }

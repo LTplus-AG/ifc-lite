@@ -6,7 +6,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
-import { recordOpfsEntityTranslation, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { emptyPlacementState, importPlacements } from './state';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from './selection-bounds';
 
@@ -47,8 +47,7 @@ it('#12980 frames a cached flat wall in the placed render frame without reading 
     ...fixtureModels({ ...model, geometryResult: { meshes: [], coordinateInfo, totalVertices: 3, totalTriangles: 1 } }),
     modelPlacement: importPlacements(emptyPlacementState(), new Map([['m', { translation: [10, 20, 30], locked: false }]])),
   });
-  recordOpfsEntityTranslation(store, 1_000_001, [2, 3, 4]);
   const lookup = createPlacedEntityBoundsLookup([]);
-  assert.deepEqual(lookup(1_000_001), { min: { x: 13, y: 35, z: -13 }, max: { x: 15, y: 37, z: -13 } });
+  assert.deepEqual(lookup(1_000_001), { min: { x: 11, y: 32, z: -17 }, max: { x: 13, y: 34, z: -17 } });
   assert.equal(lookup(1_000_002), null);
 });

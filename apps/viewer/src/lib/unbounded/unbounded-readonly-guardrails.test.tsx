@@ -470,7 +470,11 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     click(addModelBtn);
     assert.equal(addModelCalls, 0);
 
-    for (const [id, expectedName] of [['ifc', 'IFC'], ['csv', 'CSV'], ['pdf', 'PDF']] as const) {
+    for (const [id, expectedName] of [
+      ['ifc', 'Export IFC (with changes)'],
+      ['csv', 'Export CSV tables'],
+      ['pdf', 'Export PDF (to-scale 3D view)'],
+    ] as const) {
       const exportBtn = document.querySelector<HTMLButtonElement>(`[data-export-command="${id}"]`);
       assert.ok(exportBtn, `export ribbon button ${id} renders`);
       assert.equal(exportBtn.disabled, false, `${id} stays focusable/hoverable via aria-disabled`);
@@ -496,6 +500,15 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       click(btn);
     }
     assert.equal(document.querySelector('[role="dialog"]'), null, 'clicking aria-disabled AuthorTab tools must not open dialogs');
+    cleanup();
+
+    seedNormalModel();
+    render(<TooltipProvider><RibbonExportGroup icons={RIBBON_EXPORT_ICONS} /></TooltipProvider>);
+    const normalIfcBtn = document.querySelector<HTMLButtonElement>('[data-export-command="ifc"]');
+    assert.ok(normalIfcBtn);
+    assert.equal(normalIfcBtn.disabled, false);
+    assert.equal(normalIfcBtn.getAttribute('aria-disabled'), null);
+    assert.equal(normalIfcBtn.getAttribute('aria-label'), 'Export IFC (with changes)');
   });
 
   it('#13218 clears pending anonymizedExportRequested on streaming load and refuses custom exportViewPdf resolving after streaming load', async () => {

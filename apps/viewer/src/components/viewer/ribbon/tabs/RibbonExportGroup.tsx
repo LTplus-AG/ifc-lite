@@ -71,14 +71,13 @@ function RibbonExportButton({
 }: RibbonExportButtonProps) {
   const { t } = useTranslation();
   const ButtonComponent = command.emphasis === 'large' ? RibbonContentLargeButton : RibbonContentSmallButton;
-  const label = t(command.labelKey);
   const reasonDisabled = Boolean(disabled && disabledReasonKey);
   const shared = {
     icon: icons[command.id],
-    contentLabel: label,
+    contentLabel: t(command.labelKey),
     contentSource: 'export' as const,
     contentId: command.id,
-    'aria-label': label,
+    ...(reasonDisabled ? { 'aria-label': t(command.tooltipKey) } : {}),
     tooltip: t(disabledReasonKey ?? command.tooltipKey),
     disabled: disabled && !reasonDisabled,
     'aria-disabled': reasonDisabled || undefined,

@@ -1,0 +1,250 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Generation-fenced multi-worker WASM clash pool with:
+ * - Literal Vite module-worker constructor inside lazy chunk (+0 B eager JS).
+ * - Shared WebAssembly.Module compilation via `compileSharedWasmModule` +
+ *   synchronous `DataCloneError` catch + receiver init-error URL fallback +
+ *   explicit `{ type: 'ready' }` ack before transferring any geometry.
+ * - Unified pool-wide byte admission (`POOL_BUDGET_BYTES = 200 MiB`),
+ *   serializing oversized pairs (> 64 MiB) at concurrency 1 and recycling after.
+ * - Automatic worker recycling when `wasmMemoryBytes > 128 MiB`.
+ * - Synchronous generation-fenced `dispose()` / `cancel()` (< 20 ms cancel latency,
+ *   tracking live workers on `globalThis.__ifc_lite_clash_active_workers__`).
+ */
+
+import { compileSharedWasmModule } from '@ifc-lite/geometry';
+import type { ClashWorkerRequest, ClashWorkerResponse } from '@/workers/clash.worker';
+
+const MiB = 1024 * 1024;
+export const POOL_BUDGET_BYTES = 200 * MiB;
+export const WORKER_RECYCLE_BYTES = 128 * MiB;
+export const WORKER_BASE_OVERHEAD_BYTES = 16 * MiB;
+export const OVERSIZED_PAIR_THRESHOLD_BYTES = 64 * MiB;
+export const MAX_SINGLE_PAIR_BYTES = 384 * MiB;
+
+const activeWorkersGlobal = globalThis as { __ifc_lite_clash_active_workers__?: number };
+function bumpActiveWorkers(delta: number): void {
+  const next = Math.max(0, (activeWorkersGlobal.__ifc_lite_clash_active_workers__ ?? 0) + delta);
+  activeWorkersGlobal.__ifc_lite_clash_active_workers__ = next;
+}
+
+export interface PackedPrototypes {
+  readonly positions: Float32Array;
+  readonly posRanges: Uint32Array;
+  readonly indices: Uint32Array;
+  readonly idxRanges: Uint32Array;
+}
+
+interface PendingReq {
+  resolve: (res: ClashWorkerResponse) => void;
+  reject: (err: Error) => void;
+}
+
+export class ClashWorkerHandle {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<number, PendingReq>();
+  private disposed = false;
+  wasmMemoryBytes = WORKER_BASE_OVERHEAD_BYTES;
+  prototypesLoaded = false;
+
+  async init(wasmModule: WebAssembly.Module | null, maxBvhBytes: number): Promise<void> {
+    if (this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
+
+    const spawnAndInit = async (mod: WebAssembly.Module | undefined): Promise<void> => {
+      if (this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
+      const w = new Worker(new URL('../../workers/clash.worker.ts', import.meta.url), { type: 'module' });
+      this.worker = w;
+      bumpActiveWorkers(1);
+      w.onmessage = (ev: MessageEvent<ClashWorkerResponse>) => {
+        const msg = ev.data;
+        if (!msg) return;
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        if (msg.type === 'error') {
+          const err = new Error(msg.message);
+          (err as Error & { initFailed?: boolean }).initFailed = msg.initFailed;
+          p.reject(err);
+        } else {
+          if ('wasmMemoryBytes' in msg && msg.wasmMemoryBytes > 0) {
+            this.wasmMemoryBytes = msg.wasmMemoryBytes;
+          }
+          p.resolve(msg);
+        }
+      };
+      w.onerror = (ev) => { this.failAll(new Error(ev.message || 'Clash worker crashed')); };
+      w.onmessageerror = () => { this.failAll(new Error('Clash worker message deserialization error')); };
+
+      const res = await this.send({ type: 'init', id: 0, wasmModule: mod, maxBvhBytes });
+      if (res.type !== 'ready') throw new Error('Unexpected worker init reply');
+    };
+
+    if (wasmModule) {
+      try { await spawnAndInit(wasmModule); return; } catch (err) {
+        if (this.disposed) throw err;
+        // Handle BOTH synchronous DataCloneError on postMessage(wasmModule) AND receiver init failure.
+        this.terminateOnly();
+      }
+    }
+    await spawnAndInit(undefined);
+  }
+
+  send(req: ClashWorkerRequest, transfer?: Transferable[]): Promise<ClashWorkerResponse> {
+    if (this.disposed || !this.worker) return Promise.reject(new DOMException('Clash run aborted', 'AbortError'));
+    const id = this.nextId++;
+    const stamped = { ...req, id };
+    return new Promise<ClashWorkerResponse>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        if (transfer && transfer.length > 0) this.worker!.postMessage(stamped, transfer);
+        else this.worker!.postMessage(stamped);
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  async ensurePrototypes(protos: PackedPrototypes | null): Promise<void> {
+    if (!protos || protos.positions.length === 0 || this.prototypesLoaded) return;
+    const positions = new Float32Array(protos.positions), posRanges = new Uint32Array(protos.posRanges);
+    const indices = new Uint32Array(protos.indices), idxRanges = new Uint32Array(protos.idxRanges);
+    await this.send(
+      { type: 'registerPrototypes', id: 0, positions, posRanges, indices, idxRanges },
+      [positions.buffer, posRanges.buffer, indices.buffer, idxRanges.buffer],
+    );
+    this.prototypesLoaded = true;
+  }
+
+  private failAll(err: Error): void { for (const p of this.pending.values()) p.reject(err); this.pending.clear(); }
+
+  private terminateOnly(): void {
+    const w = this.worker;
+    this.worker = null; this.prototypesLoaded = false;
+    if (w) { w.onmessage = null; w.onerror = null; w.onmessageerror = null; w.terminate(); bumpActiveWorkers(-1); }
+    this.failAll(new DOMException('Clash run aborted', 'AbortError'));
+  }
+
+  dispose(): void { if (this.disposed) return; this.disposed = true; this.terminateOnly(); }
+}
+
+export function pickClashWorkerCount(): number {
+  const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
+  const isFirefox = typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent ?? '');
+  return Math.max(2, Math.min(isFirefox ? 3 : 4, cores - 1));
+}
+
+/**
+ * Pool-wide worker manager with generation fencing, byte admission control,
+ * automatic `> 128 MiB` recycling, and synchronous cancel teardown.
+ */
+export class ClashWorkerPool {
+  readonly workerCount: number;
+  readonly perWorkerBvhCapBytes: number;
+  recycleCount = 0;
+  maxWasmMemoryBytes = 0;
+  private wasmModule: WebAssembly.Module | null = null;
+  private readonly workers: ClashWorkerHandle[] = [];
+  private disposed = false;
+  private reservedBytes = 0;
+
+  constructor(workerCount = pickClashWorkerCount()) {
+    this.workerCount = workerCount;
+    const perWorkerShare = Math.floor((POOL_BUDGET_BYTES - workerCount * WORKER_BASE_OVERHEAD_BYTES) / workerCount);
+    this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
+  }
+
+  async init(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted || this.disposed) {
+      throw new DOMException('Clash run aborted', 'AbortError');
+    }
+    try {
+      const compileP = compileSharedWasmModule();
+      if (signal) {
+        this.wasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+          if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
+          const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
+          signal.addEventListener('abort', onAb, { once: true });
+          compileP.then(
+            (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
+            () => { signal.removeEventListener('abort', onAb); resolve(null); },
+          );
+        });
+      } else {
+        this.wasmModule = await compileP;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      // swallow-ok: workers fall back to async init() when shared compilation is unavailable
+      this.wasmModule = null;
+    }
+    if (signal?.aborted || this.disposed) {
+      throw new DOMException('Clash run aborted', 'AbortError');
+    }
+
+    const spawned: ClashWorkerHandle[] = [];
+    for (let i = 0; i < this.workerCount; i += 1) {
+      spawned.push(new ClashWorkerHandle());
+    }
+    this.workers.push(...spawned);
+    try {
+      await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes)));
+    } catch (err) {
+      this.dispose();
+      throw err;
+    }
+    if (signal?.aborted || this.disposed) {
+      this.dispose();
+      throw new DOMException('Clash run aborted', 'AbortError');
+    }
+  }
+
+  getWorker(index: number): ClashWorkerHandle {
+    return this.workers[index];
+  }
+
+  /** Replace worker `index` if its WASM linear memory exceeded `WORKER_RECYCLE_BYTES` (or forced). */
+  async maybeRecycle(index: number, force = false): Promise<void> {
+    if (this.disposed) return;
+    const current = this.workers[index];
+    if (!current) return;
+    if (current.wasmMemoryBytes > this.maxWasmMemoryBytes) {
+      this.maxWasmMemoryBytes = current.wasmMemoryBytes;
+    }
+    if (!force && current.wasmMemoryBytes <= WORKER_RECYCLE_BYTES) return;
+    this.recycleCount += 1;
+    current.dispose();
+    const fresh = new ClashWorkerHandle();
+    this.workers[index] = fresh;
+    await fresh.init(this.wasmModule, this.perWorkerBvhCapBytes);
+  }
+
+  canAdmit(bytes: number): boolean {
+    return this.reservedBytes === 0 || this.reservedBytes + bytes <= POOL_BUDGET_BYTES;
+  }
+
+  reserve(bytes: number): void {
+    this.reservedBytes += bytes;
+  }
+
+  release(bytes: number): void {
+    this.reservedBytes = Math.max(0, this.reservedBytes - bytes);
+  }
+
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Synchronously terminates EVERY worker and clears pending promises (< 20 ms cancel). */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const w of this.workers) w.dispose();
+    this.workers.length = 0;
+    this.reservedBytes = 0;
+  }
+}

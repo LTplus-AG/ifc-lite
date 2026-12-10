@@ -6,22 +6,36 @@
  * Deep structural analyzers backing `scripts/perf/codebase-health-scorecard.mjs`:
  *  - Rust production `.unwrap()` / `.expect()` census outside `#[cfg(test)]`
  *  - TS workspace dependency graph (Tarjan SCC cycles, fan-in/fan-out)
- *  - Knip dead-code summary (files, exports, types, deps, devDeps, duplicates)
+ *  - Version-validated Knip dead-code summary (all issue categories)
  *  - Live oxlint (`jsx-a11y`, `exhaustive-deps`, `set-state-in-effect`) + AST `useEffect` count
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { TARGETS } from '../check-lint-ran.mjs';
 import { stripComments } from '../check-float-sort-comparators.mjs';
 import { countLines } from '../lib/module-size-ratchet.mjs';
 
-const RUST_SKIP_DIRS = new Set(['target', 'node_modules', '.git', 'pkg']);
-const RUST_EXEMPT_RE =
-  /(^|\/)(tests|examples|benches|fuzz|generated)\/|(^|\/)(tests|[^/]*_tests)\.rs$/;
+/** Mirrors `rust/processing/tests/common/source_walk.rs` skip directories. */
+const RUST_SKIP_DIRS = new Set(['target', 'node_modules', '.git', 'dist', 'build']);
 const VIEWER_NOT_PROD_RE =
   /\.d\.ts$|\.(test|spec)\.tsx?$|(^|\/)(test|__tests?__|__fixtures__)\//;
+
+/** Mirrors `rust/processing/tests/common/source_walk.rs::is_exempt`. */
+export function isRustExempt(rel) {
+  const base = basename(rel);
+  return (
+    rel.includes('/generated/') ||
+    rel.includes('/tests/') ||
+    rel.includes('/examples/') ||
+    rel.includes('/benches/') ||
+    rel.includes('/fuzz/') ||
+    base === 'tests.rs' ||
+    base.endsWith('_tests.rs') ||
+    base.endsWith('_test.rs')
+  );
+}
 
 function walkFiles(dir, predicate, skipDirs, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -33,10 +47,17 @@ function walkFiles(dir, predicate, skipDirs, out) {
   }
 }
 
-/** Blank out `#[cfg(test)]` and `#[test]` items so production panic counts exclude inline unit tests. */
+/**
+ * Blank out test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`,
+ * and `#[test]`) while preserving line count and avoiding over-blanking past a test-gated
+ * struct/enum field (comma-terminated at depth 0).
+ */
 export function stripRustCfgTest(strippedCode) {
+  if (/^\s*#\s*!\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)\s*\]/m.test(strippedCode)) {
+    return strippedCode.replace(/[^\n]/g, ' ');
+  }
   const chars = [...strippedCode];
-  const attrRe = /#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]/g;
+  const attrRe = /#\s*\[\s*(?:cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)|test)\s*\]/g;
   let match;
   while ((match = attrRe.exec(strippedCode)) !== null) {
     let i = match.index + match[0].length;
@@ -52,20 +73,27 @@ export function stripRustCfgTest(strippedCode) {
         }
       } else break;
     }
-    let braceDepth = 0;
+    let brace = 0;
+    let paren = 0;
+    let bracket = 0;
     let sawBrace = false;
     while (i < chars.length) {
       const ch = chars[i];
       if (ch === '{') {
-        braceDepth += 1;
+        brace += 1;
         sawBrace = true;
       } else if (ch === '}') {
-        braceDepth -= 1;
-        if (sawBrace && braceDepth === 0) {
+        if (brace === 0) break; // closing enclosing struct/mod after last field
+        brace -= 1;
+        if (sawBrace && brace === 0) {
           chars[i++] = ' ';
           break;
         }
-      } else if (ch === ';' && !sawBrace) {
+      } else if (ch === '(') paren += 1;
+      else if (ch === ')') paren = Math.max(0, paren - 1);
+      else if (ch === '[') bracket += 1;
+      else if (ch === ']') bracket = Math.max(0, bracket - 1);
+      else if ((ch === ';' || ch === ',') && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' ';
         break;
       }
@@ -95,13 +123,14 @@ export function scanRustProduction(root) {
   let overLimitLines = 0;
   let unwrapTotal = 0;
   let expectTotal = 0;
+  let ambiguousCfgTestAttrs = 0;
   const byCrate = new Map();
   const fileUnwraps = [];
   const overLimitTop = [];
 
   for (const abs of paths) {
     const rel = relative(root, abs).split(sep).join('/');
-    if (RUST_EXEMPT_RE.test(rel)) continue;
+    if (isRustExempt(rel)) continue;
     measuredFiles += 1;
     const raw = readFileSync(abs, 'utf8');
     const lines = countLines(raw);
@@ -110,7 +139,9 @@ export function scanRustProduction(root) {
       overLimitLines += lines;
       overLimitTop.push({ path: rel, lines });
     }
-    const prodCode = stripRustCfgTest(stripComments(raw));
+    const stripped = stripComments(raw);
+    ambiguousCfgTestAttrs += (stripped.match(/#\s*\[\s*cfg\s*\(\s*any\s*\([^)]*\btest\b/g) ?? []).length;
+    const prodCode = stripRustCfgTest(stripped);
     const unwraps = (prodCode.match(/\.\s*unwrap\s*\(/g) ?? []).length;
     const expects = (prodCode.match(/\.\s*expect\s*\(/g) ?? []).length;
     unwrapTotal += unwraps;
@@ -135,6 +166,7 @@ export function scanRustProduction(root) {
       unwrap: unwrapTotal,
       expect: expectTotal,
       total: unwrapTotal + expectTotal,
+      ambiguousCfgAnyTestAttrs: ambiguousCfgTestAttrs,
       byCrate: [...byCrate.entries()]
         .map(([crate, counts]) => ({ crate, ...counts }))
         .sort((a, b) => b.total - a.total || a.crate.localeCompare(b.crate)),
@@ -150,7 +182,6 @@ function findGraphCycles(adj) {
   const onStack = new Set();
   const stack = [];
   const cycles = [];
-
   function strongConnect(v) {
     indices.set(v, idx);
     lowlink.set(v, idx++);
@@ -179,7 +210,7 @@ function findGraphCycles(adj) {
   return cycles;
 }
 
-/** Tarjan SCC + fan-in/fan-out across workspace TS packages & apps. */
+/** Manifest-level Tarjan SCC + fan-in/fan-out across workspace TS packages & apps. */
 export function analyzeWorkspaceGraph(root) {
   const nodes = new Map();
   for (const group of ['packages', 'apps']) {
@@ -204,7 +235,6 @@ export function analyzeWorkspaceGraph(root) {
       });
     }
   }
-
   const runtimeAdj = new Map();
   const allAdj = new Map();
   const inDegree = new Map();
@@ -220,7 +250,6 @@ export function analyzeWorkspaceGraph(root) {
     allAdj.set(name, all);
     for (const dep of rt) inDegree.set(dep, (inDegree.get(dep) ?? 0) + 1);
   }
-
   const degreeRows = [...nodes.keys()].map((name) => ({
     name,
     path: nodes.get(name).path,
@@ -228,32 +257,28 @@ export function analyzeWorkspaceGraph(root) {
     inDegree: inDegree.get(name) ?? 0,
   }));
   return {
+    scope: 'package-manifests-only',
     packageCount: [...nodes.values()].filter((n) => n.kind === 'package').length,
     appCount: [...nodes.values()].filter((n) => n.kind === 'app').length,
     runtimeEdges: [...runtimeAdj.values()].reduce((s, arr) => s + arr.length, 0),
     runtimeCycles: findGraphCycles(runtimeAdj),
     devIncludedCycles: findGraphCycles(allAdj),
-    topFanOut: [...degreeRows]
-      .sort((a, b) => b.outDegree - a.outDegree || a.name.localeCompare(b.name))
-      .slice(0, 12),
-    topFanIn: [...degreeRows]
-      .sort((a, b) => b.inDegree - a.inDegree || a.name.localeCompare(b.name))
-      .slice(0, 12),
+    topFanOut: [...degreeRows].sort((a, b) => b.outDegree - a.outDegree || a.name.localeCompare(b.name)).slice(0, 12),
+    topFanIn: [...degreeRows].sort((a, b) => b.inDegree - a.inDegree || a.name.localeCompare(b.name)).slice(0, 12),
   };
 }
 
 export function runOxlintAndEffects(root) {
   const config = join(root, '.oxlintrc.json');
   const dirs = TARGETS.map(({ dir }) => join(root, dir));
-  const run = spawnSync(
-    'pnpm',
-    ['exec', 'oxlint', '--config', config, '--format', 'json', ...dirs],
-    { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
-  );
+  const run = spawnSync('pnpm', ['exec', 'oxlint', '--config', config, '--format', 'json', ...dirs], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
   if (run.error) throw new Error(`oxlint failed: ${run.error.message}`);
   const start = run.stdout.indexOf('{');
   const report = JSON.parse(start >= 0 ? run.stdout.slice(start) : run.stdout);
-
   const buckets = { 'jsx-a11y': {}, 'exhaustive-deps': {}, 'set-state-in-effect': {} };
   for (const d of report.diagnostics ?? []) {
     if (typeof d.code !== 'string') continue;
@@ -264,7 +289,6 @@ export function runOxlintAndEffects(root) {
     else if (d.code === 'react(set-state-in-effect)')
       buckets['set-state-in-effect'][rel] = (buckets['set-state-in-effect'][rel] ?? 0) + 1;
   }
-
   const summarize = (map) => {
     const entries = Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     return {
@@ -283,22 +307,12 @@ export function runOxlintAndEffects(root) {
     const abs = join(viewerDir, rel);
     const text = readFileSync(abs, 'utf8');
     if (!text.includes('useEffect')) continue;
-    const sf = ts.createSourceFile(
-      abs,
-      text,
-      ts.ScriptTarget.Latest,
-      false,
-      rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
+    const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, false, rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     let count = 0;
     const visit = (node) => {
       if (ts.isCallExpression(node)) {
         const c = node.expression;
-        const name = ts.isIdentifier(c)
-          ? c.text
-          : ts.isPropertyAccessExpression(c)
-            ? c.name.text
-            : '';
+        const name = ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : '';
         if (name === 'useEffect') count += 1;
       }
       ts.forEachChild(node, visit);
@@ -310,13 +324,62 @@ export function runOxlintAndEffects(root) {
     }
   }
   useEffectByFile.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
-
   return {
     lintedFiles: report.number_of_files ?? 0,
     jsxA11y: summarize(buckets['jsx-a11y']),
     exhaustiveDeps: summarize(buckets['exhaustive-deps']),
     setStateInEffect: summarize(buckets['set-state-in-effect']),
     viewerUseEffect: { total: useEffectTotal, files: useEffectByFile.length, topFiles: useEffectByFile.slice(0, 15) },
+  };
+}
+
+const KNIP_ITEM_CATEGORIES = [
+  'binaries',
+  'dependencies',
+  'devDependencies',
+  'optionalPeerDependencies',
+  'unlisted',
+  'unresolved',
+  'exports',
+  'nsExports',
+  'types',
+  'nsTypes',
+  'enumMembers',
+  'namespaceMembers',
+  'duplicates',
+  'subpaths',
+];
+
+/** Validate and summarize Knip JSON reporter output (fail closed on schema mismatch). */
+export function parseKnipReport(rawStdout) {
+  const start = rawStdout.indexOf('{');
+  if (start < 0) throw new Error(`knip emitted no JSON object: ${rawStdout.slice(0, 300)}`);
+  const report = JSON.parse(rawStdout.slice(start));
+  if (!report || typeof report !== 'object' || !Array.isArray(report.issues)) {
+    throw new Error('knip JSON report missing required `issues` array (schema mismatch)');
+  }
+  const unusedFiles = new Set(Array.isArray(report.files) ? report.files : []);
+  const counts = Object.fromEntries([['files', 0], ...KNIP_ITEM_CATEGORIES.map((k) => [k, 0])]);
+  const issuesByFile = [];
+  for (const item of report.issues) {
+    if (!item || typeof item !== 'object') continue;
+    if (Array.isArray(item.files)) {
+      for (const f of item.files) unusedFiles.add(typeof f === 'string' ? f : item.file);
+    }
+    let itemCount = Array.isArray(item.files) ? item.files.length : 0;
+    for (const k of KNIP_ITEM_CATEGORIES) {
+      const len = Array.isArray(item[k]) ? item[k].length : 0;
+      counts[k] += len;
+      itemCount += len;
+    }
+    if (itemCount > 0 && item.file) issuesByFile.push({ file: item.file, count: itemCount });
+  }
+  counts.files = unusedFiles.size;
+  issuesByFile.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+  return {
+    counts,
+    totalIssues: Object.values(counts).reduce((a, b) => a + b, 0),
+    topFiles: issuesByFile.slice(0, 15),
   };
 }
 
@@ -327,40 +390,6 @@ export function runKnipSummary(root) {
     maxBuffer: 64 * 1024 * 1024,
   });
   if (run.error) throw new Error(`knip failed: ${run.error.message}`);
-  const start = run.stdout.indexOf('{');
-  if (start < 0) return { error: (run.stderr || run.stdout || 'no JSON output').slice(0, 500) };
-  const report = JSON.parse(run.stdout.slice(start));
-  const counts = {
-    files: Array.isArray(report.files) ? report.files.length : 0,
-    dependencies: 0,
-    devDependencies: 0,
-    unlisted: 0,
-    exports: 0,
-    types: 0,
-    enumMembers: 0,
-    duplicates: 0,
-    unresolved: 0,
-  };
-  const issuesByFile = [];
-  for (const item of report.issues ?? []) {
-    const fileUnused = Array.isArray(item.files) ? item.files.length : 0;
-    if (!Array.isArray(report.files)) counts.files += fileUnused;
-    for (const k of ['dependencies', 'devDependencies', 'unlisted', 'exports', 'types', 'enumMembers', 'duplicates', 'unresolved']) {
-      counts[k] += Array.isArray(item[k]) ? item[k].length : 0;
-    }
-    const n =
-      fileUnused +
-      (item.dependencies?.length ?? 0) +
-      (item.devDependencies?.length ?? 0) +
-      (item.exports?.length ?? 0) +
-      (item.types?.length ?? 0) +
-      (item.duplicates?.length ?? 0);
-    if (n > 0) issuesByFile.push({ file: item.file, count: n });
-  }
-  issuesByFile.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
-  return {
-    counts,
-    totalIssues: Object.values(counts).reduce((a, b) => a + b, 0),
-    topFiles: issuesByFile.slice(0, 15),
-  };
+  if (run.signal) throw new Error(`knip killed by ${run.signal}`);
+  return parseKnipReport(run.stdout);
 }

@@ -107,13 +107,13 @@ describe('drawingFitBounds', () => {
     assert.deepEqual(rounded(drawingFitBounds(d)), box(-0.4, -1.8, 10, 9.8));
   });
 
-  it('brings in an axis that only reaches the frame through a nearby one (#13210)', () => {
+  it('frames bubbles within reach of the building, without chaining from one axis to the next (#13210)', () => {
     const d = drawingOf({
       cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
-      // x = 12 is within a quarter of the 10 m cut; x = 14.5 is only within a quarter of the frame grown by it.
+      // x = 12 is within a quarter of the 10 m cut; x = 14.5 would only be within a quarter of the frame grown by it.
       gridSymbols: planGridSymbols([gridAxis(10, 12, 0, 12, 8), gridAxis(11, 14.5, 0, 14.5, 8)], false),
     }, box(0, -0.8, 14.9, 8.8));
-    assert.deepEqual(rounded(drawingFitBounds(d)), box(0, -0.8, 14.9, 8.8));
+    assert.deepEqual(rounded(drawingFitBounds(d)), box(0, -0.8, 12.4, 8.8));
   });
 
   it('does not let the grid widen the reach that keeps a detached marker out (#8802, #13210)', () => {

@@ -22,12 +22,13 @@
  * drawing: an element outside the frame is still drawn and reachable by
  * zooming out.
  *
- * Design-grid bubbles (#13210) join in a second round, once the model's frame
- * has settled, so a grid never widens the reach through which other content
- * joins. Each bubble is judged on its own and its axis line is not framed: a
- * bubble near the building is framed, while a long site axis crossing it, or
- * a section's grid line spanning the scene's whole elevation, does not stretch
- * Fit.
+ * Design-grid bubbles (#13210) join once the model's frame has settled, in a
+ * single pass against that frame's reach: a grid never widens the reach
+ * through which other content joins, and one axis never chains in the next,
+ * so a large site grid does not creep Fit across the site. Each bubble is
+ * judged on its own and its axis line is not framed, so a long site axis
+ * crossing the building, or a section's grid line spanning the scene's whole
+ * elevation, does not stretch Fit.
  *
  * Visible references (raster and DXF underlays) always join, as the drawing
  * guide documents ("Visible compatible references expand Fit"). A drawing
@@ -40,7 +41,7 @@ import { boundsWithLevelMarkerExtents, type Drawing2D } from '@ifc-lite/drawing-
 export type DrawingBounds = Drawing2D['bounds'];
 
 /** An element joins the frame when its gap to it is at most this share of the frame's larger side. */
-const FIT_NEIGHBOURHOOD_RATIO = 0.25;
+export const FIT_NEIGHBOURHOOD_RATIO = 0.25;
 
 /** Growth passes are bounded; each pass adds every element in reach, so real drawings settle in two or three. */
 const MAX_GROWTH_PASSES = 16;
@@ -73,10 +74,10 @@ function union(a: Box, b: Box): void {
   a.maxY = Math.max(a.maxY, b.maxY);
 }
 
-/** Adds to `frame` every box within reach of it, pass after pass, until none joins. */
-function growThrough(frame: Box, boxes: Box[]): void {
+/** Adds to `frame` every box within reach of it, pass after pass (at most `passes`), until none joins. */
+function growThrough(frame: Box, boxes: Box[], passes = MAX_GROWTH_PASSES): void {
   let pending = boxes.filter((box) => !isEmpty(box));
-  for (let pass = 0; pass < MAX_GROWTH_PASSES && pending.length > 0; pass++) {
+  for (let pass = 0; pass < passes && pending.length > 0; pass++) {
     const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
     const joined: Box[] = [];
     const rest: Box[] = [];
@@ -115,7 +116,7 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
   });
   growThrough(frame, [...elements.values()]);
   growThrough(frame, (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) =>
-    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius }))));
+    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius }))), 1);
 
   if (referenceBounds) {
     const { min, max } = referenceBounds;

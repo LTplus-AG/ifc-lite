@@ -273,13 +273,17 @@ impl IfcAPI {
         let mut trans_pages: Vec<PackedPage> = Vec::new();
         let mut product_ids: Vec<u32> = Vec::new();
         let mut product_colors: Vec<u32> = Vec::new();
+        let mut failed_product_ids: Vec<u32> = Vec::new();
         let mut product_slot_map: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         let mut bounds = Bounds3::empty();
         let mut raw_occurrences: Vec<RawInstanceOccurrence> = Vec::new();
         let mut flat_triangles: u32 = 0;
 
         for &span in jobs {
-            let Ok(entity) = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch) else { continue; };
+            let Ok(entity) = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch) else {
+                failed_product_ids.push(span.id);
+                continue;
+            };
             let ifc_type = job_type(&entity, content, span, None);
             let (element_color, element_source) = if !style.style_colors_map.is_empty() {
                 match crate::api::styling::resolve_element_style(&entity, &style.style_colors_map, &mut decoder) {
@@ -295,7 +299,10 @@ impl IfcAPI {
             };
             let Ok(produced) = produce_element_meshes_owned_styled(
                 &job, element_source, &style.ctx, &opts, &mut decoder, &router,
-            ) else { continue; };
+            ) else {
+                failed_product_ids.push(span.id);
+                continue;
+            };
             let (produced, _, _) = produced.into_parts();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
@@ -325,7 +332,8 @@ impl IfcAPI {
         );
         PackedTileMesh {
             opaque_pages, trans_pages, product_ids, product_colors,
-            missing_product_ids: Vec::new(), new_protos, inst_by_rep, bounds, flat_triangles, instance_count,
+            missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_by_rep,
+            bounds, flat_triangles, instance_count,
         }
     }
 }

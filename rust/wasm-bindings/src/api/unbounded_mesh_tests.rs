@@ -85,6 +85,18 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     assert_eq!(installed, 2);
     assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0, "re-installing already-present IDs must return 0");
     api.sparse_end_tile();
+
+    // Installed but undecodable product record must be reported in failed_product_ids, not silently skipped.
+    let malformed = b"DATA;\n#18=IFCWALL(@@@);\nENDSEC;\n";
+    assert_eq!(api.sparse_install_filtered(malformed, &[18]), 1);
+    let fail_res = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[18], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[],
+        )
+        .expect("malformed product call returns explicit failed_product_ids");
+    assert!(fail_res.missing_product_ids.is_empty());
+    assert_eq!(fail_res.failed_product_ids, vec![18]);
+    api.sparse_end_tile();
 }
 
 #[test]

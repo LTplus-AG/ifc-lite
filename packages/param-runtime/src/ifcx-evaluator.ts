@@ -17,6 +17,8 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
   // A definition that killed a worker fails at once for a while, so one load does not pay
   // a deadline and a worker start for each of its occurrences. Later loads retry it.
   const killers = new Map<string, { error: unknown; at: number }>();
+  // A worker constructor that throws (a CSP that blocks module workers) cools down too.
+  let constructFailure: { error: unknown; at: number } | undefined;
 
   async function attempt(input: WorkerInput, retry: boolean): Promise<WorkerResult> {
     // Also checked on retry, so a request queued at dispose() starts no new worker.
@@ -24,7 +26,14 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
     // A dead worker is replaced, except a failed start while it is cooling down.
     const diedAt = client?.diedAt;
     if (!client || (diedAt !== undefined && (client.started || !cooling(diedAt)))) {
-      client = createEvaluatorClient(options);
+      if (constructFailure && cooling(constructFailure.at)) throw constructFailure.error;
+      try {
+        client = createEvaluatorClient(options);
+        constructFailure = undefined;
+      } catch (error) {
+        constructFailure = { error, at: Date.now() };
+        throw error;
+      }
     }
     const current = client;
     try {

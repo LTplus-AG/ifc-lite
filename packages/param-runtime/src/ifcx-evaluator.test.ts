@@ -178,3 +178,25 @@ test('#13035 a request queued behind its own definition’s killer gets the same
     evaluator.dispose();
   }
 });
+
+test('#13035 a worker constructor that throws cools down instead of retrying per occurrence', async () => {
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ retryAfterMs: 1000, createWorker: () => {
+    starts++;
+    throw new Error('CSP blocks module workers');
+  } });
+  let now = 0;
+  mock.method(Date, 'now', () => now);
+  try {
+    for (const width of [1, 2]) {
+      await assert.rejects(evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }), /CSP/);
+    }
+    assert.equal(starts, 1);
+    now = 1000;
+    await assert.rejects(evaluator.evaluate(request(3)), /CSP/);
+    assert.equal(starts, 2);
+  } finally {
+    evaluator.dispose();
+    mock.restoreAll();
+  }
+});

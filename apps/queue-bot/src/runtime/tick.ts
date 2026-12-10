@@ -271,15 +271,18 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
 /**
  * A command reply's `confirms` is the range `[from, to)` of the tick's action
  * list holding the actions its body reports; the journal keeps that list in
- * order, one item per action. If one of them failed, the reply reports the
- * failure instead: a `/queue release` whose label removal failed must not say
- * the PR is released (#13224). Items run in order, so the confirmed ones have
- * finished by now.
+ * order, one item per action. If one of them failed or was skipped (a pause
+ * kept it from starting), the reply reports that instead: a `/queue release`
+ * whose label removal failed must not say the PR is released (#13224). A
+ * report-only `shadow` is skipped by design and the reply already says so.
+ * Items run in order, so the confirmed ones have finished by now.
  */
 function reportFailures(p: PreparedAction, items: Journal['items']): PreparedAction {
   const a = p.action;
   if (a.kind !== 'comment' || !a.confirms) return p;
-  const errors = items.slice(a.confirms.from, a.confirms.to).flatMap((it) => (it.state === 'failed' ? [it.detail ?? 'failed'] : []));
+  const notApplied = (it: Journal['items'][number]): boolean =>
+    it.state === 'failed' || (it.state === 'skipped' && it.prepared.action.kind !== 'shadow');
+  const errors = items.slice(a.confirms.from, a.confirms.to).filter(notApplied).map((it) => it.detail ?? it.state);
   if (errors.length === 0) return p;
   return { ...p, action: { ...a, body: safeReply(`\`${a.confirms.command}\` did not take effect: ${errors.join('; ')}\n\nComment again to retry.`) } };
 }

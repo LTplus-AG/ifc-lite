@@ -401,6 +401,21 @@ describe('runTick', () => {
       expect(replies[0]).toContain('502');
     });
 
+    it('a command whose action a pause kept from starting does not claim it started', async () => {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      const h = harness();
+      h.gh.on('POST', `${API}/issues/7/comments`, { status: 201, body: {} });
+      const train = { commentId: 98, target: 'control' as const, author: 'm', authorCanWrite: true, body: '/queue train weekly', grokRun: null, createdAt: T0 };
+      const read = stubRead(() => ({ policy: { ...world().policy, controlIssue: 7 }, commands: [train] }));
+      const { report } = await runTick({ ...deps(storage, h, read), pauseRequested: () => true });
+      expect(report.actions.find((a) => a.kind === 'startTrain')).toMatchObject({ status: 'skipped' });
+      const replies = h.gh.calls('POST', `${API}/issues/7/comments`).map((r) => (r.body as { body: string }).body);
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).not.toContain('Starting the weekly release train');
+      expect(replies[0]).toContain('`/queue train weekly` did not take effect: queue paused after this tick was planned: not started');
+    });
+
     it('says released once the label is removed, and treats an already-removed label as removed', async () => {
       for (const status of [204, 404]) {
         const { report, replies } = await releaseTick({ status });

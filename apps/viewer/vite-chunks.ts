@@ -2,14 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** IFCX parsing, loaded when an IFCX file is opened. */
-export const ifcxParserChunkGroup = {
-  name: 'ifcx-parser',
-  priority: 100,
-  includeDependenciesRecursively: false,
-  test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
-};
-
 /** Group large third-party payloads without claiming their shared dependencies. */
 export function vendorChunk(id: string): string | undefined {
   // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
@@ -37,6 +29,14 @@ export const codemirrorStateChunkGroup = {
   test: /\/node_modules\/(?:@codemirror\/state|@marijn\/find-cluster-break)\//,
 };
 
+/** IFCX parsing, loaded when an IFCX file is opened. */
+export const ifcxParserChunkGroup = {
+  name: 'ifcx-parser',
+  priority: 100,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
+};
+
 /** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
 export const cacheIoChunkGroup = {
   name: 'ifc-cache-io',
@@ -52,6 +52,7 @@ export const cacheIoChunkGroup = {
  * chunk becomes eager: a react bump that re-resolved Radix onto cesium's tslib
  * copy put all of cesium (~4.9 MB) on the eager path. A higher-priority,
  * non-recursive group claims tslib first, so no vendor rides along with it.
+ * The boot group takes the copy startup uses; this one gathers the lazy copies.
  */
 export const tslibChunkGroup = {
   name: 'tslib',
@@ -156,12 +157,13 @@ export const stepExportChunkGroup = {
 };
 
 /**
- * Eager: the light half of `@ifc-lite/drawing-2d` that startup code imports
+ * Startup: the light half of `@ifc-lite/drawing-2d` that startup code imports
  * (section config, plane math, sheet presets, PDF scale, raster sizing, DXF
  * placement). Claimed before the `drawing-2d` group below, which keeps the
  * generator, exporters and DXF reader in a lazy chunk that viewer code reaches
- * only through `loadDrawing2DHeavy()`. A member that statically imports
- * another drawing-2d module turns that whole chunk eager again;
+ * only through `loadDrawing2DHeavy()`. The boot group takes these modules
+ * because this group, not the lazy `drawing-2d` one, would claim them. A member
+ * that statically imports another drawing-2d module pulls it onto startup;
  * `audit-viewer-eager.mjs --expect-lazy` fails the build if it does.
  */
 export const drawing2dCoreModules = [
@@ -214,7 +216,7 @@ function allowlistGroup(name: string, modules: readonly string[], root = '/apps/
  * src/test/vite-chunk-allowlists.test.ts checks that each member still exists.
  */
 export const drawingSharedModules = [
-  // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.
+  // Tiny runtime helpers shared between startup and lazy drawing/operation chunks; the boot group takes the startup ones.
   'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
   'services/coordination-loader', 'lib/renderer/line-overlay-rte', 'lib/drawing/drawing-runtime',
 ] as const;
@@ -245,35 +247,45 @@ export const appearanceWorkflowsModules = [
 export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
 
 /**
- * Groups that exist to keep code off startup. The boot group leaves a module
- * alone when the first of these, by priority, would claim it.
+ * Tagged `$initial` but not startup code, so the boot group skips it:
+ * - entry modules and the preload polyfill index.html runs first, which stay in their entry chunk;
+ * - the E2E-only laz probe entry's own modules;
+ * - modules reached only through a side-effect-free barrel (`@ifc-lite/ids`,
+ *   `@ifc-lite/export`, `@ifc-lite/plugin-api`): `$initial` counts a barrel's
+ *   unused re-exports. `audit-viewer-eager.mjs --expect-lazy` and the eager byte
+ *   ceiling catch one this list misses.
+ * The hosted entry is excluded with the rest of its graph (bootChunk).
  */
+const notBootCode = new RegExp([
+  '\\.html', 'vite/modulepreload-polyfill', '/src/main\\.tsx$', '/src/e2e/',
+  '/packages/pointcloud/src/streaming/(?:laz-perf-loader|memo)\\.ts$',
+  '/packages/ids/src/(?!bridge/)', '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
+].join('|'));
+
+/** Groups that exist to keep code off startup. The boot group leaves their modules to them. */
 const lazyChunkGroups = new Set([
   ifcxParserChunkGroup, cacheIoChunkGroup, codemirrorStateChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup,
   semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup,
   drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup,
 ]);
-// `drawing-2d-core` outranks the lazy `drawing-2d` group for its startup modules.
-const claimingGroups = [...lazyChunkGroups, drawing2dCoreChunkGroup].sort((a, b) => b.priority - a.priority);
 
-/**
- * Tagged `$initial` but not startup code: entry modules and the preload
- * polyfill index.html runs first, which stay in their entry chunk, the E2E-only laz probe entry's graph, and modules reached only
- * through a side-effect-free barrel (`@ifc-lite/ids`, `@ifc-lite/export`,
- * `@ifc-lite/plugin-api`). `audit-viewer-eager.mjs --expect-lazy` and the eager
- * byte ceiling catch one this list misses.
- */
-const notBootCode = new RegExp([
-  '\\.html', 'vite/modulepreload-polyfill', '/src/main(?:-hosted)?\\.tsx$', '/src/e2e/', '/packages/ids/src/(?!bridge/)', '/packages/pointcloud/src/streaming/(?:laz-perf-loader|memo)\\.ts$',
-  '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
-].join('|'));
+/** Every group below the boot group, in declaration order (Rolldown's tie-break for equal priority). */
+const chunkGroups = [
+  ifcxParserChunkGroup, cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
+  quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup,
+  preloadHelperChunkGroup, processedModelRefChunkGroup,
+  drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup, drawingLeavesChunkGroup,
+  appearanceWorkflowsChunkGroup,
+];
+/** The order Rolldown offers a module to the groups: priority, then declaration order (a stable sort). */
+const byPriority = [...chunkGroups].sort((a, b) => b.priority - a.priority);
 
 type ModuleGraph = { getModuleIds(): IterableIterator<string>; getModuleInfo(id: string): { importedIds: readonly string[] } | null };
 
-/** `roots` and every module their static imports reach, barrels' unused re-exports included. */
-function staticClosure(graph: ModuleGraph, roots: string[]): Set<string> {
+/** `root` and every module its static imports reach, barrels' unused re-exports included. */
+function staticClosure(graph: ModuleGraph, root: string | undefined): Set<string> {
   const seen = new Set<string>();
-  const stack = [...roots];
+  const stack = root ? [root] : [];
   while (stack.length) {
     const id = stack.pop()!;
     if (seen.has(id)) continue;
@@ -283,39 +295,46 @@ function staticClosure(graph: ModuleGraph, roots: string[]): Set<string> {
   return seen;
 }
 
+function find<T>(items: Iterable<T>, predicate: (item: T) => boolean): T | undefined {
+  for (const item of items) if (predicate(item)) return item;
+  return undefined;
+}
+
 /**
- * Every module the viewer loads at startup, in one chunk (#13220). Without it
- * Rolldown gives each module shared between startup and a lazy chunk its own
- * chunk, which put ~670 `modulepreload` files in index.html. Startup loads all
- * of them anyway, so merging them costs nothing, and a lazy chunk that imports
- * one imports an already-loaded chunk.
+ * The viewer's `codeSplitting.groups`, led by a boot group that puts every
+ * module startup loads in one chunk (#13220). Without it Rolldown gave each
+ * module shared between startup and a lazy chunk its own chunk, which put ~670
+ * `modulepreload` files in index.html. Startup loads all of them anyway, so
+ * merging them costs nothing, and a lazy chunk that imports one imports an
+ * already-loaded chunk.
  *
  * Startup is what Rolldown tags `$initial`: what an entry's static imports
- * reach, after tree-shaking. The hosted build makes `src/bootstrap.tsx` an
- * entry for this (viewer-host-config.ts), and the hosted entry's own graph
- * stays out so that entry does not wait for the viewer. The group outranks the
- * groups that only gather startup code, so no startup chunk imports this one
- * back, and defers to the groups that keep code lazy.
+ * reach. The hosted build makes `src/bootstrap.tsx` an entry for this
+ * (viewer-host-config.ts); the hosted entry's own graph stays out, so that
+ * entry does not wait for the viewer. The boot group outranks the groups that
+ * gather only startup code, so no startup chunk imports it back, and leaves a
+ * module to a lazy group that would claim it.
  */
-export function bootChunk() {
+export function viewerCodeSplitting() {
   let hostedEntryGraph = new Set<string>();
   const plugin = {
     name: 'ifc-lite-boot-chunk',
     apply: 'build' as const,
     buildEnd(this: ModuleGraph) {
-      hostedEntryGraph = staticClosure(this, [...this.getModuleIds()].filter((id) => id.endsWith('/src/main-hosted.tsx')));
+      hostedEntryGraph = staticClosure(this, find(this.getModuleIds(), (id) => id.endsWith('/src/main-hosted.tsx')));
     },
   };
-  const group = {
+  const boot = {
     name: 'boot',
     priority: 1000,
     includeDependenciesRecursively: false,
     tags: ['$initial' as const],
     test(id: string) {
       if (notBootCode.test(id) || hostedEntryGraph.has(id)) return false;
-      const claimant = claimingGroups.find((candidate) => candidate.test.test(id));
+      const claimant = byPriority.find((group) => group.test.test(id));
       return !claimant || !lazyChunkGroups.has(claimant);
     },
   };
-  return { plugin, group };
+  const vendor = { name: vendorChunk, priority: 0, includeDependenciesRecursively: false };
+  return { plugin, boot, groups: [boot, ...chunkGroups, vendor] };
 }

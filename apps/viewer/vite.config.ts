@@ -7,13 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import {
-  appearanceWorkflowsChunkGroup, bootChunk, cacheIoChunkGroup, codemirrorStateChunkGroup,
-  drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
-  drawingLeavesChunkGroup, drawingSharedChunkGroup, ifcxParserChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
-  processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
-  stepExportChunkGroup, tslibChunkGroup, vendorChunk,
-} from './vite-chunks';
+import { viewerCodeSplitting } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import { pureViewerIcons } from './vite-plugins/pure-icons';
@@ -214,10 +208,10 @@ export default defineConfig(({ mode }) => {
     directory: env.IFCLITE_RETAINED_ENGINE,
     vercel: env.VERCEL,
   } as const;
-  const boot = bootChunk();
+  const codeSplitting = viewerCodeSplitting();
   return {
   plugins: [
-    boot.plugin,
+    codeSplitting.plugin,
     ...(process.env.VITE_BUNDLE_ANALYSIS === '1' ? [bundleAnalysis()] : []),
     a2uiNodeBuiltins(),
     retainedEngine(retained),
@@ -337,26 +331,7 @@ export default defineConfig(({ mode }) => {
         // Chunk paths recur throughout the entry's dynamic-import preload table.
         chunkFileNames: `${assetsDir}/[hash].js`,
         // Package-wide groups pull optional payloads into the boot graph.
-        codeSplitting: {
-          groups: [
-            boot.group,
-            ifcxParserChunkGroup,
-            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
-            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
-            mergedExportChunkGroup,
-            stepExportChunkGroup,
-            preloadHelperChunkGroup,
-            processedModelRefChunkGroup,
-            drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
-            drawingLeavesChunkGroup,
-            appearanceWorkflowsChunkGroup,
-            {
-              name: vendorChunk,
-              priority: 0,
-              includeDependenciesRecursively: false,
-            },
-          ],
-        },
+        codeSplitting: { groups: codeSplitting.groups },
       },
     },
   },

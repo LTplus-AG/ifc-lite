@@ -198,7 +198,8 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
 // into one chunk, but leaves code a lazy group keeps off startup, entry modules,
 // and, in the hosted build, the hosted entry's own graph.
 test('the boot group claims startup modules and leaves lazy groups, entries and the hosted entry alone', () => {
-  const { plugin, group } = chunks.bootChunk();
+  const { plugin, boot: group, groups } = chunks.viewerCodeSplitting();
+  assert.equal(groups[0], group, 'the boot group leads the list');
   assert.deepEqual(group.tags, ['$initial']);
   assert.equal(group.includeDependenciesRecursively, false);
   for (const other of [chunks.drawing2dCoreChunkGroup, chunks.drawingSharedChunkGroup, chunks.tslibChunkGroup, chunks.stepExportChunkGroup]) {
@@ -214,7 +215,7 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
     'packages/drawing-2d/src/drawing-generator.ts', 'packages/export/src/step-exporter.ts',
     'node_modules/@codemirror/state/dist/index.js',
     // Entries and what index.html runs before them.
-    'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'apps/viewer/src/main-hosted.tsx', 'vite/modulepreload-polyfill.js',
+    'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'vite/modulepreload-polyfill.js',
     // Reached only through a side-effect-free barrel.
     'packages/ids/src/validation/validator.ts',
   ]) assert.equal(claims(id), false, id);
@@ -227,5 +228,6 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   const ids = [...new Set([...Object.keys(imports), ...Object.values(imports).flat()])];
   plugin.buildEnd.call({ getModuleIds: () => ids.values(), getModuleInfo: (id: string) => ({ importedIds: imports[id] ?? [] }) });
   assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
+  assert.equal(claims('apps/viewer/src/main-hosted.tsx'), false);
   assert.ok(claims('apps/viewer/src/store/index.ts'));
 });

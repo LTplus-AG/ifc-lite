@@ -345,6 +345,6 @@ export const pack35Fr = {
   "shellChrome.activityBar.morePanelsHint": "Panneaux qui ne tiennent pas dans la barre latérale",
   "shellChrome.activityBar.moreCaption": "Plus",
   "shellChrome.activityBar.panelsCaption": "Volets",
-  "shellChrome.activityBar.panelsDirectoryHint": "Parcourir tous les panneaux par catégorie",
-  "shellChrome.activityBar.panelsDirectoryWaitingHint": "Parcourir tous les panneaux ; ceux liés au modèle attendent le chargement d’un fichier",
+  "shellChrome.activityBar.panelsDirectoryHint": "Parcourir les autres panneaux par catégorie",
+  "shellChrome.activityBar.panelsDirectoryWaitingHint": "Parcourir les autres panneaux ; ceux liés au modèle attendent le chargement d’un fichier",
 } satisfies Catalogue;

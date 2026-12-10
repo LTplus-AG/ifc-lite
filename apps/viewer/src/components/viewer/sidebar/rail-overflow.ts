@@ -166,18 +166,44 @@ export function layoutRail<Id extends string>(
   const { rail, waiting } = waits ? foldModelPanels(entries, waits, pinned) : { rail: [...entries], waiting: [] as Id[] };
 
   if (curated && availablePx > 0) {
-    const pinnedSet = new Set(pinned);
+    const tourAnchor = anchors[0] ?? null;
     const staticEntries = rail.filter((entry) => curated.has(entry.id));
-    // Synthetic group id ensures `railHeight` budgets the divider between the
-    // curated everyday pins and the active-panel dock slot below them.
-    const activeEntries = rail
-      .filter((entry) => !curated.has(entry.id) && pinnedSet.has(entry.id))
-      .map((entry) => ({ ...entry, group: '__active_slot__' }));
-    const candidates = [...staticEntries, ...activeEntries];
-    const directoryCount = rail.length - candidates.length;
-    const fit = fitRail(candidates, availablePx, pinned, { moreRequired: directoryCount > 0 || waiting.length > 0 });
-    const visible = fit.visible.filter((id) => curated.has(id));
-    const activeSlot = fit.visible.filter((id) => !curated.has(id));
+    // Tour anchor takes priority even when outside the curated set so guided
+    // tours always keep a live DOM anchor; ordinary open/rendered panels
+    // outside `curated` mount in `activeSlot` only when remaining height
+    // permits, so they never displace curated icons or shift them vertically.
+    const tourEntry = tourAnchor && !curated.has(tourAnchor)
+      ? rail.find((entry) => entry.id === tourAnchor) ?? null
+      : null;
+    const baseEntries = tourEntry
+      ? [...staticEntries, { ...tourEntry, group: '__active_slot__' }]
+      : staticEntries;
+    const basePinned = pinned.filter((id) => curated.has(id) || id === tourEntry?.id);
+    const hasDirectory = rail.length > staticEntries.length || waiting.length > 0;
+    const fit = fitRail(baseEntries, availablePx, basePinned, { moreRequired: hasDirectory });
+    const visibleSet = new Set(fit.visible);
+    const visibleEntries = staticEntries.filter((entry) => visibleSet.has(entry.id));
+    const visible = visibleEntries.map((entry) => entry.id);
+    const activeSlotEntries: RailEntry<Id>[] = tourEntry && visibleSet.has(tourEntry.id)
+      ? [{ ...tourEntry, group: '__active_slot__' }]
+      : [];
+
+    if (visibleEntries.length === staticEntries.length) {
+      const budget = hasDirectory ? availablePx - RAIL_ITEM_PX : availablePx;
+      const railById = new Map(rail.map((entry) => [entry.id, entry]));
+      for (const id of pinned) {
+        if (curated.has(id) || id === tourEntry?.id) continue;
+        const entry = railById.get(id);
+        if (!entry) continue;
+        const candidate: RailEntry<Id> = { ...entry, group: '__active_slot__' };
+        if (railHeight([...visibleEntries, ...activeSlotEntries, candidate]) <= budget) {
+          activeSlotEntries.push(candidate);
+        }
+      }
+    }
+
+    const activeSlotSet = new Set(activeSlotEntries.map((entry) => entry.id));
+    const activeSlot = rail.filter((entry) => activeSlotSet.has(entry.id)).map((entry) => entry.id);
     const shown = new Set<Id>([...visible, ...activeSlot]);
     return {
       visible,

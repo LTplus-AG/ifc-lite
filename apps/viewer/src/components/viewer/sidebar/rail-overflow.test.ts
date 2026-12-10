@@ -69,3 +69,35 @@ test('empty viewer folds model-dependent curated icons into waiting directory ro
   assert.ok(result.waiting.includes('properties'));
   assert.ok(result.overflow.includes('properties'));
 });
+
+test('constrained height keeps all 6 curated pins stable and routes ordinary active-slot panels to the directory', () => {
+  const entries = allEntries();
+  // At 330px, all 6 curated icons fit beside the Panels button (264px <= 292px),
+  // but adding a 7th row + divider (313px) would exceed the budget.
+  const tight = layoutRail(entries, 330, {
+    anchors: [null, 'measurements'],
+    rendered: new Set(['hierarchy', 'properties', 'measurements', 'script']),
+    curated: CURATED,
+  });
+  assert.deepEqual(tight.visible, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+  assert.deepEqual(tight.activeSlot, []);
+  assert.ok(tight.overflow.includes('script'));
+
+  // With room for the active slot (400px), Script mounts below the curated pins without shifting them.
+  const roomy = layoutRail(entries, 400, {
+    anchors: [null, 'measurements'],
+    rendered: new Set(['hierarchy', 'properties', 'measurements', 'script']),
+    curated: CURATED,
+  });
+  assert.deepEqual(roomy.visible, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+  assert.deepEqual(roomy.activeSlot, ['script']);
+
+  // An active tour anchor keeps explicit priority even under the 330px height constraint.
+  const tour = layoutRail(entries, 330, {
+    anchors: ['clash', 'measurements'],
+    rendered: new Set(['hierarchy', 'properties', 'measurements']),
+    curated: CURATED,
+  });
+  assert.deepEqual(tour.activeSlot, ['clash']);
+  assert.ok(!tour.overflow.includes('clash'));
+});

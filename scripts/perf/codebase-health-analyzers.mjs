@@ -25,16 +25,8 @@ const VIEWER_NOT_PROD_RE =
 /** Mirrors `rust/processing/tests/common/source_walk.rs::is_exempt`. */
 export function isRustExempt(rel) {
   const base = basename(rel);
-  return (
-    rel.includes('/generated/') ||
-    rel.includes('/tests/') ||
-    rel.includes('/examples/') ||
-    rel.includes('/benches/') ||
-    rel.includes('/fuzz/') ||
-    base === 'tests.rs' ||
-    base.endsWith('_tests.rs') ||
-    base.endsWith('_test.rs')
-  );
+  return ['/generated/', '/tests/', '/examples/', '/benches/', '/fuzz/'].some((s) => rel.includes(s))
+    || base === 'tests.rs' || base.endsWith('_tests.rs') || base.endsWith('_test.rs');
 }
 
 function walkFiles(dir, predicate, skipDirs, out) {
@@ -47,64 +39,81 @@ function walkFiles(dir, predicate, skipDirs, out) {
   }
 }
 
+function isTestCfgAttr(body) {
+  const s = body.trim();
+  if (s === 'test') return true;
+  const m = /^cfg\s*\(([\s\S]*)\)$/.exec(s);
+  if (!m) return false;
+  const inner = m[1].trim();
+  if (inner === 'test') return true;
+  const allM = /^all\s*\(([\s\S]*)\)$/.exec(inner);
+  if (!allM) return false;
+  let d = 0;
+  for (let start = 0, i = 0; i <= allM[1].length; i += 1) {
+    const ch = allM[1][i];
+    if (ch === '(') d += 1;
+    else if (ch === ')') d -= 1;
+    else if ((i === allM[1].length || ch === ',') && d === 0) {
+      if (allM[1].slice(start, i).trim() === 'test') return true;
+      start = i + 1;
+    }
+  }
+  return false;
+}
+
 /** Blank test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`). */
 export function stripRustCfgTest(strippedCode) {
   const chars = strippedCode.split('');
-  const innerRe = /#\s*!\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)\s*\]/g;
-  for (let m; (m = innerRe.exec(strippedCode)) !== null; ) {
-    let depth = 0;
-    for (let j = 0; j < m.index; j += 1) depth += chars[j] === '{' ? 1 : chars[j] === '}' ? -1 : 0;
-    if (depth <= 0) return strippedCode.replace(/[^\n]/g, ' ');
-    for (let j = m.index, d = 0; j < chars.length; j += 1) {
-      if (chars[j] === '{') d += 1;
-      else if (chars[j] === '}' && --d < 0) break;
-      if (chars[j] !== '\n') chars[j] = ' ';
+  const attrStartRe = /#\s*(!?)\s*\[/g;
+  for (let m; (m = attrStartRe.exec(strippedCode)) !== null; ) {
+    let close = m.index + m[0].length - 1;
+    for (let d = 0; close < chars.length; close += 1) {
+      if (chars[close] === '[') d += 1;
+      else if (chars[close] === ']' && --d === 0) break;
     }
-  }
-  const attrRe = /#\s*\[\s*(?:cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^)]*\))\s*\)|test)\s*\]/g;
-  let match;
-  while ((match = attrRe.exec(strippedCode)) !== null) {
-    let i = match.index + match[0].length;
+    if (close >= chars.length) break;
+    if (!isTestCfgAttr(strippedCode.slice(m.index + m[0].length, close))) continue;
+    if (m[1] === '!') {
+      let depth = 0;
+      for (let j = 0; j < m.index; j += 1) depth += chars[j] === '{' ? 1 : chars[j] === '}' ? -1 : 0;
+      if (depth <= 0) return strippedCode.replace(/[^\n]/g, ' ');
+      let j = m.index;
+      for (let d = 0; j < chars.length; j += 1) {
+        if (chars[j] === '{') d += 1;
+        else if (chars[j] === '}' && --d < 0) break;
+        if (chars[j] !== '\n') chars[j] = ' ';
+      }
+      attrStartRe.lastIndex = Math.max(attrStartRe.lastIndex, j);
+      continue;
+    }
+    let i = close + 1;
     while (i < chars.length) {
       while (i < chars.length && /\s/.test(chars[i])) i += 1;
       if (chars[i] === '#' && chars[i + 1] === '[') {
         for (let d = 0; i < chars.length; i += 1) {
           if (chars[i] === '[') d += 1;
-          else if (chars[i] === ']' && --d === 0) {
-            i += 1;
-            break;
-          }
+          else if (chars[i] === ']' && --d === 0) { i += 1; break; }
         }
       } else break;
     }
-    let brace = 0;
-    let paren = 0;
-    let bracket = 0;
-    let sawBrace = false;
+    let brace = 0, paren = 0, bracket = 0, sawBrace = false;
     while (i < chars.length) {
       const ch = chars[i];
-      if (ch === '{') {
-        brace += 1;
-        sawBrace = true;
-      } else if (ch === '}') {
-        if (brace === 0) break; // closing enclosing struct/mod after last field
-        brace -= 1;
-        if (sawBrace && brace === 0) {
-          chars[i++] = ' ';
-          break;
-        }
+      if (ch === '{') { brace += 1; sawBrace = true; }
+      else if (ch === '}') {
+        if (brace === 0) break;
+        if (--brace === 0 && sawBrace) { chars[i++] = ' '; break; }
       } else if (ch === '(') paren += 1;
       else if (ch === ')') paren = Math.max(0, paren - 1);
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
       else if ((ch === ';' || ch === ',') && !sawBrace && paren === 0 && bracket === 0) {
-        chars[i++] = ' ';
-        break;
+        chars[i++] = ' '; break;
       }
       if (ch !== '\n') chars[i] = ' ';
       i += 1;
     }
-    attrRe.lastIndex = Math.max(attrRe.lastIndex, i);
+    attrStartRe.lastIndex = Math.max(attrStartRe.lastIndex, i);
   }
   return chars.join('');
 }
@@ -338,20 +347,8 @@ export function runOxlintAndEffects(root) {
 }
 
 const KNIP_ITEM_CATEGORIES = [
-  'binaries',
-  'dependencies',
-  'devDependencies',
-  'optionalPeerDependencies',
-  'unlisted',
-  'unresolved',
-  'exports',
-  'nsExports',
-  'types',
-  'nsTypes',
-  'enumMembers',
-  'namespaceMembers',
-  'duplicates',
-  'subpaths',
+  'binaries', 'dependencies', 'devDependencies', 'optionalPeerDependencies', 'unlisted', 'unresolved',
+  'exports', 'nsExports', 'types', 'nsTypes', 'enumMembers', 'namespaceMembers', 'duplicates', 'subpaths',
 ];
 
 /** Validate and summarize Knip JSON reporter output (fail closed on schema mismatch). */
@@ -368,7 +365,10 @@ export function parseKnipReport(rawStdout) {
   for (const item of report.issues) {
     if (!item || typeof item !== 'object') continue;
     if (Array.isArray(item.files)) {
-      for (const f of item.files) unusedFiles.add(typeof f === 'string' ? f : item.file);
+      for (const f of item.files) {
+        const key = typeof f === 'string' ? f : (f?.file ?? f?.path ?? f?.name ?? item.file);
+        if (key) unusedFiles.add(key);
+      }
     }
     let itemCount = Array.isArray(item.files) ? item.files.length : 0;
     for (const k of KNIP_ITEM_CATEGORIES) {

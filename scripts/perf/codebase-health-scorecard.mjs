@@ -311,9 +311,13 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   };
 }
 
+export function formatDirtyFlag(dirty) {
+  if (dirty === null || dirty === undefined) return ' [git status unknown]';
+  return dirty ? ' [DIRTY WORKTREE]' : ' [clean]';
+}
+
 function printHumanSummary(s) {
-  const dirtyFlag = s.meta.dirty ? ' [DIRTY WORKTREE]' : ' [clean]';
-  console.log(`Codebase Health Scorecard @ ${s.meta.commit}${dirtyFlag}`);
+  console.log(`Codebase Health Scorecard @ ${s.meta.commit}${formatDirtyFlag(s.meta.dirty)}`);
   console.log('='.repeat(64));
   console.log(
     `TS Module-Size (>400L):       live ${s.moduleSize.ts.live.files} files / ${s.moduleSize.ts.live.lines} lines` +

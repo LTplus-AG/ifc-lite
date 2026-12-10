@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isRustExempt, parseKnipReport, stripRustCfgTest } from './codebase-health-analyzers.mjs';
 import {
+  formatDirtyFlag,
   parseFunctionLengthAllowlist,
   parsePositionalAllowlist,
 } from './codebase-health-scorecard.mjs';
@@ -33,6 +34,11 @@ test('stripRustCfgTest blanks file-level #![cfg(test)] and cfg(all(test, ...))',
   const compound = '#[cfg(all(test, feature = "extra"))]\nfn t() { None::<u8>.unwrap(); }\nfn p() { Some(1).unwrap(); }\n';
   const stripped = stripRustCfgTest(compound);
   assert.equal((stripped.match(/\.unwrap\(/g) ?? []).length, 1);
+
+  const nested = '#[cfg(all(test, any(feature = "a", feature = "b")))]\nfn n() { None::<u8>.unwrap(); }\n#[cfg(not(test))]\nfn p() { Some(1).unwrap(); }\n';
+  const strippedNested = stripRustCfgTest(nested);
+  assert.equal((strippedNested.match(/\.unwrap\(/g) ?? []).length, 1);
+  assert.doesNotMatch(strippedNested, /fn n/);
 
   const innerMod = 'fn prod() { Some(1).unwrap(); }\nmod t {\n  #![cfg(test)]\n  fn k() { None::<u8>.unwrap(); }\n}\nfn tail() { Some(2).unwrap(); }\n';
   const strippedInner = stripRustCfgTest(innerMod);
@@ -83,4 +89,17 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
   assert.equal(parsed.counts.nsExports, 1);
   assert.equal(parsed.counts.nsTypes, 1);
   assert.equal(parsed.totalIssues, 4);
+
+  const distinctObjects = parseKnipReport(
+    JSON.stringify({
+      issues: [{ file: 'parent.ts', files: [{ file: 'a.ts' }, { file: 'b.ts' }] }],
+    }),
+  );
+  assert.equal(distinctObjects.counts.files, 2);
+});
+
+test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () => {
+  assert.equal(formatDirtyFlag(false), ' [clean]');
+  assert.equal(formatDirtyFlag(true), ' [DIRTY WORKTREE]');
+  assert.equal(formatDirtyFlag(null), ' [git status unknown]');
 });

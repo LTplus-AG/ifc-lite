@@ -24,7 +24,7 @@ import {
 } from './unbounded-shaders.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
 
-const PICK_COLOR_TARGETS: GPUColorTargetState[] = [{ format: 'r32uint' }, { format: 'r32float' }];
+const PICK_COLOR_TARGETS: GPUColorTargetState[] = [{ format: 'r32uint' }, { format: 'r32float' }, { format: 'r32uint' }];
 
 export interface UnboundedPickPipelines {
   flatPipeline: GPURenderPipeline;
@@ -109,6 +109,7 @@ export function createUnboundedPickPipelines(device: GPUDevice): UnboundedPickPi
           attributes: [
             { shaderLocation: 2, offset: 0, format: 'float32x3' },
             { shaderLocation: 3, offset: 12, format: 'float32x3' },
+            { shaderLocation: 4, offset: 24, format: 'uint32' },
             { shaderLocation: 5, offset: 28, format: 'uint32' },
           ],
         },
@@ -124,7 +125,7 @@ export function createUnboundedPickPipelines(device: GPUDevice): UnboundedPickPi
 export interface UnboundedPickPassResources extends UnboundedPickPipelines {
   device: GPUDevice;
   uBuf: GPUBuffer;
-  targets: { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number };
+  targets: { color: GPUTexture; depthColor: GPUTexture; modelColor: GPUTexture; depth: GPUTexture; width: number; height: number };
   scratch: Float32Array;
   scratchU32: Uint32Array;
 }
@@ -159,6 +160,7 @@ export function encodeUnboundedPickPass(
     res.scratch.set(vp, 0);
     if (tryPackRteDrawableDelta(hlodBoxes.origin, cam, res.scratch, 16)) {
       packUnboundedClipUniforms(clip, cam, res.scratch, res.scratchU32);
+      res.scratchU32[27] = hlodBoxes.pickModelIndex >>> 0;
       res.device.queue.writeBuffer(res.uBuf, 0, res.scratch);
       hlodValid = true;
     }
@@ -170,6 +172,7 @@ export function encodeUnboundedPickPass(
     res.scratch.set(vp, 0);
     if (!tryPackRteDrawableDelta(tile.originYup, cam, res.scratch, 16)) continue;
     packUnboundedClipUniforms(clip, cam, res.scratch, res.scratchU32);
+    res.scratchU32[27] = tile.modelIndex >>> 0;
     const slot = drawableTiles.length + 1;
     res.device.queue.writeBuffer(res.uBuf, slot * UNBOUNDED_UNIFORM_STRIDE, res.scratch);
     drawableTiles.push({ tile, slot });
@@ -181,6 +184,7 @@ export function encodeUnboundedPickPass(
     colorAttachments: [
       { view: res.targets.color.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
       { view: res.targets.depthColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+      { view: res.targets.modelColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
     ],
     depthStencilAttachment: {
       view: shared ? shared.depthView : res.targets.depth.createView(),
@@ -280,24 +284,26 @@ export function resolvePointPickFromPlanes(
 ): { expressId: number; modelIndex: number; worldXYZ?: { x: number; y: number; z: number } } | null {
   const mappedIds = new Uint32Array(rawBuf, 0, rh * 64);
   const mappedDepths = new Float32Array(rawBuf, planeBytes, rh * 64);
+  const mappedModels = new Uint32Array(rawBuf, planeBytes * 2, rh * 64);
   const cx = px - x0, cy = py - y0;
-  let bestId = 0, bestDist = Infinity, bestDepth = 0, bestPx = px, bestPy = py;
+  let bestId = 0, bestModel = 0, bestDist = Infinity, bestDepth = 0, bestPx = px, bestPy = py;
   for (let dy = 0; dy < rh; dy++) {
     for (let dx = 0; dx < rw; dx++) {
-      const raw = mappedIds[dy * 64 + dx]! >>> 0;
+      const idx = dy * 64 + dx;
+      const raw = mappedIds[idx]! >>> 0;
       if (raw === 0) continue;
       if ((hiddenIds && hiddenIds.has(raw)) || (isolatedIds && !isolatedIds.has(raw))) continue;
       const d = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
       if (d < bestDist) {
-        bestDist = d; bestId = raw; bestDepth = mappedDepths[dy * 64 + dx]!;
-        bestPx = x0 + dx; bestPy = y0 + dy;
+        bestDist = d; bestId = raw; bestModel = mappedModels[idx]! >>> 0;
+        bestDepth = mappedDepths[idx]!; bestPx = x0 + dx; bestPy = y0 + dy;
       }
     }
   }
   if (bestId === 0) return null;
   const vp = snapshot.getViewProjection().m;
   const worldXYZ = restoreRtePickWorld(unprojectPickSample(vp, bestPx, bestPy, width, height, bestDepth), snapshot) ?? undefined;
-  return worldXYZ ? { expressId: bestId, modelIndex: 0, worldXYZ } : { expressId: bestId, modelIndex: 0 };
+  return worldXYZ ? { expressId: bestId, modelIndex: bestModel, worldXYZ } : { expressId: bestId, modelIndex: bestModel };
 }
 
 /** Copy mapped `r32uint` pick-rect samples into an owned array, zeroing hidden, non-isolated, or occluded pixels. */

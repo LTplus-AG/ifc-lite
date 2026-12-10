@@ -80,6 +80,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   private readonly hlodBoxes: UnboundedHlodBoxes;
   private readonly picker: UnboundedTilePicker;
   private readonly productBudgetBytes: number;
+  private readonly defaultModelIndex: number;
   private readonly tiles = new Map<number, ResidentUnboundedTile>();
   /** Same-ID replacements held until queued uploads drain AND WebGPU productBuffer verification succeeds. */
   private readonly stagedTiles = new Map<number, ResidentUnboundedTile>();
@@ -97,8 +98,9 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     console.error('[unbounded][WebGPU]', (ev as GPUUncapturedErrorEvent).error?.message ?? String(ev));
   };
 
-  constructor(device: GPUDevice, opts?: { tilePoolBytes?: number; protoPoolBytes?: number; productBudgetBytes?: number }) {
+  constructor(device: GPUDevice, opts?: { tilePoolBytes?: number; protoPoolBytes?: number; productBudgetBytes?: number; modelIndex?: number }) {
     this.device = device;
+    this.defaultModelIndex = (opts?.modelIndex ?? 0) >>> 0;
     const poolUsage = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST;
     const onDrained = () => {
       if (this.destroyed) return;
@@ -191,6 +193,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
       device: this.device, tilePool: this.tilePool, protos: this.protos, vis: this.gpuVis,
       visibilityVersion: this.gpuVisVersion, frameCounter: this.frameCounter,
       currentProductBytes: this.products.totalBytes, productBudgetBytes: this.productBudgetBytes,
+      defaultModelIndex: this.defaultModelIndex,
       requestEviction: (needPool, needProd, protectId) => {
         while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
         while (needProd > 0 && this.products.retiringBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }
@@ -313,7 +316,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     const allowHlod = this.baseVis.isolatedIds === null && stage !== 'transparent';
     const hlodDrawn = allowHlod ? this.hlodBoxes.sync(readyIds) : 0;
     const hasStageWork = stage === 'transparent'
-      ? readyTiles.some((t) => t.transparentPages.length > 0)
+      ? readyTiles.some((t) => t.transparentPages.length > 0 || t.instancedGroups.some((g) => g.transparent))
       : (readyTiles.length > 0 || hlodDrawn > 0);
     if (!hasStageWork) {
       if (input.resolveTarget) beginUnboundedRenderPass(input).end();
@@ -346,7 +349,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     this.syncGpuVisibility(capturedVis);
     const { readyTiles, readyIds } = this.collectReadyTilesForCurrentVis();
     const allowHlod = capturedVis.isolatedIds === null;
-    if (allowHlod) this.hlodBoxes.syncPick(readyIds, capturedVis.hiddenIds);
+    if (allowHlod) this.hlodBoxes.syncPick(readyIds, capturedVis.hiddenIds, this.defaultModelIndex);
     if (readyTiles.length === 0 && (!allowHlod || this.hlodBoxes.drawnPickBoxes === 0)) return null;
     return { readyTiles, allowHlod, hiddenIds: capturedVis.hiddenIds, isolatedIds: capturedVis.isolatedIds };
   }

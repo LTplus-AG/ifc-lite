@@ -19,7 +19,7 @@ struct TileFrameUniforms {
   rteViewProj: mat4x4<f32>,
   deltaHigh: vec4<f32>,
   deltaLow: vec4<f32>,
-  tileMeta: vec4<u32>, // x = clipPlaneCount (0..5), y = selectedExpressId, z = clipBoxEnabled, w = reserved
+  tileMeta: vec4<u32>, // x = clipPlaneCount (0..5), y = selectedExpressId, z = clipBoxEnabled, w = modelIndex (0xFFFFFFFF => per-box HLOD)
   clipPlanes: array<vec4<f32>, 5>,
   clipBoxMin: vec4<f32>,
   clipBoxMax: vec4<f32>,
@@ -247,6 +247,7 @@ const PICK_FS_OUT = /* wgsl */ `
 struct PickFsOut {
   @location(0) id: u32,
   @location(1) depth: f32,
+  @location(2) modelIndex: u32,
 };
 `;
 
@@ -296,7 +297,7 @@ fn vs_main(v: VsIn) -> VsOut {
 @fragment
 fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
-  return PickFsOut(f.rawExpressId, f.clipPos.z);
+  return PickFsOut(f.rawExpressId, f.clipPos.z, u.tileMeta.w);
 }
 `;
 
@@ -346,7 +347,7 @@ fn vs_main(v: VsIn) -> VsOut {
 @fragment
 fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
-  return PickFsOut(f.rawExpressId, f.clipPos.z);
+  return PickFsOut(f.rawExpressId, f.clipPos.z, u.tileMeta.w);
 }
 `;
 
@@ -360,6 +361,7 @@ struct VsIn {
   @location(0) unitPos: vec3<f32>,
   @location(2) boxMin: vec3<f32>,
   @location(3) boxMax: vec3<f32>,
+  @location(4) boxModelIndex: u32,
   @location(5) sampleProductId: u32,
 };
 
@@ -367,6 +369,7 @@ struct VsOut {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) @interpolate(flat) rawExpressId: u32,
   @location(1) eyePos: vec3<f32>,
+  @location(2) @interpolate(flat) modelIndex: u32,
 };
 
 @vertex
@@ -377,12 +380,13 @@ fn vs_main(v: VsIn) -> VsOut {
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   out.rawExpressId = v.sampleProductId;
   out.eyePos = eyePos;
+  out.modelIndex = select(u.tileMeta.w, v.boxModelIndex, u.tileMeta.w == 0xFFFFFFFFu);
   return out;
 }
 
 @fragment
 fn fs_main(f: VsOut) -> PickFsOut {
   if (isClipped(f.eyePos, false)) { discard; }
-  return PickFsOut(f.rawExpressId, f.clipPos.z);
+  return PickFsOut(f.rawExpressId, f.clipPos.z, f.modelIndex);
 }
 `;

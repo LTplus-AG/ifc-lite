@@ -164,11 +164,12 @@ export function recordUnboundedPassDraws(
     if (uniformOnlyBg) {
       pass.setPipeline(pipes.instanced);
       for (const { tile, slot } of drawableTiles) {
-        if (tile.instancedGroups.length === 0) continue;
-        pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
+        let bound = false;
         for (const grp of tile.instancedGroups) {
+          if (grp.transparent) continue;
           const proto = prototypes.get(grp.protoKey);
           if (!proto) continue;
+          if (!bound) { pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]); bound = true; }
           pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
           pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
           pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
@@ -182,20 +183,44 @@ export function recordUnboundedPassDraws(
   }
   if (stage !== 'opaque') {
     const transTiles = drawableTiles
-      .filter(({ tile }) => Boolean(tile.productBuffer) && tile.transparentPages.length > 0)
+      .filter(({ tile }) => (Boolean(tile.productBuffer) && tile.transparentPages.length > 0)
+        || (Boolean(uniformOnlyBg) && tile.instancedGroups.some((g) => g.transparent)))
       .map((entry) => ({ ...entry, depth: eye && vp ? tileCameraDepthKey(entry.tile, eye, vp) : { ndcZ: 0, distSq: 0 } }));
     if (eye && vp && transTiles.length > 1) {
       transTiles.sort((a, b) => (a.depth.ndcZ - b.depth.ndcZ) || (b.depth.distSq - a.depth.distSq) || (a.tile.tileId - b.tile.tileId));
     }
-    pass.setPipeline(pipes.flatTransparent);
+    let activeTransPipe: GPURenderPipeline | null = null;
     for (const { tile, slot } of transTiles) {
-      pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
-      for (const p of tile.transparentPages) {
-        pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-        pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-        pass.drawIndexed(p.indexCount);
-        drawCalls++;
-        triangles += Math.floor(p.indexCount / 3);
+      if (tile.productBuffer && tile.transparentPages.length > 0) {
+        if (activeTransPipe !== pipes.flatTransparent) { pass.setPipeline(pipes.flatTransparent); activeTransPipe = pipes.flatTransparent; }
+        pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
+        for (const p of tile.transparentPages) {
+          pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
+          pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
+          pass.drawIndexed(p.indexCount);
+          drawCalls++;
+          triangles += Math.floor(p.indexCount / 3);
+        }
+      }
+      if (uniformOnlyBg) {
+        let bound = false;
+        for (const grp of tile.instancedGroups) {
+          if (!grp.transparent) continue;
+          const proto = prototypes.get(grp.protoKey);
+          if (!proto) continue;
+          if (activeTransPipe !== pipes.instancedTransparent) {
+            pass.setPipeline(pipes.instancedTransparent);
+            activeTransPipe = pipes.instancedTransparent;
+          }
+          if (!bound) { pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]); bound = true; }
+          pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
+          pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
+          pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
+          pass.setIndexBuffer(proto.ib.buffer, 'uint32', proto.ib.byteOffset, proto.ib.byteLength);
+          pass.drawIndexed(proto.indexCount, grp.instanceCount);
+          drawCalls++;
+          triangles += proto.triangles * grp.instanceCount;
+        }
       }
     }
   }

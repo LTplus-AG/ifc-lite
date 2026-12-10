@@ -20,6 +20,7 @@ export interface UnboundedPipelines {
   flatOpaque: GPURenderPipeline;
   flatTransparent: GPURenderPipeline;
   instanced: GPURenderPipeline;
+  instancedTransparent: GPURenderPipeline;
   hlod: GPURenderPipeline;
   flatLayout: GPUBindGroupLayout;
   uniformOnlyLayout: GPUBindGroupLayout;
@@ -65,63 +66,64 @@ export function createUnboundedPipelines(
     depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: 'greater' },
     multisample: { count: sampleCount },
   });
+  const alphaBlend: GPUBlendState = {
+    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+  };
   const flatTransparent = device.createRenderPipeline({
     label: 'unbounded-flat-transparent',
     layout: device.createPipelineLayout({ bindGroupLayouts: [flatLayout] }),
     vertex: { module: flatMod, entryPoint: 'vs_main', buffers: flatVerts },
-    fragment: {
-      module: flatMod,
-      entryPoint: 'fs_main',
-      targets: [{
-        format: colorFormat,
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-        },
-      }],
-    },
+    fragment: { module: flatMod, entryPoint: 'fs_main', targets: [{ format: colorFormat, blend: alphaBlend }] },
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: 'greater' },
     multisample: { count: sampleCount },
   });
 
   const instMod = device.createShaderModule({ label: 'unbounded-inst', code: UNBOUNDED_INSTANCED_WGSL });
-  const instanced = device.createRenderPipeline({
-    label: 'unbounded-instanced',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [uniformOnlyLayout] }),
-    vertex: {
-      module: instMod,
-      entryPoint: 'vs_main',
-      buffers: [
-        {
-          arrayStride: 16,
-          stepMode: 'vertex',
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: 'float32x3' },
-            { shaderLocation: 1, offset: 12, format: 'uint32' },
-          ],
-        },
-        {
-          arrayStride: UNBOUNDED_INSTANCE_STRIDE,
-          stepMode: 'instance',
-          attributes: [
-            { shaderLocation: 2, offset: 0, format: 'float32x4' },
-            { shaderLocation: 3, offset: 16, format: 'float32x4' },
-            { shaderLocation: 4, offset: 32, format: 'float32x4' },
-            { shaderLocation: 5, offset: 48, format: 'uint32' },
-            { shaderLocation: 6, offset: 52, format: 'uint32' },
-          ],
-        },
-        {
-          arrayStride: 4,
-          stepMode: 'instance',
-          attributes: [{ shaderLocation: 7, offset: 0, format: 'uint32' }],
-        },
+  const instVerts: GPUVertexBufferLayout[] = [
+    {
+      arrayStride: 16,
+      stepMode: 'vertex',
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x3' },
+        { shaderLocation: 1, offset: 12, format: 'uint32' },
       ],
     },
+    {
+      arrayStride: UNBOUNDED_INSTANCE_STRIDE,
+      stepMode: 'instance',
+      attributes: [
+        { shaderLocation: 2, offset: 0, format: 'float32x4' },
+        { shaderLocation: 3, offset: 16, format: 'float32x4' },
+        { shaderLocation: 4, offset: 32, format: 'float32x4' },
+        { shaderLocation: 5, offset: 48, format: 'uint32' },
+        { shaderLocation: 6, offset: 52, format: 'uint32' },
+      ],
+    },
+    {
+      arrayStride: 4,
+      stepMode: 'instance',
+      attributes: [{ shaderLocation: 7, offset: 0, format: 'uint32' }],
+    },
+  ];
+  const instLayout = device.createPipelineLayout({ bindGroupLayouts: [uniformOnlyLayout] });
+  const instanced = device.createRenderPipeline({
+    label: 'unbounded-instanced',
+    layout: instLayout,
+    vertex: { module: instMod, entryPoint: 'vs_main', buffers: instVerts },
     fragment: { module: instMod, entryPoint: 'fs_main', targets: [{ format: colorFormat }] },
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: 'greater' },
+    multisample: { count: sampleCount },
+  });
+  const instancedTransparent = device.createRenderPipeline({
+    label: 'unbounded-instanced-transparent',
+    layout: instLayout,
+    vertex: { module: instMod, entryPoint: 'vs_main', buffers: instVerts },
+    fragment: { module: instMod, entryPoint: 'fs_main', targets: [{ format: colorFormat, blend: alphaBlend }] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: 'greater' },
     multisample: { count: sampleCount },
   });
 
@@ -158,5 +160,5 @@ export function createUnboundedPipelines(
     multisample: { count: sampleCount },
   });
 
-  return { key, flatOpaque, flatTransparent, instanced, hlod, flatLayout, uniformOnlyLayout };
+  return { key, flatOpaque, flatTransparent, instanced, instancedTransparent, hlod, flatLayout, uniformOnlyLayout };
 }

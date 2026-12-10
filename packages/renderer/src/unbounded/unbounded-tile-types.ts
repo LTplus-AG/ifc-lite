@@ -34,6 +34,8 @@ export interface UnboundedInstancedGroupPayload {
 
 export interface UnboundedTilePayload {
   tileId: number;
+  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). */
+  modelIndex?: number;
   originYup: readonly [number, number, number];
   boundsMin: readonly [number, number, number];
   boundsMax: readonly [number, number, number];
@@ -49,6 +51,8 @@ export interface UnboundedTilePayload {
 
 export interface UnboundedHlodBoxRecord {
   tileId: number;
+  /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). */
+  modelIndex?: number;
   min: readonly [number, number, number];
   max: readonly [number, number, number];
   rgba8: number;
@@ -69,6 +73,8 @@ export interface ResidentInstancedGroupGpu {
   /** CPU copy of per-instance expressIds (4 B/instance) for O(tile) visibility updates without re-meshing. */
   expressIds: Uint32Array;
   instanceCount: number;
+  /** True when instances in this group carry alpha < 255 and require alpha-blended transparent draws. */
+  transparent: boolean;
 }
 
 export interface SharedPrototypeGpu {
@@ -86,6 +92,7 @@ export interface SharedPrototypeGpu {
 
 export interface ResidentUnboundedTile {
   tileId: number;
+  modelIndex: number;
   originYup: readonly [number, number, number];
   boundsMin: readonly [number, number, number];
   boundsMax: readonly [number, number, number];

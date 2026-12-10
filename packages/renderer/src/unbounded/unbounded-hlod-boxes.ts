@@ -48,6 +48,7 @@ export class UnboundedHlodBoxes {
   private pickInstCap = 0;
   private pickDrawCount = 0;
   private useDedicatedPickBuf = false;
+  private pickUniformModelIndex = 0;
   private destroyed = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
@@ -94,6 +95,11 @@ export class UnboundedHlodBoxes {
 
   get drawnPickBoxes(): number {
     return this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount;
+  }
+
+  /** Uniform `modelIndex` for HLOD pick draws, or `0xFFFFFFFF` when per-box `modelIndex` lives in `pickInstBuf`. */
+  get pickModelIndex(): number {
+    return this.pickUniformModelIndex;
   }
 
   getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
@@ -170,27 +176,34 @@ export class UnboundedHlodBoxes {
     return n;
   }
 
-  /** Sync pick-only HLOD instances, excluding unsampled (id=0) and hidden boxes from pick depth while preserving color proxies. */
-  syncPick(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null): number {
+  /** Sync pick-only HLOD instances, excluding unsampled (id=0) and hidden boxes from pick depth while preserving per-box modelIndex. */
+  syncPick(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null, defaultModelIndex = 0): number {
     this.sync(residentTileIds);
     if (this.drawCount === 0) {
       this.useDedicatedPickBuf = false;
       this.pickDrawCount = 0;
+      this.pickUniformModelIndex = defaultModelIndex >>> 0;
       return 0;
     }
     let needsFilteredPickBuf = false;
+    let firstModelIndex: number | null = null;
+    let mixedModels = false;
     for (let i = 0; i < this.boxes.length; i++) {
       const b = this.boxes[i]!;
       if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
       const sid = (b.sampleProductId ?? 0) >>> 0;
       if (sid === 0 || (hiddenIds !== null && hiddenIds.has(sid))) {
         needsFilteredPickBuf = true;
-        break;
+        continue;
       }
+      const mi = (b.modelIndex ?? defaultModelIndex) >>> 0;
+      if (firstModelIndex === null) firstModelIndex = mi;
+      else if (firstModelIndex !== mi) { mixedModels = true; needsFilteredPickBuf = true; }
     }
     if (!needsFilteredPickBuf) {
       this.useDedicatedPickBuf = false;
       this.pickDrawCount = this.drawCount;
+      this.pickUniformModelIndex = (firstModelIndex ?? defaultModelIndex) >>> 0;
       return this.drawCount;
     }
     const [ox, oy, oz] = this.originYup;
@@ -206,12 +219,13 @@ export class UnboundedHlodBoxes {
       const base = n * 8;
       f32[base] = b.min[0] - ox; f32[base + 1] = b.min[1] - oy; f32[base + 2] = b.min[2] - oz;
       f32[base + 3] = b.max[0] - ox; f32[base + 4] = b.max[1] - oy; f32[base + 5] = b.max[2] - oz;
-      u32[base + 6] = b.rgba8 >>> 0;
+      u32[base + 6] = (b.modelIndex ?? defaultModelIndex) >>> 0;
       u32[base + 7] = sid;
       n++;
     }
     this.useDedicatedPickBuf = true;
     this.pickDrawCount = n;
+    this.pickUniformModelIndex = mixedModels ? 0xffffffff : (firstModelIndex ?? defaultModelIndex) >>> 0;
     if (n === 0) return 0;
     if (!this.pickInstBuf || this.pickInstCap < n) {
       this.pickInstBuf?.destroy();

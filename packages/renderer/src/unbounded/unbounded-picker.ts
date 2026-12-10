@@ -46,7 +46,7 @@ export class UnboundedTilePicker {
   private readonly pipes: UnboundedPickPipelines;
   private uniformBuf: GPUBuffer | null = null;
   private uniformSlots = 0;
-  private targets: { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
+  private targets: { color: GPUTexture; depthColor: GPUTexture; modelColor: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
   private readbackBuf: GPUBuffer;
   private readonly activeRectBufs = new Map<GPUBuffer, number>();
   private activeRectReadbackBytes = 0;
@@ -60,14 +60,14 @@ export class UnboundedTilePicker {
     this.pipes = createUnboundedPickPipelines(device);
     this.readbackBuf = device.createBuffer({
       label: 'unbounded-pick-readback',
-      size: PICK_READBACK_PLANE_BYTES * 2,
+      size: PICK_READBACK_PLANE_BYTES * 3,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
   }
 
   getResidentGpuBytes(): number {
     let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size) + this.activeRectReadbackBytes;
-    if (this.targets) bytes += this.targets.width * this.targets.height * 12;
+    if (this.targets) bytes += this.targets.width * this.targets.height * 16;
     return bytes;
   }
 
@@ -88,22 +88,13 @@ export class UnboundedTilePicker {
     const width = Math.max(1, exactSize ? Math.round(w) : Math.min(MAX_PICK_DIM, Math.round(w)));
     const height = Math.max(1, exactSize ? Math.round(h) : Math.min(MAX_PICK_DIM, Math.round(h)));
     if (this.targets && this.targets.width === width && this.targets.height === height) return this.targets;
-    this.targets?.color.destroy();
-    this.targets?.depthColor.destroy();
-    this.targets?.depth.destroy();
+    this.targets?.color.destroy(); this.targets?.depthColor.destroy(); this.targets?.modelColor.destroy(); this.targets?.depth.destroy();
+    const colorUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
     this.targets = {
-      color: this.device.createTexture({
-        label: 'unbounded-pick-id', size: { width, height }, format: 'r32uint',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-      }),
-      depthColor: this.device.createTexture({
-        label: 'unbounded-pick-z', size: { width, height }, format: 'r32float',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-      }),
-      depth: this.device.createTexture({
-        label: 'unbounded-pick-depth', size: { width, height }, format: 'depth32float',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT,
-      }),
+      color: this.device.createTexture({ label: 'unbounded-pick-id', size: { width, height }, format: 'r32uint', usage: colorUsage }),
+      depthColor: this.device.createTexture({ label: 'unbounded-pick-z', size: { width, height }, format: 'r32float', usage: colorUsage }),
+      modelColor: this.device.createTexture({ label: 'unbounded-pick-model', size: { width, height }, format: 'r32uint', usage: colorUsage }),
+      depth: this.device.createTexture({ label: 'unbounded-pick-depth', size: { width, height }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }),
       width, height,
     };
     return this.targets;
@@ -163,23 +154,17 @@ export class UnboundedTilePicker {
 
       const x0 = Math.max(0, px - 2), y0 = Math.max(0, py - 2);
       const rw = Math.min(5, targets.width - x0), rh = Math.min(5, targets.height - y0);
-      encoder.copyTextureToBuffer(
-        { texture: targets.color, origin: { x: x0, y: y0, z: 0 } },
-        { buffer: this.readbackBuf, offset: 0, bytesPerRow: 256, rowsPerImage: rh },
-        { width: rw, height: rh, depthOrArrayLayers: 1 },
-      );
-      encoder.copyTextureToBuffer(
-        { texture: targets.depthColor, origin: { x: x0, y: y0, z: 0 } },
-        { buffer: this.readbackBuf, offset: PICK_READBACK_PLANE_BYTES, bytesPerRow: 256, rowsPerImage: rh },
-        { width: rw, height: rh, depthOrArrayLayers: 1 },
-      );
+      const ext = { width: rw, height: rh, depthOrArrayLayers: 1 };
+      encoder.copyTextureToBuffer({ texture: targets.color, origin: { x: x0, y: y0, z: 0 } }, { buffer: this.readbackBuf, offset: 0, bytesPerRow: 256, rowsPerImage: rh }, ext);
+      encoder.copyTextureToBuffer({ texture: targets.depthColor, origin: { x: x0, y: y0, z: 0 } }, { buffer: this.readbackBuf, offset: PICK_READBACK_PLANE_BYTES, bytesPerRow: 256, rowsPerImage: rh }, ext);
+      encoder.copyTextureToBuffer({ texture: targets.modelColor, origin: { x: x0, y: y0, z: 0 } }, { buffer: this.readbackBuf, offset: PICK_READBACK_PLANE_BYTES * 2, bytesPerRow: 256, rowsPerImage: rh }, ext);
       this.device.queue.submit([encoder.finish()]);
 
       await this.readbackBuf.mapAsync(GPUMapMode.READ);
       try {
         if (this.destroyed || getEpoch() !== startEpoch) return null;
         return resolvePointPickFromPlanes(
-          this.readbackBuf.getMappedRange(0, PICK_READBACK_PLANE_BYTES * 2),
+          this.readbackBuf.getMappedRange(0, PICK_READBACK_PLANE_BYTES * 3),
           PICK_READBACK_PLANE_BYTES, x0, y0, px, py, rw, rh, targets.width, targets.height,
           snapshot, prep.hiddenIds, prep.isolatedIds,
         );
@@ -393,7 +378,7 @@ export class UnboundedTilePicker {
     this.activeRectBufs.clear();
     this.activeRectReadbackBytes = 0;
     this.uniformBuf?.destroy(); this.uniformBuf = null;
-    this.targets?.color.destroy(); this.targets?.depthColor.destroy(); this.targets?.depth.destroy();
+    this.targets?.color.destroy(); this.targets?.depthColor.destroy(); this.targets?.modelColor.destroy(); this.targets?.depth.destroy();
     this.targets = null;
     this.readbackBuf.destroy();
   }

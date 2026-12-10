@@ -81,6 +81,7 @@ function projectRte(
 function rasterizePickTriangle(
   idTex: FakeTexture,
   zTex: FakeTexture,
+  modelTex: FakeTexture | undefined,
   depthBuf: Float32Array,
   vp: Float32Array,
   uF32: Float32Array,
@@ -89,6 +90,7 @@ function rasterizePickTriangle(
   e1: readonly [number, number, number],
   e2: readonly [number, number, number],
   expressId: number,
+  modelIndex: number,
   sectionExempt: boolean,
 ): void {
   const n0 = projectRte(vp, e0), n1 = projectRte(vp, e1), n2 = projectRte(vp, e2);
@@ -125,6 +127,7 @@ function rasterizePickTriangle(
         depthBuf[idx] = ndcZ;
         idTex.u32[idx] = expressId >>> 0;
         zTex.f32[idx] = ndcZ;
+        if (modelTex) modelTex.u32[idx] = modelIndex >>> 0;
       }
     }
   }
@@ -224,11 +227,13 @@ function createFakeGpuDevice(opts?: {
 
           const idTex = (atts[0]?.view as FakeTextureView | undefined)?.texture;
           const zTex = (atts[1]?.view as FakeTextureView | undefined)?.texture;
+          const modelTex = (atts[2]?.view as FakeTextureView | undefined)?.texture;
           const depthTex = (desc.depthStencilAttachment?.view as FakeTextureView | undefined)?.texture;
           const isPickPass = idTex?.format === 'r32uint' && zTex?.format === 'r32float' && depthTex?.format === 'depth32float';
           if (isPickPass) {
             if (atts[0]?.loadOp === 'clear') idTex.u32.fill(0);
             if (atts[1]?.loadOp === 'clear') zTex.f32.fill(0);
+            if (atts[2]?.loadOp === 'clear' && modelTex) modelTex.u32.fill(0);
             if (desc.depthStencilAttachment?.depthLoadOp === 'clear') depthTex.f32.fill(desc.depthStencilAttachment.depthClearValue ?? 0);
           }
 
@@ -291,7 +296,7 @@ function createFakeGpuDevice(opts?: {
                     vDv.getFloat32(vb.offset + vi * 20 + 4, true) + u.delta[1],
                     vDv.getFloat32(vb.offset + vi * 20 + 8, true) + u.delta[2],
                   ];
-                  rasterizePickTriangle(idTex, zTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(i0), vtx(i1), vtx(i2), expressId, (flags & 4) !== 0);
+                  rasterizePickTriangle(idTex, zTex, modelTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(i0), vtx(i1), vtx(i2), expressId, u.uU32[27]! >>> 0, (flags & 4) !== 0);
                 }
               } else if (curPipe === 'unbounded-pick-inst-pipe') {
                 const vb0 = curVbs.get(0), vb1 = curVbs.get(1), vb2 = curVbs.get(2);
@@ -318,7 +323,7 @@ function createFakeGpuDevice(opts?: {
                     ];
                   };
                   for (let t = 0; t + 2 < indexCount; t += 3) {
-                    rasterizePickTriangle(idTex, zTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(readIdx(t)), vtx(readIdx(t + 1)), vtx(readIdx(t + 2)), expressId, (flags & 4) !== 0);
+                    rasterizePickTriangle(idTex, zTex, modelTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(readIdx(t)), vtx(readIdx(t + 1)), vtx(readIdx(t + 2)), expressId, u.uU32[27]! >>> 0, (flags & 4) !== 0);
                   }
                 }
               } else if (curPipe === 'unbounded-pick-hlod-pipe') {
@@ -341,8 +346,9 @@ function createFakeGpuDevice(opts?: {
                       mn[2]! + (mx[2]! - mn[2]!) * uz + u.delta[2],
                     ];
                   };
+                  const boxModel = (u.uU32[27]! >>> 0) === 0xffffffff ? bDv.getUint32(base + 24, true) : (u.uU32[27]! >>> 0);
                   for (let t = 0; t + 2 < indexCount; t += 3) {
-                    rasterizePickTriangle(idTex, zTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(readIdx(t)), vtx(readIdx(t + 1)), vtx(readIdx(t + 2)), sampleId, false);
+                    rasterizePickTriangle(idTex, zTex, modelTex, depthTex.f32, u.vp, u.uF32, u.uU32, vtx(readIdx(t)), vtx(readIdx(t + 1)), vtx(readIdx(t + 2)), sampleId, boxModel, false);
                   }
                 }
               }
@@ -433,7 +439,7 @@ function makeProtoTriangleBytes(offsetX = 0): Uint8Array {
   return new Uint8Array(buf);
 }
 
-function makeInstanceBytes(expressIds: number[], zOffsets?: number[]): Uint8Array {
+function makeInstanceBytes(expressIds: number[], zOffsets?: number[], rgba8s?: number[]): Uint8Array {
   const buf = new ArrayBuffer(expressIds.length * UNBOUNDED_INSTANCE_STRIDE);
   const f32 = new Float32Array(buf);
   const dv = new DataView(buf);
@@ -443,7 +449,7 @@ function makeInstanceBytes(expressIds: number[], zOffsets?: number[]): Uint8Arra
     f32[baseF + 5] = 1;
     f32[baseF + 10] = 1;
     f32[baseF + 11] = zOffsets?.[i] ?? 0;
-    dv.setUint32(i * UNBOUNDED_INSTANCE_STRIDE + 48, 0xff4488cc, true);
+    dv.setUint32(i * UNBOUNDED_INSTANCE_STRIDE + 48, (rgba8s?.[i] ?? 0xff4488cc) >>> 0, true);
     dv.setUint32(i * UNBOUNDED_INSTANCE_STRIDE + 52, expressIds[i]! >>> 0, true);
   }
   return new Uint8Array(buf);
@@ -2255,5 +2261,145 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.deepEqual([...await runSharedRect(undefined)], []);
 
     layer.destroy();
+  });
+
+  it('routes translucent instanced records to alpha-blended instancedTransparent without depth writes (#13178)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const proto = {
+      repMapId: 77, hashLo: 0x11, hashHi: 0x22,
+      vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+      localBounds: Float32Array.from([-2, -2, 0, 2, 2, 0]),
+    };
+    // Tile 1 mixes an opaque instance (alpha=255) and a translucent instance (alpha=128) in the same group;
+    // Tile 2 carries ONLY a translucent instance (no transparentPages) at a nearer z=15.
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(1, { originYup: [0, 0, 5], emptyFlat: true, productIds: [] }),
+      prototypes: [proto],
+      instancedGroups: [{
+        repMapId: 77, protoKey: 0, hashLo: 0x11, hashHi: 0x22,
+        instances: makeInstanceBytes([101, 102], [0, 0], [0xff336699, 0x80aabbcc]),
+      }],
+      instanceCount: 2,
+    }), true);
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(2, { originYup: [0, 0, 15], emptyFlat: true, productIds: [] }),
+      prototypes: [],
+      instancedGroups: [{
+        repMapId: 77, protoKey: 0, hashLo: 0x11, hashHi: 0x22,
+        instances: makeInstanceBytes([201], [0], [0x80ddeeff]),
+      }],
+      instanceCount: 1,
+    }), true);
+
+    const snap = makeCameraFrame([0, 0, 20]);
+    const baseEnc = (stage: 'opaque' | 'transparent' | 'all') => ({
+      device: fake.device, encoder: fake.device.createCommandEncoder(),
+      colorView: { label: 'c' } as unknown as GPUTextureView,
+      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
+      sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
+      selectedExpressId: null, stage,
+    });
+
+    // Opaque stage draws ONLY the opaque instance (1 instance) via depth-writing `unbounded-instanced`.
+    const opStart = fake.passes.length;
+    const opRes = layer.encode(baseEnc('opaque'));
+    assert.equal(opRes.drawCalls, 1);
+    assert.deepEqual(fake.passes[opStart]!.draws, [{ indexCount: 3, instanceCount: 1 }]);
+    assert.ok(fake.passes[opStart]!.pipelines.includes('unbounded-instanced'));
+    assert.ok(!fake.passes[opStart]!.pipelines.includes('unbounded-instanced-transparent'));
+
+    // Verify pipeline states directly: opaque writes depth without blend; transparent blends without depth write.
+    const opaquePipeDesc = fake.pipelineDescs.find((p) => p.label === 'unbounded-instanced');
+    const transPipeDesc = fake.pipelineDescs.find((p) => p.label === 'unbounded-instanced-transparent');
+    assert.ok(opaquePipeDesc && transPipeDesc);
+    assert.equal(opaquePipeDesc.depthStencil?.depthWriteEnabled, true);
+    assert.equal((opaquePipeDesc.fragment?.targets as GPUColorTargetState[])[0]?.blend, undefined);
+    assert.equal(transPipeDesc.depthStencil?.depthWriteEnabled, false);
+    assert.equal((transPipeDesc.fragment?.targets as GPUColorTargetState[])[0]?.blend?.color?.srcFactor, 'src-alpha');
+
+    // Transparent stage draws BOTH translucent instances (tile 1 far first, then tile 2 near) via `unbounded-instanced-transparent`.
+    const trStart = fake.passes.length;
+    const trRes = layer.encode(baseEnc('transparent'));
+    assert.equal(trRes.drawCalls, 2);
+    assert.deepEqual(fake.passes[trStart]!.pipelines, ['unbounded-instanced-transparent']);
+    assert.deepEqual(fake.passes[trStart]!.draws, [
+      { indexCount: 3, instanceCount: 1 },
+      { indexCount: 3, instanceCount: 1 },
+    ]);
+    // Far tile 1's instance slice was allocated BEFORE near tile 2's instance slice, so back-to-front draws smaller offset first.
+    const slot1Vbs = fake.passes[trStart]!.vertexBuffers.filter((v) => v.slot === 1);
+    assert.ok(slot1Vbs[0]!.offset < slot1Vbs[1]!.offset, 'far translucent instanced tile (1) must draw before near tile (2)');
+
+    // Translucent instances remain pickable (nearer tile 2 wins at center pixel).
+    const hit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(hit?.expressId, 201);
+    layer.destroy();
+  });
+
+  it('preserves per-tile and per-HLOD modelIndex across federated picks (#13178)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+
+    // 1. Flat tiles from model 0 (farther z=8) and model 1 (nearer z=12) sharing expressId 42: nearer model 1 wins with modelIndex=1!
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(1, { originYup: [0, 0, 8], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 0,
+    }), true);
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(2, { originYup: [0, 0, 12], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) }),
+      modelIndex: 1,
+    }), true);
+    const flatHit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(flatHit?.expressId, 42);
+    assert.equal(flatHit?.modelIndex, 1, 'pick must report owning modelIndex=1 instead of hardcoding 0');
+
+    // Evict tile 2 -> model 0's tile 1 is exposed and reports modelIndex=0.
+    layer.evictTile(2);
+    const model0Hit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(model0Hit?.expressId, 42);
+    assert.equal(model0Hit?.modelIndex, 0);
+
+    // 2. Instanced tile from model 2 in front of model 0 reports modelIndex=2.
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(3, { originYup: [0, 0, 14], emptyFlat: true, productIds: [] }),
+      modelIndex: 2,
+      prototypes: [{
+        repMapId: 55, hashLo: 0x33, hashHi: 0x44,
+        vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([-2, -2, 0, 2, 2, 0]),
+      }],
+      instancedGroups: [{ repMapId: 55, protoKey: 0, hashLo: 0x33, hashHi: 0x44, instances: makeInstanceBytes([777], [0]) }],
+      instanceCount: 1,
+    }), true);
+    const instHit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(instHit?.expressId, 777);
+    assert.equal(instHit?.modelIndex, 2);
+    layer.evictTile(1);
+    layer.evictTile(3);
+
+    // 3. Federated HLOD boxes from model 0 (farther) and model 3 (nearer) preserve per-box modelIndex in one draw call.
+    layer.setHlodBoxes([
+      { tileId: 10, modelIndex: 0, min: [-3, -3, 6], max: [3, 3, 8], rgba8: 0xff888888, sampleProductId: 501 },
+      { tileId: 11, modelIndex: 3, min: [-3, -3, 12], max: [3, 3, 14], rgba8: 0xff888888, sampleProductId: 502 },
+    ], [0, 0, 0]);
+    const hlodHit3 = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(hlodHit3?.expressId, 502);
+    assert.equal(hlodHit3?.modelIndex, 3);
+    // Hide box 502 -> exposes box 501 from model 0.
+    const hlodHit0 = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, hiddenIds: new Set([502]) });
+    assert.equal(hlodHit0?.expressId, 501);
+    assert.equal(hlodHit0?.modelIndex, 0);
+    layer.destroy();
+
+    // 4. Layer-level default `modelIndex` applies when payloads omit `modelIndex`.
+    const layerM4 = new UnboundedTileLayer(fake.device, { tilePoolBytes: 4 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES, modelIndex: 4 });
+    assert.equal(layerM4.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [88], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    const defHit = await layerM4.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(defHit?.expressId, 88);
+    assert.equal(defHit?.modelIndex, 4);
+    layerM4.destroy();
   });
 });

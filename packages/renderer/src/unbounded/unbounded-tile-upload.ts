@@ -34,6 +34,7 @@ export interface TileUploadContext {
   frameCounter: number;
   currentProductBytes: number;
   productBudgetBytes: number;
+  defaultModelIndex: number;
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
@@ -59,9 +60,40 @@ interface PreflightProtoResolution {
  * resolved identity for each active group so Phase 2 never re-runs raw-key fallback
  * after `commitPlannedBatch` allocates new prototype keys.
  */
+interface ActiveInstancedGroup {
+  grp: UnboundedInstancedGroupPayload;
+  bytes: Uint8Array;
+  count: number;
+  transparent: boolean;
+}
+
+/** Split an instance group into opaque (alpha == 255) and translucent (alpha < 255) buckets without copying homogeneous groups. */
+function partitionInstanceGroup(grp: UnboundedInstancedGroupPayload, count: number): ActiveInstancedGroup[] {
+  const dv = new DataView(grp.instances.buffer, grp.instances.byteOffset, grp.instances.byteLength);
+  let transCount = 0;
+  for (let i = 0; i < count; i++) {
+    if ((dv.getUint32(i * UNBOUNDED_INSTANCE_STRIDE + 48, true) >>> 24) < 255) transCount++;
+  }
+  if (transCount === 0) return [{ grp, bytes: grp.instances, count, transparent: false }];
+  if (transCount === count) return [{ grp, bytes: grp.instances, count, transparent: true }];
+  const opaqueBytes = new Uint8Array((count - transCount) * UNBOUNDED_INSTANCE_STRIDE);
+  const transBytes = new Uint8Array(transCount * UNBOUNDED_INSTANCE_STRIDE);
+  let opOff = 0, trOff = 0;
+  for (let i = 0; i < count; i++) {
+    const srcOff = i * UNBOUNDED_INSTANCE_STRIDE;
+    const rec = grp.instances.subarray(srcOff, srcOff + UNBOUNDED_INSTANCE_STRIDE);
+    if ((dv.getUint32(srcOff + 48, true) >>> 24) < 255) { transBytes.set(rec, trOff); trOff += UNBOUNDED_INSTANCE_STRIDE; }
+    else { opaqueBytes.set(rec, opOff); opOff += UNBOUNDED_INSTANCE_STRIDE; }
+  }
+  return [
+    { grp, bytes: opaqueBytes, count: count - transCount, transparent: false },
+    { grp, bytes: transBytes, count: transCount, transparent: true },
+  ];
+}
+
 function resolvePreflightProtos(
   payload: UnboundedTilePayload,
-  activeGroups: ReadonlyArray<{ grp: UnboundedInstancedGroupPayload; count: number }>,
+  activeGroups: ReadonlyArray<ActiveInstancedGroup>,
   protos: UnboundedPrototypeRegistry,
 ): PreflightProtoResolution | null {
   const incomingByHash = new Map<string, { hashLo: number; hashHi: number }>();
@@ -117,7 +149,7 @@ function resolvePreflightProtos(
 
 function estimateTilePoolBytes(
   payload: UnboundedTilePayload,
-  activeGroups: ReadonlyArray<{ grp: UnboundedInstancedGroupPayload; count: number }>,
+  activeGroups: ReadonlyArray<ActiveInstancedGroup>,
   slabCapBytes: number,
   budgetBytes: number,
 ): number | null {
@@ -129,8 +161,8 @@ function estimateTilePoolBytes(
     if (vb > slabCapBytes || ib > slabCapBytes) return null;
     total += vb + ib;
   }
-  for (const { grp, count } of activeGroups) {
-    const ib = pageRoundedBytes(grp.instances.byteLength);
+  for (const { bytes, count } of activeGroups) {
+    const ib = pageRoundedBytes(bytes.byteLength);
     const fl = pageRoundedBytes(count * 4);
     if (ib > slabCapBytes || fl > slabCapBytes) return null;
     total += ib + fl;
@@ -188,11 +220,12 @@ export function uploadTileToGpu(
   for (const pg of [...payload.opaquePages, ...payload.transparentPages]) {
     if ((pg.vertices.byteLength === 0) !== (pg.indices.length === 0)) return null;
   }
-  const activeGroups: Array<{ grp: UnboundedInstancedGroupPayload; count: number }> = [];
+  const activeGroups: ActiveInstancedGroup[] = [];
   for (const grp of payload.instancedGroups) {
     if (grp.instances.byteLength === 0) continue;
     if (grp.instances.byteLength % UNBOUNDED_INSTANCE_STRIDE !== 0) return null;
-    activeGroups.push({ grp, count: grp.instances.byteLength / UNBOUNDED_INSTANCE_STRIDE });
+    const count = grp.instances.byteLength / UNBOUNDED_INSTANCE_STRIDE;
+    for (const part of partitionInstanceGroup(grp, count)) activeGroups.push(part);
   }
 
   // Phase 0b: Impossible-size rejection (no eviction) + residency budget check.
@@ -245,6 +278,8 @@ export function uploadTileToGpu(
 
   interface PlannedInstGroup {
     grp: UnboundedInstancedGroupPayload;
+    bytes: Uint8Array;
+    transparent: boolean;
     target: PreflightGroupTarget;
     count: number;
     ibSlice: GpuPageSlice;
@@ -252,11 +287,11 @@ export function uploadTileToGpu(
   }
   const plannedInst: PlannedInstGroup[] = [];
   for (let i = 0; i < activeGroups.length; i++) {
-    const { grp, count } = activeGroups[i]!;
-    const ibSlice = alloc(grp.instances.byteLength);
+    const { grp, bytes, count, transparent } = activeGroups[i]!;
+    const ibSlice = alloc(bytes.byteLength);
     const instFlagsSlice = ibSlice ? alloc(count * 4) : null;
     if (!ibSlice || !instFlagsSlice) { rollbackUnused(true); return null; }
-    plannedInst.push({ grp, target: preflight.groupTargets[i]!, count, ibSlice, instFlagsSlice });
+    plannedInst.push({ grp, bytes, transparent, target: preflight.groupTargets[i]!, count, ibSlice, instFlagsSlice });
   }
 
   // Phase 1c: Pin referenced resident prototypes, then reserve protoPool slices.
@@ -298,7 +333,7 @@ export function uploadTileToGpu(
 
     const instancedGroups: ResidentInstancedGroupGpu[] = [];
     let instTriangles = 0;
-    for (const { grp, target, count, ibSlice, instFlagsSlice } of plannedInst) {
+    for (const { grp, bytes, transparent, target, count, ibSlice, instFlagsSlice } of plannedInst) {
       const protoKey = target.kind === 'existing'
         ? target.key
         : ctx.protos.getKeyByHash(target.hashLo, target.hashHi);
@@ -307,13 +342,13 @@ export function uploadTileToGpu(
         throw new Error(`uploadTile: preflight prototype missing for repMap ${grp.repMapId}`);
       }
       const expressIds = new Uint32Array(count);
-      const dv = new DataView(grp.instances.buffer, grp.instances.byteOffset, grp.instances.byteLength);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       for (let i = 0; i < count; i++) expressIds[i] = dv.getUint32(i * UNBOUNDED_INSTANCE_STRIDE + 52, true);
       const flags = buildInstanceFlags(expressIds, ctx.vis);
-      ctx.tilePool.upload(ibSlice, grp.instances);
+      ctx.tilePool.upload(ibSlice, bytes);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
       ctx.protos.addRef(protoKey, ctx.frameCounter);
-      instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count });
+      instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count, transparent });
       instTriangles += count * proto.triangles;
     }
 
@@ -325,6 +360,7 @@ export function uploadTileToGpu(
       productBufferVerify,
       tile: {
         tileId: payload.tileId,
+        modelIndex: (payload.modelIndex ?? ctx.defaultModelIndex) >>> 0,
         originYup: payload.originYup,
         boundsMin: payload.boundsMin,
         boundsMax: payload.boundsMax,

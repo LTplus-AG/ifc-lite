@@ -6,24 +6,45 @@
  * Who applied each queue label (#13154), with a REST fallback when GitHub's
  * GraphQL label history is incomplete.
  *
- * `timelineItems(last: 100, ...)` can silently return fewer nodes than
- * `totalCount` with both page flags false: on #12042 (128 label events) it
+ * `timelineItems(last: 100, ...)` can silently return fewer nodes than its
+ * `filteredCount` with both page flags false: on #12042 (56 label events) it
  * returned the 47 oldest and dropped the 9 newest, including the maintainer's
  * current `queue`. Trusting that slice both ejects authorized PRs and could
  * admit a stale maintainer event hiding a newer unauthorized relabel. So the
- * slice is trusted only when it is provably the whole history; otherwise the
- * newest `labeled`/`unlabeled` event per applied queue label is read from the
- * REST issue events, newest page first. Anything unresolved is unauthorized.
+ * slice is trusted only when it is provably the whole history.
+ *
+ * Otherwise the verdict comes from, in order:
+ *   1. the verdict cached in the command cursor for this PR, while the label
+ *      event count (`filteredCount`) is unchanged: no new label event since;
+ *   2. the REST issue events, newest page first, read after the tick's
+ *      essential reads, batch members first, within a per-tick request cap
+ *      that leaves the queue-action reserve untouched (#13196).
+ * A PR still unresolved after that is never admitted. If it was already queued
+ * (a batch member or a queue entry) its label is kept but marked
+ * `queueLabelUnverified`, which readiness holds as pending: nothing is ejected
+ * for a deferral. Any other unresolved queue label is dropped.
  */
 
-import type { QueuePolicy } from '../core/world.js';
+import type { DoMemory, PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, RateLimitError } from './errors.js';
 import { linkRel } from './http-util.js';
 import { admissionLabels, type RawLabelEvent, type RawPr } from './read-world-query.js';
+import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
 /** REST event pages read per PR, newest first (100 events each). */
 export const MAX_LABEL_EVENT_PAGES = 10;
+
+/** REST label-event requests per tick. A PR usually needs two; the rest wait for the next tick. */
+export const MAX_LABEL_EVENT_REQUESTS_PER_TICK = 24;
+
+/** A verified verdict, valid while the PR's label event count is `count`. Login of the newest applier, or null. */
+export interface LabelEventCache {
+  count: number;
+  latest: Record<string, string | null>;
+}
+
+type HeadRecord = { labelEvents?: LabelEventCache };
 
 interface RestIssueEvent {
   event?: string;
@@ -31,16 +52,127 @@ interface RestIssueEvent {
   actor?: { login?: string } | null;
 }
 
-/** `pr.labels` with every queue label not applied by a maintainer removed. */
-export async function resolveAdmissionLabels(client: GitHubClient, api: string, pr: RawPr, policy: QueuePolicy): Promise<string[]> {
-  const queueLabels = policy.labels.queue;
-  const applied = appliedQueueLabels(pr, queueLabels);
-  if (applied.length === 0 || graphqlHistoryComplete(pr, applied)) {
-    return admissionLabels(pr, queueLabels, policy.maintainers);
+interface Deferred {
+  raw: RawPr;
+  state: PrState;
+  applied: string[];
+  batch: boolean;
+}
+
+export interface LabelProvenanceOptions {
+  client: GitHubClient;
+  api: string;
+  policy: QueuePolicy;
+  /** Last tick's cursor heads, holding cached verdicts. */
+  prior: Record<string, HeadRecord> | undefined;
+  /** This tick's cursor heads; verdicts are written here. */
+  heads: Record<string, HeadRecord>;
+  /** Active batches (resolved first) and queue entries: an unresolved label on a queued PR is held, not dropped. */
+  memory: DoMemory;
+  /** Readiness-eligible PRs: only these spend REST requests. */
+  eligible: readonly RawPr[];
+}
+
+/** One tick's label provenance: `admit` while mapping PRs, `resolve` after the essential reads. */
+export class LabelProvenance {
+  private readonly deferred: Deferred[] = [];
+  private readonly eligible: Set<number>;
+  private readonly batch = new Set<number>();
+  private spent = 0;
+
+  constructor(private readonly o: LabelProvenanceOptions) {
+    this.eligible = new Set(o.eligible.map((raw) => raw.number));
+    for (const b of o.memory.batches) for (const e of b.entries) if (!e.merged) this.batch.add(e.pr);
   }
-  const latest = await latestRestLabelEvents(client, api, pr.number, applied);
-  // Only the resolved newest events: a label missing here has no event, so it is denied.
-  return admissionLabels({ ...pr, timelineItems: { nodes: latest } }, queueLabels, policy.maintainers);
+
+  /** Sets `state.labels` from GraphQL or the cache, or provisionally and queues the PR for `resolve`. */
+  admit(raw: RawPr, state: PrState): void {
+    const { policy } = this.o;
+    const applied = appliedQueueLabels(raw, policy.labels.queue);
+    if (applied.length === 0 || graphqlHistoryComplete(raw, applied)) {
+      state.labels = admissionLabels(raw, policy.labels.queue, policy.maintainers);
+      return;
+    }
+    const key = String(raw.number);
+    const count = raw.timelineItems?.filteredCount;
+    const cached = this.o.prior?.[key]?.labelEvents;
+    if (typeof count === 'number' && cached?.count === count && applied.every((l) => l in cached.latest)) {
+      this.record(raw, state, cached);
+      return;
+    }
+    state.labels = admissionLabels({ ...raw, timelineItems: { nodes: [] } }, policy.labels.queue, policy.maintainers);
+    if (this.batch.has(raw.number) || this.o.memory.entries[key] !== undefined) {
+      state.labels = raw.labels.nodes.map((l) => l.name);
+      state.queueLabelUnverified = true;
+    }
+    if (this.eligible.has(raw.number)) this.deferred.push({ raw, state, applied, batch: this.batch.has(raw.number) });
+  }
+
+  /** Reads REST label events for the deferred PRs, batch members first, within the tick's cap and reserve. */
+  async resolve(): Promise<void> {
+    const order = [...this.deferred].sort((a, b) => Number(b.batch) - Number(a.batch) || a.raw.number - b.raw.number);
+    for (const d of order) {
+      const latest = await this.latestRestLabelEvents(d.raw.number, d.applied);
+      if (!latest) continue; // deferred or unreadable: the provisional answer from `admit` stands
+      const count = d.raw.timelineItems?.filteredCount;
+      this.record(d.raw, d.state, { count: typeof count === 'number' ? count : -1, latest }, typeof count === 'number');
+    }
+  }
+
+  private record(raw: RawPr, state: PrState, verdict: LabelEventCache, cache = true): void {
+    const nodes: RawLabelEvent[] = Object.entries(verdict.latest).map(([name, login]) =>
+      login === null ? { __typename: 'UnlabeledEvent', label: { name } } : { __typename: 'LabeledEvent', label: { name }, actor: { login } },
+    );
+    state.labels = admissionLabels({ ...raw, timelineItems: { nodes } }, this.o.policy.labels.queue, this.o.policy.maintainers);
+    delete state.queueLabelUnverified;
+    const head = this.o.heads[String(raw.number)];
+    if (cache && head) head.labelEvents = verdict;
+  }
+
+  /** A request slot within the per-tick cap and above the queue-action reserve, or false. */
+  private take(): boolean {
+    if (this.spent >= MAX_LABEL_EVENT_REQUESTS_PER_TICK || this.o.client.remainingBudget <= QUEUE_ACTION_REQUEST_RESERVE) return false;
+    this.spent++;
+    return true;
+  }
+
+  /**
+   * The newest label event for each of `labels` (null for removed, unknown or
+   * not found within `MAX_LABEL_EVENT_PAGES`), or undefined when the history
+   * could not be read in full this tick. Reads page one; when `Link` names a
+   * `last` page, walks from it backwards along `prev`.
+   */
+  private async latestRestLabelEvents(pr: number, labels: readonly string[]): Promise<Record<string, string | null> | undefined> {
+    const { client, api } = this.o;
+    const pending = new Set(labels);
+    const latest: Record<string, string | null> = {};
+    try {
+      if (!this.take()) return undefined;
+      // Never conditional (#13196): page one's ETag can stay valid while new events land on later pages, and a 304
+      // need not carry `Link`, so a cached page could pose as the whole history.
+      const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 }, cache: false });
+      const firstLink = first.headers.get('link');
+      const last = linkRel(firstLink, 'last', client.baseUrl);
+      // A `next` without a `last` gives no way to find the newest page.
+      if (!last && linkRel(firstLink, 'next', client.baseUrl)) return undefined;
+      if (!last) return takeNewest(first.data, pending, latest) ? finish(latest, pending) : undefined;
+      let url: string | undefined = last;
+      for (let read = 1; url && pending.size > 0 && read <= MAX_LABEL_EVENT_PAGES; read++) {
+        if (!this.take()) return undefined;
+        const page = await client.get<RestIssueEvent[]>(url, { cache: false });
+        const link = page.headers.get('link');
+        // The "last" page links onwards: events landed after page one was read, so it is not the newest page.
+        if (read === 1 && linkRel(link, 'next', client.baseUrl)) return undefined;
+        if (!takeNewest(page.data, pending, latest)) return undefined;
+        url = linkRel(link, 'prev', client.baseUrl);
+      }
+      return finish(latest, pending);
+    } catch (error) {
+      if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+      /* swallow-ok: an unreadable label history leaves the PR unresolved, which never admits it */
+      return undefined;
+    }
+  }
 }
 
 function appliedQueueLabels(pr: RawPr, queueLabels: readonly string[]): string[] {
@@ -48,68 +180,34 @@ function appliedQueueLabels(pr: RawPr, queueLabels: readonly string[]): string[]
 }
 
 /**
- * True only when the GraphQL slice is the whole label history: every event
- * counted was returned, neither page flag is set, and every applied queue
- * label has an event in it. A missing `totalCount` is not proof.
+ * True only when the GraphQL slice is the whole label history: every label
+ * event (`filteredCount`; `totalCount` counts all timeline items) was
+ * returned, neither page flag is set, and every applied queue label has an
+ * event in it. A missing `filteredCount` is not proof.
  */
 export function graphqlHistoryComplete(pr: RawPr, applied: readonly string[]): boolean {
   const items = pr.timelineItems;
-  if (!items || typeof items.totalCount !== 'number' || items.nodes.length !== items.totalCount) return false;
+  if (!items || typeof items.filteredCount !== 'number' || items.nodes.length !== items.filteredCount) return false;
   if (items.pageInfo?.hasNextPage || items.pageInfo?.hasPreviousPage) return false;
   const seen = new Set(items.nodes.map((n) => n?.label?.name));
   return applied.every((name) => seen.has(name));
 }
 
-/**
- * The newest label event for each of `labels`, from the REST issue events.
- * Reads page one; when `Link` names a `last` page, walks from
- * it backwards along `prev` until every label is resolved or
- * `MAX_LABEL_EVENT_PAGES` pages were read. Errors other than rate limit and
- * budget leave the remaining labels unresolved (denied).
- */
-async function latestRestLabelEvents(client: GitHubClient, api: string, pr: number, labels: readonly string[]): Promise<RawLabelEvent[]> {
-  const pending = new Set(labels);
-  const out: RawLabelEvent[] = [];
-  try {
-    // Never conditional (#13196): page one's ETag can stay valid while new events land on later pages, and a 304
-    // need not carry `Link`, so a cached page could pose as the whole history. Truncated histories are rare.
-    const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 }, cache: false });
-    const firstLink = first.headers.get('link');
-    const last = linkRel(firstLink, 'last', client.baseUrl);
-    // A `next` without a `last` gives no way to find the newest page: leave everything unresolved.
-    if (!last && linkRel(firstLink, 'next', client.baseUrl)) return out;
-    let page = last ? undefined : first;
-    let url: string | undefined = last;
-    for (let read = 1; pending.size > 0; read++) {
-      if (!page) {
-        if (!url || read > MAX_LABEL_EVENT_PAGES) break;
-        page = await client.get<RestIssueEvent[]>(url, { cache: false });
-      }
-      if (!Array.isArray(page.data)) break;
-      takeNewest(page.data, pending, out);
-      url = linkRel(page.headers.get('link'), 'prev', client.baseUrl);
-      page = undefined;
-      if (!last) break; // page one was the whole history
-    }
-  } catch (error) {
-    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
-    /* swallow-ok: an unreadable label history denies the unresolved queue labels, the safe answer */
-  }
-  return out;
+/** Labels still unresolved after the walk (page cap, never labelled) have no maintainer: null. */
+function finish(latest: Record<string, string | null>, pending: ReadonlySet<string>): Record<string, string | null> {
+  for (const name of pending) latest[name] = null;
+  return latest;
 }
 
-/** Scans one page newest-first, recording the first event seen for each pending label. */
-function takeNewest(events: readonly RestIssueEvent[], pending: Set<string>, out: RawLabelEvent[]): void {
+/** Scans one page newest-first, recording the first event seen for each pending label. False for a non-list body. */
+function takeNewest(events: unknown, pending: Set<string>, latest: Record<string, string | null>): boolean {
+  if (!Array.isArray(events)) return false;
   for (let i = events.length - 1; i >= 0 && pending.size > 0; i--) {
-    const e = events[i];
+    const e = events[i] as RestIssueEvent | null;
     const name = e?.label?.name;
     if (!name || !pending.has(name) || (e.event !== 'labeled' && e.event !== 'unlabeled')) continue;
     pending.delete(name);
-    const login = e.event === 'labeled' && typeof e.actor?.login === 'string' ? e.actor.login : null;
-    out.push(
-      e.event === 'labeled'
-        ? { __typename: 'LabeledEvent', label: { name }, actor: login === null ? null : { login } }
-        : { __typename: 'UnlabeledEvent', label: { name } },
-    );
+    latest[name] = e.event === 'labeled' && typeof e.actor?.login === 'string' ? e.actor.login : null;
   }
+  return true;
 }

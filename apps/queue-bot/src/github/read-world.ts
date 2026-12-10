@@ -17,10 +17,9 @@
  *      heads (one head keeps `QueueContexts`). Draft and held PRs outside an
  *      active batch are not paged: readiness stops before it reads checks.
  *   3. REST: queue refs, Actions runs and jobs for each batch under test.
- *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH` and any open
- *      `grok-bot:halt` item.
- * Rare extras: write-permission checks for new `/queue` authors, run approval
- * for fork PRs, REST files or queue-label events when GraphQL truncated them.
+ *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH`, any open `grok-bot:halt` item.
+ * Rare extras: write-permission checks for new `/queue` authors, run approval for fork PRs, REST files when GraphQL
+ * truncated them, and (after 1-4, capped) REST label events for a truncated label history (`label-provenance.ts`).
  *
  * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
  * transient read error throws so the tick fails cleanly instead of flapping
@@ -51,7 +50,7 @@ import {
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
-import { resolveAdmissionLabels } from './label-provenance.js';
+import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
@@ -68,7 +67,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor; labelEvents?: LabelEventCache }>;
 }
 
 export interface PrMeta {
@@ -135,13 +134,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     (raw) =>
       batchPrs.has(raw.number) ||
       ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
-        !raw.isDraft &&
-        !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
+        !raw.isDraft && !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
   );
   await completeAllContexts(client, repo, eligiblePrs);
+  const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
-    state.labels = await resolveAdmissionLabels(client, api, raw, policy); // REST only for a truncated label history
+    provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
@@ -157,6 +156,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   ];
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+  await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {

@@ -23,6 +23,7 @@ export type ReadinessRule =
   | 'fork-workflows'
   | 'workflow-change'
   | 'hold'
+  | 'label-provenance'
   | 'changes-requested'
   | 'required-check'
   | 'review-posted'
@@ -56,6 +57,9 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+
+  // Pending, so an active batch holds this entry's merge instead of ejecting it; the GitHub layer retries next tick.
+  if (pr.queueLabelUnverified) return blocked('label-provenance', 'queue label provenance not verified yet', true);
 
   if (pr.changesRequested) {
     return blocked('changes-requested', 'changes requested by a reviewer with write access');

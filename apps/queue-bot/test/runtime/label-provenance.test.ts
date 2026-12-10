@@ -11,13 +11,21 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { emptyMemory } from '../../src/core/world.js';
+import { emptyMemory, type DoMemory } from '../../src/core/world.js';
 import { isQueueLabelled } from '../../src/core/order.js';
-import { BudgetExceededError, RateLimitError } from '../../src/github/errors.js';
+import { readiness } from '../../src/core/readiness.js';
+import type { GitHubClient } from '../../src/github/client.js';
+import { RateLimitError } from '../../src/github/errors.js';
 import { linkRel } from '../../src/github/http-util.js';
-import { MAX_LABEL_EVENT_PAGES, graphqlHistoryComplete, resolveAdmissionLabels } from '../../src/github/label-provenance.js';
-import { readWorld } from '../../src/github/read-world.js';
-import { admissionLabels, type RawLabelEvent, type RawPr } from '../../src/github/read-world-query.js';
+import {
+  LabelProvenance,
+  MAX_LABEL_EVENT_PAGES,
+  MAX_LABEL_EVENT_REQUESTS_PER_TICK,
+  graphqlHistoryComplete,
+  type LabelEventCache,
+} from '../../src/github/label-provenance.js';
+import { readWorld, type CommandCursor } from '../../src/github/read-world.js';
+import { admissionLabels, toPrState, type RawLabelEvent, type RawPr } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
 import { API, REPO, harness, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
 import { rawPr, scriptRepo } from './github-fixture.js';
@@ -40,9 +48,46 @@ const noise = (n: number): RestEvent[] =>
 const gql = (event: Kind, login: string, name = 'queue'): RawLabelEvent =>
   event === 'labeled' ? { __typename: 'LabeledEvent', label: { name }, actor: { login } } : { __typename: 'UnlabeledEvent', label: { name } };
 
-/** A GraphQL slice: `nodes` returned out of `totalCount`, both page flags false (as on #12042). */
-function slice(totalCount: number, nodes: RawLabelEvent[]): RawPr['timelineItems'] {
-  return { totalCount, pageInfo: { hasPreviousPage: false, hasNextPage: false }, nodes };
+/** A GraphQL slice: `nodes` returned out of `filteredCount` label events, both page flags false (as on #12042). */
+function slice(filteredCount: number, nodes: RawLabelEvent[]): RawPr['timelineItems'] {
+  return { filteredCount, pageInfo: { hasPreviousPage: false, hasNextPage: false }, nodes };
+}
+
+type Heads = Record<string, { labelEvents?: LabelEventCache }>;
+
+interface Resolved {
+  labels: string[];
+  unverified: boolean;
+  heads: Heads;
+}
+
+/** One tick of `LabelProvenance` over `prs`: admit each, then resolve. */
+async function tick(
+  client: GitHubClient,
+  prs: RawPr[],
+  opts: { memory?: DoMemory; prior?: Heads; eligible?: RawPr[] } = {},
+): Promise<Map<number, Resolved>> {
+  const heads: Heads = Object.fromEntries(prs.map((pr) => [String(pr.number), {}]));
+  const memory = opts.memory ?? emptyMemory();
+  const provenance = new LabelProvenance({ client, api: API, policy: POLICY, memory, prior: opts.prior, heads, eligible: opts.eligible ?? prs });
+  const states = prs.map((pr) => {
+    const state = toPrState(pr);
+    provenance.admit(pr, state);
+    return state;
+  });
+  await provenance.resolve();
+  return new Map(states.map((s) => [s.number, { labels: s.labels, unverified: s.queueLabelUnverified === true, heads }]));
+}
+
+async function labelsOf(client: GitHubClient, pr: RawPr, opts: Parameters<typeof tick>[2] = {}): Promise<string[]> {
+  return (await tick(client, [pr], opts)).get(pr.number)!.labels;
+}
+
+/** Memory in which `pr` already has a queue entry. */
+function queuedMemory(...numbers: number[]): DoMemory {
+  const m = emptyMemory();
+  for (const n of numbers) m.entries[String(n)] = { headSha: 'x', readySince: 1, admitted: true, admitDecisionId: null, ejectedHead: null };
+  return m;
 }
 
 /** Serves `pages` (oldest first) at `/issues/<pr>/events` with GitHub's `Link` header. */
@@ -70,28 +115,28 @@ describe('graphqlHistoryComplete', () => {
     // #12042: 47 of 128 returned, page flags both false.
     expect(graphqlHistoryComplete(rawPr(1, { timelineItems: slice(128, [gql('labeled', 'louistrue')]) }), ['queue'])).toBe(false);
     expect(graphqlHistoryComplete(rawPr(1, { timelineItems: { nodes: [gql('labeled', 'louistrue')] } }), ['queue'])).toBe(false);
-    const prev = rawPr(1, { timelineItems: { totalCount: 1, pageInfo: { hasPreviousPage: true, hasNextPage: false }, nodes: [gql('labeled', 'louistrue')] } });
+    const prev = rawPr(1, { timelineItems: { filteredCount: 1, pageInfo: { hasPreviousPage: true, hasNextPage: false }, nodes: [gql('labeled', 'louistrue')] } });
     expect(graphqlHistoryComplete(prev, ['queue'])).toBe(false);
-    const next = rawPr(1, { timelineItems: { totalCount: 1, pageInfo: { hasPreviousPage: false, hasNextPage: true }, nodes: [gql('labeled', 'louistrue')] } });
+    const next = rawPr(1, { timelineItems: { filteredCount: 1, pageInfo: { hasPreviousPage: false, hasNextPage: true }, nodes: [gql('labeled', 'louistrue')] } });
     expect(graphqlHistoryComplete(next, ['queue'])).toBe(false);
     expect(graphqlHistoryComplete(full, ['queue', 'mergify-trial'])).toBe(false);
   });
 });
 
-describe('resolveAdmissionLabels', () => {
+describe('LabelProvenance', () => {
   it('uses a complete GraphQL history without any REST call', async () => {
     const { gh, client } = harness();
     const ok = rawPr(1, { timelineItems: slice(3, [gql('labeled', 'other'), gql('unlabeled', 'other'), gql('labeled', 'LouisTrue')]) });
     const bad = rawPr(2, { timelineItems: slice(3, [gql('labeled', 'louistrue'), gql('unlabeled', 'x'), gql('labeled', 'other-writer')]) });
-    expect(await resolveAdmissionLabels(client, API, ok, POLICY)).toEqual(['queue']);
-    expect(await resolveAdmissionLabels(client, API, bad, POLICY)).toEqual([]);
+    expect(await labelsOf(client, ok)).toEqual(['queue']);
+    expect(await labelsOf(client, bad)).toEqual([]);
     expect(gh.requests).toEqual([]);
   });
 
   it('spends nothing on a PR without a queue label, even with a truncated history', async () => {
     const { gh, client } = harness();
     const pr = rawPr(1, { labels: { nodes: [{ name: 'queue:hold' }] }, timelineItems: slice(128, []) });
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual(['queue:hold']);
+    expect(await labelsOf(client, pr)).toEqual(['queue:hold']);
     expect(gh.requests).toEqual([]);
   });
 
@@ -105,7 +150,7 @@ describe('resolveAdmissionLabels', () => {
       [rest('labeled', 'louistrue'), ...noise(99)],
       [...noise(25), rest('unlabeled', 'louistrue'), rest('labeled', 'other-writer'), ...noise(1)],
     ]);
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(await labelsOf(client, pr)).toEqual([]);
     expect(eventPages(gh, 7)).toEqual([1, 2]);
   });
 
@@ -122,7 +167,7 @@ describe('resolveAdmissionLabels', () => {
       noise(100),
       noise(50),
     ]);
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual(['queue', 'mergify-trial', 'area:viewer']);
+    expect(await labelsOf(client, pr)).toEqual(['queue', 'mergify-trial', 'area:viewer']);
     // page one, then last (5) -> 4 -> 3 resolves `queue` -> 2 resolves `mergify-trial`; page one is not re-read.
     expect(eventPages(gh, 3)).toEqual([1, 5, 4, 3, 2]);
   });
@@ -131,7 +176,7 @@ describe('resolveAdmissionLabels', () => {
     const { gh, client } = harness();
     const pr = rawPr(4, { timelineItems: slice(60, []) });
     serveEvents(gh, 4, [[rest('labeled', 'other-writer'), rest('unlabeled', 'other-writer'), rest('labeled', 'louistrue'), ...noise(10)]]);
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual(['queue']);
+    expect(await labelsOf(client, pr)).toEqual(['queue']);
     expect(eventPages(gh, 4)).toEqual([1]);
   });
 
@@ -152,10 +197,10 @@ describe('resolveAdmissionLabels', () => {
       return { status: 200, body: n === 1 ? pageOne : tail, headers };
     });
     // Tick one: one page, the maintainer's `queue` is newest.
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual(['queue']);
+    expect(await labelsOf(client, pr)).toEqual(['queue']);
     // Tick two: an unauthorized relabel lands on a new page two.
     tail = [rest('unlabeled', 'other-writer'), rest('labeled', 'other-writer')];
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(await labelsOf(client, pr)).toEqual([]);
     expect(eventPages(gh, 9)).toEqual([1, 1, 2]);
     expect(gh.calls('GET', path).every((c) => c.headers['if-none-match'] === undefined)).toBe(true);
   });
@@ -166,7 +211,7 @@ describe('resolveAdmissionLabels', () => {
     const pages = Array.from({ length: 15 }, () => noise(100));
     pages[0] = [rest('labeled', 'louistrue'), ...noise(99)];
     serveEvents(gh, 5, pages);
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(await labelsOf(client, pr)).toEqual([]);
     expect(eventPages(gh, 5)).toEqual([1, ...Array.from({ length: MAX_LABEL_EVENT_PAGES }, (_, i) => 15 - i)]);
   });
 
@@ -174,7 +219,12 @@ describe('resolveAdmissionLabels', () => {
     const { gh, client } = harness();
     const pr = rawPr(6, { timelineItems: slice(128, [gql('labeled', 'louistrue')]) });
     gh.on('GET', `${API}/issues/6/events`, { status: 404, body: { message: 'Not Found' } });
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(await labelsOf(client, pr)).toEqual([]);
+    // An already queued PR keeps its place but is held as unverified, and nothing is cached.
+    const held = (await tick(client, [pr], { memory: queuedMemory(6) })).get(6)!;
+    expect(held).toMatchObject({ labels: ['queue'], unverified: true });
+    expect(held.heads['6'].labelEvents).toBeUndefined();
+    expect(readiness(Object.assign(toPrState(pr), { queueLabelUnverified: true }), POLICY)).toMatchObject({ ready: false, rule: 'label-provenance', pending: true });
   });
 
   it('fails closed when page one links next but names no last page', async () => {
@@ -185,11 +235,11 @@ describe('resolveAdmissionLabels', () => {
       body: [rest('labeled', 'louistrue')],
       headers: { link: `<${BASE}${API}/issues/6/events?page=2>; rel="next"` },
     });
-    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(await labelsOf(client, pr)).toEqual([]);
     expect(eventPages(gh, 6)).toEqual([1]);
   });
 
-  it('propagates rate limits and the request budget instead of denying', async () => {
+  it('propagates rate limits', async () => {
     const limited = harness({ maxRateLimitWaitMs: 1000 });
     limited.gh.on('GET', `${API}/issues/8/events`, {
       status: 403,
@@ -197,15 +247,141 @@ describe('resolveAdmissionLabels', () => {
       headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(limited.clock.now / 1000) + 3600) },
     });
     const pr = rawPr(8, { timelineItems: slice(128, []) });
-    await expect(resolveAdmissionLabels(limited.client, API, pr, POLICY)).rejects.toBeInstanceOf(RateLimitError);
-
-    const budget = harness({ requestBudget: 1 });
-    serveEvents(budget.gh, 8, [noise(100), [rest('labeled', 'louistrue')]]);
-    await expect(resolveAdmissionLabels(budget.client, API, pr, POLICY)).rejects.toBeInstanceOf(BudgetExceededError);
+    await expect(labelsOf(limited.client, pr)).rejects.toBeInstanceOf(RateLimitError);
   });
 });
 
-describe('readWorld label provenance', () => {
+describe('LabelProvenance completeness, caching and budget (#13196)', () => {
+  it('compares nodes with filteredCount, not the unfiltered totalCount', async () => {
+    const { gh, client } = harness();
+    // #13186: totalCount 81 timeline items, filteredCount 11 label events, 11 nodes: complete, no REST.
+    const nodes = [...Array.from({ length: 10 }, () => gql('labeled', 'dev', 'area:viewer')), gql('labeled', 'louistrue')];
+    const complete = rawPr(13186, { timelineItems: { ...slice(11, nodes)!, totalCount: 81 } as RawPr['timelineItems'] });
+    expect(graphqlHistoryComplete(complete, ['queue'])).toBe(true);
+    expect(await labelsOf(client, complete)).toEqual(['queue']);
+    expect(gh.requests).toEqual([]);
+    // filteredCount 56 but 47 nodes (#12042): REST decides.
+    const truncated = rawPr(12042, { timelineItems: { ...slice(56, nodes)!, totalCount: 130 } as RawPr['timelineItems'] });
+    serveEvents(gh, 12042, [[rest('labeled', 'louistrue'), rest('unlabeled', 'louistrue'), rest('labeled', 'other-writer')]]);
+    expect(await labelsOf(client, truncated)).toEqual([]);
+    expect(eventPages(gh, 12042)).toEqual([1]);
+  });
+
+  it('leaves the PR unresolved when the "last" page links onwards: events landed after page one was read', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(21, { timelineItems: slice(128, []) });
+    const path = `${API}/issues/21/events`;
+    const url = (k: number) => `${BASE}${path}?per_page=100&page=${k}`;
+    gh.on('GET', path, (req: RecordedRequest) => {
+      const n = Number(new URL(req.url).searchParams.get('page') ?? '1');
+      if (n === 1) return { status: 200, body: noise(100), headers: { link: `<${url(2)}>; rel="next", <${url(2)}>; rel="last"` } };
+      // Page two filled up and page three appeared, holding the newest (unauthorized) relabel.
+      return { status: 200, body: [...noise(99), rest('labeled', 'louistrue')], headers: { link: `<${url(1)}>; rel="prev", <${url(3)}>; rel="next", <${url(3)}>; rel="last"` } };
+    });
+    const r = (await tick(client, [pr], { memory: queuedMemory(21) })).get(21)!;
+    expect(r).toMatchObject({ labels: ['queue'], unverified: true });
+    expect(r.heads['21'].labelEvents).toBeUndefined();
+    expect(eventPages(gh, 21)).toEqual([1, 2]);
+    expect(await labelsOf(client, pr)).toEqual([]);
+  });
+
+  it('reuses a verified verdict while the label event count is unchanged, and rereads once it moves', async () => {
+    const { gh, client } = harness();
+    serveEvents(gh, 22, [noise(100), [rest('labeled', 'louistrue')]]);
+    const pr = rawPr(22, { timelineItems: slice(128, []) });
+    const first = (await tick(client, [pr])).get(22)!;
+    expect(first.labels).toEqual(['queue']);
+    expect(first.heads['22'].labelEvents).toEqual({ count: 128, latest: { queue: 'louistrue' } });
+    const second = (await tick(client, [pr], { prior: first.heads })).get(22)!;
+    expect(second.labels).toEqual(['queue']);
+    expect(second.heads['22'].labelEvents).toEqual(first.heads['22'].labelEvents);
+    expect(eventPages(gh, 22)).toEqual([1, 2]);
+    // Two new label events: the cache no longer applies.
+    const moved = rawPr(22, { timelineItems: slice(130, []) });
+    expect((await tick(client, [moved], { prior: first.heads })).get(22)!.labels).toEqual(['queue']);
+    expect(eventPages(gh, 22)).toEqual([1, 2, 1, 2]);
+  });
+
+  it('caches a page-cap denial so an unresolvable history is not reread every tick', async () => {
+    const { gh, client } = harness();
+    serveEvents(gh, 23, Array.from({ length: 15 }, () => noise(100)));
+    const pr = rawPr(23, { timelineItems: slice(1500, []) });
+    const first = (await tick(client, [pr])).get(23)!;
+    expect(first.labels).toEqual([]);
+    expect(first.heads['23'].labelEvents).toEqual({ count: 1500, latest: { queue: null } });
+    const sent = gh.requests.length;
+    expect((await tick(client, [pr], { prior: first.heads })).get(23)!.labels).toEqual([]);
+    expect(gh.requests.length).toBe(sent);
+  });
+
+  it('caps REST requests per tick and resolves active batch members first', async () => {
+    const { gh, client } = harness();
+    const prs = Array.from({ length: 15 }, (_, i) => rawPr(30 + i, { timelineItems: slice(128, []) }));
+    for (const pr of prs) serveEvents(gh, pr.number, [noise(100), [rest('labeled', 'louistrue')]]);
+    const memory = emptyMemory();
+    memory.batches = [{ id: 'b', ref: 'queue/main/b', baseSha: 'm', status: 'testing', entries: [{ pr: 44, headSha: 'x', tree: 't', merged: false }], refSha: 'r', createdAt: 0, testingSince: 0, singleton: false, conflict: null }];
+    const out = await tick(client, prs, { memory });
+    expect(gh.requests).toHaveLength(MAX_LABEL_EVENT_REQUESTS_PER_TICK);
+    const verified = [...out.values()].filter((r) => r.labels.includes('queue') && !r.unverified);
+    expect(verified).toHaveLength(MAX_LABEL_EVENT_REQUESTS_PER_TICK / 2);
+    expect(out.get(44)).toMatchObject({ labels: ['queue'], unverified: false });
+    // The deferred PR without a queue entry is not admitted (and it is not batched).
+    expect(out.get(43)).toMatchObject({ labels: [], unverified: false });
+    expect(out.get(43)!.heads['43'].labelEvents).toBeUndefined();
+  });
+
+  it('never spends the queue-action reserve', async () => {
+    const { gh, client } = harness({ requestBudget: 13 });
+    const prs = [rawPr(51, { timelineItems: slice(128, []) }), rawPr(52, { timelineItems: slice(128, []) })];
+    for (const pr of prs) serveEvents(gh, pr.number, [noise(100), [rest('labeled', 'louistrue')]]);
+    const out = await tick(client, prs, { memory: queuedMemory(52) });
+    expect(client.remainingBudget).toBe(10);
+    expect(out.get(51)).toMatchObject({ labels: ['queue'], unverified: false });
+    expect(out.get(52)).toMatchObject({ labels: ['queue'], unverified: true });
+    expect(eventPages(gh, 52)).toEqual([1]);
+  });
+
+  it('spends nothing on readiness-ineligible PRs: a queued one is held unverified, any other loses the label', async () => {
+    const { gh, client } = harness();
+    const prs = [rawPr(61, { isDraft: true, timelineItems: slice(128, []) }), rawPr(62, { isDraft: true, timelineItems: slice(128, []) })];
+    const out = await tick(client, prs, { memory: queuedMemory(61), eligible: [] });
+    expect(gh.requests).toEqual([]);
+    expect(out.get(61)).toMatchObject({ labels: ['queue'], unverified: true });
+    expect(out.get(62)).toMatchObject({ labels: [], unverified: false });
+  });
+});
+
+describe('readWorld label provenance budget (#13196)', () => {
+  it('keeps the essential reads under a tight budget and verifies deferred PRs over later ticks', async () => {
+    const truncated = Array.from({ length: 6 }, (_, i) => rawPr(70 + i, { timelineItems: slice(128, []) }));
+    const memory = queuedMemory(...truncated.map((pr) => pr.number));
+    // The same read with complete histories measures the essential requests.
+    const quiet = harness();
+    scriptRepo(quiet.gh, { prs: truncated.map((pr) => rawPr(pr.number)) });
+    const essential = (await readWorld({ client: quiet.client, repo: REPO, memory, now: NOW, cursor: CURSOR })).requests;
+
+    const { gh, client } = harness({ requestBudget: essential + 10 + 4 });
+    scriptRepo(gh, { prs: truncated });
+    for (const pr of truncated) serveEvents(gh, pr.number, [noise(100), [rest('labeled', 'louistrue')]]);
+    let cursor: CommandCursor = CURSOR;
+    const verifiedPerTick: number[] = [];
+    for (let t = 0; t < 3; t++) {
+      client.beginTick();
+      const read = await readWorld({ client, repo: REPO, memory, now: NOW, cursor });
+      expect(read.world.switches).toEqual({ queueEnabled: false, grokKill: 'off' });
+      expect(client.remainingBudget).toBeGreaterThanOrEqual(10);
+      for (const pr of read.world.prs) {
+        // A deferred PR keeps its place, but readiness never lets it through.
+        expect(isQueueLabelled(pr, read.world.policy)).toBe(true);
+        if (pr.queueLabelUnverified) expect(readiness(pr, read.world.policy)).toMatchObject({ rule: 'label-provenance', pending: true });
+      }
+      verifiedPerTick.push(read.world.prs.filter((pr) => !pr.queueLabelUnverified).length);
+      cursor = { ...cursor, heads: read.heads };
+    }
+    expect(verifiedPerTick).toEqual([2, 4, 6]);
+  });
+
+
   it('admits #12042: the maintainer queue sits in the tail GraphQL dropped (47 of 128, page flags false)', async () => {
     const { gh, client } = harness();
     // As on #12042: the retained prefix ends with the label's removal (the ejection), and the maintainer's re-label is only in the dropped tail.

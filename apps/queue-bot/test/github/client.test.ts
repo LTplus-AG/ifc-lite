@@ -152,12 +152,16 @@ describe('conditional GETs', () => {
         ? { status: 304, headers: { etag: 'W/"p1"' } }
         : { status: 200, body: [{ number: 1 }], headers: { etag: 'W/"p1"', link } };
     });
-    await client.get('/repos/acme/widgets/pulls');
-    const cached = await client.get('/repos/acme/widgets/pulls');
+    // Same URL as paginate()'s page one (`per_page=100`), so paginate() hits this cache entry.
+    await client.get('/repos/acme/widgets/pulls', { query: { per_page: 100 } });
+    const cached = await client.get('/repos/acme/widgets/pulls', { query: { per_page: 100 } });
     expect(cached.notModified).toBe(true);
     expect(cached.headers.get('link')).toBe(link);
-    // paginate() keeps following `next` past a 304 page one.
+    // paginate() gets a 304 for page one and still follows the restored `next`.
+    const before = client.stats.notModified;
     expect(await client.paginate<{ number: number }>('/repos/acme/widgets/pulls')).toEqual([{ number: 1 }, { number: 2 }]);
+    expect(client.stats.notModified).toBe(before + 1);
+    expect(gh.requests.at(-2)?.headers['if-none-match']).toBe('W/"p1"');
   });
 
   it('keeps a Link header the 304 itself carries', async () => {

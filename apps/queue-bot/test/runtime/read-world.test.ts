@@ -60,7 +60,7 @@ describe('readWorld', () => {
       actor: login === null ? null : { login },
     });
     const removed = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue' } };
-    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ totalCount: nodes.length, nodes });
+    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ filteredCount: nodes.length, nodes });
     scriptRepo(gh, { prs: [
       rawPr(1, { timelineItems: events(applied('LouisTrue')) }),
       rawPr(2, { timelineItems: events(applied('other-writer')) }),

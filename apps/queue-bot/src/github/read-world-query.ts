@@ -58,7 +58,7 @@ fragment QueuePr on PullRequest {
   author { login }
   labels(first: 50) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
-    totalCount
+    filteredCount
     pageInfo { hasPreviousPage hasNextPage }
     nodes {
       __typename
@@ -157,9 +157,9 @@ export interface RawPr {
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
-  /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `totalCount`. */
+  /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
   timelineItems?: {
-    totalCount?: number;
+    filteredCount?: number;
     pageInfo?: { hasPreviousPage: boolean; hasNextPage: boolean };
     nodes: Array<RawLabelEvent | null>;
   };

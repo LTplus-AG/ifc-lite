@@ -945,3 +945,51 @@ describe('transient mergeable unknown', () => {
     expect(retried.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
   });
 });
+
+describe('unverified queue-label provenance (#13196)', () => {
+  const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
+
+  it('keeps a queued PR in place without batching it, and never posts "removed from the queue"', () => {
+    const p1 = pr(1, { queueLabelUnverified: true });
+    const w = world({
+      prs: [p1],
+      memory: memory((m) => {
+        admitted(m, p1, T0 - 20_000);
+        m.lastCheck['1'] = { headSha: p1.headSha, status: 'queued', title: 'Queued: position 1 of 1' };
+      }),
+    });
+    const out = step(w);
+    expect(ofKind(out.actions, 'buildBatch')).toEqual([]);
+    expect(out.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    expect(out.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+    expect(out.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: expect.stringContaining('provenance') }),
+    );
+    // Verified on a later tick: it is batched from the place it kept.
+    const next = step({ ...w, prs: [pr(1)], memory: out.memory });
+    expect(next.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+  });
+
+  it("holds a batch member's merge instead of ejecting it", () => {
+    const p = pr(1, { queueLabelUnverified: true });
+    const b = batch('b-0001', p);
+    const out = step(
+      world({
+        prs: [p],
+        memory: memory((m) => {
+          admitted(m, p);
+          m.batches = [b];
+        }),
+        queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }],
+        runs: [greenRun(b.refSha ?? '')],
+      }),
+    );
+    expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(ofKind(out.actions, 'deleteRef')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    // Verified: the same green batch merges.
+    const merged = step(world({ prs: [pr(1)], memory: out.memory, queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs: [greenRun(b.refSha ?? '')] }));
+    expect(merged.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 1 }));
+  });
+});

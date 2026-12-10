@@ -26,7 +26,7 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
     author: { login: 'dev' },
     labels: { nodes: [{ name: 'queue' }] },
     timelineItems: {
-      totalCount: 1,
+      filteredCount: 1,
       pageInfo: { hasPreviousPage: false, hasNextPage: false },
       nodes: [{ __typename: 'LabeledEvent', label: { name: 'queue' }, actor: { login: 'louistrue' } }],
     },

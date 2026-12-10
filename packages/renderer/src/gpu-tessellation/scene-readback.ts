@@ -43,9 +43,11 @@ export async function readbackGpuBatchesAsMeshData(
     const iByteLen = Math.min(batch.indexCount * 4, batch.indexBuffer.size & ~3);
     if (vByteLen < GPU_VERTEX_BYTES || iByteLen < 12) continue;
 
-    const vStage = device.createBuffer({ size: vByteLen, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const iStage = device.createBuffer({ size: iByteLen, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    let vStage: GPUBuffer | null = null;
+    let iStage: GPUBuffer | null = null;
     try {
+      vStage = device.createBuffer({ size: vByteLen, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      iStage = device.createBuffer({ size: iByteLen, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const enc = device.createCommandEncoder();
       enc.copyBufferToBuffer(batch.vertexBuffer, 0, vStage, 0, vByteLen);
       enc.copyBufferToBuffer(batch.indexBuffer, 0, iStage, 0, iByteLen);
@@ -99,10 +101,14 @@ export async function readbackGpuBatchesAsMeshData(
         });
       }
     } finally {
-      try { vStage.unmap(); } catch { /* swallow-ok: buffer may not be mapped on device loss */ }
-      try { iStage.unmap(); } catch { /* swallow-ok: buffer may not be mapped on device loss */ }
-      vStage.destroy();
-      iStage.destroy();
+      if (vStage) {
+        try { vStage.unmap(); } catch { /* swallow-ok: buffer may not be mapped on device loss */ }
+        vStage.destroy();
+      }
+      if (iStage) {
+        try { iStage.unmap(); } catch { /* swallow-ok: buffer may not be mapped on device loss */ }
+        iStage.destroy();
+      }
     }
   }
   return out;

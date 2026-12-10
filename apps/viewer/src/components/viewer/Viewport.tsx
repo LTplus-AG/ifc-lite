@@ -950,9 +950,10 @@ export function Viewport({
           // federated global ids, so resolve them through the registry instead
           // of assuming the active model (fromGlobalId is null pre-federation,
           // where global === express and the active store is the right one).
+          const state = useViewerStore.getState();
+          if (noModelShown(state.models.values())) return;
+          const inHiddenModel = hiddenModelIds(state.models.values());
           if (scene) {
-            const state = useViewerStore.getState();
-            const inHiddenModel = hiddenModelIds(state.models.values());
             const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
               for (const id of ids) {
                 if (inHiddenModel?.(id)) continue;
@@ -975,7 +976,9 @@ export function Viewport({
               }
             }
           }
-          const target = bounds ?? rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current;
+          // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only `sceneFit(false)` (#13182).
+          const target = bounds ?? (inHiddenModel ? sceneFit(false) : (rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current));
+          if (!target) return;
           // Same sanity gate `frameEntities` applies: a degenerate or corrupted
           // bound here would fling the camera off-model with no way back. The
           // instanced-occurrence merge above unions bounds from the scene, so a

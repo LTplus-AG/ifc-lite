@@ -1250,6 +1250,22 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.deepEqual(Array.from(meshes[0]!.normals), [0, 1, 0, 0, 1, 0, 0, 1, 0], 'live vertex normals copied in compacted order');
       assert.deepEqual(meshes[0]!.origin, [5, 6, 7]);
       assert.deepEqual(await gpuTess.readbackGpuBatchesAsMeshData(mockDev, [rbBatch], { modelIndices: new Set([99]) }), []);
+
+      // Regression for #13182: if allocating the index staging buffer throws, the vertex staging buffer is destroyed.
+      let allocCalls = 0;
+      const failSecondDev = {
+        ...mockDev,
+        createBuffer: (desc: { size: number }) => {
+          allocCalls++;
+          if (allocCalls === 2) throw new Error('simulated OOM on index staging buffer');
+          return mockDev.createBuffer(desc as GPUBufferDescriptor);
+        },
+      } as unknown as GPUDevice;
+      await assert.rejects(
+        () => gpuTess.readbackGpuBatchesAsMeshData(failSecondDev, [rbBatch], { modelIndices: new Set([2]) }),
+        /simulated OOM/,
+      );
+      assert.equal(stageLive, 0, 'vertex staging buffer must be destroyed when index staging buffer allocation throws');
     } finally {
       (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
       (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;

@@ -6,12 +6,15 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MutableRefObject, RefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
+import { IfcParser } from '@ifc-lite/parser';
+import type { GeometryResult } from '@ifc-lite/geometry';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { cesiumModelScope } from '@/lib/geo/cesium-model-glb';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import { subscribeGpuParametricDrain, type GpuParametricDrainParams } from '@/components/viewer/useGpuParametricDrain';
-import { filterCpuReplacedBuckets } from '@/components/viewer/gpu-parametric-fallback';
+import { filterCpuReplacedBuckets, triggerCpuFallbackRemesh } from '@/components/viewer/gpu-parametric-fallback';
+import { disposeRemeshClient, setRemeshClientFactory } from '@/lib/remesh/remesh-service';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import {
@@ -1046,6 +1049,7 @@ describe('gpuParametricQueue', () => {
       },
     });
     const disposeOld = subscribeGpuParametricDrain(makeDrainParams(new Map([['m1', 0]]), new Map([['m1', 0]]), tess1), { current: null });
+    t.after(() => disposeOld());
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(call1, 1);
     // Unmount drain 1 (no recovery replay), then resolve drain 1's pending handle.
@@ -1053,14 +1057,22 @@ describe('gpuParametricQueue', () => {
     resolveFirst();
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(hasPendingGpuParametricBlobs('m2'), true, 'unmount at epoch 0 preserves held waiting m2 blob in pending');
-    // Remount drain 2 at epoch 0 (without replayRetainedGpuParametricBlobs) -> m2 entity #107 adopts cleanly.
-    const tess2 = { dispatchParametricExtrusions: () => makeHandle(107, Promise.resolve(null)) };
+    // Remount drain 2 at epoch 0 (without replayRetainedGpuParametricBlobs): tessellator reads actual entityId from packed spans
+    // so the test proves BOTH interrupted m1 entity #1 AND waiting m2 entity #107 are restored (#13182).
+    const tess2 = {
+      dispatchParametricExtrusions: (packed: { spans: ReadonlyArray<{ entityId: number }> }) => {
+        const entityId = packed.spans[0]!.entityId;
+        return makeHandle(entityId, Promise.resolve(null));
+      },
+    };
     const disposeRemount = subscribeGpuParametricDrain(
       makeDrainParams(new Map([['m1', 0], ['m2', 1]]), new Map([['m1', 0], ['m2', 100]]), tess2),
       { current: null },
     );
+    t.after(() => disposeRemount());
     await new Promise((r) => setTimeout(r, 40));
-    assert.equal(getGpuParametricEntityIds('m2')?.has(107), true, 'remount at epoch 0 adopts preserved m2 entity #107');
+    assert.equal(getGpuParametricEntityIds('m1')?.has(1), true, 'remount at epoch 0 restores interrupted m1 entity #1');
+    assert.equal(getGpuParametricEntityIds('m2')?.has(107), true, 'remount at epoch 0 restores preserved m2 entity #107');
     disposeRemount();
 
     // Case 2: recovery replay runs before stale drain exits -> stale drain must NOT requeue waiting blobs.
@@ -1072,6 +1084,7 @@ describe('gpuParametricQueue', () => {
     const staleReady = new Promise<null>((r) => { resolveStale = () => r(null); });
     const staleTess = { dispatchParametricExtrusions: () => makeHandle(2, staleReady) };
     const disposeStale = subscribeGpuParametricDrain(makeDrainParams(new Map([['m1', 0]]), new Map([['m1', 0]]), staleTess), { current: null });
+    t.after(() => disposeStale());
     await new Promise((r) => setTimeout(r, 25));
     disposeStale();
     // Recovery replay takes ownership of both models' retained blobs and a replacement drain takes them.
@@ -1125,10 +1138,149 @@ describe('gpuParametricQueue', () => {
       },
     };
     const dispose = subscribeGpuParametricDrain(params, { current: null });
+    t.after(() => dispose());
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(hasFailedGpuParametricEntities('m1'), true, 'unknown-kind IFGP entity must be recorded as failed instead of silent success');
     assert.equal(getGpuParametricFailedEntityIds('m1')?.has(142), true, 'global entityId 142 is flagged for CPU fallback');
     assert.equal(getGpuParametricEntityIds('m1'), undefined);
     dispose();
+  });
+
+  it('reconciles recovery when a disposed drain releases the last in-flight count, waits for RTC frame, serializes fallback, and routes aligned federated models to CPU (#13182)', async (t) => {
+    const initial = useViewerStore.getState();
+    t.after(() => {
+      disposeRemeshClient();
+      setRemeshClientFactory(null);
+      useViewerStore.setState(initial, true);
+    });
+
+    // 1) Out-of-order drain settling (PRRT_kwDOQ3UF-87CVGv9): replacement drain restores failed entity #103
+    // while disposed old drain still holds inFlight=1; when old drain releases its count, reconciliation clears #103 and emits drained.
+    discardGpuParametricBlobs();
+    const gen = gpuParametricGeneration();
+    enqueueGpuParametricBlobs('m1', [new ArrayBuffer(12)], gen);
+    takePendingGpuParametricBlobs();
+    noteGpuParametricFailed('m1', [103]);
+    const mGen = gpuParametricModelGeneration('m1');
+    markGpuParametricInFlight('m1', 1, gen, mGen); // old disposed drain still awaiting
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1'])), 1);
+    takePendingGpuParametricBlobs();
+    markGpuParametricInFlight('m1', 1, gen, mGen); // replacement drain takes replay blob
+    markGpuParametricInFlight('m1', -1, gen, mGen); // replacement drain finishes first
+    noteGpuParametricDrained('m1', [103], []);
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'reconciliation deferred while old drain holds in-flight count');
+    let drainedEvents = 0;
+    const off = subscribeGpuParametricBlobs((e) => { if (e.kind === 'drained' && e.modelId === 'm1') drainedEvents++; });
+    try {
+      markGpuParametricInFlight('m1', -1, gen, mGen); // old drain settles last -> model becomes idle
+    } finally {
+      off();
+    }
+    assert.equal(hasFailedGpuParametricEntities('m1'), false, 'final in-flight release reconciles restored entity #103');
+    assert.equal(drainedEvents, 1, 'final in-flight release emits drained for observers');
+
+    // 2) Aligned federated model ('same-crs') routes IFGP records to CPU fallback rather than adopting unaligned GPU geometry (PRRT_kwDOQ3UF-87CVGvS).
+    discardGpuParametricBlobs();
+    const alignedModel = { ...fixtureModel('fedAligned', { idOffset: 200 }), federationAlignmentStatus: 'same-crs' as const };
+    useViewerStore.setState(fixtureModels(alignedModel));
+    const alignedBlob = new ArrayBuffer(12 + 124 + 40);
+    const adv = new DataView(alignedBlob);
+    adv.setUint32(0, 0x5047_4649, true); adv.setUint32(4, 1, true); adv.setUint32(8, 1, true);
+    adv.setUint32(12, 0, true); adv.setUint32(12 + 4, 15, true);
+    adv.setFloat32(12 + 8, 1, true); adv.setFloat32(12 + 12, 1, true); adv.setFloat32(12 + 16, 1, true); adv.setFloat32(12 + 20, 1, true);
+    adv.setFloat64(12 + 24, 1, true); adv.setFloat64(12 + 64, 1, true); adv.setFloat64(12 + 104, 1, true);
+    adv.setUint32(12 + 120, 40, true); adv.setUint32(12 + 124, 0, true);
+    adv.setFloat32(12 + 128, 2, true); adv.setFloat32(12 + 132, 1, true); adv.setFloat32(12 + 136, 1, true);
+    enqueueGpuParametricBlobs('fedAligned', [alignedBlob], gpuParametricGeneration());
+    let gpuDispatched = 0;
+    const fakeAlignedDev = { limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 } };
+    const alignedParams: MutableRefObject<GpuParametricDrainParams> = {
+      current: {
+        rendererRef: {
+          current: {
+            getGPUDevice: () => fakeAlignedDev,
+            getPipeline: () => ({}),
+            isGpuTessellationEnabled: () => true,
+            getGpuTessellator: () => Promise.resolve({ dispatchParametricExtrusions: () => { gpuDispatched++; throw new Error('must not GPU-dispatch aligned model'); } }),
+            getScene: () => ({ getBounds: () => null }),
+            requestRender: () => {},
+          } as unknown as Renderer,
+        },
+        isInitialized: true, gpuRecoveryEpoch: 0,
+        modelIdToIndex: new Map([['fedAligned', 0]]), modelIdToOffset: new Map([['fedAligned', 200]]),
+        cameraFittedRef: { current: false }, cameraSnapshotRef: { current: null },
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } } },
+        lastFitPolicyKindRef: { current: null },
+      },
+    };
+    const disposeAligned = subscribeGpuParametricDrain(alignedParams, { current: null });
+    t.after(() => disposeAligned());
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(gpuDispatched, 0, 'aligned federated model must not adopt unaligned GPU geometry');
+    assert.equal(getGpuParametricFailedEntityIds('fedAligned')?.has(215), true, 'aligned federated model entity #215 routes to CPU fallback');
+    disposeAligned();
+
+    // 3) Fallback waits for RTC frame (not just ifcDataStore) while streaming, and serializes/coalesces overlapping fallback requests (PRRT_kwDOQ3UF-87CVGvE, PRRT_kwDOQ3UF-87CVGut).
+    discardGpuParametricBlobs();
+    const minIfc = [
+      'ISO-10303-21;',
+      'HEADER;',
+      'FILE_SCHEMA((\'IFC4\'));',
+      'ENDSEC;',
+      'DATA;',
+      '#1=IFCPROJECT(\'0YvctVUKr0kugbFTf53O9L\',$,\'P\',$,$,$,$,$,$);',
+      '#2=IFCWALL(\'1YvctVUKr0kugbFTf53O9L\',$,\'W1\',$,$,$,$,$,$);',
+      '#3=IFCWALL(\'2YvctVUKr0kugbFTf53O9L\',$,\'W2\',$,$,$,$,$,$);',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const parsedStore = await new IfcParser().parseColumnar(new TextEncoder().encode(minIfc).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const makeFrameGeom = (withRtc: boolean): GeometryResult => ({
+      meshes: [], totalTriangles: 0, totalVertices: 0,
+      coordinateInfo: {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+        shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+        hasLargeCoordinates: false,
+        ...(withRtc ? { wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false } } : {}),
+      },
+    } as unknown as GeometryResult);
+    const noFrameModel = { ...fixtureModel('mFrame'), ifcDataStore: parsedStore, geometryResult: makeFrameGeom(false) };
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(noFrameModel), loading: true });
+    const remeshedBatches: number[][] = [];
+    setRemeshClientFactory(async () => ({
+      alive: true, dispose: () => {}, setConfig: () => {},
+      styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+      remesh: async (req) => {
+        const ids = Array.from(req.targets);
+        remeshedBatches.push(ids);
+        return {
+          meshes: ids.map((expressId) => ({
+            expressId,
+            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            indices: new Uint32Array([0, 1, 2]),
+            color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
+          })),
+          csgFailures: 0, ms: { prepass: 0, produce: 0 },
+        };
+      },
+    }));
+    const fGen = gpuParametricGeneration();
+    const fmGen = gpuParametricModelGeneration('mFrame');
+    noteGpuParametricFailed('mFrame', [1, 2]);
+    triggerCpuFallbackRemesh('mFrame', [1, 2], fGen, fmGen, [1, 2]);
+    noteGpuParametricFailed('mFrame', [2, 3]);
+    triggerCpuFallbackRemesh('mFrame', [2, 3], fGen, fmGen, [2, 3]);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(remeshedBatches.length, 0, 'fallback waits while RTC frame is missing during active load');
+    assert.equal(hasPendingGpuParametricBlobs('mFrame'), true, 'coalesced fallback stays in-flight with count 1');
+    // Supply the RTC frame while loading is still true: serialized fallback wakes and remeshes coalesced [1, 2, 3] in one shot.
+    const framedModel = { ...fixtureModel('mFrame'), ifcDataStore: parsedStore, geometryResult: makeFrameGeom(true) };
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(framedModel), loading: true });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(remeshedBatches, [[1, 2, 3]], 'overlapping fallback requests coalesce into one serialized remesh once RTC frame arrives');
+    assert.equal(hasFailedGpuParametricEntities('mFrame'), false, 'all coalesced entities clear failed status once CPU remesh produces meshes');
+    assert.equal(hasPendingGpuParametricBlobs('mFrame'), false, 'serialized fallback settles cleanly');
   });
 });

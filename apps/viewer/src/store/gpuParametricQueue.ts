@@ -96,6 +96,21 @@ export function enqueueGpuParametricBlobs(
   emit({ kind: 'enqueued', modelId });
 }
 
+function reconcileFullReplayIfIdle(modelId: string): boolean {
+  if (!fullReplayActiveModels.has(modelId) || hasPendingGpuParametricBlobs(modelId)) return false;
+  fullReplayActiveModels.delete(modelId);
+  const ra = replayAdoptedByModel.get(modelId);
+  const rf = replayFailedByModel.get(modelId);
+  const failed = failedEntityIdsByModel.get(modelId);
+  if (failed && ra) {
+    for (const id of ra) { if (!rf?.has(id)) failed.delete(id); }
+    if (failed.size === 0) failedEntityIdsByModel.delete(modelId);
+  }
+  replayAdoptedByModel.delete(modelId);
+  replayFailedByModel.delete(modelId);
+  return true;
+}
+
 export function markGpuParametricInFlight(
   modelId: string,
   delta: number,
@@ -105,8 +120,19 @@ export function markGpuParametricInFlight(
   if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
   if (expectedModelGeneration !== undefined && expectedModelGeneration !== gpuParametricModelGeneration(modelId)) return;
   const next = (inFlightByModel.get(modelId) ?? 0) + delta;
-  if (next <= 0) inFlightByModel.delete(modelId);
-  else inFlightByModel.set(modelId, next);
+  if (next <= 0) {
+    inFlightByModel.delete(modelId);
+    // If a superseded drain just released the final in-flight count after recovery already restored this model,
+    // reconcile prior failures and notify observers now that the model is idle (#13182).
+    if (delta < 0 && reconcileFullReplayIfIdle(modelId)) {
+      pruneRetainedIfFullyReplaced(modelId);
+      modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
+      globalRevision++;
+      emit({ kind: 'drained', modelId });
+    }
+  } else {
+    inFlightByModel.set(modelId, next);
+  }
 }
 
 /** Drop retained IFGP blobs once a model has no pending blobs, no failed entities, and zero adopted GPU entities (e.g. 100% CPU-fallback remeshed). */
@@ -144,18 +170,7 @@ export function noteGpuParametricDrained(
       for (const id of entityIds) { if (!rf?.has(id)) ra.add(id); }
     }
     // Reconcile prior GPU failures only after the entire replay for this model finishes without failing those IDs.
-    if (!hasPendingGpuParametricBlobs(modelId)) {
-      fullReplayActiveModels.delete(modelId);
-      const ra = replayAdoptedByModel.get(modelId);
-      const rf = replayFailedByModel.get(modelId);
-      const failed = failedEntityIdsByModel.get(modelId);
-      if (failed && ra) {
-        for (const id of ra) { if (!rf?.has(id)) failed.delete(id); }
-        if (failed.size === 0) failedEntityIdsByModel.delete(modelId);
-      }
-      replayAdoptedByModel.delete(modelId);
-      replayFailedByModel.delete(modelId);
-    }
+    reconcileFullReplayIfIdle(modelId);
   }
   pruneRetainedIfFullyReplaced(modelId);
   modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);

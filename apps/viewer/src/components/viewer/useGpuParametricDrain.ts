@@ -178,65 +178,74 @@ export function subscribeGpuParametricDrain(
           const adoptedIds: number[] = [];
           const failedIds: number[] = [];
           const cpuReplaced = getGpuParametricCpuReplacedEntityIds(item.modelId);
+          const model = liveModels.get(item.modelId);
+          const needsFederationAlign = model?.federationAlignmentStatus === 'same-crs'
+            || model?.federationAlignmentStatus === 'reprojected';
           let deviceChanged = false;
           try {
-            // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
-            // Detect unknown-kind/skipped records so they fall back to CPU remesh instead of draining as success,
-            // and skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
-            const rawBuckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
-            const undecoded = findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, rawBuckets, cpuReplaced);
-            if (undecoded.length > 0) failedIds.push(...undecoded);
-            const buckets = filterCpuReplacedBuckets(rawBuckets, cpuReplaced);
-            for (const bucket of buckets) {
-              const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
-              if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
-              if (handles.length === 0) continue;
+            // Federated models aligned into a different anchor frame ('same-crs' / 'reprojected') route to the
+            // aligned CPU remesh path (`toRenderFrame`) rather than adopting unaligned source-frame GPU geometry (#13182).
+            if (needsFederationAlign) {
+              failedIds.push(...findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, [], cpuReplaced));
+            } else {
+              // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
+              // Detect unknown-kind/skipped records so they fall back to CPU remesh instead of draining as success,
+              // and skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
+              const rawBuckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
+              const undecoded = findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, rawBuckets, cpuReplaced);
+              if (undecoded.length > 0) failedIds.push(...undecoded);
+              const buckets = filterCpuReplacedBuckets(rawBuckets, cpuReplaced);
+              for (const bucket of buckets) {
+                const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
+                if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
+                if (handles.length === 0) continue;
 
-              // Await all handles together, capturing per-handle rejections so one failure never aborts later blobs.
-              const errors = await Promise.all(handles.map((h) => (
-                h.ready ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err)))) : Promise.resolve(null)
-              )));
-              deviceChanged = activeRenderer.getGPUDevice() !== device;
-              const stale = disposed || deviceChanged
-                || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId);
-              const levelY = latest.current.currentLevelY;
-              for (let hi = 0; hi < handles.length; hi++) {
-                const handle = handles[hi]!;
-                const submitted = handleEntityIds[hi] ?? [];
-                const gpuErr = errors[hi] ?? null;
-                if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
-                  if (!stale) {
-                    if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
-                    failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
-                  }
-                  destroyGpuDispatchHandle(handle);
-                  continue;
-                }
-                try {
-                  const batch = mod.createGpuTessellatedBatchedMesh(handle.result, {
-                    colorKey: bucket.colorKey, color: bucket.color, device, pipeline: activePipeline, modelIndex, dispatchHandle: handle,
-                  });
-                  scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
-                  // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.
-                  const adoptedSet = new Set(batch.expressIds);
-                  for (const id of submitted) { if (!adoptedSet.has(id)) failedIds.push(id); }
-                  const lifted = levelY && levelY.size > 0 ? new Set<number>() : null;
-                  for (const id of batch.expressIds) {
-                    adoptedIds.push(id);
-                    if (lifted && !lifted.has(id)) {
-                      lifted.add(id);
-                      const dy = levelY!.get(id);
-                      if (dy !== undefined && dy !== 0) scene.translateGpuTessellatedBatchEntity?.(batch, id, [0, dy, 0]);
+                // Await all handles together, capturing per-handle rejections so one failure never aborts later blobs.
+                const errors = await Promise.all(handles.map((h) => (
+                  h.ready ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err)))) : Promise.resolve(null)
+                )));
+                deviceChanged = activeRenderer.getGPUDevice() !== device;
+                const stale = disposed || deviceChanged
+                  || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId);
+                const levelY = latest.current.currentLevelY;
+                for (let hi = 0; hi < handles.length; hi++) {
+                  const handle = handles[hi]!;
+                  const submitted = handleEntityIds[hi] ?? [];
+                  const gpuErr = errors[hi] ?? null;
+                  if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
+                    if (!stale) {
+                      if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
+                      failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
                     }
+                    destroyGpuDispatchHandle(handle);
+                    continue;
                   }
-                  uploaded++;
-                } catch (err) {
-                  console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
-                  failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
-                  destroyGpuDispatchHandle(handle);
+                  try {
+                    const batch = mod.createGpuTessellatedBatchedMesh(handle.result, {
+                      colorKey: bucket.colorKey, color: bucket.color, device, pipeline: activePipeline, modelIndex, dispatchHandle: handle,
+                    });
+                    scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
+                    // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.
+                    const adoptedSet = new Set(batch.expressIds);
+                    for (const id of submitted) { if (!adoptedSet.has(id)) failedIds.push(id); }
+                    const lifted = levelY && levelY.size > 0 ? new Set<number>() : null;
+                    for (const id of batch.expressIds) {
+                      adoptedIds.push(id);
+                      if (lifted && !lifted.has(id)) {
+                        lifted.add(id);
+                        const dy = levelY!.get(id);
+                        if (dy !== undefined && dy !== 0) scene.translateGpuTessellatedBatchEntity?.(batch, id, [0, dy, 0]);
+                      }
+                    }
+                    uploaded++;
+                  } catch (err) {
+                    console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
+                    failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
+                    destroyGpuDispatchHandle(handle);
+                  }
                 }
+                if (deviceChanged) break;
               }
-              if (deviceChanged) break;
             }
           } catch (err) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);

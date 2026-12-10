@@ -313,7 +313,7 @@ for (const model of MODELS) {
         smallStepHoldNotches++;
         curHoldRun++;
         maxHoldRun = Math.max(maxHoldRun, curHoldRun);
-        if (curHoldRun >= 3 && firstDetentProgress === null) firstDetentProgress = fwdProgress;
+        if (curHoldRun >= 2 && firstDetentProgress === null) firstDetentProgress = fwdProgress;
       } else {
         curHoldRun = 0;
       }
@@ -326,8 +326,9 @@ for (const model of MODELS) {
     const insideState = await readCameraState(page);
     const insidePos = insideState.vp.position, insideFwd = viewBasisFromPose(insideState.vp).forward;
     const postDetentForwardProgress = firstDetentProgress !== null ? maxForwardProgress - firstDetentProgress : 0;
-    // Requires BOTH a >=3-notch facade standoff hold (impossible under plain null-pick zoom,
-    // which advances >= 0.1 * floor >= 1 mm per notch) AND subsequent interior traversal past the facade.
+    // Requires BOTH a >=2-notch facade standoff hold (guaranteed minimum from 0.35 detent budget
+    // minus <0.1 contact leftover at 0.1/notch; impossible under plain null-pick zoom, which
+    // advances >= 0.1 * floor >= 1 mm per notch) AND subsequent interior traversal past the facade.
     const penetratedIntoModel = firstDetentProgress !== null
       && postDetentForwardProgress > 0.1 * sceneRadius
       && maxForwardProgress > homeDistToCenter - sceneRadius * 0.55;
@@ -397,7 +398,7 @@ for (const model of MODELS) {
       expect(topHorizElevDriftDeg).toBeLessThan(1e-3);
       expect(topHorizStepRatio).toBeLessThanOrEqual(1.05);
       expect(minDistDuringIn).toBeGreaterThanOrEqual(0.01);
-      expect(maxHoldRun, 'facade standoff detent hold must occur (fails on plain null-pick zoom)').toBeGreaterThanOrEqual(3);
+      expect(maxHoldRun, 'facade standoff detent hold must occur (fails on plain null-pick zoom)').toBeGreaterThanOrEqual(2);
       expect(postDetentForwardProgress, 'must resume interior traversal after facade detent').toBeGreaterThan(0.1 * sceneRadius);
       expect(penetratedIntoModel).toBe(true);
       expect(recoveryNotches).toBeGreaterThan(0);

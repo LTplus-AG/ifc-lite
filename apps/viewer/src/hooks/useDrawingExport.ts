@@ -339,7 +339,7 @@ export function createDrawingExport({
     svg += '  </g>\n';
     svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25), planSymbolStyleFor(styleContext));
 
-    svg += markupsSvg(userMarkups, { x: (x) => flipX ? -x : x, y: (y) => flipY ? -y : y }, mmToModel);
+    svg += markupsSvg(userMarkups, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel);
 
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, same drawing-space
     // content as cutPolygons/lines, so it needs the same flipX/flipY the
@@ -398,11 +398,14 @@ export function createDrawingExport({
     const { translateX, translateY, scaleFactor } = resolved.transform;
 
     // Helper: convert model coordinates to paper mm (matching canvas rendering exactly)
-    const paperAxes = {
-      x: (x: number) => (flipX ? -x : x) * scaleFactor + translateX,
-      y: (y: number) => (flipY ? -y : y) * scaleFactor + translateY,
+    const modelToPaper = (x: number, y: number): { x: number; y: number } => {
+      const adjustedX = flipX ? -x : x;
+      const adjustedY = flipY ? -y : y;
+      return {
+        x: adjustedX * scaleFactor + translateX,
+        y: adjustedY * scaleFactor + translateY,
+      };
     };
-    const modelToPaper = (x: number, y: number): { x: number; y: number } => ({ x: paperAxes.x(x), y: paperAxes.y(y) });
 
     // Start building SVG (paper coordinates in mm)
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
@@ -497,7 +500,7 @@ export function createDrawingExport({
     }
     svg += '    </g>\n';
     svg += planSymbolsSvg(drawing, modelToPaper, 0.25, planSymbolStyleFor(styleContext)); // as projection lines
-    svg += markupsSvg(userMarkups, paperAxes, (mm) => mm); // inside the viewport clip, sized in paper mm (#13208)
+    svg += markupsSvg(userMarkups, modelToPaper, (mm) => mm); // inside the viewport clip, sized in paper mm (#13208)
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.

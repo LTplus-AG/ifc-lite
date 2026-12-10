@@ -14,7 +14,7 @@ import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot } from 'react-dom/client';
 import * as jspdf from 'jspdf';
 import { GraphicOverrideEngine, type Drawing2D } from '@ifc-lite/drawing-2d';
 import { createDefaultSheet } from '@/store/slices/sheetSlice';
@@ -55,18 +55,13 @@ function Harness({ sheetEnabled, onReady }: { sheetEnabled: boolean; onReady: (e
 async function withExporter<T>(sheetEnabled: boolean, run: (e: UseDrawingExportResult) => Promise<T>): Promise<T> {
   const container = document.createElement('div');
   document.body.appendChild(container);
-  let root: Root | null = null;
+  const root = createRoot(container);
   let exporter: UseDrawingExportResult | null = null;
   try {
-    await act(async () => {
-      root = createRoot(container);
-      root.render(<Harness sheetEnabled={sheetEnabled} onReady={(e) => { exporter = e; }} />);
-    });
-    let out: T | undefined;
-    await act(async () => { out = await run(exporter!); });
-    return out as T;
+    await act(async () => root.render(<Harness sheetEnabled={sheetEnabled} onReady={(e) => { exporter = e; }} />));
+    return await act(() => run(exporter!));
   } finally {
-    if (root) await act(async () => { (root as Root).unmount(); });
+    await act(async () => root.unmount());
     container.remove();
   }
 }
@@ -103,9 +98,10 @@ describe('Sheet exports carry the user markups (#13208)', () => {
     // `M x y` then `A r r 0 0 sweep x y` per scallop: the endpoints run around the rectangle's corners.
     const ends = [{ x: cloud[0], y: cloud[1] }];
     for (let i = 2; i + 6 < cloud.length; i += 7) ends.push({ x: cloud[i + 5], y: cloud[i + 6] });
-    const xs = paper.map((p) => p.x); const ys = paper.map((p) => p.y);
-    assert.ok(near(Math.min(...ends.map((p) => p.x)), Math.min(...xs)) && near(Math.max(...ends.map((p) => p.x)), Math.max(...xs)), 'the cloud spans the cut in x');
-    assert.ok(near(Math.min(...ends.map((p) => p.y)), Math.min(...ys)) && near(Math.max(...ends.map((p) => p.y)), Math.max(...ys)), 'the cloud spans the cut in y');
+    for (const axis of ['x', 'y'] as const) {
+      const got = ends.map((p) => p[axis]); const want = paper.map((p) => p[axis]);
+      assert.ok(near(Math.min(...got), Math.min(...want)) && near(Math.max(...got), Math.max(...want)), `the cloud spans the cut in ${axis}`);
+    }
   });
 
   it('sizes the markups in paper millimetres', async () => {

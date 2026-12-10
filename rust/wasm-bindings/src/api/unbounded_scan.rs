@@ -207,46 +207,7 @@ impl UnboundedStreamScanner {
                 else if !self.rec_active { self.section.feed_byte(b'/', &mut self.in_data); }
             }
             if self.rec_active && self.rec_phase == 3 {
-                let start = i;
-                match memchr::memchr3(b';', b'\'', b'/', &chunk[i..]) {
-                    Some(rel) => {
-                        let hit = i + rel;
-                        match chunk[hit] {
-                            b';' => {
-                                self.append_body_slice(&chunk[start..hit]);
-                                if self.rec_stream_rel != 0 {
-                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
-                                    self.flush_rel_ref(&mut out);
-                                }
-                                self.finish_record(base_off + (hit as u64) + 1, &mut out);
-                            }
-                            b'\'' => {
-                                self.append_body_slice(&chunk[start..=hit]);
-                                if self.rec_stream_rel != 0 {
-                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
-                                    self.flush_rel_ref(&mut out);
-                                }
-                                self.in_quote = true;
-                                self.rec_str_len = 0;
-                            }
-                            _ => {
-                                self.append_body_slice(&chunk[start..hit]);
-                                if self.rec_stream_rel != 0 {
-                                    self.feed_rel_stream_slice(&chunk[start..hit], &mut out);
-                                }
-                                self.pending_slash = true;
-                            }
-                        }
-                        i = hit + 1;
-                    }
-                    None => {
-                        self.append_body_slice(&chunk[start..len]);
-                        if self.rec_stream_rel != 0 {
-                            self.feed_rel_stream_slice(&chunk[start..len], &mut out);
-                        }
-                        break;
-                    }
-                }
+                i = self.step_record_body(chunk, i, base_off, &mut out);
                 continue;
             }
             let b = chunk[i];
@@ -266,45 +227,7 @@ impl UnboundedStreamScanner {
                 } else { self.section.feed_byte(b, &mut self.in_data); }
                 i += 1; continue;
             }
-            match self.rec_phase {
-                0 => {
-                    if b.is_ascii_digit() {
-                        if self.rec_id_digits < 12 {
-                            self.rec_id = self.rec_id.saturating_mul(10).saturating_add(u64::from(b - b'0'));
-                        } else { self.rec_id_overflow = true; }
-                        self.rec_id_digits = self.rec_id_digits.saturating_add(1);
-                    } else if b == b'=' {
-                        if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 2; }
-                    } else if b.is_ascii_whitespace() {
-                        if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 1; }
-                    } else { self.rec_active = false; }
-                }
-                1 => {
-                    if b == b'=' { self.rec_phase = 2; }
-                    else if !b.is_ascii_whitespace() { self.rec_active = false; }
-                }
-                2 => {
-                    if b.is_ascii_alphanumeric() || b == b'_' {
-                        if self.rec_type_len < self.rec_type.0.len() {
-                            self.rec_type.0[self.rec_type_len] = b.to_ascii_uppercase();
-                            self.rec_type_len += 1;
-                        }
-                    } else if b == b'(' {
-                        let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
-                        self.rec_body_cap = body_cap_for_type(upper);
-                        let valid_id = !self.rec_id_overflow && self.rec_id > 0 && self.rec_id <= u64::from(u32::MAX);
-                        self.rec_stream_rel = if valid_id { stream_rel_kind(upper) } else { 0 };
-                        if self.rec_stream_rel != 0 { self.reset_rel_stream(); }
-                        self.rec_phase = 3;
-                        self.append_body_byte(b'(');
-                    } else if b == b';' {
-                        self.finish_record(base_off + (i as u64) + 1, &mut out);
-                    } else if !b.is_ascii_whitespace() && self.rec_type_len > 0 {
-                        self.rec_body_cap = 512; self.rec_phase = 3; self.append_body_byte(b);
-                    } else if !b.is_ascii_whitespace() { self.rec_active = false; }
-                }
-                _ => {}
-            }
+            self.step_record_header(b, base_off + (i as u64) + 1, &mut out);
             i += 1;
         }
         self.resolve_chunk_products(&mut out);
@@ -317,6 +240,92 @@ impl UnboundedStreamScanner {
             self.flush_cur_block(&mut out);
         }
         out
+    }
+
+    #[inline]
+    fn step_record_body(&mut self, chunk: &[u8], start: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
+        match memchr::memchr3(b';', b'\'', b'/', &chunk[start..]) {
+            Some(rel) => {
+                let hit = start + rel;
+                match chunk[hit] {
+                    b';' => {
+                        self.append_body_slice(&chunk[start..hit]);
+                        if self.rec_stream_rel != 0 {
+                            self.feed_rel_stream_slice(&chunk[start..hit], out);
+                            self.flush_rel_ref(out);
+                        }
+                        self.finish_record(base_off + (hit as u64) + 1, out);
+                    }
+                    b'\'' => {
+                        self.append_body_slice(&chunk[start..=hit]);
+                        if self.rec_stream_rel != 0 {
+                            self.feed_rel_stream_slice(&chunk[start..hit], out);
+                            self.flush_rel_ref(out);
+                        }
+                        self.in_quote = true;
+                        self.rec_str_len = 0;
+                    }
+                    _ => {
+                        self.append_body_slice(&chunk[start..hit]);
+                        if self.rec_stream_rel != 0 {
+                            self.feed_rel_stream_slice(&chunk[start..hit], out);
+                        }
+                        self.pending_slash = true;
+                    }
+                }
+                hit + 1
+            }
+            None => {
+                self.append_body_slice(&chunk[start..]);
+                if self.rec_stream_rel != 0 {
+                    self.feed_rel_stream_slice(&chunk[start..], out);
+                }
+                chunk.len()
+            }
+        }
+    }
+
+    #[inline]
+    fn step_record_header(&mut self, b: u8, next_abs: u64, out: &mut ChunkOutput) {
+        match self.rec_phase {
+            0 => {
+                if b.is_ascii_digit() {
+                    if self.rec_id_digits < 12 {
+                        self.rec_id = self.rec_id.saturating_mul(10).saturating_add(u64::from(b - b'0'));
+                    } else { self.rec_id_overflow = true; }
+                    self.rec_id_digits = self.rec_id_digits.saturating_add(1);
+                } else if b == b'=' {
+                    if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 2; }
+                } else if b.is_ascii_whitespace() {
+                    if self.rec_id_digits == 0 { self.rec_active = false; } else { self.rec_phase = 1; }
+                } else { self.rec_active = false; }
+            }
+            1 => {
+                if b == b'=' { self.rec_phase = 2; }
+                else if !b.is_ascii_whitespace() { self.rec_active = false; }
+            }
+            2 => {
+                if b.is_ascii_alphanumeric() || b == b'_' {
+                    if self.rec_type_len < self.rec_type.0.len() {
+                        self.rec_type.0[self.rec_type_len] = b.to_ascii_uppercase();
+                        self.rec_type_len += 1;
+                    }
+                } else if b == b'(' {
+                    let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
+                    self.rec_body_cap = body_cap_for_type(upper);
+                    let valid_id = !self.rec_id_overflow && self.rec_id > 0 && self.rec_id <= u64::from(u32::MAX);
+                    self.rec_stream_rel = if valid_id { stream_rel_kind(upper) } else { 0 };
+                    if self.rec_stream_rel != 0 { self.reset_rel_stream(); }
+                    self.rec_phase = 3;
+                    self.append_body_byte(b'(');
+                } else if b == b';' {
+                    self.finish_record(next_abs, out);
+                } else if !b.is_ascii_whitespace() && self.rec_type_len > 0 {
+                    self.rec_body_cap = 512; self.rec_phase = 3; self.append_body_byte(b);
+                } else if !b.is_ascii_whitespace() { self.rec_active = false; }
+            }
+            _ => {}
+        }
     }
 
     #[inline]

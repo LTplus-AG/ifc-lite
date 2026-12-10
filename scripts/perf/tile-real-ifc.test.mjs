@@ -571,15 +571,15 @@ describe('tile-real-ifc CLI', () => {
         return `#${id}=IFCWALL('100000000000000000${suffix}',$,'W${i}',$,$,#13,$,$,$);`;
       }).join('\n');
       const retrySrc = SCIENTIFIC_UNIT_IFC
-        .replace('#15=IFCRELAGGREGATES(', `${extraWalls}\n#15=IFCRELAGGREGATES(/* ${'W'.repeat(8192)} */`)
+        .replace('#15=IFCRELAGGREGATES(', `${extraWalls}\n#15=IFCRELAGGREGATES(${' '.repeat(26_000)}`)
         .replace('ENDSEC;\nEND-ISO-10303-21;', 'ENDSEC;\nEND-ISO-10303-21;');
       writeFileSync(retryIn, retrySrc, 'latin1');
-      const retryTargetBytes = 28_000;
+      const retryTargetBytes = 42_000;
       const retryRes = await tileRealIfc({
         input: retryIn, output: retryOut, targetGb: retryTargetBytes / 1024 ** 3, maxGuidSlots: 1024,
       });
       assert.ok(retryRes.bytes >= retryTargetBytes, 'retry under maxGuidSlots=1024 must succeed after restoring source-only reservations');
-      assert.ok(retryRes.tiles >= 3, 'retry must expand past initial tile estimate');
+      assert.ok(retryRes.tiles >= 6, `retry must expand past initial 2-tile estimate (got ${retryRes.tiles})`);
     } finally {
       rmSync(fbDir, { recursive: true, force: true });
     }

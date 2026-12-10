@@ -649,9 +649,10 @@ describe('gigabyte-memory-probe helpers', () => {
       }));
       assert.deepEqual(loadManifestSamples(mpPreferLateHydrated).sampleIds, [10, 321000010], 'within >50 GiB milestone, hydrated sample is preferred');
 
-      // Multi-model huge-geometry manifest must select per-file entity count and samples, never totals.entities.
+      // Multi-model huge-geometry manifest must select per-file entity count and samples, never totalEntities or totals.entities.
       const mp2 = join(dir, 'federated.json');
       writeFileSync(mp2, JSON.stringify({
+        totalEntities: 1100,
         totals: { entities: 1100 },
         models: [
           { file: join(dir, 'campus-m0.ifc'), entities: 500, samples: [{ expressId: 11, guid: 'GM0', byteOffset: 100, propSetCount: 0 }] },
@@ -749,6 +750,26 @@ describe('gigabyte-memory-probe helpers', () => {
           requestedIds: [42], propExpectedIds: [], selectedId: 42, expectedEntities: 2, allowNoPsets: false,
         });
         assert.equal(allUnhydratedFail.ok, false, 'all-unhydrated fixture must still fail default mode without --allow-no-psets');
+
+        // 20M-row store without findByGlobalId must NOT enter a full table scan.
+        let scanned = 0;
+        const hugeUnindexed = {
+          entityCount: 20_000_000,
+          entities: {
+            count: 20_000_000,
+            expressId: new Proxy([], { get() { scanned++; return 1; } }),
+            getTypeName: () => 'IfcWall',
+            getGlobalId: () => '',
+          },
+        };
+        globalThis.__ifc_lite_viewer_store__ = {
+          getState: () => ({ models: new Map([['m1', { ifcDataStore: hugeUnindexed }]]), ifcDataStore: null }),
+        };
+        const noScan = await VERIFY_PROPERTIES_ASYNC({
+          requestedGuids: ['MISSING_GUID'], selectedId: 1, expectedEntities: 20_000_000,
+        });
+        assert.equal(scanned, 0, '20M-row store without findByGlobalId must skip linear table scan');
+        assert.deepEqual(noScan.missingGuids, ['MISSING_GUID']);
       } finally {
         if (prevViewerStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
         else globalThis.__ifc_lite_viewer_store__ = prevViewerStore;
@@ -770,6 +791,19 @@ describe('gigabyte-memory-probe helpers', () => {
       const eofLoaded = loadManifestSamples(eofManifestPath, null, { allowNoPsets: false });
       assert.deepEqual(eofLoaded.sampleIds, [10, 55, 105], 'EOF sample at 105 GiB must be retained independently of 55 GiB hydrated sample');
       assert.deepEqual(eofLoaded.propExpectedIds, [10, 55], 'propExpectedIds tracks only hydrated samples');
+
+      // Already-selected hydrated EOF sample at 6 GiB must stay last even when an unseen 3.5 GiB hydrated sample is appended.
+      const eofOrderPath = join(dir, 'eof-order-manifest.json');
+      writeFileSync(eofOrderPath, JSON.stringify({
+        totalEntities: 500_000,
+        samples: [
+          { expressId: 1, guid: 'G1', tile: 0, byteOffset: 256, propSetCount: 1 },
+          { expressId: 2, guid: 'G2', tile: 3, byteOffset: 3.5 * G, propSetCount: 1 },
+          { expressId: 3, guid: 'G3', tile: 6, byteOffset: 6 * G, propSetCount: 1 },
+        ],
+      }));
+      const eofOrdered = loadManifestSamples(eofOrderPath, null, { allowNoPsets: false });
+      assert.deepEqual(eofOrdered.sampleIds, [1, 2, 3], 'EOF sample at 6 GiB must stay last while retaining 3.5 GiB hydrated sample');
       assert.equal(await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: false }), null, 'non-unbounded load allows absent index hook');
       assert.equal((await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: true }))?.ok, false, 'perf.unbounded load must fail when index hook is absent');
       const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));

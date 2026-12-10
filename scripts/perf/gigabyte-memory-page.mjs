@@ -103,9 +103,9 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
 
 /**
  * Async external-index-safe property & entity-count verifier.
- * Uses O(1) async/indexed accessors on unbounded stores (never loops over 1.5B
- * rows on the main thread) and delegates to synchronous `VERIFY_PROPERTIES` for
- * standard in-memory stores.
+ * Uses O(1) `findByGlobalIdAsync` / `findByGlobalId` / `getEntityAsync`
+ * accessors when available, and restricts unindexed linear table fallbacks to
+ * small in-memory stores (`<= 2M` rows) so huge stores never stall the page thread.
  */
 export const VERIFY_PROPERTIES_ASYNC = async ({
   requestedGuids = [], requestedIds = [], propExpectedIds = null, selectedId = null,
@@ -167,7 +167,7 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
       needScan.push(guid);
     }
   }
-  if (needScan.length > 0 && limit > 0 && limit <= 20_000_000) {
+  if (needScan.length > 0 && limit > 0 && limit <= 2_000_000) {
     const wanted = new Set(needScan);
     for (let i = 0; i < limit && wanted.size > 0; i++) {
       const cand = entities.expressId[i];
@@ -192,7 +192,7 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
     }
   }
 
-  if (requestedGuids.length === 0 && requestedIds.length === 0 && limit > 0 && limit <= 20_000_000) {
+  if (requestedGuids.length === 0 && requestedIds.length === 0 && limit > 0 && limit <= 2_000_000) {
     const ownPropMap = Object.getOwnPropertyDescriptor(ds, 'onDemandPropertyMap')?.value;
     for (let i = 0; i < limit && samples.length < 10; i++) {
       const id = entities.expressId[i];

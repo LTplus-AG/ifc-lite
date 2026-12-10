@@ -161,11 +161,8 @@ export function loadManifestSamples(manifestPath, fixturePath = null, { allowNoP
     }
     selectedModel ??= raw.models[0];
   }
-  const all = Array.isArray(raw.samples)
-    ? raw.samples
-    : (Array.isArray(selectedModel?.samples) ? selectedModel.samples : []);
-  const chosen = [];
-  const seen = new Set();
+  const all = Array.isArray(raw.samples) ? raw.samples : (Array.isArray(selectedModel?.samples) ? selectedModel.samples : []);
+  const chosen = [], seen = new Set();
   const pickPreferred = (pred) => {
     const hit = (!allowNoPsets ? all.find((s) => !seen.has(s.expressId) && (s.propSetCount ?? 0) > 0 && pred(s)) : null)
       ?? all.find((s) => !seen.has(s.expressId) && pred(s));
@@ -182,10 +179,12 @@ export function loadManifestSamples(manifestPath, fixturePath = null, { allowNoP
       ? [...all].reverse().find((s) => !seen.has(s.expressId) && (s.propSetCount ?? 0) > 0 && s.byteOffset >= eof.byteOffset * 0.5)
       : null;
     if (lastHyd && lastHyd !== eof) { seen.add(lastHyd.expressId); chosen.push(lastHyd); }
-    if (!seen.has(eof.expressId)) { seen.add(eof.expressId); chosen.push(eof); }
+    const eofIdx = chosen.findIndex((s) => s.expressId === eof.expressId);
+    if (eofIdx >= 0 && eofIdx < chosen.length - 1) chosen.push(chosen.splice(eofIdx, 1)[0]);
+    else if (eofIdx < 0) { seen.add(eof.expressId); chosen.push(eof); }
   }
   if (chosen.length === 0 && all.length > 0) pickPreferred(() => true);
-  const totalEntities = raw.totalEntities ?? (selectedModel ? selectedModel.entities : raw.totals?.entities) ?? null;
+  const totalEntities = selectedModel?.entities ?? raw.totalEntities ?? raw.totals?.entities ?? null;
   return {
     expectedEntities: Number.isInteger(totalEntities) ? totalEntities : null,
     samples: chosen, allSamples: all,

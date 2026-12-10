@@ -312,7 +312,7 @@ export function useIfcLoader() {
         settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported'); settleLoadUi(); return; }
+    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
     setLoading(true);
     useViewerStore.getState().setLoadingFileName(fileName);
     setError(null);
@@ -322,7 +322,7 @@ export function useIfcLoader() {
     const federatedHead = target.kind === 'federated' ? await localAdmission?.preflight() : undefined;
     if (federatedHead === null || isStale()) return;
     if (joiningPrimary && (!await waitForPrimaryInitialization(joiningPrimary.ready, metadataAbort.signal) || isStale())) { activity.cancelled = true; settleLoadUi(); return; }
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported'); settleLoadUi(); return; }
+    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
 
     {
       const scene = target.kind === 'federated' ? getGlobalRenderer()?.getScene() : undefined;

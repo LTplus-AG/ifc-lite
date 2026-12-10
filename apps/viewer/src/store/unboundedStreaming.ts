@@ -21,8 +21,9 @@ export interface UnboundedStreamingModelLike {
 
 /** True when any open model is backed by the read-only unbounded streaming pipeline. */
 export function hasUnboundedStreamingModel(
-  models: ReadonlyMap<string, UnboundedStreamingModelLike>,
+  models: ReadonlyMap<string, UnboundedStreamingModelLike> | null | undefined,
 ): boolean {
+  if (!models) return false;
   for (const model of models.values()) {
     if (model.isUnboundedStreaming) return true;
   }
@@ -31,8 +32,9 @@ export function hasUnboundedStreamingModel(
 
 /** Return the active unbounded streaming model if one is open, else `null`. */
 export function getUnboundedStreamingModel<T extends UnboundedStreamingModelLike>(
-  models: ReadonlyMap<string, T>,
+  models: ReadonlyMap<string, T> | null | undefined,
 ): T | null {
+  if (!models) return null;
   for (const model of models.values()) {
     if (model.isUnboundedStreaming) return model;
   }

@@ -27,6 +27,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { trackExportCompleted } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
 import { buildKmzForModel, kmzDocumentName, kmzSuggestsAbsoluteAltitude, modelHasGeoreference, type KmzBuildError } from '@/lib/geo/kmz-export';
@@ -118,8 +119,12 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
   }, [open, selectedModel, georefMutations]);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+    const liveModels = useViewerStore.getState().models;
+    if (hasUnboundedStreamingModel(liveModels)) {
+      return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+    }
     // #8415: the model can become incomplete while this dialog is already open.
-    const live = useViewerStore.getState().models.get(selectedModelId);
+    const live = liveModels.get(selectedModelId);
     if (live && hasRetainedShapeOnlyModel(new Map([[selectedModelId, live]]))) {
       return { success: false, message: t(RETAINED_SHAPE_ONLY_REASON) };
     }

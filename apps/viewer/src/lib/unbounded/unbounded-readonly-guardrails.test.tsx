@@ -25,11 +25,14 @@ import { mutationRefusal } from '@/lib/agent-tools/operations/mutation-refusal';
 import { nativeExportTarget } from '@/lib/agent-tools/operations/export-native-runtime';
 import { exportNativeSceneOperations } from '@/lib/agent-tools/operations/export-native-scenes';
 import { exportNativeViewOperations } from '@/lib/agent-tools/operations/export-native-view';
+import { modelExportOperations } from '@/lib/agent-tools/operations/model-exports';
+import { landXmlExportOperations } from '@/lib/agent-tools/operations/model-landxml';
 import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
 import type { ViewerOperationContext } from '@/lib/agent-tools/operations/contract';
 import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
 import { createBimContext } from '@ifc-lite/sdk';
 import { LocalBackend } from '@/sdk/local-backend';
+import { createExportAdapter } from '@/sdk/adapters/export-adapter';
 import { nativeExportBlockReason } from '@/lib/export/native-policy';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
 import { produceNativeGlb } from '@/lib/export/native-glb';
@@ -43,7 +46,11 @@ import { paletteExportAvailability } from '@/components/viewer/palette-export-av
 import { surfaceCommand } from '@/components/viewer/surface-command-registry';
 import { ModelChangeReview } from '@/components/viewer/actions/ModelChangeReview';
 import { ModelAuthoringReview } from '@/components/viewer/actions/ModelAuthoringReview';
+import { EntityContextMenu } from '@/components/viewer/EntityContextMenu';
+import { AnonymizedExportDialog } from '@/components/viewer/anonymized-export/AnonymizedExportDialog';
+import { ExportDialogShell } from '@/components/viewer/ExportDialogShell';
 import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { en } from '@/i18n/en';
 import { pack29De } from '@/i18n/locales/de/pack-29';
 import { pack27Fr } from '@/i18n/locales/fr/pack-27';
@@ -216,10 +223,14 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     };
     const viewPdfOp = exportNativeViewOperations.find((op) => op.id === 'exports.viewPdf');
     const glbOp = exportNativeSceneOperations.find((op) => op.id === 'exports.glb');
-    assert.ok(viewPdfOp && glbOp);
+    const changedModelsOp = modelExportOperations.find((op) => op.id === 'exports.changedModels');
+    const landXmlIfcOp = landXmlExportOperations.find((op) => op.id === 'exports.landXmlIfc');
+    assert.ok(viewPdfOp && glbOp && changedModelsOp && landXmlIfcOp);
     for (const [op, input] of [
       [viewPdfOp, { scope: 'current-view', scale_mode: 'numerical', scale: 100, include_hidden_lines: false, render_mode: 'lines', include_scale_stamp: true }],
       [glbOp, { target_model_id: model.id, visible_only: false, include_metadata: false, lit: true, color_source: 'rendering' }],
+      [changedModelsOp, {}],
+      [landXmlIfcOp, { target_model_id: model.id }],
     ] as const) {
       await assert.rejects(
         () => op.execute(input, opContext),
@@ -284,6 +295,67 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       }),
       /read-only streaming mode/i,
     );
+  });
+
+  it('#13218 blocks context-menu Export anonymized, AnonymizedExportDialog, ExportDialogShell, and SDK export adapter in streaming and mixed sessions', () => {
+    const streamed = seedUnboundedModel();
+    useViewerStore.getState().setAnonymizedExportRequested(true);
+    assert.equal(useViewerStore.getState().anonymizedExportRequested, false, 'setAnonymizedExportRequested refuses while streaming');
+
+    useViewerStore.getState().openContextMenu(10, 100, 100);
+    render(<TooltipProvider><EntityContextMenu /></TooltipProvider>);
+    const menuButtons = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')];
+    const exportAnonBtn = menuButtons.find((btn) => /Export anonymized/i.test(btn.textContent ?? ''));
+    assert.ok(exportAnonBtn, 'context menu renders Export anonymized item');
+    assert.equal(exportAnonBtn.disabled, true, 'Export anonymized must be disabled for unbounded streaming');
+    assert.match(exportAnonBtn.getAttribute('title') ?? '', /read-only streaming mode/i);
+    cleanup();
+
+    useViewerStore.setState({ anonymizedExportRequested: true });
+    render(<AnonymizedExportDialog surface="context-menu" />);
+    assert.equal(document.querySelector('[data-export-dialog-shell]'), null, 'host AnonymizedExportDialog refuses to open while streaming');
+    cleanup();
+
+    let shellExportCalls = 0;
+    render(
+      <ExportDialogShell
+        open
+        icon={null}
+        title="Test Export"
+        description="Test"
+        cancelLabel="Cancel"
+        exportLabel="Export"
+        exportingLabel="Exporting"
+        onExport={async () => { shellExportCalls++; return { success: true, message: 'ok' }; }}
+      >
+        <div>Body</div>
+      </ExportDialogShell>,
+    );
+    const shellExportBtn = [...document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] button')]
+      .find((btn) => btn.textContent?.trim() === 'Export');
+    assert.ok(shellExportBtn);
+    assert.equal(shellExportBtn.disabled, true, 'ExportDialogShell disables Export while streaming');
+    assert.equal(shellExportCalls, 0);
+    cleanup();
+
+    const exportAdapter = createExportAdapter(useViewerStore);
+    const streamedRef = [{ modelId: streamed.id, expressId: 10 }];
+    assert.throws(() => exportAdapter.ifc(null, {}), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.ifc(streamedRef, {}), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.csv(streamedRef, { columns: ['Name'] }), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.json(streamedRef, ['Name']), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.download('data', 'out.txt'), /read-only streaming mode/i);
+
+    const normal = fixtureModel('normal-mixed', { entities: [{ expressId: 20, type: 'IfcWall', name: 'NormalWall' }] });
+    useViewerStore.setState({
+      ...fixtureModels(normal, { ...streamed, idOffset: 1000 }),
+      activeModelId: normal.id,
+    });
+    const normalRef = [{ modelId: normal.id, expressId: 20 }];
+    assert.throws(() => exportAdapter.ifc(normalRef, {}), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.csv(normalRef, { columns: ['Name'] }), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.json(normalRef, ['Name']), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.download('data', 'out.txt'), /read-only streaming mode/i);
   });
 
   it('refuses clash detection on unbounded streaming models', async () => {

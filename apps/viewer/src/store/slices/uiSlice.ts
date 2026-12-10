@@ -395,5 +395,5 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
     set({ ribbonContextualTabs });
   },
 
-  setAnonymizedExportRequested: (anonymizedExportRequested) => set({ anonymizedExportRequested }),
+  setAnonymizedExportRequested: (anonymizedExportRequested) => set({ anonymizedExportRequested: anonymizedExportRequested && !hasUnboundedStreamingModel(get().models) }),
 });

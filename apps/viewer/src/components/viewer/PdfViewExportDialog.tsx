@@ -58,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import { downloadBlob } from '@/lib/export/download';
@@ -223,6 +224,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   const canExport = camera !== null && drawnMeshes.length > 0 && scaleFactor !== null && !oversize;
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
     if (!source || !camera || scaleFactor === null) {
       return { success: false, message: t('sheetsPdf.pdfView.exportFailedGeneric') };
     }

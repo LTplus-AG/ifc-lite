@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { exportModelStep } from '@/lib/export/model-step-export';
@@ -70,6 +71,9 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     try {
       // Resolve again at invocation: never export a removed model or stale view.
       const state = useViewerStore.getState();
+      if (hasUnboundedStreamingModel(state.models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       if (hasRetainedGeometryModel(state.models)) {
         return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
       }

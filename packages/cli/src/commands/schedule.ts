@@ -63,8 +63,7 @@ import { parseSortSpec, parseGroupBySpec, orderRows } from './schedule-group.js'
 import { parseSubtotalsSpec, buildSubtotalPlan } from './schedule-aggregate.js';
 import { resolvePreset } from './schedule-presets.js';
 import { loadScheduleSpec, saveScheduleSpec, type ScheduleSpec } from './schedule-spec.js';
-import type { EntityRef } from '@ifc-lite/sdk';
-import type { CliEntityLike, CliScheduleBim } from './cli-bim-types.js';
+import { extractFirstMaterialName, type CliEntityLike, type CliEntityRef, type CliScheduleBim } from './cli-bim-types.js';
 
 const FORMATS = ['csv', 'json', 'md', 'html'] as const;
 type ScheduleFormat = (typeof FORMATS)[number];
@@ -99,21 +98,12 @@ export function resolveScheduleValue(entity: CliEntityLike, path: string, bim: C
   // group-by/subtotal on `Material` buckets blank elements together under a
   // readable label instead of splitting on `null` vs `''` vs whitespace.
   if (path === 'Material') {
-    const mat = bim.materials(entity.ref) as
-      | {
-          name?: string;
-          materials?: Array<{ name?: string }>;
-          layers?: Array<{ materialName?: string }>;
-          profiles?: Array<{ materialName?: string }>;
-          constituents?: Array<{ materialName?: string }>;
-        }
-      | null
-      | undefined;
+    const mat = bim.materials(entity.ref);
     if (!mat) return '(no material)';
     return (
       firstNonBlank(
         mat.name,
-        mat.materials?.[0]?.name,
+        extractFirstMaterialName(mat),
         mat.layers?.find(l => !isBlank(l.materialName))?.materialName,
         mat.profiles?.find(p => !isBlank(p.materialName))?.materialName,
         mat.constituents?.find(c => !isBlank(c.materialName))?.materialName,
@@ -130,7 +120,7 @@ export function resolveScheduleValue(entity: CliEntityLike, path: string, bim: C
   // means. A dotted `Pset.Prop`/`Qto.Qty` path is unambiguous and always
   // goes straight through resolveColumnValue.
   if (!path.includes('.')) {
-    const attrs = bim.attributes(entity.ref) as Array<{ name: string; value: unknown }>;
+    const attrs = bim.attributes(entity.ref);
     const hit = attrs.find(a => a.name === path);
     if (hit && hit.value != null) return hit.value;
   }
@@ -165,10 +155,10 @@ function memoize<A, R>(fn: (arg: A) => R): (arg: A) => R {
  */
 function memoizedColumnAccessors(bim: CliScheduleBim): CliScheduleBim {
   return {
-    properties: memoize((ref: EntityRef) => bim.properties(ref)),
-    quantities: memoize((ref: EntityRef) => bim.quantities(ref)),
-    attributes: memoize((ref: EntityRef) => bim.attributes(ref)),
-    materials: memoize((ref: EntityRef) => bim.materials(ref)),
+    properties: memoize((ref: CliEntityRef) => bim.properties(ref)),
+    quantities: memoize((ref: CliEntityRef) => bim.quantities(ref)),
+    attributes: memoize((ref: CliEntityRef) => bim.attributes(ref)),
+    materials: memoize((ref: CliEntityRef) => bim.materials(ref)),
   };
 }
 

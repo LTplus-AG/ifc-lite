@@ -8,9 +8,8 @@
  */
 
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
-import type { EntityRef } from '@ifc-lite/sdk';
 import type {
-  CliEntityLike, CliPropertyItem, CliPropertyQuantityBim, CliQuantityBim, CliQuantityItem,
+  CliEntityLike, CliEntityRef, CliPropertyItem, CliPropertyQuantityBim, CliQuantityBim, CliQuantityItem,
 } from './cli-bim-types.js';
 
 /**
@@ -65,7 +64,7 @@ export const STANDARD_QTO_MAP: Record<string, Record<string, string[]>> = {
 /**
  * Helper: get a quantity value for an entity by name (searching all qsets).
  */
-export function getQuantityValue(bim: CliQuantityBim, ref: EntityRef, quantityName: string): number | null {
+export function getQuantityValue(bim: CliQuantityBim, ref: CliEntityRef, quantityName: string): number | null {
   const qsets = bim.quantities(ref);
   for (const qset of qsets) {
     for (const q of qset.quantities) {

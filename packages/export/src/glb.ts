@@ -43,6 +43,7 @@ interface GlbMaterial {
   [key: string]: unknown;
 }
 interface GlbJson {
+  asset: { version?: string; generator?: string; [key: string]: unknown };
   nodes?: GlbNode[];
   meshes?: GlbMesh[];
   accessors?: GlbAccessor[];

@@ -100,7 +100,7 @@ export function MobileBottomSheet({
     };
   }, [defaultFraction]);
 
-  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const sheet = sheetRef.current;
     if (!sheet) return;
@@ -109,7 +109,7 @@ export function MobileBottomSheet({
     capturePointer(e.currentTarget, e.pointerId);
   }, []);
 
-  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     const dy = e.clientY - dragRef.current.startY;
@@ -118,7 +118,7 @@ export function MobileBottomSheet({
     sheet.style.height = `${newHeight}px`;
   }, [getSnapPoints]);
 
-  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     dragRef.current.active = false;

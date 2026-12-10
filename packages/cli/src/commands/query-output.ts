@@ -10,8 +10,9 @@
 import { findPropertyInSets } from '@ifc-lite/query';
 import { printJson, formatTable, hasFlag, fatal, firstNonBlank } from '../output.js';
 import { getQuantityValue, aggregateFinite } from './query-aggregation.js';
-import type {
-  CliDetailBim, CliEntityLike, CliGroupBim, CliPropertyItem, CliQuantityBim,
+import {
+  extractFirstMaterialName,
+  type CliDetailBim, type CliEntityLike, type CliGroupBim, type CliPropertyItem, type CliQuantityBim,
 } from './cli-bim-types.js';
 
 /** Valid built-in grouping keys */
@@ -201,15 +202,13 @@ export function outputGroupBy(entities: readonly CliEntityLike[], groupByKey: st
     let groupValue: string;
 
     if (groupByKey === 'type') {
-      groupValue = e.type;
+      groupValue = e.type ?? '(no type)';
     } else if (groupByKey === 'storey') {
       const storey = bim.storey(e.ref);
       groupValue = firstNonBlank(storey?.name) ?? '(no storey)';
     } else if (groupByKey === 'material') {
       const mat = bim.materials(e.ref);
-      const first = mat?.materials?.[0];
-      const firstMatName = typeof first === 'string' ? first : first?.name;
-      groupValue = firstNonBlank(firstMatName, mat?.name) ?? '(no material)';
+      groupValue = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
     } else if (groupByKey.includes('.')) {
       // PsetName.PropName
       const [psetName, propName] = groupByKey.split('.', 2);
@@ -324,9 +323,7 @@ export function computeUniqueValues(entities: readonly CliEntityLike[], uniquePr
   if (uniqueProp === 'material') {
     for (const e of entities) {
       const mat = bim.materials(e.ref);
-      const first = mat?.materials?.[0];
-      const firstName = typeof first === 'string' ? first : first?.name;
-      const val = firstNonBlank(firstName, mat?.name) ?? '(no material)';
+      const val = firstNonBlank(extractFirstMaterialName(mat), mat?.name) ?? '(no material)';
       valueCounts.set(val, (valueCounts.get(val) ?? 0) + 1);
     }
   } else if (uniqueProp === 'storey') {
@@ -337,7 +334,8 @@ export function computeUniqueValues(entities: readonly CliEntityLike[], uniquePr
     }
   } else if (uniqueProp === 'type') {
     for (const e of entities) {
-      valueCounts.set(e.type, (valueCounts.get(e.type) ?? 0) + 1);
+      const typeKey = e.type ?? '';
+      valueCounts.set(typeKey, (valueCounts.get(typeKey) ?? 0) + 1);
     }
   } else {
     const dotIdx = uniqueProp.indexOf('.');
@@ -379,14 +377,14 @@ export function outputEntities(entities: readonly CliEntityLike[], args: string[
         description: e.description || undefined,
         objectType: e.objectType || undefined,
       };
-      if (showAttributes || showAll) entry.attributes = bim.attributes(e.ref);
+      if (showAttributes || showAll) entry.attributes = bim.attributes?.(e.ref);
       if (showProps || showAll) entry.properties = bim.properties(e.ref);
       if (showQuantities || showAll) entry.quantities = bim.quantities(e.ref);
       if (showMaterials || showAll) entry.materials = bim.materials(e.ref);
-      if (showClassifications || showAll) entry.classifications = bim.classifications(e.ref);
-      if (showTypeProps || showAll) entry.typeProperties = bim.typeProperties(e.ref);
-      if (showDocuments || showAll) entry.documents = bim.documents(e.ref);
-      if (showRelationships || showAll) entry.relationships = bim.relationships(e.ref);
+      if (showClassifications || showAll) entry.classifications = bim.classifications?.(e.ref);
+      if (showTypeProps || showAll) entry.typeProperties = bim.typeProperties?.(e.ref);
+      if (showDocuments || showAll) entry.documents = bim.documents?.(e.ref);
+      if (showRelationships || showAll) entry.relationships = bim.relationships?.(e.ref);
       return entry;
     });
     printJson(result);
@@ -394,7 +392,7 @@ export function outputEntities(entities: readonly CliEntityLike[], args: string[
   }
 
   // Table output
-  const rows = entities.map(e => [e.type, e.name, e.globalId]);
+  const rows = entities.map(e => [e.type ?? '', e.name ?? '', e.globalId ?? '']);
   process.stdout.write(formatTable(['Type', 'Name', 'GlobalId'], rows) + '\n');
   process.stderr.write(`\n${entities.length} entities\n`);
 }

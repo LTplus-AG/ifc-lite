@@ -55,7 +55,7 @@ export interface PrepareTurnInput {
   liveScriptContext: {
     content: string;
     revision: number;
-    selection: { from: number; to: number } | null;
+    selection: ScriptEditorSelection;
   };
   effectiveDiagnostics: ScriptDiagnostic[];
   includeAuthoringContract: boolean;
@@ -186,7 +186,7 @@ export function formatRepairPromptFromState(
     scriptEditorContent: string;
     scriptLastDiagnostics: ScriptDiagnostic[];
     scriptEditorRevision: number;
-    scriptEditorSelection: ScriptEditorSelection | null;
+    scriptEditorSelection: ScriptEditorSelection;
   },
 ): string {
   return buildErrorFeedbackContent(state.scriptEditorContent, request.error, {

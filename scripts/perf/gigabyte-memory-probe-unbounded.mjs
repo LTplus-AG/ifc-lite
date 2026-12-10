@@ -231,7 +231,8 @@ export function analyzePngNonBlank(pngPath) {
   const cur = new Uint8Array(stride);
   const prev = new Uint8Array(stride);
   const buckets = new Map();
-  let sampled = 0;
+  let sampled = 0, edgePixels = 0;
+  let prevSampleRow = null;
 
   let src = 0;
   for (let y = 0; y < height; y++) {
@@ -250,24 +251,35 @@ export function analyzePngNonBlank(pngPath) {
     }
     const inCenterY = y >= Math.floor(height * 0.2) && y < Math.floor(height * 0.8);
     if (inCenterY && (y & 3) === 0) {
-      const xStart = Math.floor(width * 0.2);
-      const xEnd = Math.floor(width * 0.8);
-      for (let px = xStart; px < xEnd; px += 4) {
+      const xStart = Math.floor(width * 0.2), xEnd = Math.floor(width * 0.8);
+      const rowCols = Math.ceil((xEnd - xStart) / 4);
+      const rowRgb = new Uint8Array(rowCols * 3);
+      for (let col = 0, px = xStart; px < xEnd; px += 4, col++) {
         const i = px * bpp;
-        // Quantize RGB to 4-bit buckets so slight sky gradients group together while geometry stands out.
-        const key = ((cur[i] >> 4) << 8) | ((cur[i + 1] >> 4) << 4) | (cur[i + 2] >> 4);
+        const r = cur[i], g = cur[i + 1], b = cur[i + 2];
+        rowRgb[col * 3] = r; rowRgb[col * 3 + 1] = g; rowRgb[col * 3 + 2] = b;
+        const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
         buckets.set(key, (buckets.get(key) ?? 0) + 1);
+        const hDiff = col > 0
+          ? Math.abs(r - rowRgb[(col - 1) * 3]) + Math.abs(g - rowRgb[(col - 1) * 3 + 1]) + Math.abs(b - rowRgb[(col - 1) * 3 + 2])
+          : 0;
+        const vDiff = prevSampleRow
+          ? Math.abs(r - prevSampleRow[col * 3]) + Math.abs(g - prevSampleRow[col * 3 + 1]) + Math.abs(b - prevSampleRow[col * 3 + 2])
+          : 0;
+        if (hDiff >= 24 || vDiff >= 24) edgePixels++;
         sampled++;
       }
+      prevSampleRow = rowRgb;
     }
     prev.set(cur);
   }
   let topCount = 0;
   for (const c of buckets.values()) if (c > topCount) topCount = c;
   const nonBgPercent = sampled > 0 ? +(((sampled - topCount) / sampled) * 100).toFixed(2) : 0;
+  const edgePercent = sampled > 0 ? +((edgePixels / sampled) * 100).toFixed(2) : 0;
   const uniqueColors = buckets.size;
-  const ok = width >= 64 && height >= 64 && nonBgPercent >= 1.0 && uniqueColors >= 6;
-  return { ok, width, height, nonBgPercent, uniqueColors };
+  const ok = width >= 64 && height >= 64 && nonBgPercent >= 1.0 && uniqueColors >= 6 && edgePercent >= 0.5;
+  return { ok, width, height, nonBgPercent, edgePercent, uniqueColors };
 }
 
 const SET_CAMERA_ANGLE = async ({ azimuthDeg, zoomFactor }) => {
@@ -338,7 +350,7 @@ export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warm
  */
 export async function runWarmReopenCheck({
   context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage,
-  timeoutSec, orbitFrames, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
+  timeoutSec, orbitFrames, zoomFrames = 0, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
 }) {
   if (coldPage) {
     await coldPage.evaluate(async () => {
@@ -363,30 +375,19 @@ export async function runWarmReopenCheck({
     const timings = await openAndWaitInteractive(targetPage, [fixturePath], { timeoutMs: Math.min(timeoutSec, 120) * 1000 });
     const wallMs = Date.now() - t0;
     const checks = await runInteractivityChecks(warmPage, {
-      orbitFrames, guids, sampleIds, expectedEntities, allowNoPsets,
+      orbitFrames, zoomFrames, guids, sampleIds, expectedEntities, allowNoPsets,
     });
     const shots = screenshotsDir
       ? await captureMultiAngleScreenshots(warmPage, join(resolve(screenshotsDir), 'warm-reopen'))
       : null;
     const hasUnboundedHook = await warmPage.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.getStats === 'function').catch(() => false);
-    const warmStats = hasUnboundedHook
-      ? await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__.getStats()).catch(() => null)
-      : null;
-    const { ok, warmPaintMs, warmHit, warmUnder1s } = evaluateWarmReopenResult({
-      checks, shots, hasUnboundedHook, warmStats, timings,
-    });
+    const warmStats = hasUnboundedHook ? await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__.getStats()).catch(() => null) : null;
+    const { ok, warmPaintMs, warmHit, warmUnder1s } = evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warmStats, timings });
     return {
-      ok,
-      wallMs,
-      warmPaintMs,
-      warmHit,
-      warmUnder1s,
+      ok, wallMs, warmPaintMs, warmHit, warmUnder1s,
       firstFrameMs: timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : null,
       interactiveMs: Math.round(timings.interactiveMs),
-      loadPaths: timings.loadPaths,
-      warmStats,
-      checks,
-      shots,
+      loadPaths: timings.loadPaths, warmStats, checks, shots,
     };
   } finally {
     await warmPage.close().catch(() => { /* swallow-ok: warm page cleanup */ });

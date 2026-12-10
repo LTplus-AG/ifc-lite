@@ -24,25 +24,47 @@ import { createInterface } from 'node:readline';
 const WSL_PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 const WSL_NVIDIA_SMI = '/usr/lib/wsl/lib/nvidia-smi';
 
+export function createHwVramTracker() {
+  const baseByGpu = new Map();
+  const curByGpu = new Map();
+  let latest = null;
+  return {
+    ingestLine(line) {
+      const parts = String(line).split(',').map((s) => s.trim());
+      const gpuId = parts.length >= 2 ? parts[0] : '0';
+      const mib = Number(parts.length >= 2 ? parts[1] : parts[0]);
+      if (!Number.isFinite(mib) || mib < 0) return latest;
+      const bytes = Math.round(mib * 1048576);
+      if (!baseByGpu.has(gpuId)) baseByGpu.set(gpuId, bytes);
+      curByGpu.set(gpuId, bytes);
+      let usedBytes = 0;
+      let baseBytes = 0;
+      let deltaBytes = 0;
+      for (const [id, cur] of curByGpu) {
+        const base = baseByGpu.get(id) ?? cur;
+        usedBytes += cur;
+        baseBytes += base;
+        deltaBytes += Math.max(0, cur - base);
+      }
+      latest = { usedBytes, deltaBytes, baseBytes };
+      return latest;
+    },
+    latest: () => latest,
+  };
+}
+
 function startHwVramSampler(intervalMs) {
   if (!existsSync(WSL_NVIDIA_SMI)) return { latest: () => null, stop: () => {} };
-  let latest = null;
-  let baseBytes = null;
+  const tracker = createHwVramTracker();
   const child = spawn(WSL_NVIDIA_SMI, [
-    '--query-gpu=memory.used', '--format=csv,noheader,nounits',
+    '--query-gpu=index,memory.used', '--format=csv,noheader,nounits',
     '-lms', String(Math.max(500, intervalMs)),
   ], { stdio: ['ignore', 'pipe', 'ignore'] });
   child.on('error', () => { /* swallow-ok: nvidia-smi optional */ });
   const rl = createInterface({ input: child.stdout });
-  rl.on('line', (line) => {
-    const mib = Number(line.trim());
-    if (!Number.isFinite(mib) || mib < 0) return;
-    const bytes = Math.round(mib * 1048576);
-    if (baseBytes === null) baseBytes = bytes;
-    latest = { usedBytes: bytes, deltaBytes: Math.max(0, bytes - baseBytes), baseBytes };
-  });
+  rl.on('line', (line) => tracker.ingestLine(line));
   return {
-    latest: () => latest,
+    latest: () => tracker.latest(),
     stop: () => {
       try { rl.close(); } catch { /* swallow-ok */ }
       try { child.kill('SIGKILL'); } catch { /* swallow-ok */ }

@@ -318,7 +318,7 @@ export async function runGigabyteProbe(opts) {
         try {
           result.warmReopen = await runWarmReopenCheck({
             context, coldPage: page, baseUrl, cleanQuery, fixturePath, makeTargetPage, timeoutSec: opts.timeoutSec,
-            orbitFrames: opts.orbitFrames, guids: effectiveGuids, sampleIds: effectiveSampleIds,
+            orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0, guids: effectiveGuids, sampleIds: effectiveSampleIds,
             expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
             screenshotsDir: opts.screenshotsDir,
           });

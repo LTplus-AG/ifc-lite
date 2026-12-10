@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
@@ -164,6 +165,7 @@ describe('gigabyte-memory-probe helpers', () => {
     const {
       cmdlineMatchesChromeTarget,
       collectDescendantPids,
+      createHwVramTracker,
       parseSmapsRollupBytes,
     } = await import(pathToFileURL(OS_MEM_PATH).href);
 
@@ -196,6 +198,15 @@ describe('gigabyte-memory-probe helpers', () => {
       pssBytes: 3000 * 1024,
       workingSetBytes: 8000 * 1024,
     });
+
+    // Multi-GPU nvidia-smi tracking must baseline each GPU independently so GPU 1 at 8000 MiB never reads as a +7900 MiB delta.
+    const vram = createHwVramTracker();
+    assert.equal(vram.ingestLine('0, 100').deltaBytes, 0);
+    const s2 = vram.ingestLine('1, 8000');
+    assert.equal(s2.deltaBytes, 0, 'baseline reading on second GPU must not inflate delta');
+    assert.equal(s2.usedBytes, 8100 * 1048576);
+    const s3 = vram.ingestLine('0, 450');
+    assert.equal(s3.deltaBytes, 350 * 1048576, 'real GPU 0 allocation delta must be reported accurately');
   });
 
   it('inspects VERIFY_PROPERTIES without triggering lazy cache map getters and falls back to getProperties', async () => {
@@ -587,6 +598,7 @@ describe('gigabyte-memory-probe helpers', () => {
     }
 
     const {
+      analyzePngNonBlank,
       captureMultiAngleScreenshots,
       evaluateLateOffsetPick,
       evaluateWarmReopenResult,
@@ -652,6 +664,49 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: false, firstPaintMs: 250 }, timings: { firstFrameMs: 250, interactiveMs: 300 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 1200 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);
+
+      // Pure smooth sky gradient spanning >6 quantized colors must fail non-blank geometry check, while faceted blocks over it must pass.
+      const writeRgbPng = (filePath, w, h, paint) => {
+        const raw = Buffer.alloc(h * (1 + w * 3));
+        for (let y = 0; y < h; y++) {
+          const row = y * (1 + w * 3);
+          raw[row] = 0;
+          for (let x = 0; x < w; x++) {
+            const [r, g, b] = paint(x, y, w, h);
+            raw[row + 1 + x * 3] = r; raw[row + 2 + x * 3] = g; raw[row + 3 + x * 3] = b;
+          }
+        }
+        const chunk = (type, data) => {
+          const b = Buffer.alloc(12 + data.length);
+          b.writeUInt32BE(data.length, 0); b.write(type, 4, 'ascii'); data.copy(b, 8);
+          return b;
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+        writeFileSync(filePath, Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+        ]));
+      };
+      const gradPng = join(dir, 'gradient-blank.png');
+      writeRgbPng(gradPng, 320, 180, (_x, y, _w, h) => {
+        const v = Math.round((y / (h - 1)) * 120);
+        return [130 + v, 135 + v, 140 + v];
+      });
+      const gradStats = analyzePngNonBlank(gradPng);
+      assert.ok(gradStats.uniqueColors >= 6, 'gradient spans >= 6 quantized colors');
+      assert.equal(gradStats.ok, false, 'smooth background gradient without geometry edges must fail non-blank check');
+
+      const geomPng = join(dir, 'shaded-geom.png');
+      writeRgbPng(geomPng, 320, 180, (x, y, _w, h) => {
+        const v = Math.round((y / (h - 1)) * 120);
+        if (x >= 100 && x < 220 && y >= 50 && y < 130) {
+          const face = ((x >> 4) + (y >> 4)) & 3;
+          return [40 + face * 50, 80 + face * 35, 190 - face * 30];
+        }
+        return [130 + v, 135 + v, 140 + v];
+      });
+      assert.equal(analyzePngNonBlank(geomPng).ok, true, 'shaded geometry over gradient must pass non-blank check');
 
       // Pre-samples huge-geometry-gen manifest must regenerate rather than being reused without samples.
       const { generateScenario } = await import(pathToFileURL(fileURLToPath(new URL('./huge-geometry-gen.mjs', import.meta.url))).href);

@@ -8,18 +8,23 @@
  * (`merged-content-key.ts`), so a type whose sets only got new GlobalIds on
  * re-export unifies. The later type is not written, but its sets repeat no
  * GlobalId and were, with nothing naming them. They equal the earlier type's
- * sets when the content was compared; across a schema or unit they unify by
- * GlobalId alone and are left unreachable all the same.
+ * sets: content is compared after schema and unit normalisation (#12720).
  *
  * {@link withheldTypeSets} finds them for `planModel` to skip:
  * - the roots are the property set definitions a skipped type object names in
- *   `HasPropertySets`;
+ *   `HasPropertySets`, and the non-rooted member targets (attributes past the
+ *   `IfcRoot` header) of any skipped property/quantity set definition (#12718);
  * - the candidates are the roots and what they name, through records that are
- *   neither skipped nor rooted: an object a property names is kept as is;
- * - a candidate is withheld when no record naming it is written: each is
- *   skipped, withheld, or left out by `visibleOnly` (outside the closure, or
+ *   neither skipped, rooted, nor explicitly selected: an object a property
+ *   names is kept as is. A skipped product's `ObjectPlacement` and
+ *   `Representation` are not candidates: the kept product may adopt them
+ *   after the plan (`SharedProductShapes`, #12265), and `finish` withholds
+ *   them when it does not (#12290);
+ * - a candidate is withheld unless a written record names it: one neither
+ *   skipped, withheld, nor left out by `visibleOnly` (outside the closure, or
  *   a relationship whose subjects are all hidden). A set another written
- *   record names is still written. A cycle among candidates keeps them.
+ *   record names is still written, and so is what it names; a cycle among
+ *   candidates that nothing written names is withheld.
  *
  * The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
  * the GlobalId of every set a repeating type names as unknown
@@ -28,7 +33,9 @@
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
+import { getProductTypes } from './entity-type-sets.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
+import { PLACEMENT_SLOT, REPRESENTATION_SLOT } from './merged-shared-shape.js';
 import { textOf } from './merged-content-guids.js';
 import { isRelationshipType } from './merged-guid.js';
 import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -42,10 +49,22 @@ export interface TypeSetVisibility {
   selectedIds?: ReadonlySet<number> | null;
 }
 
+/** `IfcRoot` has 4 attributes (`GlobalId, OwnerHistory, Name, Description`); property-set members start at slot 4. */
+const PSET_MEMBER_START = 4;
+
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
   const slot = readStepSlots(record)?.slots[HAS_PROPERTY_SETS];
   return slot === undefined ? [] : refsOutsideStrings(slot);
+}
+
+/** What a property/quantity set definition's source record names past its `IfcRoot` header (#12718). */
+function psetMemberIds(record: string): number[] {
+  const slots = readStepSlots(record)?.slots;
+  if (slots === undefined) return [];
+  const out: number[] = [];
+  for (let i = PSET_MEMBER_START; i < slots.length; i++) out.push(...refsOutsideStrings(slots[i]));
+  return out;
 }
 
 /** The local ids of one later model that no written record would name: see the module header. */
@@ -63,19 +82,34 @@ export function withheldTypeSets(
     return collectRefsInByteRange(bytes, ref.byteOffset, ref.byteLength);
   };
   const isSelected = (id: number) => Boolean(visibility?.selectedIds?.has(id) && !visibility.hiddenProductIds.has(id));
+  const adoptable = new Set<number>(); // filled once there are candidates
+  const open = (id: number) => index.has(id) && !skipped.has(id) && !rooted.has(id) && !isSelected(id) && !adoptable.has(id);
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (visibility && !visibility.included.has(id)) continue;
-    if (!prunableTypes.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
-    for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
-      const ref = index.get(set);
-      const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
-      if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
+    if (!prunableTypes.has(id)) continue;
+    const type = index.get(id)!.type.toUpperCase();
+    if (isTypeObject(type)) {
+      for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
+        const ref = index.get(set);
+        const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
+        if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
+      }
+    } else if (isPropertySetDefinition(type)) {
+      for (const member of psetMemberIds(textOf(bytes, index.get(id)!))) if (open(member)) candidates.add(member);
     }
   }
   if (candidates.size === 0) return [];
+  // What a skipped product in the closure names as its shape or placement: the kept product may adopt it (`SharedProductShapes`).
+  for (const id of rooted.keys()) {
+    const ref = index.get(id)!;
+    if (!skipped.has(id) || (visibility && !visibility.included.has(id)) || !getProductTypes().has(ref.type.toUpperCase())) continue;
+    const slots = readStepSlots(textOf(bytes, ref))?.slots;
+    for (const slot of [PLACEMENT_SLOT, REPRESENTATION_SLOT]) for (const shape of slots?.[slot] === undefined ? [] : refsOutsideStrings(slots[slot])) adoptable.add(shape);
+  }
+  for (const id of adoptable) candidates.delete(id);
   for (const id of candidates) { // grows while iterated: a breadth-first walk
-    for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next) && !isSelected(next)) candidates.add(next);
+    for (const next of refsOf(id)) if (open(next)) candidates.add(next);
   }
   // Whether `renderEntity` writes a record it does not skip: in the closure, and a relationship not all of whose
   // subjects are hidden.
@@ -99,13 +133,14 @@ export function withheldTypeSets(
       else by.push(id);
     }
   }
-  const withheld = new Set<number>();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const id of candidates) {
-      if (withheld.has(id) || !(namedBy.get(id) ?? []).every(by => withheld.has(by))) continue;
-      withheld.add(id);
-      grew = true;
+  // The greatest fixed point: start from every candidate, give back one a kept record names (#12718).
+  const withheld = new Set(candidates);
+  for (let shrank = true; shrank;) {
+    shrank = false;
+    for (const id of withheld) {
+      if ((namedBy.get(id) ?? []).every(by => withheld.has(by))) continue;
+      withheld.delete(id);
+      shrank = true;
     }
   }
   return [...withheld];

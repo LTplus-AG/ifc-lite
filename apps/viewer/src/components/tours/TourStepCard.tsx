@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { computePosition, autoUpdate, offset, flip, shift, type Placement } from '@floating-ui/dom';
 import { X } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -39,11 +40,14 @@ function useAnchoredPosition(targetEl: HTMLElement | null, placement: Placement)
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [lost, setLost] = useState(false);
 
-  useLayoutEffect(() => {
-    const el = ref.current;
+  if (useChanged([targetEl, placement])) {
     setPos(null);
     setLost(false);
+  }
+  useLayoutEffect(() => {
+    const el = ref.current;
     if (!el || !targetEl) return;
+    let live = true;
     const update = () => {
       if (!targetEl.isConnected) {
         setLost(true);
@@ -53,9 +57,11 @@ function useAnchoredPosition(targetEl: HTMLElement | null, placement: Placement)
         placement,
         strategy: 'fixed',
         middleware: [offset(12), flip(), shift({ padding: 8 })],
-      }).then(({ x, y }) => setPos({ x, y }));
+      }).then(({ x, y }) => { if (live) setPos({ x, y }); },
+        error => { if (live) console.warn('[Tours] Could not position step card', error); });
     };
-    return autoUpdate(targetEl, el, update, { animationFrame: true });
+    const stop = autoUpdate(targetEl, el, update, { animationFrame: true });
+    return () => { live = false; stop(); };
   }, [targetEl, placement]);
 
   return { ref, pos, lost };

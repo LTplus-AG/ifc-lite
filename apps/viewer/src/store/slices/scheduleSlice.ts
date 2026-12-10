@@ -23,6 +23,7 @@ import {
   parseIsoDate,
   msToIsoDuration,
   toIsoUtc,
+  isUnwritableTaskDate,
   isoNowAt8,
   reconcileTaskTime,
   sameTaskDuration,
@@ -607,6 +608,7 @@ export const createScheduleSlice: StateCreator<
     const idx = current.tasks.findIndex(t => t.globalId === globalId);
     if (idx < 0) return;
 
+    if (isUnwritableTaskDate(patch.scheduleStart) || isUnwritableTaskDate(patch.scheduleFinish)) return;
     const previous = current.tasks[idx].taskTime;
     const preferDuration = patch.scheduleDuration !== undefined && patch.scheduleFinish === undefined;
     const reconciled = reconcileTaskTime({ ...plannedEditBase(previous), ...patch }, preferDuration);
@@ -751,17 +753,18 @@ export const createScheduleSlice: StateCreator<
 
     // Derive default start: after the predecessor's finish when we have
     // one, otherwise the schedule range start, otherwise today at 08:00.
+    // An anchor whose task could not be written in years 0000-9999 falls
+    // back to today too (#13128).
     const predIdx = afterGid ? next.tasks.findIndex(t => t.globalId === afterGid) : -1;
-    let startIso: string;
-    if (predIdx >= 0) {
-      const predFinish = taskFinishEpoch(next.tasks[predIdx]);
-      startIso = predFinish !== undefined ? toIsoUtc(predFinish) : isoNowAt8();
-    } else {
-      const rangeStart = computeScheduleRange(next)?.start;
-      startIso = rangeStart !== undefined ? toIsoUtc(rangeStart) : isoNowAt8();
-    }
+    const durationMs = durationDays * 86_400_000;
+    const anchor = predIdx >= 0 ? taskFinishEpoch(next.tasks[predIdx]) : computeScheduleRange(next)?.start;
+    const anchorIso = anchor === undefined ? undefined : toIsoUtc(anchor);
+    const anchorFits = anchorIso !== undefined && toIsoUtc(anchor! + durationMs) !== undefined;
+    const startIso = anchorFits ? anchorIso : isoNowAt8();
     const startMs = parseIsoDate(startIso) ?? Date.now();
-    const finishMs = startMs + durationDays * 86_400_000;
+    // Only a caller-supplied duration of millennia can overflow from today; such a task gets no length.
+    const finishIso = toIsoUtc(startMs + durationMs) ?? startIso;
+    const finishMs = parseIsoDate(finishIso) ?? startMs;
 
     const newTask: ScheduleTaskInfo = {
       expressId: 0,
@@ -777,7 +780,7 @@ export const createScheduleSlice: StateCreator<
         : [],
       taskTime: {
         scheduleStart: startIso,
-        scheduleFinish: toIsoUtc(finishMs),
+        scheduleFinish: finishIso,
         scheduleDuration: msToIsoDuration(finishMs - startMs),
       },
     };
@@ -799,7 +802,7 @@ export const createScheduleSlice: StateCreator<
         description: 'User-authored',
         creationDate: startIso,
         startTime: startIso,
-        finishTime: toIsoUtc(finishMs),
+        finishTime: finishIso,
         predefinedType: 'PLANNED',
         taskGlobalIds: [newGid],
       });

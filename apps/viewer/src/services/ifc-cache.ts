@@ -454,16 +454,16 @@ export async function deleteCached(key: string): Promise<void> {
  * Clear all cached models
  */
 export async function clearCache(): Promise<void> {
+  if (typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function') {
+    await import('./opfs-cache/opfs-store.js').then((m) => m.clearOpfsSnapshotCache())
+      .catch((err: unknown) => { console.warn('[IFC Cache] Failed to clear OPFS snapshot cache:', err); });
+  }
   try {
     const tx = await beginTransaction('readwrite');
-    return await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
       const request = store.clear();
-
-      request.onsuccess = () => {
-        resolve();
-      };
-
+      request.onsuccess = () => resolve();
       request.onerror = () => reject(request.error);
     });
   } catch (err) {

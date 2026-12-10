@@ -277,11 +277,12 @@ export class SymbolicTextPipeline {
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
-    this.device.queue.copyExternalImageToTexture(
-      { source: this.atlas.canvas, flipY: false },
-      { texture: this.atlasTexture },
-      { width: this.atlas.atlasSize, height: this.atlas.atlasSize },
-    );
+    const pixels = typeof this.atlas.getPixels === 'function' ? this.atlas.getPixels() : null;
+    if (pixels && typeof this.device.queue.writeTexture === 'function') {
+      this.device.queue.writeTexture({ texture: this.atlasTexture }, pixels as Uint8ClampedArray<ArrayBuffer>, { bytesPerRow: this.atlas.atlasSize * 4, rowsPerImage: this.atlas.atlasSize }, { width: this.atlas.atlasSize, height: this.atlas.atlasSize });
+    } else {
+      this.device.queue.copyExternalImageToTexture({ source: this.atlas.canvas, flipY: false }, { texture: this.atlasTexture }, { width: this.atlas.atlasSize, height: this.atlas.atlasSize });
+    }
     this.atlasView = this.atlasTexture.createView();
     this.uploadedAtlasVersion = this.atlas.getVersion();
     // Rebuild the bind group with the new texture view.

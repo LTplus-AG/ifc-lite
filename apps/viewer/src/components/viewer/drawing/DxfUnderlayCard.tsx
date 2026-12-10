@@ -133,13 +133,13 @@ export function UnderlayCard({
         {t('drawingUnderlay.dxf.summaryLine', { layers: underlay.layers.length, paths: pathCount, texts: textCount })}
       </div>
 
-      {planeReference && status !== 'ready' && <p className="px-1 text-2xs text-amber-700 dark:text-amber-400">
+      {planeReference && status !== 'ready' && <p className="px-1 text-2xs text-foreground">
         {t(status === 'frame-mismatch' ? 'appearance.referenceLibrary.wrongFrameNotice' : 'drawingUnderlay.reference.edgeOn')}
       </p>}
       {!planeReference && !planViewActive && <p className="px-1 text-2xs text-muted-foreground">{t('drawingUnderlay.dxf.notPlanViewHint')}</p>}
 
       {underlay.warnings.length > 0 && (
-        <div className="flex items-start gap-1 text-2xs text-amber-600 dark:text-amber-500 px-1">
+        <div className="flex items-start gap-1 text-2xs text-foreground px-1">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           <span>{underlay.warnings[0]}{underlay.warnings.length > 1 ? t('drawingUnderlay.dxf.moreWarningsSuffix', { count: underlay.warnings.length - 1 }) : ''}</span>
         </div>
@@ -154,7 +154,7 @@ export function UnderlayCard({
           the common case of "most of it imported, N entities of type X
           did not" was previously silent. */}
       {Object.keys(underlay.skipped).length > 0 && (
-        <div className="flex items-start gap-1 text-2xs text-amber-600 dark:text-amber-500 px-1">
+        <div className="flex items-start gap-1 text-2xs text-foreground px-1">
           <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
           <span>
             {t('drawingUnderlay.dxf.notImportedLabel')} {Object.entries(underlay.skipped)

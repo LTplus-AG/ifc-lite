@@ -43,8 +43,9 @@ ifc-lite-core.workspace = true
 ifc-lite-geometry.workspace = true
 # `observability` routes the geometry crate's production diagnostics through
 # tracing so they land in this server's existing subscriber (main.rs) as
-# structured events instead of raw stderr lines.
-ifc-lite-processing = { workspace = true, features = ["observability"] }
+# structured events instead of raw stderr lines. `ifczip` is the `.ifcZIP`
+# upload path (`unwrap_ifczip`); the workspace dependency has defaults off.
+ifc-lite-processing = { workspace = true, features = ["observability", "ifczip"] }
 
 # Parallelism
 rayon.workspace = true

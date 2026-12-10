@@ -11,7 +11,7 @@ import { isStructuralStiffnessConversion, isStructuralAssignmentConversion } fro
 import { NO_ROUND_TRIP, structuralRoundTrip } from './schema-converter-structural-diagnostics.js';
 import { varyingTarget } from './schema-converter-structural-varying.js';
 import { varyingLossEntries } from './schema-conversion-loss-varying.js';
-import { DocumentLinks } from './schema-converter-document-links.js';
+import { DocumentLinks, omitCarriedGeoref } from './schema-converter-document-links.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
 import { addDependentOmissions, entryAfterRestoration } from './schema-conversion-loss-entries.js';
@@ -286,7 +286,7 @@ export function analyzeConversionLoss(
       ? structuralRoundTrip({ entityIndex, deferredEntityIndex, source }, fromSchema, toSchema,
         [...typed.flatMap(([type, ids, info]) => (carrying(type, info) ? ids : [])), ...varying.flatMap(([, ids]) => ids)])
       : NO_ROUND_TRIP;
-    const links = new DocumentLinks();
+    const links = new DocumentLinks(); if (records && options.sourcePrePasses !== false) omitCarriedGeoref(typed, records, fromSchema, toSchema); // #12564: the CRS and map conversion records written as property sets
     try {
       if (records) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {

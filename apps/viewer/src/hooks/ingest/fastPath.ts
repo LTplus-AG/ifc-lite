@@ -86,6 +86,7 @@ export async function* fastGeometryEvents(
   run: FastGeometryRun,
   fallback: () => AsyncIterable<StreamingGeometryEvent>,
   signal?: AbortSignal,
+  onFallback?: () => void,
 ): AsyncGenerator<StreamingGeometryEvent> {
   const it = run.events[Symbol.asyncIterator]();
   let first: IteratorResult<StreamingGeometryEvent>;
@@ -96,6 +97,7 @@ export async function* fastGeometryEvents(
     run.cancel();
     if (signal?.aborted) throw err;
     console.warn('[fast-path] spare worker failed; meshing with the normal pipeline:', err);
+    onFallback?.();
     yield* fallback();
     return;
   }

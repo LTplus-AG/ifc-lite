@@ -151,7 +151,7 @@ impl Execution {
                 continue;
             }
             let Some((mesh, dir_hint)) = opening.cutter().mesh_cutter() else { continue };
-            if admit_cutter(mesh, host_bounds, min_vol).is_none() {
+            if admit_cutter(mesh, host_bounds, min_vol).is_err() {
                 continue;
             }
             let dir = dir_hint

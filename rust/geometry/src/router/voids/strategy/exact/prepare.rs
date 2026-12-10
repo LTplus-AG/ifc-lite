@@ -5,6 +5,7 @@
 //! Exact-tail preparation: the opening-dense host refinement and the cutter
 //! set the exact passes iterate, synthesised rectangles first.
 
+use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::program::openings::execute::Execution;
 use crate::router::voids::flush::flush_band_at;
 use crate::router::voids::geom::parity::axis_ray_crosses_mesh;
@@ -124,7 +125,11 @@ pub(in crate::router::voids) fn cutters<'a>(
                 if bounds != authored
                     && weld_changes_rectangle_extension(execution, original_host, authored, dir)
                 {
-                    if cutter_is_outside_source(original_host, authored, dir, 0.0) {
+                    // Forgive half a grid step along the depth, as the #635
+                    // fallback does: a wall turned by float noise tilts the
+                    // core face flush with the box's start plane 1.2 um into
+                    // it over 4 m, which is not material (#13090).
+                    if cutter_is_outside_source(original_host, authored, dir, SNAP_GRID * 0.5) {
                         continue;
                     }
                     // The manifold gate can retry with the authored cutter

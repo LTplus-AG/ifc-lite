@@ -51,6 +51,10 @@ export function shouldSkipPrewarm(conn: NetworkInformationLike | undefined): boo
 }
 
 let scheduled = false;
+let fastPathModPromise: Promise<typeof import('./fast-path/startFastPath')> | null = null;
+function loadFastPathModule() {
+  return (fastPathModPromise ??= import('./fast-path/startFastPath'));
+}
 
 /**
  * Schedule the engine prewarm for the next idle period. Safe to call more than
@@ -91,6 +95,17 @@ export function scheduleWasmPrewarm(): void {
     else window.setTimeout(run, 1500);
   };
 
+  // Latch once outside `arm()`: when the HTML boot script finishes compiling WASM,
+  // warm 1 standby worker for immediate t=0 prefix scouting without triggering the
+  // full idle fast-path bundle (scheduleFastPath owns that at idle).
+  const boot = (globalThis as { __ifcLiteWasmBoot?: { promise?: Promise<WebAssembly.Module | null> } }).__ifcLiteWasmBoot;
+  if (boot?.promise && typeof Worker !== 'undefined') {
+    void boot.promise.then((mod) => {
+      if (!mod || isLoading()) return;
+      return loadFastPathModule().then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool(1));
+    }).catch(() => { /* swallow-ok: optional standby prewarm */ });
+  }
+
   const run = () => {
     if (isLoading()) {
       arm();
@@ -113,6 +128,11 @@ export function scheduleWasmPrewarm(): void {
         const endedAt = performance.now();
         // `viewer_boot` (#6961): when the engine binary finished compiling at boot.
         if (!waitedForLoad) onFieldTelemetry((field) => field.noteEngineCompiled(startedAt, endedAt, compiled));
+        if (compiled && !isLoading() && typeof Worker !== 'undefined') {
+          void loadFastPathModule()
+            .then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool())
+            .catch(() => { /* swallow-ok: optional standby prewarm */ });
+        }
       })
       .catch((err) => {
         console.warn('[wasm-prewarm] engine prewarm skipped:', err);
@@ -134,7 +154,7 @@ export function scheduleFastPath(): void {
   if (fastPathScheduled || typeof window === 'undefined' || !supportsWasmSimd()) return;
   fastPathScheduled = true;
   const run = () => {
-    void import('./fast-path/startFastPath')
+    void loadFastPathModule()
       .then(({ startFastPath }) => { startFastPath(); })
       .catch((err) => console.warn('[fast-path] runtime not loaded:', err));
   };

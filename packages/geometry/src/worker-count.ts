@@ -47,6 +47,10 @@ export interface WorkerCountInputs {
    * which is machine-specific and can't be hard-coded.
    */
   workerCountOverride?: number;
+  /** Out-of-core ingest: workers hold a bounded sparse arena (~96–192 MiB) instead of `fileSize × 1.5`. */
+  outOfCore?: boolean;
+  /** Per-worker sparse arena budget in MiB when `outOfCore` is true. */
+  oocArenaBudgetMB?: number;
 }
 
 export interface WorkerCountResult {
@@ -120,45 +124,39 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
   if (fileSizeMB >= MIN_PARALLEL_MB && fileSizeMB <= SMALL_FILE_MB && cores >= 10) {
     coresCap = Math.min(maxWorkers, cores - 2);
   } else if (cores >= 16 && deviceMemoryGB >= 16) {
-    // Same >512 MB bandwidth ceiling as the 12-core tier below. This was the
-    // ONLY tier without the huge-file clamp, so a 16-core desktop spawned
-    // cores/2 = 8 workers on an 883 MB model - each a private MVP-wasm realm
-    // holding a full source copy plus its own entity index (~fileSize x 1.5
-    // ~= 1.3 GB each, ~10.6 GB total), producing the 16 GB peaks reported in
-    // #1682. Geometry wall-time on huge files is memory-bandwidth bound, not
-    // core bound (the 12-core A/B sweep showed a 5th/6th grinder yields no
-    // speedup), so the extra workers bought nothing but memory. Users can
-    // still override per-host via `?geomWorkers=N`.
-    coresCap = fileSizeMB > 512 ? 4 : Math.min(maxWorkers, Math.floor(cores / 2));
+    coresCap = inputs.outOfCore
+      ? Math.min(maxWorkers, Math.max(6, Math.floor(cores / 2)))
+      : (fileSizeMB > 512 ? 4 : Math.min(maxWorkers, Math.floor(cores / 2)));
   } else if (cores >= 12 && deviceMemoryGB >= 8) {
-    // 12+ cores indicates M-series Pro 12-core or M-series Max with active
-    // cooling. The >512 MB cap stays 4: a `?geomWorkers` A/B sweep on a large
-    // georef model showed geometry wall-time is bound by MEMORY BANDWIDTH, not
-    // cores — each worker streams a ~1.5×-file WASM heap + per-mesh copy-out
-    // over the same unified-memory bus, so a 5th/6th grinder yields no speedup
-    // (flat wall-time, higher peak memory) and starves the co-running parser.
-    // This cap is a bandwidth ceiling, not a core-count proxy.
-    coresCap = fileSizeMB > 512 ? 4 : 5;
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, 6) : (fileSizeMB > 512 ? 4 : 5);
   } else if (cores >= 10 && deviceMemoryGB >= 8) {
-    // 10+ cores indicates M-series Pro/Max with active cooling. Same bandwidth
-    // ceiling as the 12-core tier (measured: 3→4→5 workers gave no geometry
-    // speedup on a 722 MB model and progressively starved the parser), so the
-    // >512 MB cap stays 3. Users can override per-host via `?geomWorkers=N`.
-    coresCap = fileSizeMB > 512 ? 3 : 4;
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, 6) : (fileSizeMB > 512 ? 3 : 4);
   } else if (cores >= 8 && deviceMemoryGB >= 8) {
-    // Fanless laptops (MBA M-series, 8 cores) throttle hard at 4+ workers.
-    coresCap = fileSizeMB > 512 ? 2 : 3;
+    // Fanless laptops (MBA M-series, 8 cores) throttle hard at 4+ whole-file
+    // workers; in out-of-core mode each worker holds a bounded ~64–96 MiB sparse
+    // arena so `cores - 2` (6) workers fit in 8 GB while leaving 2 cores for
+    // the parser worker and main-thread GPU upload.
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, Math.min(6, Math.max(4, cores - 2))) : (fileSizeMB > 512 ? 2 : 3);
   } else {
     coresCap = Math.max(1, Math.min(2, Math.floor(cores / 2)));
   }
 
   // Memory budget. Reserve 25% of reported RAM (or 1 GB, whichever is larger)
-  // for the OS, browser, GPU pool, and other tabs. Subtract main-thread cost
-  // (`fileSize × 2.5`). Whatever remains funds workers at `fileSize × 1.5`.
+  // for the OS, browser, GPU pool, and other tabs.
   const totalRAMmb = deviceMemoryGB * 1024;
   const reservedHeadroomMB = Math.max(1024, totalRAMmb * 0.25);
-  const mainBudgetMB = fileSizeMB * 2.5;
-  const perWorkerMB = Math.max(64, fileSizeMB * 1.5);
+  const mainBudgetMB = inputs.outOfCore
+    ? Math.max(256, fileSizeMB * 0.65)
+    : fileSizeMB * 2.5;
+  const defaultOocArenaMB = fileSizeMB >= 512 ? 96 : 192;
+  const oocArenaMB = inputs.oocArenaBudgetMB !== undefined
+    && Number.isFinite(inputs.oocArenaBudgetMB)
+    && inputs.oocArenaBudgetMB > 0
+    ? inputs.oocArenaBudgetMB
+    : defaultOocArenaMB;
+  const perWorkerMB = inputs.outOfCore
+    ? Math.max(96, oocArenaMB * 1.4)
+    : Math.max(64, fileSizeMB * 1.5);
   const remaining = totalRAMmb - reservedHeadroomMB - mainBudgetMB;
   const memoryCap = remaining > 0
     ? Math.max(1, Math.floor(remaining / perWorkerMB))
@@ -229,7 +227,12 @@ export function pickWorkerCount(inputs: WorkerCountInputs): number {
  * `workerCountOverride`, so the A/B knob cannot OOM the tab). Shared by the
  * load and by the warm pool's prewarm (#7036) so both plan the same count.
  */
-export function planLoadWorkerCount(fileSizeMB: number, workerCountOverride?: number): WorkerCountResult & { cores: number } {
+export function planLoadWorkerCount(
+  fileSizeMB: number,
+  workerCountOverride?: number,
+  outOfCore?: boolean,
+  oocArenaBudgetMB?: number,
+): WorkerCountResult & { cores: number } {
   const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { deviceMemory?: number } : undefined;
   const cores = nav?.hardwareConcurrency ?? 2;
   const result = computeWorkerCount({
@@ -238,6 +241,8 @@ export function planLoadWorkerCount(fileSizeMB: number, workerCountOverride?: nu
     deviceMemoryGB: nav?.deviceMemory ?? 8,
     totalJobs: Math.max(1, Math.ceil(fileSizeMB * 100)),
     workerCountOverride,
+    outOfCore,
+    oocArenaBudgetMB,
   });
   return { ...result, cores };
 }

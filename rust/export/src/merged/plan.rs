@@ -271,7 +271,7 @@ pub(super) struct ModelPlan {
     pub(super) local_guids: HashMap<u32, String>,
     /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
     pub(super) kept_apart: HashSet<u32>,
-    /// Unified records whose equivalence was verified by content (same source schema & unit), eligible for type-set pruning (#12648).
+    /// Unified records whose equivalence was verified by content (#12648, #12720), eligible for type-set pruning.
     pub(super) verified_types: HashSet<u32>,
     /// Shared containers unified onto an earlier record with the same GlobalId whose own attributes differed (#12661).
     pub(super) container_diffs: Vec<(String, String)>,
@@ -377,6 +377,13 @@ pub(super) fn model_salt(model: &MergedModel, index: usize) -> String {
     } else {
         model.id.clone()
     }
+}
+
+/// The GlobalIds `(type, GlobalId)` a model writes that no earlier model did: a re-stamp
+/// never mints onto one before its own record is written (#12719). A relationship is left
+/// out, as the emit loop may still withhold it. TypeScript: `reservedGuids`.
+pub(super) fn reserved_guids<'g>(written: impl Iterator<Item = (&'g str, &'g str)>, emitted: &HashSet<String>) -> HashSet<String> {
+    written.filter(|&(ty, g)| !super::guid::is_relationship_type(ty) && !emitted.contains(g)).map(|(_, g)| g.to_owned()).collect()
 }
 
 #[cfg(test)]

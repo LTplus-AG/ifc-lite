@@ -4,19 +4,15 @@
 
 /** Property-set and property name suggestions for the Bulk editor, split from `BulkPropertyEditor.tsx` for its module-size budget. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { BulkTargetSource } from './bulk-targets';
 
 export function useBulkPropertySuggestions(targetSource: BulkTargetSource, selectedModel: { ifcDataStore?: IfcDataStore | null } | undefined,
   queryIds: readonly number[], targetPset: string): { psetOptions: string[]; propOptions: string[] } {
-  const [discoveredProperties, setDiscoveredProperties] = useState<{
-    psets: Map<string, Set<string>>; allProps: Set<string>;
-  }>({ psets: new Map(), allProps: new Set() });
-
   // Property suggestions are display-only; evaluate the query once via Rules,
   // then sample its matches without re-running the old property predicate.
-  useEffect(() => {
+  const discoveredProperties = useMemo(() => {
     const psets = new Map<string, Set<string>>();
     const allProps = new Set<string>();
     const dataStore = selectedModel?.ifcDataStore;
@@ -44,7 +40,7 @@ export function useBulkPropertySuggestions(targetSource: BulkTargetSource, selec
         }
       }
     }
-    setDiscoveredProperties({ psets, allProps });
+    return { psets, allProps };
   }, [targetSource, selectedModel, queryIds]);
 
 

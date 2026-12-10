@@ -13,10 +13,11 @@
  */
 
 import type { ExpressSchema, EntityDefinition } from './generator-schema.js';
-import { crc32, formatCRC32TableLiteral } from './crc32.js';
-import { getInheritanceChain } from './generator-schema.js';
+import { formatCRC32TableLiteral } from './crc32.js';
+import { categorizeEntities } from './rust-entity-categories.js';
 import { generateSchemaQueries, mergeTypeUniverse } from './rust-schema-queries.js';
-import { generateCanonicalNameHash, generateTypeNameParser } from './rust-type-name-parser.js';
+import { generateCanonicalNameHash } from './rust-type-name-parser.js';
+import { generateCompactIfcTypeImpl } from './rust-ifc-type-tables.js';
 import { generateTypeTraits } from './rust-type-traits.js';
 import { generateUnknownIfcType } from './rust-unknown-ifc-type.js';
 import { generateTypeIdConstants } from './rust-type-id-generator.js';
@@ -57,16 +58,24 @@ ${generateUnknownIfcType(visibility)}
 /// IFC Entity Types
 ///
 /// All ${typeUniverse.entities.length} entity types from the supported schema universe.
-#[derive(${cratePrivate ? 'Debug, Clone, ' : ''}PartialEq, Eq, Hash)]
+#[repr(C, u16)]
+#[derive(PartialEq, Eq, Hash)]
 ${visibility} enum IfcType {
 `;
 
   // Group entities by category
   const categories = categorizeEntities(typeUniverse);
+  const orderedEntities: EntityDefinition[] = [];
+  const tagByName = new Map<string, number>();
+  const tagByUpper = new Map<string, number>();
 
   for (const [category, entities] of Object.entries(categories)) {
     code += `    // ${category}\n`;
     for (const entity of entities) {
+      const tag = orderedEntities.length;
+      orderedEntities.push(entity);
+      tagByName.set(entity.name, tag);
+      tagByUpper.set(entity.name.toUpperCase(), tag);
       if (entity.isAbstract) {
         code += `    /// Abstract entity\n`;
       }
@@ -75,111 +84,21 @@ ${visibility} enum IfcType {
     code += '\n';
   }
 
+  const knownCount = orderedEntities.length;
+  if (knownCount >= 0xffff) {
+    throw new Error(`too many IFC entity types (${knownCount}) for u16 tags`);
+  }
+
   // Add Unknown variant for unrecognized types
   code += `    /// Unknown/unrecognized IFC type with its normalized keyword.
     Unknown(UnknownIfcType),
 }
 
-${cratePrivate ? '' : generateTypeTraits(Object.values(categories).flat().map(entity => entity.name)) + '\n'}impl IfcType {
-${generateTypeNameParser(typeUniverse)}
-    /// Parse a known schema type from a CRC32 type ID.
-    ///
-    /// Unknown keywords cannot be reconstructed from a hash.
-    pub fn from_id(id: u32) -> Option<Self> {
-        match id {
+${generateTypeTraits()}
 `;
 
-  // Generate match arms for CRC32 IDs
-  for (const entity of typeUniverse.entities) {
-    const id = crc32(entity.name);
-    code += `            ${id} => Some(Self::${entity.name}),\n`;
-  }
-
-  code += `            _ => None,
-        }
-    }
-
-    /// Get CRC32 type ID
-    pub fn id(&self) -> u32 {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    const id = crc32(entity.name);
-    code += `            Self::${entity.name} => ${id},\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.id(),
-        }
-    }
-
-    /// Get string representation (uppercase)
-    pub fn as_str(&self) -> &str {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => "${entity.name.toUpperCase()}",\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.as_str(),
-        }
-    }
-
-    /// Static schema keyword for a known type, or None for an owned unknown.
-    pub fn known_as_str(&self) -> Option<&'static str> {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => Some("${entity.name.toUpperCase()}"),\n`;
-  }
-
-  code += `            Self::Unknown(_) => None,
-        }
-    }
-
-    /// Get display name (PascalCase)
-    pub fn name(&self) -> &str {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => "${entity.name}",\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.as_str(),
-        }
-    }
-
-    /// Get parent type (if any)
-    pub fn parent(&self) -> Option<Self> {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    if (entity.supertype) {
-      code += `            Self::${entity.name} => Some(Self::${entity.supertype}),\n`;
-    }
-  }
-
-  code += `            _ => None,
-        }
-    }
-
-    /// Check if this type is a subtype of another
-    pub fn is_subtype_of(&self, parent: Self) -> bool {
-        let mut current = Some(self.clone());
-        while let Some(t) = current {
-            if t == parent {
-                return true;
-            }
-            current = t.parent();
-        }
-        false
-    }
-
-    /// Check if this is an abstract type
+  code += generateCompactIfcTypeImpl(typeUniverse, orderedEntities, tagByName, tagByUpper);
+  code += `    /// Check if this is an abstract type
     #[allow(clippy::match_like_matches_macro)]
     pub fn is_abstract(&self) -> bool {
         match self {
@@ -212,7 +131,44 @@ ${formatCRC32TableLiteral('        ')}
     }
     crc ^ 0xffffffff
 }
-${generateCanonicalNameHash()}`;
+${generateCanonicalNameHash()}
+const _: () = assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+
+#[cfg(test)]
+mod ifc_type_table_tests {
+    use super::{IfcType, UnknownIfcType};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    #[test]
+    fn unknown_discriminant_equals_known_count_and_enum_stays_compact() {
+        let unknown = IfcType::Unknown(UnknownIfcType::new("IFC_NONEXISTENT_TEST".to_owned()));
+        assert_eq!(unknown.known_tag_unchecked(), IfcType::KNOWN_COUNT);
+        assert_eq!(unknown.known_tag(), None);
+        assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+
+        // Boundary known tags (0 and KNOWN_COUNT - 1) round-trip cleanly.
+        let first = unsafe { IfcType::from_known_tag(0) };
+        let last = unsafe { IfcType::from_known_tag(IfcType::KNOWN_COUNT - 1) };
+        assert_eq!(first.known_tag(), Some(0));
+        assert_eq!(last.known_tag(), Some(IfcType::KNOWN_COUNT - 1));
+        assert_eq!(first.clone(), first);
+        assert_eq!(last.clone(), last);
+
+        // Boxed UnknownIfcType preserves Clone, PartialEq, Hash, and Debug formatting.
+        let cloned = unknown.clone();
+        assert_eq!(unknown, cloned);
+        let hash_of = |ty: &IfcType| {
+            let mut h = DefaultHasher::new();
+            ty.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&unknown), hash_of(&cloned));
+        let dbg = format!("{unknown:?}");
+        assert!(dbg.contains("UnknownIfcType") && dbg.contains("IFC_NONEXISTENT_TEST"), "{dbg}");
+    }
+}
+`;
 
   return code;
 }
@@ -519,128 +475,4 @@ impl IfcType {
 `;
 
   return code;
-}
-
-/**
- * Categorize entities for organized output
- */
-function categorizeEntities(
-  schema: ExpressSchema
-): Record<string, EntityDefinition[]> {
-  const categories: Record<string, EntityDefinition[]> = {
-    'Spatial Structure': [],
-    'Building Elements': [],
-    Openings: [],
-    MEP: [],
-    'Geometry Representations': [],
-    'Geometry Primitives': [],
-    Profiles: [],
-    Curves: [],
-    Surfaces: [],
-    Relationships: [],
-    Properties: [],
-    Materials: [],
-    'Presentation & Style': [],
-    'Core & Common': [],
-    Other: [],
-  };
-
-  for (const entity of schema.entities) {
-    const name = entity.name;
-    const chain = getInheritanceChain(entity, schema);
-
-    if (
-      name.includes('Site') ||
-      name.includes('Building') ||
-      name.includes('Storey') ||
-      name.includes('Space') ||
-      name.includes('Project') ||
-      chain.includes('IfcSpatialStructureElement')
-    ) {
-      categories['Spatial Structure'].push(entity);
-    } else if (
-      chain.includes('IfcBuildingElement') ||
-      name.includes('Wall') ||
-      name.includes('Slab') ||
-      name.includes('Beam') ||
-      name.includes('Column')
-    ) {
-      categories['Building Elements'].push(entity);
-    } else if (
-      name.includes('Door') ||
-      name.includes('Window') ||
-      name.includes('Opening')
-    ) {
-      categories['Openings'].push(entity);
-    } else if (
-      name.includes('Pipe') ||
-      name.includes('Duct') ||
-      name.includes('Cable') ||
-      chain.includes('IfcDistributionElement')
-    ) {
-      categories['MEP'].push(entity);
-    } else if (
-      name.includes('Representation') ||
-      name.includes('Shape') ||
-      name.includes('GeometricSet')
-    ) {
-      categories['Geometry Representations'].push(entity);
-    } else if (
-      name.includes('Solid') ||
-      name.includes('Brep') ||
-      name.includes('Boolean') ||
-      name.includes('Csg') ||
-      name.includes('FaceSet')
-    ) {
-      categories['Geometry Primitives'].push(entity);
-    } else if (name.includes('Profile')) {
-      categories['Profiles'].push(entity);
-    } else if (
-      name.includes('Curve') ||
-      name.includes('Polyline') ||
-      name.includes('Circle') ||
-      name.includes('Ellipse') ||
-      name.includes('Line') ||
-      name.includes('Spline')
-    ) {
-      categories['Curves'].push(entity);
-    } else if (name.includes('Surface') || name.includes('Plane')) {
-      categories['Surfaces'].push(entity);
-    } else if (name.startsWith('IfcRel')) {
-      categories['Relationships'].push(entity);
-    } else if (
-      name.includes('Property') ||
-      name.includes('Quantity') ||
-      name.includes('Value')
-    ) {
-      categories['Properties'].push(entity);
-    } else if (name.includes('Material')) {
-      categories['Materials'].push(entity);
-    } else if (
-      name.includes('Style') ||
-      name.includes('Colour') ||
-      name.includes('Presentation')
-    ) {
-      categories['Presentation & Style'].push(entity);
-    } else if (
-      name.includes('Root') ||
-      name.includes('Object') ||
-      name.includes('Product') ||
-      name.includes('Element') ||
-      name.includes('Resource')
-    ) {
-      categories['Core & Common'].push(entity);
-    } else {
-      categories['Other'].push(entity);
-    }
-  }
-
-  // Remove empty categories
-  for (const key of Object.keys(categories)) {
-    if (categories[key].length === 0) {
-      delete categories[key];
-    }
-  }
-
-  return categories;
 }

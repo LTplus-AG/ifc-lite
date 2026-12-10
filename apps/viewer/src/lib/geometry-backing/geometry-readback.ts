@@ -16,7 +16,6 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshLease, ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
-import type { Vec3 } from './backing-directory';
 
 export class GeometryUnavailableError extends Error {
   constructor(message: string) {
@@ -58,14 +57,6 @@ export async function leaseEntityGeometry(
 ): Promise<MeshLease> {
   if (resident.length > 0 && resident.every(meshIsResident)) return { meshes: resident, release: NO_RELEASE };
   return completeBacking(source, modelId).reader.leaseEntity(expressId, options);
-}
-
-/** Pieces of every chunk meeting a box, for neighbourhood tools (snap, caps). */
-export async function leaseRegionGeometry(
-  source: BackingSource | undefined, modelId: string, bounds: { min: Vec3; max: Vec3 }, options: ReadOptions = {},
-): Promise<MeshLease> {
-  const backing = completeBacking(source, modelId);
-  return backing.reader.leaseChunks(backing.directory.chunksIntersecting(bounds.min, bounds.max), options);
 }
 
 /**

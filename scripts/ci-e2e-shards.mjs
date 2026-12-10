@@ -74,6 +74,8 @@ export const TIMINGS_S = Object.freeze(Object.fromEntries([
   ["tests/e2e/validation-colors.e2e.spec.ts", 184],
   ["tests/e2e/command-palette-access.e2e.spec.ts", 172],
   ["tests/e2e/ortho-depth-nudge.e2e.spec.ts", 150],
+  // All ten cases passed in queue run 47499713313 before the shard timed out.
+  ["tests/e2e/ribbon-band-overflow.e2e.spec.ts", 150],
   ["tests/e2e/saved-clash-reports-6947.e2e.spec.ts", 120],
   ["tests/e2e/command-palette-ux.e2e.spec.ts", 105],
   ["tests/e2e/entity-context-menu.e2e.spec.ts", 94],

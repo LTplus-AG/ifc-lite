@@ -5,7 +5,7 @@
 /**
  * IFC4 / IFC4X3 -> IFC2X3: tessellated face sets become faceted breps or face
  * based surface models (#12565). Twin of `rust/export/src/schema_tessellation.rs`,
- * pinned for both by `rust/export/tests/fixtures/schema_tessellation_vectors.json`.
+ * verified by `schema-converter-tessellation.test.ts` and `schema_tessellation_tests.rs`.
  *
  * IFC2X3 has no `IfcTriangulatedFaceSet`, `IfcPolygonalFaceSet`,
  * `IfcCartesianPointList3D`, `IfcIndexedPolygonalFace` or colour/texture maps,

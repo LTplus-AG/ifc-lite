@@ -58,7 +58,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 ## Merge queue (`apps/queue-bot`, `.github/queue-bot.yml`)
 - **Enqueue:** add `mergify-trial` (or `queue`). Check per-PR state on the `Queue` check or live worker state at `https://queue-bot-prod.louis-6c5.workers.dev/status`.
 - **Readiness:** non-draft, green `CLA` + `PR review signal`, 0 unresolved threads, `PR viewer selection` not failing/pending, no `queue:hold`. Edits under `.github/workflows/**` also wait for an unmarked maintainer `/queue approve-workflows` comment after the current head.
-- **Order & isolation:** `queue:hotfix` > release train (`changeset-release/*`, tested directly on `main`, never stacked) > `/queue priority high` > FIFO. Singletons (`tests/perf-ratchets/**`) wait for active batches to finish and test alone.
+- **Order & isolation:** `queue:hotfix` > release train (`changeset-release/*`, tested directly on `main`, never stacked) > `/queue priority high` > FIFO. Only queue-policy changes and release trains test alone.
 - **Commands (comment line starting with `/queue`):** PR: `hold [reason]`, `release`, `priority hotfix|high|normal`, `retry` (re-queues an ejected head), `approve-workflows` (maintainer). Anywhere: `status`. Control issue: `pause`, `resume`, `resume safety`. Full spec: `apps/queue-bot/README.md`.
 - **Failures & safety:** matched flakes/infra rerun once automatically; a real `ci-failure` or conflict ejects that head until a new push or `/queue retry`. Never push directly to `main` outside the queue (triggers a safety pause).
 

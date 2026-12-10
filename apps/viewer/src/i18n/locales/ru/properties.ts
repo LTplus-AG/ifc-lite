@@ -74,6 +74,7 @@ export const propertiesRu = {
   "properties.propertySetCard.hasMutationsTooltip": "Имеет изменённые свойства",
   "properties.propertySetCard.inheritedFromTypeTooltip": "Наследуется от типа — изменения применяются ко всем экземплярам этого типа",
   "properties.propertySetCard.editedBadge": "отредактировано",
+  "properties.propertySetCard.predefinedTooltip": "Предопределённый набор (коробка или створка): его значения являются атрибутами записи IFC и не могут быть изменены здесь",
   "properties.propertySetCard.propertyModifiedTooltip": "Данное свойство было изменено",
   "properties.unitDisplay.trigger": "Единицы отображения",
   "properties.unitDisplay.fileUnit": "Единица измерения файла",

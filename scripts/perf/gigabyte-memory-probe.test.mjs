@@ -626,7 +626,8 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.deepEqual(loaded.sampleIds, [10, 30000010, 320000010]);
       assert.equal(loaded.allSamples.length, 3);
 
-      // With allowNoPsets, a tile-0 sample with props must not drop a >50 GiB sample with propSetCount: 0.
+      // A hydrated tile-0 sample must never drop an unhydrated >50 GiB sample (with or without allowNoPsets),
+      // while a hydrated sample within the same >50 GiB milestone is still preferred over an unhydrated sibling.
       const mpMixed = join(dir, 'mixed-props.json');
       writeFileSync(mpMixed, JSON.stringify({
         totalEntities: 1000,
@@ -635,8 +636,18 @@ describe('gigabyte-memory-probe helpers', () => {
           { tile: 320, expressId: 320000010, guid: 'G50', byteOffset: 55 * 1024 ** 3, propSetCount: 0 },
         ],
       }));
-      const loadedAllowNoPsets = loadManifestSamples(mpMixed, null, { allowNoPsets: true });
-      assert.deepEqual(loadedAllowNoPsets.sampleIds, [10, 320000010], 'allowNoPsets must retain >50 GiB sample with propSetCount=0');
+      assert.deepEqual(loadManifestSamples(mpMixed, null, { allowNoPsets: false }).sampleIds, [10, 320000010], 'hydrated tile-0 sample must not suppress unhydrated >50 GiB sample');
+      assert.deepEqual(loadManifestSamples(mpMixed, null, { allowNoPsets: true }).sampleIds, [10, 320000010], 'allowNoPsets must retain >50 GiB sample with propSetCount=0');
+      const mpPreferLateHydrated = join(dir, 'prefer-late-hydrated.json');
+      writeFileSync(mpPreferLateHydrated, JSON.stringify({
+        totalEntities: 1000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 1 },
+          { tile: 320, expressId: 320000010, guid: 'G50A', byteOffset: 55 * 1024 ** 3, propSetCount: 0 },
+          { tile: 321, expressId: 321000010, guid: 'G50B', byteOffset: 56 * 1024 ** 3, propSetCount: 2 },
+        ],
+      }));
+      assert.deepEqual(loadManifestSamples(mpPreferLateHydrated).sampleIds, [10, 321000010], 'within >50 GiB milestone, hydrated sample is preferred');
 
       // Multi-model huge-geometry manifest must select per-file entity count and samples, never totals.entities.
       const mp2 = join(dir, 'federated.json');
@@ -669,7 +680,48 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(evaluateLateOffsetPick({ id: 160000005, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, false, 'targetId/2 pick without focused range must fail');
       assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, true, 'exact targetId match passes without manifest byte offset');
       const mockNoHookPage = { evaluate: async () => false };
-      assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'manifest late-offset pick check must fail when focusEntityForPick hook is absent');
+      assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'late-offset pick check must fail when focusEntityForPick hook is absent and samples were requested');
+      // runLateOffsetPickCheck must resolve the first model's store before state.ifcDataStore (matching VERIFY_PROPERTIES_ASYNC).
+      const prevViewerStore = globalThis.__ifc_lite_viewer_store__;
+      const prevUnbounded = globalThis.__ifc_lite_unbounded__;
+      const staleStore = { getEntityAsync: async () => ({ type: '', byteOffset: 0 }), getPropertiesAsync: async () => [], getQuantitiesAsync: async () => [] };
+      const modelStore = {
+        getEntityAsync: async () => ({ type: 'IfcWall', globalId: 'LATE_GUID', byteOffset: targetByteOffset }),
+        getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [] }],
+        getQuantitiesAsync: async () => [],
+      };
+      let selectedId = null;
+      globalThis.__ifc_lite_viewer_store__ = {
+        getState: () => ({
+          selectedEntityId: selectedId,
+          ifcDataStore: staleStore,
+          models: new Map([['m0', { ifcDataStore: modelStore }]]),
+          setSelectedEntityId: (v) => { selectedId = v; },
+          setSelectedEntity: () => {},
+        }),
+      };
+      globalThis.__ifc_lite_unbounded__ = {
+        focusEntityForPick: (id) => ({ tileId: 320, screenX: 100, screenY: 100, minExpressId: id, maxExpressId: id + 10 }),
+      };
+      try {
+        const mockPickPage = {
+          evaluate: async (fn, arg) => fn(arg),
+          locator: () => ({ first: () => ({ boundingBox: async () => ({ x: 0, y: 0, width: 800, height: 600 }) }) }),
+          mouse: { click: async () => { selectedId = 320000010; } },
+          waitForTimeout: async () => {},
+        };
+        const pickedRes = await runLateOffsetPickCheck(mockPickPage, [320000010], {
+          targetSample: { expressId: 320000010, byteOffset: targetByteOffset },
+          requireSamples: true,
+        });
+        assert.equal(pickedRes?.ok, true, 'late-offset pick must read metadata/props from first model store before state.ifcDataStore');
+        assert.equal(pickedRes?.pickedGuid, 'LATE_GUID');
+      } finally {
+        if (prevViewerStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+        else globalThis.__ifc_lite_viewer_store__ = prevViewerStore;
+        if (prevUnbounded === undefined) delete globalThis.__ifc_lite_unbounded__;
+        else globalThis.__ifc_lite_unbounded__ = prevUnbounded;
+      }
       assert.equal(await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: false }), null, 'non-unbounded load allows absent index hook');
       assert.equal((await waitForUnboundedIndexReady(mockNoHookPage, 1000, { required: true }))?.ok, false, 'perf.unbounded load must fail when index hook is absent');
       const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));

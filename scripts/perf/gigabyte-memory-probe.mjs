@@ -129,11 +129,14 @@ export async function runGigabyteProbe(opts) {
       cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
     }
 
-    await context.addInitScript(({ dm, hc }) => {
-      if (dm !== null) Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => dm, configurable: true });
-      if (hc !== null) Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => hc, configurable: true });
-    }, { dm: opts.deviceMemory, hc: opts.cores });
-    for (const script of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT]) await context.addInitScript(script);
+    const installInitScripts = async (target) => {
+      await target.addInitScript(({ dm, hc }) => {
+        if (dm !== null) Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => dm, configurable: true });
+        if (hc !== null) Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => hc, configurable: true });
+      }, { dm: opts.deviceMemory, hc: opts.cores });
+      for (const script of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT]) await target.addInitScript(script);
+    };
+    await installInitScripts(ownedPage ?? context);
 
     const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
     const page = await openViewerPage(context, url, { page: ownedPage ?? undefined });
@@ -313,7 +316,7 @@ export async function runGigabyteProbe(opts) {
       const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds, {
         targetSample,
         allowNoPsets: Boolean(opts.allowNoPsets),
-        requireSamples: Boolean(opts.manifest),
+        requireSamples: Boolean(opts.manifest || opts.sampleIds?.length),
       });
       if (latePick) result.checks.lateOffsetPick = latePick;
       result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]|\[unbounded\]|WebGPU|validation/i.test(l)).slice(-80);
@@ -321,8 +324,9 @@ export async function runGigabyteProbe(opts) {
       if (opts.warmReopen) {
         try {
           result.warmReopen = await runWarmReopenCheck({
-            context, coldPage: page, baseUrl, cleanQuery, fixturePath, makeTargetPage, timeoutSec: opts.timeoutSec,
-            orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0, guids: effectiveGuids, sampleIds: effectiveSampleIds,
+            context, coldPage: page, baseUrl, cleanQuery, fixturePath, makeTargetPage, initPage: ownedPage ? installInitScripts : null,
+            timeoutSec: opts.timeoutSec, orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
+            guids: effectiveGuids, sampleIds: effectiveSampleIds,
             expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
             screenshotsDir: opts.screenshotsDir,
           });

@@ -76,7 +76,7 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
 } = {}) {
   const hasFocus = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.focusEntityForPick === 'function').catch(() => false);
   if (!hasFocus) {
-    return requireSamples ? { ok: false, reason: 'unbounded focusEntityForPick hook unavailable for manifest late-offset pick check' } : null;
+    return requireSamples ? { ok: false, reason: 'unbounded focusEntityForPick hook unavailable for requested late-offset pick check' } : null;
   }
   if (!Array.isArray(sampleIds) || sampleIds.length === 0) {
     return requireSamples ? { ok: false, reason: 'manifest yielded no late-offset sample entities' } : null;
@@ -101,7 +101,7 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
       const st = globalThis.__ifc_lite_viewer_store__?.getState();
       const id = st?.selectedEntity?.expressId ?? st?.selectedEntityId ?? null;
       if (id == null) return null;
-      const ds = st?.ifcDataStore ?? [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore;
+      const ds = [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore ?? st?.ifcDataStore;
       const ent = typeof ds?.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : ds?.getEntity?.(id);
       const props = typeof ds?.getPropertiesAsync === 'function'
         ? await ds.getPropertiesAsync(id)
@@ -165,18 +165,22 @@ export function loadManifestSamples(manifestPath, fixturePath = null, { allowNoP
     : (Array.isArray(selectedModel?.samples) ? selectedModel.samples : []);
   const chosen = [];
   const seen = new Set();
-  const pickFirst = (pred) => {
-    const hit = all.find((s) => !seen.has(s.expressId) && pred(s));
+  const pickPreferred = (pred) => {
+    const hit = (!allowNoPsets ? all.find((s) => !seen.has(s.expressId) && (s.propSetCount ?? 0) > 0 && pred(s)) : null)
+      ?? all.find((s) => !seen.has(s.expressId) && pred(s));
     if (hit) { seen.add(hit.expressId); chosen.push(hit); }
   };
-  const anyProps = !allowNoPsets && all.some((s) => (s.propSetCount ?? 0) > 0);
-  const okProp = (s) => !anyProps || (s.propSetCount ?? 0) > 0;
-  pickFirst((s) => (s.tile === 0 || s.byteOffset < 1024 ** 2) && okProp(s));
-  pickFirst((s) => s.byteOffset >= 4.5 * 1024 ** 3 && okProp(s));
-  pickFirst((s) => s.byteOffset >= 10 * 1024 ** 3 && okProp(s));
-  pickFirst((s) => s.byteOffset >= 50 * 1024 ** 3 && okProp(s));
-  if (all.length > 0) pickFirst((s) => s === all[all.length - 1] && okProp(s));
-  if (chosen.length === 0 && all.length > 0) pickFirst(() => true);
+  const G = 1024 ** 3;
+  pickPreferred((s) => s.tile === 0 || s.byteOffset < 1024 ** 2);
+  pickPreferred((s) => s.byteOffset >= 4.5 * G && s.byteOffset < 10 * G);
+  pickPreferred((s) => s.byteOffset >= 10 * G && s.byteOffset < 50 * G);
+  pickPreferred((s) => s.byteOffset >= 50 * G);
+  if (all.length > 0) {
+    const eof = all[all.length - 1];
+    const last = (!allowNoPsets ? [...all].reverse().find((s) => (s.propSetCount ?? 0) > 0 && s.byteOffset >= eof.byteOffset * 0.5) : null) ?? eof;
+    pickPreferred((s) => s === last);
+  }
+  if (chosen.length === 0 && all.length > 0) pickPreferred(() => true);
   const totalEntities = raw.totalEntities
     ?? (selectedModel ? selectedModel.entities : raw.totals?.entities)
     ?? null;
@@ -350,7 +354,7 @@ export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warm
  * and measure warm-reopen latency, memory, and interactivity.
  */
 export async function runWarmReopenCheck({
-  context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage,
+  context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage, initPage = null,
   timeoutSec, orbitFrames, zoomFrames = 0, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
 }) {
   if (coldPage) {
@@ -361,6 +365,7 @@ export async function runWarmReopenCheck({
   }
   const warmPage = await context.newPage();
   try {
+    if (initPage) await initPage(warmPage);
     if (coldPage) {
       await coldPage.close().catch(() => { /* swallow-ok: cold page cleanup */ });
       await new Promise((r) => setTimeout(r, 250));

@@ -37,6 +37,7 @@ import { useTranslation } from '@/i18n';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { surfaceCommand } from '../../surface-command-registry';
 import { runSurfaceCommand } from '../../surface-command-run';
+import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '../../surface-command-features';
 import { useCameraCommands } from '../../toolbar/CameraCommands';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
 import { CAMERA_RIBBON_COMMAND_IDS } from '../../surface-commands-view-ribbon';
@@ -52,6 +53,14 @@ import { hostViewSaveAvailable, subscribeHostViewSave } from '@/lib/host-view/ho
 import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
 const COMPACT_CAMERA_IDS = new Set(['zoomIn', 'zoomOut', 'rotateLeft', 'rotateRight']);
+const SITE_GROUP = ['view:site-context', 'view:flood-check'] as const;
+const STRUCTURAL_GROUP = [
+  'model:derive-structural',
+  'vis:structural-both',
+  'vis:structural-analytical',
+  'vis:structural-physical',
+  'vis:structuralGlyphs',
+] as const;
 
 export function ViewTab() {
   const { t } = useTranslation();
@@ -77,7 +86,13 @@ export function ViewTab() {
   const basketViewCount = useViewerStore((state) => state.basketViews.length);
   const hasModels = useViewerStore((state) => state.models.size > 0 || (state.geometryResult?.meshes.length ?? 0) > 0);
 
-  const presetViews = cameraCommands.filter((command) => command.group === 'preset');
+  const presetViews = cameraCommands
+    .filter((command) => command.group === 'preset')
+    .map((command) => {
+      const commandId = CAMERA_RIBBON_COMMAND_IDS[command.id];
+      return { command, commandId, registered: surfaceCommand(commandId, 'ribbon') };
+    })
+    .filter(({ registered }) => isSurfaceCommandAvailable(registered));
   const stepCameraCommands = cameraCommands.filter((command) => COMPACT_CAMERA_IDS.has(command.id));
 
   return (
@@ -88,42 +103,42 @@ export function ViewTab() {
           icon={Orthographic}
           active={projectionMode === 'orthographic'}
         />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <RibbonContentLargeButton
-              icon={TopView}
-              contentLabel={t('ribbon.view.presetViews')}
-              contentSource="registered"
-              contentId="view:presets-menu"
-              aria-label={t('ribbon.view.presetViews')}
-              tooltip={t('ribbon.view.presetViewsTooltip')}
-              hasMenu
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-44">
-            {presetViews.map((command) => {
-              const commandId = CAMERA_RIBBON_COMMAND_IDS[command.id];
-              const registered = surfaceCommand(commandId, 'ribbon');
-              const Icon = command.icon;
-              return (
-                <DropdownMenuItem
-                  key={command.id}
-                  data-command-id={commandId}
-                  onSelect={() => runSurfaceCommand(registered, { surface: 'ribbon' })}
-                  className="gap-2 text-xs"
-                >
-                  <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="flex-1">{t(registered.ribbonLabelKey ?? registered.labelKey)}</span>
-                  {registered.shortcut && (
-                    <kbd aria-hidden="true" className="font-mono text-2xs text-muted-foreground">
-                      {shortcutLabel(registered.shortcut)}
-                    </kbd>
-                  )}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {presetViews.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonContentLargeButton
+                icon={TopView}
+                contentLabel={t('ribbon.view.presetViews')}
+                contentSource="registered"
+                contentId="view:presets-menu"
+                aria-label={t('ribbon.view.presetViews')}
+                tooltip={t('ribbon.view.presetViewsTooltip')}
+                hasMenu
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-44">
+              {presetViews.map(({ command, commandId, registered }) => {
+                const Icon = command.icon;
+                return (
+                  <DropdownMenuItem
+                    key={command.id}
+                    data-command-id={commandId}
+                    onSelect={() => runSurfaceCommand(registered, { surface: 'ribbon' })}
+                    className="gap-2 text-xs"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex-1">{t(registered.ribbonLabelKey ?? registered.labelKey)}</span>
+                    {registered.shortcut && (
+                      <kbd aria-hidden="true" className="font-mono text-2xs text-muted-foreground">
+                        {shortcutLabel(registered.shortcut)}
+                      </kbd>
+                    )}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <RibbonSmallStack>
           {stepCameraCommands.map((command) => (
             <RibbonCommandSmallButton
@@ -190,18 +205,26 @@ export function ViewTab() {
         </RibbonSmallStack>
       </RibbonGroup>
 
-      <RibbonGroupDivider />
+      {anyRibbonCommandAvailable(SITE_GROUP) && (
+        <>
+          <RibbonGroupDivider />
 
-      <RibbonGroup label={t('ribbon.view.siteGroup')}>
-        <RibbonSmallStack>
-          <RibbonCommandSmallButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
-          <RibbonCommandSmallButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
-        </RibbonSmallStack>
-      </RibbonGroup>
+          <RibbonGroup label={t('ribbon.view.siteGroup')}>
+            <RibbonSmallStack>
+              <RibbonCommandSmallButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
+              <RibbonCommandSmallButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
+            </RibbonSmallStack>
+          </RibbonGroup>
+        </>
+      )}
 
-      <RibbonGroupDivider />
+      {anyRibbonCommandAvailable(STRUCTURAL_GROUP) && (
+        <>
+          <RibbonGroupDivider />
 
-      <StructuralRibbonGroup />
+          <StructuralRibbonGroup />
+        </>
+      )}
 
       <RibbonGroupDivider />
 

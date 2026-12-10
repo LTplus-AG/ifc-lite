@@ -43,6 +43,7 @@ export function HomeTab() {
   const activeTool = useViewerStore((state) => state.activeTool);
   const shapeOnly = useViewerStore((state) => hasRetainedShapeOnlyModel(state.models));
   const pickingWalkStart = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
+  const walkAvailable = isSurfaceCommandAvailable(surfaceCommand('tool:walk', 'ribbon'));
   const walkFromPointCommand = surfaceCommand('tool:walkFromPoint', 'ribbon');
   const walkFromPointAvailable = isSurfaceCommandAvailable(walkFromPointCommand);
   const WalkFromPointIcon = walkFromPointCommand.icon;
@@ -56,51 +57,55 @@ export function HomeTab() {
           active={activeTool === 'select'}
           {...tourAnchor(toolAnchor('select'))}
         />
-        <div className="inline-flex h-11 items-center rounded-md">
-          <RibbonCommandLargeButton
-            commandId="tool:walk"
-            icon={Walk}
-            active={activeTool === 'walk' || pickingWalkStart}
-            className={walkFromPointAvailable ? 'min-w-10 rounded-r-none pr-1' : undefined}
-            {...tourAnchor(toolAnchor('walk'))}
-          />
-          {walkFromPointAvailable && (
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={t('ribbon.home.walkOptionsAriaLabel')}
-                      data-ribbon-content-source="registered"
-                      data-ribbon-content-id="tool:walk-menu"
-                      className={cn(
-                        'h-11 w-6 shrink-0 rounded-l-none rounded-r-md border-l border-divider/60 px-0 text-muted-foreground hover:text-foreground',
-                        pickingWalkStart && RIBBON_ACTIVE_CLASS,
-                      )}
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="pointer-events-none">
-                  {t('ribbon.home.walkOptionsAriaLabel')}
-                </TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem
-                  data-command-id={walkFromPointCommand.id}
-                  onSelect={() => runSurfaceCommand(walkFromPointCommand, { surface: 'ribbon' })}
-                  className="gap-2 text-xs"
-                >
-                  <WalkFromPointIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  <span>{t(walkFromPointCommand.ribbonLabelKey ?? walkFromPointCommand.labelKey)}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        {(walkAvailable || walkFromPointAvailable) && (
+          <div className="inline-flex h-11 items-center rounded-md">
+            <RibbonCommandLargeButton
+              commandId="tool:walk"
+              icon={Walk}
+              active={activeTool === 'walk' || pickingWalkStart}
+              className={walkFromPointAvailable ? 'min-w-10 rounded-r-none pr-1' : undefined}
+              {...tourAnchor(toolAnchor('walk'))}
+            />
+            {walkFromPointAvailable && (
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={t('ribbon.home.walkOptionsAriaLabel')}
+                        data-ribbon-content-source="registered"
+                        data-ribbon-content-id="tool:walk-menu"
+                        className={cn(
+                          walkAvailable
+                            ? 'h-11 w-6 shrink-0 rounded-l-none rounded-r-md border-l border-divider/60 px-0 text-muted-foreground hover:text-foreground'
+                            : 'h-11 w-6 shrink-0 rounded-md px-0 text-muted-foreground hover:text-foreground',
+                          pickingWalkStart && RIBBON_ACTIVE_CLASS,
+                        )}
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="pointer-events-none">
+                    {t('ribbon.home.walkOptionsAriaLabel')}
+                  </TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem
+                    data-command-id={walkFromPointCommand.id}
+                    onSelect={() => runSurfaceCommand(walkFromPointCommand, { surface: 'ribbon' })}
+                    className="gap-2 text-xs"
+                  >
+                    <WalkFromPointIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{t(walkFromPointCommand.ribbonLabelKey ?? walkFromPointCommand.labelKey)}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
       </RibbonGroup>
 
       {anyRibbonCommandAvailable(MEASURE_GROUP) && (

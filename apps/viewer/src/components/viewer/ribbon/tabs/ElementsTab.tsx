@@ -44,6 +44,7 @@ import { ViewerRuntimeActivationContext } from '@/sdk/extension-host-context';
 import { toast } from '@/components/ui/toast';
 import { surfaceCommand, type SurfaceCommandId } from '../../surface-command-registry';
 import { runSurfaceCommand } from '../../surface-command-run';
+import { isSurfaceCommandAvailable } from '../../surface-command-features';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
 import {
   RibbonGroup,
@@ -88,7 +89,13 @@ export function ElementsTab() {
   const hasSelection = selectionCount > 0;
   const hasEntityActionTarget = useViewerStore((state) => selectedEntityActionTarget(state) !== null);
   const hasTransparency = useViewerStore((state) => state.elementOpacity.size > 0);
-  const activeTreeItem = TREE_VIEW_COMMANDS.find((item) => item.mode === hierarchyMode) ?? TREE_VIEW_COMMANDS[0];
+  const visibleTreeCommands = TREE_VIEW_COMMANDS
+    .map((item) => ({ ...item, command: surfaceCommand(item.commandId, 'ribbon') }))
+    .filter(({ command }) => isSurfaceCommandAvailable(command));
+  const activeTreeItem = visibleTreeCommands.find((item) => item.mode === hierarchyMode) ?? visibleTreeCommands[0];
+  const visibleOpacityCommands = ELEMENT_OPACITY_PERCENTS
+    .map((percent) => ({ percent, command: surfaceCommand(`vis:opacity-${percent}`, 'ribbon') }))
+    .filter(({ command }) => isSurfaceCommandAvailable(command));
 
   const handleCopyGuid = useCallback(() => {
     if (selectedEntityId === null) return;
@@ -122,22 +129,24 @@ export function ElementsTab() {
           disabled={!hasSelection}
         />
         <RibbonSmallStack>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {ELEMENT_OPACITY_PERCENTS.map((percent) => (
-                <DropdownMenuItem
-                  key={percent}
-                  data-command-id={`vis:opacity-${percent}`}
-                  onSelect={() => runSurfaceCommand(surfaceCommand(`vis:opacity-${percent}`, 'ribbon'), { surface: 'ribbon' })}
-                >
-                  {t('entityContextMenu.opacityLevel', { percent })}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {visibleOpacityCommands.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {visibleOpacityCommands.map(({ percent, command }) => (
+                  <DropdownMenuItem
+                    key={percent}
+                    data-command-id={command.id}
+                    onSelect={() => runSurfaceCommand(command, { surface: 'ribbon' })}
+                  >
+                    {t('entityContextMenu.opacityLevel', { percent })}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
         </RibbonSmallStack>
         <RibbonSmallStack>
@@ -182,23 +191,22 @@ export function ElementsTab() {
           <ClassVisibilityMenuContent align="start" />
         </DropdownMenu>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <RibbonContentLargeButton
-              icon={activeTreeItem.Icon}
-              contentLabel={t('ribbon.elements.treeView')}
-              contentSource="registered"
-              contentId="elements:tree-view"
-              aria-label={t('ribbon.elements.treeView')}
-              tooltip={t('ribbon.elements.treeViewTooltip')}
-              hasMenu
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-52">
-            <DropdownMenuRadioGroup value={hierarchyMode}>
-              {TREE_VIEW_COMMANDS.map(({ mode, commandId, Icon }) => {
-                const command = surfaceCommand(commandId, 'ribbon');
-                return (
+        {visibleTreeCommands.length > 0 && activeTreeItem && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonContentLargeButton
+                icon={activeTreeItem.Icon}
+                contentLabel={t('ribbon.elements.treeView')}
+                contentSource="registered"
+                contentId="elements:tree-view"
+                aria-label={t('ribbon.elements.treeView')}
+                tooltip={t('ribbon.elements.treeViewTooltip')}
+                hasMenu
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuRadioGroup value={hierarchyMode}>
+                {visibleTreeCommands.map(({ mode, commandId, Icon, command }) => (
                   <DropdownMenuRadioItem
                     key={commandId}
                     value={mode}
@@ -209,11 +217,11 @@ export function ElementsTab() {
                     <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span>{t(command.ribbonLabelKey ?? command.labelKey)}</span>
                   </DropdownMenuRadioItem>
-                );
-              })}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         <RibbonSmallStack>
           <RibbonCommandSmallButton

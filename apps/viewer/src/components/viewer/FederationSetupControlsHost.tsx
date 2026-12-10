@@ -14,6 +14,9 @@
 import { Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { isFeatureEnabled } from '@/lib/features';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { captureModelTagsRequest, EVENT_EDIT_MODEL_TAGS, type ModelTagsRequest } from '@/lib/model-tags/command-target';
+import { useViewerStore } from '@/store';
+import type { FederationSetupSnapshot } from '@/hooks/useFederationSetup';
 
 const FederationSetupControls = lazyChunk(() =>
   import('./FederationSetupControls').then((m) => ({ default: m.FederationSetupControls })),
@@ -24,15 +27,23 @@ const ModelTagsCommand = lazyChunk(() =>
 
 const EVENT_SAVE = 'ifc-lite:save-federation-setup';
 const EVENT_OPEN = 'ifc-lite:open-federation-setup';
-const EVENT_EDIT_MODEL_TAGS = 'ifc-lite:edit-model-tags';
+type SaveHandler = (snapshot: FederationSetupSnapshot) => void;
 
 export function FederationSetupControlsHost() {
   const enabled = isFeatureEnabled('files.federation-setup');
   const setupFileInputRef = useRef<HTMLInputElement>(null);
   const pickSeqRef = useRef(0);
   const [pendingSetupFile, setPendingSetupFile] = useState<{ file: File; seq: number } | null>(null);
-  const [saveSeq, setSaveSeq] = useState(0);
-  const [tagsSeq, setTagsSeq] = useState(0);
+  const [saveRequested, setSaveRequested] = useState(false);
+  const pendingSaves = useRef<FederationSetupSnapshot[]>([]);
+  const saveHandler = useRef<SaveHandler | null>(null);
+  const [tagsRequest, setTagsRequest] = useState<ModelTagsRequest | null>(null);
+
+  const registerSaveHandler = useCallback((handler: SaveHandler) => {
+    saveHandler.current = handler;
+    for (const snapshot of pendingSaves.current.splice(0)) handler(snapshot);
+    return () => { saveHandler.current = null; };
+  }, []);
 
   const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -42,12 +53,21 @@ export function FederationSetupControlsHost() {
   }, []);
 
   useLayoutEffect(() => {
-    const onEditTags = () => setTagsSeq((n) => n + 1);
+    const onEditTags = () => setTagsRequest(captureModelTagsRequest());
     window.addEventListener(EVENT_EDIT_MODEL_TAGS, onEditTags);
     if (!enabled) {
       return () => { window.removeEventListener(EVENT_EDIT_MODEL_TAGS, onEditTags); };
     }
-    const onSave = () => setSaveSeq((n) => n + 1);
+    const onSave = () => {
+      const { models, anchorModelIdOverride, georefMutations, modelTags, modelTagAssignments } = useViewerStore.getState();
+      const snapshot = { models, anchorModelIdOverride, georefMutations, modelTags, modelTagAssignments };
+      if (saveHandler.current) {
+        saveHandler.current(snapshot);
+      } else {
+        pendingSaves.current.push(snapshot);
+        setSaveRequested(true);
+      }
+    };
     const onOpen = () => setupFileInputRef.current?.click();
     window.addEventListener(EVENT_SAVE, onSave);
     window.addEventListener(EVENT_OPEN, onOpen);
@@ -58,7 +78,7 @@ export function FederationSetupControlsHost() {
     };
   }, [enabled]);
 
-  const federationActive = enabled && (pendingSetupFile !== null || saveSeq > 0);
+  const federationActive = enabled && (pendingSetupFile !== null || saveRequested);
   return (
     <>
       {enabled && (
@@ -75,13 +95,13 @@ export function FederationSetupControlsHost() {
           <FederationSetupControls
             hostManaged
             initialSetupFile={pendingSetupFile}
-            initialSaveSeq={saveSeq}
+            registerSaveHandler={registerSaveHandler}
           />
         </Suspense>
       )}
-      {tagsSeq > 0 && (
+      {tagsRequest && (
         <Suspense fallback={null}>
-          <ModelTagsCommand hostManaged openSeq={tagsSeq} />
+          <ModelTagsCommand request={tagsRequest} />
         </Suspense>
       )}
     </>

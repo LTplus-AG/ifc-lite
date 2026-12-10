@@ -32,7 +32,8 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { useFederationSetup } from '@/hooks/useFederationSetup';
+import { useFederationSetup, type FederationSetupSnapshot } from '@/hooks/useFederationSetup';
+import { useViewerStore } from '@/store';
 import {
   parseFederationSetupFile,
   type FederationSetupFile,
@@ -61,14 +62,14 @@ export interface FederationSetupControlsProps {
   hostManaged?: boolean;
   /** Setup JSON file picked through the host's synchronous `<input type="file">`. */
   initialSetupFile?: { file: File; seq: number } | null;
-  /** Incremented by the host whenever `ifc-lite:save-federation-setup` fires. */
-  initialSaveSeq?: number;
+  /** Receives Save snapshots queued by the host as well as later requests. */
+  registerSaveHandler?: (handler: (snapshot: FederationSetupSnapshot) => void) => () => void;
 }
 
 export function FederationSetupControls({
   hostManaged = false,
   initialSetupFile = null,
-  initialSaveSeq = 0,
+  registerSaveHandler,
 }: FederationSetupControlsProps = {}) {
   const { t } = useTranslation();
   const enabled = isFeatureEnabled('files.federation-setup');
@@ -86,19 +87,26 @@ export function FederationSetupControls({
   const setupPick = useRef(0);
   const matchPick = useRef(0);
   const handledSetupSeq = useRef(0);
-  const handledSaveSeq = useRef(0);
+  const saveTail = useRef(Promise.resolve());
 
-  const handleSave = useCallback(() => {
-    void exportFederationSetup().then((result) => {
+  const handleSave = useCallback((snapshot: FederationSetupSnapshot) => {
+    // Fingerprinting reads the source asynchronously. Finish each download
+    // before starting the next so a later request cannot overtake it.
+    saveTail.current = saveTail.current.then(async () => {
+      const result = await exportFederationSetup(snapshot);
       if (!result.ok) toast.error(result.error);
       else toast.success(t('federationSetupControls.saved'));
-    });
+    }).catch((error: unknown) => { toast.error(String(error)); });
   }, [exportFederationSetup, t]);
+
+  useLayoutEffect(() => {
+    if (enabled) return registerSaveHandler?.(handleSave);
+  }, [enabled, registerSaveHandler, handleSave]);
 
   useEffect(() => {
     // The palette and ribbon rows are gated; the events they dispatch are too.
     if (!enabled || hostManaged) return;
-    const onSave = () => handleSave();
+    const onSave = () => handleSave(useViewerStore.getState());
     const onOpen = () => setupFileInputRef.current?.click();
     window.addEventListener(EVENT_SAVE, onSave);
     window.addEventListener(EVENT_OPEN, onOpen);
@@ -133,11 +141,7 @@ export function FederationSetupControls({
       handledSetupSeq.current = initialSetupFile.seq;
       processSetupFile(initialSetupFile.file);
     }
-    if (initialSaveSeq > 0 && initialSaveSeq !== handledSaveSeq.current) {
-      handledSaveSeq.current = initialSaveSeq;
-      handleSave();
-    }
-  }, [enabled, initialSetupFile, initialSaveSeq, processSetupFile, handleSave]);
+  }, [enabled, initialSetupFile, processSetupFile]);
 
   const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

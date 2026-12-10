@@ -1032,6 +1032,7 @@ function collectMeshes(
           ...(localBounds ? { localBounds } : {}),
           ...(localToWorld ? { localToWorld } : {}),
           geometryClass: mesh.geometryClass ?? 0, // 0=occurrence 1=orphan type 2=instanced type; older wasm lacks all three getters here
+          ...(mesh.appearanceStyleId !== undefined ? { appearanceStyleId: mesh.appearanceStyleId } : {}),
           ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}), // #3199: two DISJOINT ids, TWO
           ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}), // spreads as in convertMeshCollectionToBatch
           ...(specularMaterial ? { material: specularMaterial } : {}), // #5582

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Native writer for the browser-readable `.ifclite` cache, format v29
+//! Native writer for the browser-readable `.ifclite` cache, format v30
 //! (`@ifc-lite/cache`, `packages/cache/src/types.ts` `FORMAT_VERSION`), so a
 //! server or function can build the cache a browser then only reads (#9584).
 //!
@@ -44,6 +44,8 @@
 //!   pool is empty: canonical-item source indices are a browser-batch output.
 //! - **`shadingColor`** (v25) is never present: the native pass reports one
 //!   colour per mesh and no distinct authored DiffuseColour.
+//! - **Winning appearance style ID** (v30) is absent: native processing
+//!   does not attach this browser-mesh field. Its metadata flag stays clear.
 //! - **Compact rows** (v29, chunk flag `CompactRows`) are never written:
 //!   compact GPU records are a browser-worker output, so every native mesh is
 //!   f32 and every chunk is laid out as in v28.

@@ -16039,6 +16039,14 @@
     "exportGeoParquet: function",
     "initSync: function"
   ],
+  "@ifc-lite/wasm/render-optics": [
+    "InitInput: type",
+    "InitOutput: interface",
+    "SyncInitInput: type",
+    "default: function",
+    "initSync: function",
+    "readSurfaceOptics: function"
+  ],
   "@ifc-lite/wasm/retained": [
     "RetainedEngine: type",
     "loadRetainedEngine: function"

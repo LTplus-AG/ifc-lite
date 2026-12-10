@@ -1725,6 +1725,8 @@ The viewer streams every camera change to the worker without pausing it. While t
 
 Visibility filters apply to triangle ownership inside merged batches. Sections, terrain clipping, and World context suspend Render because the worker cannot reproduce those views. The traced scene covers IFC mesh geometry and its basic material inputs. Raster inspection overlays, selection paint, and non-mesh content are outside that scene.
 
+Render uses authored IFC `TransmissionColour` to tint glazing and `ReflectionColour` to set the specular response. Materials with the same visible colour can reflect or transmit light differently when their IFC styles differ.
+
 Exposure and grading can update the completed frame without retracing. Lens, lighting, and quality changes restart accumulation and reuse the geometry. Settings persist per set of identified model sources or processed model hashes. Render uses transient settings for unidentified sources and clears them when the model set changes. HDRI files stay in browser storage.
 
 ### Render stills

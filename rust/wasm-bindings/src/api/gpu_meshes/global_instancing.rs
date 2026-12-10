@@ -55,6 +55,7 @@ struct KeyedOccurrence {
     world: [f64; 16],
     item_id: Option<u32>,
     finish: Option<SpecularMaterial>,
+    style: u32,
 }
 
 /// The batch's keyed templates and occurrences.
@@ -71,7 +72,7 @@ impl KeyedBatch {
     /// tolerance (`ifc_lite_geometry::recomposes`, the #3666 gate every
     /// collated group passes, floored at [`RECOMPOSE_FLOOR_M`]). A mesh that cannot (a singular placement, or
     /// geometry the key does not pin down) is handed back to go flat.
-    fn push(&mut self, key: u64, mesh: MeshData, finish: Option<SpecularMaterial>, rtc: [f64; 3]) -> Option<MeshData> {
+    fn push(&mut self, key: u64, mesh: MeshData, finish: Option<SpecularMaterial>, style: u32, rtc: [f64; 3]) -> Option<MeshData> {
         let Some(meta) = mesh.instance.as_ref() else { return Some(mesh) };
         let world = compose_instance_world_row_major(meta);
         let (template, fresh) = match self.templates.entry(key) {
@@ -95,6 +96,7 @@ impl KeyedBatch {
             world,
             item_id: mesh.geometry_item_id,
             finish,
+            style,
         });
         None
     }
@@ -136,6 +138,7 @@ pub(super) fn partitioned_global(
         let index = plan.keyed_jobs.get(&out.id).copied().filter(|_| keyed_element(&out.meshes));
         for (s, mesh) in out.meshes.into_iter().enumerate() {
             let finish = finish_at(&out.finishes, s);
+            let style = out.styles.get(s).copied().unwrap_or(0);
             let key = if !is_instancing_candidate(&mesh) {
                 None
             } else if let Some(index) = index {
@@ -144,11 +147,11 @@ pub(super) fn partitioned_global(
                 mapped_key(&plan, &mesh)
             };
             let flat = match key {
-                Some(key) => keyed.push(key, mesh, finish, rtc),
+                Some(key) => keyed.push(key, mesh, finish, style, rtc),
                 None => Some(mesh),
             };
             if let Some(mesh) = flat {
-                collection.add(mesh_js_with_finish(mesh, finish));
+                collection.add(mesh_js_with_finish(mesh, finish, style));
             }
         }
     }
@@ -189,6 +192,7 @@ fn encode_keyed_shard(keys: &[u64], templates: &FxHashMap<u64, Mesh>, occurrence
         })
         .collect();
     let mut finishes: Vec<[f32; 2]> = vec![[f32::NAN; 2]; keys.len()];
+    let mut styles = vec![0; keys.len()];
     let mut collated = Collated::default();
     for (template_index, &key) in keys.iter().enumerate() {
         collated.templates.push(InstanceTemplate { rep_identity: key as u128, template_index, occurrences: Vec::new() });
@@ -201,9 +205,10 @@ fn encode_keyed_shard(keys: &[u64], templates: &FxHashMap<u64, Mesh>, occurrence
         let transform = kp::post_rtc(&o.world, rtc).map(|v| v as f32);
         collated.templates[template].occurrences.push(InstanceOccurrence { mesh_index: refs.len(), transform });
         refs.push(InstanceMeshRef { positions: &[], normals: &[], indices: &[], origin: [0.0; 3], instance_meta: None, entity_id: o.entity_id, color: o.color, item_id: o.item_id });
+        styles.push(o.style);
         finishes.push(ifc_lite_processing::prepass::finish_to_wire(o.finish));
     }
-    let mut buf = ifc_lite_geometry::encode_refs_with_finishes(&refs, &collated, &finishes);
+    let mut buf = ifc_lite_geometry::encode_refs_with_styles(&refs, &collated, &finishes, &styles);
     buf.reserve(8 + 8 * keys.len());
     for word in [KEY_TRAILER_MAGIC, keys.len() as u32].into_iter().chain(keys.iter().flat_map(|k| [(k >> 32) as u32, *k as u32])) {
         buf.extend_from_slice(&word.to_le_bytes());

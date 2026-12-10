@@ -1962,34 +1962,14 @@ export class MeshCollection {
     readonly totalVertices: number;
 }
 
-/**
- * Individual mesh data with express ID and color (matches MeshData interface)
- *
- * `Clone` is derived so the three sites that used to enumerate all 21 fields
- * by hand -- `get`, `takeMesh` and `MeshCollection`'s own `Clone` -- reduce to
- * `.cloned()`, `mem::take` and `.clone()`. Adding a field to #3199 meant
- * editing three literals in lockstep; the allowlist row for this file records
- * exactly that cost.
- *
- * To be precise about what this does and does not buy, because the obvious
- * claim is wrong: an exhaustive struct literal that OMITS a field is a compile
- * error, so those literals were never silently lossy. What they were is three
- * places to edit for one field, and `..Default::default()` is the shortcut a
- * hurried author reaches for when the compiler complains -- which WOULD be
- * silently lossy. `Default` is what makes `takeMesh` a one-liner, so the rule
- * is: TWO literals remain, `new` and `Default` below (both spelled
- * `Self { .. }`, which is why a grep for `MeshDataJs {` finds neither). Both
- * must stay exhaustive AND must agree on every field `new` does not take as an
- * argument. The compiler catches an omitted field in either; it cannot catch
- * the two DISAGREEING, which is the failure the pair exists to prevent, so
- * `default_agrees_with_new_on_the_fields_new_does_not_take` covers that.
- * Never spread `Default` into `new` -- `new` is the only place a field's
- * initial value is decided, so a field defaulted there is inert everywhere.
- */
 export class MeshDataJs {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Model-local representation item that supplied the winning style.
+     */
+    readonly appearanceStyleId: number | undefined;
     /**
      * Get color as [r, g, b, a] array
      */
@@ -3259,6 +3239,7 @@ export interface InitOutput {
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
+    readonly meshdatajs_appearanceStyleId: (a: number) => number;
     readonly meshdatajs_color: (a: number, b: number) => void;
     readonly meshdatajs_expressId: (a: number) => number;
     readonly meshdatajs_geometryClass: (a: number) => number;

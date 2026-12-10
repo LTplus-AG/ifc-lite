@@ -3,11 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { evaluateIfcxParamSlice, initSync } from '../../packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js';
+import { existsSync, readFileSync } from 'node:fs';
 
-export function runIfcxParamSliceContracts(test) {
-  initSync({ module: readFileSync(new URL('../../packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param_bg.wasm', import.meta.url)) });
+const PKG = new URL('../../packages/wasm/pkg-ifcx-param/', import.meta.url);
+const WASM = new URL('ifc-lite-ifcx-param_bg.wasm', PKG);
+// A prebuilt tarball older than this payload ships no `./ifcx-param`; skip rather than fail the whole suite.
+const BUILT = existsSync(WASM);
+const { evaluateIfcxParamSlice, initSync } = BUILT ? await import(new URL('ifc-lite-ifcx-param.js', PKG)) : {};
+
+export function runIfcxParamSliceContracts(test, skip) {
+  if (!BUILT) {
+    skip('#13035 ifcx-param slice contracts', 'run `scripts/build-wasm.sh` to build packages/wasm/pkg-ifcx-param');
+    return;
+  }
+  initSync({ module: readFileSync(WASM) });
   const definition = readFileSync(new URL('../../rust/ifcx-kernel/tests/fixtures/lever-handle.json', import.meta.url), 'utf8');
   const values = {
     leverLength: 0.12,
@@ -64,5 +73,22 @@ export function runIfcxParamSliceContracts(test) {
     assert.equal(invalidInterval.status, 'evaluation-error');
     assert.equal(invalidInterval.code, 'interval');
     assert.equal(invalidInterval.path, '#/representations/0/ops/1/z');
+  });
+
+  test('#13035 the profile selects which representations are baked', () => {
+    const basin = readFileSync(new URL('../../rust/ifcx-kernel/tests/fixtures/wall-basin.json', import.meta.url), 'utf8');
+    const basinValues = JSON.stringify({
+      depth: 0.45,
+      material: { ref: 'a243b7a1-718b-572d-82be-88907b548174' },
+      tapHoleOffset: 0.09,
+      width: 0.6,
+    });
+    const clearance = evaluateIfcxParamSlice(basin, basinValues, ['Clearance']);
+    assert.equal(clearance.status, 'ok', clearance.message);
+    const functional = clearance.children.find(child => child.name === 'Clearance.functional');
+    assert.equal(functional?.outputDigest, 'sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859');
+    const plain = evaluateIfcxParamSlice(basin, basinValues, []);
+    assert.equal(plain.status, 'ok', plain.message);
+    assert.deepEqual(plain.children.map(child => child.name), ['Body']);
   });
 }

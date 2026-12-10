@@ -42,5 +42,5 @@ export function runEarlyContracts({ IfcAPI, api, test, skip, root }) {
   runCompactEncodeContracts(IfcAPI, test, skip, root);
   runCompactSceneContracts(IfcAPI, test, skip, root);
   runOutOfCoreContracts(IfcAPI, test, skip, root);
-  runIfcxParamSliceContracts(test);
+  runIfcxParamSliceContracts(test, skip);
 }

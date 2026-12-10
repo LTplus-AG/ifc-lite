@@ -80,7 +80,7 @@ ifc-lite props model.ifc --id 42
 
 Returns `attributes`, `properties`, `quantities`, `classifications`,
 `materials`, `typeProperties`, `relationships`. `--id` (and `mutate --id`) requires a
-numeric Express ID, not a GlobalId (resolve Express IDs via `eval` with `ref.expressId`).
+numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
 
 ## export
 

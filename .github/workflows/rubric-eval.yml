@@ -113,7 +113,7 @@ jobs:
           path: |
             ${{ runner.temp }}/eval/
             ${{ runner.temp }}/eval-context.txt
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
   openrouter:

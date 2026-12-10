@@ -3,8 +3,9 @@
 Headless BIM toolkit. Many commands offer machine-readable output through `--json`.
 For tabular JSON from `export` or `schedule`, use `--format json`. `gym` speaks a
 newline-delimited JSON protocol. **stdout = data, stderr = status.** Most commands
-exit 0 on success and 1 on failure; some (for example `flow`) have more codes. Run
-`ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
+exit 0 on success and 1 on failure; some (for example `flow`) have more codes.
+Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write
+to stdout only and exit 1 if `--out` is passed. Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
 the full SDK API used by `eval`/`run`.
 
 | Command | Purpose |
@@ -14,7 +15,7 @@ the full SDK API used by `eval`/`run`.
 | `query` | Query entities by type/property with optional full data |
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All data for a single entity by id |
-| `export` | Export data / geometry / energy / city model (CSV, JSON, IFC, OBJ, glTF/GLB, JSON-LD, IFCX, USD, 3DM, HBJSON, DFJSON, CityJSON) |
+| `export` | Export data / geometry / energy / city model (CSV, JSON, IFC, OBJ, glTF/GLB, JSON-LD, STEP, IFCX, USD, 3DM, HBJSON, DFJSON, CityJSON, CityJSONSeq, GeoParquet) |
 | `schedule` | Tabular schedule of one class (csv/json/md/html), with presets, sorting, grouping and subtotals |
 | `diagnose-geometry` | CSG / opening diagnostics |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
@@ -78,7 +79,8 @@ ifc-lite props model.ifc --id 42
 ```
 
 Returns `attributes`, `properties`, `quantities`, `classifications`,
-`materials`, `typeProperties`, `relationships`.
+`materials`, `typeProperties`, `relationships`. `--id` (and `mutate --id`) requires a
+numeric Express ID, not a GlobalId (resolve Express IDs via `eval` with `ref.expressId`).
 
 ## export
 
@@ -198,6 +200,8 @@ ifc-lite create wall --out w.ifc \
   --pset '{"Name":"Pset_WallCommon","Properties":[{"Name":"IsExternal","NominalValue":true}]}'
 echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' | ifc-lite create wall --from-json --out wall.ifc
 ```
+
+`--from-json` expects PascalCase keys (`Start`, `End`, `Height`, `Thickness`, etc.); camelCase keys fall back to defaults.
 
 Common flags: `--start/--end/--position <x,y,z>` · `--height/--width/--depth/--thickness <N>` ·
 `--name` · `--project` · `--storey` · `--elevation` · `--pset/--qset/--material <json>` ·

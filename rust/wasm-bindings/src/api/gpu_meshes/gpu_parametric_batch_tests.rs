@@ -29,6 +29,7 @@ DATA;
 #22=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));
 #23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
 #24=IFCBEAM('0002',$,'ZBeam',$,$,#5,#23,$);
+#34=IFCOPENINGSTANDARDCASE('0003',$,'OpenStd',$,$,#5,#13,$);
 ENDSEC;
 END-ISO-10303-21;
 ";
@@ -92,4 +93,16 @@ fn gpu_parametric_off_by_default_and_emits_ifgp_when_enabled() {
     );
     assert!(!shard_off.is_empty());
     assert_eq!(shard_on, shard_off, "instanced-only carrier must stay byte-identical when gpuParametric is enabled");
+
+    // Opening subtypes (e.g. IfcOpeningStandardCase) must stay on the CPU path, never emitted into IFGP.
+    let opening_jobs = jobs_for(SAMPLE_IFC, &[14, 34]);
+    let mut opening_batch = api_on.process_geometry_batch_partitioned(
+        bytes, &opening_jobs, 1.0, 0.0, 0.0, 0.0, false,
+        &[], &[], &[], &[], &[], None, None, None, None,
+    );
+    let opening_ifgp = opening_batch.take_gpu_parametric();
+    assert_eq!(u32::from_le_bytes(opening_ifgp[8..12].try_into().unwrap()), 1, "only column #14 emits IFGP");
+    let opening_meshes = opening_batch.take_meshes().expect("meshes");
+    assert_eq!(opening_meshes.len(), 1, "IfcOpeningStandardCase #34 stays on CPU");
+    assert_eq!(opening_meshes.get(0).unwrap().express_id(), 34);
 }

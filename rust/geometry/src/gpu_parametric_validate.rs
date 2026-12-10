@@ -114,6 +114,11 @@ pub(crate) fn transform_aabb_finite(
     min_x: f64, min_y: f64, min_z: f64,
     max_x: f64, max_y: f64, max_z: f64,
 ) -> Option<([f64; 3], [f64; 3])> {
+    for c in [min_x, min_y, min_z, max_x, max_y, max_z] {
+        if !is_f32_finite(c) {
+            return None;
+        }
+    }
     let xs = [min_x, max_x];
     let ys = [min_y, max_y];
     let zs = [min_z, max_z];

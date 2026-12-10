@@ -232,9 +232,9 @@ END-ISO-10303-21;
 }
 
 #[test]
-fn rejects_f32_boundary_clamped_profiles_matching_ts_packer() {
-    // Both profiles hit exact f32 rounding boundaries where f64 passes but f32-rounded wire
-    // values exceed the TS parametricExtrusionBudget fillet limits:
+fn rejects_f32_boundary_clamped_profiles_matching_ts_packer_13176() {
+    // Regression for #13176: both profiles hit exact f32 rounding boundaries where f64 passes
+    // but f32-rounded wire values exceed the TS parametricExtrusionBudget fillet limits:
     // 1) RHS 0.1 x 0.1 x 0.005 with inner fillet radius = 0.045
     // 2) L-shape 0.15 x 0.1 x 0.01 with oversized root fillet radius clamped to min(w-t, d-t) = 0.09
     let ifc = "\
@@ -294,4 +294,95 @@ END-ISO-10303-21;
             writer = GpuParametricWriter::new();
         }
     }
+}
+
+#[test]
+fn rejects_collapsed_f32_stations_ambiguous_closed_wrap_and_pre_scale_f32_overflow_13176() {
+    // Regression for #13176:
+    // 1) Swept disk from (10_000_000, 0, 0) to (10_000_000.1, 0, 0) with RTC (10_000_000, 0, 0)
+    //    has two distinct f64 stations that collapse to the same f32 point before RTC is applied.
+    let collapsed_disk_ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('c.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCCARTESIANPOINT((10000000.,0.,0.));
+#11=IFCCARTESIANPOINT((10000000.1,0.,0.));
+#12=IFCPOLYLINE((#10,#11));
+#13=IFCSWEPTDISKSOLID(#12,0.05,$,$,$);
+#14=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#13));
+#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
+#16=IFCFLOWSEGMENT('0200',$,'FarLocalPipe',$,$,#5,#15,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut dec = EntityDecoder::new(collapsed_disk_ifc);
+    let rtc_router = GeometryRouter::with_scale_and_rtc(1.0, (10_000_000.0, 0.0, 0.0));
+    let mut writer = GpuParametricWriter::new();
+    let pipe = dec.decode_by_id(16).unwrap();
+    assert!(
+        !rtc_router.try_extract_gpu_parametric_element(&pipe, &mut dec, &|_| [1.0; 4], &|_| false, &mut writer),
+        "f32-collapsed directrix stations must fall back to CPU even when RTC cancels the coordinate offset"
+    );
+    assert_eq!(writer.item_count(), 0);
+
+    // 2) mm-unit swept disk whose pre-scale local padded AABB (2e38 + 1e38 * 2 = 4e38) overflows f32
+    //    even though the scaled world AABB (0.001 * 4e38 = 4e35) fits in f32.
+    let overflow_disk_ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('o.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCCARTESIANPOINT((2.E38,0.,0.));
+#11=IFCCARTESIANPOINT((2.E38,1.E38,0.));
+#12=IFCPOLYLINE((#10,#11));
+#13=IFCSWEPTDISKSOLID(#12,1.E38,$,$,$);
+#14=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#13));
+#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
+#16=IFCFLOWSEGMENT('0201',$,'HugeMmPipe',$,$,#5,#15,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut dec_mm = EntityDecoder::new(overflow_disk_ifc);
+    let mm_router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, 0.0));
+    let mut writer_mm = GpuParametricWriter::new();
+    let huge_pipe = dec_mm.decode_by_id(16).unwrap();
+    assert!(
+        !mm_router.try_extract_gpu_parametric_element(&huge_pipe, &mut dec_mm, &|_| [1.0; 4], &|_| false, &mut writer_mm),
+        "sweep bounds that overflow f32 before unit/affine scaling must fall back to CPU"
+    );
+    assert_eq!(writer_mm.item_count(), 0);
+
+    // 3) Ambiguous 4-station closed sweep whose distinct last corner sits within CURVE_JUNCTION_EPS of station 0
+    //    must be rejected so TS resolveStationCount3d never drops the corner.
+    let ambiguous_closed = [
+        0.0f32, 0.0, 0.0,
+        1.0, 0.0, 0.0,
+        1.0, 1.0, 0.0,
+        5.0e-7, 0.0, 0.0,
+    ];
+    assert!(!super::sweeps::has_distinct_f32_stations(&ambiguous_closed, true));
+    let clean_closed = [
+        0.0f32, 0.0, 0.0,
+        1.0, 0.0, 0.0,
+        1.0, 1.0, 0.0,
+        0.0, 1.0, 0.0,
+    ];
+    assert!(super::sweeps::has_distinct_f32_stations(&clean_closed, true));
 }

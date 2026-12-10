@@ -27,8 +27,8 @@ export interface InstancedGhostInputs {
   overrides?: ReadonlyMap<number, number> | null;
   /** Exempt from fading, matching the flat path. */
   selectedIds: ReadonlySet<number> | null | undefined;
-  /** Every instanced express id currently in the scene. */
-  instancedIds: Iterable<number>;
+  /** Every instanced express id currently in the scene (the scene's entity map). */
+  instancedIds: { keys(): Iterable<number>; has(id: number): boolean };
   /** The ids faded right now, with the alpha each was written with. */
   current: ReadonlyMap<number, number>;
   /** Alpha for ids faded by the ghost set. */
@@ -61,12 +61,17 @@ export function planInstancedGhosting(input: InstancedGhostInputs): InstancedGho
   const { ghostExceptIds, overrides, selectedIds, instancedIds, current, ghostAlpha, dirty } = input;
 
   const next = new Map<number, number>();
-  if (ghostExceptIds != null || (overrides != null && overrides.size > 0)) {
-    for (const eid of instancedIds) {
-      if (selectedIds?.has(eid)) continue;
-      const alpha = overrides?.get(eid) ?? (ghostExceptIds != null && !ghostExceptIds.has(eid) ? ghostAlpha : undefined);
-      if (alpha !== undefined && alpha < OPAQUE_ALPHA_CUTOFF) next.set(eid, alpha);
+  const fade = (eid: number, alpha: number | undefined) => {
+    if (alpha !== undefined && alpha < OPAQUE_ALPHA_CUTOFF && !selectedIds?.has(eid)) next.set(eid, alpha);
+  };
+  if (ghostExceptIds != null) {
+    // X-Ray names what stays solid, so every instanced id has to be visited.
+    for (const eid of instancedIds.keys()) {
+      fade(eid, overrides?.get(eid) ?? (ghostExceptIds.has(eid) ? undefined : ghostAlpha));
     }
+  } else if (overrides != null) {
+    // Overrides alone: visit only the overridden ids, not the whole scene, every frame.
+    for (const [eid, alpha] of overrides) if (instancedIds.has(eid)) fade(eid, alpha);
   }
 
   if (!dirty && next.size === current.size) {

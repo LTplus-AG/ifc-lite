@@ -23,7 +23,7 @@ function plan(over: Partial<InstancedGhostInputs> = {}) {
   return planInstancedGhosting({
     ghostExceptIds: new Set([1]),
     selectedIds: null,
-    instancedIds: [1, 2, 3],
+    instancedIds: new Set([1, 2, 3]),
     current: new Map<number, number>(),
     ghostAlpha: 0.12,
     dirty: false,
@@ -101,6 +101,10 @@ describe('planInstancedGhosting', () => {
     it('lets an override win over the ghost alpha, and an opaque override keep an id solid', () => {
       const p = plan({ ghostExceptIds: new Set([1]), overrides: new Map([[2, 0.5], [3, 1]]) });
       assert.deepEqual([...p.next], [[2, 0.5]]);
+    });
+
+    it('skips an override whose id has no instanced occurrence', () => {
+      assert.equal(plan({ ghostExceptIds: null, overrides: new Map([[99, 0.3]]) }).next.size, 0);
     });
 
     it('exempts the selection from an override too', () => {

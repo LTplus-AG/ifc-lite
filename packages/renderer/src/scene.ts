@@ -3355,7 +3355,7 @@ export class Scene {
 
     const { next, toFade, toRestore, changed } = planInstancedGhosting({
       ghostExceptIds, overrides, selectedIds,
-      instancedIds: this.instancedEntityMap.keys(),
+      instancedIds: this.instancedEntityMap,
       current: this.instancedGhosted,
       ghostAlpha,
       dirty: this.instancedGhostDirty,

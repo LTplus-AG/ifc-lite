@@ -3,15 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useId, type ElementType } from 'react';
-import { Blend, ChevronRight, CopyPlus } from 'lucide-react';
+import { ChevronRight, CopyPlus } from 'lucide-react';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { surfaceCommand, type SurfaceCommandId, type SurfaceCommandState } from './surface-command-registry';
 import { runSurfaceCommand } from './surface-command-run';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { DUPLICATE_CONTEXT_DIRECTIONS } from './surface-commands-context';
-import {
-  ELEMENT_OPACITY_PERCENTS, resetElementOpacityFromStore, setElementOpacityFromStore, toggleElementTransparencyFromStore,
-} from '@/store/elementOpacity';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import {
@@ -127,42 +124,6 @@ export function DuplicateItems({ onDuplicate, canEdit, reason }: {
                 onClick={() => runSurfaceCommand(command, { surface: 'context', contextAction: () => onDuplicate(direction) })} />
             );
           })}
-        </ContextMenuSubContent>
-      </ContextMenuSub>
-    </>
-  );
-}
-
-/**
- * Transparency for the right-clicked entity (#13179): the quick toggle, then an
- * Opacity submenu of presets and a reset. Inside the selection it applies to the
- * whole selection, outside it to this entity alone (`store/elementOpacity.ts`).
- */
-export function TransparencyItems({ entityId, onDone }: { entityId: number; onDone: () => void }) {
-  const { t } = useTranslation();
-  const commandState = { canEditInSession: true };
-  const run = (id: SurfaceCommandId, action: () => void) => runSurfaceCommand(surfaceCommand(id, 'context'), {
-    surface: 'context', contextAction: () => { action(); onDone(); },
-  });
-  const hasTransparency = useViewerStore((s) => s.elementOpacity.size > 0);
-  return (
-    <>
-      <CommandMenuItem commandId="vis:transparent" commandState={commandState}
-        onClick={() => run('vis:transparent', () => { toggleElementTransparencyFromStore(entityId); })} />
-      <ContextMenuSub>
-        <ContextMenuSubTrigger data-command-disclosure="vis:opacity">
-          <Blend className="mr-2 h-4 w-4 text-muted-foreground" />
-          <span className="flex-1">{t('entityContextMenu.opacity')}</span>
-          <ChevronRight className="h-4 w-4" />
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent>
-          {ELEMENT_OPACITY_PERCENTS.map((percent) => (
-            <CommandMenuItem key={percent} commandId={`vis:opacity-${percent}`} commandState={commandState}
-              onClick={() => run(`vis:opacity-${percent}`, () => { setElementOpacityFromStore(percent / 100, entityId); })} />
-          ))}
-          <ContextMenuSeparator />
-          <CommandMenuItem commandId="vis:reset-transparency" commandState={commandState} disabled={!hasTransparency}
-            onClick={() => run('vis:reset-transparency', resetElementOpacityFromStore)} />
         </ContextMenuSubContent>
       </ContextMenuSub>
     </>

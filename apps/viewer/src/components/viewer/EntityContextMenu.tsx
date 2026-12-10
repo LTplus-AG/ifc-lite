@@ -6,7 +6,7 @@
  * Context menu for entity interactions
  */
 
-import { useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
 import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { useContextMutationAccess } from './useContextMutationAccess';
@@ -24,9 +24,13 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useCopyGlobalId } from './properties/useCopyValue';
 import {
-  ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger,
+  ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import { CommandMenuItem, DuplicateItems, ExtensionContextItems, TransparencyItems } from './EntityContextMenuItems';
+import { Blend, ChevronRight } from 'lucide-react';
+import {
+  ELEMENT_OPACITY_PERCENTS, resetElementOpacityFromStore, setElementOpacityFromStore, toggleElementTransparencyFromStore,
+} from '@/store/elementOpacity';
+import { CommandMenuItem, DuplicateItems, ExtensionContextItems } from './EntityContextMenuItems';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveContextType, sameEffectiveTypeIds } from './EntityContextMenu.effective-selection';
 import { sameEffectiveStoreyIds } from './EntityContextMenu.effective-storey';
@@ -312,7 +316,22 @@ export function EntityContextMenu() {
 
           {contextItem('view:frame', handleFrameSelection)}
           {contextItem('vis:hide', handleHide)}
-          <TransparencyItems entityId={contextMenu.entityId} onDone={closeContextMenu} />
+          {/* #13179: inside the selection these act on all of it, else on this entity. */}
+          {contextItem('vis:transparent', () => { toggleElementTransparencyFromStore(contextMenu.entityId); closeContextMenu(); })}
+          <ContextMenuSub>
+            <ContextMenuSubTrigger data-command-disclosure="vis:opacity">
+              <Blend className="mr-2 h-4 w-4 text-muted-foreground" />
+              <span className="flex-1">{t('entityContextMenu.opacity')}</span>
+              <ChevronRight className="h-4 w-4" />
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {ELEMENT_OPACITY_PERCENTS.map((percent) => <Fragment key={percent}>
+                {contextItem(`vis:opacity-${percent}`, () => { setElementOpacityFromStore(percent / 100, contextMenu.entityId); closeContextMenu(); })}
+              </Fragment>)}
+              <ContextMenuSeparator />
+              {contextItem('vis:reset-transparency', () => { resetElementOpacityFromStore(); closeContextMenu(); })}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
 
           <ContextMenuSeparator />
 

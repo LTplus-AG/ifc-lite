@@ -12,31 +12,21 @@
  * always draws selected elements solid (the highlight repaints them), so a
  * selection made transparent would show no change until deselected. Picking is
  * unchanged: a transparent element can still be clicked, which is how it is
- * selected again to toggle it back.
+ * selected again to toggle it back. A `contextId` targets as the context menu's
+ * Hide does (`contextTargetsFromStore`).
  */
 
 import { useViewerStore } from './index.js';
-import { selectedGlobalIdsFromStore } from './hideSelection.js';
+import { contextTargetsFromStore } from './hideSelection.js';
 
 /** Opacity presets offered by the ribbon, context menu and palette, in percent. */
 export const ELEMENT_OPACITY_PERCENTS = [10, 30, 50, 70, 90] as const;
 /** Alpha the quick toggle applies. */
 export const DEFAULT_ELEMENT_OPACITY = 0.3;
 
-/**
- * The entities an action applies to. Right-clicking inside the selection acts
- * on the whole selection; outside it, on just that entity (the Hide rule in
- * `hideSelection.ts`). No `contextId` means the selection.
- */
-function opacityTargets(contextId: number | null | undefined): { ids: number[]; isSelection: boolean } {
-  const selected = selectedGlobalIdsFromStore();
-  if (contextId == null || selected.includes(contextId)) return { ids: selected, isSelection: true };
-  return { ids: [contextId], isSelection: false };
-}
-
 /** Set the targets' opacity. Returns false when there was nothing to apply it to. */
 export function setElementOpacityFromStore(opacity: number, contextId?: number | null): boolean {
-  const { ids, isSelection } = opacityTargets(contextId);
+  const { ids, isSelection } = contextTargetsFromStore(contextId);
   if (ids.length === 0) return false;
   const state = useViewerStore.getState();
   state.setElementOpacity(ids, opacity);
@@ -49,7 +39,7 @@ export function setElementOpacityFromStore(opacity: number, contextId?: number |
  * again; otherwise apply {@link DEFAULT_ELEMENT_OPACITY}.
  */
 export function toggleElementTransparencyFromStore(contextId?: number | null): boolean {
-  const { ids } = opacityTargets(contextId);
+  const { ids } = contextTargetsFromStore(contextId);
   if (ids.length === 0) return false;
   const { elementOpacity, setElementOpacity } = useViewerStore.getState();
   if (ids.every((id) => elementOpacity.has(id))) {

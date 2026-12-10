@@ -49,7 +49,7 @@ function sessionEvaluator(): Promise<SessionEvaluator> {
 }
 
 export interface IfcxParamEvaluationOptions {
-  /** False once a newer load replaced this one: stop evaluating and stay quiet. */
+  /** False once the load is no longer wanted (a newer load replaced it): stop evaluating and stay quiet. */
   isCurrent?: () => boolean;
 }
 
@@ -68,7 +68,7 @@ export async function withIfcxParamEvaluation<T>(
     // keeps its stored geometry instead of holding the page's one worker.
     evaluate: async (request) => isCurrent()
       ? (await sessionEvaluator()).evaluate(request)
-      : { status: 'pending', message: 'A newer load replaced this one' },
+      : { status: 'pending', message: 'Evaluation was cancelled' },
   };
   const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
   if (!isCurrent()) return result;

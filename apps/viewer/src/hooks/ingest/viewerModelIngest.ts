@@ -58,8 +58,9 @@ export interface ParseIfcxOptions {
    */
   allowEmptyGeometry?: boolean;
   /**
-   * Re-evaluate stale parametric occurrences (default true). Collab reconstruct turns it
-   * off: it re-parses on every remote edit, and parametric collab is M1c (#13035).
+   * Re-evaluate stale parametric occurrences (default true). Collab turns it off for the
+   * seed and every reconstruct, so a room holds the file's stored bakes; parametric
+   * collab is M1c (#13035).
    */
   paramEvaluation?: boolean;
   /** False once a newer load replaced this one. */

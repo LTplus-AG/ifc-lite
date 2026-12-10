@@ -10,6 +10,7 @@ import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/
 import type { SchemaVersion } from '../../store/types.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
 import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor } from '../../utils/localParsingUtils.js';
+import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
 
 export { buildIfcxDataStore };
 
@@ -126,7 +127,7 @@ export async function parseIfcxViewerModel(
   // Dynamic: the IFCX parser carries the generated imported-geometry kernel
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
-  const ifcxResult = await parseIfcx(buffer, { onProgress: ifcxLoadProgress(onProgress) });
+  const ifcxResult = await withIfcxParamEvaluation((param) => parseIfcx(buffer, { ...param, onProgress: ifcxLoadProgress(onProgress) }));
   return ifcxViewerPayload(ifcxResult, buffer, opts);
 }
 

@@ -11,7 +11,14 @@
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
 
-const CRITICAL_LAZY_PATTERN = /(?:opfs|sceneSnapshot|georef-diagnosis|symbolic-|overlay-parse|tier1-index|useIfcCache|offline-sw|source-identity)/i;
+// Lazy roots needed after boot for an offline snapshot reopen. Their static
+// dependencies are followed below. Other features are cached on demand.
+const REOPEN_ROOTS = new Set([
+  'offline-opfs-boot', 'opfsReopen', 'opfs-io.worker', 'source-identity.worker',
+  'georef-diagnosis', 'overlay-parse', 'overlay-parse.worker', 'tier1-index', 'opfs-cpu-geometry',
+  'afterLoadIdle', // keeps full source revalidation on the idle queue when offline
+]);
+const HASHED_MODULE = /^assets\/([^/]+)-[\w-]{8}\.m?js$/;
 const SHELL_ASSET_REF_RE = /(?:src|href)=["'](\/[^"']+)["']/g;
 
 function extractIndexAssetUrls(html: string): string[] {
@@ -30,18 +37,13 @@ interface BundleLikeItem {
   type: 'asset' | 'chunk';
   source?: string | Uint8Array;
   code?: string;
-  isEntry?: boolean;
   imports?: string[];
   viteMetadata?: { importedCss?: Set<string> };
 }
 
 /** Collect every URL needed for offline app-shell boot and instant OPFS model reopen. */
 export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): string[] {
-  const urls = new Set<string>(['/', '/index.html', '/manifest.json']);
-  const indexAsset = bundle['index.html'];
-  if (indexAsset && indexAsset.type === 'asset' && typeof indexAsset.source === 'string') {
-    for (const ref of extractIndexAssetUrls(indexAsset.source)) urls.add(ref);
-  }
+  const urls = new Set<string>(['/index.html', '/manifest.json']);
   const visitedChunks = new Set<string>();
   const addChunkTree = (fileName: string) => {
     if (visitedChunks.has(fileName)) return;
@@ -52,13 +54,18 @@ export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): str
     for (const css of item.viteMetadata?.importedCss ?? []) urls.add(`/${css}`);
     for (const dep of item.imports ?? []) addChunkTree(dep);
   };
-  for (const [fileName, item] of Object.entries(bundle)) {
-    if (fileName.endsWith('.map')) continue;
-    if (item.type === 'chunk' && item.isEntry) addChunkTree(fileName);
-    else if (fileName.startsWith('assets/') && (fileName.endsWith('.css') || CRITICAL_LAZY_PATTERN.test(fileName))) {
-      urls.add(`/${fileName}`);
-      if (item.type === 'chunk') addChunkTree(fileName);
+  const indexAsset = bundle['index.html'];
+  if (indexAsset?.type === 'asset' && typeof indexAsset.source === 'string') {
+    for (const url of extractIndexAssetUrls(indexAsset.source)) {
+      urls.add(url);
+      addChunkTree(url.slice(1));
     }
+  }
+  for (const fileName of Object.keys(bundle)) {
+    const name = HASHED_MODULE.exec(fileName)?.[1];
+    if (!name || !REOPEN_ROOTS.has(name)) continue;
+    urls.add(`/${fileName}`);
+    addChunkTree(fileName);
   }
   return [...urls].sort();
 }
@@ -121,13 +128,17 @@ function ensureIsolationHeaders(response) {
 }
 
 async function precacheList(cache, urls, required) {
-  const BATCH = 12;
+  // Keep spare connections for model loading and on-demand imports. Hashed
+  // assets fetched by the page may already be in the browser HTTP cache.
+  const BATCH = 2;
   for (let i = 0; i < urls.length; i += BATCH) {
     const slice = urls.slice(i, i + BATCH);
     const results = await Promise.allSettled(slice.map(async (url) => {
-      const res = await fetch(new Request(url, { cache: 'reload' }));
+      const isShell = url === '/' || url === '/index.html';
+      const cacheMode = isShell ? 'reload' : url.startsWith('/assets/') ? 'force-cache' : 'no-cache';
+      const res = await fetch(new Request(url, { cache: cacheMode, priority: 'low' }));
       let valid;
-      if (url === '/' || url === '/index.html') {
+      if (isShell) {
         valid = Boolean(res && res.type === 'basic' && res.status === 200 && !res.redirected && isHtmlResponse(res));
         if (valid && SHELL_MARKER) {
           const html = await res.clone().text();

@@ -4,12 +4,14 @@
 
 /**
  * Registers the build-generated offline app-shell Service Worker (`/sw.js`)
- * after boot idle so previously opened OPFS models reopen with zero network.
+ * when the document and foreground geometry load have settled.
  *
  * Kill switches:
  * - `?sw=0`: skips registration and unregisters any existing worker.
  * - Dev builds skip by default unless `?sw=1` is passed.
  */
+
+import { afterSceneSettled, isSceneSettled } from './scene-settled.js';
 
 const SW_URL = '/sw.js';
 
@@ -28,7 +30,7 @@ function isServiceWorkerEligible(): { eligible: boolean; forceUnregister: boolea
   return { eligible: true, forceUnregister: false };
 }
 
-/** Schedule offline app-shell Service Worker registration after initial paint. */
+/** Prepare the offline shell during idle time, after the foreground load. */
 export function registerOfflineServiceWorker(): void {
   const { eligible, forceUnregister } = isServiceWorkerEligible();
   if (forceUnregister) {
@@ -46,13 +48,18 @@ export function registerOfflineServiceWorker(): void {
   if (!eligible) return;
 
   const start = () => {
+    if (!isSceneSettled()) {
+      afterSceneSettled(settled => { if (settled) schedule(); });
+      return;
+    }
     void navigator.serviceWorker.register(SW_URL, { scope: '/' }).catch((err: unknown) => {
       console.warn('[offline-sw] registration unavailable:', err);
     });
   };
-  if (typeof requestIdleCallback === 'function') {
-    requestIdleCallback(start, { timeout: 2000 });
-  } else {
-    setTimeout(start, 0);
-  }
+  const schedule = () => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(start);
+    else setTimeout(start, 0);
+  };
+  if (document.readyState === 'complete') schedule();
+  else window.addEventListener('load', schedule, { once: true });
 }

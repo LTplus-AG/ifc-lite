@@ -35,10 +35,14 @@ class FakeRequest {
   readonly url: string;
   readonly method: string;
   readonly mode: string;
-  constructor(input: string, init: { method?: string; mode?: string } = {}) {
+  readonly cache: string | undefined;
+  readonly priority: string | undefined;
+  constructor(input: string, init: { method?: string; mode?: string; cache?: string; priority?: string } = {}) {
     this.url = input.startsWith('http') ? input : `https://app.test${input}`;
     this.method = init.method ?? 'GET';
     this.mode = init.mode ?? 'cors';
+    this.cache = init.cache;
+    this.priority = init.priority;
   }
 }
 
@@ -99,29 +103,63 @@ function createSwHarness(
 }
 
 describe('offlineServiceWorker Vite plugin', () => {
-  it('collects shell, transitive entry imports, CSS, and OPFS chunks without maplibre-gl, and hashes content', () => {
+  it('#12980 precaches only the HTML shell, its imports and styles, and offline reopen roots', () => {
     const bundle = {
       'index.html': { type: 'asset' as const, source: '<html><head><link rel="stylesheet" href="/assets/main.css"><script type="module" src="/assets/entry.js"></script></head></html>' },
       'assets/entry.js': { type: 'chunk' as const, isEntry: true, code: 'console.log("v1")', imports: ['assets/vendor.js'], viteMetadata: { importedCss: new Set(['assets/extra.css']) } },
       'assets/vendor.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
-      'assets/opfsReopen-abc123.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: ['assets/opfs-store-def456.js'] },
-      'assets/source-identity.worker-abc.js': { type: 'asset' as const, source: 'export {}' },
-      'assets/opfs-store-def456.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/opfsReopen-abc12345.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: ['assets/opfs-store-def45678.js'] },
+      'assets/source-identity.worker-abc12345.js': { type: 'asset' as const, source: 'export {}' },
+      'assets/opfs-store-def45678.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/maplibre-gl-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/cesium-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/cesium-unused.css': { type: 'asset' as const, source: 'body {}' },
+      'assets/auxiliary-entry.js': { type: 'chunk' as const, isEntry: true, code: 'export {}' },
+      'assets/afterLoadIdle-abc12345.js': { type: 'chunk' as const, code: 'export {}' },
+      'assets/opfsSnapshotWrite-abc12345.js': { type: 'chunk' as const, code: 'export {}' },
       'assets/entry.js.map': { type: 'asset' as const, source: '{}' },
     };
     const urls = collectPrecacheUrls(bundle);
-    for (const expected of ['/', '/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc123.js', '/assets/opfs-store-def456.js', '/assets/source-identity.worker-abc.js']) {
+    for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc12345.js', '/assets/opfs-store-def45678.js', '/assets/source-identity.worker-abc12345.js', '/assets/afterLoadIdle-abc12345.js']) {
       assert.ok(urls.includes(expected), expected);
     }
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-huge.js'), false);
+    assert.equal(urls.includes('/assets/cesium-unused.css'), false);
+    assert.equal(urls.includes('/assets/auxiliary-entry.js'), false);
+    assert.equal(urls.includes('/assets/opfsSnapshotWrite-abc12345.js'), false);
+    assert.equal(urls.includes('/'), false, 'only one shell HTML request');
     assert.equal(urls.includes('/assets/entry.js.map'), false);
     assert.notEqual(
       computePrecacheDigest(bundle, urls),
       computePrecacheDigest({ ...bundle, 'index.html': { type: 'asset' as const, source: `${bundle['index.html'].source}<!-- v2 -->` } }, urls),
     );
+  });
+
+  it('#12980 reuses HTTP cache for low-priority asset requests and bounds concurrent precaching', async () => {
+    const urls = ['/index.html', '/assets/entry.js', '/assets/vendor.js', '/assets/reopen.js', '/manifest.json'];
+    const requests: FakeRequest[] = [];
+    let active = 0;
+    let peak = 0;
+    const h = createSwHarness('ifc-lite-shell-v1', urls, async (req) => {
+      requests.push(req);
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return new URL(req.url).pathname === '/index.html'
+        ? new FakeResponse('<html>shell</html>', { headers: { 'content-type': 'text/html' } })
+        : new FakeResponse('asset');
+    });
+    await h.dispatchLifecycle('install');
+    assert.equal(peak, 2);
+    assert.deepEqual(requests.map(req => [new URL(req.url).pathname, req.cache, req.priority]), [
+      ['/index.html', 'reload', 'low'],
+      ['/assets/entry.js', 'force-cache', 'low'],
+      ['/assets/vendor.js', 'force-cache', 'low'],
+      ['/assets/reopen.js', 'force-cache', 'low'],
+      ['/manifest.json', 'no-cache', 'low'],
+    ]);
+    assert.equal(h.store.get('ifc-lite-shell-v1')?.size, urls.length);
   });
 
   it('#12980 keeps both runtime cache writes alive after sending the response', async () => {

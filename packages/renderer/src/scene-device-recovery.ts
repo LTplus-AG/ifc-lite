@@ -13,7 +13,7 @@ import { destroyGpuResources, splitMeshDataForBufferLimit } from './scene-geomet
 import { cloneOverrides } from './scene-derived-batches.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
-import { writeOccurrenceColor } from './instanced-override-color.js';
+import { writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { createSceneBatchShell } from './scene-batch-upload.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
@@ -32,7 +32,7 @@ interface WorldBox {
   maxX: number; maxY: number; maxZ: number;
 }
 
-export interface SceneRecoveryHost {
+export interface SceneRecoveryHost extends OccurrenceColorWriter {
   geometryReleased: boolean;
   ephemeralStreamingMode: boolean;
   finalizeInProgress: boolean;
@@ -88,8 +88,6 @@ export interface SceneRecoveryHost {
   createTexturedMesh(mesh: MeshData, device: GPUDevice, pipeline: RenderPipeline): void;
   setColorOverrides(colors: Map<number, [number, number, number, number]>, device: GPUDevice, pipeline: RenderPipeline): void;
   writeInstanceFlags(device: GPUDevice, eid: number): void;
-  writeInstanceColor(device: GPUDevice, eid: number, color: readonly [number, number, number, number]): void;
-  writeOriginalInstanceColors(device: GPUDevice, eid: number, alpha: number): void;
   unionInstancedWorldAabb(
     eid: number, view: DataView, offset: number, anchors: Float64Array,
     minX: number, minY: number, minZ: number,

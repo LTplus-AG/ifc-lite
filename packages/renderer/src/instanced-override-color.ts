@@ -20,16 +20,6 @@
 
 import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
 
-/** `null` means: write the occurrence's original colour at `fadeAlpha`. */
-function composeInstancedOverrideColor(
-  rgba: readonly [number, number, number, number],
-  fadeAlpha: number | undefined,
-): [number, number, number, number] | null {
-  if (fadeAlpha === undefined) return [rgba[0], rgba[1], rgba[2], rgba[3]];
-  // A faded occurrence drops a ghost-tier colour and shows its own, as the flat path does (#13179).
-  return rgba[3] < OVERRIDE_PROMOTION_MIN_ALPHA ? null : [rgba[0], rgba[1], rgba[2], fadeAlpha];
-}
-
 /** An occurrence's original colour at `alpha` (X-Ray fade of an un-overridden occurrence). */
 export function originalColorWithAlpha(color: readonly [number, number, number, number], alpha: number): Float32Array {
   return new Float32Array([color[0], color[1], color[2], alpha]);
@@ -46,7 +36,8 @@ export function writeOccurrenceColor(
   writer: OccurrenceColorWriter, device: GPUDevice, eid: number,
   override: readonly [number, number, number, number] | undefined, fade: number | undefined,
 ): void {
-  const color = override && composeInstancedOverrideColor(override, fade);
-  if (color) writer.writeInstanceColor(device, eid, color);
-  else if (fade !== undefined) writer.writeOriginalInstanceColors(device, eid, fade);
+  // A faded occurrence drops a ghost-tier colour and shows its own, as the flat path does (#13179).
+  if (override && (fade === undefined || override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA)) {
+    writer.writeInstanceColor(device, eid, fade === undefined ? override : [override[0], override[1], override[2], fade]);
+  } else if (fade !== undefined) writer.writeOriginalInstanceColors(device, eid, fade);
 }

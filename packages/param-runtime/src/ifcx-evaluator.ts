@@ -17,7 +17,8 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
   // A definition that killed a worker fails at once for a while, so one load does not pay
   // a deadline and a worker start for each of its occurrences. Later loads retry it.
   const killers = new Map<string, { error: unknown; at: number }>();
-  // A worker constructor that throws (a CSP that blocks module workers) cools down too.
+  // A worker constructor that throws (a bad or cross-origin script URL, no module
+  // worker support) cools down too.
   let constructFailure: { error: unknown; at: number } | undefined;
 
   async function attempt(input: WorkerInput, retry: boolean): Promise<WorkerResult> {

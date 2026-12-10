@@ -183,18 +183,26 @@ test('#13035 a worker constructor that throws cools down instead of retrying per
   let starts = 0;
   const evaluator = createIfcxEvaluator({ retryAfterMs: 1000, createWorker: () => {
     starts++;
-    throw new Error('CSP blocks module workers');
+    if (starts <= 2) throw new Error('module workers unsupported');
+    return new TestWorker(message => message.type === 'init'
+      ? { type: 'ready' }
+      : { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } });
   } });
   let now = 0;
   mock.method(Date, 'now', () => now);
   try {
     for (const width of [1, 2]) {
-      await assert.rejects(evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }), /CSP/);
+      await assert.rejects(evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }), /unsupported/);
     }
     assert.equal(starts, 1);
     now = 1000;
-    await assert.rejects(evaluator.evaluate(request(3)), /CSP/);
+    await assert.rejects(evaluator.evaluate(request(3)), /unsupported/);
     assert.equal(starts, 2);
+    // After the next cooldown a working constructor recovers the evaluator.
+    now = 2000;
+    assert.deepEqual(await evaluator.evaluate(request(4)), { status: 'pending', message: 'later' });
+    assert.deepEqual(await evaluator.evaluate(request(5)), { status: 'pending', message: 'later' });
+    assert.equal(starts, 3);
   } finally {
     evaluator.dispose();
     mock.restoreAll();

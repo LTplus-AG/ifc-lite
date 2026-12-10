@@ -102,7 +102,7 @@ describe('wasm-contract harness', () => {
     assert.equal(atFloor.exitCode, 0);
   });
 
-  it('frees the API handle in finally even if finish throws', async () => {
+  it('frees the API handle in finally even if finish throws or omits api.free()', async () => {
     const runner = createContractRunner({ log: () => {}, errorLog: () => {} });
     let freed = 0;
     await assert.rejects(
@@ -114,6 +114,14 @@ describe('wasm-contract harness', () => {
       /summary write failed/,
     );
     assert.equal(freed, 1, 'finally must release api handle when finish fails');
+
+    let noopFreed = 0;
+    await runner.drainAndFinish({
+      api: { free() { noopFreed++; } },
+      minExecuted: 0,
+      finish() {},
+    });
+    assert.equal(noopFreed, 1, 'finally must release api handle when finish omits api.free()');
   });
 
   it('fixtureAvailable reports presence and warns once when missing', () => {

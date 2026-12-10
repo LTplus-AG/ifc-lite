@@ -7,13 +7,21 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
 
+const RECT_FAST_KEYS = [
+  'fired', 'openingsCut', 'deferHostNotBox', 'deferNotThrough', 'deferOffFace',
+  'deferNearEdge', 'deferNoOpenings', 'deferTooManyOpenings',
+];
+
+function assertWireKeys(value, expected, label) {
+  assert.deepEqual(Object.keys(value).sort(), [...expected].sort(), label);
+}
+
 export async function runPipelineDiagnosticsContracts({ IfcAPI, test, root: ROOT_DIR, columnContent }) {
   // ===== Pipeline diagnostics channel (wasm boundary) =====
   // This replaces the orphaned rust/wasm-bindings/tests/pipeline_diagnostics.rs
   // (a #![cfg(target_arch="wasm32")] test no CI lane ran) with an assertion in
   // the lane that DOES gate (node-tests -> the required Build+WASM+Rust+Node
-  // check). It pins the versioned wire shape across the real serde-wasm-bindgen
-  // boundary, mirroring the Rust serde-key stability test.
+  // check). It pins the actual WASM output alongside the Rust Serde schema test.
   test('getPipelineDiagnostics: undefined before load, accumulates across batches, versioned, persists post-load, resets on the next load', () => {
     const diagApi = new IfcAPI();
     const bytes = new TextEncoder().encode(columnContent);
@@ -47,13 +55,16 @@ export async function runPipelineDiagnosticsContracts({ IfcAPI, test, root: ROOT
       assert.ok(one.meshCount > 0, 'meshCount > 0');
       assert.ok(one.triangleCount > 0, 'triangleCount > 0');
       assert.ok(one.elementCount > 0, 'elementCount > 0');
-      for (const key of ['backstopCount', 'totalCsgFailures', 'productsWithFailures',
-        'hostsWithOpenings', 'silentNoOps', 'rectFast', 'phaseMs']) {
-        assert.ok(key in one, `diagnostics must carry ${key}`);
-      }
-      for (const key of ['entityScanMs', 'lookupMs', 'preprocessMs', 'parseMs', 'geometryMs', 'totalMs']) {
-        assert.ok(key in one.phaseMs, `phaseMs must carry ${key}`);
-      }
+      assertWireKeys(one, [
+        'schemaVersion', 'batches', 'elementCount', 'meshCount', 'triangleCount',
+        'backstopCount', 'totalCsgFailures', 'productsWithFailures', 'hostsWithOpenings',
+        'silentNoOps', 'rectFast', 'pointCacheHits', 'pointCacheMisses', 'facetedBrepMs',
+        'phaseMs', 'refusedInputElements', 'refusedPrepassRecords', 'omittedTypeRecords',
+      ], 'getPipelineDiagnostics() wire keys');
+      assertWireKeys(one.rectFast, RECT_FAST_KEYS, 'pipeline rectFast wire keys');
+      assertWireKeys(one.phaseMs, [
+        'entityScanMs', 'lookupMs', 'preprocessMs', 'parseMs', 'geometryMs', 'totalMs',
+      ], 'pipeline phaseMs wire keys');
 
       // A second processGeometryBatch of the SAME load ACCUMULATES: record_batch
       // sums per batch, so batches increments and the counts never decrease.
@@ -221,6 +232,16 @@ ENDSEC;END-ISO-10303-21;`;
           assert.equal(diag.totalUnsupportedItems, 0);
           assert.equal(diag.totalCsgFailures, 0);
           assert.equal(diag.totalBudgetRefusals, 1);
+          assertWireKeys(diag, [
+            'schemaVersion', 'totalCsgFailures', 'productsWithFailures', 'hostsWithOpenings',
+            'classification', 'failuresByReason', 'silentNoOps', 'rectFast', 'worstHosts',
+            'oversizedRefDrops', 'totalUnsupportedItems', 'unsupportedItemsByType',
+            'budgetRefusals', 'totalBudgetRefusals',
+          ], 'MeshCollection.diagnostics wire keys');
+          assertWireKeys(diag.classification, [
+            'rectangular', 'diagonal', 'nonRectangular', 'total',
+          ], 'geometry classification wire keys');
+          assertWireKeys(diag.rectFast, RECT_FAST_KEYS, 'geometry rectFast wire keys');
           assert.deepEqual(diag.budgetRefusals, [{ budget: 'walk Items members', limit: 65536,
             reached: 65537, sourceId: 23, productId: 25, productType: 'IfcFlowTerminal',
             GlobalId: globalId }]);

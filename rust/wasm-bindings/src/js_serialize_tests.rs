@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+// These tests pin the native Serde schema. The WASM contract suite checks the
+// corresponding production JS objects at the exported diagnostics boundaries.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -15,7 +17,7 @@ fn keys_of(value: &serde_json::Value) -> BTreeSet<String> {
 }
 
 #[test]
-fn geometry_diagnostics_serde_keys_match_js_serialize() {
+fn geometry_diagnostics_serde_keys_match_wire_schema() {
     let default_json = serde_json::to_value(GeometryDiagnostics::default()).unwrap();
     let expected_default: BTreeSet<String> = [
         "schemaVersion",
@@ -119,7 +121,7 @@ fn geometry_diagnostics_serde_keys_match_js_serialize() {
 }
 
 #[test]
-fn pipeline_diagnostics_serde_keys_match_js_serialize() {
+fn pipeline_diagnostics_serde_keys_match_wire_schema() {
     let report = PipelineDiagnosticsReport::default();
     let json = serde_json::to_value(&report).unwrap();
     let expected: BTreeSet<String> = [

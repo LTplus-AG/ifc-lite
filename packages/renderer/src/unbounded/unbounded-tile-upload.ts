@@ -85,43 +85,52 @@ export interface TileUploadContext {
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
-/** Pre-validate that every non-empty instance group can resolve against resident or incoming prototypes. */
-function canResolveInstanceGroups(
+/**
+ * Pre-validate that every non-empty instance group can resolve against resident
+ * or incoming prototypes, returning existing resident protoKeys that must stay
+ * pinned across incoming prototype registration & high-water reclamation.
+ */
+function resolveReferencedExistingProtos(
   payload: UnboundedTilePayload,
   protos: UnboundedPrototypeRegistry,
-): boolean {
+): number[] | null {
   const incomingByHash = new Set<string>();
   const incomingRepHash = new Map<number, string | null>();
   for (const p of payload.prototypes) {
-    if (p.vertices.byteLength === 0 || p.indices.length === 0) return false;
+    if (p.vertices.byteLength === 0 || p.indices.length === 0) return null;
     const hk = hashPairKey(p.hashLo, p.hashHi);
     incomingByHash.add(hk);
     const prev = incomingRepHash.get(p.repMapId);
     if (prev === undefined) incomingRepHash.set(p.repMapId, hk);
     else if (prev !== hk) incomingRepHash.set(p.repMapId, null);
   }
+  const pinnedExisting = new Set<number>();
   for (const grp of payload.instancedGroups) {
     if (grp.instances.byteLength === 0) continue;
     if (grp.hashLo !== undefined && grp.hashHi !== undefined) {
-      const hk = hashPairKey(grp.hashLo, grp.hashHi);
-      if (!protos.hasHash(grp.hashLo, grp.hashHi) && !incomingByHash.has(hk)) return false;
+      const existing = protos.getKeyByHash(grp.hashLo, grp.hashHi);
+      if (existing !== undefined) { pinnedExisting.add(existing); continue; }
+      if (!incomingByHash.has(hashPairKey(grp.hashLo, grp.hashHi))) return null;
     } else if (protos.map.has(grp.protoKey)) {
-      continue;
+      pinnedExisting.add(grp.protoKey);
     } else {
       const existingKey = protos.getUniqueKeyByRepMap(grp.repMapId);
       const existingAmbiguous = protos.hasRepMap(grp.repMapId) && existingKey === undefined;
-      if (existingAmbiguous) return false;
+      if (existingAmbiguous) return null;
       const inc = incomingRepHash.get(grp.repMapId);
-      if (inc === null) return false;
+      if (inc === null) return null;
       if (existingKey !== undefined && inc !== undefined) {
         const ep = protos.map.get(existingKey);
-        if (!ep || hashPairKey(ep.hashLo, ep.hashHi) !== inc) return false;
-      } else if (existingKey === undefined && inc === undefined) {
-        return false;
+        if (!ep || hashPairKey(ep.hashLo, ep.hashHi) !== inc) return null;
+        pinnedExisting.add(existingKey);
+      } else if (existingKey !== undefined) {
+        pinnedExisting.add(existingKey);
+      } else if (inc === undefined) {
+        return null;
       }
     }
   }
-  return true;
+  return Array.from(pinnedExisting);
 }
 
 export function uploadTileToGpu(
@@ -155,7 +164,8 @@ export function uploadTileToGpu(
   }
 
   // Phase 1a: Verify every instance group resolves against resident + incoming prototypes.
-  if (!canResolveInstanceGroups(payload, ctx.protos)) return null;
+  const referencedExisting = resolveReferencedExistingProtos(payload, ctx.protos);
+  if (!referencedExisting) return null;
 
   // Phase 1b: Reserve ALL tile GPU page slices atomically BEFORE any prototype registration or GPU writes.
   const claimed: GpuPageSlice[] = [];
@@ -211,13 +221,16 @@ export function uploadTileToGpu(
     plannedInst.push({ grp, count, ibSlice, instFlagsSlice });
   }
 
-  // Phase 1c: Reserve ALL prototype pool slices atomically before any GPU write.
-  const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
-  if (!plannedProtos) { rollbackUnused(false); return null; }
-
-  // Phase 2: Every budget & slice is reserved — commit prototypes, GPU writes, and product storage buffer.
-  const pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
+  // Phase 1c: Pin referenced resident prototypes so incoming registration / high-water
+  // reclamation cannot evict a prototype this tile depends on, then reserve protoPool slices.
+  for (const ek of referencedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
+  let pinnedProtoKeys: number[] = [];
   try {
+    const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
+    if (!plannedProtos) { rollbackUnused(false); return null; }
+
+    // Phase 2: Every budget & slice is reserved — commit prototypes, GPU writes, and product storage buffer.
+    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
     const commitPages = (planned: PlannedFlatPage[]): ResidentFlatPageGpu[] => planned.map((p) => {
       ctx.tilePool.upload(p.vb, p.vertices);
       ctx.tilePool.upload(p.ib, p.idxBytes);
@@ -248,7 +261,9 @@ export function uploadTileToGpu(
           ? grp.protoKey
           : ctx.protos.getUniqueKeyByRepMap(grp.repMapId);
       const proto = protoKey !== undefined ? ctx.protos.map.get(protoKey) : undefined;
-      if (!proto || protoKey === undefined) continue;
+      if (!proto || protoKey === undefined) {
+        throw new Error(`uploadTile: pinned prototype missing for repMap ${grp.repMapId}`);
+      }
       const expressIds = new Uint32Array(count);
       const dv = new DataView(grp.instances.buffer, grp.instances.byteOffset, grp.instances.byteLength);
       for (let i = 0; i < count; i++) expressIds[i] = dv.getUint32(i * UNBOUNDED_INSTANCE_STRIDE + 52, true);
@@ -289,5 +304,6 @@ export function uploadTileToGpu(
     };
   } finally {
     for (const pk of pinnedProtoKeys) ctx.protos.releaseRef(pk);
+    for (const ek of referencedExisting) ctx.protos.releaseRef(ek);
   }
 }

@@ -269,25 +269,19 @@ export async function pickExternalTileLayer(
   y: number,
   clip?: PickClipState,
   options?: PickOptions,
+  isLayerActive?: () => boolean,
 ): Promise<PickResult | null> {
-  if (options?.isStreaming || !isPointRteFrameAvailable(camera)) return null;
+  if (options?.isStreaming || (isLayerActive && !isLayerActive()) || !isPointRteFrameAvailable(camera)) return null;
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const invalidationEpoch = pointRteInvalidationEpoch(camera);
   const snapshot = capturePointRteSnapshot(camera);
   if (!snapshot) return null;
   const hit = await layer.pick({
-    device,
-    x,
-    y,
-    width: rect.width,
-    height: rect.height,
-    snapshot,
-    clip: toClipState(clip),
-    hiddenIds: options?.hiddenIds ?? null,
-    isolatedIds: options?.isolatedIds ?? null,
+    device, x, y, width: rect.width, height: rect.height, snapshot, clip: toClipState(clip),
+    hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
   });
-  if (!hit) return null;
+  if (!hit || (isLayerActive && !isLayerActive())) return null;
   if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
     return null;
   }
@@ -305,12 +299,13 @@ export async function pickWithExternalTileLayer(
   clip: PickClipState,
   options: PickOptions | undefined,
   pickNative: () => Promise<PickResult | null>,
+  isLayerActive?: () => boolean,
 ): Promise<PickResult | null> {
   if (options?.isStreaming) return null;
   const pos = camera.getPosition();
   const eye = { x: pos.x, y: pos.y, z: pos.z };
   const [extHit, nativeHit] = await Promise.all([
-    pickExternalTileLayer(layer, device, canvas, camera, x, y, clip, options),
+    pickExternalTileLayer(layer, device, canvas, camera, x, y, clip, options, isLayerActive),
     pickNative(),
   ]);
   return chooseCloserPick(extHit, nativeHit, eye);
@@ -333,10 +328,13 @@ export async function pickRectWithExternalTileLayer(
   clip: PickClipState,
   options: PickOptions | undefined,
   pickNativeRect: (prePass?: ExternalPickRectPrePass) => Promise<Set<number>>,
+  isLayerActive?: () => boolean,
 ): Promise<Set<number>> {
   if (options?.isStreaming) return new Set();
+  const active = () => !isLayerActive || isLayerActive();
   let nativeIds: Set<number> = new Set();
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (!active()) return pickNativeRect();
     let prePass: ExternalPickRectPrePass | null = null;
     let invalidationEpoch: number | undefined;
     let snapshot: RelativeToEyeSnapshot | undefined;
@@ -348,6 +346,7 @@ export async function pickRectWithExternalTileLayer(
           device, snapshot, clip: toClipState(clip),
           hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
         });
+        if (!active()) { prePass?.cleanup(); return pickNativeRect(); }
       }
     }
     try {
@@ -355,10 +354,8 @@ export async function pickRectWithExternalTileLayer(
     } finally {
       prePass?.cleanup();
     }
-    if (prePass?.stale) {
-      if (attempt === 0) continue;
-      return new Set();
-    }
+    if (!active()) return prePass?.consumed ? pickNativeRect() : nativeIds;
+    if (prePass?.stale) { if (attempt === 0) continue; return new Set(); }
     if (prePass?.consumed) {
       if (snapshot && (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot))) {
         return new Set();
@@ -367,7 +364,7 @@ export async function pickRectWithExternalTileLayer(
     }
     break;
   }
-  if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return nativeIds;
+  if (!active() || !layer.pickRect || !isPointRteFrameAvailable(camera)) return nativeIds;
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return nativeIds;
   const fbEpoch = pointRteInvalidationEpoch(camera);
@@ -378,7 +375,7 @@ export async function pickRectWithExternalTileLayer(
     snapshot: fbSnap, clip: toClipState(clip),
     hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
   });
-  if (pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap) || extIds.size === 0) {
+  if (!active() || pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap) || extIds.size === 0) {
     return nativeIds;
   }
   const merged = new Set(nativeIds);

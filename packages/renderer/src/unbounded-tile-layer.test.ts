@@ -1702,4 +1702,83 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(fakePool.buffers.filter((b) => b.label.startsWith('unbounded-protos')).length, 0);
     tightPool.destroy();
   });
+
+  it('pins referenced resident prototype A while registering B at high-water mark and discards picks when layer is removed (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { pickRectWithExternalTileLayer, pickWithExternalTileLayer } = await import('./external-tile-layer.js');
+
+    // 1. 4-page proto pool: register unreferenced prototype A (2 pages), then upload a tile whose
+    //    instance group references A while its payload registers B (2 pages -> 4/4 >= 80% high-water).
+    //    Committing B must NOT reclaim A, and the uploaded tile must draw & pick A's instance cleanly.
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const keyA = layer.registerPrototype({
+      repMapId: 47, hashLo: 0x1111, hashHi: 0x2222,
+      vertices: makeProtoTriangleBytes(), indices: Uint32Array.from([0, 1, 2]),
+      localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+    });
+    assert.ok(keyA !== null);
+    const tileWithARefAndBProto: UnboundedTilePayload = {
+      ...makeTilePayload(1, { originYup: [0, 0, 12], emptyFlat: true, productIds: [] }),
+      prototypes: [{
+        repMapId: 99, hashLo: 0x3333, hashHi: 0x4444,
+        vertices: makeProtoTriangleBytes(), indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+      }],
+      instancedGroups: [{
+        repMapId: 47, protoKey: keyA, hashLo: 0x1111, hashHi: 0x2222,
+        instances: makeInstanceBytes([7777], [0]),
+      }],
+      instanceCount: 1,
+    };
+    assert.equal(layer.uploadTile(tileWithARefAndBProto), true);
+    assert.equal(layer.hasPrototypeHash(0x1111, 0x2222), true, 'referenced prototype A must stay pinned across B commit');
+    assert.equal(layer.getTriangleCount(), 1, 'tile instance group referencing A must not be silently dropped');
+    const snap = makeCameraFrame([0, 0, 20]);
+    const hit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(hit?.expressId, 7777, 'instance referencing pinned prototype A must pick cleanly');
+    layer.destroy();
+
+    // 2. Removing the external layer (isLayerActive -> false) while pick() or pickRect() is pending
+    //    must discard the removed layer's hit instead of returning its entity ID (#13178).
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+
+    let installed = true;
+    let resolveExtPick!: (v: { expressId: number; worldXYZ: { x: number; y: number; z: number } } | null) => void;
+    let resolveExtRect!: (v: Set<number>) => void;
+    const pendingLayer: ExternalTileLayer = {
+      encode: () => ({ drawCalls: 0, triangles: 0 }),
+      pick: () => new Promise((res) => { resolveExtPick = res; }),
+      pickRect: () => new Promise((res) => { resolveExtRect = res; }),
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 0,
+      destroy: () => {},
+    };
+    const pickPromise = pickWithExternalTileLayer(
+      pendingLayer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined,
+      async () => ({ expressId: 42, modelIndex: 0, worldXYZ: { x: 0, y: 0, z: 5 } }),
+      () => installed,
+    );
+    // Simulate Renderer.setExternalTileLayer(null) before the async pick resolves.
+    installed = false;
+    resolveExtPick({ expressId: 9999, worldXYZ: { x: 0, y: 0, z: 18 } });
+    const picked = await pickPromise;
+    assert.equal(picked?.expressId, 42, 'removed external layer hit must be discarded in favor of native hit');
+
+    installed = true;
+    const rectPromise = pickRectWithExternalTileLayer(
+      pendingLayer, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined,
+      async () => new Set<number>([42]),
+      () => installed,
+    );
+    await Promise.resolve();
+    installed = false;
+    resolveExtRect(new Set<number>([9999]));
+    const rectPicked = await rectPromise;
+    assert.deepEqual([...rectPicked], [42], 'removed external layer rect hit must be discarded');
+  });
 });

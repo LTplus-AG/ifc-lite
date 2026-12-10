@@ -29,8 +29,6 @@ import {
 } from '@ifc-lite/data';
 import {
   EMPTY_SOURCE_BYTES,
-  mergeInheritedPropertySets,
-  mergeInheritedQuantitySets,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
@@ -38,14 +36,13 @@ import { fnv1a64Ascii } from './sorted-guid-table.js';
 import {
   findStepRecordInBlock,
   findStepRecordsInBlock,
-  parseRefList,
-  splitStepArgs,
   type DecodedStepRecord,
 } from './step-record-decode.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
   decodeEntitySummary,
-  extractSetsFromRecords,
+  estimateHydratedEntryBytes,
+  hydrateEntitySets,
   type HydratedEntry,
   type UnboundedEntitySummary,
 } from './unbounded-hydration-extract.js';
@@ -65,8 +62,17 @@ export interface UnboundedFileReader {
 const MAX_HYDRATED_ENTITIES = 64;
 const MAX_HYDRATED_BYTES = 4 * 1024 * 1024;
 const MAX_BLOCK_READ_BYTES = 2 * 1024 * 1024;
-const MAX_DEFS_PER_ENTITY = 128;
-const MAX_CHILDREN_PER_ENTITY = 2048;
+const SPATIAL_TREE_TYPES: ReadonlySet<string> = new Set([
+  'IFCPROJECT', 'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCFACILITY', 'IFCFACILITYPART',
+]);
+
+function projectSummaryToIfcEntity(entity: UnboundedEntitySummary): IfcEntity {
+  return {
+    expressId: entity.expressId,
+    type: entity.type,
+    attributes: [entity.globalId || null, null, entity.name || null, entity.description || null, entity.objectType || null],
+  };
+}
 
 export class UnboundedDataStore implements IfcDataStore {
   readonly isUnboundedStore = true as const;
@@ -84,6 +90,8 @@ export class UnboundedDataStore implements IfcDataStore {
   private indexReady = false;
   private hydrationGeneration = 0;
   private readonly hydrated = new Map<number, HydratedEntry>();
+  /** Active single-slot fallback for an entry whose retained bytes exceed `MAX_HYDRATED_BYTES`. */
+  private activeOversized: { uid: number; entry: HydratedEntry } | null = null;
   private readonly inFlight = new Map<string, Promise<HydratedEntry | null>>();
   private readonly spatialMeta = new Map<number, { name: string; type: string }>();
   private hydratedBytes = 0;
@@ -91,7 +99,7 @@ export class UnboundedDataStore implements IfcDataStore {
 
   readonly source = EMPTY_SOURCE_BYTES;
   readonly entityIndex: IfcDataStore['entityIndex'] = { byId: new Map(), byType: new Map() };
-  spatialHierarchy: SpatialHierarchy | undefined = undefined;
+  spatialHierarchy: (SpatialHierarchy & { truncated?: boolean }) | undefined = undefined;
   readonly strings = new StringTable();
   readonly relationships = new RelationshipGraphBuilder().build();
   readonly entities: IfcDataStore['entities'];
@@ -118,29 +126,33 @@ export class UnboundedDataStore implements IfcDataStore {
       ...baseEntities,
       getName: (id: number): string => {
         const uid = id >>> 0;
-        return this.hydrated.get(uid)?.entity.name ?? this.spatialMeta.get(uid)?.name ?? '';
+        return this.getCached(uid)?.entity.name ?? this.spatialMeta.get(uid)?.name ?? '';
       },
-      getGlobalId: (id: number): string => this.hydrated.get(id >>> 0)?.entity.globalId ?? '',
-      getDescription: (id: number): string => this.hydrated.get(id >>> 0)?.entity.description ?? '',
-      getObjectType: (id: number): string => this.hydrated.get(id >>> 0)?.entity.objectType ?? '',
+      getGlobalId: (id: number): string => this.getCached(id >>> 0)?.entity.globalId ?? '',
+      getDescription: (id: number): string => this.getCached(id >>> 0)?.entity.description ?? '',
+      getObjectType: (id: number): string => this.getCached(id >>> 0)?.entity.objectType ?? '',
       getTypeName: (id: number): string => {
         const uid = id >>> 0;
-        return this.hydrated.get(uid)?.entity.type ?? this.spatialMeta.get(uid)?.type ?? 'Unknown';
+        return this.getCached(uid)?.entity.type ?? this.spatialMeta.get(uid)?.type ?? 'Unknown';
       },
     };
     const baseProps = new PropertyTableBuilder(this.strings).build();
     this.properties = {
       ...baseProps,
-      getForEntity: (id: number): PropertySet[] => this.hydrated.get(id >>> 0)?.propertySets ?? [],
+      getForEntity: (id: number): PropertySet[] => this.getCached(id >>> 0)?.propertySets ?? [],
     };
     const baseQtys = new QuantityTableBuilder(this.strings).build();
     this.quantities = {
       ...baseQtys,
-      getForEntity: (id: number): QuantitySet[] => this.hydrated.get(id >>> 0)?.quantitySets ?? [],
+      getForEntity: (id: number): QuantitySet[] => this.getCached(id >>> 0)?.quantitySets ?? [],
     };
   }
 
-  setSpatialHierarchy(hierarchy: SpatialHierarchy | undefined): void {
+  private getCached(uid: number): HydratedEntry | undefined {
+    return this.hydrated.get(uid) ?? (this.activeOversized?.uid === uid ? this.activeOversized.entry : undefined);
+  }
+
+  setSpatialHierarchy(hierarchy: (SpatialHierarchy & { truncated?: boolean }) | undefined): void {
     this.spatialHierarchy = hierarchy;
     this.spatialMeta.clear();
     if (!hierarchy?.project) return;
@@ -171,6 +183,7 @@ export class UnboundedDataStore implements IfcDataStore {
   clearHydrationCache(): void {
     this.hydrationGeneration++;
     this.hydrated.clear();
+    this.activeOversized = null;
     this.hydratedBytes = 0;
     this.notifyHydrationListeners({ kind: 'invalidated' });
   }
@@ -180,22 +193,36 @@ export class UnboundedDataStore implements IfcDataStore {
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
 
   getEntity(expressId: number): IfcEntity | null {
-    const h = this.hydrated.get(expressId >>> 0);
-    if (!h) return null;
-    return {
-      expressId: h.entity.expressId,
-      type: h.entity.type,
-      attributes: [h.entity.globalId || null, null, h.entity.name || null, h.entity.description || null, h.entity.objectType || null],
-    };
+    const uid = expressId >>> 0;
+    const h = this.getCached(uid);
+    if (h) return projectSummaryToIfcEntity(h.entity);
+    const meta = this.spatialMeta.get(uid);
+    return meta ? { expressId: uid, type: meta.type, attributes: [null, null, meta.name || null, null, null] } : null;
   }
 
+  /**
+   * Synchronous type enumeration is complete only for spatial container types
+   * backed by `spatialHierarchy`. Non-spatial types (or truncated/unloaded
+   * hierarchies) throw rather than returning a silently truncated LRU subset.
+   */
   getEntitiesByType(typeName: string): IfcEntity[] {
     const upper = typeName.toUpperCase();
+    if (!SPATIAL_TREE_TYPES.has(upper)) {
+      throw new Error(
+        `UnboundedDataStore.getEntitiesByType('${typeName}') is unsupported for non-spatial types in O(1)-RAM streaming mode`,
+      );
+    }
+    if (!this.spatialHierarchy) {
+      throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') requires spatialHierarchy to be loaded`);
+    }
+    if (this.spatialHierarchy.truncated) {
+      throw new Error(`UnboundedDataStore.getEntitiesByType('${typeName}') cannot enumerate a truncated spatial hierarchy`);
+    }
     const out: IfcEntity[] = [];
-    for (const h of this.hydrated.values()) {
-      if (h.entity.type.toUpperCase() === upper) {
-        out.push({ expressId: h.entity.expressId, type: h.entity.type, attributes: [h.entity.globalId || null, null, h.entity.name || null] });
-      }
+    for (const [id, meta] of this.spatialMeta) {
+      if (meta.type.toUpperCase() !== upper) continue;
+      const entity = this.getEntity(id);
+      if (entity) out.push(entity);
     }
     return out;
   }
@@ -251,11 +278,11 @@ export class UnboundedDataStore implements IfcDataStore {
 
   async getEntityAsync(expressId: number): Promise<UnboundedEntitySummary | null> {
     const uid = expressId >>> 0;
-    const cached = this.hydrated.get(uid);
+    const cached = this.getCached(uid);
     if (cached) return cached.entity;
     const rec = await this.fetchStepRecord(uid);
     if (!rec) return null;
-    return decodeEntitySummary(rec);
+    return decodeEntitySummary(rec, this.schemaVersion);
   }
 
   async findByGlobalIdAsync(guid: string): Promise<number | null> {
@@ -289,6 +316,7 @@ export class UnboundedDataStore implements IfcDataStore {
       this.hydrated.set(uid, existing);
       return existing;
     }
+    if (this.activeOversized?.uid === uid) return this.activeOversized.entry;
     const gen = this.hydrationGeneration;
     const flightKey = `${gen}:${uid}`;
     const pending = this.inFlight.get(flightKey);
@@ -304,65 +332,31 @@ export class UnboundedDataStore implements IfcDataStore {
   private async runHydration(uid: number, gen: number): Promise<HydratedEntry | null> {
     const rec = await this.fetchStepRecord(uid);
     if (!rec) return null;
-    const entity = decodeEntitySummary(rec);
+    const entity = decodeEntitySummary(rec, this.schemaVersion);
 
     const { psetIds, typeIds } = this.indexReady
       ? await this.opfs.lookupEntityRels(uid)
       : { psetIds: [], typeIds: [] };
 
-    const ownDefIds = psetIds.slice(0, MAX_DEFS_PER_ENTITY);
-    const inheritedDefIds: number[] = [];
-    if (typeIds.length > 0) {
-      const typeRecs = await this.fetchStepRecordsBatch(typeIds.slice(0, 16));
-      for (const tid of typeIds.slice(0, 16)) {
-        const trec = typeRecs.get(tid >>> 0);
-        if (!trec) continue;
-        const tArgs = splitStepArgs(trec.body);
-        for (const pid of parseRefList(tArgs[5])) {
-          if (inheritedDefIds.length < MAX_DEFS_PER_ENTITY) inheritedDefIds.push(pid);
-        }
-      }
-    }
+    const { propertySets, quantitySets } = await hydrateEntitySets(
+      psetIds,
+      typeIds,
+      (ids) => this.fetchStepRecordsBatch(ids),
+    );
 
-    const allDefIds = Array.from(new Set([...ownDefIds, ...inheritedDefIds])).slice(0, MAX_DEFS_PER_ENTITY * 2);
-    const defRecs = await this.fetchStepRecordsBatch(allDefIds);
-    const extraDefIds: number[] = [];
-    for (const drec of defRecs.values()) {
-      if (drec.upperType === 'IFCPROPERTYSETDEFINITIONSET') {
-        const dArgs = splitStepArgs(drec.body);
-        for (const sub of parseRefList(dArgs[0])) {
-          if (!defRecs.has(sub) && extraDefIds.length < MAX_DEFS_PER_ENTITY) extraDefIds.push(sub);
-        }
-      }
-    }
-    if (extraDefIds.length > 0) {
-      for (const [k, v] of await this.fetchStepRecordsBatch(extraDefIds)) defRecs.set(k, v);
-    }
-
-    const childIds: number[] = [];
-    for (const drec of defRecs.values()) {
-      const dArgs = splitStepArgs(drec.body);
-      const list = drec.upperType === 'IFCPROPERTYSET'
-        ? parseRefList(dArgs[4])
-        : (drec.upperType === 'IFCELEMENTQUANTITY' ? parseRefList(dArgs[5]) : []);
-      for (const cid of list) {
-        if (childIds.length < MAX_CHILDREN_PER_ENTITY) childIds.push(cid);
-      }
-    }
-    const childRecs = await this.fetchStepRecordsBatch(childIds);
-
-    const own = extractSetsFromRecords(ownDefIds, defRecs, childRecs);
-    const inherited = extractSetsFromRecords(inheritedDefIds, defRecs, childRecs);
-    const propertySets = mergeInheritedPropertySets(own.propertySets, inherited.propertySets);
-    const quantitySets = mergeInheritedQuantitySets(own.quantitySets, inherited.quantitySets);
-
-    let approxBytes = 512;
-    for (const ps of propertySets) approxBytes += 128 + ps.properties.length * 96;
-    for (const qs of quantitySets) approxBytes += 128 + qs.quantities.length * 64;
+    const approxBytes = estimateHydratedEntryBytes(entity, propertySets, quantitySets);
     const entry: HydratedEntry = { entity, propertySets, quantitySets, approxBytes };
 
     if (this.hydrationGeneration !== gen) return entry;
 
+    if (approxBytes > MAX_HYDRATED_BYTES) {
+      // Keep existing LRU entries intact and expose the oversized result only as the active selection.
+      this.activeOversized = { uid, entry };
+      this.notifyHydrationListeners({ kind: 'hydrated', expressId: uid });
+      return entry;
+    }
+
+    this.activeOversized = null;
     while (this.hydrated.size >= MAX_HYDRATED_ENTITIES || this.hydratedBytes + approxBytes > MAX_HYDRATED_BYTES) {
       const oldestKey = this.hydrated.keys().next().value;
       if (oldestKey === undefined) break;

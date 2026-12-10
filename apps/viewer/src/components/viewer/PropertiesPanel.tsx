@@ -336,6 +336,8 @@ export function PropertiesPanel() {
     const originalExpressId = selectedEntity?.expressId;
     if (!originalExpressId || !modelQuery) return null;
     return modelQuery.entity(originalExpressId);
+    // Recompute when mutations or async unbounded hydration bump mutationVersion
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEntity, modelQuery, mutationVersion]);
 
   // Issue #3620: the selected element gives no indication it is a member of

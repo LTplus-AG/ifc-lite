@@ -3,18 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Unit & integration coverage for PR 3b (#13165):
- * - Pure-JS lexical STEP block decoding, property/quantity extraction, and head/tail unit detection
- * - `OpfsStorageController` cold->warm persistence (`spatial_tree.bin` SPT2, `materials`, tile ring,
- *   manifest validation, stale-artifact cleanup, handle-leak rollback, `invalidate`)
+ * Unit & integration coverage for PR 3b (#13165, #13194):
+ * - Pure-JS byte-aligned UTF-8 lexical STEP block decoding, property/quantity extraction
+ *   with explicit unit resolution, schema-exact `Tag`, and lexical head/tail unit detection
+ * - `OpfsStorageController` & serialized worker dispatch cold->warm persistence, atomic
+ *   batch validation, phase-guarded finalization, ring flush/rotation durability, short-write
+ *   and non-`NotFoundError` rejection, and closed-session error propagation
  * - `UnboundedDataStore` O(1) async lookup at >50 GiB virtual byte offsets, GUID hash collision
- *   filtering, occurrence + type-inherited property/quantity merging, pre-index cache invalidation,
- *   concurrent request deduplication, spatial hierarchy naming, and bounded 64-entity LRU eviction.
+ *   filtering, occurrence + type-inherited property/quantity merging, spatial-only `getEntitiesByType`,
+ *   distinct child ID cap, string-weighted byte budget + active oversized fallback, and 64-entity LRU.
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { collectAnnotationEntityIds } from '../../components/viewer/hierarchy/hierarchyGeometry.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
@@ -24,25 +27,27 @@ import {
   serializeSpatialTree,
 } from './unbounded-spatial-tree.js';
 import {
-  detectUnitsFromHeadTail,
   findStepRecordInBlock,
   findStepRecordsInBlock,
   splitStepArgs,
   toIfcPascalType,
   unescapeStepString,
 } from './step-record-decode.js';
+import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import {
   decodeEntitySummary,
   decodePropertyRecord,
   decodeQuantityRecord,
   parseStepTypedValue,
 } from './unbounded-hydration-extract.js';
+import { wrapBrowserDir } from './opfs-storage-host.js';
 import {
   OpfsStorageController,
   type OpfsDirLike,
   type OpfsStorageHost,
   type UnboundedManifest,
 } from './opfs-storage-session.js';
+import { createSerializedOpfsDispatcher } from './opfs-worker-dispatch.js';
 import {
   UnboundedDataStore,
   isUnboundedDataStore,
@@ -52,9 +57,14 @@ import {
 
 const enc = new TextEncoder();
 
+function notFoundErr(msg: string): Error {
+  return Object.assign(new Error(msg), { name: 'NotFoundError' });
+}
+
 class MemorySyncHandle implements SyncAccessHandleLike {
   buf = new Uint8Array(0);
   closed = false;
+  flushCount = 0;
 
   getSize(): number {
     return this.buf.byteLength;
@@ -93,7 +103,7 @@ class MemorySyncHandle implements SyncAccessHandleLike {
   }
 
   flush(): void {
-    // in-memory backing store is synchronously durable
+    this.flushCount++;
   }
 
   close(): void {
@@ -104,13 +114,20 @@ class MemorySyncHandle implements SyncAccessHandleLike {
 class MemoryOpfsHost implements OpfsStorageHost {
   readonly dirs = new Map<string, Map<string, Uint8Array>>();
   readonly openHandles: MemorySyncHandle[] = [];
+  readonly opLog: string[] = [];
   failOpenOnName: string | null = null;
+  failWriteSmallOnName: string | null = null;
+  failRemoveOnName: Error | null = null;
+  failGetKeyDirError: Error | null = null;
+  gateGetKeyDir: Promise<void> | null = null;
   syncSupported = true;
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
+    if (this.gateGetKeyDir) await this.gateGetKeyDir;
+    if (this.failGetKeyDirError) throw this.failGetKeyDirError;
     let files = this.dirs.get(key);
     if (!files) {
-      if (!create) throw new Error(`dir missing: ${key}`);
+      if (!create) throw notFoundErr(`dir missing: ${key}`);
       files = new Map();
       this.dirs.set(key, files);
     }
@@ -123,8 +140,15 @@ class MemoryOpfsHost implements OpfsStorageHost {
         if (existing) h.buf = existing.slice();
         const origFlush = h.flush.bind(h);
         const origClose = h.close.bind(h);
-        h.flush = () => { origFlush(); dirFiles.set(name, h.buf.slice()); };
-        h.close = () => { dirFiles.set(name, h.buf.slice()); origClose(); };
+        h.flush = () => {
+          origFlush();
+          this.opLog.push(`flush:${name}`);
+          dirFiles.set(name, h.buf.slice());
+        };
+        h.close = () => {
+          this.opLog.push(`close:${name}`);
+          origClose();
+        };
         this.openHandles.push(h);
         return h;
       },
@@ -133,10 +157,13 @@ class MemoryOpfsHost implements OpfsStorageHost {
         return b ? b.slice().buffer : null;
       },
       writeSmallFile: async (name: string, data: ArrayBuffer | Uint8Array): Promise<void> => {
+        if (this.failWriteSmallOnName === name) throw new Error(`injected write failure: ${name}`);
+        this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);
       },
       removeEntry: async (name: string): Promise<void> => {
+        if (this.failRemoveOnName) throw this.failRemoveOnName;
         dirFiles.delete(name);
       },
     };
@@ -210,41 +237,90 @@ function makeManifestBase(
   };
 }
 
-describe('step-record-decode & unbounded-hydration-extract (#13165)', () => {
-  it('respects STEP strings, doubled quotes, block comments, and \\X2\\ escapes', () => {
-    const block = enc.encode([
-      `#10=IFCWALL('0000000000000000000010',$,'Fake #42=IFCWALL(''x''); inside string',$,$,#1,#2,$);`,
-      `/* #42=IFCSLAB('comment-decoy',$,'Decoy'); */`,
-      `#42=IFCWALLSTANDARDCASE('0123456789ABCDEFGH1234',$,'O''Brien \\X2\\00DC\\X0\\ber',/* mid */'Desc','WallType',#3,#4,'T-42');`,
-    ].join('\n'));
+describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', () => {
+  it('respects STEP strings, doubled quotes, block comments, UTF-8 byte offsets, and \\X2\\ escapes', () => {
+    const line0 = `#10=IFCWALL('0000000000000000000010',$,'Fake #42=IFCWALL(''x''); Müller',$,$,#1,#2,$);`;
+    const line1 = `/* #42=IFCSLAB('comment-decoy',$,'Decoy'); */`;
+    const line2 = `#42=IFCWALLSTANDARDCASE('0123456789ABCDEFGH1234',$,'O''Brien \\X2\\00DC\\X0\\ber',/* mid */'Desc','WallType',#3,#4,'T-42');`;
+    const block = enc.encode([line0, line1, line2].join('\n'));
+    // Regression (#13194): compute expected UTF-8 byte offset independently of decoder output.
+    const expectedLocalOffset = enc.encode(`${line0}\n${line1}\n`).byteLength;
+
+    const rec10 = findStepRecordInBlock(block, 10);
+    assert.ok(rec10);
+    assert.equal(decodeEntitySummary({ ...rec10, byteOffset: 0 }).name, "Fake #42=IFCWALL('x'); Müller");
 
     const rec = findStepRecordInBlock(block, 42);
     assert.ok(rec, 'must locate real #42 past string and comment decoys');
     assert.equal(rec.upperType, 'IFCWALLSTANDARDCASE');
-    const summary = decodeEntitySummary({ ...rec, byteOffset: 50_000_000_000 + rec.localOffset });
+    assert.equal(rec.localOffset, expectedLocalOffset, 'localOffset must be exact UTF-8 byte offset');
+    const summary = decodeEntitySummary({ ...rec, byteOffset: 50_000_000_000 + expectedLocalOffset });
     assert.equal(summary.type, 'IfcWallStandardCase');
     assert.equal(summary.globalId, '0123456789ABCDEFGH1234');
     assert.equal(summary.name, "O'Brien \u00dcber");
     assert.equal(summary.description, 'Desc');
     assert.equal(summary.objectType, 'WallType');
     assert.equal(summary.tag, 'T-42');
-    assert.equal(summary.byteOffset, 50_000_000_000 + rec.localOffset);
+    assert.equal(summary.byteOffset, 50_000_000_000 + expectedLocalOffset);
 
     const multi = findStepRecordsInBlock(block, new Set([10, 42, 999]));
     assert.deepEqual([...multi.keys()].sort((a, b) => a - b), [10, 42]);
   });
 
-  it('decodes typed properties, quoted commas in enum/list values, and rejects empty quantities', () => {
+  it('decodes typed properties, explicit units, rejects complex fallback, and gates Tag by schema', () => {
     assert.equal(toIfcPascalType('IFCBUILDINGELEMENTPROXY'), 'IfcBuildingElementProxy');
     assert.equal(unescapeStepString("'A''B \\X2\\00E4\\X0\\'"), "A'B \u00e4");
+
+    const unitRecs = new Map([
+      [99, { expressId: 99, upperType: 'IFCSIUNIT', body: '(*,.LENGTHUNIT.,.MILLI.,.METRE.)', localOffset: 0 }],
+      [98, { expressId: 98, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCLENGTHMEASURE(25.4),#99)', localOffset: 0 }],
+      [97, { expressId: 97, upperType: 'IFCCONVERSIONBASEDUNIT', body: "(#1,.LENGTHUNIT.,'INCH',#98)", localOffset: 0 }],
+    ]);
 
     const single = decodePropertyRecord({
       expressId: 1,
       upperType: 'IFCPROPERTYSINGLEVALUE',
       body: "('FireRating',$,IFCLABEL('REI 90'),$)",
       localOffset: 0,
-    });
+    }, unitRecs);
     assert.deepEqual(single, { name: 'FireRating', type: PropertyValueType.Label, value: 'REI 90', dataType: 'IFCLABEL' });
+
+    // Regression (#13194): explicit property units resolve symbol + scale, or preserve '#id' when unresolved.
+    const singleMm = decodePropertyRecord({
+      expressId: 11,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('Width',$,IFCLENGTHMEASURE(500.),#99)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(singleMm?.unit, 'mm');
+    assert.equal(singleMm?.unitSiScale, 1e-3);
+
+    const singleInch = decodePropertyRecord({
+      expressId: 12,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('Clearance',$,IFCLENGTHMEASURE(12.),#97)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(singleInch?.unit, 'in');
+    assert.ok(Math.abs((singleInch?.unitSiScale ?? 0) - 0.0254) < 1e-12);
+
+    const singleUnresolved = decodePropertyRecord({
+      expressId: 13,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('Width',$,IFCLENGTHMEASURE(500.),#999)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(singleUnresolved?.unit, '#999');
+    assert.equal(singleUnresolved?.unitSiScale, undefined);
+
+    // Regression (#13194): IfcComplexProperty must not misread UsageName as a scalar value.
+    const complex = decodePropertyRecord({
+      expressId: 14,
+      upperType: 'IFCCOMPLEXPROPERTY',
+      body: "('Assembly',$,'WallLayer',(#42))",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(complex, null);
 
     const enumerated = decodePropertyRecord({
       expressId: 2,
@@ -281,8 +357,37 @@ describe('step-record-decode & unbounded-hydration-extract (#13165)', () => {
       upperType: 'IFCQUANTITYAREA',
       body: "('NetSideArea',$,$,12.5,$)",
       localOffset: 0,
-    });
+    }, unitRecs);
     assert.deepEqual(qtyOk, { name: 'NetSideArea', value: 12.5, type: QuantityType.Area });
+
+    // Regression (#13194): explicit quantity units preserve symbol + scale, or set explicitUnitUnresolved.
+    const qtyMm = decodeQuantityRecord({
+      expressId: 15,
+      upperType: 'IFCQUANTITYLENGTH',
+      body: "('Length',$,#99,500.,$)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.deepEqual(qtyMm, {
+      name: 'Length',
+      value: 500,
+      type: QuantityType.Length,
+      unit: 'mm',
+      explicitUnit: 'mm',
+      explicitUnitSiScale: 1e-3,
+    });
+
+    const qtyUnresolved = decodeQuantityRecord({
+      expressId: 16,
+      upperType: 'IFCQUANTITYLENGTH',
+      body: "('Length',$,#999,500.,$)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.deepEqual(qtyUnresolved, {
+      name: 'Length',
+      value: 500,
+      type: QuantityType.Length,
+      explicitUnitUnresolved: true,
+    });
 
     const qtyEmpty = decodeQuantityRecord({
       expressId: 6,
@@ -292,25 +397,33 @@ describe('step-record-decode & unbounded-hydration-extract (#13165)', () => {
     });
     assert.equal(qtyEmpty, null, 'empty quantity arg must not coerce to 0');
 
-    const nonElement = decodeEntitySummary({
+    // Regression (#13194): IfcBuildingStorey arg[7] is LongName, not Tag.
+    const storey = decodeEntitySummary({
       expressId: 7,
       upperType: 'IFCBUILDINGSTOREY',
       body: "('0Storey000000000000007',$,'L1',$,$,#40,$,'LongName',.ELEMENT.,3.5)",
       localOffset: 0,
       byteOffset: 0,
     });
-    assert.equal(nonElement.objectType, null, 'non-string args must not leak into objectType');
+    assert.equal(storey.objectType, null, 'non-string args must not leak into objectType');
+    assert.equal(storey.tag, null, 'IfcBuildingStorey arg[7] is LongName, not Tag');
     assert.deepEqual(splitStepArgs("('a,b',/* c */(1,2),'d')"), ["'a,b'", '(1,2)', "'d'"]);
   });
 
-  it('detects SI and imperial units across head and tail STEP slices', () => {
+  it('detects SI (including DECA/HECTO) and imperial units lexically while ignoring quoted text', () => {
     const headMm = enc.encode(
-      "HEADER; FILE_SCHEMA(('IFC2X3')); ENDSEC; DATA; #1=IFCUNITASSIGNMENT((#2,#3)); #2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.); #3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);",
+      "HEADER; FILE_SCHEMA(('IFC2X3')); ENDSEC; DATA; #5=IFCWALL('g',$,'IFCUNITASSIGNMENT((#99))',$,$,#1,#2,$); #1=IFCUNITASSIGNMENT((#2,#3)); #2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.); #3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);",
     );
     const resMm = detectUnitsFromHeadTail(headMm, new Uint8Array(0));
     assert.equal(resMm.schema, 'IFC2X3');
-    assert.equal(resMm.lengthScale, 0.001);
+    assert.equal(resMm.lengthScale, 0.001, 'must ignore IFCUNITASSIGNMENT inside quoted string');
     assert.equal(resMm.planeAngleToRadians, 1.0);
+
+    // Regression (#13194): full IfcSIPrefix support (DECA -> 10, HECTO -> 100).
+    const headDeca = enc.encode(
+      "HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA; #1=IFCUNITASSIGNMENT((#2)); #2=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);",
+    );
+    assert.equal(detectUnitsFromHeadTail(headDeca, new Uint8Array(0)).lengthScale, 10);
 
     const headOnly = enc.encode("HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA; #10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);");
     const tailFoot = enc.encode(
@@ -322,8 +435,8 @@ describe('step-record-decode & unbounded-hydration-extract (#13165)', () => {
   });
 });
 
-describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
-  it('persists tables, SPT2 spatial tree, materials, and cached tiles across warm reopen', async () => {
+describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
+  it('persists tables, SPT2 spatial tree, materials, and flushed cached tiles across warm reopen', async () => {
     const host = new MemoryOpfsHost();
     const ctrl = new OpfsStorageController(host);
     assert.equal((await ctrl.probeSyncAccessHandle()).supported, true);
@@ -366,6 +479,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
 
     const tilePayload = enc.encode('TILE-PAYLOAD-1').buffer;
     assert.equal(await ctrl.writeCachedTile(1, tilePayload, false), true);
+    host.opLog.length = 0;
     await ctrl.finalizeCold({
       manifestBase: makeManifestBase(fileSize, lastModified),
       blocksBuf: new Uint8Array([1, 2, 3, 4]).buffer,
@@ -373,7 +487,19 @@ describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
       hlodBuf: new Uint8Array([9, 10]).buffer,
       spatialTreeBuf: spatialBuf,
     });
+    // Regression (#13194): tile ring segments must flush BEFORE manifest.json is committed.
+    const ringFlushIdx = host.opLog.indexOf('flush:tiles_cache_0.bin');
+    const manifestWriteIdx = host.opLog.indexOf('writeSmall:manifest.json');
+    assert.ok(ringFlushIdx >= 0 && manifestWriteIdx > ringFlushIdx, 'tile ring must flush before manifest.json write');
+
     ctrl.close();
+
+    // Regression (#13194): lookups after close() must throw rather than return empty success.
+    assert.throws(() => ctrl.lookupEntityRels(4200), /no ready session/);
+    assert.throws(() => ctrl.lookupGuid(h.hi, h.lo), /no ready session/);
+    assert.throws(() => ctrl.readTileProducts(1), /no ready session/);
+    assert.throws(() => ctrl.lookupTileSideData(new Uint32Array([4200])), /no ready session/);
+    assert.throws(() => ctrl.readCachedTile(1), /no ready session/);
 
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
@@ -390,6 +516,16 @@ describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
     assert.deepEqual(Array.from(side.matVals), [9000]);
     const cached = ctrl.readCachedTile(1);
     assert.equal(new TextDecoder().decode(cached!), 'TILE-PAYLOAD-1');
+
+    // Regression (#13194): finalizeCold on an already-warm session must be rejected.
+    await assert.rejects(
+      () => ctrl.finalizeCold({
+        manifestBase: makeManifestBase(fileSize, lastModified),
+        blocksBuf: new Uint8Array([1]).buffer,
+        tilesMetaBuf: new Uint8Array([2]).buffer,
+      }),
+      /session phase "ready"/,
+    );
 
     // Warm misses on changed lastModified or fileSize.
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
@@ -412,9 +548,11 @@ describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
 
     await ctrl.invalidate(key);
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified })).hit, false);
+    // Invalidating an absent key (NotFoundError) succeeds silently.
+    await ctrl.invalidate('never-existed');
   });
 
-  it('rolls back all opened sync handles on mid-open error and rejects mismatched appendScan batches', async () => {
+  it('validates batches atomically, rejects retry after failed finalize, propagates invalidation/short-write errors, and serializes worker RPC (#13194)', async () => {
     const host = new MemoryOpfsHost();
     const ctrl = new OpfsStorageController(host);
     host.failOpenOnName = 'tiles_cache_1.bin';
@@ -422,18 +560,102 @@ describe('OpfsStorageController cold/warm lifecycle (#13165)', () => {
     assert.ok(host.openHandles.length > 0);
     assert.ok(host.openHandles.every((h) => h.closed), 'every partially opened sync handle must close on rollback');
 
+    // Regression (#13194): rejected appendScan batch must not partially append props before throwing on mismatched types.
     host.failOpenOnName = null;
-    await ctrl.beginCold({ key: 'mismatch' });
+    await ctrl.beginCold({ key: 'atomic-batch' });
     assert.throws(
-      () => ctrl.appendScan({ propKeys: new Uint32Array([1, 2]), propVals: new Uint32Array([10]) }),
-      /mismatched props/,
+      () => ctrl.appendScan({
+        propKeys: new Uint32Array([1]),
+        propVals: new Uint32Array([10]),
+        typeKeys: new Uint32Array([1, 2]),
+        typeVals: new Uint32Array([100]),
+      }),
+      /mismatched types/,
     );
+    ctrl.appendScan({ propKeys: new Uint32Array([1]), propVals: new Uint32Array([20]) });
+    await ctrl.finalizeCold({
+      manifestBase: makeManifestBase(1024, 1),
+      blocksBuf: new Uint8Array([1]).buffer,
+      tilesMetaBuf: new Uint8Array([2]).buffer,
+    });
+    assert.deepEqual(ctrl.lookupEntityRels(1).psetIds, [20], 'aborted batch must not leak prior rows');
     ctrl.close();
+
+    // Regression (#13194): failed finalizeCold must not allow a second retry into empty SSTs.
+    await ctrl.beginCold({ key: 'fail-finalize' });
+    ctrl.appendScan({ propKeys: new Uint32Array([1]), propVals: new Uint32Array([99]) });
+    host.failWriteSmallOnName = 'blocks.bin';
+    await assert.rejects(
+      () => ctrl.finalizeCold({
+        manifestBase: makeManifestBase(1024, 1),
+        blocksBuf: new Uint8Array([1]).buffer,
+        tilesMetaBuf: new Uint8Array([2]).buffer,
+      }),
+      /injected write failure/,
+    );
+    host.failWriteSmallOnName = null;
+    assert.ok(host.openHandles.every((h) => h.closed), 'failed finalizeCold must release all sync handles');
+    await assert.rejects(
+      () => ctrl.finalizeCold({
+        manifestBase: makeManifestBase(1024, 1),
+        blocksBuf: new Uint8Array([1]).buffer,
+        tilesMetaBuf: new Uint8Array([2]).buffer,
+      }),
+      /no active session/,
+    );
+    assert.throws(() => ctrl.lookupEntityRels(1), /no ready session/);
+
+    // Regression (#13194): non-NotFoundError during invalidate must propagate instead of succeeding.
+    host.failRemoveOnName = Object.assign(new Error('locked'), { name: 'NoModificationAllowedError' });
+    await assert.rejects(() => ctrl.invalidate('atomic-batch'), /locked/);
+    host.failRemoveOnName = null;
+
+    // Regression (#13194): wrapBrowserDir.writeSmallFile rejects short writes & closes handle; removeEntry propagates non-NotFoundError.
+    let shortClosed = false;
+    let shortFlushed = false;
+    const fakeDir = {
+      getFileHandle: async () => ({
+        createSyncAccessHandle: async () => ({
+          getSize: () => 0,
+          truncate: () => {},
+          read: () => 0,
+          write: () => 2, // short write for 4-byte payload
+          flush: () => { shortFlushed = true; },
+          close: () => { shortClosed = true; },
+        }),
+      }),
+      removeEntry: async (name: string) => {
+        if (name === 'missing') throw notFoundErr('gone');
+        throw Object.assign(new Error('busy'), { name: 'NoModificationAllowedError' });
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    const wrapped = wrapBrowserDir(fakeDir);
+    await assert.rejects(() => wrapped.writeSmallFile('blocks.bin', new Uint8Array([1, 2, 3, 4])), /OPFS short write/);
+    assert.equal(shortClosed, true, 'short write must still close sync handle in finally');
+    assert.equal(shortFlushed, false, 'short write must reject before flush');
+    await wrapped.removeEntry('missing');
+    await assert.rejects(() => wrapped.removeEntry('manifest.json'), /busy/);
+
+    // Regression (#13194): serialized worker dispatcher prevents close from overtaking an in-flight beginCold.
+    let releaseGate!: () => void;
+    host.gateGetKeyDir = new Promise<void>((res) => { releaseGate = res; });
+    const replies: Array<Record<string, unknown>> = [];
+    const dispatch = createSerializedOpfsDispatcher(ctrl, (msg) => { replies.push(msg); });
+    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized' });
+    const pClose = dispatch({ id: 2, kind: 'close' });
+    const pLookup = dispatch({ id: 3, kind: 'lookupEntityRels', expressId: 1 });
+    await Promise.resolve();
+    assert.equal(replies.length, 0, 'close must wait for in-flight beginCold');
+    releaseGate();
+    host.gateGetKeyDir = null;
+    await Promise.all([pOpen, pClose, pLookup]);
+    assert.deepEqual(replies.map((r) => [r.id, r.ok]), [[1, true], [2, true], [3, false]]);
+    assert.ok(host.openHandles.every((h) => h.closed), 'handles opened by beginCold must be closed by queued close');
   });
 });
 
-describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', () => {
-  it('hydrates entities at >50 GiB offsets, filters GUID collisions, merges inherited sets, and invalidates on updateIndex', async () => {
+describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #13194)', () => {
+  it('hydrates entities at >50 GiB offsets, filters GUID collisions, merges inherited sets + explicit units, and invalidates on updateIndex', async () => {
     const OFFSET_52G = 52 * 1024 ** 3 + 4096;
     const OFFSET_6G = 6 * 1024 ** 3 + 512;
     const file = new SparseVirtualFile(OFFSET_52G + 65_536);
@@ -441,21 +663,29 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
     const wallGuid = '1WallAt52GiB0000000001';
     const decoyGuid = '9DecoyGuid000000000009';
     const block52 = [
-      `#9001=IFCWALL('${wallGuid}',$,'Exterior Wall 52G',$,'Brick',#1,#2,'W-52');`,
+      `#9001=IFCWALL('${wallGuid}',$,'Exterior Wall 52G','Outer desc','Brick',#1,#2,'W-52');`,
       `#9002=IFCWALL('${decoyGuid}',$,'Collision Decoy',$,$,#1,#2,$);`,
+      `#9099=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`,
       `#9100=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 120'),$);`,
-      `#9101=IFCPROPERTYSET('0PsetOcc00000000000001',$,'Pset_WallCommon',$,(#9100));`,
+      `#9102=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(250.),#9099);`,
+      `#9101=IFCPROPERTYSET('0PsetOcc00000000000001',$,'Pset_WallCommon',$,(#9100,#9102));`,
       `#9110=IFCQUANTITYAREA('NetSideArea',$,$,42.5,$);`,
-      `#9111=IFCELEMENTQUANTITY('0QtoOcc000000000000001',$,'Qto_WallBaseQuantities',$,$,(#9110));`,
+      `#9112=IFCQUANTITYLENGTH('NominalLength',$,#9099,500.,$);`,
+      `#9111=IFCELEMENTQUANTITY('0QtoOcc000000000000001',$,'Qto_WallBaseQuantities',$,$,(#9110,#9112));`,
+      `#9150=IFCBUILDINGSTOREY('0StoreyAt52G0000000041',$,'Level 01','Main floor','StoreyType',#1,$,'Level 01 Long',.ELEMENT.,0.);`,
     ].join('\n');
     const len52 = file.put(OFFSET_52G, block52);
 
+    // Regression (#13194): IfcWallType.HasPropertySets references IfcPropertySet (#9202) directly;
+    // IfcPropertySetDefinitionSet (#9203) is tested separately via occurrence psetIds.
     const block6 = [
       `#9200=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);`,
       `#9201=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);`,
       `#9202=IFCPROPERTYSET('0PsetType0000000000001',$,'Pset_WallCommon',$,(#9200,#9201));`,
-      `#9203=IFCPROPERTYSETDEFINITIONSET((#9202));`,
-      `#9210=IFCWALLTYPE('0WallType0000000000001',$,'WallTypeA',$,$,(#9203),$,$,$,.STANDARD.);`,
+      `#9204=IFCPROPERTYSINGLEVALUE('GroupedKey',$,IFCLABEL('FromDefSet'),$);`,
+      `#9205=IFCPROPERTYSET('0PsetDefS0000000000001',$,'Pset_Grouped',$,(#9204));`,
+      `#9203=IFCPROPERTYSETDEFINITIONSET((#9205));`,
+      `#9210=IFCWALLTYPE('0WallType0000000000001',$,'WallTypeA',$,$,(#9202),$,$,$,.STANDARD.);`,
     ].join('\n');
     const len6 = file.put(OFFSET_6G, block6);
 
@@ -469,13 +699,13 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
         new Uint32Array([len]),
       );
     };
-    pushBlock(9001, 9111, OFFSET_52G, len52);
+    pushBlock(9001, 9150, OFFSET_52G, len52);
     pushBlock(9200, 9210, OFFSET_6G, len6);
     blocks.finalize();
 
     const opfs: UnboundedOpfsLookup = {
       lookupGuid: async () => [9002, 9001], // simulated 64-bit hash collision
-      lookupEntityRels: async (id) => (id === 9001 ? { psetIds: [9101, 9111], typeIds: [9210] } : { psetIds: [], typeIds: [] }),
+      lookupEntityRels: async (id) => (id === 9001 ? { psetIds: [9101, 9111, 9203], typeIds: [9210] } : { psetIds: [], typeIds: [] }),
     };
 
     const store = new UnboundedDataStore(file, blocks, opfs, 'IFC4', 1.0);
@@ -489,22 +719,41 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
         type: IfcTypeEnum.IfcProject,
         name: 'Campus',
         elements: [],
-        children: [{ expressId: 41, type: IfcTypeEnum.IfcBuildingStorey, name: 'Level 01', elements: [9001], children: [] }],
+        children: [{ expressId: 9150, type: IfcTypeEnum.IfcBuildingStorey, name: 'Level 01', elements: [9001], children: [] }],
       },
-      byStorey: new Map([[41, [9001]]]),
+      byStorey: new Map([[9150, [9001]]]),
       byBuilding: new Map(),
       bySite: new Map(),
       bySpace: new Map(),
-      storeyElevations: new Map([[41, 0]]),
+      storeyElevations: new Map([[9150, 0]]),
       storeyHeights: new Map(),
-      elementToStorey: new Map([[9001, 41]]),
+      elementToStorey: new Map([[9001, 9150]]),
       getStoreyElements: () => [],
       getStoreyByElevation: () => null,
       getContainingSpace: () => null,
       getPath: () => [],
     });
-    assert.equal(store.entities.getName(41), 'Level 01');
-    assert.equal(store.entities.getTypeName(41), 'IfcBuildingStorey');
+    assert.equal(store.entities.getName(9150), 'Level 01');
+    assert.equal(store.entities.getTypeName(9150), 'IfcBuildingStorey');
+
+    // Regression (#13194): getEntitiesByType rejects non-spatial types cleanly (never returns truncated LRU)
+    // and collectAnnotationEntityIds safely skips UnboundedDataStore.
+    assert.throws(() => store.getEntitiesByType('IfcWall'), /unsupported for non-spatial types/);
+    assert.equal(collectAnnotationEntityIds(new Map(), store).size, 0);
+
+    // Regression (#13194): getEntitiesByType matches getEntity attribute projection for spatial nodes.
+    await store.hydrateEntityAsync(9150);
+    const storeyViaType = store.getEntitiesByType('IfcBuildingStorey');
+    assert.equal(storeyViaType.length, 1);
+    assert.deepEqual(storeyViaType[0], store.getEntity(9150));
+    assert.equal(storeyViaType[0]?.attributes[3], 'Main floor');
+    assert.equal(storeyViaType[0]?.attributes[4], 'StoreyType');
+
+    // Regression (#13194): truncated spatial hierarchy must not pretend enumeration is complete.
+    const savedHierarchy = store.spatialHierarchy!;
+    store.setSpatialHierarchy({ ...savedHierarchy, truncated: true });
+    assert.throws(() => store.getEntitiesByType('IfcBuildingStorey'), /truncated spatial hierarchy/);
+    store.setSpatialHierarchy(savedHierarchy);
 
     // Pre-index hydration returns entity summary with empty psets.
     const pre = await store.hydrateEntityAsync(9001);
@@ -520,8 +769,7 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
     assert.equal(store.isEntityHydrated(9001), false);
     assert.deepEqual(events, ['invalidated:']);
 
-    // Concurrent post-index hydration deduplicates file slices (same read count as a single hydration)
-    // and merges occurrence + type properties.
+    // Concurrent post-index hydration deduplicates file slices and merges occurrence + type + definition-set properties.
     const beforeSingle = file.sliceCalls;
     await store.hydrateEntityAsync(9001);
     const singleSlices = file.sliceCalls - beforeSingle;
@@ -536,30 +784,31 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
     assert.ok(pset, 'Pset_WallCommon must merge occurrence and type properties');
     assert.equal(pset.properties.find((p) => p.name === 'FireRating')?.value, 'REI 120', 'occurrence overrides type FireRating');
     assert.equal(pset.properties.find((p) => p.name === 'IsExternal')?.value, true, 'non-overridden type property is inherited');
-    assert.equal(h1?.quantitySets[0]?.quantities[0]?.value, 42.5);
+    assert.equal(pset.properties.find((p) => p.name === 'Width')?.unit, 'mm');
+    assert.equal(pset.properties.find((p) => p.name === 'Width')?.unitSiScale, 1e-3);
+    assert.equal(h1?.propertySets.find((p) => p.name === 'Pset_Grouped')?.properties[0]?.value, 'FromDefSet');
+    const qto = h1?.quantitySets[0];
+    assert.equal(qto?.quantities[0]?.value, 42.5);
+    assert.equal(qto?.quantities[1]?.explicitUnit, 'mm');
+    assert.equal(qto?.quantities[1]?.explicitUnitSiScale, 1e-3);
     assert.equal(store.entities.getTypeName(9001), 'IfcWall');
     assert.equal(store.entities.getGlobalId(9001), wallGuid);
 
-    // GUID lookup filters hash collision decoy #9002 and returns exact #9001.
+    // Regression (#13194): GUID lookup verifies exact GlobalId against colliding candidates & rejects non-matching 22-char GUIDs.
     assert.equal(await store.findByGlobalIdAsync(wallGuid), 9001);
+    assert.equal(await store.findByGlobalIdAsync('2NonMatchGuid000000002'), null);
     assert.equal(await store.findByGlobalIdAsync('invalid'), null);
   });
 
-  it('evicts the oldest entries when exceeding the 64-entity LRU ceiling', async () => {
-    const file = new SparseVirtualFile(65_536);
+  it('enforces 64-entity LRU, string-weighted 4 MiB budget, oversized fallback, and distinct child ID cap (#13194)', async () => {
+    const file = new SparseVirtualFile(256 * 1024);
     const lines: string[] = [];
     for (let id = 1; id <= 70; id++) {
       lines.push(`#${id}=IFCWALL('0WallLru${String(id).padStart(14, '0')}',$,'W${id}',$,$,#1,#2,$);`);
     }
     const len = file.put(0, lines.join('\n'));
     const blocks = new EntityBlockIndex();
-    blocks.appendBatch(
-      new Uint32Array([1]),
-      new Uint32Array([70]),
-      new Uint32Array([0]),
-      new Uint32Array([0]),
-      new Uint32Array([len]),
-    );
+    blocks.appendBatch(new Uint32Array([1]), new Uint32Array([70]), new Uint32Array([0]), new Uint32Array([0]), new Uint32Array([len]));
     blocks.finalize();
 
     const store = new UnboundedDataStore(file, blocks, {
@@ -568,12 +817,87 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165)', 
     });
     store.updateIndex(blocks, 70, 1);
 
-    for (let id = 1; id <= 70; id++) {
-      await store.hydrateEntityAsync(id);
-    }
+    for (let id = 1; id <= 70; id++) await store.hydrateEntityAsync(id);
     assert.equal(store.isEntityHydrated(1), false, 'oldest entity must be evicted past 64-entry LRU');
     assert.equal(store.isEntityHydrated(6), false);
     assert.equal(store.isEntityHydrated(7), true);
     assert.equal(store.isEntityHydrated(70), true);
+
+    // Regression (#13194): retained string payloads count toward 4 MiB cache budget, and a single
+    // >4 MiB entry does not evict existing LRU entries while remaining readable by the active panel.
+    const bigFile = new SparseVirtualFile(16 * 1024 * 1024);
+    const name128k = 'A'.repeat(128 * 1024);
+    const bigBlocks = new EntityBlockIndex();
+    let cursor = 0;
+    for (let id = 1; id <= 20; id++) {
+      const n = bigFile.put(cursor, `#${id}=IFCWALL('0BigName${String(id).padStart(14, '0')}',$,'${name128k}',$,$,#1,#2,$);\n`);
+      bigBlocks.appendBatch(new Uint32Array([id]), new Uint32Array([id]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([n]));
+      cursor += n;
+    }
+    // Single entity with a 2.5M-char (~5 MiB UTF-16) description split across 3 properties? Use 3 properties of 800k chars (~4.8 MiB UTF-16).
+    const chunk800k = 'B'.repeat(800 * 1024);
+    const oversOffset = cursor;
+    const oversStart = cursor;
+    const p1Len = bigFile.put(cursor, `#1001=IFCPROPERTYSINGLEVALUE('Big1',$,IFCTEXT('${chunk800k}'),$);\n`);
+    bigBlocks.appendBatch(new Uint32Array([1001]), new Uint32Array([1001]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([p1Len]));
+    cursor += p1Len;
+    const p2Len = bigFile.put(cursor, `#1002=IFCPROPERTYSINGLEVALUE('Big2',$,IFCTEXT('${chunk800k}'),$);\n`);
+    bigBlocks.appendBatch(new Uint32Array([1002]), new Uint32Array([1002]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([p2Len]));
+    cursor += p2Len;
+    const p3Len = bigFile.put(cursor, `#1003=IFCPROPERTYSINGLEVALUE('Big3',$,IFCTEXT('${chunk800k}'),$);\n`);
+    bigBlocks.appendBatch(new Uint32Array([1003]), new Uint32Array([1003]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([p3Len]));
+    cursor += p3Len;
+    const psLen = bigFile.put(cursor, `#1010=IFCPROPERTYSET('0OversPset000000000001',$,'Pset_Huge',$,(#1001,#1002,#1003));\n#1020=IFCWALL('0OversWall000000000001',$,'HugeWall',$,$,#1,#2,$);\n`);
+    bigBlocks.appendBatch(new Uint32Array([1010]), new Uint32Array([1020]), new Uint32Array([cursor]), new Uint32Array([0]), new Uint32Array([psLen]));
+    assert.ok(oversStart >= oversOffset);
+    bigBlocks.finalize();
+
+    const bigStore = new UnboundedDataStore(bigFile, bigBlocks, {
+      lookupGuid: async () => [],
+      lookupEntityRels: async (id) => (id === 1020 ? { psetIds: [1010], typeIds: [] } : { psetIds: [], typeIds: [] }),
+    });
+    bigStore.updateIndex(bigBlocks, 30, 1);
+
+    // 20 entities × ~256 KiB UTF-16 name = ~5 MiB > 4 MiB budget -> oldest evicted well before 64 entries.
+    for (let id = 1; id <= 20; id++) await bigStore.hydrateEntityAsync(id);
+    assert.equal(bigStore.isEntityHydrated(1), false, '128 KiB UTF-16 names must trigger 4 MiB byte eviction');
+    assert.equal(bigStore.isEntityHydrated(20), true);
+
+    // Hydrating >4 MiB entry #1020 must NOT evict existing LRU entry #20 or claim to fit in LRU.
+    const huge = await bigStore.hydrateEntityAsync(1020);
+    assert.ok(huge && huge.approxBytes > 4 * 1024 * 1024);
+    assert.equal(bigStore.isEntityHydrated(20), true, 'oversized entry must not evict existing LRU entries');
+    assert.equal(bigStore.isEntityHydrated(1020), false, 'oversized entry must not be counted as LRU-cached');
+    assert.equal(bigStore.getEntity(1020)?.attributes[2], 'HugeWall', 'active panel must still read oversized entry');
+    assert.equal(bigStore.getProperties(1020)[0]?.properties.length, 3);
+
+    // Regression (#13194): child ID cap applies to distinct record IDs, not duplicate references across sets.
+    const dedupLines: string[] = [`#1=IFCWALL('0DedupWall000000000001',$,'DedupWall',$,$,#9,#9,$);`];
+    const sharedRefs: string[] = [];
+    for (let p = 100; p < 1124; p++) {
+      dedupLines.push(`#${p}=IFCPROPERTYSINGLEVALUE('P${p}',$,IFCINTEGER(${p}),$);`);
+      sharedRefs.push(`#${p}`);
+    }
+    dedupLines.push(`#50000=IFCPROPERTYSINGLEVALUE('DistinctLate',$,IFCLABEL('Retained'),$);`);
+    const refList = `(${sharedRefs.join(',')})`;
+    dedupLines.push(`#60001=IFCPROPERTYSET('0PsetDupA0000000000001',$,'Pset_A',$,${refList});`);
+    dedupLines.push(`#60002=IFCPROPERTYSET('0PsetDupB0000000000002',$,'Pset_B',$,${refList});`);
+    dedupLines.push(`#60003=IFCPROPERTYSET('0PsetDistinct000000003',$,'Pset_C',$,(#50000));`);
+    const dedupFile = new SparseVirtualFile(1024 * 1024);
+    const dedupLen = dedupFile.put(0, dedupLines.join('\n'));
+    const dedupBlocks = new EntityBlockIndex();
+    dedupBlocks.appendBatch(new Uint32Array([1]), new Uint32Array([60003]), new Uint32Array([0]), new Uint32Array([0]), new Uint32Array([dedupLen]));
+    dedupBlocks.finalize();
+    const dedupStore = new UnboundedDataStore(dedupFile, dedupBlocks, {
+      lookupGuid: async () => [],
+      lookupEntityRels: async () => ({ psetIds: [60001, 60002, 60003], typeIds: [] }),
+    });
+    dedupStore.updateIndex(dedupBlocks, 2000, 1);
+    const deduped = await dedupStore.hydrateEntityAsync(1);
+    assert.equal(
+      deduped?.propertySets.find((s) => s.name === 'Pset_C')?.properties[0]?.value,
+      'Retained',
+      'distinct property in third set must survive shared 1024x2 duplicates in earlier sets',
+    );
   });
 });

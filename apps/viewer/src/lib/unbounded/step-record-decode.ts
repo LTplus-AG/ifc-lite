@@ -6,9 +6,10 @@
  * Pure-JS on-demand STEP record decoder for unbounded local IFC files.
  *
  * Operates directly on small bounded byte slices read from the OS `File` at
- * arbitrary 64-bit offsets (>4.5 GiB / >50 GiB) with lexical STEP quote and
- * comment tracking so `#id=` inside strings or `/* ... *\/` comments never
- * false-match. Reuses `@ifc-lite/encoding` (`decodeIfcString`) and
+ * arbitrary 64-bit offsets (>4.5 GiB / >50 GiB) with byte-aligned lexical STEP
+ * quote and comment tracking so `#id=` inside strings or `/* ... *\/` comments
+ * never false-match, `localOffset` stays exact in bytes, and matched record
+ * bodies decode as UTF-8. Reuses `@ifc-lite/encoding` (`decodeIfcString`) and
  * `@ifc-lite/data` (`IfcTypeEnumFromString` / `IfcTypeEnumToString`) for full
  * STEP escape and IFC EXPRESS PascalCase fidelity.
  */
@@ -27,7 +28,7 @@ export interface DecodedStepRecord {
   localOffset: number;
 }
 
-const DECODER = new TextDecoder('latin1');
+const UTF8_DECODER = new TextDecoder('utf-8');
 
 function isStepSpaceCode(ch: number): boolean {
   return ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
@@ -37,24 +38,45 @@ function isIdentCode(ch: number): boolean {
   return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 95;
 }
 
-function skipStepTrivia(text: string, pos: number): number {
+function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
   let i = pos;
-  const len = text.length;
+  const len = bytes.length;
   while (i < len) {
-    const ch = text.charCodeAt(i);
-    if (isStepSpaceCode(ch)) {
-      i++;
-      continue;
-    }
-    if (ch === 47 && i + 1 < len && text.charCodeAt(i + 1) === 42) {
+    const ch = bytes[i]!;
+    if (isStepSpaceCode(ch)) { i++; continue; }
+    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) {
       i += 2;
-      while (i + 1 < len && !(text.charCodeAt(i) === 42 && text.charCodeAt(i + 1) === 47)) i++;
+      while (i + 1 < len && !(bytes[i] === 42 && bytes[i + 1] === 47)) i++;
       i = i + 1 < len ? i + 2 : len;
       continue;
     }
     break;
   }
   return i;
+}
+
+function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
+  let inQuote = false;
+  let inComment = false;
+  const len = bytes.length;
+  for (let i = start; i < len; i++) {
+    const ch = bytes[i]!;
+    if (inComment) {
+      if (ch === 42 && i + 1 < len && bytes[i + 1] === 47) { inComment = false; i++; }
+      continue;
+    }
+    if (inQuote) {
+      if (ch === 39) {
+        if (i + 1 < len && bytes[i + 1] === 39) { i++; continue; }
+        inQuote = false;
+      }
+      continue;
+    }
+    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i++; continue; }
+    if (ch === 39) { inQuote = true; continue; }
+    if (ch === 59 /* ; */) return i;
+  }
+  return -1;
 }
 
 /** Decode a STEP string literal (`'...'`), un-doubling `''` before running `decodeIfcString`. */
@@ -65,42 +87,64 @@ export function unescapeStepString(raw: string): string {
   return s.includes('\\') ? decodeIfcString(s) : s;
 }
 
+export interface StepScanOptions {
+  targetIds?: ReadonlySet<number>;
+  targetTypes?: ReadonlySet<string>;
+  captureHeaderSchema?: boolean;
+  onRecord: (rec: DecodedStepRecord) => boolean | void;
+}
+
 /**
- * Find and verify one or more `#id = TYPE(...);` records inside a raw block
- * byte slice in a single lexical pass that respects STEP strings and comments.
+ * Shared byte-aligned lexical STEP scanner: respects `'...'` strings (with `''`
+ * escapes) and `/* ... *\/` comments, emits exact byte offsets and UTF-8 bodies,
+ * and optionally captures header `FILE_SCHEMA(('...'))`.
  */
-export function findStepRecordsInBlock(
-  blockBytes: Uint8Array,
-  targetIds: ReadonlySet<number>,
-): Map<number, DecodedStepRecord> {
-  const found = new Map<number, DecodedStepRecord>();
-  if (targetIds.size === 0) return found;
-  const text = DECODER.decode(blockBytes);
-  const len = text.length;
+export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {
+  let schema: string | null = null;
+  const len = bytes.length;
   let i = 0;
   let inQuote = false;
   let inComment = false;
   let atRecordBoundary = true;
 
   while (i < len) {
-    const ch = text.charCodeAt(i);
+    const ch = bytes[i]!;
     if (inComment) {
-      if (ch === 42 && i + 1 < len && text.charCodeAt(i + 1) === 47) { inComment = false; i += 2; }
+      if (ch === 42 && i + 1 < len && bytes[i + 1] === 47) { inComment = false; i += 2; }
       else i++;
       continue;
     }
     if (inQuote) {
       if (ch === 39) {
-        if (i + 1 < len && text.charCodeAt(i + 1) === 39) { i += 2; continue; }
+        if (i + 1 < len && bytes[i + 1] === 39) { i += 2; continue; }
         inQuote = false;
       }
       i++;
       continue;
     }
-    if (ch === 47 && i + 1 < len && text.charCodeAt(i + 1) === 42) { inComment = true; i += 2; continue; }
+    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i += 2; continue; }
     if (ch === 39) { inQuote = true; atRecordBoundary = false; i++; continue; }
     if (ch === 59 /* ; */) { atRecordBoundary = true; i++; continue; }
     if (isStepSpaceCode(ch)) { i++; continue; }
+
+    if (atRecordBoundary && opts.captureHeaderSchema && schema === null && (ch === 70 || ch === 102)) {
+      let p = i;
+      while (p < len && isIdentCode(bytes[p]!)) p++;
+      if (UTF8_DECODER.decode(bytes.subarray(i, p)).toUpperCase() === 'FILE_SCHEMA') {
+        p = skipStepTriviaBytes(bytes, p);
+        if (p < len && bytes[p] === 40) {
+          const endSemi = findRecordTerminatorBytes(bytes, p);
+          if (endSemi !== -1) {
+            const outer = splitStepArgs(UTF8_DECODER.decode(bytes.subarray(p, endSemi)));
+            const schemas = splitStepArgs(outer[0] ?? '');
+            if (schemas[0]) schema = unescapeStepString(schemas[0]);
+            i = endSemi + 1;
+            atRecordBoundary = true;
+            continue;
+          }
+        }
+      }
+    }
 
     if (atRecordBoundary && ch === 35 /* # */) {
       const start = i;
@@ -108,28 +152,31 @@ export function findStepRecordsInBlock(
       let idVal = 0;
       let digits = 0;
       while (p < len) {
-        const d = text.charCodeAt(p) - 48;
+        const d = bytes[p]! - 48;
         if (d < 0 || d > 9) break;
         if (digits < 11) idVal = idVal * 10 + d;
         digits++;
         p++;
       }
-      if (digits > 0 && digits <= 10 && idVal > 0 && targetIds.has(idVal) && !found.has(idVal)) {
-        p = skipStepTrivia(text, p);
-        if (p < len && text.charCodeAt(p) === 61 /* = */) {
-          p = skipStepTrivia(text, p + 1);
+      if (digits > 0 && digits <= 10 && idVal > 0 && (!opts.targetIds || opts.targetIds.has(idVal))) {
+        p = skipStepTriviaBytes(bytes, p);
+        if (p < len && bytes[p] === 61 /* = */) {
+          p = skipStepTriviaBytes(bytes, p + 1);
           const typeStart = p;
-          while (p < len && isIdentCode(text.charCodeAt(p))) p++;
-          const upperType = text.slice(typeStart, p).toUpperCase();
-          p = skipStepTrivia(text, p);
-          if (p < len && text.charCodeAt(p) === 40 /* ( */) {
-            const endSemi = findRecordTerminator(text, p);
-            if (endSemi !== -1) {
-              found.set(idVal, { expressId: idVal, upperType, body: text.slice(p, endSemi), localOffset: start });
-              if (found.size === targetIds.size) return found;
-              i = endSemi + 1;
-              atRecordBoundary = true;
-              continue;
+          while (p < len && isIdentCode(bytes[p]!)) p++;
+          const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, p)).toUpperCase();
+          if (!opts.targetTypes || opts.targetTypes.has(upperType)) {
+            p = skipStepTriviaBytes(bytes, p);
+            if (p < len && bytes[p] === 40 /* ( */) {
+              const endSemi = findRecordTerminatorBytes(bytes, p);
+              if (endSemi !== -1) {
+                const body = UTF8_DECODER.decode(bytes.subarray(p, endSemi));
+                const stop = opts.onRecord({ expressId: idVal, upperType, body, localOffset: start });
+                if (stop === true) return schema;
+                i = endSemi + 1;
+                atRecordBoundary = true;
+                continue;
+              }
             }
           }
         }
@@ -138,35 +185,35 @@ export function findStepRecordsInBlock(
     atRecordBoundary = false;
     i++;
   }
+  return schema;
+}
+
+/**
+ * Find and verify one or more `#id = TYPE(...);` records inside a raw block
+ * byte slice in a single byte-aligned lexical pass that respects STEP strings
+ * and comments, returning exact byte offsets and UTF-8 decoded record bodies.
+ */
+export function findStepRecordsInBlock(
+  blockBytes: Uint8Array,
+  targetIds: ReadonlySet<number>,
+): Map<number, DecodedStepRecord> {
+  const found = new Map<number, DecodedStepRecord>();
+  if (targetIds.size === 0) return found;
+  scanStepRecordsBytes(blockBytes, {
+    targetIds,
+    onRecord: (rec) => {
+      if (!found.has(rec.expressId)) {
+        found.set(rec.expressId, rec);
+        if (found.size === targetIds.size) return true;
+      }
+    },
+  });
   return found;
 }
 
 export function findStepRecordInBlock(blockBytes: Uint8Array, targetId: number): DecodedStepRecord | null {
   const want = targetId >>> 0;
   return want === 0 ? null : (findStepRecordsInBlock(blockBytes, new Set([want])).get(want) ?? null);
-}
-
-function findRecordTerminator(text: string, start: number): number {
-  let inQuote = false;
-  let inComment = false;
-  for (let i = start; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    if (inComment) {
-      if (ch === 42 && text.charCodeAt(i + 1) === 47) { inComment = false; i++; }
-      continue;
-    }
-    if (inQuote) {
-      if (ch === 39) {
-        if (text.charCodeAt(i + 1) === 39) { i++; continue; }
-        inQuote = false;
-      }
-      continue;
-    }
-    if (ch === 47 && text.charCodeAt(i + 1) === 42) { inComment = true; i++; continue; }
-    if (ch === 39) { inQuote = true; continue; }
-    if (ch === 59 /* ; */) return i;
-  }
-  return -1;
 }
 
 export function stripStepComments(raw: string): string {
@@ -254,63 +301,4 @@ export function toIfcPascalType(upper: string): string {
   return upper.startsWith('IFC') && upper.length > 3
     ? `Ifc${upper.slice(3, 4)}${upper.slice(4).toLowerCase()}`
     : upper;
-}
-
-/** Fast unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */
-export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8Array): {
-  lengthScale: number;
-  planeAngleToRadians: number;
-  schema: string;
-} {
-  const headText = stripStepComments(DECODER.decode(headBytes));
-  const tailText = tailBytes.byteLength > 0 ? stripStepComments(DECODER.decode(tailBytes)) : '';
-  const schemaMatch = /FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i.exec(headText);
-  const schema = schemaMatch?.[1] ?? 'IFC4';
-
-  const assignedIds = new Set<number>();
-  for (const text of [headText, tailText]) {
-    if (!text) continue;
-    const assignMatch = /IFCUNITASSIGNMENT\s*\(\s*\(([^)]+)\)\s*\)/i.exec(text);
-    if (assignMatch?.[1]) {
-      for (const id of parseRefList(`(${assignMatch[1]})`)) assignedIds.add(id);
-    }
-  }
-  const isAssigned = (id: number) => assignedIds.size === 0 || assignedIds.has(id);
-
-  let lengthScale: number | null = null;
-  let angleScale: number | null = null;
-  const siPrefixMap: Record<string, number> = { '': 1, MILLI: 0.001, CENTI: 0.01, DECI: 0.1, MICRO: 1e-6, KILO: 1000 };
-
-  for (const text of [headText, tailText]) {
-    if (!text || (lengthScale !== null && angleScale !== null)) continue;
-    const siRe = /#(\d+)\s*=\s*IFCSIUNIT\s*\(\s*\*\s*,\s*\.([A-Z]+)\.\s*,\s*(?:\.([A-Z]+)\.|\$)\s*,\s*\.([A-Z]+)\.\s*\)/gi;
-    let m: RegExpExecArray | null;
-    while ((m = siRe.exec(text)) !== null) {
-      if (!isAssigned(Number.parseInt(m[1]!, 10))) continue;
-      const kind = m[2]!.toUpperCase();
-      const prefix = m[3]?.toUpperCase() ?? '';
-      const unit = m[4]!.toUpperCase();
-      if (kind === 'LENGTHUNIT' && unit === 'METRE' && lengthScale === null && prefix in siPrefixMap) {
-        lengthScale = siPrefixMap[prefix]!;
-      } else if (kind === 'PLANEANGLEUNIT' && unit === 'RADIAN' && angleScale === null) {
-        angleScale = 1.0;
-      }
-    }
-    const convRe = /#(\d+)\s*=\s*IFCCONVERSIONBASEDUNIT\s*\([^;]*'(FOOT|US SURVEY FOOT|INCH|YARD|DEGREE)'/gi;
-    while ((m = convRe.exec(text)) !== null) {
-      if (!isAssigned(Number.parseInt(m[1]!, 10))) continue;
-      const name = m[2]!.toUpperCase();
-      if (name === 'FOOT') lengthScale = 0.3048;
-      else if (name === 'US SURVEY FOOT') lengthScale = 1200 / 3937;
-      else if (name === 'INCH') lengthScale = 0.0254;
-      else if (name === 'YARD') lengthScale = 0.9144;
-      else if (name === 'DEGREE') angleScale = Math.PI / 180;
-    }
-  }
-
-  return {
-    lengthScale: lengthScale ?? 1.0,
-    planeAngleToRadians: angleScale ?? (Math.PI / 180),
-    schema,
-  };
 }

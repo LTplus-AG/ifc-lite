@@ -253,6 +253,21 @@ describe('unbounded external storage primitives', () => {
     assert.equal(restored.has(998), false);
     assert.equal(restored.has(997), false);
     assert.equal(restored.has(5), true);
+
+    // Regression (#13194): stale manifest pointing into a segment whose bytes were later
+    // overwritten by a wrap-around rotation must be rejected via segment generation mismatch.
+    const staleSegs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const liveRing = new SegmentedTileCacheRing(staleSegs, 64);
+    assert.equal(liveRing.write(10, Uint8Array.from({ length: 40 }, () => 0xaa).buffer), true);
+    const staleSnapshot = liveRing.serialize();
+    // Wrap around all 3 segments so seg 0 is truncated and reused for a different tile (gen 1 -> gen 2).
+    for (let t = 11; t <= 13; t++) {
+      assert.equal(liveRing.write(t, Uint8Array.from({ length: 40 }, () => t).buffer), true);
+    }
+    const reopened = new SegmentedTileCacheRing(staleSegs, 64);
+    reopened.restore(staleSnapshot);
+    assert.equal(reopened.has(10), false, 'stale manifest entry in rotated segment must not survive restore');
+    assert.equal(reopened.read(10), null, 'must never return another tile payload for a stale manifest entry');
   });
 
   it('tile-codec roundtrips metadata/payloads and safely returns null on truncated blobs', () => {

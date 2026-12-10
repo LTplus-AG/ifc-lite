@@ -15,6 +15,7 @@ import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-tabl
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
+  isOpfsNotFoundError,
   isValidUnboundedManifest,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
@@ -37,9 +38,12 @@ export {
   type WarmCheckResult,
 } from './opfs-storage-host.js';
 
+type SessionPhase = 'cold-building' | 'ready' | 'failed';
+
 interface ActiveSession {
   key: string;
   dir: OpfsDirLike;
+  phase: SessionPhase;
   handles: SyncAccessHandleLike[];
   props: SortedU32PairTable;
   types: SortedU32PairTable;
@@ -92,7 +96,7 @@ export class OpfsStorageController {
         ringHandles.push(rh);
       }
       return {
-        key, dir, handles, props, types, voids, styles, materials, tileProducts, guid,
+        key, dir, phase: withRunFiles ? 'cold-building' : 'ready', handles, props, types, voids, styles, materials, tileProducts, guid,
         tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null,
       };
     } catch (err) {
@@ -193,88 +197,119 @@ export class OpfsStorageController {
 
   appendScan(msg: AppendScanPayload): void {
     const s = this.session;
-    if (!s) throw new Error('opfs-storage: no active session');
-    const appendPair = (table: SortedU32PairTable, keys: Uint32Array | undefined, vals: Uint32Array | undefined, name: string) => {
-      if (!keys?.length && !vals?.length) return;
-      if (!keys || !vals || keys.length !== vals.length) {
-        throw new Error(`opfs-storage: mismatched ${name} key/value array lengths`);
-      }
-      table.appendBatch(keys, vals);
-    };
-    if (msg.guidIds?.length || msg.guidHashLo?.length || msg.guidHashHi?.length) {
+    if (!s || s.phase !== 'cold-building') throw new Error('opfs-storage: no active cold-building session');
+    const pairInputs: Array<{ table: SortedU32PairTable; keys?: Uint32Array; vals?: Uint32Array; name: string }> = [
+      { table: s.props, keys: msg.propKeys, vals: msg.propVals, name: 'props' },
+      { table: s.types, keys: msg.typeKeys, vals: msg.typeVals, name: 'types' },
+      { table: s.voids, keys: msg.voidKeys, vals: msg.voidVals, name: 'voids' },
+      { table: s.styles, keys: msg.styleKeys, vals: msg.styleVals, name: 'styles' },
+      { table: s.materials, keys: msg.matKeys, vals: msg.matVals, name: 'materials' },
+      { table: s.tileProducts, keys: msg.tileKeys, vals: msg.tileProductIds, name: 'tileProducts' },
+    ];
+    // Validate the entire batch BEFORE appending any rows so rejected batches never partially mutate tables.
+    const hasGuid = Boolean(msg.guidIds?.length || msg.guidHashLo?.length || msg.guidHashHi?.length);
+    if (hasGuid) {
       if (!msg.guidIds || !msg.guidHashLo || !msg.guidHashHi
         || msg.guidIds.length !== msg.guidHashLo.length || msg.guidIds.length !== msg.guidHashHi.length) {
         throw new Error('opfs-storage: mismatched guid array lengths');
       }
-      s.guid.appendBatch(msg.guidHashLo, msg.guidHashHi, msg.guidIds);
     }
-    appendPair(s.props, msg.propKeys, msg.propVals, 'props');
-    appendPair(s.types, msg.typeKeys, msg.typeVals, 'types');
-    appendPair(s.voids, msg.voidKeys, msg.voidVals, 'voids');
-    appendPair(s.styles, msg.styleKeys, msg.styleVals, 'styles');
-    appendPair(s.materials, msg.matKeys, msg.matVals, 'materials');
-    appendPair(s.tileProducts, msg.tileKeys, msg.tileProductIds, 'tileProducts');
+    for (const p of pairInputs) {
+      if (!p.keys?.length && !p.vals?.length) continue;
+      if (!p.keys || !p.vals || p.keys.length !== p.vals.length) {
+        throw new Error(`opfs-storage: mismatched ${p.name} key/value array lengths`);
+      }
+    }
+    try {
+      if (hasGuid) s.guid.appendBatch(msg.guidHashLo!, msg.guidHashHi!, msg.guidIds!);
+      for (const p of pairInputs) {
+        if (p.keys?.length && p.vals?.length) p.table.appendBatch(p.keys, p.vals);
+      }
+    } catch (err) {
+      // Discard the corrupted cold session on mid-append I/O failure so a later finalize cannot publish a partial batch.
+      this.close();
+      throw err;
+    }
   }
 
   async finalizeCold(msg: FinalizeColdPayload): Promise<{ ok: true }> {
     const s = this.session;
     if (!s) throw new Error('opfs-storage: no active session');
-    const propsRes = s.props.finalize();
-    const typesRes = s.types.finalize();
-    const voidsRes = s.voids.finalize();
-    const stylesRes = s.styles.finalize();
-    const materialsRes = s.materials.finalize();
-    const tileProdRes = s.tileProducts.finalize();
-    const guidRes = s.guid.finalize();
+    if (s.phase !== 'cold-building') {
+      throw new Error(`opfs-storage: cannot finalizeCold in session phase "${s.phase}"`);
+    }
+    // Mark failed before consuming sorted runs, and close handles on any failure so a broken finalize cannot retry or leak.
+    s.phase = 'failed';
+    try {
+      const propsRes = s.props.finalize();
+      const typesRes = s.types.finalize();
+      const voidsRes = s.voids.finalize();
+      const stylesRes = s.styles.finalize();
+      const materialsRes = s.materials.finalize();
+      const tileProdRes = s.tileProducts.finalize();
+      const guidRes = s.guid.finalize();
 
-    await s.dir.writeSmallFile('blocks.bin', msg.blocksBuf);
-    await s.dir.writeSmallFile('tiles_meta.bin', msg.tilesMetaBuf);
-    if (msg.hlodBuf) await s.dir.writeSmallFile('hlod.bin', msg.hlodBuf);
-    if (msg.spatialTreeBuf) await s.dir.writeSmallFile('spatial_tree.bin', msg.spatialTreeBuf);
+      // Flush any tiles written prior to finalization before publishing their locations in manifest.json.
+      s.tileRing.flush();
+      await s.dir.writeSmallFile('blocks.bin', msg.blocksBuf);
+      await s.dir.writeSmallFile('tiles_meta.bin', msg.tilesMetaBuf);
+      if (msg.hlodBuf) await s.dir.writeSmallFile('hlod.bin', msg.hlodBuf);
+      if (msg.spatialTreeBuf) await s.dir.writeSmallFile('spatial_tree.bin', msg.spatialTreeBuf);
 
-    const manifest: UnboundedManifest = {
-      ...msg.manifestBase,
-      version: UNBOUNDED_MANIFEST_VERSION,
-      tableFences: {
-        props: { count: propsRes.totalRecords, fences: Array.from(propsRes.fences) },
-        types: { count: typesRes.totalRecords, fences: Array.from(typesRes.fences) },
-        voids: { count: voidsRes.totalRecords, fences: Array.from(voidsRes.fences) },
-        styles: { count: stylesRes.totalRecords, fences: Array.from(stylesRes.fences) },
-        materials: { count: materialsRes.totalRecords, fences: Array.from(materialsRes.fences) },
-        tileProducts: { count: tileProdRes.totalRecords, fences: Array.from(tileProdRes.fences) },
-        guid: { count: guidRes.totalRecords, fenceHi: Array.from(guidRes.fenceHi), fenceLo: Array.from(guidRes.fenceLo) },
-      },
-      tileRing: s.tileRing.serialize(),
-    };
-    s.manifest = manifest;
-    await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
-    return { ok: true };
+      const manifest: UnboundedManifest = {
+        ...msg.manifestBase,
+        version: UNBOUNDED_MANIFEST_VERSION,
+        tableFences: {
+          props: { count: propsRes.totalRecords, fences: Array.from(propsRes.fences) },
+          types: { count: typesRes.totalRecords, fences: Array.from(typesRes.fences) },
+          voids: { count: voidsRes.totalRecords, fences: Array.from(voidsRes.fences) },
+          styles: { count: stylesRes.totalRecords, fences: Array.from(stylesRes.fences) },
+          materials: { count: materialsRes.totalRecords, fences: Array.from(materialsRes.fences) },
+          tileProducts: { count: tileProdRes.totalRecords, fences: Array.from(tileProdRes.fences) },
+          guid: { count: guidRes.totalRecords, fenceHi: Array.from(guidRes.fenceHi), fenceLo: Array.from(guidRes.fenceLo) },
+        },
+        tileRing: s.tileRing.serialize(),
+      };
+      await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+      s.manifest = manifest;
+      s.phase = 'ready';
+      return { ok: true };
+    } catch (err) {
+      this.close();
+      throw err;
+    }
   }
 
   async invalidate(key: string): Promise<void> {
     if (this.session?.key === key) this.close();
+    let dir: OpfsDirLike;
     try {
-      const dir = await this.host.getKeyDir(key, false);
-      await dir.removeEntry('manifest.json');
-    } catch {
-      // swallow-ok: already absent
+      dir = await this.host.getKeyDir(key, false);
+    } catch (err) {
+      if (isOpfsNotFoundError(err)) return;
+      throw err;
     }
+    await dir.removeEntry('manifest.json');
+  }
+
+  private requireReadySession(): ActiveSession {
+    if (!this.session || this.session.phase !== 'ready') {
+      throw new Error('opfs-storage: no ready session');
+    }
+    return this.session;
   }
 
   lookupGuid(hashHi: number, hashLo: number): number[] {
-    return this.session ? this.session.guid.lookupCandidates(hashHi, hashLo) : [];
+    return this.requireReadySession().guid.lookupCandidates(hashHi, hashLo);
   }
 
   lookupEntityRels(expressId: number): { psetIds: number[]; typeIds: number[] } {
-    if (!this.session) return { psetIds: [], typeIds: [] };
-    return {
-      psetIds: this.session.props.lookupOne(expressId),
-      typeIds: this.session.types.lookupOne(expressId),
-    };
+    const s = this.requireReadySession();
+    return { psetIds: s.props.lookupOne(expressId), typeIds: s.types.lookupOne(expressId) };
   }
 
   readTileProducts(tileId: number): Uint32Array {
-    return this.session ? Uint32Array.from(this.session.tileProducts.lookupOne(tileId)) : new Uint32Array(0);
+    return Uint32Array.from(this.requireReadySession().tileProducts.lookupOne(tileId));
   }
 
   lookupTileSideData(sortedIds: Uint32Array): {
@@ -282,13 +317,10 @@ export class OpfsStorageController {
     styleKeys: Uint32Array; styleVals: Uint32Array;
     matKeys: Uint32Array; matVals: Uint32Array;
   } {
-    if (!this.session) {
-      const empty = () => new Uint32Array(0);
-      return { voidKeys: empty(), voidVals: empty(), styleKeys: empty(), styleVals: empty(), matKeys: empty(), matVals: empty() };
-    }
-    const voids = this.session.voids.lookupSortedKeys(sortedIds);
-    const styles = this.session.styles.lookupSortedKeys(sortedIds);
-    const mats = this.session.materials.lookupSortedKeys(sortedIds);
+    const s = this.requireReadySession();
+    const voids = s.voids.lookupSortedKeys(sortedIds);
+    const styles = s.styles.lookupSortedKeys(sortedIds);
+    const mats = s.materials.lookupSortedKeys(sortedIds);
     return {
       voidKeys: voids.keys, voidVals: voids.vals,
       styleKeys: styles.keys, styleVals: styles.vals,
@@ -297,20 +329,24 @@ export class OpfsStorageController {
   }
 
   readCachedTile(tileId: number): ArrayBuffer | null {
-    return this.session ? this.session.tileRing.read(tileId) : null;
+    return this.requireReadySession().tileRing.read(tileId);
   }
 
   async writeCachedTile(tileId: number, buffer: ArrayBuffer, flushManifest = false): Promise<boolean> {
-    if (!this.session) return false;
-    const written = this.session.tileRing.write(tileId, buffer);
-    if (written && flushManifest) await this.flushManifest();
+    const s = this.session;
+    if (!s || s.phase === 'failed') throw new Error('opfs-storage: no active session');
+    const rotBefore = s.tileRing.rotationCount;
+    const written = s.tileRing.write(tileId, buffer);
+    const rotated = s.tileRing.rotationCount !== rotBefore;
+    if (s.manifest && ((written && flushManifest) || rotated)) await this.flushManifest();
     return written;
   }
 
   async flushManifest(): Promise<void> {
-    if (!this.session?.manifest) return;
-    this.session.tileRing.flush();
-    this.session.manifest.tileRing = this.session.tileRing.serialize();
-    await this.session.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(this.session.manifest)));
+    const s = this.requireReadySession();
+    if (!s.manifest) throw new Error('opfs-storage: manifest unavailable');
+    s.tileRing.flush();
+    s.manifest.tileRing = s.tileRing.serialize();
+    await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 }

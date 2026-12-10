@@ -96,7 +96,11 @@ type OpfsFileHandleWithSync = FileSystemFileHandle & {
   createSyncAccessHandle?: () => Promise<SyncAccessHandleLike>;
 };
 
-function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
+export function isOpfsNotFoundError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'NotFoundError';
+}
+
+export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
   const openSync = async (name: string): Promise<SyncAccessHandleLike> => {
     const fh = await dir.getFileHandle(name, { create: true }) as OpfsFileHandleWithSync;
     if (typeof fh.createSyncAccessHandle !== 'function') {
@@ -110,23 +114,33 @@ function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
       try {
         const fh = await dir.getFileHandle(name);
         return (await fh.getFile()).arrayBuffer();
-      } catch {
-        // swallow-ok: optional or uncommitted OPFS metadata file absent on cold miss
-        return null;
+      } catch (err) {
+        if (isOpfsNotFoundError(err)) return null;
+        throw err;
       }
     },
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
       try {
         h.truncate(0);
-        if (data.byteLength > 0) h.write(data, { at: 0 });
+        if (data.byteLength > 0) {
+          const written = h.write(data, { at: 0 });
+          if (written !== data.byteLength) {
+            throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
+          }
+        }
         h.flush();
       } finally {
         h.close();
       }
     },
     async removeEntry(name: string): Promise<void> {
-      try { await dir.removeEntry(name); } catch { /* swallow-ok: entry absent */ }
+      try {
+        await dir.removeEntry(name);
+      } catch (err) {
+        if (isOpfsNotFoundError(err)) return;
+        throw err;
+      }
     },
   };
 }

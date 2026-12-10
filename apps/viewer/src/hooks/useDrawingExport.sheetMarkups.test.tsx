@@ -77,7 +77,9 @@ describe('Sheet exports carry the user markups (#13208)', () => {
     // The clipped group closes with the blank line before the frame.
     const open = svg.indexOf('<g id="drawing-content" clip-path="url(#viewport-clip)">');
     assert.ok(open >= 0, 'the sheet has a clipped drawing-content group');
-    const content = svg.slice(open, svg.indexOf('\n  </g>\n\n', open));
+    const close = svg.indexOf('\n  </g>\n\n', open);
+    assert.ok(close > open, 'the clipped group closes before the frame');
+    const content = svg.slice(open, close);
     for (const id of ['polygon-area-measurements', 'text-annotations', 'cloud-annotations']) {
       assert.ok(content.includes(`<g id="${id}">`), `${id} is inside the viewport clip`);
     }

@@ -31,11 +31,12 @@ describe('drawing export omissions (#5850)', () => {
     assert.deepEqual(await omissions(empty, 'dxf'), []);
   });
 
-  it('reports every markup kind for the PDF writer; DXF writes areas, texts and clouds (#12678)', async () => {
+  it('reports every markup kind for the direct PDF writer; DXF and the sheet PDF write areas, texts and clouds (#12678, #13208)', async () => {
     for (const kind of ['measurements', 'areas', 'texts', 'clouds'] as const) {
       const content = { ...empty, markupCounts: { ...empty.markupCounts, [kind]: 1 } };
       assert.deepEqual(await omissions(content, 'pdf'), ['markups'], kind);
       const dxf = kind === 'measurements' ? ['markups'] : [];
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'pdf'), dxf, `${kind} sheet PDF`);
       assert.deepEqual(await omissions(content, 'dxf'), dxf, kind);
       assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), dxf, `${kind} sheet`);
     }
@@ -68,9 +69,10 @@ describe('drawing export omissions (#5850)', () => {
     const content = { ...empty, visibleUnderlayCount: 2 };
     assert.deepEqual(await omissions(content, 'pdf'), []);
     assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'pdf'), []);
+    // The sheet PDF is drawn from the sheet SVG, which carries the text boxes (#13208).
     assert.deepEqual(await omissions({
       ...content, sheetScale: 50, markupCounts: { ...empty.markupCounts, texts: 1 },
-    }, 'pdf'), ['markups']);
+    }, 'pdf'), []);
     assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), []);
     const raster = { ...content, visibleRasterReferenceCount: 1 };
     assert.deepEqual(await omissions(raster, 'dxf'), ['rasterReferences']);
@@ -116,7 +118,7 @@ describe('drawing export omissions (#5850)', () => {
       dimensionGraphics: [graphic()] };
     for (const format of ['svg', 'print'] as const) {
       assert.deepEqual(await omissions(content, format), []);
-      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, format), ['markups']);
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, format), []); // the sheet SVG draws them too (#13208)
       assert.deepEqual(await omissions({ ...content, dimensionGraphics: [graphic(0)] }, format), ['markups']);
       // #10167 supplies the single counted other-cut toast after successful output.
       assert.deepEqual(await omissions({ ...content, otherCutDimensionCount: 1 }, format), []);

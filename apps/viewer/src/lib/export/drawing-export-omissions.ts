@@ -41,8 +41,8 @@ export function drawingExportOmissions(
   const currentLinearCount = Math.max(0, (markupCounts.dimensions ?? 0) - otherCutDimensionCount);
   const unknown = Math.max(0, markupCounts.measurements + currentLinearCount - graphics.length);
   const rejected = graphics.filter(g => !isDxfDimensionExportable(g)).length;
-  // DXF writes no sheet, so it carries them either way (#12678).
-  const includesOrdinaryMarkups = format === 'dxf' || ((format === 'svg' || format === 'print') && sheetScale === null);
+  // DXF (#12678), both SVG layouts, Print and the sheet PDF drawn from the sheet SVG (#13208) carry them; only the direct PDF does not.
+  const includesOrdinaryMarkups = format !== 'pdf' || sheetScale !== null;
   const unsupportedMarkup = includesOrdinaryMarkups ? 0 : markupCounts.areas + markupCounts.texts + markupCounts.clouds;
   if (unknown + rejected + unsupportedMarkup > 0) {
     omissions.push('markups');

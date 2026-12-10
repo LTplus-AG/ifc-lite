@@ -168,6 +168,8 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
       {/* Drag handle (resize height) — 'bottom' only, and hidden while
           maximized: restore first. */}
       {!isMaximized && !isSide && (
+        // Pointer drag splitter for bottom panel height; visual resize handle without click semantics.
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
         <div
           className="shell-splitter-h absolute inset-x-0 top-0 z-10 cursor-row-resize"
           onMouseDown={handleResizeStart}

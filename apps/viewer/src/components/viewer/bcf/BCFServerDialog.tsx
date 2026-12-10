@@ -218,7 +218,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
         if (isCurrent()) setProgress(null);
       }
     });
-  }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange]);
+  }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange, t]);
 
   useEffect(() => () => {
     sessionGenerationRef.current += 1;
@@ -285,7 +285,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
                 )}
               </div>
               {progress && (
-                <p role="status" className="text-xs text-muted-foreground">
+                <output className="block text-xs text-muted-foreground">
                   {progress.phase === 'topics'
                     ? t('bcf.serverDialog.fetchingTopics', { loaded: progress.loaded })
                     : progress.total
@@ -294,7 +294,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
                           total: progress.total,
                         })
                       : t('bcf.serverDialog.loadingTopicDetails', { loaded: progress.loaded })}
-                </p>
+                </output>
               )}
               {replaceCount !== null && (
                 <div className="rounded-md bg-warn-surface px-3 py-2 text-sm text-warn">

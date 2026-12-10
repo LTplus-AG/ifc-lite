@@ -104,6 +104,21 @@ export async function decodeParquetGeometryShapes(data: ArrayBuffer, options?: M
   return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, true, options);
 }
 
+function toArrowTableLike(
+  table: { getChild(name: string): { toArray(): unknown; get(index: number): unknown } | null },
+): ArrowTableLike {
+  return {
+    getChild(name: string) {
+      const col = table.getChild(name);
+      if (!col) return null;
+      return {
+        toArray: () => col.toArray() as ArrayLike<number>,
+        get: (index: number) => col.get(index),
+      };
+    },
+  };
+}
+
 /** The three tables of one flat geometry blob, as Arrow tables. */
 export interface FlatTables {
   meshArrow: ArrowTableLike;
@@ -151,9 +166,9 @@ export async function readFlatTables(data: ArrayBuffer): Promise<FlatTables> {
   // here mirrors what the rest of server-client does.
   const arrow = await import('apache-arrow');
 
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
+  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
+  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
   return { meshArrow, vertexArrow, indexArrow };
 }
 
@@ -254,11 +269,11 @@ export async function decodeOptimizedParquetGeometry(
   const indexTable = parquet.readParquet(indexData);
 
   // Convert to Arrow
-  const instanceArrow = arrow.tableFromIPC(instanceTable.intoIPCStream());
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const materialArrow = arrow.tableFromIPC(materialTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  const instanceArrow = toArrowTableLike(arrow.tableFromIPC(instanceTable.intoIPCStream()));
+  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
+  const materialArrow = toArrowTableLike(arrow.tableFromIPC(materialTable.intoIPCStream()));
+  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
+  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
 
   // As above: the column contract lives in `parquet-tables.ts`.
   return buildMeshesFromOptimizedTables({

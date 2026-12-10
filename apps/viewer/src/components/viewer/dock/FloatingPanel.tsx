@@ -183,13 +183,18 @@ export function FloatingPanel({
   );
 
   return (
-    <div
+    // Pointer-down raises floating panel z-order; keyboard focus handles activation independently.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <section
       ref={ref}
+      aria-label={title}
       style={{ ...computeFloatingPanelStyle(panel, bounds, area), zIndex }}
       onMouseDown={onFocus}
       className="absolute pointer-events-auto flex flex-col border border-foreground bg-background overflow-hidden"
     >
       {/* Title bar — drag handle + dock controls */}
+      {/* Pointer-drag bar contains its own focusable buttons for dock/snap/close actions. */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div
         onMouseDown={onDragStart}
         className="flex items-center gap-1 px-2 h-8 shrink-0 border-b border-border bg-muted cursor-move select-none"
@@ -230,6 +235,8 @@ export function FloatingPanel({
       <div className="flex-1 min-h-0 overflow-hidden">{children}</div>
 
       {/* Resize affordance */}
+      {/* Pointer-only floating panel edge resize handle; panels remain snap-resizable via titlebar buttons. */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
       <div
         onMouseDown={onResizeStart}
         className={cn(
@@ -243,6 +250,6 @@ export function FloatingPanel({
                 : 'bottom-0 right-0 h-3 w-3 cursor-nwse-resize',
         )}
       />
-    </div>
+    </section>
   );
 }

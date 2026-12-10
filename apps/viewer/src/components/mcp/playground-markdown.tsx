@@ -20,8 +20,8 @@ export const MARKDOWN_COMPONENTS: Components = {
   ul: (props) => <ul className="my-1.5 ml-4 list-disc space-y-0.5" {...props} />,
   ol: (props) => <ol className="my-1.5 ml-4 list-decimal space-y-0.5" {...props} />,
   li: (props) => <li className="leading-snug" {...props} />,
-  strong: (props) => <strong className="font-semibold text-white" {...props} />,
-  em: (props) => <em className="italic text-white/95" {...props} />,
+  strong: (props) => <strong className="font-semibold text-scrim-foreground" {...props} />,
+  em: (props) => <em className="italic text-scrim-foreground/95" {...props} />,
   a: ({ children, ...props }) => (
     <a className="text-[#d6ff3f] underline-offset-2 hover:underline" target="_blank" rel="noreferrer" {...props}>{children}</a>
   ),
@@ -46,7 +46,7 @@ export const MARKDOWN_COMPONENTS: Components = {
     return (
       <code
         className={cn(
-          'rounded bg-white/10 px-1 py-0.5 text-xs text-[#d6ff3f]',
+          'rounded bg-scrim-foreground/10 px-1 py-0.5 text-xs text-[#d6ff3f]',
           cls,
         )}
         style={{ fontFamily: '"JetBrains Mono", monospace' }}
@@ -57,15 +57,15 @@ export const MARKDOWN_COMPONENTS: Components = {
     );
   },
   pre: (props) => (
-    <pre className="my-2 overflow-x-auto rounded bg-black/40 p-3 text-xs leading-snug" style={{ fontFamily: '"JetBrains Mono", monospace' }} {...props} />
+    <pre className="my-2 overflow-x-auto rounded bg-scrim/40 p-3 text-xs leading-snug" style={{ fontFamily: '"JetBrains Mono", monospace' }} {...props} />
   ),
-  table: (props) => <div className="my-2 overflow-x-auto rounded border border-white/10">
+  table: (props) => <div className="my-2 overflow-x-auto rounded border border-scrim-foreground/10">
     <table className="w-full border-collapse text-xs" {...props} />
   </div>,
-  thead: (props) => <thead className="bg-white/[0.04]" {...props} />,
-  th: (props) => <th className="border-b border-white/10 px-2.5 py-1.5 text-left text-2xs uppercase tracking-[0.18em] text-white/70"
+  thead: (props) => <thead className="bg-scrim-foreground/5" {...props} />,
+  th: (props) => <th className="border-b border-scrim-foreground/10 px-2.5 py-1.5 text-left text-2xs uppercase tracking-widest text-scrim-foreground/70"
     style={{ fontFamily: '"JetBrains Mono", monospace' }} {...props} />,
-  td: (props) => <td className="border-b border-white/5 px-2.5 py-1.5 align-top" {...props} />,
-  blockquote: (props) => <blockquote className="my-2 border-l-2 border-white/20 pl-3 italic text-white/70" {...props} />,
-  hr: (props) => <hr className="my-3 border-white/10" {...props} />,
+  td: (props) => <td className="border-b border-scrim-foreground/5 px-2.5 py-1.5 align-top" {...props} />,
+  blockquote: (props) => <blockquote className="my-2 border-l-2 border-scrim-foreground/20 pl-3 italic text-scrim-foreground/70" {...props} />,
+  hr: (props) => <hr className="my-3 border-scrim-foreground/10" {...props} />,
 };

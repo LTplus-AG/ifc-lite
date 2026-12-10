@@ -38,15 +38,15 @@ export function InlineDownload({
   }, [savedAt]);
 
   return (
-    <div className="border-t border-white/5 px-3 py-2">
-      <button aria-label={justSaved ? t('mcp.playgroundChat.savedLabel') : download.label}
+    <div className="border-t border-scrim-foreground/5 px-3 py-2">
+      <button type="button" aria-label={justSaved ? t('mcp.playgroundChat.savedLabel') : download.label}
         onClick={() => {
           playgroundFiles.download(download.fileId);
           setSavedAt(Date.now());
         }}
         className={cn(
           'group flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left transition-colors',
-          justSaved ? 'bg-white/10' : 'bg-[#d6ff3f] hover:bg-[#e6ff66]',
+          justSaved ? 'bg-scrim-foreground/10' : 'bg-[#d6ff3f] hover:bg-[#e6ff66]',
         )}
         style={justSaved ? { color: '#d6ff3f' } : { color: '#0a0a0c' }}
       >
@@ -54,7 +54,7 @@ export function InlineDownload({
           <span
             className={cn(
               'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded',
-              justSaved ? 'bg-white/10' : 'bg-black/10',
+              justSaved ? 'bg-scrim-foreground/10' : 'bg-scrim/10',
             )}
           >
             {justSaved ? <Check size={14} strokeWidth={2.6} /> : <Download size={14} strokeWidth={2.4} />}
@@ -67,7 +67,7 @@ export function InlineDownload({
               {justSaved ? t('mcp.playgroundChat.savedLabel') : download.label}
             </span>
             <span
-              className={cn('truncate text-2xs', justSaved ? 'text-white/50' : 'text-black/55')}
+              className={cn('truncate text-2xs', justSaved ? 'text-scrim-foreground/50' : 'text-scrim/55')}
               style={{ fontFamily: '"JetBrains Mono", monospace' }}
             >
               {download.filename} · {formatFileBytes(download.size)}

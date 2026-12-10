@@ -155,7 +155,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
         </label>
       )}
       {value && !loading && !selectedAvailable && needle === '' && (
-        <p className="col-span-2 text-amber-600" role="status">{t('elementFieldPicker.unavailableFieldNotice')}</p>
+        <output className="col-span-2 text-amber-600">{t('elementFieldPicker.unavailableFieldNotice')}</output>
       )}
     </div>
   );

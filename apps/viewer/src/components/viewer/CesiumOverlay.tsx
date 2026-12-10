@@ -66,7 +66,7 @@ export function CesiumOverlay({
   storeyElevations,
   computedIsolatedIds,
 }: CesiumOverlayProps) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(); const tRef = useRef(t); tRef.current = t;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<InstanceType<typeof import('cesium').Viewer> | null>(null);
   /** Published synchronously after construction; retires all async owners (#4807). */
@@ -232,7 +232,7 @@ export function CesiumOverlay({
           if (!customBasemap) {
             // Reachable only if the picker and the stored basemap disagree; the
             // globe would otherwise come up blank with no explanation.
-            setBasemapWarning(t('cesiumGeo.overlay.noCustomBasemapWarning'));
+            setBasemapWarning(tRef.current('cesiumGeo.overlay.noCustomBasemapWarning'));
           } else {
             try {
               const provider = new Cesium.UrlTemplateImageryProvider(
@@ -284,7 +284,7 @@ export function CesiumOverlay({
               console.warn('[CesiumOverlay] Custom basemap unavailable:', e);
               // Same effect, same hole: the constructor can throw after a
               // teardown that already cleared the banner.
-              if (!cancelled) setBasemapWarning(t('cesiumGeo.overlay.customBasemapUnavailable'));
+              if (!cancelled) setBasemapWarning(tRef.current('cesiumGeo.overlay.customBasemapUnavailable'));
             }
           }
         } else if (dataSource === 'custom-3dtiles') {
@@ -299,7 +299,7 @@ export function CesiumOverlay({
           if (!customTilesetUrl) {
             // Reachable only if the picker and the stored URL disagree; the
             // globe would otherwise come up blank with no explanation.
-            setBasemapWarning(t('cesiumGeo.overlay.noCustomTilesetWarning'));
+            setBasemapWarning(tRef.current('cesiumGeo.overlay.noCustomTilesetWarning'));
           } else {
             try {
               const tileset = await Cesium.Cesium3DTileset.fromUrl(customTilesetUrl);
@@ -368,7 +368,7 @@ export function CesiumOverlay({
       } catch (err) {
         if (!cancelled) {
           console.error('[CesiumOverlay] Init failed:', err);
-          setError(err instanceof Error ? err.message : t('cesiumGeo.overlay.initFailed'));
+          setError(err instanceof Error ? err.message : tRef.current('cesiumGeo.overlay.initFailed'));
           setStatus('error');
         }
       }
@@ -473,7 +473,7 @@ export function CesiumOverlay({
               </HudChip>
             )}
             {basemapWarning && (
-              <HudChip role="status" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
+              <HudChip as="output" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
                 {basemapWarning}
               </HudChip>
             )}

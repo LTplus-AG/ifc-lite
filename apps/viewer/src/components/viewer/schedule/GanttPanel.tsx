@@ -248,7 +248,10 @@ export function GanttPanel() {
   };
 
   return (
-    <div
+    // Panel-scoped keyboard undo/redo shortcut container; interactive children own focus.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <section
+      aria-label={t('workspacePanels.bottom.gantt')}
       className="h-full w-full flex flex-col overflow-hidden bg-background outline-none"
       tabIndex={-1}
       onKeyDown={onPanelKeyDown}
@@ -363,6 +366,6 @@ export function GanttPanel() {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

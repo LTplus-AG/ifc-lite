@@ -17,27 +17,32 @@ import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display
  * for existing call sites and tests.
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react';
-import { X, Trash2, PenLine, Undo, Redo, Check } from 'lucide-react';
+import { useState, useCallback, useRef } from 'react';
+import { X, Trash2, PenLine, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
-import { resolveReassignSchema, isReassignableElement } from '@/lib/ifc-class-reassign';
 import { useViewerStore } from '@/store';
 import { PropertyValueType } from '@ifc-lite/data';
-import type { PropertyValue } from '@ifc-lite/mutations';
-import { useTranslation, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { INLINE_VALUE_TYPES } from './property-editor-options';
 import { PropertyBooleanChoices } from './PropertyBooleanChoices';
-import { overrideInheritedProperty, type InheritedSets } from '@/lib/properties/add-to-property-set';
-
-import { NewPropertyDialog } from './property-editor-new-property-dialog';
-import { AddQuantityDialog } from './property-editor-quantity-dialog';
-import { AddClassificationDialog, AddMaterialDialog } from './property-editor-classification-material-dialogs';
-import { ReassignClassDialog, ReassignBadge } from './property-editor-reassign-dialog';
-// Re-exported so `import { NewPropertyDialog, ... } from './PropertyEditor'` still resolves.
-export { NewPropertyDialog, AddQuantityDialog, AddClassificationDialog, AddMaterialDialog, ReassignClassDialog, ReassignBadge };
+import { overrideInheritedProperty } from '@/lib/properties/add-to-property-set';
+import {
+  detectValueType,
+  formatDisplayValue,
+  formatValue,
+  getTypeNameKey,
+  PARSE_INVALID,
+  parseValue,
+} from './property-editor-values';
+export { getTypeNameKey, PARSE_INVALID, parseValue } from './property-editor-values';
+export { EditToolbar, UndoRedoButtons } from './PropertyEditToolbar';
+export { NewPropertyDialog } from './property-editor-new-property-dialog';
+export { AddQuantityDialog } from './property-editor-quantity-dialog';
+export { AddClassificationDialog, AddMaterialDialog } from './property-editor-classification-material-dialogs';
+export { ReassignClassDialog, ReassignBadge } from './property-editor-reassign-dialog';
 
 // ── Edit-deck button styling ────────────────────────────────────────────────
 // Data-enrichment actions (Property / Quantity / Classification / Material)
@@ -45,7 +50,7 @@ export { NewPropertyDialog, AddQuantityDialog, AddClassificationDialog, AddMater
 // tooltip, compact enough to leave room for the headline action. Exported:
 // the four dialog files above render this same trigger style.
 export const EDIT_TOOL_CLS =
-  'h-7 w-8 rounded-none border-0 bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-indigo-500/10 hover:text-indigo-600 focus-visible:bg-indigo-500/10 dark:hover:bg-indigo-400/15 dark:hover:text-indigo-300';
+  'h-7 w-8 rounded-none border-0 bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-active-surface hover:text-active focus-visible:bg-active-surface';
 
 interface PropertyEditorProps {
   modelId: string;
@@ -90,18 +95,19 @@ export function PropertyEditor({
   const [valueType, setValueType] = useState<PropertyValueType>(detectValueType(currentValue, currentType));
   const [isEditing, setIsEditing] = useState(false);
   const [showScopeConfirm, setShowScopeConfirm] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const focusedEditRef = useRef(false);
+  const editInputRef = useCallback((node: HTMLInputElement | null) => {
+    if (node && !focusedEditRef.current) {
+      focusedEditRef.current = true;
+      node.focus();
+      node.select();
+    } else if (!node) {
+      focusedEditRef.current = false;
+    }
+  }, []);
   const initialValue = formatValue(currentValue);
   const initialType = detectValueType(currentValue, currentType);
   const isUnchanged = valueType === initialType && (value === initialValue || parseValue(value, valueType) === currentValue); // '1.50' is 1.5
-
-  // Focus input when entering edit mode
-  useEffect(() => {
-    if (isEditing && inputRef.current) {
-      inputRef.current.focus();
-      inputRef.current.select();
-    }
-  }, [isEditing]);
 
   const commitSave = useCallback(() => {
     const parsedValue = parseValue(value, valueType);
@@ -211,7 +217,7 @@ export function PropertyEditor({
           }} />
         ) : (
           <Input
-            ref={inputRef}
+            ref={editInputRef}
             aria-label={propName}
             value={value}
             onChange={(e) => {
@@ -236,7 +242,7 @@ export function PropertyEditor({
         </IconButton>
         <IconButton
           label={t('propertyEditor.inline.cancel')}
-          className="h-6 w-6 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          className="h-6 w-6 hover:bg-muted"
           onClick={handleCancel}
         >
           <X className="h-3.5 w-3.5 text-muted-foreground" />
@@ -275,7 +281,7 @@ export function PropertyEditor({
       </div>
 
       {showScopeConfirm && editScope && (
-        <div className="border border-indigo-200 dark:border-indigo-800/60 bg-card/75 px-2.5 py-2 text-2xs">
+        <div className="border border-active-border/50 bg-card/75 px-2.5 py-2 text-2xs">
           <div className="font-medium text-foreground">
             {editScope.mode === 'type'
               ? t('propertyEditor.inline.scopeType', { typeEntityName: editScope.typeEntityName })
@@ -288,7 +294,7 @@ export function PropertyEditor({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 rounded-none border-indigo-300 text-2xs uppercase tracking-wide hover:bg-indigo-50 dark:border-indigo-700 dark:hover:bg-indigo-950/30"
+              className="h-6 rounded-none border-active-border text-2xs uppercase tracking-wide hover:bg-active-surface"
               onClick={commitSave}
             >
               {t('propertyEditor.inline.applyToType')}
@@ -311,267 +317,4 @@ export function PropertyEditor({
       )}
     </div>
   );
-}
-
-
-// ============================================================================
-// Edit Toolbar (combines all add actions)
-// ============================================================================
-
-interface EditToolbarProps {
-  modelId: string;
-  entityId: number;
-  entityType: string;
-  existingPsets: string[];
-  existingQtos?: string[];
-  schemaVersion?: string;
-  inheritedFrom?: InheritedSets | null;
-}
-
-/**
- * Edit mode toolbar with dropdown for adding properties, classifications, materials, and quantities.
- * Schema-aware: filters available property/quantity sets based on entity type.
- */
-export function EditToolbar({ modelId, entityId, entityType, existingPsets, existingQtos, schemaVersion, inheritedFrom }: EditToolbarProps) {
-  // Reassign is only meaningful for occurrence building elements — not type
-  // entities, spaces, or materials.
-  const canReassign = isReassignableElement(resolveReassignSchema(schemaVersion), entityType);
-  return (
-    <div className="panel-container relative -mx-3 -mt-3 mb-3 flex flex-col gap-2 border-b border-border bg-gradient-to-b from-zinc-50/80 to-transparent px-3 pb-2.5 pt-3 dark:from-zinc-900/50">
-      {/* live-edit accent hairline */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/50 to-transparent"
-      />
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Data-enrichment cluster — one segmented control of icon keys */}
-          <div className="inline-flex items-center overflow-hidden rounded-md bg-card shadow-sm ring-1 ring-zinc-200 divide-x divide-border dark:ring-zinc-700">
-            <NewPropertyDialog
-              modelId={modelId}
-              entityId={entityId}
-              entityType={entityType}
-              existingPsets={existingPsets}
-              schemaVersion={schemaVersion}
-              inheritedFrom={inheritedFrom}
-            />
-            <AddQuantityDialog
-              modelId={modelId}
-              entityId={entityId}
-              entityType={entityType}
-              existingQtos={existingQtos ?? []}
-            />
-            <AddClassificationDialog
-              modelId={modelId}
-              entityId={entityId}
-              entityType={entityType}
-            />
-            <AddMaterialDialog
-              modelId={modelId}
-              entityId={entityId}
-              entityType={entityType}
-            />
-          </div>
-          {/* Structural transform — elevated accent action */}
-          {canReassign && (
-            <ReassignClassDialog
-              modelId={modelId}
-              entityId={entityId}
-              entityType={entityType}
-              schemaVersion={schemaVersion}
-            />
-          )}
-        </div>
-        <UndoRedoButtons modelId={modelId} />
-      </div>
-      {canReassign && <ReassignBadge modelId={modelId} entityId={entityId} entityType={entityType} />}
-    </div>
-  );
-}
-
-// ============================================================================
-// Undo/Redo
-// ============================================================================
-
-interface UndoRedoButtonsProps {
-  modelId: string;
-}
-
-/**
- * Undo/Redo buttons for property mutations
- */
-export function UndoRedoButtons({ modelId }: UndoRedoButtonsProps) {
-  const { t } = useTranslation();
-  const canUndo = useViewerStore((s) => s.canUndo);
-  const canRedo = useViewerStore((s) => s.canRedo);
-  const undo = useViewerStore((s) => s.undo);
-  const redo = useViewerStore((s) => s.redo);
-
-  // Normalize model ID for legacy models
-  let normalizedModelId = modelId;
-  if (modelId === 'legacy') {
-    normalizedModelId = '__legacy__';
-  }
-
-  const handleUndo = useCallback(() => {
-    undo(normalizedModelId);
-  }, [normalizedModelId, undo]);
-
-  const handleRedo = useCallback(() => {
-    redo(normalizedModelId);
-  }, [normalizedModelId, redo]);
-
-  return (
-    <div className="flex items-center gap-1">
-      <IconButton
-        label={t('common.undo')}
-        className="h-7 w-7"
-        onClick={handleUndo}
-        disabled={!canUndo(normalizedModelId)}
-      >
-        <Undo className="h-4 w-4" />
-      </IconButton>
-      <IconButton
-        label={t('propertyEditor.history.redo')}
-        className="h-7 w-7"
-        onClick={handleRedo}
-        disabled={!canRedo(normalizedModelId)}
-      >
-        <Redo className="h-4 w-4" />
-      </IconButton>
-    </div>
-  );
-}
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/**
- * Extract the raw value from typed IFC values.
- * Handles: arrays like [IFCLABEL, value], strings like "IFCLABEL,value"
- */
-function extractRawValue(value: unknown): unknown {
-  if (value === null || value === undefined) return value;
-
-  // Handle typed value arrays [IFCTYPENAME, actualValue]
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && value[0].toUpperCase().startsWith('IFC')) {
-    return value[1];
-  }
-
-  // Handle string format "IFCTYPENAME,actualValue"
-  if (typeof value === 'string') {
-    const match = value.match(/^(IFC[A-Z0-9_]+),(.*)$/i);
-    if (match) {
-      return match[2]; // Return just the value part
-    }
-  }
-
-  return value;
-}
-
-function formatValue(value: unknown): string {
-  const raw = extractRawValue(value);
-  if (raw === null || raw === undefined) return '';
-  if (typeof raw === 'boolean') return raw ? 'true' : 'false';
-  if (typeof raw === 'number') return raw.toString();
-  if (Array.isArray(raw)) return JSON.stringify(raw);
-  return String(raw);
-}
-
-function formatDisplayValue(value: unknown, t: (key: TranslationKey) => string): string {
-  const raw = extractRawValue(value);
-  if (raw === null || raw === undefined) return '\u2014';
-  if (typeof raw === 'boolean') {
-    return raw ? t('propertyEditor.inline.true') : t('propertyEditor.inline.false');
-  }
-  if (typeof raw === 'number') {
-    return Number.isInteger(raw)
-      ? raw.toLocaleString()
-      : raw.toLocaleString(undefined, { maximumFractionDigits: 6 });
-  }
-  if (Array.isArray(raw)) return JSON.stringify(raw);
-
-  // Handle boolean strings (STEP enum format)
-  const strVal = String(raw);
-  const upper = strVal.toUpperCase();
-  if (upper === '.T.') return t('propertyEditor.inline.true');
-  if (upper === '.F.') return t('propertyEditor.inline.false');
-  if (upper === '.U.') return t('common.unknown');
-  return strVal;
-}
-
-function detectValueType(value: unknown, fallback: PropertyValueType): PropertyValueType {
-  // First check if it's a typed value and extract the type
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string') {
-    const typeName = value[0].toUpperCase();
-    if (typeName === 'IFCBOOLEAN' || typeName === 'IFCLOGICAL') return PropertyValueType.Boolean;
-    if (typeName === 'IFCREAL') return PropertyValueType.Real;
-    if (typeName === 'IFCINTEGER') return PropertyValueType.Integer;
-    if (typeName === 'IFCIDENTIFIER') return PropertyValueType.Identifier;
-    if (typeName === 'IFCLABEL') return PropertyValueType.Label;
-    if (typeName === 'IFCTEXT') return PropertyValueType.String;
-  }
-
-  // Check string format "IFCTYPE,value"
-  if (typeof value === 'string') {
-    const match = value.match(/^(IFC[A-Z0-9_]+),/i);
-    if (match) {
-      const typeName = match[1].toUpperCase();
-      if (typeName === 'IFCBOOLEAN' || typeName === 'IFCLOGICAL') return PropertyValueType.Boolean;
-      if (typeName === 'IFCREAL') return PropertyValueType.Real;
-      if (typeName === 'IFCINTEGER') return PropertyValueType.Integer;
-      if (typeName === 'IFCIDENTIFIER') return PropertyValueType.Identifier;
-      if (typeName === 'IFCLABEL') return PropertyValueType.Label;
-      if (typeName === 'IFCTEXT') return PropertyValueType.String;
-    }
-
-    // Check for boolean enum values
-    const upper = value.toUpperCase();
-    if (upper === '.T.' || upper === '.F.' || upper === '.U.') {
-      return PropertyValueType.Boolean;
-    }
-  }
-
-  // Check raw value type
-  const raw = extractRawValue(value);
-  if (typeof raw === 'boolean') return PropertyValueType.Boolean;
-  if (typeof raw === 'number') {
-    return Number.isInteger(raw) ? PropertyValueType.Integer : PropertyValueType.Real;
-  }
-
-  return fallback;
-}
-
-export function getTypeNameKey(type: PropertyValueType): TranslationKey {
-  switch (type) {
-    case PropertyValueType.Label: return 'propertyEditor.valueType.label';
-    case PropertyValueType.Identifier: return 'propertyEditor.valueType.identifier';
-    case PropertyValueType.Real: return 'propertyEditor.valueType.real';
-    case PropertyValueType.Integer: return 'propertyEditor.valueType.integer';
-    case PropertyValueType.Boolean: return 'propertyEditor.valueType.boolean';
-    case PropertyValueType.Logical: return 'propertyEditor.valueType.logical';
-    default: return 'propertyEditor.valueType.string';
-  }
-}
-
-/** Sentinel: a Real/Integer {@link parseValue} input isn't a number at all — callers must refuse the save. */
-export const PARSE_INVALID = Symbol('property-editor-parse-invalid');
-
-export function parseValue(value: string, type: PropertyValueType): PropertyValue | typeof PARSE_INVALID {
-  switch (type) {
-    // Empty = unset → null for both, matching Boolean/Logical below.
-    case PropertyValueType.Real:
-      return value === '' ? null : (Number.isNaN(parseFloat(value)) ? PARSE_INVALID : parseFloat(value));
-    case PropertyValueType.Integer:
-      return value === '' ? null : (Number.isNaN(parseInt(value, 10)) ? PARSE_INVALID : parseInt(value, 10));
-    case PropertyValueType.Boolean:
-    case PropertyValueType.Logical:
-      // Empty = unset → null (encodes to the table's 255 sentinel, serialises
-      // to `$`). Only an explicit choice writes a concrete boolean.
-      if (value === '') return null;
-      return value.toLowerCase() === 'true';
-    default:
-      return value;
-  }
 }

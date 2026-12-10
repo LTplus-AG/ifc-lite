@@ -85,6 +85,9 @@ export async function verifyFileStripeHashes(
   isCancelled: () => boolean = () => false,
   maxChecks = MAX_WARM_REVALIDATE_STRIPES,
 ): Promise<StripeRevalidationResult> {
+  if (!Number.isFinite(maxChecks) || Math.floor(maxChecks) < 1) {
+    throw new RangeError(`verifyFileStripeHashes: maxChecks must be >= 1, got ${maxChecks}`);
+  }
   if (!Number.isFinite(file.size) || file.size < 0) {
     return {
       ok: false,

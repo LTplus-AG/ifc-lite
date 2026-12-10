@@ -216,6 +216,11 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
     assert.equal(badSize.ok, false);
     assert.equal(badSize.reason, 'count_mismatch');
 
+    // Regression (#13206): maxChecks=0 or NaN on a non-empty file must reject rather than returning ok with 0 checks.
+    const oneByte = new Blob([new Uint8Array([42])]);
+    await assert.rejects(() => verifyFileStripeHashes(oneByte, ['0000000000000000'], () => false, 0), RangeError);
+    await assert.rejects(() => verifyFileStripeHashes(oneByte, ['0000000000000000'], () => false, Number.NaN), RangeError);
+
     // Cancellation halts verification cleanly.
     const cancelled = await verifyFileStripeHashes(makeVirtualBlob(), hashes, () => true);
     assert.deepEqual(cancelled, { ok: false, reason: 'cancelled' });

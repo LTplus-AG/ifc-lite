@@ -196,12 +196,38 @@ END-ISO-10303-21;
     let surf_flags = u32::from_le_bytes(records[2].4[0..4].try_into().unwrap());
     assert_ne!(surf_flags & 2, 0, "surface sweep emits precomputed u/v axes");
 
-    // Un-rebased far-world swept disk (5000 km from origin, r=0.1m) must fall back to CPU.
+    // Un-rebased far-world swept disk AND parametric extrusion (5000 km from origin) must fall back to CPU.
     let far_router = GeometryRouter::with_scale_and_rtc(1.0, (-5_000_000.0, 0.0, 0.0));
     let mut far_writer = GpuParametricWriter::new();
     let pipe = decoder.decode_by_id(16).unwrap();
     assert!(!far_router.try_extract_gpu_parametric_element(
         &pipe, &mut decoder, &|_| [1.0; 4], &|_| false, &mut far_writer,
+    ));
+    let rect_ifc = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('far.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.2,2.0);
+#11=IFCEXTRUDEDAREASOLID(#10,#4,#2,3.0);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCCOLUMN('9999',$,'FarCol',$,$,#5,#13,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let mut far_dec = EntityDecoder::new(rect_ifc);
+    let far_col = far_dec.decode_by_id(14).unwrap();
+    assert!(!far_router.try_extract_gpu_parametric_element(
+        &far_col, &mut far_dec, &|_| [1.0; 4], &|_| false, &mut far_writer,
     ));
     assert_eq!(far_writer.item_count(), 0);
 }

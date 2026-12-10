@@ -178,7 +178,15 @@ impl IfcAPI {
             || setup.opts.geometry_hash.is_some()
             || matches!(
                 ifc_type,
-                IfcType::IfcAlignment | IfcType::IfcAnnotation | IfcType::IfcWindow | IfcType::IfcDoor
+                IfcType::IfcAlignment
+                    | IfcType::IfcAnnotation
+                    | IfcType::IfcWindow
+                    | IfcType::IfcDoor
+                    | IfcType::IfcSpace
+                    | IfcType::IfcSpatialZone
+                    | IfcType::IfcOpeningElement
+                    | IfcType::IfcVirtualElement
+                    | IfcType::IfcSite
             )
             || setup.router.is_material_layer_sliceable(id)
             || setup.element_material_colors.contains_key(&id)

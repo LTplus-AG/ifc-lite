@@ -29,6 +29,13 @@ import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
+import { getGlobalRenderer } from '@/hooks/useBCF';
+
+function canUseClashWorkerPool(): boolean {
+  if (typeof Worker === 'undefined') return false;
+  const scene = getGlobalRenderer()?.getScene();
+  return typeof scene?.getInstancedClashSnapshot === 'function';
+}
 
 /** Run refusals this module reports through clashError, each with its clashErrorKind (#10871). */
 const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.';
@@ -90,7 +97,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   };
   const run = async (
     /** The rules, or how to build them from the gathered elements (explicit members); a build may throw HostClashRuleRefusal. */
-    rulesOrBuild: ClashRule[] | ((elements: ClashElement[]) => ClashRule[]),
+    rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<Pick<ClashElement, 'model' | 'key' | 'ref' | 'tag'>>) => ClashRule[]),
     tagInputs: ClashModelTagInputs | null = null,
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
@@ -112,6 +119,48 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
+
+      if (canUseClashWorkerPool()) {
+        const { runClashWithWorkers } = await import('@/lib/clash/clash-worker-runner');
+        if (!owns()) return;
+        const workerOut = await runClashWithWorkers({
+          rulesOrBuild,
+          tolerance: state.clashTolerance,
+          signal: abortController.signal,
+          onProgress: (p) => {
+            if (owns()) useViewerStore.getState().setClashProgress(p);
+          },
+        });
+        if (!owns()) return;
+        if (!workerOut) {
+          state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+          return;
+        }
+        guard.track(workerOut.federationIdentity);
+        elementsByIdentity.current = new Map();
+        const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
+          exclusions: new Set<string>(),
+          tagInputs,
+          presets,
+          rules: workerOut.rules,
+          elementTypes: workerOut.elementTypes,
+        };
+        Object.defineProperty(hostInputs, 'exclusions', {
+          enumerable: true,
+          configurable: true,
+          get: () => workerOut.exclusions.toLegacyExclusionSet(),
+        });
+        if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs)) return;
+        rememberModelTagInputs(workerOut.result, tagInputs);
+        state.setClashSelectedId(null);
+        posthog.capture('clash_detection_run', {
+          clash_count: workerOut.result.clashes.length,
+          rule_count: workerOut.rules.length,
+          mode: request?.kind === 'host' ? 'host' : state.clashMode,
+        });
+        return;
+      }
+
       const { elements, exclusions, federationIdentity } = gatherElements();
       guard.track(federationIdentity);
       if (elements.length === 0) {
@@ -141,6 +190,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof HostClashRuleRefusal) {
         state.setClashError(err.message, err.kind);
         return;
@@ -232,6 +282,45 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
+      if (canUseClashWorkerPool()) {
+        const { runDuplicatesWithWorkers } = await import('@/lib/clash/clash-duplicates-worker');
+        if (!owns()) return;
+        const workerOut = await runDuplicatesWithWorkers({
+          positionTolerance: state.clashDuplicateTolerance,
+          signal: abortController.signal,
+          onProgress: (p) => {
+            if (owns()) useViewerStore.getState().setClashProgress(p);
+          },
+        });
+        if (!owns()) return;
+        if (!workerOut) {
+          state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+          return;
+        }
+        guard.track(workerOut.federationIdentity);
+        elementsByIdentity.current = new Map();
+        const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
+          exclusions: new Set<string>(),
+          tagInputs: null,
+          presets: [],
+          rules: [],
+          elementTypes: workerOut.elementTypes,
+        };
+        Object.defineProperty(hostInputs, 'exclusions', {
+          enumerable: true,
+          configurable: true,
+          get: () => workerOut.exclusions.toLegacyExclusionSet(),
+        });
+        if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs)) return;
+        const sets = groupDuplicateSets(workerOut.result);
+        state.setClashGroups(sets);
+        state.setClashSelectedId(null);
+        posthog.capture('clash_duplicate_scan', {
+          duplicate_count: sets.length,
+          pair_count: workerOut.result.clashes.length,
+        });
+        return;
+      }
       const { elements, exclusions, federationIdentity } = gatherElements();
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -251,6 +340,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       console.error('[clash] duplicate scan failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_duplicates', ...errorCaptureProps(err) });

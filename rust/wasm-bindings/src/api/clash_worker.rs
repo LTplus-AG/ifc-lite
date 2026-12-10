@@ -65,6 +65,7 @@ impl ClashBroadCursor {
                 group_b.as_deref(),
                 margin,
                 limit,
+                false,
             ),
         }
     }

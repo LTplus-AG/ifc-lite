@@ -464,21 +464,20 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
    * only its VISIBLE members are shown and empty groups are dropped; the pairs
    * inside are never removed, only re-organized (issue #groupClashes-ui).
    */
+  const visibleIdSet = useMemo(() => new Set(visibleClashes.map((c) => c.id)), [visibleClashes]);
+  const issueCount = useMemo(() => {
+    if (!groups) return 0;
+    let n = 0;
+    for (const g of groups) if (g.members.some((m) => visibleIdSet.has(m.id))) n += 1;
+    return n;
+  }, [groups, visibleIdSet]);
   const issueSections = useMemo<ClashSection[]>(() => {
-    if (!groups) return [] as ClashSection[];
-    const visibleIds = new Set(visibleClashes.map((c) => c.id));
-    return groups
-      .map((g) => ({
-        key: g.id,
-        label: g.title,
-        color: SEVERITY[g.severity].color,
-        items: sortClashes(
-          g.members.filter((m) => visibleIds.has(m.id)),
-          sortBy,
-        ),
-      }))
-      .filter((s) => s.items.length > 0);
-  }, [groups, visibleClashes, sortBy]);
+    if (!groups || effectiveResultView !== 'issues') return [] as ClashSection[];
+    return groups.map((g) => ({
+      key: g.id, label: g.title, color: SEVERITY[g.severity].color,
+      items: sortClashes(g.members.filter((m) => visibleIdSet.has(m.id)), sortBy),
+    })).filter((s) => s.items.length > 0);
+  }, [groups, effectiveResultView, visibleIdSet, sortBy]);
 
   const showManualGroups = useCallback(() => setResultView('groups'), []);
   const {
@@ -499,10 +498,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
   const total = result?.summary.total ?? 0;
   const shown = visibleClashes.length;
-  // Filter-aware: `groups.length` would count clusters that the touching/status
-  // filters have emptied out, so the header would say "2 issues" while the list
-  // below (built from the same `issueSections`) renders only 1.
-  const issueCount = issueSections.length;
   const bySeverity = result?.summary.bySeverity;
 
   // Case (c) from the clash-matrix design: "0 clashes" because no rule matched

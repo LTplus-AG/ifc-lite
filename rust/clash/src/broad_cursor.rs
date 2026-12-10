@@ -8,6 +8,8 @@
 //! `maxCandidatePairs` accounting) without ever materializing all candidate
 //! pairs into memory at once.
 
+use std::collections::HashSet;
+
 use crate::aabb::Aabb;
 use crate::bvh::Bvh;
 
@@ -39,6 +41,7 @@ pub struct BroadPhaseCursor {
     hit_pos: usize,
     emitted_total: usize,
     done: bool,
+    dedup_cross: Option<HashSet<(u32, u32)>>,
 }
 
 impl BroadPhaseCursor {
@@ -47,6 +50,10 @@ impl BroadPhaseCursor {
     /// `object_ids`: optional dense IDs per element (`same_object(a, b)` iff
     /// `object_ids[a] == object_ids[b]`). When omitted, falls back to index
     /// equality (`a == b`).
+    /// `dedup_cross`: when `true` (legacy `ClashSession::run_rule` ABI), deduplicates
+    /// unordered cross-group pairs `(min(a,b), max(a,b))`; when `false` (TS `broad.ts`
+    /// authoritative stream), emits every oriented cross-group hit.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         aabbs_f64: &[f64],
         object_ids: Option<&[u32]>,
@@ -54,6 +61,7 @@ impl BroadPhaseCursor {
         group_b_in: Option<&[u32]>,
         margin: f64,
         max_pairs: usize,
+        dedup_cross: bool,
     ) -> Self {
         let n = aabbs_f64.len() / 6;
         let mut aabbs = Vec::with_capacity(n);
@@ -98,6 +106,7 @@ impl BroadPhaseCursor {
             hit_pos: 0,
             emitted_total: 0,
             done: is_empty,
+            dedup_cross: if dedup_cross && group_b.is_some() { Some(HashSet::new()) } else { None },
         }
     }
 
@@ -161,6 +170,12 @@ impl BroadPhaseCursor {
 
             if self.object_ids[a_global as usize] == self.object_ids[b_global as usize] {
                 continue;
+            }
+            if let Some(seen) = self.dedup_cross.as_mut() {
+                let key = if a_global < b_global { (a_global, b_global) } else { (b_global, a_global) };
+                if !seen.insert(key) {
+                    continue;
+                }
             }
 
             if self.emitted_total < self.max_pairs {

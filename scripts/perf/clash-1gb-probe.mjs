@@ -393,24 +393,24 @@ async function readClashResultSummary(page) {
       h1 ^= 10; h1 = Math.imul(h1, 0x01000193) >>> 0;
     };
     for (const c of clashes) {
-      const bounds = c.bounds ? c.bounds.map(fhex).join(',') : 'none';
+      const boundsArr = c.bounds?.min && c.bounds?.max ? [...c.bounds.min, ...c.bounds.max] : null;
+      const bounds = boundsArr ? boundsArr.map(fhex).join(',') : 'none';
       const pt = c.point ? c.point.map(fhex).join(',') : 'none';
       feed([
-        c.id, c.ruleId ?? '', c.status, c.severity, c.distanceKind ?? '',
-        c.elementA?.model ?? '', c.elementA?.key ?? '', String(c.elementA?.ref ?? ''),
-        c.elementB?.model ?? '', c.elementB?.key ?? '', String(c.elementB?.ref ?? ''),
+        c.id, c.rule ?? '', c.status, c.severity, c.distanceKind ?? '',
+        c.a?.model ?? '', c.a?.key ?? '', String(c.a?.ref ?? ''),
+        c.b?.model ?? '', c.b?.key ?? '', String(c.b?.ref ?? ''),
         fhex(c.distance), fhex(c.depthFloor), pt, bounds,
       ].join('|'));
     }
     const coverageSummary = (res.ruleCoverage ?? []).map((cov) => ({
-      ruleId: cov.ruleId,
+      rule: cov.rule,
       candidatesExamined: cov.candidatesExamined ?? 0,
-      candidatesDropped: cov.candidatesDropped ?? 0,
-      matchedA: cov.matchedKeysA?.length ?? cov.matchedCountA ?? 0,
-      matchedB: cov.matchedKeysB?.length ?? cov.matchedCountB ?? 0,
+      matchedA: cov.matchedA ?? 0,
+      matchedB: cov.matchedB ?? null,
     }));
     for (const cov of coverageSummary) {
-      feed(`COV|${cov.ruleId}|${cov.candidatesExamined}|${cov.candidatesDropped}|${cov.matchedA}|${cov.matchedB}`);
+      feed(`COV|${cov.rule}|${cov.candidatesExamined}|${cov.matchedA}|${cov.matchedB ?? 'null'}`);
     }
     const candidatesExamined = coverageSummary.reduce((a, c) => a + c.candidatesExamined, 0);
     return {
@@ -845,6 +845,37 @@ export async function runClashProbe(opts) {
 
     const loadOutcome = await loadPromise;
     await dialogWatch;
+    // On 1 GB+ models, GPU scene finalization / instanced shard draining can exceed
+    // viewer-load-probe's 15s SCENE_SETTLE_CAP_MS even though the load succeeded; wait
+    // up to 90s for `__ifc_lite_scene_settled__()` (or store `models.size >= 1 && !loading`).
+    if (!loadOutcome.ok && /scene never settled/i.test(loadOutcome.error ?? '')) {
+      const settleDeadline = Date.now() + 90_000;
+      let settledLate = false;
+      while (Date.now() < settleDeadline && !events.crashed && !events.closed) {
+        const st = await page.evaluate(() => {
+          const s = globalThis.__ifc_lite_viewer_store__?.getState();
+          const models = [...(s?.models?.values?.() ?? [])];
+          const hook = globalThis.__ifc_lite_scene_settled__;
+          const sceneSettled = typeof hook === 'function' ? Boolean(hook()) : null;
+          return {
+            loading: Boolean(s?.loading),
+            streaming: Boolean(s?.geometryStreamingActive),
+            models: models.length,
+            complete: models.length > 0 && models.every((m) => m.loadState === 'complete' || m.loadState === undefined),
+            sceneSettled,
+          };
+        }).catch(() => null);
+        if (st && !st.loading && !st.streaming && st.complete && (st.sceneSettled === true || (st.sceneSettled === null && result.env?.adapter === null))) {
+          settledLate = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      if (settledLate) {
+        loadOutcome.ok = true;
+        loadOutcome.note = 'settled after 15s cap';
+      }
+    }
     result.load = { ...loadOutcome, wallMs: Date.now() - loadT0 };
     if (!loadOutcome.ok) throw new Error(`Model load failed: ${loadOutcome.error}`);
 

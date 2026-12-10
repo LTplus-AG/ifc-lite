@@ -160,7 +160,7 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
     let obj_ids = [10u32, 10, 20, 30];
     let group_a = [0u32, 1, 2, 3];
 
-    let mut full = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, usize::MAX);
+    let mut full = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, usize::MAX, false);
     let full_page = full.next_page(100);
     assert!(full_page.done);
     // Pairs: (0,2), (0,3), (1,2), (1,3), (2,3) -> 5 pairs (skipping (0,1) same object!)
@@ -168,7 +168,7 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
     assert_eq!(full_page.dropped, 0);
 
     // Paged with page_limit = 2 and max_pairs = 3
-    let mut paged = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, 3);
+    let mut paged = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, 3, false);
     let mut got = Vec::new();
     let mut dropped = 0u32;
     while !paged.is_done() {

@@ -196,7 +196,7 @@ impl ClashSession {
         clearance: f64,
         report_touch: bool,
     ) -> (RuleResult, Vec<Option<f64>>) {
-        let bounded = self.run_rule_bounded(
+        let bounded = self.run_rule_internal(
             group_a,
             group_b,
             mode,
@@ -204,6 +204,7 @@ impl ClashSession {
             clearance,
             report_touch,
             usize::MAX,
+            true,
         );
         (RuleResult { records: bounded.records }, bounded.depth_floors)
     }
@@ -222,6 +223,30 @@ impl ClashSession {
         report_touch: bool,
         max_pairs: usize,
     ) -> BoundedRuleResult {
+        self.run_rule_internal(
+            group_a,
+            group_b,
+            mode,
+            tolerance,
+            clearance,
+            report_touch,
+            max_pairs,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_rule_internal(
+        &self,
+        group_a: &[u32],
+        group_b: Option<&[u32]>,
+        mode: u8,
+        tolerance: f64,
+        clearance: f64,
+        report_touch: bool,
+        max_pairs: usize,
+        dedup_cross: bool,
+    ) -> BoundedRuleResult {
         let is_clearance = mode == 1;
         let margin = tolerance.max(if is_clearance { clearance } else { 0.0 });
 
@@ -232,6 +257,7 @@ impl ClashSession {
             group_b,
             margin,
             max_pairs,
+            dedup_cross,
         );
 
         let mut records = Vec::new();

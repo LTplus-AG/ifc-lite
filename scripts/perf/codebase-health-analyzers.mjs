@@ -62,7 +62,8 @@ function isTestCfgAttr(body) {
 }
 
 /** Blank test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`). */
-export function stripRustCfgTest(strippedCode) {
+export function stripRustCfgTest(rawCode) {
+  const strippedCode = stripComments(rawCode);
   const chars = strippedCode.split('');
   const attrStartRe = /#\s*(!?)\s*\[/g;
   for (let m; (m = attrStartRe.exec(strippedCode)) !== null; ) {
@@ -359,20 +360,26 @@ export function parseKnipReport(rawStdout) {
   if (!report || typeof report !== 'object' || !Array.isArray(report.issues)) {
     throw new Error('knip JSON report missing required `issues` array (schema mismatch)');
   }
-  const unusedFiles = new Set(Array.isArray(report.files) ? report.files : []);
+  if (report.files !== undefined && !Array.isArray(report.files)) {
+    throw new Error('knip JSON report schema mismatch: expected array for `files`');
+  }
+  const unusedFiles = new Set(report.files ?? []);
   const counts = Object.fromEntries([['files', 0], ...KNIP_ITEM_CATEGORIES.map((k) => [k, 0])]);
   const issuesByFile = [];
   for (const item of report.issues) {
-    if (!item || typeof item !== 'object') continue;
-    if (Array.isArray(item.files)) {
+    if (!item || typeof item !== 'object') throw new Error('knip JSON report schema mismatch: non-object issue entry');
+    if (item.files !== undefined && !Array.isArray(item.files)) throw new Error('knip JSON report schema mismatch: expected array for `issues[].files`');
+    if (item.files) {
       for (const f of item.files) {
         const key = typeof f === 'string' ? f : (f?.file ?? f?.path ?? f?.name ?? item.file);
         if (key) unusedFiles.add(key);
       }
     }
-    let itemCount = Array.isArray(item.files) ? item.files.length : 0;
+    let itemCount = item.files ? item.files.length : 0;
     for (const k of KNIP_ITEM_CATEGORIES) {
-      const len = Array.isArray(item[k]) ? item[k].length : 0;
+      const val = item[k];
+      if (val !== undefined && !Array.isArray(val)) throw new Error(`knip JSON report schema mismatch: expected array for \`${k}\``);
+      const len = val ? val.length : 0;
       counts[k] += len;
       itemCount += len;
     }
@@ -380,19 +387,11 @@ export function parseKnipReport(rawStdout) {
   }
   counts.files = unusedFiles.size;
   issuesByFile.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
-  return {
-    counts,
-    totalIssues: Object.values(counts).reduce((a, b) => a + b, 0),
-    topFiles: issuesByFile.slice(0, 15),
-  };
+  return { counts, totalIssues: Object.values(counts).reduce((a, b) => a + b, 0), topFiles: issuesByFile.slice(0, 15) };
 }
 
 export function runKnipSummary(root) {
-  const run = spawnSync('pnpm', ['exec', 'knip', '--reporter', 'json'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const run = spawnSync('pnpm', ['exec', 'knip', '--reporter', 'json'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (run.error) throw new Error(`knip failed: ${run.error.message}`);
   if (run.signal) throw new Error(`knip killed by ${run.signal}`);
   return parseKnipReport(run.stdout);

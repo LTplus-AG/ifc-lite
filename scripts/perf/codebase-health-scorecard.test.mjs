@@ -40,7 +40,7 @@ test('stripRustCfgTest blanks file-level #![cfg(test)] and cfg(all(test, ...))',
   assert.equal((strippedNested.match(/\.unwrap\(/g) ?? []).length, 1);
   assert.doesNotMatch(strippedNested, /fn n/);
 
-  const innerMod = 'fn prod() { Some(1).unwrap(); }\nmod t {\n  #![cfg(test)]\n  fn k() { None::<u8>.unwrap(); }\n}\nfn tail() { Some(2).unwrap(); }\n';
+  const innerMod = 'fn s() -> &\'static str { "}" }\nfn prod() { Some(1).unwrap(); }\nmod t {\n  #![cfg(test)]\n  fn k() { None::<u8>.unwrap(); }\n}\nfn tail() { Some(2).unwrap(); }\n';
   const strippedInner = stripRustCfgTest(innerMod);
   assert.equal((strippedInner.match(/\.unwrap\(/g) ?? []).length, 2);
   assert.doesNotMatch(strippedInner, /fn k/);
@@ -96,6 +96,10 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
     }),
   );
   assert.equal(distinctObjects.counts.files, 2);
+  assert.throws(
+    () => parseKnipReport('{"issues":[{"file":"a.ts","exports":{"x":{}}}]}'),
+    /schema mismatch/,
+  );
 });
 
 test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () => {

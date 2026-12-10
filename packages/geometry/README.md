@@ -177,16 +177,17 @@ every path other than the worker pool, deliver f32 meshes as before.
 `copyMeshShell`, `materializeCompactMesh`, `compactBounds`). Importing it loads neither the wasm
 engine nor the decoder.
 
-## Out-of-core ingest (opt-in)
+## Out-of-core ingest
 
-By default every geometry worker of the pool holds a copy of the source file and its own entity
-index. With `?perf.ooc=1` in the page URL (or `globalThis.__IFC_LITE_OOC = 1` before a load), a
-worker holds neither: it keeps a bounded arena of source records and, before each batch, reads the
-byte ranges that batch's reference closure needs from the shared source buffer, resolved against
-one shared index. A worker's source memory is then an arena that is dropped back to its start
-once a batch leaves it over budget (`?perf.oocBudgetMb`, 192 MiB by default), whatever the file
-size; one batch whose own closure is larger than the budget still grows it past that. Meshes and instancing shards are byte-identical to the default
-path.
+For a contiguous source, out-of-core meshing defaults off. Enable it with `?perf.ooc=1` or
+`globalThis.__IFC_LITE_OOC = 1` before loading. A browser `File` supplied with an empty byte buffer
+defaults to out-of-core ingest. Set `?perf.ooc=0` or `globalThis.__IFC_LITE_OOC = false` to use the
+whole-file path for a `File`. An explicit host `outOfCore` setting takes precedence over either flag.
+
+Each sparse worker reads the ranges needed by its current batch using one shared index. Its
+arena resets before a batch predicted to exceed the configured budget (`?perf.oocBudgetMb`) and
+after a batch that leaves it over budget. Resolving a single batch can grow the arena past the
+budget. Contiguous out-of-core meshing preserves mesh and instancing-shard bytes.
 
 It needs `SharedArrayBuffer` (a cross-origin isolated page), as the worker pool does. The pre-pass
 stays sharded across the pool: each worker scans its byte range from a window of the shared buffer
@@ -198,11 +199,13 @@ those copies are small. A load also stays on the default path when the arena cou
 same output: with `mergeLayers`, with the global instance plan, and for a file that contains
 annotation fill areas or reuses an entity id. A batch whose records cannot all be found after four retries is
 refused, and the pool's usual recovery splits it. The main thread, the parser and the pre-pass
-still hold the file: this lowers the pool's share of a load's memory, not the 2 GiB source limit.
+still hold the contiguous source. With eligible `File` input, shard workers assemble a shared
+block-compressed source for the sparse pre-pass. `?perf.shardScan=0` skips shard scanning on either
+source. A `File` is then read into a shared buffer for the serial pre-pass.
 
-A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore = true`
-(`ProcessParallelOptions.outOfCore`) for the loads it chooses; left unset, the pool reads the global and the URL
-param. `onOutOfCoreDecision(ran)` then hears once per pool load whether it meshed out of core: `false` at the start
+A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore`
+(`ProcessParallelOptions.outOfCore`) for each load. `onOutOfCoreDecision(ran)` then hears once per pool
+load whether it meshed out of core: `false` at the start
 of a load that does not, or the pre-pass scan's outcome (sparse sources, or the whole-file index for a file the
 arena cannot serve).
 

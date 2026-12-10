@@ -137,13 +137,16 @@ describe('Camera.setRotation (absolute orientation)', () => {
     }
   });
 
-  it('clamps an elevation short of the pole to the orbit margin', () => {
+  it('honors near-pole elevations continuously across [-90°, +90°] without a MIN_PHI dead zone', () => {
     const camera = new Camera();
-    const maxElevation = 90 - (CC.MIN_PHI * 180) / Math.PI;
     camera.setRotation(0, 89.9);
-    assert.ok(Math.abs(camera.getRotation().elevation - maxElevation) < 1e-6);
+    assert.ok(Math.abs(camera.getRotation().elevation - 89.9) < 1e-6);
     camera.setRotation(0, -89.9);
-    assert.ok(Math.abs(camera.getRotation().elevation + maxElevation) < 1e-6);
+    assert.ok(Math.abs(camera.getRotation().elevation + 89.9) < 1e-6);
+    camera.setRotation(0, 120);
+    assert.strictEqual(camera.getRotation().elevation, 90);
+    camera.setRotation(0, -120);
+    assert.strictEqual(camera.getRotation().elevation, -90);
   });
 
   it('supersedes an animation already in flight instead of being erased by it', () => {

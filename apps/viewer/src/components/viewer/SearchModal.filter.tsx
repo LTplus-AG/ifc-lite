@@ -560,7 +560,7 @@ export function SearchModalFilter() {
 
         {!searchFilterRunning && limitHit !== null && (
           <span
-            className="rounded bg-amber-100 px-1.5 py-0.5 text-2xs font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+            className="rounded bg-muted px-1.5 py-0.5 text-2xs font-semibold text-foreground"
             title={t('searchModal.filterRun.limitedToTitle')}
           >
             {t('searchModal.filterRun.limitedToBadge', { limit: limitHit.toLocaleString() })}

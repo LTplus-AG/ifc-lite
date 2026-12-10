@@ -45,8 +45,22 @@ export interface QueuePolicy {
      */
     workflowChanges: 'allow' | 'require_maintainer_confirm';
   };
-  queueRef: { prefix: string; requiredChecks: string[]; batchTimeoutMin: number };
-  batching: { maxSize: number; adaptiveBelowFailureRate: number; parallel: number };
+  queueRef: {
+    prefix: string;
+    requiredChecks: string[];
+    batchTimeoutMin: number;
+    /**
+     * Optional (default []: off). Job-name patterns (`*` matches any run of
+     * characters) for the jobs a required aggregate check gates: any one of
+     * them ending `failure` or `timed_out` fails that aggregate, so the queue
+     * acts on it before the aggregate reports (core/plan-fail-fast.ts). Only
+     * jobs whose failure the aggregate turns into its own failure belong here,
+     * never advisory or continue-on-error ones; test/fail-fast-jobs.test.ts
+     * derives the list from test.yml's `needs:` and holds the key to it.
+     */
+    failFastJobs: string[];
+  };
+  batching: { maxSize: number; minSize: number; adaptiveBelowFailureRate: number; parallel: number };
   singletons: { paths: string[] };
   failure: {
     rerunFlakeOnce: boolean;
@@ -211,8 +225,8 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     ['required_pr_checks', 'require_zero_unresolved_threads'],
     ['require_review_posted_at_head', 'viewer_selection_status', 'coderabbit_blocking', 'workflow_changes'],
   );
-  const queueRef = obj(root.queue_ref, '$.queue_ref', ['prefix', 'required_checks', 'batch_timeout_min']);
-  const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel']);
+  const queueRef = obj(root.queue_ref, '$.queue_ref', ['prefix', 'required_checks', 'batch_timeout_min'], ['fail_fast_jobs']);
+  const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel'], ['min_size']);
   const singletons = obj(root.singletons, '$.singletons', ['paths']);
   const failure = obj(
     root.failure,
@@ -251,6 +265,8 @@ export function parsePolicyData(data: unknown): QueuePolicy {
   }
 
   const maxSize = int(batching.max_size, '$.batching.max_size', 1);
+  const minSize = batching.min_size === undefined ? 1 : int(batching.min_size, '$.batching.min_size', 1);
+  if (minSize > maxSize) throw new PolicyError('$.batching.min_size', 'must be <= max_size');
   const weeklyCron = str(train.weekly_cron, '$.train.weekly_cron');
   if (weeklyCron.trim().split(/\s+/).length !== 5) {
     throw new PolicyError('$.train.weekly_cron', 'expected a five-field cron expression');
@@ -295,9 +311,11 @@ export function parsePolicyData(data: unknown): QueuePolicy {
       prefix,
       requiredChecks: strList(queueRef.required_checks, '$.queue_ref.required_checks', { nonEmpty: true }),
       batchTimeoutMin: int(queueRef.batch_timeout_min, '$.queue_ref.batch_timeout_min', 1),
+      failFastJobs: queueRef.fail_fast_jobs === undefined ? [] : strList(queueRef.fail_fast_jobs, '$.queue_ref.fail_fast_jobs'),
     },
     batching: {
       maxSize,
+      minSize,
       adaptiveBelowFailureRate: ratio(batching.adaptive_below_failure_rate, '$.batching.adaptive_below_failure_rate'),
       parallel: int(batching.parallel, '$.batching.parallel', 1),
     },

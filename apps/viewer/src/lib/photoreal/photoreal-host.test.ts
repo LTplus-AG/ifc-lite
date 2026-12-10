@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import {
-  photorealActive, photorealAvailable, registerPhotorealHost, startPhotoreal, stopPhotoreal,
+  exportPhotorealStill, photorealActive, photorealAvailable, registerPhotorealHost, startPhotoreal, stopPhotoreal,
   subscribePhotoreal, togglePhotoreal,
 } from './photoreal-host';
 
@@ -15,6 +15,12 @@ describe('Render mode toggle state (#12386)', () => {
     assert.equal(photorealAvailable(), false);
     assert.equal(photorealActive(), false);
     await assert.rejects(togglePhotoreal(), /no viewer renderer registered/);
+    assert.equal(photorealActive(), false);
+  });
+
+  it('refuses a still size no device takes before starting Render mode (#12437)', async () => {
+    // Starting would reject with "no viewer renderer registered"; the size is refused first.
+    await assert.rejects(exportPhotorealStill({ width: 800.5, height: 600 }, false), { name: 'PhotorealExportSizeError', problem: 'tooSmall' });
     assert.equal(photorealActive(), false);
   });
 

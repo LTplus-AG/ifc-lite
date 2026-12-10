@@ -32,7 +32,6 @@ import {
   ChevronRight,
   Copy,
   Play,
-  Sparkles,
   Sun,
   Terminal,
 } from 'lucide-react';
@@ -179,7 +178,6 @@ function Hero(): ReactNode {
         <div className="grid grid-cols-12 gap-8">
           <div className="col-span-12 md:col-span-7">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-2xs uppercase tracking-[0.2em]" style={{ borderColor: RULE, color: ACCENT, ...mono }}>
-              <Sparkles size={12} />
               {t('mcp.mcpLanding.heroBadge', { version: MCP_VERSION })}
             </div>
             <h1

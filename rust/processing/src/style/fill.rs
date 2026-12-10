@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Canonical fill-area colour leaf shared by symbolic and 3D annotations.
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 pub(crate) fn extract_color_from_fill_area_style(
     style: &DecodedEntity,
@@ -13,17 +13,47 @@ pub(crate) fn extract_color_from_fill_area_style(
         let Ok(fs) = decoder.decode_by_id(fs_ref) else {
             continue;
         };
-        if fs.ifc_type == IfcType::IfcColourRgb {
-            if let (Some(r), Some(g), Some(b)) = (
-                fs.get(1).and_then(|v| v.as_float()),
-                fs.get(2).and_then(|v| v.as_float()),
-                fs.get(3).and_then(|v| v.as_float()),
-            ) {
-                return Some([r as f32, g as f32, b as f32, 1.0]);
-            }
+        if let Some(rgba) = colour_rgba(&fs) {
+            return Some(rgba);
         }
     }
     None
+}
+
+/// sRGB of an `IfcColour` select member: an `IfcColourRgb`, or an
+/// `IfcDraughtingPreDefinedColour` by its `Name`. The IFC schema (IFC4 and
+/// IFC4.3) restricts that name to eight values; any other, or a non-finite
+/// component, is no colour. Components outside 0..1 are clamped.
+pub(crate) fn colour_rgba(colour: &DecodedEntity) -> Option<[f32; 4]> {
+    match colour.ifc_type {
+        IfcType::IfcColourRgb => {
+            let c = [colour.get(1)?.as_float()?, colour.get(2)?.as_float()?, colour.get(3)?.as_float()?];
+            if !c.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            Some([c[0].clamp(0.0, 1.0) as f32, c[1].clamp(0.0, 1.0) as f32, c[2].clamp(0.0, 1.0) as f32, 1.0])
+        }
+        IfcType::IfcDraughtingPreDefinedColour => {
+            let rgb = match colour
+                .string_at(slot::IfcDraughtingPreDefinedColour::NAME)?
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "black" => [0.0, 0.0, 0.0],
+                "red" => [1.0, 0.0, 0.0],
+                "green" => [0.0, 1.0, 0.0],
+                "blue" => [0.0, 0.0, 1.0],
+                "yellow" => [1.0, 1.0, 0.0],
+                "magenta" => [1.0, 0.0, 1.0],
+                "cyan" => [0.0, 1.0, 1.0],
+                "white" => [1.0, 1.0, 1.0],
+                _ => return None,
+            };
+            Some([rgb[0], rgb[1], rgb[2], 1.0])
+        }
+        _ => None,
+    }
 }
 
 /// Separate from surface lookup: appearance cloning must never clone a fill as
@@ -32,16 +62,20 @@ pub(crate) fn fill_style_from_styled_item(
     styled: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
-    let item = decoder.decode_by_id(styled.get_ref(0)?).ok()?;
-    if item.ifc_type != IfcType::IfcAnnotationFillArea {
+    let item_ref = styled.get_ref(0)?;
+    let sparse = decoder.is_sparse();
+    // Keep the whole-file pre-pass populating the decoded-item cache before
+    // RTC sampling, which reuses those entries.
+    if !sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
         return None;
     }
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;
     }
-    // An unresolved reference (dangling in a partial export) is skipped, as
-    // `symbolic::color` skips it, never fatal for the whole styled item.
+    // Sparse decoders resolve the style before decoding the item so non-fill
+    // styles do not record geometry misses.
+    let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };
         if decoder.get_raw_bytes(style.id).and_then(|raw| {
@@ -57,14 +91,23 @@ pub(crate) fn fill_style_from_styled_item(
             for fill_ref in inner {
                 let Ok(fill) = decoder.decode_by_id(fill_ref) else { continue };
                 if let Some(info) = fill_info(&fill, decoder) {
-                    return Some(info);
+                    found = Some(info);
+                    break;
                 }
             }
+            if found.is_some() {
+                break;
+            }
         } else if let Some(info) = fill_info(&style, decoder) {
-            return Some(info);
+            found = Some(info);
+            break;
         }
     }
-    None
+    let info = found?;
+    if sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
+        return None;
+    }
+    Some(info)
 }
 fn fill_info(
     style: &DecodedEntity,

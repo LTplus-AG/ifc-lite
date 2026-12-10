@@ -46,7 +46,8 @@
  * following the anchor.
  */
 
-import { importDxf, parseDxf, convertDxfToUnderlay } from '@ifc-lite/drawing-2d';
+import type { DxfUnderlay } from '@ifc-lite/drawing-2d';
+import { loadDrawing2DHeavy, type Drawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
@@ -69,12 +70,22 @@ export async function ingestDxfFile(file: File, options: DxfIngestOptions = {}):
     return null;
   }
 
-  return ingestDxfText(text, file.name, capturedOptions);
+  const reader = await loadDrawing2DHeavy().catch((err: unknown) => {
+    console.error(`[dxfIngest] loading the DXF reader for "${file.name}" failed:`, err);
+    toast.error(`DXF import failed for "${file.name}": the DXF reader did not load.`);
+    return null;
+  });
+  return reader && ingestDxfText(reader, text, file.name, capturedOptions);
 }
 
 /** Parse and register an already-read DXF using the same native ingestion path. */
-export function ingestDxfText(text: string, filename: string, capturedOptions: DxfIngestOptions = {}): string | null {
-  let underlay: ReturnType<typeof importDxf>;
+export function ingestDxfText(
+  { importDxf, parseDxf, convertDxfToUnderlay }: Drawing2DHeavy,
+  text: string,
+  filename: string,
+  capturedOptions: DxfIngestOptions = {},
+): string | null {
+  let underlay: DxfUnderlay;
   try {
     if (capturedOptions.referenceFrame || capturedOptions.units) {
       const document = parseDxf(text);

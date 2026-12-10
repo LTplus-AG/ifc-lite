@@ -20,15 +20,23 @@
  */
 
 import { useRef, useEffect, useMemo } from 'react';
-import { createBimContext, BimHost, type BimContext, type SdkRequest, type SdkResponse } from '@ifc-lite/sdk';
+import { createBimContext, BimHost, type BimContext, type BimEventType, type SdkRequest, type SdkResponse } from '@ifc-lite/sdk';
 import { useViewerStore } from '../store/index.js';
 import { LocalBackendCore } from './local-backend-core.js';
 import { createExportAdapterWithWriter } from './adapters/export-adapter-core.js';
 import { sdkStepWriter, type SdkStepWriter } from './sdk-step-writer.js';
+import { broadcastError, postViewerResponse, type SetViewerBroadcastHandler } from './viewer-broadcast.js';
 
 const BROADCAST_CHANNEL = 'ifc-lite';
 
-export type BroadcastRequestReplay = (data: unknown) => void;
+const BROADCAST_EVENTS = {
+  'selection:changed': true,
+  'visibility:changed': true,
+  'model:loaded': true,
+  'model:removed': true,
+  'mutation:changed': true,
+  'lens:changed': true,
+} satisfies Record<BimEventType, true>;
 
 class ViewerBimHost extends BimHost {
   constructor(backend: LocalBackendCore, private readonly stepWriter: SdkStepWriter) { super(backend); }
@@ -43,33 +51,16 @@ class ViewerBimHost extends BimHost {
     return { id: request.id, result };
   }
 
-  /** Replay a request buffered before BimHost attached without re-broadcasting it to other tabs. */
-  async replayBroadcastRequest(channelName: string, data: unknown, isClosed: () => boolean): Promise<void> {
-    const request = data as SdkRequest;
-    if (!request || typeof request !== 'object' || !('id' in request) || !('namespace' in request)) return;
+  /** Reply on the existing viewer receiver, including requests buffered while cold. */
+  async replyOnBroadcast(channel: BroadcastChannel, request: SdkRequest, isClosed: () => boolean): Promise<void> {
     let response: SdkResponse;
     try {
       const dispatched = this.dispatch(request);
       response = dispatched.error ? dispatched : { id: dispatched.id, result: await dispatched.result };
     } catch (cause) {
-      const err = cause instanceof Error ? cause : new Error(String(cause));
-      response = { id: request.id, error: { message: err.message, stack: err.stack } };
+      response = broadcastError(request.id, cause);
     }
-    if (isClosed() || typeof BroadcastChannel === 'undefined') return;
-    let replyChannel: BroadcastChannel | null = null;
-    try {
-      replyChannel = new BroadcastChannel(channelName);
-      replyChannel.postMessage(response);
-    } catch (error) {
-      if (replyChannel) {
-        const err = error instanceof Error ? error : new Error(String(error));
-        replyChannel.postMessage({ id: request.id, error: { message: err.message, stack: err.stack } });
-      } else {
-        console.warn('[useBimHost] Could not open BroadcastChannel to reply to buffered request', error);
-      }
-    } finally {
-      replyChannel?.close();
-    }
+    if (!isClosed()) postViewerResponse(channel, response);
   }
 }
 
@@ -79,9 +70,8 @@ class ViewerBimHost extends BimHost {
  */
 export function useBimHost(
   stepWriter = sdkStepWriter,
-  onBroadcastReady?: (replay: BroadcastRequestReplay) => void,
+  setBroadcastHandler?: SetViewerBroadcastHandler,
 ): BimContext {
-  const hostRef = useRef<BimHost | null>(null);
   const backendRef = useRef<LocalBackendCore | null>(null);
 
   // Create local backend and BimContext once — single shared backend
@@ -98,33 +88,38 @@ export function useBimHost(
     let cancelled = false;
     const host = new ViewerBimHost(backend, stepWriter);
 
-    try {
-      host.listenBroadcast(BROADCAST_CHANNEL);
-      if (onBroadcastReady) {
-        // Defer by one microtask so React StrictMode's synchronous mount → cleanup → remount
-        // cancels Pass 1 before consuming buffered messages, while still running before any
-        // BroadcastChannel macrotask event can arrive.
-        queueMicrotask(() => {
-          if (!cancelled) {
-            onBroadcastReady((payload) => {
-              void host.replayBroadcastRequest(BROADCAST_CHANNEL, payload, () => cancelled);
-            });
-          }
+    const unsubscribe: Array<() => void> = [];
+    let attached = false;
+    if (setBroadcastHandler) {
+      // StrictMode cleans up the first effect before the handoff runs.
+      queueMicrotask(() => {
+        if (cancelled) return;
+        const channel = setBroadcastHandler((request, receiver) => {
+          void host.replyOnBroadcast(receiver, request, () => cancelled);
         });
+        if (!channel) return;
+        attached = true;
+        for (const type of Object.keys(BROADCAST_EVENTS) as BimEventType[]) {
+          unsubscribe.push(backend.subscribe(type, (data) => channel.postMessage({ type, data })));
+        }
+      });
+    } else {
+      try {
+        host.listenBroadcast(BROADCAST_CHANNEL);
+      } catch (error) {
+        console.warn('[useBimHost] Could not start the BroadcastChannel host', error);
       }
-    } catch (error) {
-      console.warn('[useBimHost] Could not start the BroadcastChannel host', error);
     }
 
-    hostRef.current = host;
     void stepWriter.load().catch(error => console.warn('[useBimHost] STEP export unavailable', error));
 
     return () => {
       cancelled = true;
+      if (attached) setBroadcastHandler?.(null);
+      for (const stop of unsubscribe) stop();
       host.close();
-      hostRef.current = null;
     };
-  }, [stepWriter, onBroadcastReady]);
+  }, [stepWriter, setBroadcastHandler]);
 
   return bim;
 }

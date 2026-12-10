@@ -12,6 +12,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from './index.js';
+import { capturePointRteSnapshot, isPointRteSnapshotCurrent } from './pick-rte-snapshot.js';
 import { PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 
@@ -52,6 +53,26 @@ function setup() {
 const ALL_CLASSES = new Uint32Array(8).fill(0xffffffff);
 
 describe('point clouds in the pick-geometry revision (#9029)', () => {
+  it('keeps the supplied class mask and deviation range through lazy cloud creation (#12962)', () => {
+    const renderer = new Renderer({ width: 256, height: 256 } as HTMLCanvasElement);
+    Object.assign(renderer['device'], { device: pointDevice(), context: {} });
+    Object.assign(renderer, { pipeline: { getSampleCount: () => 1 } });
+    const classMask = ALL_CLASSES.slice();
+    classMask[0] &= ~(1 << 2);
+    const deviationRange = { centerOffset: 0.01, halfRange: 0.1 };
+    renderer.setPointCloudOptions({ classMask, deviationRange });
+    classMask.fill(0);
+    deviationRange.halfRange = 1;
+    renderer.setPointCloudOptions({ colorMode: 'deviation', classMask: undefined });
+
+    renderer.beginPointCloudStream({ expressId: 1 });
+    const options = renderer['pointCloudRenderer']?.getOptions();
+    assert.ok(options);
+    assert.deepEqual([...options.classMask], [0xfffffffb, ...ALL_CLASSES.subarray(1)]);
+    assert.deepEqual(options.deviationRange, { centerOffset: 0.01, halfRange: 0.1 });
+    assert.equal(options.colorMode, 'deviation');
+  });
+
   it('changes on every change to the points a snap can hit', () => {
     const changes: Array<[string, (s: ReturnType<typeof setup>) => unknown]> = [
       ['a COPC node lands after the camera stops', ({ renderer, scan }) => renderer.appendPointCloudChunk(scan, chunk(3), 'node-1')],
@@ -209,6 +230,65 @@ describe('point clouds in the pick-geometry revision (#9029)', () => {
       ['a pick', () => renderer.raycastScene(128, 128)],
     ];
     for (const [name, change] of still) assert.equal(bumps(change), false, `the revision churned on: ${name}`);
+  });
+
+  it('unchanged setPointClouds, setPointCloudTranslation, and setPointCloudTransform preserve an in-flight RTE pick snapshot (#12878)', () => {
+    const { renderer, scan } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    renderer.setPointClouds([]);
+    renderer.setPointCloudTranslation(scan, [1, 0, 0]);
+    renderer.setPointCloudTransform(scan, null);
+    const snapshot = capturePointRteSnapshot(camera)!;
+
+    renderer.setPointClouds([]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing empty embedded point clouds must not invalidate an in-flight pick snapshot');
+    renderer.setPointCloudTranslation(scan, [1, 0, 0]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing unchanged point-cloud translation must not invalidate an in-flight pick snapshot');
+    renderer.setPointCloudTransform(scan, null);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing unchanged point-cloud transform must not invalidate an in-flight pick snapshot');
+
+    renderer.setPointClouds([{ expressId: 3, chunk: chunk(4) }]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
+      'installing new embedded point clouds still refreshes bounds and invalidates the pick snapshot');
+  });
+
+  it('in-place chunk positions or bbox replacement on the same chunk object still bumps revision and refreshes bounds (#12878)', () => {
+    const { renderer, bumps } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    const mutableChunk = chunk(4);
+    const asset = { expressId: 3, chunk: mutableChunk };
+    renderer.setPointClouds([asset]);
+
+    // Replacing positions on the same chunk object must count as a change and refresh bounds.
+    const snap1 = capturePointRteSnapshot(camera)!;
+    mutableChunk.positions = new Float32Array([10, 0, 0]);
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), true,
+      'replacing chunk.positions in place must bump pick geometry revision');
+    assert.equal(isPointRteSnapshotCurrent(camera, snap1), false,
+      'replacing chunk.positions in place must refresh placement bounds');
+
+    // Mutating chunk.bbox values in place on the same chunk object must also count and update camera bounds.
+    const snap2 = capturePointRteSnapshot(camera)!;
+    mutableChunk.bbox.max[0] = 50;
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), true,
+      'mutating chunk.bbox in place must bump pick geometry revision');
+    assert.equal(isPointRteSnapshotCurrent(camera, snap2), false,
+      'mutating chunk.bbox in place must refresh placement bounds');
+    assert.equal(camera.getSceneBounds()?.max.x, 50);
+
+    // Re-sending the exact same chunk with unchanged positions and bbox stays quiet.
+    const snap3 = capturePointRteSnapshot(camera)!;
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), false);
+    assert.equal(isPointRteSnapshotCurrent(camera, snap3), true);
   });
 });
 

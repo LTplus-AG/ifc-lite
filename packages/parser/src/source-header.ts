@@ -21,8 +21,9 @@ import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { matchesKeywordAt, StepTextScan } from './step-lexing.js';
 /**
  * Headers are tiny; cap the decode so a huge file's body is never scanned.
- * One window with the Rust header reader and its scanner's `DATA;` search
- * (`MAX_HEADER_BYTES` in `rust/core/src/parser/header.rs`, F4-2).
+ * The same window as the Rust bounded header readers and the first window of
+ * its scanner's `DATA;` search (`MAX_HEADER_BYTES` in
+ * `rust/core/src/parser/header.rs`, F4-2).
  */
 const MAX_HEADER_BYTES = 256 * 1024;
 

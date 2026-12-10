@@ -116,9 +116,17 @@ describe('generateRust — schema.rs IfcType enum', () => {
 
   it('emits one perfect-hash slot per uppercase schema name', () => {
     const { slots } = buildNameTable(['IFCRELAGGREGATES', 'IFCROOT', 'IFCWALL']);
-    expect(rust.schema).toContain(`            ${slots.indexOf('IFCWALL')} => Self::IfcWall,`);
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^\s+(Ifc[A-Za-z0-9]+),$/gm)].map((m) => m[1]);
+    const slotTagsRaw = rust.schema.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(slotTagsRaw).toBeDefined();
+    const slotTags = slotTagsRaw!.split(',').map((s) => Number(s.trim()));
+    expect(slotTags).toHaveLength(3);
+    for (const [tag, variant] of variants.entries()) {
+      expect(slotTags[slots.indexOf(variant.toUpperCase())]).toBe(tag);
+    }
     // The slot's own UPPERCASE spelling, not the hash, decides a hit.
-    expect(rust.schema).toContain('(ifc_type.as_str() == s).then_some(ifc_type)');
+    expect(rust.schema).toContain('(Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })');
     expect(rust.schema).toContain('if !(7..=16).contains(&s.len()) {');
   });
 
@@ -157,25 +165,76 @@ describe('generateRust — schema.rs IfcType enum', () => {
   });
 
   it('maps from_id on the CRC32 id', () => {
-    expect(rust.schema).toContain(`${crc32('IfcWall')} => Some(Self::IfcWall),`);
-    expect(rust.schema).toContain('_ => None,');
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const keysRaw = rust.schema.match(/const KNOWN_ID_KEYS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    const tagsRaw = rust.schema.match(/const KNOWN_ID_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(keysRaw).toBeDefined();
+    expect(tagsRaw).toBeDefined();
+    const keys = keysRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const tags = tagsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const wallKeyIdx = keys.indexOf(crc32('IfcWall'));
+    expect(wallKeyIdx).toBeGreaterThanOrEqual(0);
+    expect(tags[wallKeyIdx]).toBe(wallTag);
+    expect(rust.schema).toContain('Self::KNOWN_ID_KEYS\n            .binary_search(&id)');
   });
 
   it('id() round-trips the same constant that type_ids.rs exports', () => {
-    expect(rust.schema).toContain(`Self::IfcWall => ${crc32('IfcWall')},`);
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const idsRaw = rust.schema.match(/const KNOWN_IDS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(idsRaw).toBeDefined();
+    const ids = idsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    expect(ids[wallTag]).toBe(crc32('IfcWall'));
+    expect(rust.typeIds).toContain(`pub const IFCWALL: u32 = ${crc32('IfcWall')};`);
   });
 
   it('keeps as_str() UPPERCASE and name() PascalCase (they must not collapse)', () => {
-    expect(rust.schema).toContain('Self::IfcWall => "IFCWALL",');
-    expect(rust.schema).toContain('Self::IfcWall => "IfcWall",');
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const upperBlob = rust.schema.match(/const KNOWN_UPPER_BLOB: &'static str = "([^"]+)";/)?.[1];
+    const nameBlob = rust.schema.match(/const KNOWN_NAME_BLOB: &'static str = "([^"]+)";/)?.[1];
+    const offsetsRaw = rust.schema.match(/const KNOWN_NAME_OFFSETS: \[u(?:16|32); \d+\] = \[([^\]]+)\];/)?.[1];
+    expect(upperBlob).toBeDefined();
+    expect(nameBlob).toBeDefined();
+    expect(offsetsRaw).toBeDefined();
+    const offsets = offsetsRaw!.split(',').map((s) => Number(s.trim()));
+    expect(upperBlob!.slice(offsets[wallTag], offsets[wallTag + 1])).toBe('IFCWALL');
+    expect(nameBlob!.slice(offsets[wallTag], offsets[wallTag + 1])).toBe('IfcWall');
   });
 
-  it('emits a parent() arm only for entities that declare SUBTYPE OF', () => {
-    expect(rust.schema).toContain('Self::IfcWall => Some(Self::IfcRoot),');
-    // IfcRoot is the root: its parent() arm falls through to the shared None.
-    const parentBody = rust.schema.split('pub fn parent(&self) -> Option<Self> {')[1]
-      .split('    /// Check if this type is a subtype')[0];
-    expect(parentBody).not.toContain('Self::IfcRoot => Some(');
+  it('emits a parent() table entry only for entities that declare SUBTYPE OF', () => {
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    const rootTag = variants.indexOf('IfcRoot');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    expect(rootTag).toBeGreaterThanOrEqual(0);
+    const parentsMatch = rust.schema.match(/const KNOWN_PARENTS: \[u16; \d+\] = \[([^\]]+)\];/);
+    expect(parentsMatch).not.toBeNull();
+    const parents = parentsMatch![1].split(',').map((s) => Number(s.trim()));
+    expect(parents[wallTag]).toBe(rootTag);
+    // IfcRoot is the root: its parent entry is the 0xffff sentinel.
+    expect(parents[rootTag]).toBe(65535);
+  });
+
+  it('throws on an unresolved supertype instead of silently dropping parent()', () => {
+    const broken = parseExpressSchema(`
+      SCHEMA TEST_BROKEN_PARENT;
+
+      ENTITY IfcOrphan
+        SUBTYPE OF (IfcMissingParent);
+      END_ENTITY;
+
+      END_SCHEMA;
+    `);
+    expect(() => generateRust(broken)).toThrow(/unresolved supertype IfcMissingParent on IfcOrphan/);
   });
 
   it('emits is_abstract() arms only for ABSTRACT entities', () => {
@@ -207,11 +266,8 @@ describe('generateRust — supported schema type universe (#4203)', () => {
 
   it('resolves an entity that exists only in a supplemental schema by exact name', () => {
     expect(universeRust.schema).toContain('    IfcLegacyDoorStyle,\n');
-    expect(universeRust.schema).toMatch(/^ {12}\d+ => Self::IfcLegacyDoorStyle,$/m);
-    expect(universeRust.schema).toContain('Self::IfcLegacyDoorStyle => "IFCLEGACYDOORSTYLE",');
-    expect(universeRust.schema).toContain(
-      'Self::IfcLegacyDoorStyle => "IfcLegacyDoorStyle",'
-    );
+    expect(universeRust.schema).toContain('IFCLEGACYDOORSTYLE');
+    expect(universeRust.schema).toContain('IfcLegacyDoorStyle');
   });
 
   it('does not borrow version-specific attribute positions from another schema', () => {
@@ -235,7 +291,7 @@ describe('generateRust — supported schema type universe (#4203)', () => {
     expect(supplemental).not.toContain('IfcType::IfcWall,');
     const universe = mergeTypeUniverse(schema, [legacySchema]).entities.length;
     expect(universeRust.schema).toContain(`pub(crate) const CANONICAL_NAME_ARMS: usize = ${universe};`);
-    expect(universeRust.schema.match(/^ {12}\d+ => Self::\w+,$/gm)).toHaveLength(universe);
+    expect(universeRust.schema).toContain(`const SLOT_TAGS: [u16; ${universe}] = [`);
   });
 });
 
@@ -260,5 +316,37 @@ describe('generateRust — entity categorisation', () => {
       const variant = `    ${entity.name},\n`;
       expect(declaration?.split(variant).length, entity.name).toBe(2);
     }
+  });
+
+  it('standalone generateTypeNameParser(schema) emits the same category-ordered SLOT_TAGS as generateRust', () => {
+    const standalone = generateTypeNameParser(schema);
+    const standaloneTags = standalone.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    const generatedTags = rust.schema.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(standaloneTags).toBeDefined();
+    expect(standaloneTags).toBe(generatedTags);
+  });
+
+  it('preserves first-declaration reverse ID mapping across categories without throwing on colliding CRC32s', () => {
+    const colliding = parseExpressSchema(`
+      SCHEMA TEST_COLLISION;
+
+      ENTITY IfcCollisionNkyohnteca;
+      END_ENTITY;
+
+      ENTITY IfcWall369gg3e;
+      END_ENTITY;
+
+      END_SCHEMA;
+    `);
+    expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcWall369gg3e'));
+    const generated = generateRust(colliding);
+    // IfcWall369gg3e sorts into Building Elements (tag 0) before IfcCollisionNkyohnteca in Other (tag 1),
+    // but declaration order puts IfcCollisionNkyohnteca first so KNOWN_ID_TAGS must preserve tag 1.
+    expect(generated.schema).toContain('    IfcWall369gg3e,\n');
+    expect(generated.schema).toContain('    IfcCollisionNkyohnteca,\n');
+    const shared = crc32('IfcCollisionNkyohnteca');
+    expect(generated.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
+    expect(generated.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
+    expect(generated.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [1];');
   });
 });

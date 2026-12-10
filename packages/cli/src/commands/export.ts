@@ -12,7 +12,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { escapeCsvCell } from '@ifc-lite/export';
+import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
@@ -198,6 +198,17 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   }
 
   const { bim, store } = await createReadContext(filePath);
+
+  if (format === 'ifc' && !retainedEngine && !filterRequested) {
+    const requestedSchema = getFlag(args, '--schema');
+    if (requestedSchema === undefined || requestedSchema.toUpperCase() === store.schemaVersion) {
+      if (!outPath) fatal('--out is required for IFC export');
+      const result = new StepExporter(store).export({ schema: store.schemaVersion, preserveSource: true });
+      await writeFile(outPath, result.content);
+      process.stderr.write(`Written to ${outPath}\n`);
+      return;
+    }
+  }
 
   // Build entity query. Whole-model formats (ifcx/usd) skip all filtering so a bad or
   // zero-match filter can't abort the export.

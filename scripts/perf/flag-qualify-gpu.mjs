@@ -277,12 +277,14 @@ export async function runArm({ dist, model, arm, dir, timeoutMs }) {
     if (!load.ok) return record;
     const { page, context } = session;
     record.forced = await page.evaluate(() => globalThis.__IFC_LITE_QUALIFY_FLAGS__ ?? null);
-    await page.waitForFunction(() => globalThis.__ifc_lite_scene_settled__?.() === true, null, { timeout: 300000 });
+    // A completed frame too: the renderer sizes its screen targets (the HDR scene target among them) when it renders.
+    await page.waitForFunction(() => globalThis.__ifc_lite_scene_settled__?.() === true && globalThis.__ifc_lite_render_frame__?.() != null,
+      null, { timeout: 300000 });
     const cdp = await context.newCDPSession(page);
     await cdp.send('Performance.enable').catch(() => null);
     const heap = await cdp.send('Performance.getMetrics').then((m) => m.metrics.find((x) => x.name === 'JSHeapUsedSize')?.value ?? null).catch(() => null);
     const stats = await page.evaluate(() => globalThis.__ifc_lite_render_stats__?.() ?? null);
-    record.memory = { jsHeapMiB: heap === null ? null : heap / 2 ** 20, gpuBytes: stats?.gpu?.total ?? null, cpuBytes: stats?.cpuBytes?.total ?? stats?.cpuBytes ?? null,
+    record.memory = { jsHeapMiB: heap === null ? null : heap / 2 ** 20, gpuBytes: stats?.gpu?.total ?? null, renderTargetBytes: stats?.gpu?.renderTargets?.total ?? null, cpuBytes: stats?.cpuBytes?.total ?? stats?.cpuBytes ?? null,
       drawCalls: stats?.frame?.drawCalls ?? null, batchesAtLod1: stats?.frame?.batchesAtLod1 ?? null };
     for (const step of STEPS) {
       const out = { ok: false, area: step.area, facts: null, frame: null, error: null };

@@ -50,9 +50,9 @@ export function structuralRoleOf(type: string): StructuralRole | undefined {
 /** Source buckets for rooted structural records and non-root reinforcement results. */
 export function structuralSourceIds(byType: ReadonlyMap<string, readonly number[]>): Set<number> {
   const ids = new Set<number>();
-  for (const [type, entries] of byType) {
+  for (const type of byType.keys()) {
     if ((type.startsWith('IFCSTRUCTURAL') || type === 'IFCSURFACEREINFORCEMENTAREA') && structuralRoleOf(type)) {
-      for (const id of entries) ids.add(id);
+      for (const id of byType.get(type) ?? []) ids.add(id);
     }
   }
   return ids;

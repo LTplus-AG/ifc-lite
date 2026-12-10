@@ -101,4 +101,34 @@ describe('stitchShards refusal attribution', () => {
     // to nothing.
     expect(stitchShards([shard([0], 100), shard([40, 60], -1, [40])])).toBeNull();
   });
+
+  it('unifies per-shard typeIndices and typeStrings across retained slices and drops cleanly on u16 overflow', () => {
+    const s0: ShardColumns = {
+      ...shard([0, 50], 100),
+      typeIndices: Uint16Array.from([0, 1]),
+      typeStrings: ['IFCPROJECT', 'IFCWALL'],
+    };
+    const s1: ShardColumns = {
+      ...shard([40, 100, 150], -1),
+      typeIndices: Uint16Array.from([0, 1, 2]),
+      typeStrings: ['IFCSPECULATIVE', 'IFCWALL', 'IFCSLAB'],
+    };
+    const stitched = stitchShards([s0, s1]);
+    expect(stitched).not.toBeNull();
+    expect(stitched!.typeIndices).toBeDefined();
+    expect(stitched!.typeStrings).toBeDefined();
+    const resolved = Array.from(stitched!.typeIndices!, (idx) => stitched!.typeStrings![idx]);
+    expect(resolved).toEqual(['IFCPROJECT', 'IFCWALL', 'IFCWALL', 'IFCSLAB']);
+
+    // Overflow (> 65536 distinct type names across shards) drops typeIndices cleanly without truncation
+    const manyA = Array.from({ length: 40_000 }, (_, i) => `TYPE_A_${i}`);
+    const manyB = Array.from({ length: 30_000 }, (_, i) => `TYPE_B_${i}`);
+    const overflowed = stitchShards([
+      { ...shard([0], 100), typeIndices: Uint16Array.from([0]), typeStrings: manyA },
+      { ...shard([100], -1), typeIndices: Uint16Array.from([0]), typeStrings: manyB },
+    ]);
+    expect(overflowed).not.toBeNull();
+    expect(overflowed!.typeIndices).toBeUndefined();
+    expect(overflowed!.typeStrings).toBeUndefined();
+  });
 });

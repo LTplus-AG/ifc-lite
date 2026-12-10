@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/renderer",
-  "version": "8.1.0",
+  "version": "9.0.0",
   "description": "WebGPU renderer for IFC-Lite",
   "type": "module",
   "sideEffects": [
@@ -19,6 +19,11 @@
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js",
       "default": "./dist/core.js"
+    },
+    "./gpu-tessellation": {
+      "types": "./dist/gpu-tessellation/index.d.ts",
+      "import": "./dist/gpu-tessellation/index.js",
+      "default": "./dist/gpu-tessellation/index.js"
     }
   },
   "scripts": {

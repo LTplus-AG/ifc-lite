@@ -44,3 +44,32 @@ test('mounted DXF hooks render vertical references and keep 3D placement on regi
     assert.ok(!(((): RendererLineVertices => lines)() instanceof Float32Array),'3D visibility remains independent');
   } finally { await act(async()=>root.unmount()); container.remove();useViewerStore.setState(original,true); }
 });
+
+test('useDxfUnderlays3DLines coalesces 300 same-site DXF underlays into one anchored partition (#13050)', async () => {
+  const original = useViewerStore.getState();
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  let lines: RendererLineVertices = new Float32Array();
+  function Harness() {
+    lines = useDxfUnderlays3DLines(undefined);
+    return null;
+  }
+  try {
+    useViewerStore.setState({ models: new Map(), geometryResult: null, ifcDataStore: null, dxfUnderlays: [] });
+    const underlay = importDxf('0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nwall\n10\n0\n20\n0\n11\n4\n21\n3\n0\nENDSEC\n0\nEOF');
+    for (let i = 0; i < 300; i++) {
+      useViewerStore.getState().addDxfUnderlay(underlay);
+    }
+    await act(async () => root.render(<Harness />));
+    const payload = ((): RendererLineVertices => lines)();
+    assert.ok(!(payload instanceof Float32Array) && 'localVertices' in payload,
+      '300 same-site DXF underlays must coalesce into one anchored partition');
+    if (!(payload instanceof Float32Array) && 'localVertices' in payload) {
+      assert.equal(payload.localVertices.length, 300 * 6);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    useViewerStore.setState(original, true);
+  }
+});

@@ -195,12 +195,14 @@ export function runGlobalInstancingContract(IfcAPI, test) {
     const columns = events.find((e) => e.type === 'prepass-columns');
     assert.deepEqual(Array.from(columns.mappedInstancePlan), [21]);
     assert.deepEqual(Array.from(columns.mappedInstanceCounts), [CHAIRS], 'model-wide IfcMappedItem count per planned source');
+    assert.equal('globalPlanSkipped' in columns, false, 'nothing to skip without key planning');
   });
 
   test('key planning plans the repeated content and ships plan indices per job', () => {
     const events = stream(IfcAPI, bytes, true);
     const plan = events.find((e) => e.type === 'global-key-plan');
     assert.ok(plan && plan.keys >= 1, 'the shared face set is planned');
+    assert.equal('globalPlanSkipped' in events.find((e) => e.type === 'prepass-columns'), false, 'under the job cap the plan runs');
     const jobs = events.filter((e) => e.type === 'jobs');
     const planned = new Map();
     for (const e of jobs) {

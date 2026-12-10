@@ -27,7 +27,7 @@ import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { trackExportCompleted } from '@/lib/analytics';
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { EXPORT_COMMANDS, type CsvExportType, type RegisteredExportCommand } from './export-commands';
+import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type RegisteredExportCommand } from './export-commands';
 import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
 import {
@@ -179,7 +179,7 @@ export function useExportCommands(surface: ExportSurface) {
   }, [handleExportJSON, handleScreenshot]);
 
   const commands = useMemo<ResolvedExportCommand[]>(
-    () => EXPORT_COMMANDS.map((command) => shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
+    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }

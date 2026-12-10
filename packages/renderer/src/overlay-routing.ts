@@ -26,6 +26,8 @@
  * can be unit-tested without a GPU device. See issue #677.
  */
 
+import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
+
 export type RGBAOverrideMap = ReadonlyMap<number, readonly [number, number, number, number]>;
 
 export const OPAQUE_ALPHA_CUTOFF = 0.99;
@@ -41,20 +43,6 @@ export const OPAQUE_ALPHA_CUTOFF = 0.99;
  * did (#2578).
  */
 export const DEFAULT_GHOST_ALPHA = 0.12;
-
-/**
- * Minimum override alpha that triggers opaque-pipeline promotion.
- *
- * Lens "ghost" colours used to fade unmatched entities sit at alpha 0.15
- * (see `packages/lens/src/colors.ts`). Promoting a ghost overlay would
- * cause a previously-near-invisible IfcSpace to render as an opaque
- * cyan box with a faint gray tint — a regression for users running lens
- * rules that don't target IfcSpace. Anything at this threshold or above
- * was clearly a deliberate colour choice (colorize, transparent action,
- * IDS pass/fail) and gets promoted; ghost-tier overlays are left in the
- * native transparent path (where they remain invisible, same as today).
- */
-export const OVERRIDE_PROMOTION_MIN_ALPHA = 0.2;
 
 /**
  * Decide whether a mesh should render through the transparent pipeline.

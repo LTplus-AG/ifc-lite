@@ -12,9 +12,8 @@
  * `neutralCompress` and `linearToSrgb`. The table sits at group(1) binding 5,
  * beside the lighting environment, because it is scene-global.
  */
-import { ENTITY_COLOR_EMPTY_KEY, ENTITY_COLOR_HEADER_WORDS, OVERRIDE_PARAM_EMPHASIZE, OVERRIDE_PARAM_KEEP_ALPHA, OVERRIDE_PARAM_PAINT } from '../entity-color-table.js';
+import { ENTITY_COLOR_EMPTY_KEY, ENTITY_COLOR_HEADER_WORDS, OVERRIDE_PARAM_EMPHASIZE, OVERRIDE_PARAM_KEEP_ALPHA, OVERRIDE_PARAM_PAINT, OVERRIDE_PROMOTION_MIN_ALPHA } from '../entity-color-table.js';
 import { PAINTED_DEPTH_NUDGE_BIT } from './depth-nudge.wgsl.js';
-import { OVERRIDE_PROMOTION_MIN_ALPHA } from '../overlay-routing.js';
 
 export const entityColorTableWgsl = `
         @binding(5) @group(1) var<storage, read> entityColorTable: array<u32>;

@@ -2401,7 +2401,7 @@ export class Renderer {
                 // Helper function to render a batch — patches color into the shared template.
                 // Opaque draws shade colour overrides from the entity colour table (#6076).
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                // A transparent draw holding a user-faded id is painted, keeping its alpha (#13179).
+                // A transparent draw holding a user-faded id paints every deliberate colour in it, keeping alpha (#13179).
                 const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 

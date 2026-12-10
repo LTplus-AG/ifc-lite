@@ -24,8 +24,10 @@ let solidClash: { opacity: Map<number, number>; clash: ReadonlyMap<number, unkno
 function userTransparency(
   opacity: Map<number, number>, ghostExcept: ReadonlySet<number> | null | undefined, clash: ReadonlyMap<number, unknown> | null | undefined,
 ): Map<number, number> | null {
-  if (opacity.size === 0 || ghostExcept != null) return null;
-  if (!clash?.size) return opacity;
+  if (opacity.size === 0 || ghostExcept != null || !clash?.size) {
+    solidClash = null;
+    return opacity.size === 0 || ghostExcept != null ? null : opacity;
+  }
   if (solidClash?.opacity !== opacity || solidClash.clash !== clash) {
     const kept = new Map(opacity);
     for (const id of clash.keys()) kept.delete(id);
@@ -47,13 +49,14 @@ export function viewportRenderOptions(
   const state = useViewerStore.getState();
   const held = isGeometryHeld(state);
   const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
+  const clash = p.clashHighlightColorsRef.current;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
-    transparencyOverrides: userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, p.clashHighlightColorsRef.current),
+    transparencyOverrides: userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, clash),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
-    emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
+    emphasizeOverrides: (clash?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,
     clearColor: p.clearColorRef.current,
     visualEnhancement: p.visualEnhancementRef.current,

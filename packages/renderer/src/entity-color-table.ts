@@ -72,6 +72,20 @@ const DEFAULT_MAX_TABLE_BYTES = 128 * 1024 * 1024;
 export const OVERRIDE_PARAM_PAINT = 1;
 /** `overrideParams.y` bit: paint the override unlit and opaque (`RenderOptions.emphasizeOverrides`). */
 export const OVERRIDE_PARAM_EMPHASIZE = 2;
+/**
+ * Minimum override alpha that triggers opaque-pipeline promotion.
+ *
+ * Lens "ghost" colours used to fade unmatched entities sit at alpha 0.15
+ * (see `packages/lens/src/colors.ts`). Promoting a ghost overlay would
+ * cause a previously-near-invisible IfcSpace to render as an opaque
+ * cyan box with a faint gray tint — a regression for users running lens
+ * rules that don't target IfcSpace. Anything at this threshold or above
+ * was clearly a deliberate colour choice (colorize, transparent action,
+ * IDS pass/fail) and gets promoted; ghost-tier overlays are left in the
+ * native transparent path (where they remain invisible, same as today).
+ */
+export const OVERRIDE_PROMOTION_MIN_ALPHA = 0.2;
+
 /** `overrideParams.y` bit: keep the draw's own alpha under the paint, for a transparent draw the user faded (#13179). */
 export const OVERRIDE_PARAM_KEEP_ALPHA = 4;
 

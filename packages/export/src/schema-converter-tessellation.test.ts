@@ -639,4 +639,14 @@ ${shape(12, '#11')}`;
     expect(record(step, 20)).toBe('#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);');
     expect((await preview(operand(mixed))).filter((e) => e.kind === 'blocked')).toEqual([]);
   });
+
+  it('refuses surface-model face sets conservatively when a Boolean result record is unreadable', async () => {
+    for (const bad of ['#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);', '#20=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#11);']) {
+      const broken = `${split}\n${bad}`;
+      await expect(convert(broken)).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*unreadable Boolean result.*operand/);
+      expect(await blocked(broken)).toMatchObject({ kind: 'blocked' });
+    }
+    const { step } = await convert(`${cube('.T.')}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);`);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+  });
 });

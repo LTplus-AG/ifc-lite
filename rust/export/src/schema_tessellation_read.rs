@@ -115,16 +115,21 @@ impl<'a> Index<'a> {
         index
     }
 
-    /// What a Boolean result names as an operand. The TypeScript twin is `booleanOperands`.
-    fn operands(&self) -> HashSet<u32> {
+    /// What a Boolean result names as an operand, or `None` when a Boolean record cannot be read. The TypeScript twin is `booleanOperands`.
+    fn operands(&self) -> Option<HashSet<u32>> {
         let at = IfcBooleanResult::FIRST_OPERAND.index()..=IfcBooleanResult::SECOND_OPERAND.index();
         let mut operands = HashSet::new();
         for span in &self.booleans {
-            if let Some((_, slots)) = crate::step_log::read_slots(&text(self.content, span)) {
-                operands.extend(slots.get(at.clone()).into_iter().flatten().filter_map(|slot| slot_ref(slot)));
+            let (_, slots) = crate::step_log::read_slots(&text(self.content, span))?;
+            for slot in slots.get(at.clone())? {
+                if let Some(id) = slot_ref(slot) {
+                    operands.insert(id);
+                } else if !slot_unset(slot) {
+                    return None;
+                }
             }
         }
-        operands
+        Some(operands)
     }
 
     fn read_record(&self, id: u32) -> Option<(String, Vec<String>)> {
@@ -181,7 +186,7 @@ impl<'a> Index<'a> {
         let mut lists: HashMap<u32, Option<Rc<Vec<String>>>> = HashMap::new();
         let mut sets: Vec<Set> = Vec::new();
         // Read only once a set would be a surface model: most models have none.
-        let mut operands: Option<HashSet<u32>> = None;
+        let mut operands: Option<Option<HashSet<u32>>> = None;
         for &id in &self.order {
             let Some((ty, slots)) = self.read_record(id) else {
                 continue;
@@ -229,7 +234,12 @@ impl<'a> Index<'a> {
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
             let solid = closed == ".T." && !opened && !split;
             // IFC2X3's `IfcBooleanOperand` has no surface model: left out, so the export refuses it (#12742).
-            if !solid && operands.get_or_insert_with(|| self.operands()).contains(&id) {
+            if !solid
+                && operands
+                    .get_or_insert_with(|| self.operands())
+                    .as_ref()
+                    .is_none_or(|set| set.contains(&id))
+            {
                 continue;
             }
             sets.push(Set {

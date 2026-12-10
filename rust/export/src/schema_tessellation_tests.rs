@@ -787,3 +787,26 @@ fn a_closed_boolean_operand_sharing_a_representation_with_an_open_set_stays_a_fa
     assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{}", record(&out, 11));
     assert_eq!(record(&out, 20), "#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);");
 }
+
+#[test]
+fn an_unreadable_boolean_result_refuses_surface_model_face_sets() {
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.))";
+    let faces = "((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8))";
+    let split = format!(
+        "{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,{faces},$);\n{}",
+        shape("#11")
+    );
+    for bad in [
+        "#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);",
+        "#20=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#11);",
+    ] {
+        let error = convert("IFC4", &format!("{split}\n{bad}")).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{bad}: {error}");
+    }
+    let (closed_out, _) = convert(
+        "IFC4",
+        &format!("{}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);", cube(".T.", "$")),
+    )
+    .unwrap();
+    assert!(record(&closed_out, 11).starts_with("#11=IFCFACETEDBREP("), "{closed_out}");
+}

@@ -49,7 +49,7 @@ import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
-import { booleanOperands, OPERAND } from './schema-converter-tessellation-operands.js';
+import { createOperandCheck } from './schema-converter-tessellation-operands.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
@@ -136,7 +136,7 @@ export class TessellationConversion {
     this.source = source;
     const lists = new Map<number, number>();
     // Read only once a set would be a surface model: most models have none.
-    let operands: Set<number> | undefined;
+    const operandRefusal = createOperandCheck(source);
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
       for (const id of source.ids(type)) {
         const slots = source.slots(id);
@@ -154,7 +154,8 @@ export class TessellationConversion {
         const opened = closed === '.T.' && (why.opened || ((why.left > 0 || why.innerLeft > 0) && !sealed(why.faces, (this.points(points) as readonly string[]).length)));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
         const kind = closed === '.T.' && !opened && !split ? 'brep' : 'surface';
-        if (kind === 'surface' && (operands ??= booleanOperands(source)).has(id)) { this.refused.set(id, OPERAND); continue; }
+        const whyOperand = kind === 'surface' ? operandRefusal(id) : undefined;
+        if (whyOperand) { this.refused.set(id, whyOperand); continue; }
         this.sets.set(id, { kind, unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }

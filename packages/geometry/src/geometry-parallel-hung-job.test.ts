@@ -7,6 +7,7 @@ import { processParallel } from './geometry-parallel.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { StreamingGeometryEvent } from './index.js';
 import { MAX_GEOMETRY_CALL_MS } from './hung-job-recovery.js';
+import type { StallPhaseHandle } from './stall-phase.js';
 
 /**
  * Issue #4884: production loads failed with "Geometry stream stalled" at the
@@ -279,5 +280,35 @@ describe('processParallel hung geometry call recovery (#4884)', () => {
     expect(events.some((e) => e.type === 'complete')).toBe(false);
     expect(created[0].terminate).toHaveBeenCalled();
     expect(created[1].terminate).toHaveBeenCalled();
+  });
+
+  it('freezes stallPhaseHandle on pre-aborted setup before spawning workers', async () => {
+    installFakeWorkers();
+    const controller = new AbortController();
+    controller.abort();
+    const assigned: Array<StallPhaseHandle['getStallPhase']> = [];
+    const stallPhaseHandle: StallPhaseHandle = {};
+    Object.defineProperty(stallPhaseHandle, 'getStallPhase', {
+      configurable: true,
+      enumerable: true,
+      get: () => assigned[assigned.length - 1],
+      set: (fn) => { assigned.push(fn); },
+    });
+
+    const shared = new SharedArrayBuffer(8 * 1024 * 1024);
+    const events: StreamingGeometryEvent[] = [];
+    for await (const event of processParallel(new Uint8Array(shared), new CoordinateHandler(), undefined, shared, {
+      workerCountOverride: 2,
+      signal: controller.signal,
+      stallPhaseHandle,
+    })) {
+      events.push(event);
+    }
+
+    expect(events.map((e) => e.type)).toEqual(['start', 'model-open']);
+    expect(created).toHaveLength(0);
+    expect(assigned.length).toBeGreaterThanOrEqual(2);
+    expect(assigned[assigned.length - 1]).not.toBe(assigned[0]);
+    expect(stallPhaseHandle.getStallPhase?.()).toBe('prepass');
   });
 });

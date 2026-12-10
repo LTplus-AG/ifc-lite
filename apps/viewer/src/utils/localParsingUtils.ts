@@ -263,34 +263,6 @@ export function calculateStoreyHeights(storeyElevations: Map<number, number>): M
 }
 
 // ============================================================================
-// Progress Calculation
-// ============================================================================
-
-/**
- * Calculate progress percentage for geometry streaming
- *
- * @param currentMeshes - Number of meshes processed so far
- * @param estimatedTotal - Estimated total meshes (may be 0 or inaccurate)
- * @param basePercent - Base percentage (start of geometry phase)
- * @param maxPercent - Maximum percentage to reach
- * @returns Progress percentage
- */
-export function calculateStreamingProgress(
-  currentMeshes: number,
-  estimatedTotal: number,
-  basePercent: number = 50,
-  maxPercent: number = 95
-): number {
-  const denominator = Math.max(estimatedTotal / 10, currentMeshes);
-  // Guard against division by zero (both currentMeshes and estimatedTotal are 0)
-  if (denominator === 0) {
-    return basePercent;
-  }
-  const progressRange = maxPercent - basePercent;
-  return Math.min(maxPercent, basePercent + (currentMeshes / denominator) * progressRange);
-}
-
-// ============================================================================
 // Mesh Conversion
 // ============================================================================
 

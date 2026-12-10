@@ -144,6 +144,8 @@ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): bool
   return true;
 }
 
+// Decoded instance shards contain product occurrences. Synthetic type-only jobs
+// arrive as flat meshes, where the geometryClass filter above handles them.
 const isInstancedPieceVisible = (piece: SceneInstancedPiece, v: PhotorealVisibility): boolean =>
   !isPhotorealExcludedType(v.ownerType?.(piece.expressId)) && !v.hiddenIds?.has(piece.expressId) && (!v.isolatedIds || v.isolatedIds.has(piece.expressId));
 

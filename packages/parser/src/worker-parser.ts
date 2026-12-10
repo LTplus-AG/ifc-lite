@@ -22,9 +22,10 @@
 
 import type { IfcDataStore } from './columnar-parser.js';
 import type { ParseOptions } from './index.js';
-import { WorkerIndexReceiver, type WorkerStorePayload } from './worker-index-publication.js';
+import { WorkerIndexReceiver } from './worker-index-receiver.js';
+import type { WorkerStorePayload } from './worker-index-types.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import { contiguousSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import { contiguousSourceBytes, sourceBytesFromTransferable, type IfcSourceBytes, type IfcSourceTransfer } from './source-bytes.js';
 import type {
   ParserWorkerInputMessage,
   ParserWorkerOutputMessage,
@@ -48,7 +49,10 @@ export interface WorkerParserOptions extends ParseOptions {
   /**
    * Tell the worker to wait for `setEntityIndex` before running its WASM
    * scan. Enable when the streaming geometry pre-pass will hand over the
-   * entity index — saves a duplicate 6–10 s scan on huge files.
+   * entity index — saves a duplicate 6–10 s scan on huge files. A resident
+   * source falls back to its own scan after 60 s; a block-compressed source
+   * waits until `setEntityIndex`, an abort or `terminate()` (its own scan
+   * would inflate the whole file).
    */
   waitForEntityIndex?: boolean;
   /**
@@ -91,6 +95,8 @@ export class WorkerParser {
     lengths: Uint32Array;
     oversizedIdCount?: number;
     malformedRecordCount?: number;
+    typeIndices?: Uint16Array;
+    typeStrings?: string[];
   } | null = null;
 
   /**
@@ -113,14 +119,8 @@ export class WorkerParser {
     this.workerUrl = options.workerUrl ?? null;
   }
 
-  /**
-   * Parse a SharedArrayBuffer-backed IFC payload in a Web Worker.
-   *
-   * The buffer is shared by reference — the caller may keep a `Uint8Array`
-   * view of the same SAB on the main thread (e.g. for the geometry worker
-   * pre-pass). The worker neither transfers nor mutates the buffer.
-   */
-  parseColumnar(source: SharedArrayBuffer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
+  /** Parse a SharedArrayBuffer or block-compressed source transfer in a Web Worker. */
+  parseColumnar(source: SharedArrayBuffer | IfcSourceTransfer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
     if (options.signal?.aborted) {
       return Promise.reject(options.signal.reason ?? makeAbortError('Parse aborted before start'));
     }
@@ -177,7 +177,16 @@ export class WorkerParser {
       const hydrate = (payload: WorkerStorePayload) => {
         // #3983: the worker hashes the source before the first UI publication.
         // Retain one accessor across partial/full stores and compression swaps.
-        sourceBytes ??= contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined);
+        // An empty sender key is no key on both transfer arms: the worker's published key (or the lazy hash) applies.
+        sourceBytes ??= !('kind' in source)
+          ? contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined)
+          : source.kind === 'contiguous'
+            ? contiguousSourceBytes(source.bytes, source.contentKey || payload.sourceContentKey || undefined)
+            : sourceBytesFromTransferable(
+                !source.contentKey && payload.sourceContentKey
+                  ? { ...source, contentKey: payload.sourceContentKey }
+                  : source,
+              );
         return indexReceiver.hydrate(payload, sourceBytes);
       };
 
@@ -294,6 +303,8 @@ export class WorkerParser {
             lengths: queued.lengths,
             oversizedIdCount: queued.oversizedIdCount,
             malformedRecordCount: queued.malformedRecordCount,
+            typeIndices: queued.typeIndices,
+            typeStrings: queued.typeStrings,
           });
         } catch (err) {
           console.warn('[WorkerParser] queued setEntityIndex failed:', err);
@@ -304,7 +315,8 @@ export class WorkerParser {
       const input: ParserWorkerInputMessage = {
         type: 'parse',
         sourceFingerprint: options.sourceFingerprint,
-        indexTransport: 'packed-index-v1',
+        // The lazy transport (CSR on-demand maps, column-backed byType) only under the opt-in.
+        indexTransport: options.lazyIndexes === true ? 'columns-by-type-v1' : 'packed-index-v1',
         id,
         source,
         yieldIntervalMs: options.yieldIntervalMs,
@@ -329,31 +341,18 @@ export class WorkerParser {
     });
   }
 
-  /**
-   * Hand the worker a pre-built entity index (typically from the streaming
-   * geometry pre-pass). May be called before or after `parseColumnar` —
-   * if before, the payload is queued and posted as soon as the worker is
-   * spawned. The parser worker uses the index to skip its WASM scan.
-   *
-   * `oversizedIdCount` is how many records the pre-pass refused for an express
-   * id above the u32 bound (#3395). Pass it: the columns cannot carry a record
-   * that was refused, so a caller that drops the number leaves the parse
-   * reporting a clean load that is short by exactly that many entities.
-   *
-   * `malformedRecordCount` is the same handoff for the pre-pass stopping early
-   * at a record whose string or comment never closed (#3790). Pass it too: a
-   * stop costs the whole tail of the file, not one record, and the columns
-   * carry no trace of where it happened.
-   */
+  /** Hand the worker a pre-built entity index (ids/starts/lengths, refusal counts, optional pre-interned types). */
   setEntityIndex(
     ids: Uint32Array,
     starts: Uint32Array,
     lengths: Uint32Array,
     oversizedIdCount?: number,
     malformedRecordCount?: number,
+    typeIndices?: Uint16Array,
+    typeStrings?: string[],
   ): void {
     if (!this.worker) {
-      this.queuedEntityIndex = { ids, starts, lengths, oversizedIdCount, malformedRecordCount };
+      this.queuedEntityIndex = { ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings };
       return;
     }
     try {
@@ -364,6 +363,8 @@ export class WorkerParser {
         lengths,
         oversizedIdCount,
         malformedRecordCount,
+        typeIndices,
+        typeStrings,
       });
     } catch (err) {
       console.warn('[WorkerParser] setEntityIndex postMessage failed:', err);
@@ -384,7 +385,7 @@ export class WorkerParser {
    */
   terminate(): void {
     // Snapshot: each cancel removes itself from the set while we iterate.
-    for (const cancel of [...this.activeCancels]) cancel();
+    for (const cancel of Array.from(this.activeCancels)) cancel();
     if (this.worker) {
       // No in-flight promise to settle (e.g. called after a request already
       // resolved/rejected but before a new one started) — just drop the

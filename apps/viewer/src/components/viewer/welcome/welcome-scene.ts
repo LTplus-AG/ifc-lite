@@ -21,7 +21,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { releaseRenderer } from '@/components/mcp/release-renderer';
+import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
 import { LAYER_BANDS, MAX_LAYER_GAP, explodeAt, sliceLogoIntoBands, type BandBox } from './welcome-scene-layout';
 
 /** A hovered box: which layer band and which of the four columns. */
@@ -42,10 +42,12 @@ export interface WelcomeSceneHandle {
   dispose(): void;
 }
 
-interface Palette { face: string; edge: string; hover: string; layers: readonly string[]; shadow: number; plate: number }
+interface Palette { face: string; edge: string; hover: string; layers: readonly string[]; plate: number }
 
-const DARK: Palette = { face: '#aab9c8', edge: '#2f4352', hover: '#7aa2f7', layers: ['#7aa2f7', '#bb9af7', '#73daca'], shadow: 0.36, plate: 0.14 };
-const LIGHT: Palette = { face: '#c3cfda', edge: '#3e5566', hover: '#2f6fe4', layers: ['#2f6fe4', '#8b5cf6', '#0d9488'], shadow: 0.13, plate: 0.16 };
+/** The brand neutrals (`@ifc-lite/brand` tokens): paper faces, ink edges,
+ *  layers told apart by ink weight, not hue. */
+const DARK: Palette = { face: '#45443f', edge: '#ededea', hover: '#ededea', layers: ['#ededea', '#b4b3ab', '#83837a'], plate: 0.14 };
+const LIGHT: Palette = { face: '#f2f1ec', edge: '#111110', hover: '#111110', layers: ['#111110', '#45443f', '#6b6b64'], plate: 0.16 };
 
 /** Outline width, CSS px: fine, but not hairline on a 1x screen. */
 const EDGE_PX = 1.25;
@@ -84,8 +86,6 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const canvas = renderer.domElement;
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.display = 'block';
@@ -102,23 +102,14 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
   );
   camera.lookAt(TARGET);
 
-  const hemi = new THREE.HemisphereLight(0xe6ecff, 0x1a1b26, 1.3);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x111110, 1.3);
   const sun = new THREE.DirectionalLight(0xffffff, 1.8);
   sun.position.set(-2, 12, 3.5);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.bias = -0.0006;
-  Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5 });
-  sun.shadow.radius = 6;
-  const fill = new THREE.DirectionalLight(0x9db8ff, 0.45);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.45);
   fill.position.set(6, 3, -4);
   scene.add(hemi, sun, fill);
 
-  const shadowMaterial = new THREE.ShadowMaterial({ opacity: DARK.shadow });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), shadowMaterial);
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  // No ground shadow: the IFClite system draws no shadows, the edges carry the form.
 
   // Lines: one width for the outline, a fading copy for the cut rings, a
   // heavier blue one for the hovered box.
@@ -162,8 +153,6 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
       const geometry = new THREE.BoxGeometry(box.width, box.height, box.depth);
       geometries.push(geometry);
       const mesh = new THREE.Mesh(geometry, faceMaterial);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
       mesh.position.set(box.x, box.y, box.z);
       const { outer, cut } = boxEdges(box);
       const outerGeometry = new LineSegmentsGeometry().setPositions(outer);
@@ -192,7 +181,6 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
     palette = isDark ? DARK : LIGHT;
     hemi.intensity = isDark ? 1.3 : 1.7;
     sun.intensity = isDark ? 1.8 : 1.55;
-    shadowMaterial.opacity = palette.shadow;
     faceBase.set(palette.face);
     edgeLine.color.set(palette.edge);
     cutLine.color.set(palette.edge);
@@ -354,9 +342,12 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
       orbit.removeEventListener('end', onEnd);
       orbit.dispose();
       for (const g of geometries) g.dispose();
-      for (const m of [...faceMaterials, ...plateMaterials, ...plateEdgeMaterials, ...lineMaterials, hoverMaterial, shadowMaterial]) m.dispose();
-      ground.geometry.dispose();
-      releaseRenderer(renderer, container);
+      for (const m of [...faceMaterials, ...plateMaterials, ...plateEdgeMaterials, ...lineMaterials, hoverMaterial]) m.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
+      runOrDeferWebglRelease(() => {
+        try { renderer.forceContextLoss(); } catch (err) { console.warn('[welcome-scene] forceContextLoss failed:', err); }
+      });
     },
   };
 }

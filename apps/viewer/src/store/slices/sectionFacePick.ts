@@ -35,7 +35,7 @@
  * cap), so a degenerate scale can never push the cut through a whole element.
  */
 
-import { QUANT_STEP } from '@ifc-lite/renderer';
+import { QUANT_STEP } from '@ifc-lite/renderer/core';
 import type { SectionPlane } from '../types.js';
 
 /** Absolute inset floor, in metres: two quantized-vertex lattice steps. */

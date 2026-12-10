@@ -12,6 +12,7 @@ use crate::{BoolFailureReason, BoolOp, Error, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 impl BooleanMachine {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn walk(&mut self, mut walk: Walk, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
         if self.retained.is_some() {
@@ -36,6 +37,10 @@ impl BooleanMachine {
             return Ok(());
         }
         if self.retained.is_none() && boolean_operator(&walk.current) == Ok(BoolOp::Difference) {
+            if walk.skip_batch_steps > 0 {
+                walk.skip_batch_steps -= 1;
+                return self.next_first(walk, decoder);
+            }
             // The batched attempt meshes the base provisionally and can be
             // retried at every spine level it defers on. Those are real node
             // entries and remain charged: refunding them would let nested
@@ -90,6 +95,7 @@ impl BooleanMachine {
     /// Admit the next cutter's plane and prism boundary, in cutter order. An
     /// unreadable plane or boundary defers; the sequential step records it
     /// (#7688), and the rewind drops what this attempt recorded.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn batch_lower(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
         let Some(cutter) = batch.cutters.get(batch.prisms.len()) else { return Err(super::stale()) };
@@ -108,6 +114,7 @@ impl BooleanMachine {
     /// Build one cutter's prism around the base. A cutter we can't build a
     /// prism for would be silently dropped here; defer to the sequential path,
     /// which records the loss. Reads no source.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn batch_build(&mut self, mut batch: Batch, plane: CutPlane, prism: BoundedPrismPlan,
         recorder: &BooleanClippingProcessor) -> Result<()> {
         match prism.build_mesh(&batch.base, plane) {
@@ -131,9 +138,16 @@ impl BooleanMachine {
     /// union from producing a wrong subtraction is downstream: the per-cutter
     /// trial subtracts, the intersected-bounds check, the #3919 accept gate
     /// and the #3925 removal-bound check.
-    pub(super) fn batch_group(&mut self, batch: Batch, recorder: &BooleanClippingProcessor) -> Result<()> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn batch_group(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor) -> Result<()> {
         match recorder.execute_polygonal_group(&batch.base, &batch.prisms, batch.length_unit_scale) {
-            GroupExecution::Defer => self.defer(batch, recorder),
+            GroupExecution::Defer { failed_cutter_idx } => {
+                if let Some(idx) = failed_cutter_idx {
+                    // Each shorter prefix with this cutter tries it on the same base.
+                    batch.walk.skip_batch_steps = batch.cutters.len() - 1 - idx;
+                }
+                self.defer(batch, recorder)
+            }
             GroupExecution::UnionUnavailable(failures) => {
                 recorder.rewind_to(batch.mark);
                 recorder.absorb_failures(failures);

@@ -28,6 +28,8 @@ export const ribbonToolbarEn = {
   'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.infoTooltip': 'Info (?)',
   'ribbon.expand': 'Expand the ribbon',
+  'ribbon.scrollStart': 'Scroll the ribbon back',
+  'ribbon.scrollEnd': 'Show more commands',
   'ribbon.collapse': 'Collapse the ribbon',
 
   'ribbon.notice.message': 'The ribbon keeps the same commands, grouped by task.',

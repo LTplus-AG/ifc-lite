@@ -76,6 +76,17 @@ describe('fitAllBounds (#5884)', () => {
     assert.deepEqual(fit({ meshes: meshes(...BUILDING), instancedIds: [], captures: capture }), span(-40, 30, 10));
   });
 
+  it('#12979 Home and Fit All frame a GPU-only snapshot and a flat-only addition together', () => {
+    const added = { meshes: meshes(...BUILDING), instancedIds: [] };
+    assert.deepEqual(fit({ ...added, directSnapshotBounds: span(1000, 1030) }), span(0, 1030, 10));
+    assert.deepEqual(fit({ ...added, directSnapshotBounds: span(1000, 1040), untrimmed: true }), span(0, 1040, 10));
+    assert.deepEqual(fit({
+      ...added,
+      directSnapshotBounds: span(1000, 1030),
+      visibility: { hidden: NONE, isolated: new Set([BUILDING[0]]) },
+    }), box(0), 'Fit All still frames an isolated flat entity');
+  });
+
   it('with N=2 models, a hidden far-away model B is not framed, its instanced occurrences too', () => {
     const a = fixtureModel('a', { idOffset: 0 });
     const b = { ...fixtureModel('b', { idOffset: 1000 }), visible: false };

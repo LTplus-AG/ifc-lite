@@ -5,16 +5,28 @@
 import type { PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { isFreshGroup, type PhotorealSceneData } from './photoreal-scene.js';
+import type { PhotorealExportLimits } from './photoreal-export-size.js';
 import type {
+  PhotorealExportEvent, PhotorealExportProgress, PhotorealExportRequest,
   PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerUpdate, PhotorealWorkerView,
 } from './photoreal-worker-protocol.js';
+
+interface PendingExport {
+  resolve: (blob: Blob) => void;
+  reject: (error: Error) => void;
+  onProgress: (progress: PhotorealExportProgress) => void;
+}
 
 // GPU adapter or pipeline initialization can stop responding without an error event.
 const READY_TIMEOUT_MS = 30_000;
 
 export class PhotorealWorkerClient {
   readonly ready: Promise<void>;
+  /** The worker device's limits for a still; set once ready. */
+  limits: PhotorealExportLimits | null = null;
   private readonly worker: Worker;
+  private readonly exports = new Map<number, PendingExport>();
+  private nextExportId = 1;
   private readyTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectReady: ((error: Error) => void) | null = null;
 
@@ -32,6 +44,7 @@ export class PhotorealWorkerClient {
       this.rejectReady = reject;
       const fail = (error: Error) => {
         clearTimeout(this.readyTimer);
+        this.failExports(error);
         if (this.rejectReady) {
           this.rejectReady(error);
           this.rejectReady = null;
@@ -43,9 +56,12 @@ export class PhotorealWorkerClient {
         if (data.type === 'ready') {
           clearTimeout(this.readyTimer);
           this.rejectReady = null;
+          this.limits = data.limits;
           resolve();
         } else if (data.type === 'error') {
           fail(new Error(data.message));
+        } else if (data.type === 'export-progress' || data.type === 'export-done' || data.type === 'export-error') {
+          this.onExport(data);
         } else {
           onUpdate(data);
         }
@@ -83,11 +99,56 @@ export class PhotorealWorkerClient {
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }
   pause(): void { this.post({ type: 'pause' }); }
 
+  /** Render one still; aborting `signal` cancels it in the worker. */
+  exportStill(
+    request: Omit<PhotorealExportRequest, 'id'>,
+    onProgress: (progress: PhotorealExportProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    signal?.throwIfAborted();
+    const id = this.nextExportId++;
+    return new Promise<Blob>((resolve, reject) => {
+      // Settle here: a worker stuck in GPU work would otherwise hold Stop
+      // until it replies, and its late reply finds nothing pending.
+      const cancel = () => {
+        this.post({ type: 'export-cancel', id });
+        this.exports.get(id)?.reject(new DOMException('Render export stopped.', 'AbortError'));
+        this.exports.delete(id);
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      const settle = () => signal?.removeEventListener('abort', cancel);
+      this.exports.set(id, {
+        resolve: (blob) => { settle(); resolve(blob); },
+        reject: (error) => { settle(); reject(error); },
+        onProgress,
+      });
+      this.post({ type: 'export', request: { ...request, id } });
+    });
+  }
+
+  private onExport(event: PhotorealExportEvent): void {
+    const pending = this.exports.get(event.id);
+    if (!pending) return;
+    if (event.type === 'export-progress') {
+      pending.onProgress(event.progress);
+      return;
+    }
+    this.exports.delete(event.id);
+    if (event.type === 'export-done') pending.resolve(event.blob);
+    else pending.reject(event.aborted ? new DOMException(event.message, 'AbortError') : new Error(event.message));
+  }
+
+  private failExports(error: Error): void {
+    for (const pending of this.exports.values()) pending.reject(error);
+    this.exports.clear();
+  }
+
   dispose(): void {
     // Termination also cancels in-flight initialization or a synchronous BVH
     // upload. The canvas and dedicated GPU device live in the worker realm.
     clearTimeout(this.readyTimer);
     this.worker.terminate();
+    this.failExports(new DOMException('Render mode stopped', 'AbortError'));
     this.rejectReady?.(new DOMException('Render start cancelled', 'AbortError'));
     this.rejectReady = null;
   }

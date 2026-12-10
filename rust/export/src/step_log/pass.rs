@@ -28,6 +28,9 @@ pub(crate) struct Pass<'s, 'a> {
     /// (entity, attribute) pairs whose edit is TEXT by the writer's own decision, out of band of the value.
     pub(crate) text_edits: HashSet<(u32, String)>,
     pub(crate) skip: HashSet<u32>,
+    /// `freshEditedSetGlobalIds`: the merge bake keeps no source set's GlobalId
+    /// (#12616), as the merge unifies by GlobalId without comparing content (#12648).
+    pub(crate) fresh_set_global_ids: bool,
     /// Source records the schema upgrade leaves out (an IFC2X3 IfcRelSpaceBoundary naming no element, #11457):
     /// omitted like a deleted record, so a relationship naming one is scrubbed of it.
     pub(crate) left_out: HashSet<u32>,
@@ -93,6 +96,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             ids: crate::step_ids::IdAllocator::after(src.max_id.max(next_allocated)),
             owner_history_of: HashMap::new(),
             owner_history_fallback: None,
+            fresh_set_global_ids: false,
         }
     }
 

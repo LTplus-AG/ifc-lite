@@ -26,7 +26,7 @@
 import type { StoreApi } from 'zustand';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { serializeEntitySubgraph } from '@ifc-lite/export';
-import { hostsOtherEntities } from '@ifc-lite/renderer';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import type { MeshData } from '@ifc-lite/geometry';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
 import type { ViewerState } from '@/store';

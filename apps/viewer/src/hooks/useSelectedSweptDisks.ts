@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { SweptDiskDescriptions } from '@ifc-lite/geometry';
 import { useViewerStore, type EntityRef, type ViewerState } from '@/store';
@@ -89,7 +89,6 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
   const isolated = useViewerStore((state) => state.isolatedEntities);
   const classFilter = useViewerStore((state) => state.classFilter);
   const lensHidden = useViewerStore((state) => state.lensHiddenIds);
-  const [result, setResult] = useState<SelectedSweptDisksState>(EMPTY);
   const sourceIdentities = useRef<Map<string, object> | null>(null);
 
   useEffect(() => selectedSweptDiskCache.retain(), []);
@@ -110,23 +109,49 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
     sourceIdentities.current = next;
   }, [models, legacyStore]);
 
-  useEffect(() => {
-    if (!enabled) { setResult(EMPTY); return; }
-    let active = true;
-    const current = () => active;
-    const state = useViewerStore.getState();
-    const { grouped, overlayRefs, diagnostics, priorityMissing } = selectedSweptDiskProducts(state);
-    if (priorityMissing) state.setSelectedDirectrixSegment(null);
-    const createdInOverlay: SelectedSweptDisk[] = overlayRefs.map((ref) => ({ ref, occurrences: [], diagnostics: [
+  const request = useMemo(() => {
+    if (!enabled) return null;
+    const snapshot = useViewerStore.getState();
+    const { grouped, overlayRefs, diagnostics, priorityMissing } = selectedSweptDiskProducts({
+      ...snapshot,
+      models: snapshot.models,
+      ifcDataStore: snapshot.models.size === 0 ? legacyStore : snapshot.ifcDataStore,
+      selectedEntityIds: selectedIds,
+      selectedEntityId: primaryId,
+      selectedEntitiesSet: selectedRefs,
+      selectedEntity: primaryRef,
+      selectedDirectrixSegment: highlightedSegment,
+      hiddenEntities: hidden,
+      isolatedEntities: isolated,
+      classFilter,
+      lensHiddenIds: lensHidden,
+    });
+    const createdInOverlay: SelectedSweptDisk[] = overlayRefs.map(ref => ({ ref, occurrences: [], diagnostics: [
       `product #${ref.expressId}: created in the overlay; no authored swept-disk source is available`,
     ] }));
-    if (grouped.size === 0) {
-      setResult({ items: createdInOverlay, loading: false, error: diagnostics.join('; ') || null, current });
-      return () => { active = false; };
-    }
-    setResult({ items: [], loading: true, error: null, current });
+    // frame and shown change when placement or visibility changes without a new models map.
+    return { token: {}, grouped, createdInOverlay, diagnostics, priorityMissing, models: snapshot.models, legacyStore, frame, shown };
+  }, [enabled, frame, shown, legacyStore, selectedIds, primaryId, selectedRefs, primaryRef, highlightedSegment,
+    hidden, isolated, classFilter, lensHidden]);
+  const [settled, setSettled] = useState<{ token: object; result: SelectedSweptDisksState }>();
+  const committed = useRef<typeof request>(null);
+  useLayoutEffect(() => {
+    committed.current = request;
+    return () => { committed.current = null; };
+  }, [request]);
+  const current = useMemo(() => () => committed.current === request, [request]);
+
+  useEffect(() => {
+    if (!request) return;
+    const { token, grouped, createdInOverlay, diagnostics, priorityMissing, models, legacyStore } = request;
+    if (priorityMissing) useViewerStore.getState().setSelectedDirectrixSegment(null);
+    if (grouped.size === 0) return;
+    let active = true;
+    const publish = (result: SelectedSweptDisksState) => {
+      if (active && current()) setSettled({ token, result });
+    };
     void loadSelectedSourceGroups(grouped, async (modelId, ids) => {
-      const model = state.models.get(modelId) ?? (modelId === 'legacy' && legacyStore
+      const model = models.get(modelId) ?? (modelId === 'legacy' && legacyStore
         ? { id: 'legacy', ifcDataStore: legacyStore } : null);
       if (!model) return [];
       const products = await selectedSweptDiskCache.get(model, ids);
@@ -135,15 +160,17 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
         return { ref: { modelId, expressId }, occurrences: product?.occurrences ?? [], diagnostics: product?.diagnostics ?? [] };
       });
     }).then(({ items, errors }) => {
-      if (active) setResult({ items: [...items, ...createdInOverlay], loading: false,
+      publish({ items: [...items, ...createdInOverlay], loading: false,
         error: [...diagnostics, ...errors].join('; ') || null, current });
     }).catch((error: unknown) => {
-      if (active) setResult({ items: [], loading: false, error: String(error), current });
+      publish({ items: [], loading: false, error: String(error), current });
     });
     return () => { active = false; };
-  }, [enabled, frame, shown, legacyStore, selectedIds, primaryId, selectedRefs, primaryRef, highlightedSegment,
-    hidden, isolated, classFilter, lensHidden]);
+  }, [request, current]);
 
+  const result = !request ? EMPTY : request.grouped.size === 0
+    ? { items: request.createdInOverlay, loading: false, error: request.diagnostics.join('; ') || null, current }
+    : settled?.token === request.token ? settled.result : { items: [], loading: true, error: null, current };
   const mutationVersion = useViewerStore((state) => state.mutationVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version is what a set gained or lost changes.
   return useMemo(() => withoutMeasuredOverlayItems(useViewerStore.getState(), result), [result, mutationVersion]);

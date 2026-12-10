@@ -8,14 +8,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "parse: entity scan + lookup + preprocess + untimed glue phase, callgrind Ir, single thread",
-      "ceiling": 245031741,
+      "ceiling": 211389151,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "022bc27cdf9d1085c6378fe57118ea8146212a3b",
-        "measuredAt": "2026-12-01T20:11:03.262Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:47:53.022Z"
       }
     },
     {
@@ -24,14 +24,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "entity scan phase, callgrind Ir, single thread",
-      "ceiling": 239758784,
+      "ceiling": 206140272,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "022bc27cdf9d1085c6378fe57118ea8146212a3b",
-        "measuredAt": "2026-12-01T20:11:03.262Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:47:53.022Z"
       }
     },
     {
@@ -40,14 +40,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "preprocess phase, callgrind Ir, single thread",
-      "ceiling": 5150136,
+      "ceiling": 5133026,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "e0632edf1e6f9e857a440239af8fd456c32c9fab",
-        "measuredAt": "2026-11-19T00:10:32.571Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:47:53.022Z"
       }
     },
     {
@@ -56,14 +56,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "geometry phase, callgrind Ir, single thread",
-      "ceiling": 15866404772,
+      "ceiling": 13057134838,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "0a115ee584a7225d38c8df451f5d35e48f62317b",
-        "measuredAt": "2026-11-30T12:29:03.176Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:47:53.022Z"
       }
     },
     {
@@ -72,14 +72,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "whole pipeline (like total_time_ms) phase, callgrind Ir, single thread",
-      "ceiling": 16111814267,
+      "ceiling": 13268533812,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "0a115ee584a7225d38c8df451f5d35e48f62317b",
-        "measuredAt": "2026-11-30T12:29:03.176Z"
+        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
+        "measuredAt": "2026-12-09T15:47:53.022Z"
       }
     }
   ]

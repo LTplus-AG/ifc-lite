@@ -21,11 +21,13 @@ const settings: JSONSchemaType<GenerateScheduleOptions> = {
 interface Input { settings: GenerateScheduleOptions; work_plan_name: string }
 const schema: JSONSchemaType<Input> = { type: 'object', properties: { settings, work_plan_name: { type: 'string', maxLength: 10000 } }, required: ['settings', 'work_plan_name'], additionalProperties: false };
 const output = { type: 'object', properties: { extraction: { type: 'object' }, groups: { type: 'integer' }, products: { type: 'integer' }, finish: { type: 'string' }, empty: { type: 'boolean' } }, required: ['extraction', 'groups', 'products', 'finish', 'empty'], additionalProperties: false };
+const datesOutOfRange = () => invalidInput('invalid-value', 'The schedule start or finish falls outside years 0000-9999.');
 export const analyticsScheduleGenerateOperations = [
   operation(metadata('schedule.generatePreview', 'gantt', 'Generate the native spatial/height-strategy candidate with exact order, dates, duration, lag, linked sequences, subgrouping and optional IfcWorkPlan. Does not change the model.', ['read'], output), schema, (i, c) => {
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
     const model = useViewerStore.getState().models.get(c.model.id);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, { meshes: model?.geometryResult?.meshes ?? [], idOffset: model?.idOffset ?? 0 }, c.model.mutationView());
+    if (preview.datesOutOfRange) throw datesOutOfRange();
     return { extraction: generatedExtraction(preview.extraction, preview.empty ? null : i.work_plan_name.trim() || null), groups: preview.groupCount, products: preview.productCount, finish: preview.finishDate, empty: preview.empty };
   }),
   operation<Input & { expected_json: string }>({ ...metadata('schedule.generate', 'gantt', 'Apply the native Generate dialog workflow against an exact inspected timeline snapshot. Replaces its pending schedule and enables native construction animation; preserves native edit/role locks.', ['model', 'view'], {
@@ -41,6 +43,7 @@ export const analyticsScheduleGenerateOperations = [
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
     const model = s.models.get(c.model.id);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, { meshes: model?.geometryResult?.meshes ?? [], idOffset: model?.idOffset ?? 0 }, c.model.mutationView());
+    if (preview.datesOutOfRange) throw datesOutOfRange();
     if (preview.empty || !preview.groupCount) throw unavailable('The native generator found no groups/products for this strategy.');
     const extraction = generatedExtraction(preview.extraction, i.work_plan_name.trim() || null); checkpoint(c);
     c.commit(() => { s.commitGeneratedSchedule(extraction, c.model.id); s.setAnimationEnabled(true); });

@@ -95,6 +95,23 @@ if ! command -v wasm-pack &> /dev/null; then
   fi
 fi
 
+# Custom `--profile wasm-core` requires wasm-pack >= 0.14.0 (0.14 added `--profile`).
+WASM_PACK_VER="$("$WASM_PACK" --version 2>/dev/null | awk '{print $2}' || true)"
+if [ -n "$WASM_PACK_VER" ]; then
+  WASM_PACK_MAJOR="${WASM_PACK_VER%%.*}"
+  WASM_PACK_REST="${WASM_PACK_VER#*.}"
+  WASM_PACK_MINOR="${WASM_PACK_REST%%.*}"
+  case "$WASM_PACK_MAJOR:$WASM_PACK_MINOR" in
+    [0-9]*:[0-9]*)
+      if [ "$WASM_PACK_MAJOR" -eq 0 ] && [ "$WASM_PACK_MINOR" -lt 14 ]; then
+        echo "❌ Error: wasm-pack $WASM_PACK_VER is too old; --profile wasm-core requires wasm-pack >= 0.14.0."
+        echo "   Upgrade with: cargo install wasm-pack --locked (see docs/contributing/setup.md)"
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
 # Check if debug_geometry feature should be enabled
 FEATURES=""
 if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then
@@ -117,18 +134,21 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # NEVER on CI: a real build failure there must stay a failure, so the fallback
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
-# Export and embedded JPEG decoding run on demand. Size-optimize those
-# crates in the main engine bundle (`z` for export, `s` for JPEG) while
-# leaving WASM geometry and parsing at -O3. Native builds keep their existing
-# profiles.
-if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
+# Scoped `[profile.wasm-core]` lives in workspace `Cargo.toml`: keeps our own
+# engine crates (`ifc-lite-*`) and exact-CSG deps at `-O3` with full Fat LTO,
+# size-optimizes the cold export, LandXML, clash and decoding paths
+# (#12982, #12990), keeps `panic = "abort"` (`#1196/#2527`
+# panic-location telemetry intact), and keeps default std sort algorithms
+# (avoiding `optimize_for_size` heapsort divergence). Native builds keep their
+# existing profiles.
+if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
+  rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
-  --release \
-  $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="z"' \
-    --config 'profile.release.package.jpeg-decoder.opt-level="s"'
+  --profile wasm-core \
+  --no-opt \
+  $FEATURES
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then
     echo ""
@@ -154,12 +174,13 @@ fi
 # list remains the authoritative package allowlist. Keep this generated.
 printf '\n' > packages/wasm/pkg/.npmignore
 
-# NOTE: wasm-opt is disabled. The bundle is single-threaded (SIMD128 only,
-# no atomics/shared-memory), and the Rust compiler's LLVM -O3 (release
-# profile) already provides sufficient optimization. wasm-opt also has a
-# history of miscompiling the wasm-bindgen closure/async machinery
-# (RuntimeError: unreachable in production), so it stays off.
-echo "ℹ️  wasm-opt disabled — using LLVM -O3 only"
+# NOTE: wasm-opt is disabled (`--no-opt` on custom `--profile wasm-core`
+# because `[package.metadata.wasm-pack.profile.release]` only binds `--release`).
+# The bundle is single-threaded (SIMD128 only, no atomics/shared-memory), and
+# LLVM's Fat LTO + `strip = true` already provides the optimization we want.
+# wasm-opt also has a history of miscompiling the wasm-bindgen closure/async
+# machinery (RuntimeError: unreachable in production), so it stays off.
+echo "ℹ️  wasm-opt disabled — using LLVM only"
 
 # Strip wasm-bindgen's internal trampoline indices from the committed type
 # surface (#952). The `__wasm_bindgen_func_elem_<N>` members of `InitOutput`
@@ -225,11 +246,13 @@ if [ "${BUILD_CORE:-}" = "1" ]; then
   if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_FEATURES="$CORE_FEATURES,debug_geometry"; fi
   echo ""
   echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features)"
+  CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
     --target web \
     --out-dir "$CORE_OUT" \
     --out-name ifc-lite \
-    --release \
+    --profile wasm-core \
+    --no-opt \
     --no-default-features \
     --features "$CORE_FEATURES"
   CORE_REL="$(echo "$CORE_OUT" | sed 's|^../../||')"

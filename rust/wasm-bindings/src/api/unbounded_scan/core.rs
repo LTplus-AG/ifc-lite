@@ -5,9 +5,9 @@
 //! Streaming lexer state machine and chunk buffer lifecycle for
 //! [`super::UnboundedStreamScanner`].
 
-use super::parse::{body_cap_for_type, close_truncated_step_string, stream_rel_kind};
+use super::parse::{body_cap_for_type, close_truncated_step_string, find_byte, stream_rel_kind};
 use super::section::SectionTracker;
-use super::wire::ChunkOutput;
+use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
 use ifc_lite_core::IfcType;
 use rustc_hash::FxHashMap;
@@ -22,35 +22,6 @@ pub(super) const MAX_REC_STRING_BYTES: usize = 2048;
 pub(super) const MAX_REL_TARGETS: usize = 1_048_576;
 pub(super) const MAX_REL_RELATING: usize = 1024;
 pub(super) const PROD_STRIDE: usize = 8;
-
-pub(super) const M_SHARED_PLACE: usize = 0;
-pub(super) const M_POINT_SPANS: usize = 1;
-pub(super) const M_DIR_SPANS: usize = 2;
-pub(super) const M_AXES: usize = 3;
-pub(super) const M_PLACEMENTS: usize = 4;
-pub(super) const M_PROD_SHAPES: usize = 5;
-pub(super) const M_SHAPE_REPS: usize = 6;
-pub(super) const M_MAPPED_ITEMS: usize = 7;
-pub(super) const M_CONTAIN: usize = 8;
-pub(super) const M_OMITTED_SHARED: usize = 9;
-const MAP_COUNT: usize = 10;
-
-pub(super) const V_SHARED_PARENTS: usize = 0;
-pub(super) const V_POINT_PAIRS: usize = 1;
-pub(super) const V_DIR_PAIRS: usize = 2;
-pub(super) const V_AXIS_QUADS: usize = 3;
-pub(super) const V_PLACE_PAIRS: usize = 4;
-pub(super) const V_SPATIAL_PLACE_IDS: usize = 5;
-pub(super) const V_PROD_SHAPE_REPS: usize = 6;
-pub(super) const V_PROD_SHAPE_PAIRS: usize = 7;
-pub(super) const V_SHAPE_REP_ITEMS: usize = 8;
-pub(super) const V_SHAPE_REP_PAIRS: usize = 9;
-pub(super) const V_PRODUCTS: usize = 10;
-pub(super) const V_SCRATCH_REFS: usize = 11;
-pub(super) const V_REL_TARGETS: usize = 12;
-pub(super) const V_REL_RELATING: usize = 13;
-pub(super) const V_CONTAIN_IDS: usize = 14;
-const VEC_COUNT: usize = 15;
 
 pub(super) struct TypeBuf(pub [u8; 64]);
 impl Default for TypeBuf {
@@ -106,18 +77,15 @@ pub(super) struct UnboundedStreamScannerCore {
     pub shared_place_mats: Vec<f64>,
     pub point_slab: Vec<u8>,
     pub dir_slab: Vec<u8>,
-    pub maps: [FxHashMap<u32, u32>; MAP_COUNT],
-    pub vecs: [Vec<u32>; VEC_COUNT],
-}
-
-impl Drop for UnboundedStreamScannerCore {
-        #[inline(never)]
-    fn drop(&mut self) {}
+    pub maps: Vec<FxHashMap<u32, u32>>,
+    pub vecs: Vec<Vec<u32>>,
 }
 
 impl UnboundedStreamScannerCore {
-        #[inline(never)]
+    #[inline(never)]
     pub fn new(start_in_data: bool) -> Box<Self> {
+        let mut maps = Vec::with_capacity(MAP_COUNT);
+        for _ in 0..MAP_COUNT { maps.push(FxHashMap::default()); }
         Box::new(Self {
             started_in_data: start_in_data, in_data: start_in_data,
             in_quote: false, in_comment: false, pending_slash: false,
@@ -125,7 +93,7 @@ impl UnboundedStreamScannerCore {
             rec_active: false, rec_phase: 0, rec_start: 0, rec_id: 0,
             rec_id_digits: 0, rec_id_overflow: false, rec_type: TypeBuf::default(),
             rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint,
-            rec_body: Vec::with_capacity(1024), rec_body_cap: 0, rec_body_truncated: false,
+            rec_body: Vec::new(), rec_body_cap: 0, rec_body_truncated: false,
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
             rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0, rel_cur_digits: 0,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
@@ -134,18 +102,45 @@ impl UnboundedStreamScannerCore {
             spatial_nodes_emitted: 0, spatial_name_bytes_emitted: 0, agg_edges_emitted: 0,
             pending_truncated_count: 0,
             shared_place_mats: Vec::new(),
-            point_slab: Vec::with_capacity(64 * 1024), dir_slab: Vec::with_capacity(8 * 1024),
-            maps: std::array::from_fn(|_| FxHashMap::default()),
-            vecs: [const { Vec::new() }; VEC_COUNT],
+            point_slab: Vec::new(), dir_slab: Vec::new(),
+            maps,
+            vecs: vec![Vec::new(); VEC_COUNT],
         })
     }
+
+    #[inline(never)]
+    pub(super) fn m(&self, i: usize) -> &FxHashMap<u32, u32> { &self.maps[i] }
+
+    #[inline(never)]
+    pub(super) fn m_get(&self, i: usize, k: u32) -> Option<u32> { map_get(&self.maps[i], k) }
+
+    #[inline(never)]
+    pub(super) fn m_put(&mut self, i: usize, k: u32, v: u32) { map_put(&mut self.maps[i], k, v); }
+
+    #[inline(never)]
+    pub(super) fn m_clear(&mut self, i: usize) { map_clear(&mut self.maps[i]); }
+
+    #[inline(never)]
+    pub(super) fn v(&self, i: usize) -> &[u32] { &self.vecs[i] }
+
+    #[inline(never)]
+    pub(super) fn vm(&mut self, i: usize) -> &mut Vec<u32> { &mut self.vecs[i] }
+
+    #[inline(never)]
+    pub(super) fn v_push(&mut self, i: usize, x: u32) { push_u32(&mut self.vecs[i], x); }
+
+    #[inline(never)]
+    pub(super) fn v_extend(&mut self, i: usize, s: &[u32]) { extend_u32(&mut self.vecs[i], s); }
+
+    #[inline(never)]
+    pub(super) fn v_clear(&mut self, i: usize) { self.vecs[i].clear(); }
 
     #[cfg(test)]
     pub fn scratch_slot_counts(&self) -> (usize, usize) {
         (self.vecs[V_AXIS_QUADS].len() / 4, self.vecs[V_PLACE_PAIRS].len() / 2)
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub fn seed_shared_placements(&mut self, ids: &[u32], parents: &[u32], mats: &[f64]) {
         for (idx, &id) in ids.iter().enumerate() {
             let base = idx * 12;
@@ -163,8 +158,10 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> ChunkOutput {
-        let mut out = ChunkOutput::default();
-        out.truncated_record_count = self.pending_truncated_count;
+        let mut out = ChunkOutput {
+            truncated_record_count: self.pending_truncated_count,
+            ..ChunkOutput::default()
+        };
         self.pending_truncated_count = 0;
         self.clear_chunk_scratch();
         let len = chunk.len();
@@ -179,7 +176,7 @@ impl UnboundedStreamScannerCore {
                         i += 1; continue;
                     }
                 }
-                if let Some(rel) = memchr::memchr(b'*', &chunk[i..]) {
+                if let Some(rel) = find_byte(&chunk[i..], b'*') {
                     i += rel + 1; self.pending_star = true;
                 } else { break; }
                 continue;
@@ -208,7 +205,7 @@ impl UnboundedStreamScannerCore {
                     continue;
                 }
                 let start = i;
-                if let Some(rel) = memchr::memchr(b'\'', &chunk[i..]) {
+                if let Some(rel) = find_byte(&chunk[i..], b'\'') {
                     let hit = i + rel;
                     if self.rec_active && self.rec_phase == 3 { self.append_string_slice(&chunk[start..hit]); }
                     i = hit + 1; self.pending_quote_close = true;
@@ -269,12 +266,15 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     fn step_record_body(&mut self, chunk: &[u8], start: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
-        let Some(rel) = memchr::memchr3(b';', b'\'', b'/', &chunk[start..]) else {
+        let mut hit = start;
+        while hit < chunk.len() && !matches!(chunk[hit], b';' | b'\'' | b'/') {
+            hit += 1;
+        }
+        if hit == chunk.len() {
             self.append_body_slice(&chunk[start..]);
             if self.rec_stream_rel != 0 { self.feed_rel_stream_slice(&chunk[start..]); }
             return chunk.len();
-        };
-        let hit = start + rel;
+        }
         let ch = chunk[hit];
         let body_end = if ch == b'\'' { hit + 1 } else { hit };
         self.append_body_slice(&chunk[start..body_end]);
@@ -291,7 +291,7 @@ impl UnboundedStreamScannerCore {
         hit + 1
     }
 
-        #[inline(never)]
+    #[inline(never)]
     fn step_record_header(&mut self, b: u8, next_abs: u64, out: &mut ChunkOutput) {
         match self.rec_phase {
             0 => {
@@ -312,8 +312,8 @@ impl UnboundedStreamScannerCore {
             }
             2 => {
                 if b.is_ascii_alphanumeric() || b == b'_' {
-                    if self.rec_type_len < self.rec_type.0.len() {
-                        self.rec_type.0[self.rec_type_len] = b.to_ascii_uppercase();
+                    if let Some(slot) = self.rec_type.0.get_mut(self.rec_type_len) {
+                        *slot = b.to_ascii_uppercase();
                         self.rec_type_len += 1;
                     }
                 } else if b == b'(' {
@@ -336,10 +336,10 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-        #[inline(never)]
+    #[inline(never)]
     fn append_body_byte(&mut self, b: u8) { self.append_body_slice(&[b]); }
 
-        #[inline(never)]
+    #[inline(never)]
     fn append_body_slice(&mut self, s: &[u8]) {
         if self.rec_body_cap == 0 || s.is_empty() { return; }
         let rem = self.rec_body_cap.saturating_sub(self.rec_body.len());
@@ -348,36 +348,36 @@ impl UnboundedStreamScannerCore {
         if s.len() > rem && self.rec_stream_rel == 0 { self.rec_body_truncated = true; }
     }
 
-        #[inline(never)]
+    #[inline(never)]
     fn append_string_slice(&mut self, s: &[u8]) {
         let take = MAX_REC_STRING_BYTES.saturating_sub(self.rec_str_len).min(s.len());
         if take > 0 { self.append_body_slice(&s[..take]); self.rec_str_len += take; }
         if take < s.len() { self.rec_str_truncated = true; }
     }
 
-        #[inline(never)]
+    #[inline(never)]
     fn maybe_clear_table(&mut self, m: usize, v1: usize, v2: usize) {
-        let over = self.maps[m].len() > 16_384
-            || (v1 != usize::MAX && self.vecs[v1].len() > 65_536)
-            || (v2 != usize::MAX && self.vecs[v2].len() > 65_536);
+        let over = self.m(m).len() > 16_384
+            || (v1 != usize::MAX && self.v(v1).len() > 65_536)
+            || (v2 != usize::MAX && self.v(v2).len() > 65_536);
         if over {
-            self.maps[m].clear();
-            if v1 != usize::MAX { self.vecs[v1].clear(); }
-            if v2 != usize::MAX { self.vecs[v2].clear(); }
+            self.m_clear(m);
+            if v1 != usize::MAX { self.v_clear(v1); }
+            if v2 != usize::MAX { self.v_clear(v2); }
         }
     }
 
     #[inline(never)]
     fn clear_chunk_scratch(&mut self) {
-        self.maps[M_CONTAIN].clear();
+        self.m_clear(M_CONTAIN);
         for v in [V_PRODUCTS, V_SPATIAL_PLACE_IDS, V_CONTAIN_IDS] {
-            self.vecs[v].clear();
+            self.v_clear(v);
         }
-        if self.point_slab.len() > 2 * 1024 * 1024 || self.maps[M_POINT_SPANS].len() > 32_768 || self.vecs[V_POINT_PAIRS].len() > 65_536 {
-            self.point_slab.clear(); self.maps[M_POINT_SPANS].clear(); self.vecs[V_POINT_PAIRS].clear();
+        if self.point_slab.len() > 2 * 1024 * 1024 || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536 {
+            self.point_slab.clear(); self.m_clear(M_POINT_SPANS); self.v_clear(V_POINT_PAIRS);
         }
-        if self.dir_slab.len() > 256 * 1024 || self.maps[M_DIR_SPANS].len() > 8_192 || self.vecs[V_DIR_PAIRS].len() > 16_384 {
-            self.dir_slab.clear(); self.maps[M_DIR_SPANS].clear(); self.vecs[V_DIR_PAIRS].clear();
+        if self.dir_slab.len() > 256 * 1024 || self.m(M_DIR_SPANS).len() > 8_192 || self.v(V_DIR_PAIRS).len() > 16_384 {
+            self.dir_slab.clear(); self.m_clear(M_DIR_SPANS); self.v_clear(V_DIR_PAIRS);
         }
         for (m, v1, v2) in [
             (M_AXES, V_AXIS_QUADS, usize::MAX),

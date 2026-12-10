@@ -7,10 +7,7 @@
 
 use super::core::{
     UnboundedStreamScannerCore, BLOCK_TARGET_BYTES, MAX_AGGREGATE_EDGES, MAX_REL_RELATING,
-    MAX_REL_TARGETS, MAX_SPATIAL_NAME_BYTES, MAX_SPATIAL_NODES, M_CONTAIN, M_DIR_SPANS,
-    M_MAPPED_ITEMS, M_POINT_SPANS, M_PROD_SHAPES, M_SHAPE_REPS, V_CONTAIN_IDS, V_DIR_PAIRS,
-    V_POINT_PAIRS, V_PRODUCTS, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, V_REL_RELATING,
-    V_REL_TARGETS, V_SCRATCH_REFS, V_SHAPE_REP_ITEMS, V_SHAPE_REP_PAIRS, V_SPATIAL_PLACE_IDS,
+    MAX_REL_TARGETS, MAX_SPATIAL_NAME_BYTES, MAX_SPATIAL_NODES,
 };
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
@@ -23,36 +20,37 @@ use super::wire::*;
 use ifc_lite_core::{is_geometry_job, IfcType};
 
 impl UnboundedStreamScannerCore {
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn put_pair(&mut self, map: usize, vec: usize, id: u32, a: u32, b: u32) {
-        if let Some(&slot) = self.maps[map].get(&id) {
+        if let Some(slot) = self.m_get(map, id) {
             let base = (slot as usize) * 2;
-            self.vecs[vec][base] = a;
-            self.vecs[vec][base + 1] = b;
+            if let Some(dst) = self.vm(vec).get_mut(base..base + 2) {
+                dst.copy_from_slice(&[a, b]);
+            }
             return;
         }
-        let slot = (self.vecs[vec].len() / 2) as u32;
-        self.vecs[vec].push(a);
-        self.vecs[vec].push(b);
-        self.maps[map].insert(id, slot);
+        let slot = (self.v(vec).len() / 2) as u32;
+        self.v_extend(vec, &[a, b]);
+        self.m_put(map, id, slot);
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn get_pair(&self, map: usize, vec: usize, id: u32) -> Option<(u32, u32)> {
-        let slot = (*self.maps[map].get(&id)? as usize) * 2;
-        Some((self.vecs[vec][slot], self.vecs[vec][slot + 1]))
+        let slot = (self.m_get(map, id)? as usize) * 2;
+        let &[a, b] = self.v(vec).get(slot..slot + 2)? else { return None; };
+        Some((a, b))
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn reset_rel_stream(&mut self) {
         self.rel_depth = 1; self.rel_slot = 0; self.rel_in_ref = false;
         self.rel_cur_id = 0; self.rel_cur_digits = 0; self.rel_elem_count = 0;
         self.rel_single_id = 0; self.rel_truncated = false;
-        self.vecs[V_REL_TARGETS].clear();
-        self.vecs[V_REL_RELATING].clear();
+        self.v_clear(V_REL_TARGETS);
+        self.v_clear(V_REL_RELATING);
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn feed_rel_stream_slice(&mut self, s: &[u8]) {
         for &b in s {
             if self.rel_in_ref {
@@ -72,7 +70,12 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-        #[inline(never)]
+    #[inline(never)]
+    fn push_rel_bounded(&mut self, vec: usize, cap: usize, id: u32) {
+        if self.v(vec).len() < cap { self.v_push(vec, id); } else { self.rel_truncated = true; }
+    }
+
+    #[inline(never)]
     pub(super) fn flush_rel_ref(&mut self) {
         if !self.rel_in_ref { return; }
         self.rel_in_ref = false;
@@ -85,23 +88,20 @@ impl UnboundedStreamScannerCore {
             (REL_AGGREGATES, 4) if self.rel_depth == 1 => { self.rel_single_id = ref_id; }
             (REL_AGGREGATES, 5) => {
                 let room = MAX_AGGREGATE_EDGES.saturating_sub(self.agg_edges_emitted);
-                if self.vecs[V_REL_TARGETS].len() < room { self.vecs[V_REL_TARGETS].push(ref_id); }
-                else { self.rel_truncated = true; }
+                self.push_rel_bounded(V_REL_TARGETS, room, ref_id);
             }
             (REL_PROPS | REL_TYPES | REL_MATERIALS, 4) => {
-                if self.vecs[V_REL_TARGETS].len() < MAX_REL_TARGETS { self.vecs[V_REL_TARGETS].push(ref_id); }
-                else { self.rel_truncated = true; }
+                self.push_rel_bounded(V_REL_TARGETS, MAX_REL_TARGETS, ref_id);
             }
             (REL_PROPS, 5) if self.rel_depth == 1 || self.rel_depth == 3 => {
-                if self.vecs[V_REL_RELATING].len() < MAX_REL_RELATING { self.vecs[V_REL_RELATING].push(ref_id); }
-                else { self.rel_truncated = true; }
+                self.push_rel_bounded(V_REL_RELATING, MAX_REL_RELATING, ref_id);
             }
             (REL_TYPES | REL_MATERIALS, 5) if self.rel_depth == 1 => { self.rel_single_id = ref_id; }
             _ => {}
         }
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn flush_cur_block(&mut self, out: &mut ChunkOutput) {
         if !self.cur_block_active { return; }
         out.push(COL_BLOCK_MIN_IDS, self.cur_block_min_id);
@@ -113,7 +113,7 @@ impl UnboundedStreamScannerCore {
         self.cur_block_active = false;
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn finish_record(&mut self, end_abs: u64, out: &mut ChunkOutput) {
         self.rec_active = false;
         let rec_bytes = end_abs.saturating_sub(self.rec_start);
@@ -175,22 +175,15 @@ impl UnboundedStreamScannerCore {
             IfcType::IfcAxis2Placement2D => { self.capture_axis(id, true); return; }
             IfcType::IfcLocalPlacement => { self.capture_local_placement(id); return; }
             IfcType::IfcRepresentationMap => { out.push(COL_REP_MAP_IDS, id); return; }
-            IfcType::IfcMappedItem => { if let Some(rm) = parse_ref_at(body, 0) { self.maps[M_MAPPED_ITEMS].insert(id, rm); } return; }
+            IfcType::IfcMappedItem => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
             IfcType::IfcShapeRepresentation => {
-                if is_body_shape_rep(body)
-                    && self.capture_ref_list(id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS)
-                    && !record_truncated
-                {
-                    out.truncated_record_count += 1;
+                if is_body_shape_rep(body) {
+                    self.capture_ref_list(id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS, record_truncated, out);
                 }
                 return;
             }
             IfcType::IfcProductDefinitionShape => {
-                if self.capture_ref_list(id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS)
-                    && !record_truncated
-                {
-                    out.truncated_record_count += 1;
-                }
+                self.capture_ref_list(id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, record_truncated, out);
                 return;
             }
             IfcType::IfcUnitAssignment => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
@@ -200,31 +193,10 @@ impl UnboundedStreamScannerCore {
         if rk != 0 { extract_small_rel_edges(rk, id, body, out); return; }
         let sk = spatial_node_kind(&self.rec_ifc_type);
         if sk != 0 {
-            if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
-            else if let Some(place_id) = parse_ref_at(body, 5) { self.vecs[V_SPATIAL_PLACE_IDS].push(place_id); }
-            if self.spatial_nodes_emitted < MAX_SPATIAL_NODES {
-                self.spatial_nodes_emitted += 1;
-                let long_slot = if sk == SPATIAL_PROJECT { 5 } else { 7 };
-                let mut name = parse_step_string_at(body, 2)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| parse_step_string_at(body, long_slot))
-                    .unwrap_or_default();
-                if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES {
-                    name.clear();
-                    if !record_truncated { out.truncated_record_count += 1; }
-                } else {
-                    self.spatial_name_bytes_emitted += name.len();
-                }
-                let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
-                out.push(COL_SPATIAL_NODE_IDS, id);
-                out.spatial_node_kinds.push(sk);
-                out.spatial_node_elevations.push(elevation);
-                out.spatial_node_names.push(name);
-            } else if !record_truncated {
-                out.truncated_record_count += 1;
-            }
+            self.emit_spatial_node(sk, id, record_truncated, out);
             if sk == SPATIAL_PROJECT { return; }
         }
+        let body = self.rec_body.as_slice();
         let upper = std::str::from_utf8(&self.rec_type.0[..self.rec_type_len]).unwrap_or("");
         if self.rec_ifc_type != IfcType::IfcOpeningElement && is_geometry_job(upper, body) {
             if let Some(rep_id) = parse_ref_at(body, 6) {
@@ -233,30 +205,71 @@ impl UnboundedStreamScannerCore {
                     RefAttr::Absent => (0u32, 0u32),
                     RefAttr::Refused => (0u32, 1u32),
                 };
-                self.vecs[V_PRODUCTS].extend_from_slice(&[
-                    id, default_rgba8_for_type(&self.rec_ifc_type), place_id, rep_id,
+                let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
+                self.v_extend(V_PRODUCTS, &[
+                    id, default_rgba8_for_type(ty), place_id, rep_id,
                     self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
                 ]);
             }
         }
     }
 
-        #[inline(never)]
-    fn capture_ref_list(&mut self, id: u32, slot: usize, limit: usize, map: usize, pairs: usize, items: usize) -> bool {
-        let mut refs = std::mem::take(&mut self.vecs[V_SCRATCH_REFS]);
-        parse_ref_list_at(&self.rec_body, slot, &mut refs);
-        let truncated = refs.len() > limit;
-        let take = refs.len().min(limit);
-        if take > 0 {
-            let s = self.vecs[items].len() as u32;
-            self.vecs[items].extend_from_slice(&refs[..take]);
-            self.put_pair(map, pairs, id, s, self.vecs[items].len() as u32);
+    #[inline(never)]
+    fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) {
+        if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
+        else if let Some(place_id) = parse_ref_at(&self.rec_body, 5) { self.v_push(V_SPATIAL_PLACE_IDS, place_id); }
+        if self.spatial_nodes_emitted >= MAX_SPATIAL_NODES {
+            if !record_truncated { out.truncated_record_count += 1; }
+            return;
         }
-        self.vecs[V_SCRATCH_REFS] = refs;
-        truncated
+        self.spatial_nodes_emitted += 1;
+        let body = self.rec_body.as_slice();
+        let long_slot = if sk == SPATIAL_PROJECT { 5 } else { 7 };
+        let mut name = parse_step_string_at(body, 2)
+            .filter(|s| !s.is_empty())
+            .or_else(|| parse_step_string_at(body, long_slot))
+            .unwrap_or_default();
+        if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES {
+            name.clear();
+            if !record_truncated { out.truncated_record_count += 1; }
+        } else {
+            self.spatial_name_bytes_emitted += name.len();
+        }
+        let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
+        out.push(COL_SPATIAL_NODE_IDS, id);
+        out.spatial_node_kinds.push(sk);
+        out.spatial_node_elevations.push(elevation);
+        out.spatial_node_names.push(name);
     }
 
-        #[inline(never)]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn capture_ref_list(
+        &mut self,
+        id: u32,
+        slot: usize,
+        limit: usize,
+        map: usize,
+        pairs: usize,
+        items: usize,
+        record_truncated: bool,
+        out: &mut ChunkOutput,
+    ) {
+        let mut refs = std::mem::take(self.vm(V_SCRATCH_REFS));
+        parse_ref_list_at(&self.rec_body, slot, &mut refs);
+        if refs.len() > limit && !record_truncated {
+            out.truncated_record_count += 1;
+        }
+        let take = refs.len().min(limit);
+        if take > 0 {
+            let s = self.v(items).len() as u32;
+            self.v_extend(items, &refs[..take]);
+            self.put_pair(map, pairs, id, s, self.v(items).len() as u32);
+        }
+        *self.vm(V_SCRATCH_REFS) = refs;
+    }
+
+    #[inline(never)]
     fn emit_streamed_rel(&mut self, out: &mut ChunkOutput) {
         let single = self.rel_single_id;
         match self.rec_stream_rel {
@@ -265,8 +278,8 @@ impl UnboundedStreamScannerCore {
             }
             REL_AGGREGATES if single > 0 => {
                 let room = MAX_AGGREGATE_EDGES.saturating_sub(self.agg_edges_emitted);
-                let take = self.vecs[V_REL_TARGETS].len().min(room);
-                for &child in &self.vecs[V_REL_TARGETS][..take] {
+                let take = self.v(V_REL_TARGETS).len().min(room);
+                for &child in &self.v(V_REL_TARGETS)[..take] {
                     out.push(COL_AGG_PARENTS, single);
                     out.push(COL_AGG_CHILDREN, child);
                 }
@@ -274,8 +287,8 @@ impl UnboundedStreamScannerCore {
             }
             REL_PROPS => {
                 let mut emitted = 0usize;
-                'outer: for &r in &self.vecs[V_REL_RELATING] {
-                    for &t in &self.vecs[V_REL_TARGETS] {
+                'outer: for &r in self.v(V_REL_RELATING) {
+                    for &t in self.v(V_REL_TARGETS) {
                         if emitted >= MAX_REL_TARGETS {
                             if !self.rel_truncated { out.truncated_record_count += 1; }
                             break 'outer;
@@ -292,34 +305,36 @@ impl UnboundedStreamScannerCore {
                 } else {
                     (COL_MAT_KEYS, COL_MAT_VALS)
                 };
-                for &t in &self.vecs[V_REL_TARGETS] { out.push(kc, t); out.push(vc, single); }
+                for &t in self.v(V_REL_TARGETS) { out.push(kc, t); out.push(vc, single); }
             }
             _ => {}
         }
-        self.vecs[V_REL_TARGETS].clear();
-        self.vecs[V_REL_RELATING].clear();
-        if self.vecs[V_REL_TARGETS].capacity() > 16_384 { self.vecs[V_REL_TARGETS].shrink_to(4096); }
+        self.v_clear(V_REL_TARGETS);
+        self.v_clear(V_REL_RELATING);
+        if self.vm(V_REL_TARGETS).capacity() > 16_384 { self.vm(V_REL_TARGETS).shrink_to(4096); }
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn inc_contain(&mut self, key: u32, delta: u32) {
-        let entry = self.maps[M_CONTAIN].entry(key).or_insert(0);
-        *entry = entry.saturating_add(delta);
+        let next = self.m_get(M_CONTAIN, key).unwrap_or(0).saturating_add(delta);
+        self.m_put(M_CONTAIN, key, next);
     }
 
     #[inline(never)]
     pub(super) fn flush_spatial_contains(&mut self, out: &mut ChunkOutput) {
-        if self.maps[M_CONTAIN].is_empty() { return; }
-        self.vecs[V_CONTAIN_IDS].clear();
-        for &k in self.maps[M_CONTAIN].keys() { self.vecs[V_CONTAIN_IDS].push(k); }
-        self.vecs[V_CONTAIN_IDS].sort_unstable();
-        for &sid in &self.vecs[V_CONTAIN_IDS] {
-            if let Some(&cnt) = self.maps[M_CONTAIN].get(&sid) {
+        if self.m(M_CONTAIN).is_empty() { return; }
+        self.v_clear(V_CONTAIN_IDS);
+        let mut ids = std::mem::take(self.vm(V_CONTAIN_IDS));
+        map_keys_ge(self.m(M_CONTAIN), 1, &mut ids);
+        sort_u32(&mut ids);
+        for &sid in &ids {
+            if let Some(cnt) = self.m_get(M_CONTAIN, sid) {
                 out.push(COL_SPATIAL_CONTAIN_IDS, sid);
                 out.push(COL_SPATIAL_CONTAIN_COUNTS, cnt);
             }
         }
-        self.maps[M_CONTAIN].clear();
+        *self.vm(V_CONTAIN_IDS) = ids;
+        self.m_clear(M_CONTAIN);
     }
 }
 

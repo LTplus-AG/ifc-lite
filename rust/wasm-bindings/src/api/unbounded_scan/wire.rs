@@ -2,7 +2,67 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Columnar chunk output buffer for [`super::UnboundedStreamScanner`].
+//! Columnar chunk output buffer and shared non-inlined collection helpers
+//! for [`super::UnboundedStreamScanner`].
+
+use rustc_hash::FxHashMap;
+
+#[inline(never)]
+pub(super) fn map_get(m: &FxHashMap<u32, u32>, k: u32) -> Option<u32> { m.get(&k).copied() }
+
+#[inline(never)]
+pub(super) fn map_put(m: &mut FxHashMap<u32, u32>, k: u32, v: u32) { m.insert(k, v); }
+
+#[inline(never)]
+pub(super) fn map_clear(m: &mut FxHashMap<u32, u32>) { m.clear(); }
+
+#[inline(never)]
+pub(super) fn map_keys_ge(m: &FxHashMap<u32, u32>, min_val: u32, out: &mut Vec<u32>) {
+    for (&k, &v) in m {
+        if v >= min_val { push_u32(out, k); }
+    }
+}
+
+#[inline(never)]
+pub(super) fn push_u32(v: &mut Vec<u32>, x: u32) { v.push(x); }
+
+#[inline(never)]
+pub(super) fn extend_u32(v: &mut Vec<u32>, s: &[u32]) { v.extend_from_slice(s); }
+
+#[inline(never)]
+pub(super) fn extend_f64(v: &mut Vec<f64>, s: &[f64]) { v.extend_from_slice(s); }
+
+#[inline(never)]
+pub(super) fn sort_u32(v: &mut [u32]) { v.sort_unstable(); }
+
+pub const M_SHARED_PLACE: usize = 0;
+pub const M_POINT_SPANS: usize = 1;
+pub const M_DIR_SPANS: usize = 2;
+pub const M_AXES: usize = 3;
+pub const M_PLACEMENTS: usize = 4;
+pub const M_PROD_SHAPES: usize = 5;
+pub const M_SHAPE_REPS: usize = 6;
+pub const M_MAPPED_ITEMS: usize = 7;
+pub const M_CONTAIN: usize = 8;
+pub const M_OMITTED_SHARED: usize = 9;
+pub const MAP_COUNT: usize = 10;
+
+pub const V_SHARED_PARENTS: usize = 0;
+pub const V_POINT_PAIRS: usize = 1;
+pub const V_DIR_PAIRS: usize = 2;
+pub const V_AXIS_QUADS: usize = 3;
+pub const V_PLACE_PAIRS: usize = 4;
+pub const V_SPATIAL_PLACE_IDS: usize = 5;
+pub const V_PROD_SHAPE_REPS: usize = 6;
+pub const V_PROD_SHAPE_PAIRS: usize = 7;
+pub const V_SHAPE_REP_ITEMS: usize = 8;
+pub const V_SHAPE_REP_PAIRS: usize = 9;
+pub const V_PRODUCTS: usize = 10;
+pub const V_SCRATCH_REFS: usize = 11;
+pub const V_REL_TARGETS: usize = 12;
+pub const V_REL_RELATING: usize = 13;
+pub const V_CONTAIN_IDS: usize = 14;
+pub const VEC_COUNT: usize = 15;
 
 pub const COL_BLOCK_MIN_IDS: usize = 0;
 pub const COL_BLOCK_MAX_IDS: usize = 1;
@@ -26,12 +86,10 @@ pub const COL_REP_MAP_IDS: usize = 18;
 pub const COL_PROJECT_IDS: usize = 19;
 pub const COL_UNIT_ASSIGN_IDS: usize = 20;
 pub const COL_PROD_IDS: usize = 21;
-pub const COL_PROD_RGBA8: usize = 22;
+#[cfg(test)]
 pub const COL_PROD_UNRESOLVED_PARENT: usize = 23;
+#[cfg(test)]
 pub const COL_PROD_REP_MAP_IDS: usize = 24;
-pub const COL_PROD_START_LO: usize = 25;
-pub const COL_PROD_START_HI: usize = 26;
-pub const COL_PROD_LENS: usize = 27;
 pub const COL_SHARED_PLACE_IDS: usize = 28;
 pub const COL_SHARED_PLACE_PARENTS: usize = 29;
 pub const COL_SPATIAL_NODE_IDS: usize = 30;
@@ -41,25 +99,14 @@ pub const COL_SPATIAL_CONTAIN_IDS: usize = 33;
 pub const COL_SPATIAL_CONTAIN_COUNTS: usize = 34;
 pub const U32_COL_COUNT: usize = 35;
 
-pub const U32_KEYS: [&str; U32_COL_COUNT] = [
-    "blockMinIds", "blockMaxIds", "blockStartLo", "blockStartHi", "blockLens",
-    "guidHashLo", "guidHashHi", "guidIds",
-    "propKeys", "propVals", "typeKeys", "typeVals", "voidKeys", "voidVals",
-    "styleKeys", "styleVals", "matKeys", "matVals",
-    "repMapIds", "projectIds", "unitAssignIds",
-    "prodIds", "prodRgba8", "prodUnresolvedParent", "prodRepMapIds",
-    "prodStartLo", "prodStartHi", "prodLens",
-    "sharedPlaceIds", "sharedPlaceParents",
-    "spatialNodeIds", "aggParents", "aggChildren",
-    "spatialContainIds", "spatialContainCounts",
-];
+pub const U32_KEYS_PIPE: &str = "blockMinIds|blockMaxIds|blockStartLo|blockStartHi|blockLens|guidHashLo|guidHashHi|guidIds|propKeys|propVals|typeKeys|typeVals|voidKeys|voidVals|styleKeys|styleVals|matKeys|matVals|repMapIds|projectIds|unitAssignIds|prodIds|prodRgba8|prodUnresolvedParent|prodRepMapIds|prodStartLo|prodStartHi|prodLens|sharedPlaceIds|sharedPlaceParents|spatialNodeIds|aggParents|aggChildren|spatialContainIds|spatialContainCounts";
 
 pub struct ChunkOutput {
     pub entity_count: u32,
     pub oversized_id_count: u32,
     pub truncated_record_count: u32,
     pub truncated_eof: bool,
-    pub u32s: [Vec<u32>; U32_COL_COUNT],
+    pub u32s: Vec<Vec<u32>>,
     pub prod_world_xyz: Vec<f32>,
     pub shared_place_mats: Vec<f64>,
     pub spatial_node_kinds: Vec<u8>,
@@ -68,13 +115,14 @@ pub struct ChunkOutput {
 }
 
 impl Default for ChunkOutput {
+    #[inline(never)]
     fn default() -> Self {
         Self {
             entity_count: 0,
             oversized_id_count: 0,
             truncated_record_count: 0,
             truncated_eof: false,
-            u32s: [const { Vec::new() }; U32_COL_COUNT],
+            u32s: vec![Vec::new(); U32_COL_COUNT],
             prod_world_xyz: Vec::new(),
             shared_place_mats: Vec::new(),
             spatial_node_kinds: Vec::new(),
@@ -84,15 +132,22 @@ impl Default for ChunkOutput {
     }
 }
 
-impl Drop for ChunkOutput {
-        #[inline(never)]
-    fn drop(&mut self) {}
-}
-
 impl ChunkOutput {
-        #[inline(never)]
+    #[inline(never)]
     pub(super) fn push(&mut self, col: usize, val: u32) {
-        self.u32s[col].push(val);
+        if let Some(c) = self.u32s.get_mut(col) { push_u32(c, val); }
+    }
+
+    #[inline(never)]
+    pub(super) fn push_product(
+        &mut self,
+        xyz: [f32; 3],
+        cols: [u32; 7],
+    ) {
+        self.prod_world_xyz.extend_from_slice(&xyz);
+        for (i, &val) in cols.iter().enumerate() {
+            self.push(COL_PROD_IDS + i, val);
+        }
     }
 
     #[cfg(test)]

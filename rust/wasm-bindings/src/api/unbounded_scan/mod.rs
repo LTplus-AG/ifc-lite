@@ -12,7 +12,7 @@ mod section;
 pub(crate) mod wire;
 
 use self::core::UnboundedStreamScannerCore;
-use self::wire::{ChunkOutput, U32_KEYS};
+use self::wire::{ChunkOutput, U32_KEYS_PIPE};
 use wasm_bindgen::prelude::*;
 
 #[cfg(test)]
@@ -66,25 +66,33 @@ impl UnboundedStreamScanner {
 }
 
 #[inline(never)]
+fn set_prop(obj: &js_sys::Object, k: &str, v: &JsValue) {
+    crate::api::set_js_prop(obj, k, v);
+}
+
+#[inline(never)]
 fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
     let obj = js_sys::Object::new();
-    let set = |k: &str, v: &JsValue| crate::api::set_js_prop(&obj, k, v);
-    set("entityCount", &JsValue::from(out.entity_count));
-    set("oversizedIdCount", &JsValue::from(out.oversized_id_count));
-    set("truncatedRecordCount", &JsValue::from(out.truncated_record_count));
-    set("truncatedEof", &JsValue::from(out.truncated_eof));
-    for (key, col) in U32_KEYS.iter().zip(out.u32s.iter()) {
-        set(key, &JsValue::from(js_sys::Uint32Array::from(col.as_slice())));
+    for (k, v) in [
+        ("entityCount", out.entity_count),
+        ("oversizedIdCount", out.oversized_id_count),
+        ("truncatedRecordCount", out.truncated_record_count),
+    ] {
+        set_prop(&obj, k, &JsValue::from(v));
     }
-    set("prodWorldXyz", &JsValue::from(js_sys::Float32Array::from(out.prod_world_xyz.as_slice())));
-    set("sharedPlaceMats", &JsValue::from(js_sys::Float64Array::from(out.shared_place_mats.as_slice())));
-    set("spatialNodeKinds", &JsValue::from(js_sys::Uint8Array::from(out.spatial_node_kinds.as_slice())));
-    set("spatialNodeElevations", &JsValue::from(js_sys::Float64Array::from(out.spatial_node_elevations.as_slice())));
+    set_prop(&obj, "truncatedEof", &JsValue::from(out.truncated_eof));
+    for (key, col) in U32_KEYS_PIPE.split('|').zip(out.u32s.iter()) {
+        set_prop(&obj, key, &JsValue::from(js_sys::Uint32Array::from(col.as_slice())));
+    }
+    set_prop(&obj, "prodWorldXyz", &JsValue::from(js_sys::Float32Array::from(out.prod_world_xyz.as_slice())));
+    set_prop(&obj, "sharedPlaceMats", &JsValue::from(js_sys::Float64Array::from(out.shared_place_mats.as_slice())));
+    set_prop(&obj, "spatialNodeKinds", &JsValue::from(js_sys::Uint8Array::from(out.spatial_node_kinds.as_slice())));
+    set_prop(&obj, "spatialNodeElevations", &JsValue::from(js_sys::Float64Array::from(out.spatial_node_elevations.as_slice())));
     let names = js_sys::Array::new_with_length(out.spatial_node_names.len() as u32);
     for (idx, name) in out.spatial_node_names.iter().enumerate() {
         names.set(idx as u32, JsValue::from_str(name));
     }
-    set("spatialNodeNames", &names.into());
+    set_prop(&obj, "spatialNodeNames", &names.into());
     obj.into()
 }
 

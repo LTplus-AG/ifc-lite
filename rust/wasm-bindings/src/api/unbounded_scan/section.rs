@@ -18,6 +18,7 @@ pub(super) struct SectionTracker {
 }
 
 impl SectionTracker {
+    #[inline(never)]
     pub fn reset(&mut self) {
         self.tok_len = 0;
         self.overflow = false;
@@ -26,12 +27,14 @@ impl SectionTracker {
     }
 
     /// True if EOF arrived mid-`DATA` / `DATA(...)` header before `;`.
+    #[inline(never)]
     pub fn has_pending_data(&self) -> bool {
         self.paren_depth > 0
             || self.keyword == 1
             || (self.keyword == 0 && !self.overflow && self.tok_len == 4 && &self.tok[..4] == b"DATA")
     }
 
+    #[inline(never)]
     pub fn on_quote_start(&mut self) {
         if self.paren_depth == 0 {
             self.keyword = 3;
@@ -40,6 +43,7 @@ impl SectionTracker {
         }
     }
 
+    #[inline(never)]
     pub fn finalize_token(&mut self) {
         if self.tok_len == 0 && !self.overflow {
             return;
@@ -60,7 +64,7 @@ impl SectionTracker {
         self.overflow = false;
     }
 
-        #[inline(never)]
+    #[inline(never)]
     pub fn feed_byte(&mut self, b: u8, in_data: &mut bool) {
         if b == b';' {
             if self.paren_depth == 0 {
@@ -88,8 +92,8 @@ impl SectionTracker {
         } else if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
             if self.keyword != 0 {
                 self.keyword = 3;
-            } else if (self.tok_len as usize) < self.tok.len() {
-                self.tok[self.tok_len as usize] = b.to_ascii_uppercase();
+            } else if let Some(slot) = self.tok.get_mut(self.tok_len as usize) {
+                *slot = b.to_ascii_uppercase();
                 self.tok_len += 1;
             } else {
                 self.overflow = true;
@@ -97,9 +101,7 @@ impl SectionTracker {
         } else if is_step_space(b) {
             self.finalize_token();
         } else {
-            self.keyword = 3;
-            self.tok_len = 0;
-            self.overflow = false;
+            self.on_quote_start();
         }
     }
 }

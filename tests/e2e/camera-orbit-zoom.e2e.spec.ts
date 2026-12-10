@@ -301,21 +301,36 @@ for (const model of MODELS) {
     const homeDistToCenter = distOf(homeState.vp);
     const homeDir = { x: (homeTarget.x - homePos.x) / homeDistToCenter, y: (homeTarget.y - homePos.y) / homeDistToCenter, z: (homeTarget.z - homePos.z) / homeDistToCenter };
 
-    let minDistDuringIn = Infinity, maxForwardProgress = 0, smallStepHoldNotches = 0, prevPosIn = homePos;
+    let minDistDuringIn = Infinity, maxForwardProgress = 0, smallStepHoldNotches = 0;
+    let curHoldRun = 0, maxHoldRun = 0, firstDetentProgress: number | null = null, prevPosIn = homePos;
     for (let i = 0; i < 140; i++) {
       await dispatchWheel(-120, centerX, centerY, i === 0 || i === 25 || i === 75 || i % 12 === 0);
       const st = await readCameraState(page);
       minDistDuringIn = Math.min(minDistDuringIn, distOf(st.vp));
-      if (i > 10 && Math.hypot(st.vp.position.x - prevPosIn.x, st.vp.position.y - prevPosIn.y, st.vp.position.z - prevPosIn.z) < 1e-4) smallStepHoldNotches++;
+      const stepDist = Math.hypot(st.vp.position.x - prevPosIn.x, st.vp.position.y - prevPosIn.y, st.vp.position.z - prevPosIn.z);
+      const fwdProgress = (st.vp.position.x - homePos.x) * homeDir.x + (st.vp.position.y - homePos.y) * homeDir.y + (st.vp.position.z - homePos.z) * homeDir.z;
+      if (i > 5 && stepDist < 1e-4) {
+        smallStepHoldNotches++;
+        curHoldRun++;
+        maxHoldRun = Math.max(maxHoldRun, curHoldRun);
+        if (curHoldRun >= 3 && firstDetentProgress === null) firstDetentProgress = fwdProgress;
+      } else {
+        curHoldRun = 0;
+      }
       prevPosIn = st.vp.position;
-      maxForwardProgress = Math.max(maxForwardProgress, (st.vp.position.x - homePos.x) * homeDir.x + (st.vp.position.y - homePos.y) * homeDir.y + (st.vp.position.z - homePos.z) * homeDir.z);
+      maxForwardProgress = Math.max(maxForwardProgress, fwdProgress);
       if (i === 25) await saveShot(page, model.id, '05-zoom-facade-closeup');
       if (i === 75) await saveShot(page, model.id, '06-zoom-interior-pushthrough');
     }
 
     const insideState = await readCameraState(page);
     const insidePos = insideState.vp.position, insideFwd = viewBasisFromPose(insideState.vp).forward;
-    const penetratedIntoModel = maxForwardProgress > homeDistToCenter - sceneRadius * 0.55;
+    const postDetentForwardProgress = firstDetentProgress !== null ? maxForwardProgress - firstDetentProgress : 0;
+    // Requires BOTH a >=3-notch facade standoff hold (impossible under plain null-pick zoom,
+    // which advances >= 0.1 * floor >= 1 mm per notch) AND subsequent interior traversal past the facade.
+    const penetratedIntoModel = firstDetentProgress !== null
+      && postDetentForwardProgress > 0.1 * sceneRadius
+      && maxForwardProgress > homeDistToCenter - sceneRadius * 0.55;
     const requiredAxialTravel = Math.max(0, 0.5 * sceneRadius - distOf(insideState.vp)) - 1e-2;
     let recoveryNotches = -1, distAfter25 = 0, travelAfter25 = 0;
     for (let i = 1; i <= 25; i++) {
@@ -359,7 +374,8 @@ for (const model of MODELS) {
       },
       topPresetFrame1: { topHorizElevDriftDeg: Number(topHorizElevDriftDeg.toFixed(4)), topHorizStepRatio: Number(topHorizStepRatio.toFixed(4)) },
       zoom: {
-        minDistDuringIn: Number(minDistDuringIn.toFixed(5)), smallStepHoldNotches, penetratedIntoModel,
+        minDistDuringIn: Number(minDistDuringIn.toFixed(5)), smallStepHoldNotches, maxHoldRun,
+        postDetentForwardProgress: Number(postDetentForwardProgress.toFixed(3)), penetratedIntoModel,
         recoveryNotches, distAfter25: Number(distAfter25.toFixed(3)), travelAfter25: Number(travelAfter25.toFixed(3)), emptyRecoveryNotches,
       },
     };
@@ -381,6 +397,8 @@ for (const model of MODELS) {
       expect(topHorizElevDriftDeg).toBeLessThan(1e-3);
       expect(topHorizStepRatio).toBeLessThanOrEqual(1.05);
       expect(minDistDuringIn).toBeGreaterThanOrEqual(0.01);
+      expect(maxHoldRun, 'facade standoff detent hold must occur (fails on plain null-pick zoom)').toBeGreaterThanOrEqual(3);
+      expect(postDetentForwardProgress, 'must resume interior traversal after facade detent').toBeGreaterThan(0.1 * sceneRadius);
       expect(penetratedIntoModel).toBe(true);
       expect(recoveryNotches).toBeGreaterThan(0);
       expect(recoveryNotches).toBeLessThanOrEqual(25);

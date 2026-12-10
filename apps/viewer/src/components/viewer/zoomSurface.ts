@@ -134,12 +134,20 @@ export function createZoomSurfacePicker(
   return pick;
 }
 
-/** Both ends of the view ray: a look-around keeps the position but turns it. */
+/** Both ends of the view ray and projection parameters that define a cursor ray. */
 export interface ZoomPoseCamera {
   getPosition(): SurfacePoint;
   getTarget(): SurfacePoint;
   /** Camera screen-up vector (included in pose key when available). */
   getUp?(): SurfacePoint;
+  /** Vertical FOV in radians (included in pose key when available). */
+  getFOV?(): number;
+  /** Perspective aspect ratio (included in pose key when available). */
+  getAspect?(): number;
+  /** Perspective lens shift in NDC (included in pose key when available). */
+  getLensShift?(): { x: number; y: number };
+  /** Active projection mode (included in pose key when available). */
+  getProjectionMode?(): string;
   /** Orthographic half-height; a centred ortho zoom changes only this. */
   getOrthoSize?(): number;
 }
@@ -163,8 +171,17 @@ export function isPointInFrontOfCamera(camera: ZoomPoseCamera, point: SurfacePoi
  * a look-around) left a different one.
  */
 export function cameraPoseKey(c: ZoomPoseCamera): string {
-  const p = c.getPosition(), t = c.getTarget(), u = c.getUp?.();
-  return u ? `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}|${u.x},${u.y},${u.z}` : `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}`;
+  const p = c.getPosition(), t = c.getTarget(), u = c.getUp?.(), ls = c.getLensShift?.();
+  return [
+    `${p.x},${p.y},${p.z}`,
+    `${t.x},${t.y},${t.z}`,
+    u ? `${u.x},${u.y},${u.z}` : '',
+    c.getFOV?.() ?? '',
+    c.getAspect?.() ?? '',
+    ls ? `${ls.x},${ls.y}` : '',
+    c.getProjectionMode?.() ?? '',
+    c.getOrthoSize?.() ?? '',
+  ].join('|');
 }
 
 /**

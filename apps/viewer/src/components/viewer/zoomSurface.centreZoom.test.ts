@@ -186,4 +186,20 @@ describe('toolbar zoom-in stops short of the surface at the viewport centre (#59
       assert.ok(camera.getPosition().z < innerZ, `${label}: exit face lost wall identity/normal and triggered a second detent (z=${camera.getPosition().z})`);
     }
   });
+
+  it('invalidates cached centre-zoom surface picks when FOV, lens shift, or projection mode changes (#13193)', () => {
+    for (const [label, mutate] of [
+      ['setFOV', (c: Camera) => c.setFOV(Math.PI / 3)],
+      ['setLensShift', (c: Camera) => c.setLensShift(0.15, -0.05)],
+      ['setProjectionMode', (c: Camera) => c.setProjectionMode('orthographic')],
+      ['setAspect', (c: Camera) => c.setAspect(16 / 9)],
+    ] as const) {
+      const r = rig();
+      r.clicks(2);
+      assert.equal(r.raycasts.length, 1, `${label}: initial pick`);
+      mutate(r.camera);
+      r.clicks(1);
+      assert.equal(r.raycasts.length, 2, `${label}: stale cached surface hit was reused`);
+    }
+  });
 });

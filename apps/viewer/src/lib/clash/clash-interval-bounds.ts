@@ -205,7 +205,8 @@ export function writeInstancedOutwardBounds(
 
 /**
  * Provably conservative outward interval bounds for a flat compact mesh undergoing
- * Step 1 (`Math.fround(corner - decodeOrigin)`) and optional Step 2 (`Math.fround(s1 + placedOrigin)`).
+ * lattice quantization (`±halfStep`), Step 1 (`Math.fround(corner - decodeOrigin)`),
+ * and optional Step 2 (`Math.fround(s1 + placedOrigin)`).
  */
 export function writeCompactOutwardBounds(
   compactBox: Float64Array,
@@ -213,11 +214,12 @@ export function writeCompactOutwardBounds(
   placedOrigin: readonly [number, number, number],
   out: Float64Array,
   outOffset: number,
+  latticePad = 0,
 ): boolean {
   const applyPlaced = placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0;
   for (let axis = 0; axis < 3; axis += 1) {
-    const cMin = compactBox[axis];
-    const cMax = compactBox[3 + axis];
+    const cMin = compactBox[axis] - latticePad;
+    const cMax = compactBox[3 + axis] + latticePad;
     const d = decodeOrigin[axis];
     if (!Number.isFinite(cMin) || !Number.isFinite(cMax) || !Number.isFinite(d)) return false;
 

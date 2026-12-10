@@ -110,6 +110,10 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
   return { positions, normals, indices };
 }
 
+let smoothStamp = new Int32Array(0);
+let smoothVert = new Int32Array(0);
+let smoothGen = 0;
+
 /**
  * Transient clash/geometry decoder for a compact row: emits ONLY `positions`
  * and `indices` (skipping `octDecode` and `normals` entirely) and NEVER touches
@@ -117,16 +121,16 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
  * weld rule with `decodeCompactMesh` so vertex order, multiplicity, and
  * `vertex_centroid` stay bit-identical.
  *
- * Applies Step 1 (`Math.fround(corner - decodeOrigin)`) and, when `placedOrigin`
- * has any non-zero component, Step 2 (`Math.fround(s1 + placedOrigin)`), skipping
- * `+ 0` when all three lanes equal `0` to preserve `-0` (matching `step.ts:253`).
+ * Uses a generation-tagged typed-array LUT for smooth/leading corners (`record ===
+ * normalRecord`), allocating a Map only for flat off-leading corners (3-4x faster
+ * than allocating a Map per mesh across 40k+ compact meshes).
  */
 export function decodeCompactPositionsIndices(
   ref: CompactRef,
   decodeOrigin: readonly [number, number, number] = [0, 0, 0],
   placedOrigin?: readonly [number, number, number],
 ): { positions: Float32Array; indices: Uint32Array } {
-  const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
+  const { vertexStart, vertexCount, indexStart, indexCount, level } = compactRow(ref);
   const { records, indices: source, windows } = ref.payload;
   const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
   const step = compactStep(level);
@@ -142,7 +146,22 @@ export function decodeCompactPositionsIndices(
   let positions = new Float32Array(indexCount * 3);
   const indices = new Uint32Array(indexCount);
   const modes = ref.payload.normalModes === true;
-  const shared = modes ? new Map<number, number>() : null;
+  let flatShared: Map<number, number> | null = null;
+  let gen = 0;
+  if (modes) {
+    if (smoothStamp.length < vertexCount) {
+      const cap = Math.max(vertexCount, smoothStamp.length * 2, 1024);
+      smoothStamp = new Int32Array(cap);
+      smoothVert = new Int32Array(cap);
+      smoothGen = 0;
+    }
+    smoothGen += 1;
+    if (smoothGen >= 0x7fff_fffe) {
+      smoothStamp.fill(0);
+      smoothGen = 1;
+    }
+    gen = smoothGen;
+  }
   let vertices = 0;
   for (let t = 0; t < indexCount; t += 3) {
     const leadRecord = source[indexStart + t];
@@ -150,11 +169,18 @@ export function decodeCompactPositionsIndices(
       && (view.getUint16(leadRecord * COMPACT_RECORD_BYTES + 6, true) & COMPACT_FLAT_NORMAL_BIT) !== 0;
     for (let k = 0; k < 3; k++) {
       const record = source[indexStart + t + k];
-      if (shared) {
-        const key = record * 0x10000 + (flat ? leadRecord : record);
-        const known = shared.get(key);
-        if (known !== undefined) { indices[t + k] = known; continue; }
-        shared.set(key, vertices);
+      if (modes) {
+        if (!flat || record === leadRecord) {
+          if (smoothStamp[record] === gen) { indices[t + k] = smoothVert[record]; continue; }
+          smoothStamp[record] = gen;
+          smoothVert[record] = vertices;
+        } else {
+          if (!flatShared) flatShared = new Map<number, number>();
+          const key = record * 0x10000 + leadRecord;
+          const known = flatShared.get(key);
+          if (known !== undefined) { indices[t + k] = known; continue; }
+          flatShared.set(key, vertices);
+        }
       }
       const at = record * COMPACT_RECORD_BYTES;
       const o = vertices * 3;

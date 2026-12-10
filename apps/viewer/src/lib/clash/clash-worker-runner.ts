@@ -347,6 +347,7 @@ export async function runClashWithWorkers(opts: {
   }
 
   seen.clear();
+  refCache.length = 0;
   await yieldSlice();
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 

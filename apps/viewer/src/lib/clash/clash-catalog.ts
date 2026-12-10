@@ -11,7 +11,7 @@
  * exclusion indexing so viewport orbit and Cancel stay responsive.
  */
 
-import { compactBounds, meshTriangleCount } from '@ifc-lite/geometry/compact';
+import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
 import type { CompactRef } from '@ifc-lite/geometry';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
@@ -214,8 +214,9 @@ async function buildClashCatalogInner(
           allExact = false;
           const cRef = part.mesh.compact as CompactRef;
           const cBox = compactBounds(cRef);
+          const latticePad = compactStep(compactRow(cRef).level);
           const decodeOrigin = cRef.origin ?? ([0, 0, 0] as const);
-          if (writeCompactOutwardBounds(cBox, decodeOrigin, part.placedOrigin, tmpBox, 0)) {
+          if (writeCompactOutwardBounds(cBox, decodeOrigin, part.placedOrigin, tmpBox, 0, latticePad)) {
             for (let a = 0; a < 3; a += 1) {
               if (tmpBox[a] < accBox[a]) accBox[a] = tmpBox[a];
               if (tmpBox[a + 3] > accBox[a + 3]) accBox[a + 3] = tmpBox[a + 3];

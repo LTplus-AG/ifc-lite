@@ -197,3 +197,33 @@ fn the_verdict_does_not_depend_on_where_the_pair_sits_5406() {
         }
     }
 }
+
+#[test]
+fn plane_separation_and_dop_never_falsely_reject_within_margin() {
+    use super::{tri_tri_distance, tri_tri_plane_separated};
+    use crate::mesh_geom::DopSlabs;
+    let a = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    for &(z, lim, expect_sep) in &[
+        (0.0, 0.002, false),
+        (0.0019, 0.002, false),
+        (0.002, 0.002, false),
+        (0.01, 0.002, true),
+        (-0.05, 0.002, true),
+    ] {
+        let b = [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]];
+        let sep = tri_tri_plane_separated(a[0], a[1], a[2], b[0], b[1], b[2], lim);
+        let (dist, _, _) = tri_tri_distance(a[0], a[1], a[2], b[0], b[1], b[2]);
+        assert_eq!(sep, expect_sep, "z={z} lim={lim} dist={dist}");
+        if sep {
+            assert!(dist > lim, "false plane rejection at dist={dist} <= lim={lim}");
+        }
+    }
+
+    // Parallel diagonal pipes 0.42m apart have overlapping AABBs yet separate on (x - y) slab.
+    let pipe_a: Vec<f32> = vec![0.5, 0.8, 2.7, 5.2, 5.5, 2.9];
+    let pipe_b: Vec<f32> = vec![1.4, 0.5, 2.7, 5.5, 4.6, 2.9];
+    let da = DopSlabs::from_f32(&pipe_a);
+    let db = DopSlabs::from_f32(&pipe_b);
+    assert!(da.separated_from(&db, 0.002));
+    assert!(!da.separated_from(&db, 1.0));
+}

@@ -21,7 +21,7 @@ pub(crate) use crate::mesh_geom::{instanced_world_vertex_f32, TriMeshScratch};
 use crate::mesh_geom::vertex_f64;
 use crate::mesh_geom::{
     compute_probe_seed, sanitize_indices, tri_bounds_f32, tri_bounds_from_verts, vertex_f32_slice,
-    MeshBvh, MeshGeom,
+    DopSlabs, MeshBvh, MeshGeom,
 };
 use crate::obb::{detect_obb, MeshLike, Obb};
 use crate::tri_bvh::TriBvh;
@@ -40,6 +40,7 @@ pub struct TriMesh {
     pub count: usize,
     bvh: MeshBvh,
     probe_seed: f64,
+    dop: DopSlabs,
     obb_cache: RefCell<Option<Option<Obb>>>,
 }
 
@@ -78,6 +79,7 @@ impl TriMesh {
             count,
             bvh,
             probe_seed,
+            dop: DopSlabs::empty(),
             obb_cache: RefCell::new(None),
         }
     }
@@ -115,6 +117,7 @@ impl TriMesh {
             }
             scratch.tri_boxes.push(tb);
         }
+        let dop = DopSlabs::from_f32(pos_slice);
         let probe_seed = compute_probe_seed(lo, hi, count);
         let bvh = MeshBvh::Compact(TriBvh::build_with_scratch(&scratch.tri_boxes, &mut scratch.bvh_indices));
         Self {
@@ -122,6 +125,7 @@ impl TriMesh {
             count,
             bvh,
             probe_seed,
+            dop,
             obb_cache: RefCell::new(None),
         }
     }
@@ -207,6 +211,11 @@ impl TriMesh {
     pub fn tri_bounds(&self, t: usize) -> Aabb {
         let [va, vb, vc] = self.tri(t);
         tri_bounds_from_verts(va, vb, vc)
+    }
+
+    #[inline]
+    pub(crate) fn dop_separated_from(&self, other: &TriMesh, margin: f64) -> bool {
+        self.dop.separated_from(&other.dop, margin)
     }
 
     #[inline]

@@ -95,7 +95,7 @@ export async function ensureClashControlsOpen(page) {
 
 /** Run one clash scenario while orbiting live and sampling OS memory. */
 export async function runClashScenario(page, memMonitor, events, opts) {
-  const { name, buttonRegex, timeoutSec, outDir, captureActiveScreenshot = false, cancelAfterMs = null } = opts;
+  const { name, buttonRegex, timeoutSec, outDir, captureActiveScreenshot = false, cancelAfterMs = null, settleMs = 1200 } = opts;
   await ensureClashControlsOpen(page);
   await page.waitForTimeout(300);
 
@@ -156,12 +156,13 @@ export async function runClashScenario(page, memMonitor, events, opts) {
         } catch { /* swallow-ok: screenshot failure is non-fatal */ }
       }
 
-      if (cancelAfterMs !== null && !cancelled && st.running && ((st.progress?.done ?? 0) > 0 || Date.now() - t0 >= cancelAfterMs)) {
+      if (cancelAfterMs !== null && !cancelled && st.running && (st.progress?.phase === 'narrow' || Date.now() - t0 >= cancelAfterMs)) {
         cancelled = true;
-        const cancelBtn = page.getByRole('button', { name: /Cancel detection/i }).first();
+        const cancelBtn = page.getByRole('button', { name: /Cancel/i }).first();
+        const hasBtn = (await cancelBtn.count()) > 0;
         const cStart = Date.now();
-        if ((await cancelBtn.count()) > 0) {
-          await cancelBtn.click({ timeout: 5000 });
+        if (hasBtn) {
+          await cancelBtn.click({ force: true, noWaitAfter: true, timeout: 5000 });
         } else {
           await page.evaluate(() => {
             const btns = [...document.querySelectorAll('button')];
@@ -180,7 +181,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
             cancelWorkerSettleMs = Date.now() - cStart;
             break;
           }
-          await new Promise((r) => setTimeout(r, 10));
+          await new Promise((r) => setTimeout(r, 5));
         }
         finished = true;
         break;
@@ -210,7 +211,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
     );
   }
 
-  await new Promise((r) => setTimeout(r, 1200));
+  await new Promise((r) => setTimeout(r, settleMs));
   const afterOs = snapMem(memMonitor);
   updatePeak(peakOs, afterOs);
   if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());

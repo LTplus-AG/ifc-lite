@@ -11,7 +11,7 @@ use crate::depth::{
     box_penetration, clearly_inside, contained_solid_is_buried, crossing_vertex_penetration,
     depth_clash_result,
 };
-use crate::triangle::{tri_tri_distance, tri_tri_intersect};
+use crate::triangle::{tri_tri_distance, tri_tri_intersect, tri_tri_plane_separated};
 use crate::tri_mesh::TriMesh;
 use crate::vec3::{centroid, mid, Vec3};
 
@@ -69,6 +69,7 @@ pub fn test_pair(
 ) -> Option<NarrowResult> {
     let is_clearance = mode == 1;
     let margin = tolerance.max(if is_clearance { clearance } else { 0.0 });
+    if tri_a.dop_separated_from(tri_b, margin) { return None; }
 
     // Iterate the smaller mesh, querying the larger one's BVH.
     let a_smaller = tri_a.count <= tri_b.count;
@@ -142,10 +143,8 @@ pub fn test_pair(
                     if c[i] > c_max[i] { c_max[i] = c[i]; }
                 }
             } else {
-                // Not a crossing: measure the gap (drives clearance/touch) and,
-                // when touching, accumulate into the contact region — even after
-                // a crossing is found, since coincident faces of flush members
-                // register as touches, not crossings, yet carry most of the area.
+                let dist_lim = if intersects { tolerance } else { margin };
+                if tri_tri_plane_separated(s0, s1, s2, l0, l1, l2, dist_lim) { continue; }
                 let (dist, p_a, p_b) = tri_tri_distance(s0, s1, s2, l0, l1, l2);
                 if dist < min_dist {
                     min_dist = dist;

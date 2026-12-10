@@ -291,14 +291,14 @@ export async function runClashProbe(opts) {
       } else if (sc === 'cancel') {
         result.scenarios.cancel = await runClashScenario(page, memMonitor, events, {
           name: 'cancel', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec,
-          outDir, cancelAfterMs: 400,
+          outDir, cancelAfterMs: 1800,
         });
       } else if (sc === 'leak3') {
         const runs = [];
         for (let k = 1; k <= 3; k++) {
           if (events.crashed || events.closed) break;
           runs.push(await runClashScenario(page, memMonitor, events, {
-            name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir,
+            name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, settleMs: 2500,
           }));
         }
         const leakDelta = runs.length === 3 ? memDelta(runs[2].afterOs, runs[0].afterOs) : null;

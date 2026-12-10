@@ -165,3 +165,47 @@ pub(crate) fn tri_bounds_f32(va: [f32; 3], vb: [f32; 3], vc: [f32; 3]) -> [f32; 
         js_max(js_max(a[2], b[2]), c[2]) as f32,
     ]
 }
+
+/// 10 diagonal slabs (6 face + 4 space diagonals) for O(1) exact separating-slab reject.
+pub(crate) struct DopSlabs {
+    min: [f64; 10],
+    max: [f64; 10],
+    valid: bool,
+}
+
+impl DopSlabs {
+    pub(crate) fn empty() -> Self {
+        Self { min: [f64::INFINITY; 10], max: [f64::NEG_INFINITY; 10], valid: false }
+    }
+
+    pub(crate) fn from_f32(pos: &[f32]) -> Self {
+        let mut dmin = [f64::INFINITY; 10];
+        let mut dmax = [f64::NEG_INFINITY; 10];
+        if pos.len() < 3 { return Self::empty(); }
+        for o in (0..pos.len() - 2).step_by(3) {
+            let (x, y, z) = (pos[o] as f64, pos[o + 1] as f64, pos[o + 2] as f64);
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() { return Self::empty(); }
+            let p = [x + y, x - y, x + z, x - z, y + z, y - z, x + y + z, x + y - z, x - y + z, x - y - z];
+            for k in 0..10 {
+                if p[k] < dmin[k] { dmin[k] = p[k]; }
+                if p[k] > dmax[k] { dmax[k] = p[k]; }
+            }
+        }
+        Self { min: dmin, max: dmax, valid: true }
+    }
+
+    #[inline]
+    pub(crate) fn separated_from(&self, other: &Self, margin: f64) -> bool {
+        if !self.valid || !other.valid || !margin.is_finite() { return false; }
+        for k in 0..10 {
+            let norm = if k < 6 { 1.414_213_562_373_095_4_f64 } else { 1.732_050_807_568_877_4_f64 };
+            let scale = self.min[k].abs().max(self.max[k].abs())
+                .max(other.min[k].abs()).max(other.max[k].abs()).max(1.0);
+            let pad = margin * norm * (1.0 + 1e-9) + 1e-9 * scale;
+            if self.min[k] - other.max[k] > pad || other.min[k] - self.max[k] > pad {
+                return true;
+            }
+        }
+        false
+    }
+}

@@ -113,7 +113,7 @@ jobs:
         include: >-
           ${{ fromJSON(inputs.comparison == 'cheap'
             && '[{"model":"openai/gpt-6-luna","artifact":"gpt-6-luna"},{"model":"anthropic/claude-haiku-5.5","artifact":"claude-haiku-5.5"},{"model":"deepseek/deepseek-v4.1-flash-1017","artifact":"deepseek-v4.1-flash-1017"},{"model":"qwen/qwen4-35b-a3b","artifact":"qwen4-35b-a3b"}]'
-            || '[{"model":"openai/gpt-6.2-sol","artifact":"gpt-6.2-sol"},{"model":"anthropic/claude-sonnet-5.5","artifact":"claude-sonnet-5.5"},{"model":"anthropic/claude-opus-5.5","artifact":"claude-opus-5.5"},{"model":"google/gemini-4-neon","artifact":"gemini-4-neon"},{"model":"google/gemini-4-hydrogen","artifact":"gemini-4-hydrogen"}]') }}
+            || '[{"model":"openai/gpt-6.1-terra","artifact":"gpt-6.1-terra"},{"model":"openai/gpt-6.2-sol","artifact":"gpt-6.2-sol"},{"model":"anthropic/claude-sonnet-5.5","artifact":"claude-sonnet-5.5"},{"model":"anthropic/claude-opus-5.5","artifact":"claude-opus-5.5"},{"model":"google/gemini-4-neon","artifact":"gemini-4-neon"},{"model":"google/gemini-4-hydrogen","artifact":"gemini-4-hydrogen"}]') }}
     env:
       EVAL_CONTEXT_BASE: ${{ inputs.context_ref || 'HEAD' }}
     steps:

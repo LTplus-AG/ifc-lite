@@ -11,7 +11,10 @@ import { buildOpenAiInput, MAX_CLI_SYSTEM_PROMPT_BYTES } from './lib/prompt-part
 import { appendTelemetry, costRecord } from './lib/review-telemetry.mjs';
 import { redactSecrets } from './lib/redact-secrets.mjs';
 
-export const OPENAI_REVIEW_MODEL = 'gpt-6.2-sol';
+// Measured 2026-12-10 on the 18-case corpus (TypeSafe semantic matcher):
+// gpt-6.1-terra (high) 8/15 @ $0.048/PR vs gpt-6.2-sol (high) 7/15 @ $0.083/PR
+// and gpt-6-sol (high) 6/15 @ $0.098/PR. Overridable via OPENAI_REVIEW_MODEL.
+export const OPENAI_REVIEW_MODEL = 'gpt-6.1-terra';
 export const OPENAI_JUDGE_MODEL = 'gpt-6-luna';
 
 /**

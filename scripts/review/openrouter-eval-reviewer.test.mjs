@@ -51,10 +51,12 @@ test('OpenAI Responses API places static systemPrompt in leading developer input
   ]);
 });
 
-test('default model chains use upgraded Haiku 5.5 / Sonnet 5.5 / GPT-6.2 Sol and judge OpenAI fallback uses cheap model', () => {
+test('default model chains use upgraded Terra / GPT-6.2 Sol / Sonnet 5.5 / Haiku 5.5 and judge OpenAI fallback uses cheap model', () => {
+  assert.equal(OPENAI_REVIEW_MODEL, 'gpt-6.1-terra');
   assert.ok(OPENROUTER_JUDGE_MODELS_DEFAULT.includes('anthropic/claude-haiku-5.5'));
-  assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('anthropic/claude-sonnet-5.5'));
+  assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('openai/gpt-6.1-terra'));
   assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('openai/gpt-6.2-sol'));
+  assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('anthropic/claude-sonnet-5.5'));
   let seenEnv = null;
   const providers = resolveProviderFallbacks({ OPENAI_API_KEY: 'sk-test' }, {
     openAiDefaultModel: 'gpt-6-luna',

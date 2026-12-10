@@ -1,72 +1,85 @@
 # Review provider measurement
 
-The `Claude review` workflow starts with the OpenRouter ensemble when configured.
-Its default `cheap-defaults` reasoning profile uses the measured settings below.
-Set `REVIEW_ENSEMBLE_REASONING_PROFILE=high` to replay the previous policy; the
-reviewer, corrective retry, and daily canary all read the same variable. Strong
-reviewers retain high reasoning, and Opus remains the default strong seat.
-Both ensemble and sequential OpenRouter fallback calls append to the same sidecar.
-Its `review-outcomes-*` artifact retains per-call billed `usage.cost` (including
-cache/reasoning charges), token details, elapsed time, and pool-validation outcomes.
-Token-price fallbacks are labelled `estimated`; absent usage is unknown, never free.
-Paid empty answers retain their billing usage and finish reason. Sidecars append corrective attempts instead of overwriting the original cost.
-`poolValidation` measures acceptance into the pool, not final finding validity.
-The artifact also carries initial/final raw pooled answers, findings before dedup,
-judged findings, and validator diagnostics;
-findings retain their source model for attribution. Transport failures have unknown
-cost because an interrupted provider may still bill a request.
+The `Claude review` workflow starts with the OpenRouter ensemble when configured,
+then falls through to Claude Code CLI (`@anthropic-ai/claude-code@2.1.341`),
+OpenRouter sequential failover, and direct OpenAI Responses API.
+Its default `cheap-defaults` reasoning profile uses tuned cheap-seat settings while
+strong reviewers retain high reasoning; `REVIEW_ENSEMBLE_REASONING_PROFILE=high`
+replays all-high and `balanced` applies medium reasoning to strong seats too.
+The reviewer, corrective retry, and daily canary all read the same variables.
 
-To compare the strong reviewer seat, dispatch `Rubric eval` with
-`provider=openrouter`. It replays the same 18 historical cases independently with
-GPT-6.1 Sol, Sonnet 5.5, and Opus 5.5. Set `comparison=cheap` for the active
-Luna, DeepSeek v4 Flash, and Gemini Flash Lite seats. `context_ref` can pin both
-comparisons to the same original tree. Strong and cheap comparisons may run in
-parallel, but repeated runs of the same group are serialized. Each candidate uses the production prompt,
-the selected reasoning profile, 32,768 output-token limit, context pack, mechanical validator,
-and one corrective retry. `reasoning_profile=high` is the original baseline. `cheap-defaults` tests Luna's
-medium effort, Gemini's minimal effort, and DeepSeek with optional reasoning off;
-strong seats keep high effort. The profile and exact reasoning object are recorded,
-and cache reuse refuses a different reasoning setting. Reasoning shares the output
-budget, so an empty response can consume tokens without producing a review ([OpenRouter reasoning documentation](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)).
-There is no failover to another model, ensemble pooling,
-or paid judge. Scores measure generation plus validation, not the final posted
-production ensemble. Each model has a $10 ledger covering retries: before requesting,
-the adapter reserves input UTF-8 bytes at the static input rate and maximum output
-tokens at the output rate. Failed calls retain their reservation; successful calls
-settle against billed cost or a labelled estimate. This is a conservative client
-reservation, not a provider-enforced billing cap, and rates can change.
+## Prompt framing, caching, and CLI hardening (2026-12)
 
-A stopped run can be resumed with `resume_run_id`: the workflow restores each
-model's artifacts and cumulative cost ledger and requires the same rubric. It pins remaining context retrieval to the original
-run's recorded context tree, so harness updates do not change the candidate prompts.
-A resume without a pinned context receipt or score is refused rather than mixing trees. Cases
-whose model attempts completed are revalidated from their saved historical context
-without another model call; mismatched model/corpus evidence is refused. Costs
-remain cumulative across runs. The initial $3 probe stopped Opus after five cases
-because the next full-token reservation exceeded remaining headroom; $10 allows
-more room for the historical corpus's long context packs.
+- **System/developer prompt split and caching:** The static rubric travels in the
+  system/developer channel (`system` with explicit Anthropic `cache_control: { type: "ephemeral" }`
+  on OpenRouter; leading `developer` item inside `input` plus `prompt_cache_key` on
+  OpenAI Responses API, avoiding GPT-6.2's uncached top-level `instructions` path;
+  `--system-prompt` on Claude CLI, dropping its ~15k-token default agent prompt).
+  Untrusted PR bytes stay inside the user turn and nonce fence.
+- **Claude CLI tool isolation:** `run-reviewer.mjs` pins `--tools ""`,
+  `--disable-slash-commands`, `--no-session-persistence`, `--setting-sources ""`,
+  and `--effort` (default `high` for reviewer, `low` for judge; overridable via
+  `REVIEW_CLAUDE_EFFORT` / `JUDGE_CLAUDE_EFFORT`), alongside `--disallowedTools`
+  and `--max-turns 1`. This closes the `stop_reason: "tool_use"` -> `CLI_SILENT_EXIT`
+  failure observed on `v2.1.278` when newer built-in tools bypassed the deny-list.
+- **Separate judge fallback model:** Direct OpenAI judge failover uses `gpt-6-luna`
+  at `low` effort (`OPENAI_JUDGE_MODEL`) instead of the reviewer's strong model,
+  and OpenRouter judge defaults to `openai/gpt-6-luna,anthropic/claude-haiku-5.5`.
+- **Telemetry:** Ensemble, sequential OpenRouter failover, and direct OpenAI
+  failover calls append to the same `*.telemetry.jsonl` sidecar inside
+  `review-outcomes-*`. Billed `usage.cost` is preferred; static rates (including
+  cached-token discounts) are labelled `estimated`; absent usage is `unknown`.
+  Paid empty answers and failed calls retain receipts.
 
-Download all `review-eval-*` artifacts. Compare `score.json`, per-case validation
-records, and usage sidecars; a failed or budget-limited job is incomplete and must
-not be reported as a full-corpus score. The semantic matcher is used when its key
-is configured; otherwise the report labels the weaker stem matcher. Inspect all
-extras and stem-only hits against the historical patch before changing a model:
-known findings are a recall floor, not an exhaustive false-positive oracle.
-Historical whole-file evidence comes from the pinned PR head, while untouched
-siblings come from the selected context tree. Later fixes or retrieval caps can
-hide a historical defect; same-file semantic matching can also miss equivalent
-findings anchored on a changeset. Report these scores as diagnostics on this
-protocol, not absolute live-review recall. Record
-human-confirmed defects, erroneous findings, and unique confirmed detections per
-model alongside the artifacts. One canary is an availability check, not a quality
-ranking. Re-run the winner with the production ensemble and judge before promotion.
-`REVIEW_ENSEMBLE_STRONG_MODEL` can select an evaluated winner without changing
-the cheap seats; unset or blank preserves Opus. The existing risk classifier treats
-all code changes as high risk, so this seat normally runs on every code PR.
+## Comparison campaigns
 
-The self-hosted Qwen/PR-Agent lane was removed (2026-12) after it stayed disabled. The October 2 local probe on
-this runner found that both installed Qwen coders missed two known historical
-regressions; the 30B model also reported defects already fixed by a clean patch.
-Those four cases do not establish general recall, but they do not support making
-this lane a blocking reviewer. A future local-model evaluation should include
-clean patches and after-patch correctness, not only the positive canary.
+Dispatch `Rubric eval` with:
+- `provider=openrouter` (`comparison=strong`: `gpt-6.1-terra`, `gpt-6.2-sol`,
+  `claude-sonnet-5.5`, `claude-opus-5.5`, `gemini-4-neon`, `gemini-4-hydrogen`;
+  `comparison=cheap`: `gpt-6-luna`, `claude-haiku-5.5`, `deepseek-v4.1-flash-1017`,
+  `qwen4-35b-a3b`).
+- `provider=openai` (direct OpenAI Responses API: `gpt-6-sol`, `gpt-6.2-sol`,
+  `gpt-6.1-terra`, `gpt-6-luna`) with `reasoning_profile` (`high`, `cheap-defaults`,
+  `balanced`) and `prompt_mode` (`split`, `combined`).
+- `provider=claude` (Claude Code CLI `v2.1.341`).
+
+`context_ref` pins comparisons to the same 40-hex context tree. Each candidate uses
+the production prompt, 32,768 output-token limit, context pack, mechanical validator,
+one corrective retry, and a $10 conservative client-side reservation ledger.
+A stopped OpenRouter run can be resumed with `resume_run_id` on the same rubric and
+context tree.
+
+### Measured results (2026-12-10)
+
+**Dec 7 production telemetry (24 runs, 18 active OpenRouter PRs before the $80/week cap):**
+- `anthropic/claude-opus-5.5`: 15/15 accepted, 15 validated -> 12 post-judge findings
+  (10 sole survivors), **$0.7616/PR** (93% of spend; 0.0% cached; exhausted the $80/week
+  limit in ~14 hours).
+- `deepseek/deepseek-v4-flash`: 17/18 accepted, 17 validated -> 4 post-judge (3 sole), $0.0064/PR.
+- `openai/gpt-6-luna`: 18/18 accepted, 8 validated -> 3 post-judge (2 sole), $0.0110/PR.
+- `google/gemini-3.5-flash-lite`: 17/18 accepted, **0 findings across 18 live PRs**
+  (and 0/15 in PR #6706's 18-case eval), $0.0278/PR.
+
+**Dec 10 direct OpenAI 18-case corpus comparison (TypeSafe semantic matcher, same pinned context `5836faa5ce`, `--no-judge`):**
+- `gpt-6.1-terra` (`high`): **8/15 (53%)**, 36 extras, 0 retries/0 failed, **$0.0479/PR**, 63.6s avg, 12.2% cached.
+- `gpt-6.1-terra` (`balanced`/medium): **7/15 (47%)**, 25 extras, 0 retries/0 failed, **$0.0355/PR**, 45.3s avg, 12.2% cached.
+- `gpt-6.2-sol` (`high`): **7/15 (47%)**, 35 extras, 0 retries/0 failed, **$0.0826/PR**, 48.7s avg, 12.2% cached.
+- `gpt-6.2-sol` (`balanced`/medium): 6/15 (40%), 33 extras, 0 retries/0 failed, $0.0646/PR, 18.4s avg, 12.2% cached.
+- `gpt-6-sol` (`high`, previous default): 6/15 (40%), 20 extras, 0 retries/0 failed, $0.0983/PR, 41.2s avg, 12.2% cached.
+- `gpt-6-sol` (`balanced`/medium): 5/15 (33%), 16 extras, 0 retries/0 failed, $0.0733/PR, 16.7s avg, 12.2% cached.
+- `gpt-6-luna` (`balanced`/medium): 4/15 (27%), 9 extras, 4/4 clean controls, 1 retry/0 failed, **$0.0042/PR**, 18.2s avg, 12.5% cached.
+- `gpt-6-luna` (`high`): 4/15 (27%), 10 extras, 4/4 clean controls, 1 retry/0 failed, $0.0058/PR, 36.7s avg, 11.8% cached.
+
+Adjudication of clean-control extras for `gpt-6.1-terra` and `gpt-6.2-sol` showed concrete
+behavioral/caller-contract and second-site defects (not style nits). Based on this evidence,
+`OPENAI_REVIEW_MODEL` is promoted from `gpt-6-sol` to `gpt-6.1-terra` (overridable via repo
+var `OPENAI_REVIEW_MODEL`). OpenRouter strong/cheap re-measurement awaits the weekly key
+reset (`2026-12-14T00:00:00Z`), so `REVIEW_ENSEMBLE_STRONG_MODEL` defaults to Opus 5.5 until
+re-evaluated in the full ensemble+judge path.
+
+Download all `review-eval-*` artifacts and compare `score.json`, per-case validation
+records, and usage sidecars before changing repo variables; incomplete or budget-limited
+jobs must not be reported as full-corpus scores. Remember known findings are a recall floor,
+not an exhaustive false-positive oracle.
+
+The self-hosted Qwen/PR-Agent lane was removed (2026-12) after it stayed disabled.

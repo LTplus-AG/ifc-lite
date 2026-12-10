@@ -18,7 +18,12 @@ import { redactSecrets } from './lib/redact-secrets.mjs';
  * model in the list is tried before giving up. All three are verified present
  * on OpenRouter's /models list at the time this was written.
  */
-export const OPENROUTER_REVIEW_MODELS_DEFAULT = ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-sol', 'openai/gpt-6-luna'];
+export const OPENROUTER_REVIEW_MODELS_DEFAULT = [
+  'openai/gpt-6.1-terra',
+  'openai/gpt-6.2-sol',
+  'anthropic/claude-sonnet-5.5',
+  'openai/gpt-6-luna',
+];
 // gpt-6-luna FIRST: $0.10/$0.50 with fast latency for the keep/drop judge pass.
 // claude-haiku-5.5 ($0.10/$0.50, 10x cheaper than haiku-4.5) stays as failover.
 export const OPENROUTER_JUDGE_MODELS_DEFAULT = ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5'];

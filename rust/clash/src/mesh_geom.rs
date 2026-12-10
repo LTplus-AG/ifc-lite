@@ -14,6 +14,22 @@ use crate::bvh::{js_max, js_min};
 use crate::tri_bvh::TriBvh;
 use crate::vec3::Vec3;
 
+/// Exact two-step `f32` quantization for GPU-instanced occurrences matching
+/// `materializeInstances` + `worldFramePositions`; skips `+ 0` on zero origin.
+pub(crate) fn instanced_world_vertex_f32(
+    x: f32, y: f32, z: f32, mat3: &[f32; 9], origin: &[f64; 3], origin_is_zero: bool,
+) -> [f32; 3] {
+    let (xd, yd, zd) = (x as f64, y as f64, z as f64);
+    let lx = (mat3[0] as f64 * xd + mat3[3] as f64 * yd + mat3[6] as f64 * zd) as f32;
+    let ly = (mat3[1] as f64 * xd + mat3[4] as f64 * yd + mat3[7] as f64 * zd) as f32;
+    let lz = (mat3[2] as f64 * xd + mat3[5] as f64 * yd + mat3[8] as f64 * zd) as f32;
+    if origin_is_zero {
+        [lx, ly, lz]
+    } else {
+        [((lx as f64) + origin[0]) as f32, ((ly as f64) + origin[1]) as f32, ((lz as f64) + origin[2]) as f32]
+    }
+}
+
 pub(crate) enum MeshGeom {
     /// Owned `f64` buffers (used by native unit tests with non-`f32` literal coordinates).
     #[cfg(test)]
@@ -45,7 +61,6 @@ pub(crate) struct TriMeshScratch {
     pub(crate) bvh_indices: Vec<u32>,
 }
 
-#[inline]
 pub(crate) fn compute_probe_seed(lo: [f64; 3], hi: [f64; 3], count: usize) -> f64 {
     let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]).max(0.0);
     let mut divisor = 1.0f64;
@@ -91,7 +106,6 @@ pub(crate) fn vertex_f32_slice(positions: &[f32], i: u32) -> [f32; 3] {
     [positions[o], positions[o + 1], positions[o + 2]]
 }
 
-#[inline]
 pub(crate) fn tri_bounds_from_verts(va: Vec3, vb: Vec3, vc: Vec3) -> Aabb {
     Aabb::new(
         [js_min(js_min(va[0], vb[0]), vc[0]), js_min(js_min(va[1], vb[1]), vc[1]), js_min(js_min(va[2], vb[2]), vc[2])],
@@ -99,7 +113,6 @@ pub(crate) fn tri_bounds_from_verts(va: Vec3, vb: Vec3, vc: Vec3) -> Aabb {
     )
 }
 
-#[inline]
 pub(crate) fn tri_bounds_f32(va: [f32; 3], vb: [f32; 3], vc: [f32; 3]) -> [f32; 6] {
     let b = tri_bounds_from_verts(
         [va[0] as f64, va[1] as f64, va[2] as f64],
@@ -137,7 +150,6 @@ impl DopSlabs {
         Self { min: dmin, max: dmax, valid: true }
     }
 
-    #[inline]
     pub(crate) fn separated_from(&self, other: &Self, margin: f64) -> bool {
         if !self.valid || !other.valid || !margin.is_finite() { return false; }
         for k in 0..10 {

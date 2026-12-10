@@ -38,6 +38,11 @@ pub(crate) struct TriBvh {
 }
 
 impl TriBvh {
+    #[inline]
+    pub(crate) fn empty() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
     /// Build a compact BVH over `tri_boxes` (`[minx, miny, minz, maxx, maxy, maxz]`
     /// per triangle), reusing `scratch_indices` to avoid repeated heap churn.
     pub(crate) fn build_with_scratch(tri_boxes: &[[f32; 6]], scratch_indices: &mut Vec<u32>) -> Self {
@@ -58,7 +63,6 @@ impl TriBvh {
         Self { nodes }
     }
 
-    #[cfg(test)]
     #[inline]
     pub(crate) fn mem_bytes(&self) -> usize {
         self.nodes.capacity() * std::mem::size_of::<TriNode>()
@@ -109,13 +113,8 @@ impl TriBvh {
         out: &mut Vec<u32>,
     ) {
         if self.nodes.is_empty() || other.nodes.is_empty() { return; }
-        let mut buf = [0u64; 128];
-        let mut sp = 1usize;
-        let mut overflow: Vec<u64> = Vec::new();
-        while sp > 0 || !overflow.is_empty() {
-            let packed = if let Some(top) = overflow.pop() { top } else { sp -= 1; buf[sp] };
-            let ns = packed as u32;
-            let nl = (packed >> 32) as u32;
+        let mut stack = U32Stack::new_pair(0, 0);
+        while let (Some(nl), Some(ns)) = (stack.pop(), stack.pop()) {
             let node_s = &self.nodes[ns as usize];
             let node_l = &other.nodes[nl as usize];
             let box_s = Self::node_aabb(node_s);
@@ -137,24 +136,12 @@ impl TriBvh {
                 let ext_l = (box_l.max[0] - box_l.min[0]).max(box_l.max[1] - box_l.min[1]).max(box_l.max[2] - box_l.min[2]);
                 ext_s >= ext_l
             };
-            let (p0, p1) = if descend_s {
-                (
-                    (node_s.right_or_item as u64) | ((nl as u64) << 32),
-                    ((ns + 1) as u64) | ((nl as u64) << 32),
-                )
+            if descend_s {
+                stack.push_pair(node_s.right_or_item, nl);
+                stack.push_pair(ns + 1, nl);
             } else {
-                (
-                    (ns as u64) | ((node_l.right_or_item as u64) << 32),
-                    (ns as u64) | (((nl + 1) as u64) << 32),
-                )
-            };
-            if sp + 2 <= 128 && overflow.is_empty() {
-                buf[sp] = p0;
-                buf[sp + 1] = p1;
-                sp += 2;
-            } else {
-                overflow.push(p0);
-                overflow.push(p1);
+                stack.push_pair(ns, node_l.right_or_item);
+                stack.push_pair(ns, nl + 1);
             }
         }
         sort_dedup_u32(out);

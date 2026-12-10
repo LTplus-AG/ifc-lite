@@ -1,0 +1,126 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::broad_cursor::BroadPhaseCursor;
+use crate::session::ClashSession;
+
+fn unit_box_mesh() -> (Vec<f32>, Vec<u32>) {
+    let pos = vec![
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0,
+    ];
+    let idx = vec![
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+        2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+    ];
+    (pos, idx)
+}
+
+#[test]
+fn instanced_two_step_preserves_neg_zero_when_origin_zero() {
+    let mat = [1.0f32, 0.0, 0.0, -0.0, 1.0, 0.0, -0.0, 0.0, 1.0];
+    let r_zero = instanced_world_vertex_f32(-0.0, 0.0, 0.0, &mat, &[0.0, 0.0, 0.0], true);
+    let r_add = instanced_world_vertex_f32(-0.0, 0.0, 0.0, &mat, &[0.0, 0.0, 0.0], false);
+    assert!(r_zero[0].is_sign_negative(), "skipping +0 must preserve -0.0");
+    assert!(r_add[0].is_sign_positive(), "adding +0 turns -0.0 into +0.0");
+}
+
+#[test]
+fn chunk_worker_instanced_matches_materialized_session_bit_exact() {
+    let (proto_pos, proto_idx) = unit_box_mesh();
+    let (c, s) = (std::f64::consts::FRAC_PI_4.cos() as f32, std::f64::consts::FRAC_PI_4.sin() as f32);
+    let mat0 = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let mat1 = [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0];
+    let (orig0, orig1) = ([0.0, 0.0, 0.0], [0.5, 0.5, 0.25]);
+
+    let mat_world = |mat: &[f32; 9], orig: &[f64; 3]| -> (Vec<f32>, Aabb) {
+        let oz = orig[0] == 0.0 && orig[1] == 0.0 && orig[2] == 0.0;
+        let mut out = Vec::with_capacity(proto_pos.len());
+        let mut acc = Aabb::finite_acc();
+        for p in proto_pos.chunks_exact(3) {
+            let v = instanced_world_vertex_f32(p[0], p[1], p[2], mat, orig, oz);
+            out.extend_from_slice(&v);
+            acc.push([v[0] as f64, v[1] as f64, v[2] as f64]);
+        }
+        (out, acc.finish().unwrap())
+    };
+    let ((p0, a0), (p1, a1)) = (mat_world(&mat0, &orig0), mat_world(&mat1, &orig1));
+
+    let all_pos: Vec<f32> = [p0.as_slice(), p1.as_slice()].concat();
+    let all_idx: Vec<u32> = [proto_idx.as_slice(), proto_idx.as_slice()].concat();
+    let pos_ranges = [0u32, p0.len() as u32, p0.len() as u32, p1.len() as u32];
+    let idx_ranges = [0u32, proto_idx.len() as u32, proto_idx.len() as u32, proto_idx.len() as u32];
+    let aabbs = [
+        a0.min[0] as f32, a0.min[1] as f32, a0.min[2] as f32, a0.max[0] as f32, a0.max[1] as f32, a0.max[2] as f32,
+        a1.min[0] as f32, a1.min[1] as f32, a1.min[2] as f32, a1.max[0] as f32, a1.max[1] as f32, a1.max[2] as f32,
+    ];
+
+    let mut session = ClashSession::new();
+    session.ingest(&all_pos, &pos_ranges, &all_idx, &idx_ranges, &aabbs);
+    let (oracle_res, oracle_floors) = session.run_rule_with_depth_floors(&[0, 1], None, 0, 0.002, 0.0, false);
+    assert_eq!(oracle_res.records.len(), 1);
+    let oracle_rec = &oracle_res.records[0];
+
+    let mut worker = ChunkWorker::new(256);
+    worker.register_prototypes(proto_pos.clone(), &[0, proto_pos.len() as u32], proto_idx.clone(), &[0, proto_idx.len() as u32]);
+    let inst_mat3 = [mat0.as_slice(), mat1.as_slice()].concat();
+    let inst_origins = [orig0.as_slice(), orig1.as_slice()].concat();
+
+    let res = worker.run_chunk(
+        Vec::new(), &[], Vec::new(), &[],
+        &[0, 0], &inst_mat3, &inst_origins, &[INST_BIT, INST_BIT | 1],
+        &[0], &[1], &[42], true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((res.meta[0], res.meta[2], res.meta[3]), (1, 1, 42));
+    assert_eq!((res.meta[4] & 0xff) as u8, oracle_rec.status as u8);
+    assert_eq!(((res.meta[4] >> 8) & 0xff) as u8, oracle_rec.distance_kind as u8);
+    assert_eq!(res.floats[0].to_bits(), oracle_rec.distance.to_bits());
+    assert_eq!(res.floats[1].to_bits(), oracle_floors[0].unwrap().to_bits());
+    for k in 0..3 { assert_eq!(res.floats[2 + k].to_bits(), oracle_rec.point[k].to_bits()); }
+    for k in 0..6 { assert_eq!(res.floats[5 + k].to_bits(), oracle_rec.bounds[k].to_bits()); }
+}
+
+#[test]
+fn asymmetric_self_rule_inflation_matches_ts_broad() {
+    // Asymmetric floating-point inflation counterexample: point boxes at 0.5 and 1.5 with
+    // margin = 1 - 2^-53 pass inflate(a).intersects(b) but fail inflate(b).intersects(a).
+    let margin = 1.0 - f64::EPSILON / 2.0;
+    let a = Aabb::new([0.5, 0.0, 0.0], [0.5, 0.0, 0.0]);
+    let b = Aabb::new([1.5, 0.0, 0.0], [1.5, 0.0, 0.0]);
+    assert!(a.inflate(margin).intersects(&b) && !b.inflate(margin).intersects(&a));
+
+    let pos = vec![0.5f32, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 1.5, 0.0, 0.0, 1.5, 0.0, 0.0, 1.5, 0.0, 0.0];
+    let idx = vec![0u32, 1, 2, 0, 1, 2];
+    let mut worker = ChunkWorker::default();
+    let self_res = worker.run_chunk(pos.clone(), &[0, 9, 9, 9], idx.clone(), &[0, 3, 3, 3], &[], &[], &[], &[0, 1], &[0], &[1], &[0], true, 1, 0.0, margin, false);
+    let cross_res = worker.run_chunk(pos, &[0, 9, 9, 9], idx, &[0, 3, 3, 3], &[], &[], &[], &[0, 1], &[0], &[1], &[0], false, 1, 0.0, margin, false);
+    assert_eq!((self_res.meta[0], cross_res.meta[0]), (1, 0));
+}
+
+#[test]
+fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
+    let aabbs = vec![
+        0.0, 0.0, 0.0, 2.0, 2.0, 2.0,
+        0.5, 0.5, 0.5, 2.5, 2.5, 2.5,
+        1.0, 1.0, 1.0, 3.0, 3.0, 3.0,
+        1.5, 1.5, 1.5, 3.5, 3.5, 3.5,
+    ];
+    let obj_ids = [10u32, 10, 20, 30];
+    let group_a = [0u32, 1, 2, 3];
+
+    let mut full = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, usize::MAX, false);
+    let full_page = full.next_page_packed(100);
+    assert_eq!((full_page[1], full_page[2], full_page[3]), (5, 0, 1));
+
+    let mut paged = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, 3, false);
+    let (mut got, mut dropped) = (Vec::new(), 0u32);
+    while !paged.is_done() {
+        let p = paged.next_page_packed(2);
+        got.extend_from_slice(&p[4..]);
+        dropped += p[2];
+    }
+    assert_eq!(got, full_page[4..10]);
+    assert_eq!(dropped, 2);
+}

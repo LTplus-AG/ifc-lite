@@ -100,7 +100,7 @@ fn chunk_worker_instanced_matches_materialized_session_bit_exact() {
     let res = worker.run_chunk(
         Vec::new(), &[], Vec::new(), &[],
         &[0, 0], &inst_mat3, &inst_origins,
-        &[INST_BIT | 0, INST_BIT | 1],
+        &[INST_BIT, INST_BIT | 1],
         &[0], &[1], &[42],
         true, 0, 0.002, 0.0, false,
     );

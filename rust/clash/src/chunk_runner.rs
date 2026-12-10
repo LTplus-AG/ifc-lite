@@ -109,7 +109,7 @@ impl ChunkWorker {
     /// - `orig_pair_idx`: caller-assigned canonical ordinal preserved on findings.
     /// - `is_self_rule`: selects exact asymmetric AABB inflation matching TS `broad.ts`
     ///   (`true` => `aabb_a.inflate(margin).intersects(aabb_b)`,
-    ///    `false` => `aabb_b.inflate(margin).intersects(aabb_a)`).
+    ///   `false` => `aabb_b.inflate(margin).intersects(aabb_a)`).
     #[allow(clippy::too_many_arguments)]
     pub fn run_chunk(
         &mut self,

@@ -163,6 +163,10 @@ it('leaves transparency to X-Ray while X-Ray is on (#13179)', async () => {
     h.params.ghostExceptEntitiesRef.current = null;
     h.renderer.requestRender(); h.step();
     assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.9]]), 'back once X-Ray is off');
+    h.params.clashHighlightColorsRef.current = new Map([[7, [1, 0, 0, 1]]]);
+    h.renderer.requestRender(); h.step();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'a clash highlight stays solid and emphasized');
+    h.params.clashHighlightColorsRef.current = null;
   } finally {
     useViewerStore.setState({ elementOpacity: new Map() });
     await h.dispose();

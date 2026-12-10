@@ -2399,10 +2399,9 @@ export class Renderer {
                 packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, tpl, extraClipPlanes);
 
                 // Helper function to render a batch — patches color into the shared template.
-                // `paint` = a depth-writing opaque draw: colour overrides shade it from the
-                // entity colour table (#6076); transparent draws keep their own colour.
+                // Opaque draws shade colour overrides from the entity colour table (#6076).
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                // A transparent draw is painted only when the user faded an id in it, keeping its alpha (#13179).
+                // A transparent draw is painted, keeping its alpha, only when the user faded every id in it (#13179).
                 const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 
@@ -2435,7 +2434,7 @@ export class Renderer {
 
                     const fades = xray.fades;
                     const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).some(fades)));
+                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).every(fades)));
                     packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit

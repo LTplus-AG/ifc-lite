@@ -31,8 +31,9 @@ export function viewportRenderOptions(
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
-    // #13179. X-Ray owns transparency while it is on: its focus stays solid and its context ghosts.
-    transparencyOverrides: state.elementOpacity.size > 0 && p.ghostExceptEntitiesRef.current == null ? state.elementOpacity : null,
+    // #13179. X-Ray and clash highlights own transparency while on: their focus stays solid.
+    transparencyOverrides: state.elementOpacity.size > 0 && p.ghostExceptEntitiesRef.current == null
+      && !(p.clashHighlightColorsRef.current?.size) ? state.elementOpacity : null,
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
     emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,

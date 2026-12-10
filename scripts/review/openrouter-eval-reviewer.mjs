@@ -3,14 +3,14 @@
 // A single-model adapter for rubric-eval. No ensemble pooling or failover can
 // silently attribute another model's findings to the candidate being measured.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { buildPrompt } from './run-reviewer.mjs';
+import { buildUserPrompt } from './run-reviewer.mjs';
 import { requestOpenRouterReviewWithUsage } from './openrouter-reviewer.mjs';
-import { MODEL_PRICES_PER_MTOK } from './lib/review-cost.mjs';
+import { resolveModelPrice } from './lib/review-cost.mjs';
 import { reviewReasoning } from './lib/review-reasoning.mjs';
 import { appendTelemetry, costRecord } from './lib/review-telemetry.mjs';
 
 export function reserveCost(model, prompt, maxTokens, spent, budget) {
-  const price = MODEL_PRICES_PER_MTOK[model];
+  const price = resolveModelPrice(model);
   if (!price || !Number.isFinite(budget) || budget <= 0) throw new Error('Known model pricing and a positive finite budget are required.');
   // UTF-8 bytes bound input tokens conservatively; reasoning shares max_tokens.
   const reserve = (Buffer.byteLength(prompt) * price.in + maxTokens * price.out) / 1e6;
@@ -29,8 +29,9 @@ async function main() {
   for (const flag of ['--rubric', '--input', '--out', '--model']) if (!args[flag]) throw new Error(`Missing ${flag}`);
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) throw new Error('OPENROUTER_API_KEY is missing.');
+  const rubric = readFileSync(args['--rubric'], 'utf8');
   const input = JSON.parse(readFileSync(args['--input'], 'utf8'));
-  const prompt = buildPrompt(readFileSync(args['--rubric'], 'utf8'), input, {
+  const userPrompt = buildUserPrompt(input, {
     retryNote: args['--retry-note'] ? readFileSync(args['--retry-note'], 'utf8') : null,
     retryReason: args['--retry-reason'] ?? 'PROOF_OF_WORK_FAILED',
   });
@@ -42,13 +43,13 @@ async function main() {
   const maxTokens = 32768;
   const model = args['--model'];
   const reasoning = reviewReasoning(model, process.env.EVAL_REASONING_PROFILE || 'high');
-  const reserve = reserveCost(model, prompt, maxTokens, spent, budget);
+  const reserve = reserveCost(model, `${rubric}\n\n${userPrompt}`, maxTokens, spent, budget);
   // Reserve before requesting: an interrupted/failed call may still be billed.
   writeFileSync(ledger, String(spent + reserve));
   const startedAt = Date.now();
   let result;
   try {
-    result = await requestOpenRouterReviewWithUsage({ prompt, apiKey, model, maxTokens, reasoning });
+    result = await requestOpenRouterReviewWithUsage({ prompt: userPrompt, systemPrompt: rubric, apiKey, model, maxTokens, reasoning });
   } catch (error) {
     const cost = costRecord(model, error?.usage);
     writeFileSync(ledger, String(spent + (cost.costUsd ?? reserve)));

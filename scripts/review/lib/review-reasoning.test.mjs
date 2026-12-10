@@ -3,13 +3,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewReasoning } from './review-reasoning.mjs';
 import { requestOpenRouterReviewWithUsage } from '../openrouter-reviewer.mjs';
+import { estimateCostUsd } from './review-cost.mjs';
 
-test('cheap profile uses supported settings and preserves high reasoning for strong seats', () => {
+test('cheap and balanced profiles use supported settings and preserve high reasoning for strong seats under cheap-defaults', () => {
   assert.deepEqual(reviewReasoning('openai/gpt-6-luna', 'cheap-defaults'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('gpt-6-luna', 'cheap-defaults'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('anthropic/claude-haiku-5.5', 'cheap-defaults'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('deepseek/deepseek-v4.1-flash-1017', 'cheap-defaults'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('qwen/qwen4-35b-a3b', 'cheap-defaults'), { effort: 'medium' });
   assert.deepEqual(reviewReasoning('google/gemini-3.5-flash-lite', 'cheap-defaults'), { effort: 'minimal' });
   assert.deepEqual(reviewReasoning('deepseek/deepseek-v4-flash', 'cheap-defaults'), { enabled: false });
   assert.deepEqual(reviewReasoning('openai/gpt-6.1-sol', 'cheap-defaults'), { effort: 'high' });
+  assert.deepEqual(reviewReasoning('openai/gpt-6.2-sol', 'cheap-defaults'), { effort: 'high' });
   assert.deepEqual(reviewReasoning('anthropic/claude-opus-5.5', 'cheap-defaults'), { effort: 'high' });
+  assert.deepEqual(reviewReasoning('anthropic/claude-opus-5.5', 'balanced'), { effort: 'medium' });
+  assert.deepEqual(reviewReasoning('gpt-6.2-sol', 'balanced'), { effort: 'medium' });
   assert.deepEqual(reviewReasoning('openai/gpt-6-luna'), { effort: 'high' });
   assert.throws(() => reviewReasoning('openai/gpt-6-luna', 'low'), /Unknown review reasoning profile/);
 });
@@ -24,4 +32,32 @@ test('the request carries disabled reasoning without an incompatible effort fiel
   });
   assert.deepEqual(sent.reasoning, { enabled: false });
   assert.equal(sent.max_tokens, 32768);
+});
+
+test('OpenRouter splits systemPrompt with Anthropic cache_control and plain string for other providers', async () => {
+  const sentBodies = [];
+  const fakeFetch = async (_url, init) => {
+    sentBodies.push(JSON.parse(init.body));
+    return { ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
+  };
+  await requestOpenRouterReviewWithUsage({ prompt: 'diff', systemPrompt: 'rubric', apiKey: 'k', model: 'anthropic/claude-opus-5.5', fetchImpl: fakeFetch });
+  await requestOpenRouterReviewWithUsage({ prompt: 'diff', systemPrompt: 'rubric', apiKey: 'k', model: 'openai/gpt-6.2-sol', fetchImpl: fakeFetch });
+  assert.deepEqual(sentBodies[0].messages, [
+    { role: 'system', content: [{ type: 'text', text: 'rubric', cache_control: { type: 'ephemeral' } }] },
+    { role: 'user', content: 'diff' },
+  ]);
+  assert.deepEqual(sentBodies[1].messages, [
+    { role: 'system', content: 'rubric' },
+    { role: 'user', content: 'diff' },
+  ]);
+});
+
+test('estimateCostUsd supports direct OpenAI Responses usage and cached token discounts', () => {
+  const cost = estimateCostUsd('gpt-6.2-sol', {
+    input_tokens: 100_000,
+    output_tokens: 10_000,
+    input_tokens_details: { cached_tokens: 80_000 },
+  });
+  // 20k uncached * $2/M + 80k cached * $0.10/M + 10k out * $10/M = 0.04 + 0.008 + 0.10 = 0.148
+  assert.ok(Math.abs(cost - 0.148) < 1e-9, `expected 0.148, got ${cost}`);
 });

@@ -31,6 +31,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fenceUntrusted, resolveTokens, runReviewerWithFailover } from './run-reviewer.mjs';
 import { resolveProviderFallbacks, describeProviderFallbacks } from './provider-fallbacks.mjs';
 import { OPENROUTER_JUDGE_MODELS_DEFAULT } from './openrouter-reviewer.mjs';
+import { OPENAI_JUDGE_MODEL } from './openai-reviewer.mjs';
+import { normalizeClaudeEffort } from './lib/review-reasoning.mjs';
 import { stripFence } from './validate-findings.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 
@@ -41,7 +43,7 @@ export class JudgeError extends Error {
   }
 }
 
-export function buildJudgePrompt(judgeRubric, findings) {
+export function buildJudgeUserPrompt(findings) {
   const items = findings
     .map((f, i) =>
       [
@@ -52,23 +54,16 @@ export function buildJudgePrompt(judgeRubric, findings) {
           ? `verified sibling: ${JSON.stringify(String(f.sibling.path))}:${f.sibling.line} ${JSON.stringify(String(f.sibling.quote ?? ''))}`
           : 'verified sibling: none',
         `class: ${JSON.stringify(String(f.class ?? 'unknown'))}`,
-        // ONLY PRESENT ON A POOLED ENSEMBLE RUN (ensemble-reviewer.mjs stamps
-        // it; a single-reviewer run never sets it). Told to the judge so it can
-        // recognise two findings from different models about the SAME line as
-        // duplicates to merge, rather than two independent defects.
         ...(f.source ? [`source reviewer: ${JSON.stringify(String(f.source))}`] : []),
-        // JSON.stringify'd like every other field. It was the ONE raw
-        // interpolation, and the record delimiter above is a fixed, guessable
-        // constant -- so a body containing a newline and `--- FINDING 0` wrote a
-        // second, plausible-looking record for index 0 into the prompt, and the
-        // judge answering {index:0, keep:false} deleted the real finding 0.
-        // sanitizeBody strips markers and mentions but preserves newlines, and the
-        // fenceUntrusted nonce wraps only the whole block, not the records in it.
         `says: ${JSON.stringify(String(f.body ?? ''))}`,
       ].join('\n'),
     )
     .join('\n\n');
-  return [judgeRubric, '', '## The findings', '', fenceUntrusted(items), '', 'Emit the JSON described above and nothing else.'].join('\n');
+  return ['## The findings', '', fenceUntrusted(items), '', 'Emit the JSON described above and nothing else.'].join('\n');
+}
+
+export function buildJudgePrompt(judgeRubric, findings) {
+  return [judgeRubric, '', buildJudgeUserPrompt(findings)].join('\n');
 }
 
 /**
@@ -188,11 +183,11 @@ export function applyVerdicts(findings, raw) {
  * would have left the reviewer working on the fallback while the judge quietly
  * stopped judging every PR.
  */
-export function judge({ judgeRubricPath, findings, tokens, model = 'haiku', spawn, providerFallback = null }) {
+export function judge({ judgeRubricPath, findings, tokens, model = 'haiku', effort = 'low', spawn, providerFallback = null }) {
   if (findings.length === 0) return { kept: [], dropped: [], note: 'nothing to judge', ran: true };
   const rubric = readFileSync(judgeRubricPath, 'utf8');
-  const prompt = buildJudgePrompt(rubric, findings);
-  const { text } = runReviewerWithFailover({ prompt, model, tokens, spawn, providerFallback });
+  const prompt = buildJudgeUserPrompt(findings);
+  const { text } = runReviewerWithFailover({ prompt, systemPrompt: rubric, model, effort, tokens, spawn, providerFallback });
   return applyVerdicts(findings, text);
 }
 
@@ -235,12 +230,12 @@ export function main(argv, {
     openRouterModelsEnvVar: 'OPENROUTER_JUDGE_MODELS',
     openRouterModelEnvVar: 'OPENROUTER_JUDGE_MODEL',
     openRouterDefaultModels: OPENROUTER_JUDGE_MODELS_DEFAULT,
-    // SHORTER than the reviewer's 300000ms default: the judge is an optional
-    // precision filter (see `judge`'s doc comment -- it can only remove, and
-    // must fail soft), not the primary review path, so it should give up on a
-    // stalled model and fall back to "keep everything unjudged" well before
-    // burning the reviewer's own timeout budget on a filter nobody required.
     openRouterTimeoutMsDefault: 120_000,
+    openRouterReasoning: { effort: 'low' },
+    openAiModelEnvVar: 'OPENAI_JUDGE_MODEL',
+    openAiDefaultModel: OPENAI_JUDGE_MODEL,
+    openAiReasoning: { effort: 'low' },
+    cacheKey: 'ifc-lite-judge-v1',
   });
   log(describeProviderFallbacks(providers));
 
@@ -251,6 +246,7 @@ export function main(argv, {
       findings: before,
       tokens: resolveTokens(env),
       model: arg('model') ?? 'haiku',
+      effort: normalizeClaudeEffort(env.JUDGE_CLAUDE_EFFORT, 'low'),
       spawn,
       providerFallback: providers.length > 0 ? providers : null,
     });

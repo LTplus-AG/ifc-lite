@@ -84,6 +84,8 @@ import { RunReviewerError } from './lib/run-reviewer-error.mjs';
 import { checkToken, resolveTokens } from './lib/credentials.mjs';
 import { maybeRunEnsemble } from './ensemble-reviewer.mjs';
 import { redactSecrets } from './lib/redact-secrets.mjs';
+import { buildClaudeCliArgs } from './lib/prompt-parts.mjs';
+import { normalizeClaudeEffort } from './lib/review-reasoning.mjs';
 
 export { RunReviewerError, checkToken, resolveTokens };
 
@@ -169,8 +171,8 @@ export const applicabilityReserve = (paths, classCount) => {
   return classCount * (rowBytes(applicabilityRow('behaviour-break-on-surviving-export', longest, 999999)) + 1);
 };
 
-/** Assemble the full prompt: trusted rubric, then fenced untrusted diff. */
-export function buildPrompt(rubric, input, opts = {}) { // trusted rubric + fenced diff; opts.retryNote/opts.retryReason: see retry-prompt.mjs
+/** Assemble the user-turn prompt (fenced untrusted diff, roster, context pack, retry note). */
+export function buildUserPrompt(input, opts = {}) { // trusted rubric is passed separately via systemPrompt when supported
   const files = input.files
     .map((f) => `${fileHeader(f.path)}${f.patch}`)
     .join('\n\n');
@@ -255,8 +257,6 @@ export function buildPrompt(rubric, input, opts = {}) { // trusted rubric + fenc
   }
 
   return [
-    rubric,
-    '',
     '## The diff under review',
     '',
     fenceUntrusted(files),
@@ -266,6 +266,11 @@ export function buildPrompt(rubric, input, opts = {}) { // trusted rubric + fenc
     '',
     'Emit the JSON described above and nothing else.',
   ].join('\n');
+}
+
+/** Assemble the full single-string prompt: trusted rubric, then fenced untrusted diff. */
+export function buildPrompt(rubric, input, opts = {}) {
+  return [rubric, '', buildUserPrompt(input, opts)].join('\n');
 }
 
 /**
@@ -290,23 +295,11 @@ export function buildPrompt(rubric, input, opts = {}) { // trusted rubric + fenc
 export const realSpawn = (cmd, a, stdin, env) =>
   spawnSync(cmd, a, { input: stdin, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env });
 
-export function runReviewer({ prompt, model, spawn = realSpawn, token = null }) {
-  const args = [
-    '-p',
-    '--output-format', 'json',
-    '--model', model,
-    '--max-turns', '1',
-    '--strict-mcp-config',
-    '--mcp-config', '{"mcpServers":{}}',
-    '--disallowedTools', DISALLOWED_TOOLS,
-  ];
-  // The env is built HERE, not at the call site, so a test can observe that the
-  // TRIMMED credential is what reaches the CLI. It used to be assembled in
-  // `main`, outside the tested surface, and a mutation swapping the trimmed value
-  // for the raw one passed every test: the trim existed and nothing proved it
-  // arrived.
+export function runReviewer({ prompt, systemPrompt = null, model, effort = null, spawn = realSpawn, token = null }) {
+  const { args, systemPromptPassed } = buildClaudeCliArgs({ model, disallowedTools: DISALLOWED_TOOLS, effort, systemPrompt });
+  const stdinPrompt = systemPrompt && !systemPromptPassed ? `${systemPrompt}\n\n${prompt}` : prompt;
   const env = token === null ? undefined : { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token };
-  const r = spawn('claude', args, prompt, env);
+  const r = spawn('claude', args, stdinPrompt, env);
 
   if (r.error) {
     throw new RunReviewerError(
@@ -402,28 +395,21 @@ function remedyFor(reason) {
  *     if every one throws, the final error names all of their messages so a
  *     misconfigured second provider is never hidden behind a first failure.
  */
-export function runReviewerWithFailover({ prompt, model, tokens, spawn, providerFallback = null }) {
+export function runReviewerWithFailover({ prompt, systemPrompt = null, model, effort = null, tokens, spawn, providerFallback = null }) {
   const hasTokens = Array.isArray(tokens) && tokens.length > 0;
   const noCredential = new RunReviewerError('AUTH_MISSING', 'No usable credential was resolved.');
-  // A CLAUDE-FREE, PROVIDER-ONLY RUN IS VALID: only "nothing at all configured"
-  // is immediate. `last` starts as this same error so a token-less run falls
-  // straight through to `providerFallback` below with a truthful `last.reason`,
-  // instead of the old unconditional throw that made the chain unreachable.
   if (!hasTokens && !providerFallback) throw noCredential;
   const RETRYABLE = new Set(['AUTH_FAILED', 'QUOTA_DRAINED', 'CLI_SILENT_EXIT']);
   let last = noCredential;
   for (const [i, t] of hasTokens ? tokens.entries() : []) {
     try {
-      const r = runReviewer({ prompt, model, token: t.token, spawn });
+      const r = runReviewer({ prompt, systemPrompt, model, effort, token: t.token, spawn });
       if (i > 0) console.log(`auth: succeeded on ${t.label} after ${tokens[0].label} failed.`);
       return r;
     } catch (err) {
       last = err;
       const more = i + 1 < tokens.length;
       if (!(err instanceof RunReviewerError) || !RETRYABLE.has(err.reason)) throw err;
-      // PRINTED HERE, before the next slot is tried: `last` is never re-thrown
-      // (and never logged) once a later credential or provider succeeds, so
-      // this diagnosis would otherwise vanish the moment the fallback answers.
       if (err.reason === 'CLI_SILENT_EXIT' && err.stdoutExcerpt !== null) {
         console.log(`auth: ${t.label} CLI_SILENT_EXIT stdout (first 800 chars): ${err.stdoutExcerpt.slice(0, 800) || '(empty)'}`);
       }
@@ -434,20 +420,16 @@ export function runReviewerWithFailover({ prompt, model, tokens, spawn, provider
   if (providerFallback) {
     const providers = Array.isArray(providerFallback)
       ? providerFallback
-      : [{ label: 'openai-fallback', run: providerFallback }];
+      : [{ label: 'openai-fallback', run: (p, o) => providerFallback(o?.systemPrompt ? `${o.systemPrompt}\n\n${p}` : p) }];
     const failures = [];
     for (const provider of providers) {
       console.log(`auth: Claude failed with ${last.reason}; trying ${provider.label}.`);
       try {
-        // A provider may answer with a bare string (openai-fallback, one
-        // fixed model) or `{ text, model }` when it tried more than one model
-        // (openrouter-fallback) -- the envelope names which model actually
-        // answered only when the provider reports one.
-        const outcome = provider.run(prompt);
+        const outcome = systemPrompt ? provider.run(prompt, { systemPrompt }) : provider.run(prompt);
         const text = typeof outcome === 'string' ? outcome : outcome.text;
-        const model = typeof outcome === 'string' ? undefined : outcome.model;
-        console.log(`auth: ${provider.label} succeeded${model ? ` (model=${model})` : ''}.`);
-        return { text, envelope: { provider: provider.label, ...(model ? { model } : {}) } };
+        const usedModel = typeof outcome === 'string' ? undefined : outcome.model;
+        console.log(`auth: ${provider.label} succeeded${usedModel ? ` (model=${usedModel})` : ''}.`);
+        return { text, envelope: { provider: provider.label, ...(usedModel ? { model: usedModel } : {}) } };
       } catch (error) {
         console.log(`auth: ${provider.label} failed: ${error.message}`);
         failures.push(`${provider.label}: ${error.message}`);
@@ -480,18 +462,16 @@ async function main() {
 
   const rubric = readFileSync(args.rubric, 'utf8');
   const input = JSON.parse(readFileSync(args.input, 'utf8'));
-  const prompt = buildPrompt(rubric, input, { retryNote: args.retryNote ? readFileSync(args.retryNote, 'utf8') : null, retryReason: args.retryReason ?? 'PROOF_OF_WORK_FAILED' }); // default: #3652 wording for an older caller with no --retry-reason
+  const userPrompt = buildUserPrompt(input, { retryNote: args.retryNote ? readFileSync(args.retryNote, 'utf8') : null, retryReason: args.retryReason ?? 'PROOF_OF_WORK_FAILED' });
 
   // The configured parallel ensemble runs before the Claude/failover path.
-  // Both OpenRouter paths append paid attempts to the output sidecar; disabled
-  // ensembles still leave the existing provider selection intact.
+  // Both OpenRouter and OpenAI paths append paid attempts to the output sidecar.
   process.env.OPENROUTER_TELEMETRY_PATH = `${args.out}.telemetry.jsonl`;
-  if (await maybeRunEnsemble({ env: process.env, input, prompt, outPath: args.out })) return;
+  if (await maybeRunEnsemble({ env: process.env, input, prompt: userPrompt, systemPrompt: rubric, outPath: args.out })) return;
 
   const tokens = resolveTokens(process.env);
-  const providers = resolveProviderFallbacks(process.env);
-  // Only reached with NEITHER a Claude credential NOR a provider configured --
-  // a provider-only run must reach the failover below instead of failing here.
+  const providers = resolveProviderFallbacks(process.env, { cacheKey: 'ifc-lite-review-v1' });
+  const effort = normalizeClaudeEffort(process.env.REVIEW_CLAUDE_EFFORT, 'high');
   if (tokens.length === 0 && providers.length === 0) checkToken(process.env.CLAUDE_CODE_OAUTH_TOKEN);
   console.log(tokens.length === 0
     ? 'auth: no Claude credential configured; relying on the provider chain.'
@@ -501,8 +481,10 @@ async function main() {
   console.log(describeProviderFallbacks(providers));
 
   const { text, envelope } = runReviewerWithFailover({
-    prompt,
+    prompt: userPrompt,
+    systemPrompt: rubric,
     model: args.model,
+    effort,
     tokens,
     spawn: realSpawn,
     providerFallback: providers.length > 0 ? providers : null,

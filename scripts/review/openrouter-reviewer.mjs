@@ -4,6 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { appendTelemetry, costRecord } from './lib/review-telemetry.mjs';
+import { buildOpenRouterMessages, MAX_CLI_SYSTEM_PROMPT_BYTES } from './lib/prompt-parts.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
@@ -17,12 +18,10 @@ import { redactSecrets } from './lib/redact-secrets.mjs';
  * model in the list is tried before giving up. All three are verified present
  * on OpenRouter's /models list at the time this was written.
  */
-export const OPENROUTER_REVIEW_MODELS_DEFAULT = ['anthropic/claude-sonnet-5', 'openai/gpt-6-sol', 'openai/gpt-6-luna'];
-// gpt-6-luna FIRST: the cheapest OpenAI model in the pricing table
-// (ensemble-reviewer.mjs's MODEL_PRICES_PER_MTOK) that the judge -- a
-// keep/drop-only, no-tools, one-turn pass over already-validated findings --
-// needs no more capability than. Haiku stays as the failover.
-export const OPENROUTER_JUDGE_MODELS_DEFAULT = ['openai/gpt-6-luna', 'anthropic/claude-haiku-4.5'];
+export const OPENROUTER_REVIEW_MODELS_DEFAULT = ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-sol', 'openai/gpt-6-luna'];
+// gpt-6-luna FIRST: $0.10/$0.50 with fast latency for the keep/drop judge pass.
+// claude-haiku-5.5 ($0.10/$0.50, 10x cheaper than haiku-4.5) stays as failover.
+export const OPENROUTER_JUDGE_MODELS_DEFAULT = ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5'];
 
 /** Kept as a plain single-model constant: the first of the review chain. */
 export const OPENROUTER_REVIEW_MODEL = OPENROUTER_REVIEW_MODELS_DEFAULT[0];
@@ -77,7 +76,7 @@ export class OpenRouterReviewError extends Error {
 }
 
 export async function requestOpenRouterReviewWithUsage({
-  prompt, apiKey, model = OPENROUTER_REVIEW_MODEL, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, maxTokens = 32768, reasoning = { effort: 'high' },
+  prompt, systemPrompt = null, apiKey, model = OPENROUTER_REVIEW_MODEL, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, maxTokens = 32768, reasoning = { effort: 'high' },
 }) {
   const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
@@ -89,7 +88,7 @@ export async function requestOpenRouterReviewWithUsage({
     },
     body: JSON.stringify({
       model,
-      messages: [{ role: 'user', content: prompt }],
+      messages: buildOpenRouterMessages({ prompt, systemPrompt, model }),
       max_tokens: maxTokens,
       reasoning,
     }),
@@ -157,14 +156,14 @@ export function resolveModelChain({ modelsRaw, modelRaw, defaults }) {
  * reports it in the posted envelope rather than leaving "which model" a
  * mystery on a run that used the third choice.
  */
-export async function requestOpenRouterReviewChain({ prompt, apiKey, models, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, onTelemetry = () => {} }) {
+export async function requestOpenRouterReviewChain({ prompt, systemPrompt = null, apiKey, models, fetchImpl = fetch, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoning = { effort: 'high' }, onTelemetry = () => {} }) {
   if (!Array.isArray(models) || models.length === 0) throw new Error('No OpenRouter model configured.');
   const failures = [];
   for (const [i, model] of models.entries()) {
     const startedAt = Date.now();
     let answer;
     try {
-      answer = await requestOpenRouterReviewWithUsage({ prompt, apiKey, model, fetchImpl, timeoutMs });
+      answer = await requestOpenRouterReviewWithUsage({ prompt, systemPrompt, apiKey, model, fetchImpl, timeoutMs, reasoning });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onTelemetry({ model, answered: false, elapsedMs: Date.now() - startedAt,
@@ -199,24 +198,27 @@ export async function requestOpenRouterReviewChain({ prompt, apiKey, models, fet
  * partial chain success is diagnosable from the parent job log alone.
  */
 export function runOpenRouterFallback({
-  prompt, apiKey, models = OPENROUTER_REVIEW_MODELS_DEFAULT, spawn = spawnSync, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT,
+  prompt, systemPrompt = null, apiKey, models = OPENROUTER_REVIEW_MODELS_DEFAULT, spawn = spawnSync, timeoutMs = OPENROUTER_TIMEOUT_MS_DEFAULT, reasoning = null,
 }) {
-  // The PARENT-SIDE backstop. `timeoutMs` bounds each model's fetch INSIDE the
-  // child (via `AbortSignal.timeout`, wired through the env below and read by
-  // the child's own main-entry block), but the chain tries every model in
-  // `models` sequentially, so the child's own worst case is `timeoutMs *
-  // models.length`. Without a `spawnSync` `timeout` of at least that, a child
-  // that hangs for a reason the abort signal cannot see -- stuck DNS, a
-  // runaway event-loop task after the response, anything below `fetch` -- still
-  // blocks this synchronous call, and with it every credential and provider
-  // still queued behind it, for as long as the runner's job timeout allows.
   const childTimeoutMs = timeoutMs * Math.max(models.length, 1) + 30_000;
+  const passSys = typeof systemPrompt === 'string' && systemPrompt.length > 0 && Buffer.byteLength(systemPrompt, 'utf8') <= MAX_CLI_SYSTEM_PROMPT_BYTES;
+  const stdinPrompt = passSys || !systemPrompt ? prompt : `${systemPrompt}\n\n${prompt}`;
+  const childEnv = {
+    ...process.env,
+    OPENROUTER_API_KEY: apiKey,
+    OPENROUTER_REVIEW_MODELS: models.join(','),
+    OPENROUTER_TIMEOUT_MS: String(timeoutMs),
+    ...(passSys ? { REVIEW_SYSTEM_PROMPT: systemPrompt } : {}),
+    ...(reasoning ? { OPENROUTER_REASONING_JSON: JSON.stringify(reasoning) } : {}),
+  };
+  if (!passSys) delete childEnv.REVIEW_SYSTEM_PROMPT;
+  if (!reasoning) delete childEnv.OPENROUTER_REASONING_JSON;
   const result = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
-    input: prompt,
+    input: stdinPrompt,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     timeout: childTimeoutMs,
-    env: { ...process.env, OPENROUTER_API_KEY: apiKey, OPENROUTER_REVIEW_MODELS: models.join(','), OPENROUTER_TIMEOUT_MS: String(timeoutMs) },
+    env: childEnv,
   });
   if (result.error) throw new Error(`Could not spawn OpenRouter fallback: ${result.error.message}`);
   if (result.signal) {
@@ -245,7 +247,9 @@ if (isMainEntry(import.meta.url)) {
       defaults: OPENROUTER_REVIEW_MODELS_DEFAULT,
     });
     const timeoutMs = resolveTimeoutMs(process.env.OPENROUTER_TIMEOUT_MS);
-    const { text, model } = await requestOpenRouterReviewChain({ prompt: readStdinUtf8(), apiKey, models, timeoutMs,
+    const systemPrompt = process.env.REVIEW_SYSTEM_PROMPT || null;
+    const reasoning = process.env.OPENROUTER_REASONING_JSON ? JSON.parse(process.env.OPENROUTER_REASONING_JSON) : { effort: 'high' };
+    const { text, model } = await requestOpenRouterReviewChain({ prompt: readStdinUtf8(), systemPrompt, apiKey, models, timeoutMs, reasoning,
       onTelemetry: (call) => {
         if (process.env.OPENROUTER_TELEMETRY_PATH) appendTelemetry(process.env.OPENROUTER_TELEMETRY_PATH, { provider: 'openrouter-fallback', calls: [call] });
       },

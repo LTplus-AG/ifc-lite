@@ -4,66 +4,33 @@
 
 /**
  * ONE shared builder for the independent-provider chain, used by both
- * run-reviewer.mjs and run-judge.mjs. Two separate call sites hand-building
- * this list is how they drift: the reviewer gaining a provider the judge never
- * sees is a silent gap, not a loud one, because the judge fails soft anyway.
+ * run-reviewer.mjs and run-judge.mjs.
  *
  * ORDER: OpenRouter first (itself a chain of models, see openrouter-reviewer.mjs),
- * then direct OpenAI. OpenRouter is the maintainer's chosen primary independent
- * provider; direct OpenAI stays wired as a last resort since it is already paid
- * for even while it returns 429 "no credits" -- the moment credits are restored
- * it starts working again with no code change.
+ * then direct OpenAI. Reviewer and judge pass their own model env vars, defaults,
+ * reasoning settings, and cache keys so the judge does not accidentally spend
+ * flagship high-reasoning tokens on a keep/drop filter.
  */
 
 import {
   runOpenRouterFallback, resolveModelChain, resolveTimeoutMs,
   OPENROUTER_REVIEW_MODELS_DEFAULT, OPENROUTER_TIMEOUT_MS_DEFAULT,
 } from './openrouter-reviewer.mjs';
-import { runOpenAiFallback } from './openai-reviewer.mjs';
+import { runOpenAiFallback, OPENAI_REVIEW_MODEL } from './openai-reviewer.mjs';
 
-// The single reviewer test never exercises this, and the change belongs beside
-// the doc comment below rather than repeated at each call site: the fallback
-// TIMEOUT BUDGET IS ONE KNOB FOR THE WHOLE CHAIN, not an OpenRouter-only
-// setting that direct OpenAI happens to lack (#4981 finding-4). Both
-// providers in the chain are optional, best-effort fallbacks behind the same
-// caller policy -- "the judge must fail soft quickly, the reviewer can afford
-// to wait longer" -- so both take the SAME resolved `timeoutMs`, computed
-// once here regardless of which provider(s) actually end up configured.
-
-/**
- * @param {NodeJS.ProcessEnv} env
- * @param {{
- *   openRouterModelsEnvVar?: string,  name of the plural (comma-separated) env var
- *   openRouterModelEnvVar?: string,   name of the singular override env var
- *   openRouterDefaultModels?: string[],
- *   openRouterTimeoutMsDefault?: number,  this caller's DEFAULT per-model timeout,
- *     applied to BOTH providers in the chain, OpenRouter and direct OpenAI alike;
- *     `env.OPENROUTER_TIMEOUT_MS`, if set, overrides it for either caller alike.
- *   spawn?: Function,  test-only override forwarded to BOTH providers' own
- *     `spawn` parameter, so a test can observe the timeout each one actually
- *     hands its child process without invoking a real `spawnSync` or network
- *     call. Production never sets this; each provider's own default (the real
- *     `spawnSync`) is used instead.
- * }} [opts]
- *   Reviewer and judge pass their OWN env-var names in here (`OPENROUTER_REVIEW_MODELS`/
- *   `OPENROUTER_REVIEW_MODEL` vs `OPENROUTER_JUDGE_MODELS`/`OPENROUTER_JUDGE_MODEL`) and
- *   their own default chain, so the two cannot silently share one knob. The judge
- *   passes a SHORTER default timeout (120000 vs the reviewer's 300000): it is an
- *   optional precision filter that must fail soft quickly rather than sit on the
- *   job's clock the way the primary review path can afford to.
- * @returns {{ label: string, run: (prompt: string) => (string | { text: string, model?: string }) }[]}
- */
 export function resolveProviderFallbacks(env, {
   openRouterModelsEnvVar = 'OPENROUTER_REVIEW_MODELS',
   openRouterModelEnvVar = 'OPENROUTER_REVIEW_MODEL',
   openRouterDefaultModels = OPENROUTER_REVIEW_MODELS_DEFAULT,
   openRouterTimeoutMsDefault = OPENROUTER_TIMEOUT_MS_DEFAULT,
+  openRouterReasoning = null,
+  openAiModelEnvVar = 'OPENAI_REVIEW_MODEL',
+  openAiDefaultModel = OPENAI_REVIEW_MODEL,
+  openAiReasoning = { effort: 'high' },
+  cacheKey = null,
   spawn = undefined,
 } = {}) {
   const providers = [];
-  // Resolved ONCE, ahead of either provider, so both take the same budget
-  // regardless of which one(s) end up configured -- see the module doc
-  // comment above.
   const timeoutMs = resolveTimeoutMs(env.OPENROUTER_TIMEOUT_MS, openRouterTimeoutMsDefault);
   const openRouterKey = String(env.OPENROUTER_API_KEY ?? '').trim();
   if (openRouterKey) {
@@ -74,14 +41,31 @@ export function resolveProviderFallbacks(env, {
     });
     providers.push({
       label: 'openrouter-fallback',
-      run: (prompt) => runOpenRouterFallback({ prompt, apiKey: openRouterKey, models, timeoutMs, ...(spawn ? { spawn } : {}) }),
+      run: (prompt, opts = {}) => runOpenRouterFallback({
+        prompt,
+        systemPrompt: opts.systemPrompt ?? null,
+        apiKey: openRouterKey,
+        models,
+        timeoutMs,
+        reasoning: openRouterReasoning,
+        ...(spawn ? { spawn } : {}),
+      }),
     });
   }
   const openAiKey = String(env.OPENAI_API_KEY ?? '').trim();
   if (openAiKey) {
+    const model = String(env[openAiModelEnvVar] ?? '').trim() || openAiDefaultModel;
     providers.push({
       label: 'openai-fallback',
-      run: (prompt) => runOpenAiFallback({ prompt, apiKey: openAiKey, timeoutMs, ...(spawn ? { spawn } : {}) }),
+      run: (prompt, opts = {}) => runOpenAiFallback({
+        prompt,
+        systemPrompt: opts.systemPrompt ?? null,
+        apiKey: openAiKey,
+        model,
+        reasoning: openAiReasoning,
+        cacheKey,
+        ...(spawn ? { spawn } : {}),
+      }),
     });
   }
   return providers;

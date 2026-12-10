@@ -8,7 +8,6 @@ import assert from 'node:assert';
 import type { Vec3, Camera, Mat4 } from './types.js';
 import { CameraControls } from './camera-controls.js';
 import type { CameraInternalState } from './camera-state.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -30,21 +29,11 @@ function sub(a: Vec3, b: Vec3): Vec3 {
   return vec3(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-function dot(a: Vec3, b: Vec3): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
 function approxEqual(a: number, b: number, eps = 1e-6): void {
   assert.ok(
     Math.abs(a - b) < eps,
     `expected ${a} ≈ ${b} (diff=${Math.abs(a - b)})`,
   );
-}
-
-/** Angle between two vectors in radians. */
-function angleBetween(a: Vec3, b: Vec3): number {
-  const d = dot(a, b) / (len(a) * len(b));
-  return Math.acos(Math.max(-1, Math.min(1, d)));
 }
 
 function makeMat4(): Mat4 {
@@ -205,17 +194,27 @@ describe('CameraControls – external pivot orbit', () => {
   });
 
   it('keeps an upright horizon-locked orthonormal basis even at exact ±90° zenith/nadir', () => {
-    // Orbit aggressively in all directions — camera may reach exact ±90°,
-    // must keep unit orthonormal up with up.y >= 0, and must never flip upside-down.
-    for (let i = 0; i < 100; i++) {
-      controls.orbit(i % 3 === 0 ? 30 : -30, i % 2 === 0 ? 80 : -80);
-      const look = sub(state.camera.target, state.camera.position);
-      const lookLen = len(look);
-      const upLen = len(state.camera.up);
-      const dotFU = (look.x * state.camera.up.x + look.y * state.camera.up.y + look.z * state.camera.up.z) / (lookLen * upLen);
-      assert.ok(lookLen > 0 && upLen > 0.999 && upLen < 1.001, `non-unit up at step ${i}: ${upLen}`);
-      assert.ok(Math.abs(dotFU) < 1e-6, `up not orthogonal to look at step ${i}: dot=${dotFU}`);
-      assert.ok(state.camera.up.y >= -1e-6, `camera flipped upside-down at step ${i}: up.y=${state.camera.up.y}`);
+    for (const dirY of [80, -80] as const) {
+      const s = makeState(makeCamera(vec3(0, 10, 20), vec3(0, 5, 15)));
+      const c = new CameraControls(s, () => {});
+      c.setOrbitCenter(vec3(5, 5, 15));
+      for (let i = 0; i < 40; i++) {
+        c.orbit(i % 3 === 0 ? 30 : -30, dirY);
+        const look = sub(s.camera.target, s.camera.position);
+        const lookLen = len(look);
+        const upLen = len(s.camera.up);
+        const dotFU = (look.x * s.camera.up.x + look.y * s.camera.up.y + look.z * s.camera.up.z) / (lookLen * upLen);
+        assert.ok(lookLen > 0 && upLen > 0.999 && upLen < 1.001, `dirY=${dirY} step ${i}: non-unit up=${upLen}`);
+        assert.ok(Math.abs(dotFU) < 1e-6, `dirY=${dirY} step ${i}: up not orthogonal to look (dot=${dotFU})`);
+        assert.ok(s.camera.up.y >= -1e-6, `dirY=${dirY} step ${i}: flipped upside-down (up.y=${s.camera.up.y})`);
+      }
+      const look = sub(s.camera.target, s.camera.position);
+      const lookY = look.y / len(look);
+      if (dirY > 0) assert.ok(lookY < -0.999999, `expected zenith (lookY=${lookY})`);
+      else assert.ok(lookY > 0.999999, `expected nadir (lookY=${lookY})`);
+      // A subsequent rejected orbit call must clear the stale pitch-clamped flag.
+      assert.strictEqual(c.orbit(Number.NaN, 0), false);
+      assert.strictEqual(c.consumePitchClamped(), false);
     }
   });
 
@@ -243,16 +242,21 @@ describe('CameraControls – external pivot orbit', () => {
   });
 
   it('stops cleanly at exact nadir without flipping across long drags', () => {
-    for (let i = 0; i < 80; i++) controls.orbit(0, -100);
+    let prevPhi = Math.acos(clampUnit((state.camera.position.y - state.camera.target.y) / len(sub(state.camera.position, state.camera.target))));
+    for (let i = 0; i < 80; i++) {
+      controls.orbit(0, -100);
+      const dir = sub(state.camera.position, state.camera.target);
+      const phi = Math.acos(clampUnit(dir.y / len(dir)));
+      assert.ok(phi >= prevPhi - 1e-9, `step ${i}: phi decreased/wrapped (${prevPhi} -> ${phi})`);
+      assert.ok(dir.z >= -1e-6 && Math.abs(dir.x) < 1e-6, `step ${i}: azimuth flipped (${dir.x}, ${dir.z})`);
+      assert.ok(state.camera.up.y >= -1e-6, `step ${i}: flipped upside-down (up.y=${state.camera.up.y})`);
+      prevPhi = phi;
+    }
     const look = sub(state.camera.target, state.camera.position);
-    const dir = sub(state.camera.position, state.camera.target);
-    const phi = Math.acos(clampUnit(dir.y / len(dir)));
-    assert.ok(
-      phi >= 0 && phi <= Math.PI + 1e-6,
-      `phi must stay inside [0, pi] (got ${phi})`,
-    );
     assert.ok(look.y / len(look) > 0.999999, `nadir should look straight up (+Y), got look.y=${look.y / len(look)}`);
-    assert.ok(state.camera.up.y >= -1e-6, `camera must stay horizon-locked at nadir (up.y=${state.camera.up.y})`);
+    const posAtNadir = { ...state.camera.position };
+    controls.orbit(0, -100);
+    assert.ok(len(sub(state.camera.position, posAtNadir)) < 1e-9, 'further downward drag at nadir must stay stopped');
   });
 });
 
@@ -325,6 +329,19 @@ describe('CameraControls – pan', () => {
     approxEqual(state.camera.target.y - targetBefore.y, dy, 1e-6);
     approxEqual(state.camera.target.z - targetBefore.z, dz, 1e-6);
   });
+
+  it('pans along the rendered screen axes after a rolled orbit', () => {
+    const state = makeState(makeCamera(vec3(0, 0, 20), vec3(0, 0, 0)));
+    state.camera.up = vec3(1, 0, 0);
+    const controls = new CameraControls(state, () => {});
+    controls.orbit(20, 0); // retains 90° roll
+    const posBefore = { ...state.camera.position };
+    controls.pan(10, 0);
+    const delta = sub(state.camera.position, posBefore);
+    // Horizontal drag must move along screen-right (world +Y here), not world X.
+    assert.ok(Math.abs(delta.y) > 0.1, `expected motion along rolled screen-right (+Y), got ${JSON.stringify(delta)}`);
+    assert.ok(Math.abs(delta.x) < 1e-6, `rolled horizontal pan leaked into rolled screen-up: ${delta.x}`);
+  });
 });
 
 describe('CameraControls – orbit from preset top view', () => {
@@ -357,7 +374,11 @@ describe('CameraControls – orbit from preset top view', () => {
     controls.orbit(50, -50);
     const forward = sub(state.camera.target, state.camera.position);
     const fLen = len(forward);
+    const upLen = len(state.camera.up);
+    const dotFU = (forward.x * state.camera.up.x + forward.y * state.camera.up.y + forward.z * state.camera.up.z) / (fLen * upLen);
     const screenRightY = (forward.z * state.camera.up.x - forward.x * state.camera.up.z) / fLen;
+    approxEqual(upLen, 1, 1e-6);
+    approxEqual(dotFU, 0, 1e-6);
     approxEqual(screenRightY, 0, 1e-6);
     assert.ok(state.camera.up.y > 0, `screen up must remain upright (up.y=${state.camera.up.y})`);
   });
@@ -380,10 +401,19 @@ describe('CameraControls – orbit from preset top view', () => {
 
   it('repeated drag-up stops at exact nadir (does not flip)', () => {
     const { state, controls } = setupTopPreset();
-    for (let i = 0; i < 80; i++) controls.orbit(0, -100);
-    const phi = Math.acos(clampUnit(state.camera.position.y / len(state.camera.position)));
-    approxEqual(phi, Math.PI, 1e-6);
-    assert.ok(state.camera.up.y >= -1e-6, `up.y must stay non-negative at nadir (got ${state.camera.up.y})`);
+    let prevPhi = Math.acos(clampUnit(state.camera.position.y / len(state.camera.position)));
+    for (let i = 0; i < 80; i++) {
+      controls.orbit(0, -100);
+      const phi = Math.acos(clampUnit(state.camera.position.y / len(state.camera.position)));
+      assert.ok(phi >= prevPhi - 1e-9, `step ${i}: phi wrapped past nadir (${prevPhi} -> ${phi})`);
+      assert.ok(state.camera.position.z >= -1e-6 && Math.abs(state.camera.position.x) < 1e-6, `step ${i}: azimuth flipped`);
+      assert.ok(state.camera.up.y >= -1e-6, `step ${i}: up.y flipped (${state.camera.up.y})`);
+      prevPhi = phi;
+    }
+    approxEqual(prevPhi, Math.PI, 1e-6);
+    const posAtNadir = { ...state.camera.position };
+    controls.orbit(0, -100);
+    assert.ok(len(sub(state.camera.position, posAtNadir)) < 1e-9, 'further drag-up at nadir must stay stopped');
   });
 
   it('continuous drag stays on a single axis (no mid-orbit jump)', () => {

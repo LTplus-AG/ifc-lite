@@ -4,7 +4,7 @@
 
 import type { ContentDefinition } from '../../storage/content-migration.js';
 import { readContentEntries } from '../../storage/content-reader.js';
-import { validateSavedReport, type SavedValidationReport } from './history.js';
+import { validateSavedReport, type SavedValidationReport } from './saved-report.js';
 
 export const VALIDATION_REPORTS_STORAGE_KEY = 'ifc-lite-validation-reports-v1';
 export const validationContent: ContentDefinition<SavedValidationReport> = {

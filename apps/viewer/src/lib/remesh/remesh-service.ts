@@ -48,7 +48,7 @@ type Get = () => ViewerState;
 export type RemeshRefusal = 'noSource' | 'noFrame' | 'colourMerged' | 'unreadable' | 'alignment';
 export interface RemeshTimings { walk: number; styles: number; worker: number; prepass: number; produce: number; frame: number; total: number }
 export type RemeshOutcome =
-  | { status: 'applied'; globalIds: number[]; csgFailures: number; ms: RemeshTimings }
+  | { status: 'applied'; globalIds: number[]; producedGlobalIds: number[]; csgFailures: number; ms: RemeshTimings }
   | { status: 'stale' }
   | { status: 'refused'; reason: RemeshRefusal }
   | { status: 'failed'; message: string };
@@ -349,10 +349,12 @@ async function remeshHeld(
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes);
     }
     for (const key of noticed) if (key.startsWith(`${modelId}:`)) noticed.delete(key);
+    const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
     const end = performance.now();
     return {
       status: 'applied',
       globalIds: [...globalIds],
+      producedGlobalIds,
       csgFailures: result.csgFailures,
       ms: {
         walk: walked - start, styles: styled - walked, worker: meshed - styled,

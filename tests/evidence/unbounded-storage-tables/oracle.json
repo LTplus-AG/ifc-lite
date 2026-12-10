@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 3a introduces pure new external OPFS storage primitives (`SortedU32PairTable`, `SortedGuidTable`, `EntityBlockIndex`, `SegmentedTileCacheRing`, `tile-codec`, `opfs-quota-guard`, `unbounded-spatial-tree`) that do not exist on main; a surgical mutation verifies the revert oracle observes the page-boundary fence backup bug failing `unbounded-storage.test.ts`.",
+  "key": "apps/viewer/src/lib/unbounded/sorted-run-table.ts",
+  "mutation": "tests/evidence/unbounded-storage-tables/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/unbounded/unbounded-storage.test.ts"
+}

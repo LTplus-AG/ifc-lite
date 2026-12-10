@@ -14,6 +14,8 @@ import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { installEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { isGpuTessellationEnabled } from '@/utils/gpuTessellationConfig';
 import { getGeomWorkerOverride, resolveLoadTessellationTier } from '@/store/constants';
 import { onPendingProcessedModelChange, processedModelRequested } from '@/lib/processed-model';
 import { serverUploadsEnabled } from '@/lib/processing-server';
@@ -176,6 +178,7 @@ export function startFastPath(): boolean {
         skipSmallCuts: geometryMode === 'fast',
         skipVoids: false,
         geometryHashTolerance: DEFAULT_GEOM_HASH_TOLERANCE,
+        gpuParametric: isGpuTessellationEnabled() && getGlobalRenderer()?.isGpuTessellationEnabled() !== false,
       };
     },
     workerCountOverride: getGeomWorkerOverride,

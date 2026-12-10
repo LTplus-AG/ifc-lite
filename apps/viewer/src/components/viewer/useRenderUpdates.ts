@@ -74,6 +74,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   const geometryHeld = useViewerStore((s) => isGeometryHeld(s));
   const loading = useViewerStore((s) => s.loading);
   const geometryStreamingActive = useViewerStore((s) => s.geometryStreamingActive);
+  const elementOpacity = useViewerStore((s) => s.elementOpacity);
   const {
     rendererRef,
     isInitialized,
@@ -185,7 +186,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     renderer.requestRender();
   }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld]);
 
-  // Re-render when visibility, selection, or section plane changes, and once post-load work settles so deferred post-passes engage.
+  // Re-render when visibility (incl. per-element opacity), selection, or section plane changes, and once post-load work settles so deferred post-passes engage.
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
@@ -194,7 +195,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     if (!loading && !geometryStreamingActive && !isSceneSettled()) {
       return afterSceneSettled((settled) => { if (settled) rendererRef.current?.requestRender(); });
     }
-  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
+  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, elementOpacity, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
 }
 
 export default useRenderUpdates;

@@ -541,8 +541,8 @@ export const mainShaderSource = `
 
           var out: FragmentOutput;
           out.color = vec4<f32>(color, finalAlpha);
-          // Colour override from the per-entity table (#6076): only draws the
-          // renderer marks (overrideParams.y), i.e. depth-writing opaque ones.
+          // Colour override from the per-entity table (#6076): only draws the renderer marks
+          // (overrideParams.y): opaque ones, and transparent ones holding a user fade (#13179).
           let entityOverride = entityOverrideColor(input.entityId);
           if (entityOverride.a >= 0.0 && !isSelected) {
             out.color = paintEntityOverride(out.color, entityOverride, irradiance, N);

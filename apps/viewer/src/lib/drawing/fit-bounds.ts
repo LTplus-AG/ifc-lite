@@ -74,18 +74,14 @@ function union(a: Box, b: Box): void {
   a.maxY = Math.max(a.maxY, b.maxY);
 }
 
-/** Adds to `frame` every box within reach of it, pass after pass (at most `passes`), until none joins. */
-function growThrough(frame: Box, boxes: Box[], passes = MAX_GROWTH_PASSES): void {
-  let pending = boxes.filter((box) => !isEmpty(box));
-  for (let pass = 0; pass < passes && pending.length > 0; pass++) {
-    const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
-    const joined: Box[] = [];
-    const rest: Box[] = [];
-    for (const box of pending) (gap(box, frame) <= reach ? joined : rest).push(box);
-    if (joined.length === 0) break;
-    for (const box of joined) union(frame, box);
-    pending = rest;
-  }
+/** Adds to `frame` every box within reach of it, measured before any joins, and returns the rest. */
+function joinWithinReach(frame: Box, boxes: Box[]): Box[] {
+  const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
+  const joined: Box[] = [];
+  const rest: Box[] = [];
+  for (const box of boxes) (gap(box, frame) <= reach ? joined : rest).push(box);
+  for (const box of joined) union(frame, box);
+  return rest;
 }
 
 /** The bounds Fit frames for `drawing`; `referenceBounds` are the visible references' extent, if any. */
@@ -114,9 +110,18 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     const box = boxFor(p.modelIndex, p.entityId, `projection:${i}`);
     for (const pt of p.polygon.outer) grow(box, pt.x, pt.y);
   });
-  growThrough(frame, [...elements.values()]);
-  growThrough(frame, (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) =>
-    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius }))), 1);
+
+  let pending = [...elements.values()].filter((box) => !isEmpty(box));
+  for (let pass = 0; pass < MAX_GROWTH_PASSES && pending.length > 0; pass++) {
+    const rest = joinWithinReach(frame, pending);
+    if (rest.length === pending.length) break;
+    pending = rest;
+  }
+
+  // Grid bubbles: one pass against the settled model frame's reach.
+  const bubbleBoxes = (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) =>
+    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius })));
+  joinWithinReach(frame, bubbleBoxes);
 
   if (referenceBounds) {
     const { min, max } = referenceBounds;

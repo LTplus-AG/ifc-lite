@@ -23,8 +23,8 @@ function drawingOf(parts: Partial<Drawing2D>, bounds: Drawing2D['bounds']): Draw
   return { cutPolygons: [], lines: [], projectionPolygons: [], ...parts, bounds } as unknown as Drawing2D;
 }
 /** A grid axis from render (x0, 0, z0) to (x1, 0, z1); a plan draws it at (x, z). */
-const gridAxis = (entityId: number, x0: number, y0: number, x1: number, y1: number): GridAxisWorld =>
-  ({ entityId, tag: String(entityId), start: { x: x0, y: 0, z: y0 }, end: { x: x1, y: 0, z: y1 } });
+const gridAxis = (entityId: number, x0: number, z0: number, x1: number, z1: number): GridAxisWorld =>
+  ({ entityId, tag: String(entityId), start: { x: x0, y: 0, z: z0 }, end: { x: x1, y: 0, z: z1 } });
 const box = (minX: number, minY: number, maxX: number, maxY: number) => ({ min: { x: minX, y: minY }, max: { x: maxX, y: maxY } });
 /** Bubble extents are `center ± radius`, so compare to the micrometre. */
 const rounded = ({ min, max }: Drawing2D['bounds']) => {

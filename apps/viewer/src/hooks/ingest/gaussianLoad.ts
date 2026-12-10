@@ -9,7 +9,7 @@ import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { frameModels } from '@/lib/model-placement/scene';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
 import type { GaussianAdmission } from './gaussianAdmission.js';
 import type { GaussianLoadOutcome, ModelLoadOptions } from '../modelLoadOptions.js';

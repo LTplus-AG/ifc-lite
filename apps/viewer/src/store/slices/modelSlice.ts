@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { discardUnchangedMutationViews, registerModelWithRetainedEdits } from '@/utils/model-mutation-view';
+import { discardUnchangedMutationViews, registerModelWithRetainedEdits } from '@/utils/mutation-view-bookkeeping';
 import { refreshModelOverlayCapacity } from '../overlay-capacity.js';
 
 /**
@@ -11,7 +11,7 @@ import { refreshModelOverlayCapacity } from '../overlay-capacity.js';
 
 import type { StateCreator } from 'zustand';
 import type { FederatedModel } from '../types.js';
-import { federationRegistry, type GlobalIdLookup } from '@ifc-lite/renderer';
+import { federationRegistry, type GlobalIdLookup } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '../index.js';
 import { localIdInParseRange, localIdInOverlay } from '../globalId.js';
 import { viewerTeardown } from '../teardown-registry.js';

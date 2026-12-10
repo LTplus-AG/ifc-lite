@@ -55,7 +55,7 @@ export function ClashRuleDraftEditor({
     <div className="rounded-md border border-[#f7768e]/40 bg-muted/30 p-2.5 space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium">{draft.id ? t('clashTools.ruleEditor.editTitle') : t('clashTools.ruleEditor.newTitle')}</span>
-        <button onClick={onCancel} className="text-muted-foreground hover:text-foreground" title={t('clashTools.ruleEditor.cancelTooltip')}>
+        <button onClick={onCancel} className="text-muted-foreground hover:text-foreground" title={t('common.cancel')}>
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -117,7 +117,7 @@ export function ClashRuleDraftEditor({
           </SelectContent>
         </Select>
         <Button size="sm" className="ml-auto h-8" disabled={!canSave} onClick={onSave}>
-          <Check className="h-3.5 w-3.5 mr-1" /> {draft.id ? t('clashTools.ruleEditor.saveButton') : t('clashTools.ruleEditor.addButton')}
+          <Check className="h-3.5 w-3.5 mr-1" /> {draft.id ? t('common.save') : t('common.add')}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground leading-snug">

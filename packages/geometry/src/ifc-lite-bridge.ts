@@ -579,14 +579,14 @@ export class IfcLiteBridge {
     lit = true,
     emissive = false,
     worldMatrix?: ArrayLike<number>,
+    finishes?: Float32Array,
   ): Uint8Array {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
+    const api = this.getApi();
     try {
-      return this.ifcApi.exportGlbFromMeshes(
+      return api.exportGlbFromMeshes(
         positions, normals, indices, vertexCounts, indexCounts, colors, origins, expressIds, includeMetadata, lit, emissive,
         worldMatrix ? Float64Array.from(worldMatrix) : undefined,
+        finishes,
       );
     } catch (error) {
       log.error('Failed to exportGlbFromMeshes', error, { operation: 'exportGlbFromMeshes' });

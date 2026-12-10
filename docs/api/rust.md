@@ -1794,8 +1794,8 @@ retained-browser = [...]  # retained browser executor (pkg-retained bundle)
 opening-perf-trace = [...] # opt-in route-work diagnostic
 ```
 
-`--no-default-features --features core,tools,console_error_panic_hook` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
-parsing, mesh streaming, styles, and 2D/grid/alignment helpers without the remaining `extras` subsystems.
+`--no-default-features --features core,tools,appearance,console_error_panic_hook` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
+parsing, mesh streaming, styles, appearance tools, and 2D/grid/alignment helpers.
 The default shipped package builds `pkg/` (`--no-default-features --features core,console_error_panic_hook`) plus the lazy secondary `pkg-extras/` (`--no-default-features --features extras,console_error_panic_hook`).
 
 ---

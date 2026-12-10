@@ -246,6 +246,7 @@ import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 // From IFC bytes (meshes internally):
 const glb = gp.exportGlb(
@@ -272,6 +273,9 @@ const glb2 = gp.exportGlbFromMeshes(
 
 `exportGlb` always emits a single binary **GLB** (`model/gltf-binary`). Per-element
 RTC origins ride a glTF node translation so large-coordinate models stay precise.
+For both IFC bytes and loaded meshes, the exporter carries available metallic and
+roughness values into the glTF material. Meshes without these values use metallic
+`0` and roughness `1`.
 
 ### glTF Options
 
@@ -526,6 +530,7 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 const jsonld = gp.exportJsonld(
   bytes,                 // Uint8Array of the .ifc
@@ -625,6 +630,7 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 // mode ∈ 'entities' | 'properties' | 'quantities' | 'spatial'
 const entitiesCsv = gp.exportCsv(bytes, 'entities', ',', /* includeProperties */ true);
@@ -1114,6 +1120,7 @@ import { terrainRefusalReason } from '@ifc-lite/geometry';
 
 const terrainIds = new Uint32Array([1234]); // express ids, one <Surface> each
 try {
+  await gp.ensureExtras();
   // Every option is optional: metres, 6 decimals and the IFC names by default.
   const terrain = gp.exportLandXmlTerrain(bytes, terrainIds, {
     linearUnit: 'usSurveyFoot', // or 'metre' | 'internationalFoot'
@@ -1443,6 +1450,7 @@ const isolated = new Uint32Array(externalWalls.map((w) => w.expressId));
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 // GLB of just the matched walls …
 const glb = gp.exportGlb(bytes, true, new Uint32Array(), isolated, '');
@@ -1465,6 +1473,7 @@ them natively, streaming every record the log does not touch:
 
 ```typescript
 // `view` is the session's MutablePropertyView, `bytes` the source file.
+await gp.ensureExtras();
 const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 ```
 
@@ -1524,6 +1533,7 @@ import { ParquetExporter } from '@ifc-lite/export';
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 // There is no single pipeline class — compose the real exporters you need.
 const glb = gp.exportGlb(bytes, true, new Uint32Array(), undefined, '');

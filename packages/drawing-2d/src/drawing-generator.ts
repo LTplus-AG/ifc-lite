@@ -23,6 +23,7 @@ import type {
   ProfileEntry,
   MeshOutline2D,
 } from './types.js';
+import { createSectionConfig } from './section-config.js';
 import { HatchGenerator } from './hatch-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import type { SVGExportOptions } from './svg-exporter.js';
@@ -244,12 +245,6 @@ export class Drawing2DGenerator {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Create a section configuration from simple parameters
- */
-import { createSectionConfig } from './section-config.js';
-export { createSectionConfig } from './section-config.js';
-
-/**
  * Quick helper to generate a floor plan. `elevation` is the render-frame Y of
  * the cut, or a {@link StoreyCut} height above a storey floor, which is moved
  * into that frame with {@link storeyCutElevation}. With `openingSymbols`, a
@@ -279,13 +274,14 @@ export async function generateFloorPlan(
 }
 
 /**
- * Quick helper to generate a section
+ * Quick helper to generate a section or elevation. With `openingSymbols`, a door or window facing the view gets
+ * its dashed opening lines (`planSymbols` of kind `opening-lines`, #13064); see {@link PlanSymbolOptions}.
  */
 export async function generateSection(
   meshes: MeshData[],
   axis: 'x' | 'z',
   position: number,
-  options?: Partial<GeneratorOptions>
+  options?: Partial<GeneratorOptions> & PlanSymbolOptions
 ): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   try {
@@ -296,7 +292,7 @@ export async function generateSection(
       scale: 100,
     });
 
-    return await generator.generate(meshes, config, options);
+    return await generateWithPlanSymbols(meshes, config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

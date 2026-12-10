@@ -160,7 +160,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
             >
               <input type="radio" name={`${controlId}-type-view-mode`} value="model" checked={typeViewMode === 'model'} onChange={() => setTypeViewMode('model')} className="sr-only" />
               <Boxes className="h-3.5 w-3.5 shrink-0" />
-              {t('classVisibility.modelMode')}
+              {t('common.model')}
             </label>
             <label
               className={cn(
@@ -194,7 +194,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
             className="h-6 px-1.5 text-2xs font-medium text-muted-foreground hover:text-foreground"
             onClick={resetTypeVisibility}
           >
-            {t('classVisibility.reset')}
+            {t('common.reset')}
           </Button>
         </div>
       </div>

@@ -270,7 +270,7 @@ fi
 # (docs/guide/geometry-core.md).
 if [ "${BUILD_CORE:-}" = "1" ]; then
   CORE_OUT="../../packages/wasm/pkg-core"
-  CORE_ONLY_FEATURES="core,tools,console_error_panic_hook"
+  CORE_ONLY_FEATURES="core,tools,appearance,console_error_panic_hook"
   if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_ONLY_FEATURES="$CORE_ONLY_FEATURES,debug_geometry"; fi
   echo ""
   echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features --features $CORE_ONLY_FEATURES)"
@@ -419,6 +419,8 @@ build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
 # @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
 # fetched only when a GeoParquet export runs.
 build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
+# Render loads the optical style lookup only when the user starts tracing.
+build_payload "Render optics" rust/render-optics-wasm pkg-render-optics ifc-lite-render-optics
 # @ifc-lite/wasm/semantic: bounded, fuel-metered Oxigraph RDF/SPARQL runtime for
 # extension rule evaluation, fetched only when an extension with semantic.evaluate runs.
 build_payload semantic rust/semantic-wasm pkg-semantic ifc-lite-semantic

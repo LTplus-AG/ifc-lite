@@ -62,7 +62,6 @@ export const sharedCommandsEn = {
   'exportCommands.csv.menuLabel': 'Export CSV',
   'exportCommands.csv.tooltip': 'Export CSV tables',
   'exportCommands.csv.item.entities': 'Entities',
-  'exportCommands.csv.item.properties': 'Properties',
   'exportCommands.csv.item.quantities': 'Quantities',
   'exportCommands.csv.item.spatial': 'Spatial Hierarchy',
 
@@ -80,6 +79,12 @@ export const sharedCommandsEn = {
   'exportCommands.pdf.label': 'PDF',
   'exportCommands.pdf.menuLabel': 'Export PDF (to-scale 3D view)',
   'exportCommands.pdf.tooltip': 'Export PDF (to-scale 3D view)',
+  'exportCommands.renderStill.label': 'Render image',
+  'exportCommands.renderStill.menuLabel': 'Export rendered image (PNG)',
+  'exportCommands.renderStill.tooltip': 'Export a path-traced still of the current view as PNG',
+  'exportCommands.renderVideo.label': 'Render video',
+  'exportCommands.renderVideo.menuLabel': 'Export rendered video (MP4)',
+  'exportCommands.renderVideo.tooltip': 'Export a path-traced video of the saved presentation views as MP4',
 
   'exportCommands.modifiedIfc.label': 'Modified IFC',
   'exportCommands.modifiedIfc.menuLabel': 'Export modified IFC…',
@@ -122,10 +127,8 @@ export const sharedCommandsEn = {
 
   'classVisibility.viewHeading': '3D View',
   'classVisibility.viewModeAriaLabel': '3D view mode',
-  'classVisibility.modelMode': 'Model',
   'classVisibility.typesMode': 'Types',
   'classVisibility.heading': 'Visibility',
-  'classVisibility.reset': 'Reset',
 
   'classVisibility.spaces.label': 'Spaces',
   'classVisibility.spaces.description': 'Room volumes (IfcSpace)',

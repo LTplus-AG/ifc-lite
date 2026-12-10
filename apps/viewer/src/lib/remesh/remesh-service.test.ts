@@ -315,4 +315,17 @@ describe('requestRemesh (#6232)', () => {
     const realigned = await remeshed();
     assert.ok(Math.abs(Math.abs(realigned - aligned) - 100) < 0.01, `the re-mesh follows the re-align 100 m (x ${aligned} -> ${realigned})`);
   });
+
+  it('reports only targets that produced replacement meshes in producedGlobalIds (#13182)', async () => {
+    const wall1 = await addWall();
+    const wall2 = await addWall();
+    const pending = requestRemesh(useViewerStore.getState, MODEL_ID, [wall1, wall2], 'shape');
+    await flush();
+    // Worker produces a mesh for wall1 only (wall2 yields no mesh).
+    clients[0].calls[0].resolve(answer([mesh(wall1, 5)]));
+    const outcome = await pending;
+    assert.equal(outcome.status, 'applied');
+    assert.deepEqual(outcome.globalIds.sort((a, b) => a - b), [wall1, wall2].sort((a, b) => a - b));
+    assert.deepEqual(outcome.producedGlobalIds, [wall1], 'unproduced target wall2 must not appear in producedGlobalIds');
+  });
 });

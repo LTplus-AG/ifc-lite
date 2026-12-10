@@ -8,12 +8,16 @@
 
 import { useCallback, useContext } from 'react';
 import { ClassVisibility, CopyGuid, ElementTooltips, EntityActions, FocusSelected, HideSelected, IsolateSelected, Search, Select, DisplayAll, Spatial, Class, Type, Material, Group, Layer } from '@/icons';
-import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ELEMENT_OPACITY_PERCENTS } from '@/store/elementOpacity';
+import { runSurfaceCommand } from '../../surface-command-run';
 import { openSelectedEntityActions, selectedEntityActionTarget } from '../../selected-entity-actions';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useCopyGlobalId } from '../../properties/useCopyValue';
-import { BimReactContext } from '@/sdk/BimProvider';
+import { BimReactContext } from '@/sdk/bim-context';
+import { ViewerRuntimeActivationContext } from '@/sdk/extension-host-context';
+import { toast } from '@/components/ui/toast';
 import { surfaceCommand } from '../../surface-command-registry';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
 import {
@@ -27,6 +31,7 @@ export function ElementsTab() {
   const { t } = useTranslation();
   const copyGlobalId = useCopyGlobalId();
   const bim = useContext(BimReactContext);
+  const activateRuntime = useContext(ViewerRuntimeActivationContext);
   const toggleCollection = surfaceCommand('vis:toggle-iso', 'ribbon');
   const resetColors = surfaceCommand('vis:reset-colors', 'ribbon');
   const collabRole = useViewerStore((s) => s.collabRole);
@@ -47,6 +52,7 @@ export function ElementsTab() {
     : (selectedEntityId !== null ? 1 : 0);
   const hasSelection = selectionCount > 0;
   const hasEntityActionTarget = useViewerStore((state) => selectedEntityActionTarget(state) !== null);
+  const hasTransparency = useViewerStore((state) => state.elementOpacity.size > 0);
 
   const handleCopyGuid = useCallback(() => {
     if (selectedEntityId === null) return;
@@ -94,6 +100,26 @@ export function ElementsTab() {
           icon={HideSelected}
           disabled={!hasSelection}
         />
+        <RibbonCommandLargeButton
+          commandId="vis:transparent"
+          disabled={!hasSelection}
+        />
+        <RibbonSmallStack>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {ELEMENT_OPACITY_PERCENTS.map((percent) => (
+                <DropdownMenuItem key={percent} data-command-id={`vis:opacity-${percent}`}
+                  onSelect={() => runSurfaceCommand(surfaceCommand(`vis:opacity-${percent}`, 'ribbon'), { surface: 'ribbon' })}>
+                  {t('entityContextMenu.opacityLevel', { percent })}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
+        </RibbonSmallStack>
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="view:frame"
@@ -186,8 +212,15 @@ export function ElementsTab() {
               disabled={!command.enabled({ canEditInSession })}
               commandContext={{
                 resetColors: () => {
-                  if (!bim) throw new Error('Reset Colors requires a BimProvider');
-                  bim.viewer.resetColors();
+                  if (bim) return bim.viewer.resetColors();
+                  if (!activateRuntime) throw new Error('Reset Colors requires a BimProvider');
+                  void activateRuntime().then((runtime) => {
+                    if (!runtime) throw new Error('Reset Colors requires a BimProvider');
+                    runtime.viewer.resetColors();
+                  }).catch((error: unknown) => {
+                    console.warn('[ElementsTab] Reset Colors failed:', error);
+                    toast.error(t('viewerShell.chunkError.loadFailed', { label: t(command.labelKey) }));
+                  });
                 },
               }}
             />

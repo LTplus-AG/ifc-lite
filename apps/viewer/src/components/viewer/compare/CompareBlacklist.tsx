@@ -101,7 +101,7 @@ export function CompareBlacklist({
           title={t('comparePanel.blacklist.clearTitle')}
           className="ml-0.5 text-2xs text-muted-foreground hover:text-foreground transition-colors"
         >
-          {t('comparePanel.blacklist.clearLabel')}
+          {t('common.clear')}
         </button>
       )}
     </div>

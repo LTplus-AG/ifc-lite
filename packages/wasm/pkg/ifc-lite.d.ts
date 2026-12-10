@@ -867,8 +867,9 @@ export class IfcAPI {
     * instead of in the render frame. Omit it (`undefined`) for an unshifted
     * model; a matrix that is not 16 finite numbers throws
     * `MALFORMED_MESH_INPUT`.
+    * Optional finish data is two floats per mesh: metallic and roughness.
     */
-    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null): Uint8Array;
+    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null, finishes?: Float32Array | number[] | null): Uint8Array;
     /**
     * [`IfcAPI::export_glb`], with each IFC element as one node directly under
     * the scene, named by its `GlobalId` and holding that element's part
@@ -1397,34 +1398,14 @@ export class MeshCollection {
     readonly totalVertices: number;
 }
 
-/**
- * Individual mesh data with express ID and color (matches MeshData interface)
- *
- * `Clone` is derived so the three sites that used to enumerate all 21 fields
- * by hand -- `get`, `takeMesh` and `MeshCollection`'s own `Clone` -- reduce to
- * `.cloned()`, `mem::take` and `.clone()`. Adding a field to #3199 meant
- * editing three literals in lockstep; the allowlist row for this file records
- * exactly that cost.
- *
- * To be precise about what this does and does not buy, because the obvious
- * claim is wrong: an exhaustive struct literal that OMITS a field is a compile
- * error, so those literals were never silently lossy. What they were is three
- * places to edit for one field, and `..Default::default()` is the shortcut a
- * hurried author reaches for when the compiler complains -- which WOULD be
- * silently lossy. `Default` is what makes `takeMesh` a one-liner, so the rule
- * is: TWO literals remain, `new` and `Default` below (both spelled
- * `Self { .. }`, which is why a grep for `MeshDataJs {` finds neither). Both
- * must stay exhaustive AND must agree on every field `new` does not take as an
- * argument. The compiler catches an omitted field in either; it cannot catch
- * the two DISAGREEING, which is the failure the pair exists to prevent, so
- * `default_agrees_with_new_on_the_fields_new_does_not_take` covers that.
- * Never spread `Default` into `new` -- `new` is the only place a field's
- * initial value is decided, so a field defaulted there is inert everywhere.
- */
 export class MeshDataJs {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Model-local representation item that supplied the winning style.
+     */
+    readonly appearanceStyleId: number | undefined;
     /**
      * Get color as [r, g, b, a] array
      */
@@ -1668,8 +1649,9 @@ export class SymbolicCircle {
  * rings (holes). Both rings are stored flat in `points` so the JS side can
  * view the buffer as one Float32Array. The optional `hatch_*` fields encode
  * IfcFillAreaStyleHatching (line spacing, primary/secondary angles, line
- * width) when the IfcStyledItem chain resolves to a hatching style; absent
- * styles render as a solid fill.
+ * width) when the IfcStyledItem chain resolves to a hatching style.
+ * `has_solid` marks an authored flat colour; a fill with neither flag has no
+ * style (outline only for a drawing; the overlay paints the default colour).
  *
  * `holes_offsets` is an inclusive-prefix array describing where each hole
  * begins. The outer ring is implicitly at `points[0..holes_offsets[0]]`
@@ -1680,13 +1662,28 @@ export class SymbolicFillArea {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    readonly backgroundA: number;
+    readonly backgroundB: number;
+    readonly backgroundG: number;
+    readonly backgroundR: number;
     readonly expressId: number;
     readonly fillA: number;
     readonly fillB: number;
     readonly fillG: number;
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
+    /**
+     * True when a hatched fill also carries a background colour, painted
+     * under the lines (`backgroundR..backgroundA`).
+     */
+    readonly hasBackground: boolean;
     readonly hasHatching: boolean;
+    /**
+     * True when `fillR..fillA` is an authored solid colour; false for a
+     * hatched fill (the colour is then the line colour) and for an unstyled
+     * one (the colour is only a default).
+     */
+    readonly hasSolid: boolean;
     readonly hatchAngleSecondary: number;
     readonly hatchAngle: number;
     readonly hatchLineWidth: number;
@@ -2017,6 +2014,7 @@ export interface InitOutput {
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
+    readonly meshdatajs_appearanceStyleId: (a: number) => number;
     readonly meshdatajs_color: (a: number, b: number) => void;
     readonly meshdatajs_expressId: (a: number) => number;
     readonly meshdatajs_geometryClass: (a: number) => number;
@@ -2069,13 +2067,19 @@ export interface InitOutput {
     readonly symboliccircle_repIdentifier: (a: number, b: number) => void;
     readonly symboliccircle_startAngle: (a: number) => number;
     readonly symboliccircle_worldY: (a: number) => number;
+    readonly symbolicfillarea_backgroundA: (a: number) => number;
+    readonly symbolicfillarea_backgroundB: (a: number) => number;
+    readonly symbolicfillarea_backgroundG: (a: number) => number;
+    readonly symbolicfillarea_backgroundR: (a: number) => number;
     readonly symbolicfillarea_expressId: (a: number) => number;
     readonly symbolicfillarea_fillA: (a: number) => number;
     readonly symbolicfillarea_fillB: (a: number) => number;
     readonly symbolicfillarea_fillG: (a: number) => number;
     readonly symbolicfillarea_fillR: (a: number) => number;
     readonly symbolicfillarea_geometryItemId: (a: number) => number;
+    readonly symbolicfillarea_hasBackground: (a: number) => number;
     readonly symbolicfillarea_hasHatching: (a: number) => number;
+    readonly symbolicfillarea_hasSolid: (a: number) => number;
     readonly symbolicfillarea_hatchAngle: (a: number) => number;
     readonly symbolicfillarea_hatchAngleSecondary: (a: number) => number;
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;

@@ -32,15 +32,16 @@ function revertMutation(view: MutationView, mutation: Mutation): void {
     case 'UPDATE_PROPERTY':
     case 'DELETE_PROPERTY':
       if (mutation.psetName && mutation.propName && mutation.oldValue !== undefined) {
+        const isDelete = mutation.type === 'DELETE_PROPERTY';
         view.setProperty(
           mutation.entityId,
           mutation.psetName,
           mutation.propName,
           mutation.oldValue,
           mutation.valueType,
-          mutation.type === 'DELETE_PROPERTY' ? mutation.unit : undefined, // a deleted property's unit
+          isDelete ? mutation.unit : undefined, // a deleted property's unit
           true,
-          mutation.dataType, // a deleted property's measure type (absent on an update)
+          isDelete ? mutation.dataType : mutation.oldDataType, // the row's measure type before the edit
         );
       }
       return;

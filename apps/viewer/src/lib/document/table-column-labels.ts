@@ -18,7 +18,7 @@ export const TABLE_COLUMN_LABEL_KEY = {
   entityType: 'document.table.column.entityType',
   name: 'document.table.column.name',
   globalId: 'document.table.column.globalId',
-  model: 'document.table.column.model',
+  model: 'common.model',
   actual: 'document.table.column.actual',
   expected: 'document.table.column.expected',
   reason: 'document.table.column.reason',

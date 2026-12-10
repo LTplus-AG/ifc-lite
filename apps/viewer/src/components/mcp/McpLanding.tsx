@@ -716,7 +716,7 @@ function BigInstallDetail({ client }: { client: McpClient }): ReactNode {
             style={{ ...mono, color: copiedKey === `b-${client.id}` ? ACCENT : PAPER }}
           >
             {copiedKey === `b-${client.id}` ? <Check size={12} /> : <Copy size={12} />}
-            {copiedKey === `b-${client.id}` ? t('mcp.mcpLanding.copied') : t('mcp.mcpLanding.copy')}
+            {copiedKey === `b-${client.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
           </button>
         </div>
         <pre className="overflow-x-auto px-4 py-4 text-xs leading-[1.55]" style={{ ...mono, color: PAPER }}>
@@ -868,7 +868,7 @@ function RecipesSection(): ReactNode {
                     style={{ ...mono, color: copiedKey === `b-r-${recipe.id}` ? ACCENT : PAPER_DIM }}
                   >
                     {copiedKey === `b-r-${recipe.id}` ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedKey === `b-r-${recipe.id}` ? t('mcp.mcpLanding.copied') : t('mcp.mcpLanding.copy')}
+                    {copiedKey === `b-r-${recipe.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
                   </button>
                 </div>
               </div>

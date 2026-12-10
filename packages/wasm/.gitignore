@@ -22,5 +22,8 @@ pkg-geoparquet/
 # Generated semantic rule-engine runtime; same as pkg-diff.
 pkg-semantic/
 
+# Generated Render optics runtime; its declaration is tracked.
+pkg-render-optics/
+
 # Generated lazy extras runtime; its declaration is force-added for wasm-free checking.
 pkg-extras/

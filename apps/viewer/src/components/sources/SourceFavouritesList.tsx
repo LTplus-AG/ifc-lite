@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 import type { FileSourceProvider } from '@ifc-lite/plugin-api';
 import type { SourceHost } from '@/services/sources/source-host';
+import { useSourceHostVersion } from '@/services/sources/source-host-context';
 import { readSourceCatalogCacheOwner } from '@/lib/sources/persistence';
 import { isPrefsConfigured, loadResolvedSourcePrefs } from '@/lib/sources/preferences';
 import {
@@ -85,13 +86,15 @@ export function SourceFavouritesList({
   navigationDisabled = false,
 }: SourceFavouritesListProps) {
   const { t, revision: localeRevision } = useTranslation();
+  const sourceHostVersion = useSourceHostVersion();
   const rows = useMemo<FavouriteRow[]>(() => {
     // The counter is not read directly — it exists to re-derive this list after
-    // a star press elsewhere in the panel. `localeRevision` is read the same
-    // way, to re-derive `disabledReason` after either a locale switch or an
-    // in-place replacement of the active catalogue.
+    // a star press elsewhere in the panel. `localeRevision` and
+    // `sourceHostVersion` are read the same way, to re-derive rows after a
+    // locale switch or deferred built-in provider hydration.
     void favouritesVersion;
     void localeRevision;
+    void sourceHostVersion;
 
     const all: FavouriteRow[] = [];
     for (const providerId of listFavouriteProviderIds()) {
@@ -121,7 +124,7 @@ export function SourceFavouritesList({
       }
     }
     return all.sort((left, right) => right.favourite.addedAt - left.favourite.addedAt);
-  }, [favouritesVersion, liveIdentities, localeRevision, sourceHost, t]);
+  }, [favouritesVersion, liveIdentities, localeRevision, sourceHost, sourceHostVersion, t]);
 
   if (rows.length === 0) return null;
 

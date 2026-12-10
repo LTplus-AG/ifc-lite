@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { GeometryProcessor, type MeshData, type CoordinateInfo, type StreamingGeometryEvent } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { startFastPath } from '@/lib/fast-path/startFastPath.js';
 import { loadTracer } from '@/lib/perf/loadTrace';
+import { deferred } from '@/test/race.js';
 import { advance, settle, waitFor } from '@/test/render.js';
 import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { subscribeInstancedShards } from '@/store/instancedShardQueue';
@@ -113,3 +115,63 @@ it('#11390 exact shard-only first batch under the global instance plan publishes
   assert.ok(calls.includes('append:1'), 'the flat mesh still appends');
   assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
 });
+
+for (const armed of [false, true]) {
+  it(`#12962 a shard-only batch ${armed ? 'replaces the scout under the global plan' : 'keeps the scout until a flat batch can replace it'}`, { skip }, async (t) => {
+    assert.ok(hook);
+    const preview = { ...mesh, expressId: 17 };
+    const workerDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    const restoreWorker = () => {
+      if (workerDescriptor) Object.defineProperty(globalThis, 'Worker', workerDescriptor);
+      else Reflect.deleteProperty(globalThis, 'Worker');
+    };
+    t.after(restoreWorker);
+    // Boot installs the scout before checking for a Worker. Leave the spare runtime off.
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: undefined });
+    startFastPath();
+    class ScoutWorker {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      constructor(url: string | URL) {
+        restoreWorker();
+        // The revert oracle runs this test without the scout. Let its parser
+        // fall back to the main thread instead of giving it a scout transport.
+        if (!String(url).endsWith('/geometry.worker.ts')) throw new Error('Only the scout has a worker in this test');
+      }
+      postMessage(message: { type: string }) {
+        if (message.type === 'prefix-scout') queueMicrotask(() => this.onmessage?.({
+          data: { type: 'scout-result', meshes: [preview], coordinateInfo,
+            meta: { unitScale: 1, prefixBytes: 1024, scannedEntities: 10 }, elapsedMs: 1 },
+        }));
+      }
+      terminate() {}
+    }
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ScoutWorker });
+
+    const allowShards = deferred(), delivered = deferred(), allowFlat = deferred();
+    mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (this: GeometryProcessor): AsyncGenerator<StreamingGeometryEvent> {
+      yield { type: 'start', totalEstimate: 2 };
+      this.onGlobalInstancingDecision?.(armed);
+      await allowShards.promise;
+      yield { type: 'batch', meshes: [], instancedShards: [buildShardBytes(32)], coordinateInfo, totalSoFar: 1 };
+      delivered.resolve();
+      await allowFlat.promise;
+      yield { type: 'batch', meshes: [mesh], coordinateInfo, totalSoFar: 2 };
+      yield { type: 'complete', coordinateInfo, totalMeshes: 2 };
+    });
+    const ids = () => useViewerStore.getState().geometryResult?.meshes.map(m => m.expressId);
+    const id = crypto.randomUUID();
+    const pending = hook.loadFile(blankFile('METRE'), { kind: 'primary', modelId: id });
+    try {
+      await waitFor(() => ids()?.[0] === preview.expressId, 'the scout publishes its preview');
+      allowShards.resolve();
+      await waitFor(delivered.settled, 'the loader handles the shard-only batch');
+      assert.deepEqual(ids(), armed ? [] : [preview.expressId]);
+    } finally {
+      allowShards.resolve();
+      allowFlat.resolve();
+      await act(async () => pending);
+    }
+    assert.deepEqual(ids(), [mesh.expressId], 'the authoritative flat batch replaces the scout');
+    assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
+  });
+}

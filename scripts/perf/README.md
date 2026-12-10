@@ -8,6 +8,59 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Authored optics in Render (#12436)
+
+The native FZK-Haus A/B retained the same mesh count, triangle count and ordered
+mesh fingerprint (`062a63cfc3cabb10`) in all interleaved runs. Build activity
+on the host varied during the samples, so the run establishes output identity
+without a throughput verdict.
+
+Carrying only the winning style ID in the geometry bundle keeps the lookup
+off the model-load path. The first implementation included the IFC optics
+reader in that bundle and exceeded the byte cap. Loading that reader when
+Render starts kept the default bundle within the cap.
+
+## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
+
+**Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on
+FZK-Haus (`3ec162733d0ae915`), Snowdon Towers (`0ff4ce64d6c75240`), and Holter Tower
+(`3fa071fb673b9d83`) produced identical mesh counts and output fingerprints while
+cutting click-to-first-visible-geometry and first-presented-GPU-frame latency across
+cold small, cold medium, cold large, and cached reopen loads.
+
+What won:
+- **Boot overlap:** an inline HTML boot script (`wasm-boot-prewarm.ts`) begins
+  `WebAssembly.compileStreaming` during HTML parse (subject to the existing SIMD,
+  `saveData`, `2g`/`slow-2g`, and route gates), `prewarmAdapterWithTimeout` overlaps
+  WebGPU adapter/device acquisition with boot, and `prewarmGeometryWorkers` keeps a
+  lightweight standby worker ready for `t=0` dispatch.
+- **Bounded STEP prefix scout with direct GPU upload:** a lazy `@ifc-lite/geometry/scout`
+  worker meshes an early bounded prefix slice on primary local `.ifc` opens and uploads
+  provisional batches directly to WebGPU ahead of React state commit, then hands off
+  atomically to authoritative Batch #1 or cache restore while preserving instanced
+  templates and cancel cleanup.
+- **Load-time GPU pipeline deferral:** non-critical overlays, post passes, draw-stream
+  engagement, and the initial quantized pipeline probe defer until after the first
+  geometry frame presents; `StreamPipelines` hoist across model reloads and
+  `OpaqueDrawVariants` serialize async compiles one at a time.
+
+Dead ends and lessons:
+- **Never gate `enableQuantizedBatches` until post-finalize settle:** delaying the
+  quantized probe until after finalize caused compact-page models (Holter) to decode
+  into f32 buckets during finalize and caused non-compact cold loads to abort W2 cold
+  scene snapshot capture with `policy-changed`. Holding compact pages in probe-wait
+  from tick 0 and flushing immediately after frame 1 (or from the hidden-tab queue pump)
+  keeps first-pixel latency free of shader compiles without breaking compact pages or
+  W2 snapshot capture.
+- **Never eagerly trigger the full fast-path spare suite inside `boot.promise`:**
+  spawning a warmed spare parser worker and fast-geometry worker ahead of idle added
+  boot contention and memory pressure on large cold loads; limit boot prewarm to one
+  lightweight standby geometry worker and let `scheduleFastPath` own the idle spares.
+- **Watch Vite `__vite__mapDeps` tables:** every dynamic `import(...)` call site into
+  `@/*` store-transitive modules duplicates a multi-kilobyte dependency array in eager
+  chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
+  imports kept `viewer-eager-js-bytes` below the bundle ceiling.
+
 ## Global instance plan: staged key plan and a job cap (#13121, #13138)
 
 The plan's load-time cost was serial content-key hashing on the pre-pass
@@ -8459,6 +8512,43 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## Authored IFC finish in glTF (#12436)
+
+The exporters opt into the native finish join when they read IFC bytes.
+Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
+fingerprint and showed no measurable change in default-load time. Resolving
+finish data at export keeps that work out of the ordinary native load.
+
+## One boolean cut per group of identical voided hosts (#11865)
+
+**Default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated voided
+elements (perforated plates, windowed wall panels) used to run the same
+boolean once per copy. A native pre-pass groups at least three hosts whose
+bodies and ordered openings are structurally identical, with every opening
+placed directly relative to its host. The lowest id in each group supplies
+the cut after its own job completes. Copies reuse a successful cut under a
+rigid move. After a partial result or fallback, copies cut afresh and preserve each
+host's diagnostics. A successful cut that consumes the host can be reused.
+
+The cache has no worker-to-worker wait. Within a geometry chunk, the
+representative runs before that group's copies. Independent jobs and groups
+can run concurrently, and the output retains the scheduler's delivery order.
+A copy that arrives in a chunk before its representative takes the fresh
+path. The grouping key preserves the openings' cut order, because it can
+affect the resulting mesh. FZK-Haus and ISSUE_129 have no groups of three
+or more and retain byte-identical output with the cache on and off. Holter
+has reusable groups and retains its topology and counts, with rounding
+differences in a subset of copies. The native default-worker comparison
+reduced geometry time for synthetic plates in both one-group and
+multi-group models. Mesh and triangle counts matched, representatives were
+byte-identical, and triangulation and floating-point positions could
+differ for copies.
+
+Structural members get no key, because their body reads the member's
+`Thickness` and `Axis`. A copy whose output reaches one entity through two
+occurrence chains is not moved, because one id pairing cannot tell its two
+look-alike entities apart.
 
 ## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
 

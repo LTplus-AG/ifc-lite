@@ -11,7 +11,7 @@
  * synthetic per parse and never persisted.
  */
 
-import { claimLayerAutomationReview, useLayerAutomationReview } from '@/lib/layers/automation-review';
+import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, MessageSquarePlus, RefreshCw } from 'lucide-react';
@@ -95,7 +95,6 @@ function CandidateReview({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [withViewpoint, setWithViewpoint] = useState(true);
-  const automationReview = useLayerAutomationReview(state => state.candidate);
   const withdrawnBy = useRef<string | null>(null);
   // Bumped whenever automation replaces or withdraws the staged draft, so a post in flight knows its draft is gone.
   const withdrawals = useRef(0);
@@ -103,22 +102,24 @@ function CandidateReview({
   const edits = useRef(0);
   // Taking over a staged draft by editing it also retires the post that was capturing for it.
   const editDraft = () => { edits.current += 1; if (stagedEntity !== null) withdrawals.current += 1; setStagedEntity(null); };
-  useEffect(() => {
+  useEffect(() => subscribeLayerAutomationReview(automationReview => {
     // Only an action aimed at this candidate and ref changes what this section has staged.
     if (!automationReview || automationReview.candidateId !== candidateId || automationReview.refName !== refName) return;
     if (automationReview.action !== 'comment') {
-      // A newer action withdraws a staged comment the user has not edited (editing releases the binding),
-      // once per action, so re-running for a later staging change never repeats it.
-      if (withdrawnBy.current === automationReview.id) return;
+      // A newer action withdraws a staged comment the user has not edited. Record it only
+      // once it clears one: a comment staged in the same turn is not visible yet, and
+      // marking the action handled would leave that comment in place.
+      if (stagedEntity === null || withdrawnBy.current === automationReview.id) return;
       withdrawnBy.current = automationReview.id;
-      if (stagedEntity !== null) { withdrawals.current += 1; setStagedEntity(null); setTitle(''); setDescription(''); }
+      withdrawals.current += 1;
+      setStagedEntity(null); setTitle(''); setDescription('');
       return;
     }
     if (!claimLayerAutomationReview(automationReview, 'review')) return;
     withdrawals.current += 1;
     setStagedEntity(automationReview.entity);
     setTitle(automationReview.title); setDescription(automationReview.description); setWithViewpoint(automationReview.withViewpoint);
-  }, [automationReview, candidateId, refName, stagedEntity]);
+  }), [candidateId, refName, stagedEntity]);
   // One registry action at a time (C-2): a same-tick double press is refused
   // before React re-renders the buttons disabled.
   const flight = useAsyncRun();
@@ -134,22 +135,27 @@ function CandidateReview({
   const canPost = !!commentEntity && (!withViewpoint || commentEntity === selectedPath) && title.trim().length > 0;
 
   const refreshTicket = useRef(0);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     const ticket = ++refreshTicket.current;
-    try {
-      const { reviews } = await client.listReviews();
-      const latest = reviews
-        .filter((r) => r.layerId === candidateId && r.into === refName)
-        .reduce<RegistryReviewSummary | null>(
-          (acc, r) => (acc === null || r.openedAt >= acc.openedAt ? r : acc),
-          null,
-        );
-      if (ticket === refreshTicket.current) setReview(latest);
-    } catch (error) {
+    return client.listReviews().then(listed => {
+      try {
+        const latest = listed.reviews
+          .filter((r) => r.layerId === candidateId && r.into === refName)
+          .reduce<RegistryReviewSummary | null>(
+            (acc, r) => (acc === null || r.openedAt >= acc.openedAt ? r : acc),
+            null,
+          );
+        if (ticket === refreshTicket.current) setReview(latest);
+      } catch (error) {
+        if (ticket !== refreshTicket.current) return;
+        console.warn('[layer review] Refresh failed', error);
+        setReview(null);
+      }
+    }, error => {
       if (ticket !== refreshTicket.current) return;
       console.warn('[layer review] Refresh failed', error);
       setReview(null);
-    }
+    });
   }, [client, candidateId, refName]);
 
   useEffect(() => {

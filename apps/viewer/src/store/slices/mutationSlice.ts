@@ -6,6 +6,7 @@
  * Mutation slice - manages property/quantity mutations for IFC export
  */
 
+import '@/lib/placement-edit.boot';
 import { registerOverlayView } from './register-overlay-view.js';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { createRoofIn } from './mutation-roof-create.js';
@@ -1078,6 +1079,8 @@ export const createMutationSlice: StateCreator<
     set((initial) => {
       const mutationViews = new Map(initial.mutationViews), storeEditors = new Map(initial.storeEditors);
       const dirtyModels = new Set(initial.dirtyModels);
+      const retainGeoref = options?.keepGeoref === true;
+      const georefMutations = retainGeoref ? initial.georefMutations : new Map(initial.georefMutations);
       let removedNewEntities = initial.removedNewEntities, removedMeshes = initial.removedMeshes;
       let history = { undoStacks: initial.undoStacks, redoStacks: initial.redoStacks,
         mutationBatchTags: initial.mutationBatchTags, mutationMeshTranslations: initial.mutationMeshTranslations };
@@ -1088,12 +1091,13 @@ export const createMutationSlice: StateCreator<
           ? LEGACY_MUTATION_MODEL_IDS.filter(id => isLegacySourceRef(initial, id)) : [modelId]));
       for (const modelId of clearedIds) {
         const undo = history.undoStacks.get(modelId) ?? [], redo = history.redoStacks.get(modelId) ?? [];
-        const keepGeoref = options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation);
+        const keepGeoref = retainGeoref && [...undo, ...redo].some(isGeorefMutation);
         // What still makes the model unsaved without its view: a pending georeference
         // value, or the schedule it owns (generated tasks or edits).
         const stillUnsaved = hasPendingScheduleEdits(initial, modelId)
-          || (options?.keepGeoref === true && initial.georefMutations.has(modelId));
+          || (retainGeoref && initial.georefMutations.has(modelId));
         mutationViews.delete(modelId);
+        if (!retainGeoref) georefMutations.delete(modelId);
         storeEditors.delete(modelId);
         if (!stillUnsaved) dirtyModels.delete(modelId);
         removedNewEntities = pruneStashByModel(removedNewEntities, modelId);
@@ -1109,7 +1113,7 @@ export const createMutationSlice: StateCreator<
             history.mutationBatchTags, history.mutationMeshTranslations);
         }
       }
-      return { mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
+      return { mutationViews, storeEditors, dirtyModels, georefMutations, removedNewEntities, removedMeshes, ...history,
         ...dropFromChangeSets(initial, discarded) };
     });
   },

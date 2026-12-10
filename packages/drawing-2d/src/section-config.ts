@@ -5,7 +5,10 @@
 import { DEFAULT_SECTION_CONFIG, type SectionConfig } from './types.js';
 
 /**
- * Create a section configuration from simple parameters.
+ * Create a section configuration from simple parameters. Its own module, not
+ * next to `Drawing2DGenerator`, so a bundler that tree-shakes the package root
+ * (or code importing this module directly) can build a config without loading
+ * the generator. An unbundled import from the package root still loads it.
  */
 export function createSectionConfig(
   axis: 'x' | 'y' | 'z',

@@ -3,14 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RenderOptions } from '@ifc-lite/renderer';
-import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
+import { compositePhotorealBackdrop, PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
-import { photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
+import { PhotorealBlockedError, photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
 import { PhotorealSceneSync } from './photoreal-scene-sync.js';
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
 import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
-import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import type { PhotorealAnimation, PhotorealExportProgress, PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import { photorealExportRequest, whenIdle } from './photoreal-export.js';
+import { photorealTraceSize, type PhotorealExportLimits, type PhotorealExportSize } from './photoreal-export-size.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { PhotorealFramePeriod } from './photoreal-preview-scale.js';
@@ -44,7 +46,9 @@ export class PhotorealSession {
   private height = 1;
   private watchFrame = 0;
   private invalidated = false;
+  private blocker: PhotorealBlocker | null = null; // why the session invalidated, for a still it ends
   private readonly framePeriod = new PhotorealFramePeriod();
+  private active = new AbortController();
   private readonly abort = new AbortController();
   private readonly scene: PhotorealSceneSync;
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
@@ -135,7 +139,10 @@ export class PhotorealSession {
     }, { signal: this.abort.signal });
     const camera = readViewerCamera(renderer);
     this.lastCameraKey = camera.key;
-    if (this.checkInvalidated()) return;
+    if (this.checkInvalidated()) {
+      if (this.blocker) throw new PhotorealBlockedError(this.blocker);
+      return;
+    }
     this.syncTracing(camera);
     this.watchCamera();
     this.started = true;
@@ -154,12 +161,15 @@ export class PhotorealSession {
    */
   park(): void {
     this.parked = true;
+    this.active.abort();
+    this.active = new AbortController();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
     this.watchFrame = 0;
     this.resizeObserver?.disconnect();
     // A scheduled rebuild still runs: the content watch already took its
     // key, so resume() would not notice the change again.
     this.pauseTracing();
+    this.worker?.abortCaptures();
     this.hideOverlay();
   }
 
@@ -196,8 +206,7 @@ export class PhotorealSession {
       this.stats.samples = event.samples;
       this.stats.firstSampleMs ??= performance.now() - startedAt;
     } else if (event.type === 'environment') {
-      this.stats.hdriFailed = event.hdriFailed;
-      this.stats.sunClamped = event.sunClamped;
+      Object.assign(this.stats, { hdriFailed: event.hdriFailed, sunClamped: event.sunClamped });
     } else {
       this.stats.status = event.status;
       if (PRESENTABLE.has(event.status)) {
@@ -289,19 +298,15 @@ export class PhotorealSession {
 
   private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
+    this.blocker = reason;
+    this.active.abort();
     this.pauseTracing();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
   }
 
-
-  private epochKey(): string {
-    return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
-  }
-
-  private imageKey(): string {
-    return `${this.lastCameraKey}|${this.epochKey()}`;
-  }
+  private epochKey(): string { return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`; }
+  private imageKey(): string { return `${this.lastCameraKey}|${this.epochKey()}`; }
 
   refreshEnvironment(): void {
     const frame = this.options.renderOptions();
@@ -329,11 +334,33 @@ export class PhotorealSession {
     // The current image stays up while the new light or quality traces.
     if (cost === 'trace') this.traceSettingsRevision++;
   }
+  async capturePng(): Promise<Blob | null> {
+    if (!this.worker || !this.presenter?.shown) return null;
+    const signal = this.active.signal;
+    const background = this.settings.background;
+    const clearColor = this.options.renderOptions().clearColor?.slice();
+    const blob = await this.worker.capturePng();
+    const png = blob ? await compositePhotorealBackdrop(blob, background, clearColor) : null;
+    signal.throwIfAborted();
+    return png;
+  }
 
+  async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal, animation?: PhotorealAnimation): Promise<Blob> {
+    const exportSignal = signal ? AbortSignal.any([signal, this.active.signal]) : this.active.signal;
+    // An edit not seen yet, or made during a rebuild, schedules another rebuild to wait for.
+    await whenIdle(() => !this.disposed && !this.parked && !this.checkInvalidated() && this.scene.rebuilding, exportSignal);
+    if (this.blocker) throw new PhotorealBlockedError(this.blocker);
+    if (!this.worker || this.invalidated || this.parked) throw new DOMException('Render mode stopped before the export started.', 'AbortError');
+    const input = { camera: readViewerCamera(this.options.renderer), sun: this.lightingSun.direction, settings: this.settings, size, alpha, clearColor: this.options.renderOptions().clearColor, animation };
+    return this.worker.exportStill(photorealExportRequest(input), onProgress, exportSignal)
+      .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
+  }
+  exportLimits(): PhotorealExportLimits | null { return this.worker?.limits ?? null; }
   private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {
     this.disposed = true;
+    this.active.abort();
     this.abort.abort();
     this.scene.dispose();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
@@ -341,8 +368,7 @@ export class PhotorealSession {
     this.resizeObserver?.disconnect();
     this.worker?.dispose();
     this.presenter?.dispose();
-    this.worker = null;
-    this.presenter = null;
+    this.worker = null; this.presenter = null;
   }
 
   private emit(): void {
@@ -351,20 +377,24 @@ export class PhotorealSession {
 
   private showOverlay(): void {
     if (!this.presenter) return;
+    const wasPresented = this.stats.presented;
     this.presenter.present(this.presentedKey, this.backdrop());
     this.stats.presentedSceneRevision = this.stats.sceneRevision;
+    this.stats.presented = true;
+    if (!wasPresented) this.emit();
   }
 
-  private hideOverlay(): void { this.presenter?.hide(); }
+  private hideOverlay(): void {
+    const wasPresented = this.stats.presented;
+    this.presenter?.hide();
+    this.stats.presented = false;
+    if (wasPresented) this.emit();
+  }
 
   private resize(): void {
-    const host = this.options.renderer.getCanvas();
-    const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.round(host.clientWidth * ratio));
-    const height = Math.max(1, Math.round(host.clientHeight * ratio));
+    const { width, height } = photorealTraceSize(this.options.renderer.getCanvas());
     if (width === this.width && height === this.height) return;
-    this.width = width;
-    this.height = height;
+    this.width = width; this.height = height;
     this.hideOverlay();
   }
 }

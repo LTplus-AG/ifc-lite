@@ -141,7 +141,7 @@ export function BCFCreateTopicForm({
     <form onSubmit={handleSubmit} className="p-3 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="font-medium">{effectiveHeading}</h3>
-        <Button variant="ghost" size="sm" type="button" aria-label={t('bcf.shared.close')} onClick={onCancel}>
+        <Button variant="ghost" size="sm" type="button" aria-label={t('common.close')} onClick={onCancel}>
           <X className="h-4 w-4" />
         </Button>
       </div>
@@ -289,7 +289,7 @@ export function BCFCreateTopicForm({
 
       <div className="flex gap-2 justify-end pt-2">
         <Button variant="outline" type="button" onClick={onCancel}>
-          {t('bcf.shared.cancel')}
+          {t('common.cancel')}
         </Button>
         <Button type="submit" disabled={submitting || !title.trim()}>
           {effectiveSubmitLabel}

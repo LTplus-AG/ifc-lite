@@ -42,17 +42,20 @@ export function isNumericDisplay(value: string): boolean {
   return NUMERIC_VALUE.test(value.trim());
 }
 
-export function InspectorSectionTrigger({ title, count, icon, trailing, className }: {
+export function InspectorSectionTrigger({ title, count, icon, trailing, className, accessibleStatus, tooltip }: {
   title: ReactNode;
   count?: ReactNode;
   icon?: ReactNode;
   trailing?: ReactNode;
   className?: string;
+  accessibleStatus?: string;
+  tooltip?: string;
 }) {
   return (
-    <CollapsibleTrigger className={cn(INSPECTOR_TRIGGER, className)}>
+    <CollapsibleTrigger className={cn(INSPECTOR_TRIGGER, className)} title={tooltip}>
       {icon}
       <span className={INSPECTOR_TITLE}>{title}</span>
+      {accessibleStatus && <span className="sr-only"> — {accessibleStatus}</span>}
       {trailing}
       {count !== undefined && <span className={INSPECTOR_COUNT}>{count}</span>}
       <ChevronDown className={INSPECTOR_CHEVRON} aria-hidden="true" />

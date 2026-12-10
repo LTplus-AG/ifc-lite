@@ -5,6 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { loadPhotorealOptics, lookupPhotorealOptics } from './photoreal-optics.js';
 import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
@@ -76,7 +77,9 @@ export class PhotorealSceneSync {
       if (blocker) throw new PhotorealBlockedError(blocker);
       const revision = this.readRevision();
       const key = photorealContentKey(frame, revision);
-      const scene = await collectPhotorealSceneAsync(options.renderer.getScene(), photorealVisibility(frame), {
+      const opticsReady = loadPhotorealOptics(this.host.signal);
+      if (opticsReady) await opticsReady;
+      const scene = await collectPhotorealSceneAsync(options.renderer.getScene(), { ...photorealVisibility(frame), surfaceOptics: lookupPhotorealOptics }, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.host.disposed()) return null;
@@ -133,7 +136,9 @@ export class PhotorealSceneSync {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const data = await collectPhotorealSceneAsync(host.options.renderer.getScene(), photorealVisibility(frame), {
+      const opticsReady = loadPhotorealOptics(host.signal);
+      if (opticsReady) await opticsReady;
+      const data = await collectPhotorealSceneAsync(host.options.renderer.getScene(), { ...photorealVisibility(frame), surfaceOptics: lookupPhotorealOptics }, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),
         onChanged: () => host.hide(),

@@ -12,8 +12,8 @@
  */
 
 import type { EntityRef } from './types.js';
-import { federationRegistry } from '@ifc-lite/renderer';
 import { effectiveMetadataRecord } from '@ifc-lite/parser';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';
 

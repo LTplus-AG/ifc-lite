@@ -20,6 +20,7 @@ import { batchSize, fillBatch } from './batching.js';
 import { cloneMemory } from './memory.js';
 import { evaluateBatches } from './plan-batches.js';
 import { applyBudgets, applyCommands } from './plan-commands.js';
+import { speculativeConflictTitle } from './plan-conflict.js';
 import { PlanContext } from './plan-context.js';
 import { pendingFailureDecisions } from './plan-failure.js';
 import { compareQueued, isQueueLabelled, isReleaseTrain, isSingleton } from './order.js';
@@ -84,9 +85,19 @@ export function step(world: World): StepResult {
   }
 
   queued.sort((a, b) => compareQueued(a, b, ctx.policy, mem));
-  build(ctx, queued, active);
+  const ahead = new Set(inBatch.keys());
+  const runnable = queued.filter((pr) => {
+    const conflict = speculativeConflictTitle(ctx, pr, ahead);
+    if (conflict) {
+      display.set(pr.number, { status: 'waiting', title: conflict });
+      return false;
+    }
+    ahead.add(pr.number);
+    return true;
+  });
+  build(ctx, runnable, active);
   const waitingInLine: PrState[] = [];
-  for (const pr of queued) {
+  for (const pr of runnable) {
     const slot = active.findIndex((b) => b.entries.some((e) => e.pr === pr.number));
     if (slot >= 0) display.set(pr.number, testingDisplay(ctx, active[slot], slot, pr.number));
     else waitingInLine.push(pr);
@@ -164,7 +175,8 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   // an already-admitted non-ejected PR stays queued (buildBatch rejects genuine conflicts via 409).
   const transientMergeable = !r.ready && r.pending && r.rule === 'mergeable';
   if (!r.ready && !(transientMergeable && e.admitted && e.ejectedHead !== pr.headSha)) {
-    if (!transientMergeable) {
+    // A queue label whose provenance the GitHub layer could not verify this tick keeps its place but is not batched.
+    if (!transientMergeable && r.rule !== 'label-provenance') {
       e.readySince = null;
       e.admitted = false;
       e.admitDecisionId = null;

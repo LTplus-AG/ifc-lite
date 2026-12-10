@@ -439,7 +439,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
           </div>
 
           {/* Model selector */}
-          {targetSource === 'query' && <Field label={t('bulkPropertyEditor.model')}>
+          {targetSource === 'query' && <Field label={t('common.model')}>
             <Select value={selectedModelId} onValueChange={setSelectedModelId}>
               <SelectTrigger>
                 <SelectValue placeholder={t('bulkPropertyEditor.selectModel')} />
@@ -537,16 +537,16 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
           {editDenialReason && <output id={denialId} className="mr-auto text-xs text-muted-foreground">{t(mutationDenialKey(editDenialReason))}</output>}
           {isExecuting ? (
             <Button variant="destructive" onClick={() => { executeCancelRef.current = true; executeAbortRef.current?.abort(); }}>
-              {t('bulkPropertyEditor.cancel')}
+              {t('common.cancel')}
             </Button>
           ) : (
             <>
               <Button variant="outline" onClick={handleReset}>
-                {t('bulkPropertyEditor.reset')}
+                {t('common.reset')}
               </Button>
               <Button variant="secondary" onClick={handlePreview} disabled={!targetsReady}>
                 <Eye className="h-4 w-4 mr-2" />
-                {t('bulkPropertyEditor.preview')}
+                {t('common.preview')}
               </Button>
               <Button disabled={!targetsReady || liveMatchCount === 0 || !targetProp || (actionType !== 'SET_ATTRIBUTE' && !targetPset)}
                 onClick={() => void handleReview()}>

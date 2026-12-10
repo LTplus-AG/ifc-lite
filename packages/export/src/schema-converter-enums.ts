@@ -29,6 +29,7 @@ import { GeorefPsets } from './schema-converter-georef-psets.js';
 import { ValueForms } from './schema-converter-value-forms.js';
 import { MaterialReferents } from './schema-converter-material-referent.js';
 import { SpaceBoundaryElements } from './schema-converter-space-boundary.js';
+import { TessellationConversion } from './schema-converter-tessellation.js';
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
 import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
@@ -93,6 +94,8 @@ export class EnumReconciliation {
   readonly curves = new IndexedCurveConversion();
   /** The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element. */
   readonly boundaries = new SpaceBoundaryElements();
+  /** Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565). */
+  readonly tessellation = new TessellationConversion();
 
   constructor(deferConversions = false, structural = new StructuralDiagnostics()) {
     this.structural = structural;
@@ -165,7 +168,7 @@ export class EnumReconciliation {
 
   /** One warning per loss kind, naming what it happened to (#5365). */
   warnings(): string[] {
-    const out: string[] = [];
+    const out: string[] = [...this.tessellation.warnings()];
     for (const [loss, where] of this.losses) {
       // Every site is named: distinct sites are bounded by the ledger, so none is elided.
       const total = [...where.values()].reduce((a, b) => a + b, 0);

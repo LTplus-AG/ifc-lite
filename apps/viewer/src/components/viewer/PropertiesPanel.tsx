@@ -5,8 +5,10 @@
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
+import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
+import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
 import { Building2, Layers, FileText, Calculator, Tag, MousePointer2, PenLine, ChevronDown } from 'lucide-react';
@@ -28,7 +30,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, extractLengthUnitScale, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
+import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
 import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { ZoneVolumeBreakdown } from './ZoneVolumeBreakdown';
@@ -38,7 +40,7 @@ import { useInheritedTypeQuantities } from './properties/useInheritedTypeQuantit
 import { useCurrentProjectUnits } from './properties/useCurrentProjectUnits';
 import { renderToWorldViewer } from './tools/measure-modes/coordinates';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
-import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { PropertySetCard } from './properties/PropertySetCard';
@@ -54,7 +56,6 @@ import { MaterialCard } from './properties/MaterialCard';
 import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
 import { ScheduleCard } from './properties/ScheduleCard';
 import { structuralCardSubject } from './properties/selectedStructuralMember';
-import { TaskEditCard } from './properties/TaskEditCard';
 import { DocumentCard } from './properties/DocumentCard';
 import { effectiveDocuments } from './properties/effectiveDocuments';
 import { RelationshipsCard } from './properties/RelationshipsCard';
@@ -64,7 +65,6 @@ import { AssemblyBadge } from './properties/AssemblyBadge';
 import type { PropertySet, QuantitySet } from './properties/encodingUtils';
 import { BsddCard } from './properties/BsddCard';
 import { isFeatureEnabled } from '@/lib/features';
-import { RawStepCard } from './properties/RawStepCard';
 import { TriangleCountRow } from './properties/TriangleCountRow';
 import { EntityHeader } from './properties/EntityHeader';
 import { UnitDisplayControl } from './properties/UnitDisplayControl';
@@ -93,6 +93,8 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 
 // Loaded on the first structural selection: it is not entry-chunk weight (#9668).
 const StructuralCard = lazyChunk(() => import('./properties/StructuralCard').then((m) => ({ default: m.StructuralCard })));
+const TaskEditCard = lazyChunk(() => import('./properties/TaskEditCard').then((m) => ({ default: m.TaskEditCard })));
+const RawStepCard = lazyChunk(() => import('./properties/RawStepCard').then((m) => ({ default: m.RawStepCard })));
 
 export function PropertiesPanel() {
   const { t, locale } = useTranslation();
@@ -140,9 +142,10 @@ export function PropertiesPanel() {
   // Use model-aware data store
   const activeDataStore = model?.ifcDataStore ?? ifcDataStore;
 
-  // Subscribe to mutation views and version to trigger re-render when mutations change
+  // Subscribe to mutation views and version to trigger re-render when mutations or async hydration change
   const mutationViews = useViewerStore((s) => s.mutationViews);
-  const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion)
+    + useUnboundedEntityHydration(activeDataStore, selectedEntity?.expressId);
   // The SDK adapter shares this view with scripts and context-menu actions.
   useEffect(() => {
     if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy') return;
@@ -162,66 +165,8 @@ export function PropertiesPanel() {
   const geometryEditMode = useViewerStore((s) => s.workspaceMode === 'model' && s.editEnabled) && editMode;
   const propertiesActiveTab = useViewerStore((s) => s.propertiesActiveTab);
   const setPropertiesActiveTab = useViewerStore((s) => s.setPropertiesActiveTab);
-  const pendingPropertyFocus = useViewerStore((s) => s.pendingPropertyFocus);
-  const setPendingPropertyFocus = useViewerStore((s) => s.setPendingPropertyFocus);
   const georefMutations = useViewerStore((s) => s.georefMutations);
-
-  // One-shot "jump to the property I just added in bSDD" focus (issue #1107).
-  // The bSDD card arms `pendingPropertyFocus` and the user crosses over via its
-  // "Edit in Properties" bar. When we land on the Properties tab for the same
-  // entity, remember which row to highlight, and consume the
-  // request so it fires exactly once.
-  const [focusedPropKey, setFocusedPropKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (propertiesActiveTab !== 'properties') return;
-    const focus = pendingPropertyFocus;
-    if (!focus || !selectedEntity) return;
-    // Match on the same raw modelId + expressId the selection carries; a stale
-    // focus for a different entity is left untouched (never consumed here).
-    if (focus.modelId !== selectedEntity.modelId || focus.entityId !== selectedEntity.expressId) return;
-    setFind(''); // A prior query must not hide the row bSDD asked us to reveal.
-    // entityId-qualified key so it can only ever highlight the occurrence row
-    // (not an inherited type pset that happens to share the name).
-    setFocusedPropKey(`${focus.entityId}:${focus.psetName}:${focus.propName}`);
-    setPendingPropertyFocus(null);
-  }, [propertiesActiveTab, pendingPropertyFocus, selectedEntity, setPendingPropertyFocus]);
-
-  // A new selection abandons the arm-then-cross-over gesture: it was tied to the
-  // previous element, so drop any armed focus and clear the transient highlight
-  // rather than let them resurrect on a later, unrelated entity (issue #1107).
-  // Arm + cross-over both happen on the SAME selection (bSDD tab → Properties
-  // tab), so this never fires mid-gesture.
-  useEffect(() => {
-    setFocusedPropKey(null);
-    setPendingPropertyFocus(null);
-  }, [selectedEntity?.modelId, selectedEntity?.expressId, setPendingPropertyFocus]);
-
-  // Once the focused row is painted (after the edit-mode re-render), scroll it
-  // into view and let the highlight fade after a beat. Match the attribute by
-  // value rather than building a selector to stay injection-safe on odd names.
-  useEffect(() => {
-    if (!focusedPropKey) return;
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        let el: Element | null = null;
-        document.querySelectorAll('[data-prop-key]').forEach((node) => {
-          if (node.getAttribute('data-prop-key') === focusedPropKey) el = node;
-        });
-        if (el) {
-          const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-          (el as Element).scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
-        }
-      });
-    });
-    const fade = window.setTimeout(() => setFocusedPropKey(null), 2400);
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-      window.clearTimeout(fade);
-    };
-  }, [focusedPropKey]);
+  const focusedPropKey = usePendingPropertyFocus(selectedEntity, propertiesActiveTab, find, setFind);
 
   // Get spatial location info
   // IMPORTANT: Use selectedEntity.expressId (original ID) for IfcDataStore lookups
@@ -391,7 +336,9 @@ export function PropertiesPanel() {
     const originalExpressId = selectedEntity?.expressId;
     if (!originalExpressId || !modelQuery) return null;
     return modelQuery.entity(originalExpressId);
-  }, [selectedEntity, modelQuery]);
+    // Recompute when mutations or async unbounded hydration bump mutationVersion
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEntity, modelQuery, mutationVersion]);
 
   // Issue #3620: the selected element gives no indication it is a member of
   // an IfcElementAssembly, nor a way to select that assembly. `decomposedBy`
@@ -429,7 +376,8 @@ export function PropertiesPanel() {
     const modelId = selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId;
     return effectiveSelectedClass(activeDataStore as IfcDataStore | null, mutationViews.get(modelId), selectedEntity.expressId);
   }, [selectedEntity, activeDataStore, mutationViews, mutationVersion]);
-  const isTypeEntity = selectedClass?.endsWith('Type') ?? false;
+  // IFC2X3 door and window styles are type objects too, and own predefined lining and panel sets.
+  const isTypeEntity = (selectedClass?.endsWith('Type') || selectedClass === 'IfcDoorStyle' || selectedClass === 'IfcWindowStyle');
   const selectedMaterialId = selectedEntity && isMaterialDefinitionType(selectedClass)
     ? selectedEntity.expressId : null;
 
@@ -477,48 +425,42 @@ export function PropertiesPanel() {
         }
       }
 
-      // If mutation view returned properties, use them
-      if (mergedProps.length > 0) {
-        return mergedProps.map(pset => ({
-          name: pset.name,
-          properties: pset.properties.map(p => ({
-            name: p.name,
-            value: p.value,
-            isMutated: mutatedKeys.has(`${pset.name}:${p.name}`),
-            // Carry the value type so the editor can render the right control
-            // even when the value is null/unset (e.g. a fresh bSDD Boolean).
-            type: p.type,
-            // Carry the raw IFC measure type so the card can look up its
-            // declared display unit (issue #1573).
-            dataType: p.dataType,
-          })),
-          isNewPset: newPsetNames.has(pset.name),
-        }));
-      }
+      // The mutation view's answer holds even when empty (a deleted last pset stays deleted).
+      return mergedProps.map(pset => ({
+        name: pset.name,
+        properties: pset.properties.map(p => ({
+          name: p.name,
+          value: p.value,
+          isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`),
+          // Carry the value type so the editor can render the right control
+          // even when the value is null/unset (e.g. a fresh bSDD Boolean).
+          type: p.type,
+          // Carry the raw IFC measure type so the card can look up its
+          // declared display unit (issue #1573).
+          dataType: p.dataType,
+        })),
+        isNewPset: !pset.predefined && newPsetNames.has(pset.name),
+        ...(pset.predefined ? { predefined: true as const } : {}),
+      }));
     }
 
     // Fallback to entity node properties (no mutations or mutation view not available)
     if (!entityNode) return [];
 
-    const rawProps = entityNode.properties();
-    let result: DisplayPropertySet[] = rawProps.map(pset => ({
+    const toDisplaySet = (pset: { name: string; globalId?: string; properties: ReadonlyArray<{ name: string; value: unknown; dataType?: string }>; predefined?: true }): DisplayPropertySet => ({
       name: pset.name,
       properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
       isNewPset: false,
-    }));
+      ...(pset.predefined ? { predefined: true as const, globalId: pset.globalId } : {}),
+    });
+    let result: DisplayPropertySet[] = entityNode.properties().map(toDisplaySet);
 
     // For type entities, also extract HasPropertySets (attribute[5]) since they
     // aren't linked via IfcRelDefinesByProperties and thus not in onDemandPropertyMap
     if (isTypeEntity && expressId) {
       const dataStore = (activeDataStore ?? ifcDataStore) as IfcDataStore | null;
       if (dataStore) {
-        const typeOwnProps = extractTypeEntityOwnProperties(dataStore, expressId);
-        const mappedTypeOwn = typeOwnProps.map(pset => ({
-          name: pset.name,
-          properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
-          isNewPset: false,
-        }));
-        result = mergePropertySetLists(result, mappedTypeOwn);
+        result = mergePropertySetLists(result, extractTypeEntityOwnProperties(dataStore, expressId).map(toDisplaySet));
       }
     }
 
@@ -728,9 +670,10 @@ export function PropertiesPanel() {
   }, [scheduleData]);
   const selectedEntityGlobalId = useMemo(() => {
     if (!selectedEntity) return null;
+    if (entityNode?.globalId) return entityNode.globalId;
     const dataStore = model?.ifcDataStore ?? ifcDataStore;
     return (dataStore as IfcDataStore | null)?.entities?.getGlobalId?.(selectedEntity.expressId) ?? null;
-  }, [selectedEntity, model, ifcDataStore]);
+  }, [selectedEntity, entityNode, model, ifcDataStore]);
   /** True when at least one task in the current schedule controls this entity —
    *  used to keep the Properties empty-state from hiding a populated card.
    *  Federation-aware: matches globalId first (see `ScheduleCard`). */
@@ -795,12 +738,11 @@ export function PropertiesPanel() {
     );
   }, [model, ifcDataStore, geometryResult, selectedEntity?.modelId, georefMutations, mutationVersion]);
 
-  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft)
-  const lengthUnitScale = useMemo(() => {
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    if (!dataStore?.source?.length || !dataStore?.entityIndex) return 1;
-    return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
-  }, [model, ifcDataStore]);
+  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft) — honors store.lengthUnitScale when source is empty (#13194).
+  const lengthUnitScale = useMemo(
+    () => getIfcLengthUnitScale((model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null),
+    [model, ifcDataStore],
+  );
 
   // Native edits to UnitsInContext and its dependencies determine current
   // quantity units. Preserve unavailable coverage rather than interpreting
@@ -1140,6 +1082,8 @@ export function PropertiesPanel() {
   const entityType = renderedEntityType;
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
+  const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
+  const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -1181,6 +1125,17 @@ export function PropertiesPanel() {
       </EntityHeader>
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
+
+      {unboundedSetsTruncated && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.setsTruncatedNotice')}
+        </output>
+      )}
+      {unboundedPredefinedOmitted && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.predefinedSetsOmittedNotice')}
+        </output>
+      )}
 
       {/* IFC Attributes */}
       {foundAttributes.length > 0 && (
@@ -1325,7 +1280,11 @@ export function PropertiesPanel() {
                 3D element. Other tabs (quantities / relationships / bSDD) still show entity content. */}
             {singleSelectedTaskGlobalId && (
               <div className="border-b border-border p-2">
-                <TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} />
+                <ChunkErrorBoundary label="Task editor">
+                  <Suspense fallback={null}>
+                    <TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} />
+                  </Suspense>
+                </ChunkErrorBoundary>
               </div>
             )}
             {/* Edit toolbar - only shown when edit mode is active */}
@@ -1549,13 +1508,17 @@ export function PropertiesPanel() {
 
           <TabsContent value="raw-step" className="m-0 p-3 overflow-hidden">
             {selectedEntity ? (
-              <RawStepCard
-                modelId={selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId}
-                entityId={selectedEntity.expressId}
-                entityType={entityType}
-                dataStore={activeDataStore ?? null}
-                enableEditing={editMode}
-              />
+              <ChunkErrorBoundary label="Raw STEP inspector">
+                <Suspense fallback={null}>
+                  <RawStepCard
+                    modelId={selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId}
+                    entityId={selectedEntity.expressId}
+                    entityType={entityType}
+                    dataStore={activeDataStore ?? null}
+                    enableEditing={editMode}
+                  />
+                </Suspense>
+              </ChunkErrorBoundary>
             ) : (
               <p className="text-sm text-muted-foreground text-center py-8">
                 {t('properties.panel.selectEntityForRawStep')}

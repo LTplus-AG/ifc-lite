@@ -210,7 +210,13 @@ test('the Panels sheet opens every available registry panel on a phone (#5865)',
     if (id === 'hierarchy') expect(state.leftPanelCollapsed).toBe(false);
     else {
       expect(state.rightPanelCollapsed, `${id} did not open the mobile sheet`).toBe(false);
-      await expect(page.locator('div.absolute.inset-x-0').getByText(panelName(id), { exact: true }).first()).toBeVisible();
+      const sheet = page.locator('div.absolute.inset-x-0');
+      await expect(sheet.getByText(panelName(id), { exact: true }).first()).toBeVisible();
+      if (id === 'idsStudio') {
+        await expect(sheet.getByRole('heading', { name: en['idsStudio.empty.heading'] })).toBeVisible();
+      } else if (id === 'charts') {
+        await expect(sheet.getByRole('button', { name: en['chartsPanel.addChartButton'], exact: true })).toBeVisible();
+      }
     }
     await page.getByRole('button', { name: 'Close panels', exact: true }).first().click({ position: { x: 190, y: 30 } });
   }

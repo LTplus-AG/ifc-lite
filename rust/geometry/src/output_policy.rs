@@ -62,6 +62,9 @@ pub struct OutputPolicy {
     pub void_2d: bool,
     /// Prism cut path (`IFC_LITE_PRISM_CUT`).
     pub prism_cut: bool,
+    /// Cut cache: copies of a voided host get its representative's cut moved
+    /// (override, `IFC_LITE_CUT_CACHE`).
+    pub cut_cache: bool,
     /// Extra build-time item dedup (override, `IFC_LITE_DEDUP_EXTRA`).
     pub dedup_extra: bool,
     /// Half-space section cap disabled (`IFC_LITE_HALFSPACE_CAP_OFF`).
@@ -85,6 +88,10 @@ pub fn effective_output_policy() -> OutputPolicy {
         void_union: crate::router::voids::coaxial_union::enabled(),
         void_2d: crate::router::voids::bool2d_path::enabled(),
         prism_cut: crate::router::voids::prism_cut::enabled(),
+        #[cfg(not(target_arch = "wasm32"))]
+        cut_cache: crate::router::voids::cut_cache::cut_cache_enabled(),
+        #[cfg(target_arch = "wasm32")]
+        cut_cache: false,
         dedup_extra: crate::GeometryRouter::build_dedup_extra_enabled(),
         halfspace_cap_off: crate::processors::boolean::halfspace_cap::disabled(),
         fast_cut_ratio: crate::processors::boolean::cut_heuristics::fast_cut_skip_ratio(),
@@ -108,6 +115,7 @@ impl OutputPolicy {
             void_union,
             void_2d,
             prism_cut,
+            cut_cache,
             dedup_extra,
             halfspace_cap_off,
             fast_cut_ratio,
@@ -115,9 +123,9 @@ impl OutputPolicy {
             csg_element_cap,
             alt_triangulator,
         } = *self;
-        let mut out = b"ifc-lite-geometry-output-policy-v1".to_vec();
+        let mut out = b"ifc-lite-geometry-output-policy-v2".to_vec();
         let flags =
-            [rect_fast, rect_param, local_frame, void_union, void_2d, prism_cut, dedup_extra, halfspace_cap_off, alt_triangulator];
+            [rect_fast, rect_param, local_frame, void_union, void_2d, prism_cut, cut_cache, dedup_extra, halfspace_cap_off, alt_triangulator];
         out.extend(flags.iter().map(|f| u8::from(*f)));
         out.extend_from_slice(&fast_cut_ratio.to_bits().to_le_bytes());
         out.extend_from_slice(&csg_op_cap.to_le_bytes());
@@ -159,13 +167,14 @@ mod tests {
     #[test]
     fn canonical_bytes_see_every_field() {
         let base = effective_output_policy();
-        let variants: [fn(&mut OutputPolicy); 12] = [
+        let variants: [fn(&mut OutputPolicy); 13] = [
             |p| p.rect_fast = !p.rect_fast,
             |p| p.rect_param = !p.rect_param,
             |p| p.local_frame = !p.local_frame,
             |p| p.void_union = !p.void_union,
             |p| p.void_2d = !p.void_2d,
             |p| p.prism_cut = !p.prism_cut,
+            |p| p.cut_cache = !p.cut_cache,
             |p| p.dedup_extra = !p.dedup_extra,
             |p| p.halfspace_cap_off = !p.halfspace_cap_off,
             |p| p.fast_cut_ratio = -p.fast_cut_ratio,

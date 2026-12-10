@@ -18,7 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingLine, MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
-import { Drawing2DGenerator, createSectionConfig } from './drawing-generator.js';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 import { outlineToProjectionLines } from './projection-bands.js';
 import { projectTo2D } from './math.js';
 

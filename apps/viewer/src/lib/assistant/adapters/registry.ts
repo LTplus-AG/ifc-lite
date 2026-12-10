@@ -32,7 +32,7 @@ export const ADAPTER_GROUPS: ReadonlyArray<{ id: AdapterGroup; labelKey: Transla
   { id: 'checks', labelKey: 'assistantSources.groupChecks' },
   { id: 'coordination', labelKey: 'assistantSources.groupCoordination' },
   { id: 'quantities', labelKey: 'assistantSources.groupQuantities' },
-  { id: 'model', labelKey: 'assistantSources.groupModel' },
+  { id: 'model', labelKey: 'common.model' },
   { id: 'automation', labelKey: 'assistantSources.groupAutomation' },
 ];
 

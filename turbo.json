@@ -18,6 +18,7 @@
     "tsconfig.packages.json",
     "tsconfig.tests.base.json",
     "scripts/typecheck-tests.mjs",
+    "scripts/tsc7.mjs",
     "scripts/lib/is-main-entry.mjs",
     "scripts/*worker-urls.*",
     "scripts/lib/shipped-target.*",
@@ -66,7 +67,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-semantic/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-semantic/**", "pkg-render-optics/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",
@@ -114,7 +115,7 @@
     },
     "test": {
       "dependsOn": ["build"],
-      "passThroughEnv": ["IFCOPENSHELL_PYTHON", "IFC_LITE_CURRENT_MAIN_DIFF_ORACLE", "IFC_LITE_REQUIRE_FIXTURES", "IFCLITE_TEST_CHROME_EXECUTABLE", "GITHUB_*", "RUNNER_*", "MERGIFY_*", "OCI_REGISTRY_BINARY", "ORAS_BINARY"],
+      "passThroughEnv": ["IFC_PROPERTIES_DEEP", "IFCOPENSHELL_PYTHON", "IFC_LITE_CURRENT_MAIN_DIFF_ORACLE", "IFC_LITE_REQUIRE_FIXTURES", "IFCLITE_TEST_CHROME_EXECUTABLE", "GITHUB_*", "RUNNER_*", "MERGIFY_*", "OCI_REGISTRY_BINARY", "ORAS_BINARY"],
       "cache": false,
       "env": [
         "TEST_PATTERN",
@@ -126,7 +127,7 @@
       "dependsOn": ["build"],
       "cache": false,
       "env": ["TEST_PATTERN", "TEST_SHARD", "TEST_SHARDS"],
-      "passThroughEnv": ["IFC_LITE_SECTION_EVIDENCE_DIR", "IFC_LITE_REQUIRE_FIXTURES", "GITHUB_*", "RUNNER_*", "MERGIFY_*"]
+      "passThroughEnv": ["IFC_PROPERTIES_DEEP", "IFC_LITE_SECTION_EVIDENCE_DIR", "IFC_LITE_REQUIRE_FIXTURES", "GITHUB_*", "RUNNER_*", "MERGIFY_*"]
     },
     "lint": {
       "dependsOn": ["build"],

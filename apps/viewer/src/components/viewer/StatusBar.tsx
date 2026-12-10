@@ -17,7 +17,6 @@ import { useIfc } from '@/hooks/useIfc';
 import { useWebGPU } from '@/hooks/useWebGPU';
 import { useViewportStatusSummary } from '@/hooks/useViewportStatusSummary';
 import { FlavorIndicator } from '@/components/extensions/FlavorIndicator';
-import { StatusBarPresentationButton } from './StatusBarPresentationButton';
 import { StatusBarWorkspaceChip } from './StatusBarWorkspaceChip';
 import { AgentBridgeStatusSlot } from '@/components/agent-bridge/AgentBridgeStatusSlot';
 import { ActivityTrayButton } from './activity/ActivityTray';
@@ -239,7 +238,7 @@ export function StatusBar() {
             className="inline-flex h-6 items-center px-2 rounded border border-destructive/40 text-destructive text-2xs uppercase tracking-wider hover:bg-destructive hover:text-destructive-foreground transition-colors"
             title={t('shellChrome.statusBar.cancelStreamTitle')}
           >
-            {t('shellChrome.statusBar.cancelButton')}
+            {t('common.cancel')}
           </button>
         )}
 
@@ -335,25 +334,13 @@ export function StatusBar() {
         <AgentBridgeStatusSlot />
         <StatusBarWorkspaceChip />
         <ActivityTrayButton />
-        <StatusBarPresentationButton />
-        {isFeatureEnabled('automate.extensions') && <><Separator orientation="vertical" className="h-3.5" />
-          <FlavorIndicator onClick={() => useViewerStore.getState().setFlavorDialogRequested(true)} /></>}
+        {isFeatureEnabled('automate.extensions') && (
+          <FlavorIndicator onClick={() => useViewerStore.getState().setFlavorDialogRequested(true)} />
+        )}
 
         <Separator orientation="vertical" className="h-3.5" />
 
         <span>{t('shellChrome.statusBar.appVersion', { version: __APP_VERSION__ })}</span>
-
-        {isFeatureEnabled('help.product-links') && <><Separator orientation="vertical" className="h-3.5" />
-
-        <a
-          href="https://ifclite.dev"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hover:text-primary transition-colors"
-          aria-label={t('shellChrome.statusBar.ifcliteAriaLabel')}
-        >
-          {t('shellChrome.statusBar.ifcliteLinkLabel')}
-        </a></>}
       </div>
 
     </div>

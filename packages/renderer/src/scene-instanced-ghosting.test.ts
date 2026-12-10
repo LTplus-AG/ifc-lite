@@ -229,3 +229,47 @@ describe('setInstancedGhosting (#2606)', () => {
     assert.deepEqual(restored?.data, [1, 0, 0, 1], 'the lens tint must not be lost');
   });
 });
+
+describe('setInstancedGhosting with per-element alphas (#13179)', () => {
+  it('fades an overridden occurrence to its own alpha, with no X-Ray, and reports it translucent', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.3]]));
+
+    assert.deepEqual(alphasSince(writes, mark), [F32(0.3)]);
+    assert.equal(scene.hasTransparentInstances(), true);
+  });
+
+  it('restores the occurrence when its override is dropped', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.3]]));
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map());
+
+    assert.deepEqual(alphasSince(writes, mark), [1]);
+    assert.equal(scene.hasTransparentInstances(), false);
+  });
+
+  it('keeps a lens tint and takes the override alpha', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
+
+    assert.deepEqual(writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data, [1, 0, 0, 0.5]);
+  });
+
+  it('drops a ghost-tier lens colour for the original one, as the flat path does (#13179)', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
+    const mark = writes.length;
+
+    scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
+
+    const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data;
+    assert.deepEqual(last, [F32(0.4), F32(0.5), F32(0.6), 0.5], 'the original colour at the fade, not the ghost-tier grey');
+  });
+});

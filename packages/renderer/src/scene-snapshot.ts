@@ -174,7 +174,7 @@ export function decodeSceneSnapshot(input: ArrayBuffer | Uint8Array): SceneSnaps
     return null;
   }
   const relStart = (SCENE_SNAPSHOT_HEADER_BYTES + tableBytes + SCENE_SNAPSHOT_PAYLOAD_ALIGN - 1) & -SCENE_SNAPSHOT_PAYLOAD_ALIGN;
-  if (relStart + table.payloadBytes !== byteLength || !Array.isArray(table.batches)) return null;
+  if (!table || typeof table !== 'object' || relStart + table.payloadBytes !== byteLength || !Array.isArray(table.batches)) return null;
   const start = baseOffset + relStart;
   const isRef = (v: unknown): v is PayloadRef => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]) && Number.isInteger(v[1]);
   const isLodPart = (v: unknown, lod0Len: number, lod1Len: number, hasLod1Verts: boolean): boolean => {

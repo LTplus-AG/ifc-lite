@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/processors/tessellated/polygonal_raw.rs b/rust/geometry/src/processors/tessellated/polygonal_raw.rs
+--- a/rust/geometry/src/processors/tessellated/polygonal_raw.rs
++++ b/rust/geometry/src/processors/tessellated/polygonal_raw.rs
+@@ -57,7 +57,7 @@
+         if i == start || val == 0 || val >= u32::MAX as u64 {
+             return None;
+         }
+-        let remapped = { let _ = pn_index; (val as u32) - 1 };
++        let remapped = super::super::indices::through_pn_index((val as u32) - 1, pn_index);
+         out.push(remapped.checked_add(1).unwrap_or(0));
+         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+             i += 1;

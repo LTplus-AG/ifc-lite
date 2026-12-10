@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ConnectionTestResult } from '@ifc-lite/plugin-api';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, ensureBuiltInSourceProvidersInBackground, useSourceHost, useSourceHostVersion } from '@/services/sources/source-host-context';
 import { RegistrationFailureMessage } from './SourceRegistrationFailureMessage';
 import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceSettingsDialog } from './SourceSettingsDialog';
@@ -93,10 +93,11 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   const { t } = useTranslation();
   const registryEnabled = useRegistryEnabled();
   const sourceHost = useSourceHost();
-  const providers = useMemo(() => sourceHost.list(), [sourceHost]);
+  const sourceHostVersion = useSourceHostVersion();
+  const providers = useMemo(() => { void sourceHostVersion; return sourceHost.list(); }, [sourceHost, sourceHostVersion]);
   const registrationFailures = useMemo(
-    () => sourceHost.getRegistrationFailures(),
-    [sourceHost],
+    () => { void sourceHostVersion; return sourceHost.getRegistrationFailures(); },
+    [sourceHost, sourceHostVersion],
   );
   const pins = useSourceProviderPins();
   const pinnedIds = useRef(pins.ids);
@@ -159,11 +160,17 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   // Background change detection for loaded source models, one pass per panel
   // mount, gated per provider on `capabilities.changeDetection`.
   useEffect(() => {
-    const tags = useViewerStore.getState().sourceTags;
-    if (tags.size === 0) return;
-    if (!claimRevisionWatchSlot()) return;
     const controller = new AbortController();
-    void watchSourceRevisions(sourceHost, tags, controller.signal)
+    const tags = useViewerStore.getState().sourceTags;
+    if (tags.size === 0 || !claimRevisionWatchSlot()) {
+      ensureBuiltInSourceProvidersInBackground(sourceHost);
+      return () => { controller.abort(); };
+    }
+    void ensureBuiltInSourceProviders(sourceHost)
+      .then(() => {
+        if (controller.signal.aborted) return [];
+        return watchSourceRevisions(sourceHost, tags, controller.signal);
+      })
       .then((updates) => {
         if (controller.signal.aborted || updates.length === 0) return;
         // `notifyRevisionSync` reads the locale live (`getLocale()`) rather
@@ -277,7 +284,7 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
           variant="ghost"
           size="sm"
           className="h-7 w-7 p-0 rounded-sm"
-          aria-label={t('sources.sourcesPanel.closeAria')}
+          aria-label={t('common.close')}
           onClick={onClose}
         >
           <X className="h-4 w-4" aria-hidden />

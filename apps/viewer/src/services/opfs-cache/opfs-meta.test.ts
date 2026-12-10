@@ -174,7 +174,8 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
       fillOwner: new Uint32Array([100]),
       fillGeometryItem: new Uint32Array([200]),
       fillWorldY: new Float32Array([4.5]),
-      fillFlags: new Uint8Array([1]),
+      fillFlags: new Uint8Array([5]),
+      fillBackground: new Float32Array([0.75, 0.25, 0.5, 1]),
       fillType: new Uint16Array([1]),
     };
     const metaBuf = encodeOpfsMeta(
@@ -211,6 +212,14 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     assert.deepEqual(decoded.dataStore.spatialHierarchy?.byStorey.get(10), [100]);
     assert.deepEqual([...(decoded.meshedExpressIds ?? [])], [100]);
     assert.deepEqual(decoded.symbolicFlat, symbolic);
+
+    // #12771 / #12979: preserve a hatch background when present and accept older sections without it.
+    const legacy = { ...symbolic, fillFlags: new Uint8Array([1]) };
+    delete legacy.fillBackground;
+    const roundTripSymbolic = (symbolicFlat: FlatSymbolic) =>
+      decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { symbolicFlat }), store.source, () => {}, true);
+    assert.deepEqual(roundTripSymbolic(legacy)?.symbolicFlat, legacy);
+    assert.equal(roundTripSymbolic({ ...symbolic, fillBackground: new Float32Array(3) }), null);
   });
 
   it('preserves ASCII, UTF-8, and literal leading U+FEFF in snapshot strings (#12978)', () => {

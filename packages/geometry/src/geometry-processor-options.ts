@@ -16,6 +16,8 @@ export interface GeometryProcessorOptions {
    * keep all geometry on the flat path or its opaque repeated occurrences are dropped.
    */
   enableInstancing?: boolean;
+  /** Emit compact `IFGP` binary GPU parametric descriptors for standalone extrusions & sweeps (off by default). */
+  gpuParametric?: boolean;
   /**
    * Tessellation detail level for curved geometry (issue #976):
    * `'lowest' | 'low' | 'medium' | 'high' | 'highest'`. Unset/`'medium'`
@@ -39,5 +41,13 @@ export interface GeometryProcessorOptions {
   /** Skip IfcRelVoidsElement cuts for gross hosts; preserve authored booleans and fillings.
    * Default false. Requires WASM; use preferNative: false in a Tauri host. */
   skipVoids?: boolean;
+  /**
+   * Skip eager main-thread WASM `init()` inside `processParallel` and the
+   * parallel arm of `processAdaptive` (workers compile/share the module via
+   * `compileSharedWasmModule`). Default `false` keeps `getApi()` and other
+   * bridge-backed methods ready immediately after a parallel load; callers
+   * opting in must call `init()` before using main-thread bridge methods.
+   */
+  deferMainThreadInit?: boolean;
 }
 

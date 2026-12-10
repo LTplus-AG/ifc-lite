@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#12436: Drop authored optical SELECTs while keeping the extractor callable.",
+  "key": "rust/processing/src/style/surface_optics.rs",
+  "mutation": "tests/evidence/ifc-surface-optics/behaviour.oracle.patch",
+  "test": "rust/processing/src/style/surface_tests.rs"
+}

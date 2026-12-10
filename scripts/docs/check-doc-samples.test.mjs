@@ -260,7 +260,10 @@ test('listed-snippet confirmation accepts 4-digit indices (snippet-1000.ts) and 
     rmSync(root, { recursive: true, force: true });
   }
 
-  // Fewer than 3 digits (`snippet-00.ts`) must never satisfy a real snippet.
+  // Fewer than 3 digits (`snippet-00.ts`) must never be counted into `confirmed`.
+  // Both cases below fail if `listedSnippet` is loosened to `\d{2,}`:
+  //  1) listing only `snippet-00.ts` would report `confirmed only 1 of 1 snippets` (confirmed.size=1);
+  //  2) listing both `snippet-000.ts` and `snippet-00.ts` would report `2 snippets compiled`.
   const badRoot = makeTree(`#!/usr/bin/env node
 const path = require('node:path');
 const i = process.argv.indexOf('-p');
@@ -273,6 +276,20 @@ process.stdout.write(path.join(dir, 'snippet-00.ts') + '\\n');
     assert.match(out, /confirmed only 0 of 1 snippets/);
   } finally {
     rmSync(badRoot, { recursive: true, force: true });
+  }
+
+  const extraRoot = makeTree(`#!/usr/bin/env node
+const path = require('node:path');
+const i = process.argv.indexOf('-p');
+const dir = path.dirname(process.argv[i + 1]);
+process.stdout.write(path.join(dir, 'snippet-000.ts') + '\\n' + path.join(dir, 'snippet-00.ts') + '\\n');
+`);
+  try {
+    const { status, out } = run(extraRoot);
+    assert.equal(status, 0, `expected exit 0 when snippet-000.ts is listed alongside snippet-00.ts, got ${status}: ${out}`);
+    assert.match(out, /1 snippet compiled/);
+  } finally {
+    rmSync(extraRoot, { recursive: true, force: true });
   }
 });
 

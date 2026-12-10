@@ -148,7 +148,7 @@ export const pack17De = {
   "extensionsPanels.privacyPanel.helpOverlay": "Die Prompt-Ergänzung des aktiven Profils wird an jede Chat-Systemanweisung angehängt — nutzen Sie sie für dauerhafte Präferenzen. „Aus Chat extrahieren“ sucht in der aktuellen Sitzung nach ausdrücklich genannten Präferenzen und schlägt sie vor.",
   "extensionsPanels.privacyPanel.extractFromChat": "Aus Chat extrahieren",
   "extensionsPanels.privacyPanel.storeHeading": "Was wir lokal speichern",
-  "extensionsPanels.privacyPanel.storeBody1": "ifc-lite führt ein inhaltsfreies Protokoll Ihrer übergeordneten Aktionen (Modellladen, Linsenanwendung, Exporte). Daraus ermitteln wir wiederkehrende Muster und schlagen Ein-Klick-Werkzeuge vor. Modellinhalte, Chatinhalte, Dateinamen und API-Schlüssel werden nie protokolliert.",
+  "extensionsPanels.privacyPanel.storeBody1": "IFClite führt ein inhaltsfreies Protokoll Ihrer übergeordneten Aktionen (Modellladen, Linsenanwendung, Exporte). Daraus ermitteln wir wiederkehrende Muster und schlagen Ein-Klick-Werkzeuge vor. Modellinhalte, Chatinhalte, Dateinamen und API-Schlüssel werden nie protokolliert.",
   "extensionsPanels.privacyPanel.storeBody2": "Vorschläge, Prüfprotokoll, Prompt-Ergänzung und Profilbibliothek werden in der IndexedDB Ihres Browsers gespeichert. Das Aktionsprotokoll bleibt lokal, sofern Sie es nicht exportieren. Die Prompt-Ergänzung wird mit KI-Chat-Anfragen gesendet.",
   "extensionsPanels.privacyPanel.actionLogHeading": "Aktionsprotokoll",
   "extensionsPanels.privacyPanel.actionLogStats": "{events} Ereignisse · {kib} KiB",

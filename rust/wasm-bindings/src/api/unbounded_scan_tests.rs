@@ -262,10 +262,25 @@ fn handles_section_markers_step_escapes_canonical_frames_and_unbounded_rels() {
         assert_eq!(count, 1, "marker {marker:?} must enter DATA and count only #1");
     }
 
-    // 2. Missing ENDSEC at EOF must flag truncated_eof in whole-file mode.
+    // 2. Missing ENDSEC or truncated HEADER at EOF must flag truncated_eof in whole-file mode.
     let mut s_unclosed = UnboundedStreamScanner::new(false);
     let _ = s_unclosed.process_chunk_internal(b"DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n", 0, false);
     assert!(s_unclosed.process_chunk_internal(&[], 0, true).truncated_eof, "missing ENDSEC must set truncated_eof");
+
+    let mut s_hdr_only = UnboundedStreamScanner::new(false);
+    let _ = s_hdr_only.process_chunk_internal(b"ISO-10303-21;\nHEADER;\n", 0, false);
+    assert!(s_hdr_only.process_chunk_internal(&[], 0, true).truncated_eof, "incomplete HEADER without DATA/ENDSEC must set truncated_eof");
+
+    // 2b. A record >256 KiB following a small record gets its own dedicated block.
+    let giant_pad = " ".repeat(270_000);
+    let giant_ifc = format!(
+        "DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCFACETEDBREP({giant_pad}#1);\n#3=IFCCARTESIANPOINT((1.,0.,0.));\nENDSEC;\n"
+    );
+    let mut s_giant = UnboundedStreamScanner::new(false);
+    let out_g = s_giant.process_chunk_internal(giant_ifc.as_bytes(), 0, true);
+    assert!(!out_g.truncated_eof);
+    assert_eq!(out_g.block_min_ids, vec![1, 2, 3], ">256 KiB record #2 must occupy its own block");
+    assert_eq!(out_g.block_max_ids, vec![1, 2, 3]);
 
     // 3. STEP string escape decoding in spatial names (Br\X2\00FC\X0\cke -> Brücke)
     //    and canonical Axis2Placement frame for tilted Axis=(4,0,1), RefDirection=$.
@@ -364,9 +379,15 @@ ENDSEC;
     assert!((out2.prod_world_xyz[1] - 8.0).abs() < 1e-3);
     assert!((out2.prod_world_xyz[2] - 9.0).abs() < 1e-3);
 
-    // 6. Explicitly report truncated_record_count when a non-skipped record exceeds its body cap.
+    // 6. Explicitly report truncated_record_count when a non-skipped record exceeds its body cap
+    //    or when a single record's byte span overflows u32::MAX (>4 GiB).
     let huge_non_string = format!("DATA;\n#1=IFCCARTESIANPOINT(({}));\nENDSEC;\n", "0.,".repeat(80));
     let mut s_trunc = UnboundedStreamScanner::new(false);
     let out_trunc = s_trunc.process_chunk_internal(huge_non_string.as_bytes(), 0, true);
     assert_eq!(out_trunc.truncated_record_count, 1, "oversized non-skipped record must increment truncated_record_count");
+
+    let mut s_4g = UnboundedStreamScanner::new(false);
+    let _ = s_4g.process_chunk_internal(b"DATA;\n#1=IFCFACETEDBREP(", 0, false);
+    let out_4g = s_4g.process_chunk_internal(b"#2);\nENDSEC;\n", 5_000_000_000, true);
+    assert_eq!(out_4g.truncated_record_count, 1, ">4 GiB single record saturating u32 block length must set truncated_record_count");
 }

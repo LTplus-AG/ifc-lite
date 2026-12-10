@@ -236,7 +236,7 @@ impl UnboundedStreamScanner {
             out.truncated_eof = self.rec_active
                 || self.in_quote
                 || self.in_comment
-                || (!self.started_in_data && self.in_data);
+                || (!self.started_in_data && (self.in_data || !self.section.saw_data_closed));
             self.flush_cur_block(&mut out);
         }
         out

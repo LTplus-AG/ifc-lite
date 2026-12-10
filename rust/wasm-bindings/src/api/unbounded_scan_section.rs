@@ -12,6 +12,7 @@ pub(super) struct SectionTracker {
     overflow: bool,
     keyword: u8, // 0 = none, 1 = DATA, 2 = ENDSEC, 3 = invalid/other
     pub paren_depth: u32,
+    pub saw_data_closed: bool,
 }
 
 impl SectionTracker {
@@ -58,6 +59,7 @@ impl SectionTracker {
                     *in_data = true;
                 } else if self.keyword == 2 && *in_data {
                     *in_data = false;
+                    self.saw_data_closed = true;
                 }
             }
             self.reset();

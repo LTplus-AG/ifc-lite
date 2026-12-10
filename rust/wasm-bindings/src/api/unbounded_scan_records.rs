@@ -108,19 +108,21 @@ impl UnboundedStreamScanner {
 
     pub(super) fn finish_record(&mut self, end_abs: u64, out: &mut ChunkOutput) {
         self.rec_active = false;
-        let rec_len = (end_abs.saturating_sub(self.rec_start)).min(u64::from(u32::MAX)) as u32;
+        let rec_bytes = end_abs.saturating_sub(self.rec_start);
+        let rec_len = rec_bytes.min(u64::from(u32::MAX)) as u32;
         out.entity_count += 1;
         if self.rec_id_overflow || self.rec_id == 0 || self.rec_id > u64::from(u32::MAX) {
             out.oversized_id_count += 1;
             return;
         }
-        if self.rec_body_truncated || self.rel_truncated {
+        if self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX) {
             out.truncated_record_count += 1;
         }
         let id = self.rec_id as u32;
 
-        // Monotonic-run block splitting: flush cleanly on any ID decrease or >= 256 KiB span.
-        if self.cur_block_active && id <= self.cur_block_max_id {
+        // Monotonic-run block splitting: flush cleanly on any ID decrease, when
+        // an oversized (>256 KiB) record needs its own block, or at >= 256 KiB span.
+        if self.cur_block_active && (id <= self.cur_block_max_id || rec_bytes > BLOCK_TARGET_BYTES) {
             self.flush_cur_block(out);
         }
         if !self.cur_block_active {

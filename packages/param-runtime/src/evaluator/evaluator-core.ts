@@ -14,7 +14,9 @@ export function evaluateOnApi(
     const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));
     return { status: 'ok', sourceHash: result.sourceHash, records: result.records, meshes };
   }
-  if (result.status === 'pending') return { status: 'pending', message: `${result.message} (${result.path})` };
+  if (result.status === 'pending') {
+    return { status: 'pending', message: result.path ? `${result.message} (${result.path})` : result.message };
+  }
   const location = [result.path, result.at && `at ${result.at}`].filter(Boolean).join(' ');
   const message = location ? `${result.message} (${location})` : result.message;
   return { status: 'failed', message, code: result.code };

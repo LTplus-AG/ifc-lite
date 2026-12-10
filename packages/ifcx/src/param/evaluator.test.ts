@@ -188,6 +188,17 @@ it('#13035 hides a new evaluated envelope that has no stored edge to copy visibi
   };
   const model = await parseIfcx(base(2), { evaluator: { evaluate: withEnvelope } });
   assert.deepEqual(meshWidths(model, 'changed'), [2, 3]);
+
+  // A stored visibility on the baked edge, such as a layer showing the envelope, wins.
+  const shown: Evaluator['evaluate'] = async request => {
+    const result = await evaluate(request);
+    return result.status === 'ok' ? { ...result, meshes: [{ ...result.meshes[0], invisible: true }] } : result;
+  };
+  const override = base(2, true, data => {
+    const baked = data.find(node => node.path === 'baked')!;
+    baked.attributes = { ...baked.attributes, [ATTR.VISIBILITY]: { visibility: 'inherited' } };
+  });
+  assert.deepEqual(meshWidths(await parseIfcx(override, { evaluator: { evaluate: shown } }), 'changed'), [2, 3]);
 });
 
 it('#13035 keeps the entire shared-use group baked when either the parent or child is stale', async () => {

@@ -75,8 +75,8 @@ export function applyEvaluatedMeshes(
     for (const key of PRESENTATION) {
       if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
     }
-    // A new envelope has no stored edge to copy from; the bake says it is hidden.
-    if (mesh.invisible) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
+    // A new envelope has no stored visibility to copy; the bake says it is hidden.
+    if (mesh.invisible && !attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.
     const prefix = `\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`;
     let index = 0;

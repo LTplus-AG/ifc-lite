@@ -87,26 +87,45 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
   assert.equal(worker.terminated, true);
 });
 
-test('#13035 a deadline kills the worker, releases waiting evaluations, and the next one gets a new worker', async () => {
+test('#13035 a deadline kills the worker; queued work fails as unsent; only the killing definition stays failed', async () => {
   const hung = new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
   const healthy = new TestWorker(message => message.type === 'init'
     ? { type: 'ready' }
     : { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } });
   const workers = [hung, healthy];
   const evaluator = createIfcxEvaluator({ createWorker: () => workers.shift()!, requestTimeoutMs: 10 });
+  const other = { ...request(2), definitionDigest: 'sha256-other' };
   try {
-    const pending = Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(request(2))]);
-    for (const result of await pending) {
-      assert.equal(result.status, 'rejected');
-      assert.match(String(result.reason), /did not answer within 10 ms/);
-    }
+    const [killed, queued] = await Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(other)]);
+    assert.equal(killed.status, 'rejected');
+    assert.match(String(killed.reason), /did not answer within 10 ms/);
+    assert.equal(queued.status, 'rejected');
+    assert.match(String(queued.reason), /stopped before this request ran: .*did not answer within 10 ms/);
     assert.equal(hung.terminated, true);
-    // The second request was queued, so it never reached the hung worker.
     assert.deepEqual(hung.requests.map(message => message.type), ['init', 'evaluate']);
-    assert.deepEqual(await evaluator.evaluate(request(3)), { status: 'pending', message: 'later' });
+    // The definition that hung fails at once; another definition gets a new worker.
+    await assert.rejects(evaluator.evaluate(request(3)), /did not answer within 10 ms/);
+    assert.equal(workers.length, 1);
+    assert.deepEqual(await evaluator.evaluate(other), { status: 'pending', message: 'later' });
     assert.equal(workers.length, 0);
   } finally {
     evaluator.dispose();
   }
   await assert.rejects(evaluator.evaluate(request(4)), /disposed/);
+});
+
+test('#13035 a failed start stays failed instead of starting a worker per occurrence', async () => {
+  let starts = 0;
+  const evaluator = createIfcxEvaluator({ createWorker: () => {
+    starts++;
+    return new TestWorker(() => ({ type: 'init-error', message: 'wasm 404' }));
+  } });
+  try {
+    for (const width of [1, 2, 3]) {
+      await assert.rejects(evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }), /wasm 404/);
+    }
+    assert.equal(starts, 1);
+  } finally {
+    evaluator.dispose();
+  }
 });

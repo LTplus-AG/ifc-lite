@@ -46,16 +46,37 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     timeoutMs: options.startTimeoutMs ?? 120_000,
   });
 
-  // One request at a time, so a queued request's deadline starts when the worker can take it.
+  let started = false;
+  void ready.then(() => { started = true; }, () => { /* swallow-ok: evaluate reports the start failure */ });
+  // One request at a time, so a queued request's deadline starts when the worker can take it,
+  // and a worker death is attributable to the single request in flight.
   let queue: Promise<unknown> = ready;
+  let inFlight: WorkerInput | undefined;
+  let killedBy: WorkerInput | undefined;
+  rpc.onDeath(() => { killedBy = inFlight; });
   return {
-    get alive(): boolean {
-      return rpc.alive;
+    /** Started, then died: a fresh worker may succeed. A failed start would fail again. */
+    get replaceable(): boolean {
+      return started && !rpc.alive;
+    },
+    /** The request that was running when the worker died, if any. */
+    get killedBy(): WorkerInput | undefined {
+      return killedBy;
     },
     evaluate(input: WorkerInput): Promise<WorkerResult> {
-      const run = () => rpc.request<WorkerResult>(id => ({ type: 'evaluate', id, input } satisfies EvaluatorWorkerInbound));
+      const run = async () => {
+        if (!rpc.alive) {
+          throw new Error(`IFCX evaluator worker stopped before this request ran: ${rpc.deadReason?.message}`);
+        }
+        inFlight = input;
+        try {
+          return await rpc.request<WorkerResult>(id => ({ type: 'evaluate', id, input } satisfies EvaluatorWorkerInbound));
+        } finally {
+          inFlight = undefined;
+        }
+      };
       const result = queue.then(run, run);
-      queue = result.catch(() => undefined);
+      queue = result.catch(() => { /* swallow-ok: the caller observes the rejection through result */ });
       return result;
     },
     dispose(): void {

@@ -210,17 +210,16 @@ fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
         ("positions", Float64Array::from(positions.as_slice()).into()),
         ("indices", Uint32Array::from(indices.as_slice()).into()),
     ])?;
+    let invisible = matches!(
+        child.attributes.get("usd::usdgeom::visibility"),
+        Some(Value::Object(visibility))
+            if matches!(visibility.get("visibility"), Some(Value::String(value)) if value == "invisible")
+    );
     object([
         ("name", name.into()),
         ("path", child.path.as_str().into()),
         ("outputDigest", child.output_digest.as_str().into()),
-        (
-            "invisible",
-            child
-                .attributes
-                .contains_key("usd::usdgeom::visibility")
-                .into(),
-        ),
+        ("invisible", invisible.into()),
         ("mesh", mesh),
     ])
 }

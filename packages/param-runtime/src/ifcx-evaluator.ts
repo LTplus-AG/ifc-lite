@@ -9,12 +9,23 @@ import { createEvaluatorClient, type EvaluatorClientOptions } from './evaluator/
 export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evaluator & { dispose(): void } {
   let client: ReturnType<typeof createEvaluatorClient> | undefined;
   let disposed = false;
+  // A definition whose evaluation killed a worker fails at once afterwards instead of
+  // costing every later occurrence another deadline and worker start.
+  const killers = new Map<string, unknown>();
   return {
     async evaluate({ definitionJson, definitionDigest, valuesJson, profile }) {
       if (disposed) throw new Error('IFCX evaluator is disposed');
-      // A dead worker (timeout, crash, failed start) is replaced for the next request.
-      if (!client?.alive) client = createEvaluatorClient(options);
-      return client.evaluate({ definitionJson, definitionDigest, valuesJson, profile });
+      if (killers.has(definitionDigest)) throw killers.get(definitionDigest);
+      // A worker that died after starting is replaced; a failed start stays failed.
+      if (!client || client.replaceable) client = createEvaluatorClient(options);
+      const current = client;
+      const input = { definitionJson, definitionDigest, valuesJson, profile };
+      try {
+        return await current.evaluate(input);
+      } catch (error) {
+        if (current.killedBy === input) killers.set(definitionDigest, error);
+        throw error;
+      }
     },
     dispose() {
       disposed = true;

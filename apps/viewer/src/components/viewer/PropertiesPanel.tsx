@@ -670,9 +670,10 @@ export function PropertiesPanel() {
   }, [scheduleData]);
   const selectedEntityGlobalId = useMemo(() => {
     if (!selectedEntity) return null;
+    if (entityNode?.globalId) return entityNode.globalId;
     const dataStore = model?.ifcDataStore ?? ifcDataStore;
     return (dataStore as IfcDataStore | null)?.entities?.getGlobalId?.(selectedEntity.expressId) ?? null;
-  }, [selectedEntity, model, ifcDataStore]);
+  }, [selectedEntity, entityNode, model, ifcDataStore]);
   /** True when at least one task in the current schedule controls this entity —
    *  used to keep the Properties empty-state from hiding a populated card.
    *  Federation-aware: matches globalId first (see `ScheduleCard`). */

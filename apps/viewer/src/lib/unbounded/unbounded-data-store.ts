@@ -25,8 +25,8 @@ import { fnv1a64Ascii } from './sorted-guid-table.js';
 import { findStepRecordInBlock, findStepRecordsInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
-  decodeEntitySummary, estimateHydratedEntryBytes, hydrateEntitySets, MAX_HYDRATION_BATCH_BYTES,
-  type BudgetedRecordBatchResult, type HydratedEntry, type UnboundedEntitySummary,
+  decodeEntitySummary, estimateHydratedEntryBytes, extractDirectTypePropertySetIds, hydrateEntitySets,
+  MAX_HYDRATION_BATCH_BYTES, type BudgetedRecordBatchResult, type HydratedEntry, type UnboundedEntitySummary,
 } from './unbounded-hydration-extract.js';
 
 export type { HydratedEntry, UnboundedEntitySummary } from './unbounded-hydration-extract.js';
@@ -339,9 +339,12 @@ export class UnboundedDataStore implements IfcDataStore {
     const { psetIds, typeIds } = this.indexReady
       ? await this.opfs.lookupEntityRels(uid)
       : { psetIds: [], typeIds: [] };
+    // Directly selected IfcTypeObject entities own HasPropertySets on attribute[5] rather than IfcRelDefinesByProperties (#13194).
+    const directTypePsetIds = extractDirectTypePropertySetIds(rec, this.schemaVersion);
+    const ownPsetIds = directTypePsetIds.length > 0 ? Array.from(new Set([...psetIds, ...directTypePsetIds])) : psetIds;
 
     const { propertySets, quantitySets, setsTruncated } = await hydrateEntitySets(
-      psetIds,
+      ownPsetIds,
       typeIds,
       (ids, maxBytes) => this.fetchStepRecordsBatchBudgeted(ids, maxBytes),
     );

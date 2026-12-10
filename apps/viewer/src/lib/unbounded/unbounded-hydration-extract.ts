@@ -32,10 +32,15 @@ const QUANTITY_TYPE_BY_UPPER: Record<string, QuantityType> = {
 
 type SchemaKey = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 const tagAtIndex7Cache = new Map<SchemaKey, Set<string>>();
+const typeObjectCache = new Map<SchemaKey, Set<string>>();
+
+function normalizeSchemaKey(schemaVersion?: string): SchemaKey {
+  return schemaVersion === 'IFC2X3' ? 'IFC2X3' : (schemaVersion === 'IFC4X3' ? 'IFC4X3' : 'IFC4');
+}
 
 /** Lazily checks whether `upperType` declares `Tag` at STEP attribute index 7 (`IfcElement` / `IfcTypeProduct`). */
 function hasTagAtIndex7(upperType: string, schemaVersion?: string): boolean {
-  const key: SchemaKey = schemaVersion === 'IFC2X3' ? 'IFC2X3' : (schemaVersion === 'IFC4X3' ? 'IFC4X3' : 'IFC4');
+  const key = normalizeSchemaKey(schemaVersion);
   let allowed = tagAtIndex7Cache.get(key);
   if (!allowed) {
     allowed = new Set(
@@ -44,6 +49,18 @@ function hasTagAtIndex7(upperType: string, schemaVersion?: string): boolean {
     tagAtIndex7Cache.set(key, allowed);
   }
   return allowed.has(upperType);
+}
+
+/** Extract own `HasPropertySets` (attribute index 5) directly from an `IfcTypeObject` STEP record (#13194). */
+export function extractDirectTypePropertySetIds(rec: DecodedStepRecord, schemaVersion?: string): number[] {
+  const key = normalizeSchemaKey(schemaVersion);
+  let allowed = typeObjectCache.get(key);
+  if (!allowed) {
+    allowed = new Set(expandTypeNamesToDescendants(['IfcTypeObject'], key).map((t) => t.toUpperCase()));
+    typeObjectCache.set(key, allowed);
+  }
+  if (!allowed.has(rec.upperType)) return [];
+  return parseRefList(splitStepArgs(rec.body)[5]);
 }
 
 function classifyPropertyValueType(value: PropertyValue, dataType: string | undefined): PropertyValueType {

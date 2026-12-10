@@ -858,6 +858,16 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.equal(qto?.quantities[1]?.explicitUnit, 'mm');
     assert.equal(qto?.quantities[1]?.explicitUnitSiScale, 1e-3);
     assert.equal(store.entities.getTypeName(9001), 'IfcWall');
+
+    // Regression (#13194): directly selecting an IfcTypeObject (#9210 IfcWallType) with no
+    // lookupEntityRels entries must still hydrate its own HasPropertySets (#9202) from attribute[5].
+    const typeHydrated = await store.hydrateEntityAsync(9210);
+    assert.equal(typeHydrated?.entity.type, 'IfcWallType');
+    const typePset = typeHydrated?.propertySets.find((p) => p.name === 'Pset_WallCommon');
+    assert.ok(typePset, 'direct IfcWallType selection must hydrate own HasPropertySets (#9202)');
+    assert.equal(typePset.properties.find((p) => p.name === 'FireRating')?.value, 'REI 60');
+    assert.equal(typePset.properties.find((p) => p.name === 'IsExternal')?.value, true);
+    assert.equal(store.properties.getForEntity(9210).find((p) => p.name === 'Pset_WallCommon')?.properties.length, 2);
     assert.equal(store.entities.getGlobalId(9001), wallGuid);
 
     // Regression (#13194): GUID lookup verifies exact GlobalId against colliding candidates & rejects non-matching 22-char GUIDs.

@@ -242,4 +242,58 @@ describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
       'stale memoized properties must clear immediately on invalidation even when re-hydration rejects',
     );
   });
+
+  it('refreshes selectedEntityGlobalId and GlobalId-linked ScheduleCard once async hydration completes (#13194)', async () => {
+    const WALL_ID = 9001;
+    const store = createMockAsyncStore(WALL_ID);
+    let releaseHydration!: () => void;
+    const hydrationGate = new Promise<void>((res) => { releaseHydration = res; });
+    const origHydrate = store.hydrateEntityAsync;
+    store.hydrateEntityAsync = async (id: number) => {
+      await hydrationGate;
+      return origHydrate(id);
+    };
+
+    seedFederatedStore('unbounded-4', store, WALL_ID);
+    useViewerStore.setState({
+      scheduleData: {
+        hasSchedule: true,
+        workSchedules: [{
+          expressId: 0,
+          globalId: '0Sched0000000000000001',
+          kind: 'WorkSchedule',
+          name: 'Master Schedule',
+          taskGlobalIds: ['0Task00000000000000001'],
+        }],
+        tasks: [{
+          expressId: 0,
+          globalId: '0Task00000000000000001',
+          name: 'Pour Wall 52G',
+          isMilestone: false,
+          childGlobalIds: [],
+          productExpressIds: [],
+          productGlobalIds: ['1WallAt52GiB0000000001'],
+          controllingScheduleGlobalIds: ['0Sched0000000000000001'],
+        }],
+        sequences: [],
+      },
+    });
+
+    const container = render(<PropertiesPanel />);
+    await settle();
+    assert.doesNotMatch(
+      container.textContent ?? '',
+      /Pour Wall 52G/,
+      'GlobalId-only schedule task must not match before the entity GlobalId hydrates',
+    );
+
+    // Complete async hydration without changing selection: selectedEntityGlobalId and ScheduleCard must update immediately.
+    releaseHydration();
+    await settle();
+    assert.match(
+      container.textContent ?? '',
+      /Pour Wall 52G/,
+      'GlobalId-linked schedule task must appear as soon as async hydration delivers the GlobalId',
+    );
+  });
 });

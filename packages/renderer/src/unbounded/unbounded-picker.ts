@@ -186,8 +186,8 @@ export class UnboundedTilePicker {
         this.readbackBuf.unmap();
       }
     } catch (err) {
-      console.error('[unbounded] pick error:', err);
-      return null;
+      if (this.destroyed) return null;
+      throw err;
     } finally {
       this.inFlight = null;
       releaseFlight();
@@ -278,8 +278,8 @@ export class UnboundedTilePicker {
         rectBuf.unmap();
       }
     } catch (err) {
-      console.error('[unbounded] pickRect error:', err);
-      return new Set();
+      if (this.destroyed) return new Set();
+      throw err;
     } finally {
       if (rectBuf) {
         this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);

@@ -120,7 +120,11 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   hasPrototypeHash(hashLo: number, hashHi: number): boolean { return this.protos.hasHash(hashLo, hashHi); }
   getBuiltProtoHashes(): Uint32Array { return this.protos.getBuiltProtoHashes(); }
   canAcceptUpload(byteLength: number): boolean { return this.tilePool.canAcceptUpload(byteLength); }
-  setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void { if (!this.destroyed) this.hlodBoxes.setBoxes(boxes, originYup); }
+  setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void {
+    if (this.destroyed) return;
+    this.hlodBoxes.setBoxes(boxes, originYup);
+    this.tileEpoch++;
+  }
 
   /** World-space Y-up union AABB across resident tiles and HLOD boxes for percentage section planes. */
   getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
@@ -142,6 +146,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     };
     if (visibilityStatesEqual(next, this.baseVis)) return;
     this.baseVis = cloneVisibilityState(next);
+    this.tileEpoch++;
   }
 
   private syncGpuVisibility(target: VisibilityFilterState): void {

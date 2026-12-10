@@ -84,6 +84,10 @@ export interface ExternalTilePickRectInput {
 export interface ExternalTileLayer {
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
+  /**
+   * Optional rectangle marquee pick returning globally unique federated IDs
+   * (`localId + idOffset`), matching `Renderer.pickRect` / `PickingManager.pickRect`.
+   */
   pickRect?(input: ExternalTilePickRectInput): Promise<Set<number>>;
   getResidentGpuBytes(): number;
   getTriangleCount(): number;
@@ -184,7 +188,7 @@ export async function pickExternalTileLayer(
   clip?: PickClipState,
   options?: PickOptions,
 ): Promise<PickResult | null> {
-  if (!isPointRteFrameAvailable(camera)) return null;
+  if (options?.isStreaming || !isPointRteFrameAvailable(camera)) return null;
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const invalidationEpoch = pointRteInvalidationEpoch(camera);
@@ -220,6 +224,7 @@ export async function pickWithExternalTileLayer(
   options: PickOptions | undefined,
   pickNative: () => Promise<PickResult | null>,
 ): Promise<PickResult | null> {
+  if (options?.isStreaming) return null;
   const pos = camera.getPosition();
   const eye = { x: pos.x, y: pos.y, z: pos.z };
   const [extHit, nativeHit] = await Promise.all([
@@ -229,7 +234,11 @@ export async function pickWithExternalTileLayer(
   return chooseCloserPick(extHit, nativeHit, eye);
 }
 
-/** Run external tile rectangle pick and native rectangle pick against the same camera frame and union the hits. */
+/**
+ * Run external tile rectangle pick and native rectangle pick against the same camera frame
+ * and union their disjoint federated global-ID sets (matching `Renderer.pickRect`'s global-ID
+ * contract where each loaded model owns a non-overlapping `idOffset` range).
+ */
 export async function pickRectWithExternalTileLayer(
   layer: ExternalTileLayer,
   device: GPUDevice,
@@ -243,6 +252,7 @@ export async function pickRectWithExternalTileLayer(
   options: PickOptions | undefined,
   pickNativeRect: () => Promise<Set<number>>,
 ): Promise<Set<number>> {
+  if (options?.isStreaming) return new Set();
   const runExtRect = async (): Promise<Set<number>> => {
     if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return new Set();
     const rect = canvas.getBoundingClientRect();

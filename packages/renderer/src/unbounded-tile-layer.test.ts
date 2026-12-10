@@ -1132,4 +1132,77 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.deepEqual([...stale], [777], 'camera movement during external pickRect must discard stale external hits');
     layer.destroy();
   });
+
+  it('short-circuits external pick/pickRect on isStreaming, invalidates in-flight picks on setHlodBoxes/setVisibilityState, and propagates mapAsync errors (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { pickExternalTileLayer, pickRectWithExternalTileLayer, pickWithExternalTileLayer } = await import('./external-tile-layer.js');
+
+    // 1. { isStreaming: true } short-circuits external pick and pickRect without calling layer.
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    const fakeCanvas = { width: 64, height: 48, getBoundingClientRect: () => ({ width: 64, height: 48, left: 0, top: 0 }) } as unknown as HTMLCanvasElement;
+    let extCalls = 0;
+    const spyLayer = {
+      encode: () => ({ drawCalls: 0, triangles: 0 }),
+      pick: async () => { extCalls++; return { expressId: 42, modelIndex: 0 }; },
+      pickRect: async () => { extCalls++; return new Set([42]); },
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 0,
+      destroy: () => {},
+    };
+    assert.equal(await pickExternalTileLayer(spyLayer, {} as GPUDevice, fakeCanvas, camera, 10, 10, {}, { isStreaming: true }), null);
+    assert.equal(await pickWithExternalTileLayer(spyLayer, {} as GPUDevice, fakeCanvas, camera, 10, 10, {}, { isStreaming: true }, async () => ({ expressId: 7, modelIndex: 0 })), null);
+    assert.equal((await pickRectWithExternalTileLayer(spyLayer, {} as GPUDevice, fakeCanvas, camera, 0, 0, 63, 47, {}, { isStreaming: true }, async () => new Set([7]))).size, 0);
+    assert.equal(extCalls, 0, 'isStreaming: true must skip external pick and pickRect completely');
+
+    // 2. setHlodBoxes([]) and setVisibilityState() bump tileEpoch to invalidate in-flight picks.
+    let midPickHook: (() => Promise<void> | void) | null = null;
+    const fake = createFakeGpuDevice({ onMapAsync: async () => { await midPickHook?.(); } });
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+
+    layer.setHlodBoxes([{ tileId: 77, min: [-2, -2, 11], max: [2, 2, 13], rgba8: 0xff112233, sampleProductId: 9901 }], [0, 0, 0]);
+    midPickHook = () => { layer.setHlodBoxes([], [0, 0, 0]); };
+    assert.equal(
+      await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }),
+      null,
+      'removing HLOD boxes during pick readback must invalidate the stale HLOD hit',
+    );
+
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [321], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    midPickHook = () => { layer.setVisibilityState(new Set([321])); };
+    assert.equal(
+      await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }),
+      null,
+      'hiding an entity via setVisibilityState during pick readback must invalidate the stale hit',
+    );
+    layer.setVisibilityState(null);
+
+    // 3. mapAsync failure propagates out of pick(), pickRect(), and pickWithExternalTileLayer() while releasing busy state!
+    let shouldFailMap = true;
+    midPickHook = () => { if (shouldFailMap) throw new Error('GPU mapAsync device fault'); };
+    await assert.rejects(
+      () => layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }),
+      /GPU mapAsync device fault/,
+    );
+    await assert.rejects(
+      () => layer.pickRect({ device: fake.device, x0: 0, y0: 0, x1: 63, y1: 47, width: 64, height: 48, snapshot: snap }),
+      /GPU mapAsync device fault/,
+    );
+    await assert.rejects(
+      () => pickWithExternalTileLayer(
+        layer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined,
+        async () => ({ expressId: 777, modelIndex: 1, worldXYZ: { x: 0, y: 0, z: 5 } }),
+      ),
+      /GPU mapAsync device fault/,
+      'failed external readback must reject rather than returning a farther native hit',
+    );
+
+    // After a rejected mapAsync, inFlight lock and temp rect readback bytes are released cleanly so subsequent picks succeed.
+    shouldFailMap = false;
+    const recovered = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(recovered?.expressId, 321);
+    layer.destroy();
+  });
 });

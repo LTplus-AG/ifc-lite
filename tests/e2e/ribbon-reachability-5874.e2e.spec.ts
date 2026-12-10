@@ -128,10 +128,12 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     contentType: 'image/png',
   });
   // #6587: Upload to Cesium ion stays reachable via File -> More formats and
-  // dispatches to the real selected-model upload dialog via the outside dialog host.
+  // dispatches to the real selected-model upload dialog via the outside dialog host,
+  // returning keyboard focus to the More formats launcher on Escape.
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await page.getByRole('tabpanel', { name: 'File', exact: true })
-    .getByRole('button', { name: 'More formats', exact: true }).click();
+  const moreFormatsButton = page.getByRole('tabpanel', { name: 'File', exact: true })
+    .getByRole('button', { name: 'More formats', exact: true });
+  await moreFormatsButton.click();
   await page.getByRole('menuitem', { name: 'Upload to Cesium ion', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Upload to Cesium ion', exact: true });
   await expect(dialog).toBeVisible();
@@ -142,9 +144,9 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     body: await dialog.screenshot(),
     contentType: 'image/png',
   });
-  // The footer Close and top-right close icon share the same accessible name.
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
+  await expect(moreFormatsButton).toBeFocused();
   // Verify menu-grouped Walk from point (#12224), Views, and Structural (#10604) commands stay reachable.
   await page.getByRole('tab', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Walk navigation options', exact: true }).click();

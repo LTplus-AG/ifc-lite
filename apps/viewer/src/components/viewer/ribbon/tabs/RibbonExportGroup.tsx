@@ -13,7 +13,7 @@
  * so the dialog outlives menu dismissal and restores focus cleanly.
  */
 
-import React from 'react';
+import React, { useRef } from 'react';
 import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -121,6 +121,8 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
     commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands('ribbon');
   const { runExport, dialog: menuExportDialog } = useExportRunner('ribbon');
+  const ifcOptionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreFormatsTriggerRef = useRef<HTMLButtonElement>(null);
   const empty = useViewerStore(isViewerEmpty);
   const folded = empty && commands.every((resolved) => resolved.disabled);
 
@@ -129,7 +131,10 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
   const ifcVariants = commands.filter((item) => IFC_VARIANT_IDS.has(item.command.id));
   const moreCommands = commands.filter((item) => !DIRECT_IDS.has(item.command.id));
 
-  const renderMenuExportItem = (resolved: ResolvedExportCommand) => {
+  const renderMenuExportItem = (
+    resolved: ResolvedExportCommand,
+    triggerRef: React.RefObject<HTMLButtonElement | null>,
+  ) => {
     const { command, disabled, disabledReasonKey } = resolved;
     const Icon = icons[command.id];
     const reason = disabled ? t(disabledReasonKey ?? command.tooltipKey) : undefined;
@@ -145,7 +150,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
             event.preventDefault();
             return;
           }
-          if (command.kind === 'dialog') runExport({ id: command.id });
+          if (command.kind === 'dialog') runExport({ id: command.id }, triggerRef.current);
           else if (command.kind === 'action') runExportAction(command.action);
         }}
       >
@@ -173,11 +178,11 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
       {!folded && (
         <>
           {ifcPrimary && (
-            <div className="inline-flex h-11 items-center">
+            <div className="inline-flex h-11 items-center rounded-md">
               <RibbonExportButton
                 {...ifcPrimary}
                 icons={icons}
-                className={ifcVariants.length > 0 ? 'rounded-r-none' : undefined}
+                className={ifcVariants.length > 0 ? 'min-w-10 rounded-r-none pr-1' : undefined}
                 onExportCsv={(type) => void handleExportCSV(type)}
                 onRunAction={runExportAction}
               />
@@ -187,21 +192,24 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
                     <TooltipTrigger asChild>
                       <DropdownMenuTrigger asChild>
                         <Button
+                          ref={ifcOptionsTriggerRef}
                           variant="ghost"
                           size="sm"
                           aria-label={t('ribbon.file.ifcOptionsAriaLabel')}
                           data-ribbon-content-source="export"
                           data-ribbon-content-id="ifc-variants"
-                          className="h-11 w-6 shrink-0 rounded-l-none rounded-r-md px-0 text-muted-foreground hover:text-foreground"
+                          className="h-11 w-6 shrink-0 rounded-l-none rounded-r-md border-l border-divider/60 px-0 text-muted-foreground hover:text-foreground"
                         >
                           <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                         </Button>
                       </DropdownMenuTrigger>
                     </TooltipTrigger>
-                    <TooltipContent>{t('ribbon.file.ifcOptionsAriaLabel')}</TooltipContent>
+                    <TooltipContent side="bottom" className="pointer-events-none">
+                      {t('ribbon.file.ifcOptionsAriaLabel')}
+                    </TooltipContent>
                   </Tooltip>
                   <DropdownMenuContent align="start">
-                    {ifcVariants.map(renderMenuExportItem)}
+                    {ifcVariants.map((item) => renderMenuExportItem(item, ifcOptionsTriggerRef))}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -230,6 +238,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <RibbonContentLargeButton
+                  ref={moreFormatsTriggerRef}
                   icon={MoreHorizontal}
                   contentLabel={t('ribbon.file.moreFormats')}
                   contentSource="export"
@@ -240,7 +249,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
                 />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64">
-                {moreCommands.map(renderMenuExportItem)}
+                {moreCommands.map((item) => renderMenuExportItem(item, moreFormatsTriggerRef))}
                 {extensionExporters.length > 0 && (
                   <>
                     {moreCommands.length > 0 && <DropdownMenuSeparator />}

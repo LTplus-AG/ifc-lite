@@ -37,6 +37,8 @@ const TOAST = new URL('../../components/ui/toast.tsx', import.meta.url).pathname
 /** The toast's dismiss button: transparent, so its ring sits on the toast's own fill. */
 const TOAST_DISMISS_CLASS = extractFirstStringLiteralAfter(TOAST, "aria-label={t('viewerShell.toast.dismiss')}");
 const SWITCH_CLASS = extractFirstStringLiteralAfter(new URL('../../components/ui/switch.tsx', import.meta.url).pathname, '<SwitchPrimitives.Root');
+const RIBBON_PRIMITIVES = new URL('../../components/viewer/ribbon/primitives.tsx', import.meta.url).pathname;
+const RIBBON_ACTIVE_CLASS = extractFirstStringLiteralAfter(RIBBON_PRIMITIVES, 'export const RIBBON_ACTIVE_CLASS =');
 /** Controls whose fill (or size) hides an inset ink ring; each carries id="b". */
 const FILLED_CONTROLS: ReadonlyArray<[string, string]> = [
   ['a bg-primary button', '<button id="b" class="bg-primary text-primary-foreground px-4 py-2">Go</button>'],
@@ -60,8 +62,12 @@ function focusRing(theme: Theme, html: string) {
         const d = ctx.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: 1 }; };
       let up = el.parentElement;
       while (up && getComputedStyle(up).backgroundColor === 'rgba(0, 0, 0, 0)') up = up.parentElement;
+      const behindCss = getComputedStyle(up || document.body).backgroundColor;
+      const composite = (fg, bg) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
+        ctx.fillStyle = fg; ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: 1 }; };
       return { focused: document.activeElement === el, offset: parseFloat(cs.outlineOffset), width: parseFloat(cs.outlineWidth),
-        outline: rgb(cs.outlineColor), fill: rgb(cs.backgroundColor), behind: rgb(getComputedStyle(up || document.body).backgroundColor) };
+        outline: rgb(cs.outlineColor), fill: composite(cs.backgroundColor, behindCss), behind: rgb(behindCss) };
     })()`) as Promise<{ focused: boolean; offset: number; width: number; outline: Rgba; fill: Rgba; behind: Rgba }>;
   });
 }
@@ -117,14 +123,14 @@ describe('IFClite shell tokens: text 4.5:1, controls and focus 3:1', () => {
         (page) => page.evaluate(`['drop', 'cm'].map((id) => getComputedStyle(document.getElementById(id)).outlineOffset)`) as Promise<string[]>);
       assert.deepEqual(offsets, ['0px', '0px']);
     });
-    it(`a pressed tool in the ribbon band draws its ring inside, in paper, so the band's overflow cannot clip it, in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
+    it(`a pressed tool in the ribbon band draws its ring inside with AA contrast so the band's overflow cannot clip it, in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ring = await focusRing(theme,
-        `<div class="shell-ribbon-band bg-panel overflow-x-auto overflow-y-hidden"><div class="flex h-12 items-stretch px-1"><button id="b" aria-pressed="true" class="bg-foreground text-background px-2">Select</button></div></div>`);
+        `<div class="shell-ribbon-band bg-panel overflow-x-auto overflow-y-hidden"><div class="flex h-12 items-stretch px-1"><button id="b" aria-pressed="true" class="${RIBBON_ACTIVE_CLASS} px-2">Select</button></div></div>`);
       assert.ok(ring.focused);
       assert.ok(ring.width >= 2, `ring width ${ring.width}px`);
       assert.ok(ring.offset <= -ring.width, `ring offset ${ring.offset}px keeps the whole ring inside the button`);
       const ratio = contrastRatio(ring.outline, ring.fill);
-      assert.ok(ratio >= WCAG_AA_LARGE_TEXT, `paper ring on the ink fill in ${theme}: ${ratio.toFixed(2)}:1`);
+      assert.ok(ratio >= WCAG_AA_LARGE_TEXT, `focus ring on pressed ribbon tool in ${theme}: ${ratio.toFixed(2)}:1`);
     });
     it(`the error toast's dismiss button shows its focus ring on the toast's ink fill in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       // The error row as toast.tsx renders it: an ink fill marked data-ink-surface.

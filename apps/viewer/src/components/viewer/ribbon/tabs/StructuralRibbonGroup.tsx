@@ -100,8 +100,10 @@ export function StructuralRibbonGroup() {
             contentId="view:structural-menu"
             aria-label={t('ribbon.view.structuralGroup')}
             tooltip={t('ribbon.view.structuralMenuTooltip')}
-            active={mode !== 'both'}
             hasMenu
+            badge={mode !== 'both' ? (
+              <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary ring-1 ring-background" />
+            ) : undefined}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64">
@@ -111,7 +113,7 @@ export function StructuralRibbonGroup() {
               aria-disabled={deriveReason ? true : undefined}
               data-unavailable-reason={deriveReason ?? undefined}
               title={deriveReason ? t(deriveReason) : t('ribbon.view.structural.deriveTooltip')}
-              className={deriveReason ? 'flex-col items-start gap-0.5 text-xs opacity-50' : 'gap-2 text-xs'}
+              className={deriveReason ? 'flex-col items-start gap-0.5 text-xs' : 'gap-2 text-xs'}
               onSelect={(event) => {
                 if (deriveReason) {
                   event.preventDefault();
@@ -123,7 +125,7 @@ export function StructuralRibbonGroup() {
                 });
               }}
             >
-              <span className="flex items-center gap-2">
+              <span className={deriveReason ? 'flex items-center gap-2 opacity-50' : 'flex items-center gap-2'}>
                 <StructuralDerive className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span>{t(deriveCommand.ribbonLabelKey ?? deriveCommand.labelKey)}</span>
               </span>
@@ -145,7 +147,7 @@ export function StructuralRibbonGroup() {
                     aria-disabled={reason ? true : undefined}
                     data-unavailable-reason={reason ?? undefined}
                     title={reason ? t(reason) : command.ribbonTooltipKey ? t(command.ribbonTooltipKey) : undefined}
-                    className={reason ? 'flex-col items-start gap-0.5 text-xs opacity-50' : 'gap-2 text-xs'}
+                    className={reason ? 'flex-col items-start gap-0.5 text-xs' : 'gap-2 text-xs'}
                     onSelect={(event) => {
                       if (reason) {
                         event.preventDefault();
@@ -154,7 +156,7 @@ export function StructuralRibbonGroup() {
                       runSurfaceCommand(command, { surface: 'ribbon' });
                     }}
                   >
-                    <span className="flex items-center gap-2">
+                    <span className={reason ? 'flex items-center gap-2 opacity-50' : 'flex items-center gap-2'}>
                       <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <span>{t(command.ribbonLabelKey ?? command.labelKey)}</span>
                     </span>
@@ -174,7 +176,7 @@ export function StructuralRibbonGroup() {
               aria-disabled={glyphsReason ? true : undefined}
               data-unavailable-reason={glyphsReason ?? undefined}
               title={glyphsReason ? t(glyphsReason) : glyphsMasked ? t('ribbon.view.structuralGlyphsMaskedTooltip') : t('ribbon.view.structuralGlyphsTooltip')}
-              className={glyphsReason ? 'flex-col items-start gap-0.5 text-xs opacity-50' : 'gap-2 text-xs'}
+              className={glyphsReason ? 'flex-col items-start gap-0.5 text-xs' : 'gap-2 text-xs'}
               onSelect={(event) => {
                 if (glyphsReason) {
                   event.preventDefault();
@@ -183,7 +185,7 @@ export function StructuralRibbonGroup() {
                 runSurfaceCommand(glyphsCommand, { surface: 'ribbon' });
               }}
             >
-              <span className="flex items-center gap-2">
+              <span className={glyphsReason ? 'flex items-center gap-2 opacity-50' : 'flex items-center gap-2'}>
                 <StructuralSupports className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span>{t(glyphsCommand.ribbonLabelKey ?? glyphsCommand.labelKey)}</span>
               </span>

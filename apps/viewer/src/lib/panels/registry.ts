@@ -73,10 +73,10 @@ export type PanelGroup = 'coordinate' | 'check' | 'quantify' | 'publish' | 'site
 export const PANEL_GROUPS = [
   { id: 'coordinate', labelKey: 'shellChrome.panelGroups.coordinate', descriptionKey: 'shellChrome.panelGroups.coordinateSummary' },
   { id: 'check', labelKey: 'shellChrome.panelGroups.check', descriptionKey: 'shellChrome.panelGroups.checkSummary' },
-  { id: 'quantify', labelKey: 'shellChrome.panelGroups.quantify', descriptionKey: 'shellChrome.panelGroups.quantifySummary' },
+  { id: 'quantify', labelKey: 'shellChrome.panelGroups.quantify', descriptionKey: 'shellChrome.panelGroups.quantifyDescription' },
   { id: 'publish', labelKey: 'shellChrome.panelGroups.publish', descriptionKey: 'shellChrome.panelGroups.publishDescription' },
   { id: 'site', labelKey: 'shellChrome.panelGroups.site', descriptionKey: 'shellChrome.panelGroups.siteSummary' },
-  { id: 'author', labelKey: 'shellChrome.panelGroups.author', descriptionKey: 'shellChrome.panelGroups.authorSummary' },
+  { id: 'author', labelKey: 'shellChrome.panelGroups.author', descriptionKey: 'shellChrome.panelGroups.authorDescription' },
   { id: 'automate', labelKey: 'shellChrome.panelGroups.automate', descriptionKey: 'shellChrome.panelGroups.automateDescription' },
 ] as const satisfies readonly { id: PanelGroup; labelKey: TranslationKey; descriptionKey: TranslationKey }[];
 
@@ -208,7 +208,7 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   // `basketPresentationVisible` (`lib/panels/bottom-panels.ts`), unchanged
   // from the floating dock so saved views and their transitions are
   // unaffected. APPENDED so the frozen Alt+1..0 mapping stays intact (no Alt
-  // shortcut). Entry points: the status bar and the ribbon's Present button.
+  // shortcut). Entry points: View -> Presentation and the rail Panels directory.
   { id: 'presentation', titleKey: 'workspacePanels.panel.presentation', Icon: Presentation, group: 'publish', region: 'bottom', prefersWide: true },
   // Active model edits and their undoable operations (#5902). Appended so
   // existing Alt+digit panel shortcuts remain stable.

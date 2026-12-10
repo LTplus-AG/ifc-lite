@@ -66,9 +66,7 @@ export const pack12En = {
   'shellChrome.panelGroups.publishDescription': 'Prepare 2D drawings, PDF documents, presentations, renders, and surface styles.',
   'shellChrome.panelGroups.coordinateSummary': 'Model structure, properties, triage, layers, and shared sources.',
   'shellChrome.panelGroups.checkSummary': 'Clashes, validation, IDS authoring, issues, model comparison, and lenses.',
-  'shellChrome.panelGroups.quantifySummary': 'Lists, measurements, charts, 4D schedule, location zones, and 5D cost.',
   'shellChrome.panelGroups.siteSummary': 'Sun and sky environment, point clouds, placement, and sensor telemetry.',
-  'shellChrome.panelGroups.authorSummary': 'Model inspector, change sets, and edit history.',
   'shellChrome.panelGroups.browse': 'Browse panels',
   'shellChrome.panelGroups.noPointCloud': 'Load a point cloud to use its display and deviation controls.',
   // ActivityBar.tsx

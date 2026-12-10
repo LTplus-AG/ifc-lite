@@ -56,12 +56,12 @@ export function HomeTab() {
           active={activeTool === 'select'}
           {...tourAnchor(toolAnchor('select'))}
         />
-        <div className="inline-flex h-11 items-center">
+        <div className="inline-flex h-11 items-center rounded-md">
           <RibbonCommandLargeButton
             commandId="tool:walk"
             icon={Walk}
             active={activeTool === 'walk' || pickingWalkStart}
-            className={walkFromPointAvailable ? 'rounded-r-none' : undefined}
+            className={walkFromPointAvailable ? 'min-w-10 rounded-r-none pr-1' : undefined}
             {...tourAnchor(toolAnchor('walk'))}
           />
           {walkFromPointAvailable && (
@@ -76,7 +76,7 @@ export function HomeTab() {
                       data-ribbon-content-source="registered"
                       data-ribbon-content-id="tool:walk-menu"
                       className={cn(
-                        'h-11 w-6 shrink-0 rounded-l-none rounded-r-md px-0 text-muted-foreground hover:text-foreground',
+                        'h-11 w-6 shrink-0 rounded-l-none rounded-r-md border-l border-divider/60 px-0 text-muted-foreground hover:text-foreground',
                         pickingWalkStart && RIBBON_ACTIVE_CLASS,
                       )}
                     >
@@ -84,7 +84,9 @@ export function HomeTab() {
                     </Button>
                   </DropdownMenuTrigger>
                 </TooltipTrigger>
-                <TooltipContent>{t('ribbon.home.walkOptionsAriaLabel')}</TooltipContent>
+                <TooltipContent side="bottom" className="pointer-events-none">
+                  {t('ribbon.home.walkOptionsAriaLabel')}
+                </TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem

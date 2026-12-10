@@ -100,7 +100,7 @@ export function MobileBottomSheet({
     };
   }, [defaultFraction]);
 
-  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const sheet = sheetRef.current;
     if (!sheet) return;
@@ -109,7 +109,7 @@ export function MobileBottomSheet({
     capturePointer(e.currentTarget, e.pointerId);
   }, []);
 
-  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     const dy = e.clientY - dragRef.current.startY;
@@ -118,7 +118,7 @@ export function MobileBottomSheet({
     sheet.style.height = `${newHeight}px`;
   }, [getSnapPoints]);
 
-  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     dragRef.current.active = false;
@@ -206,17 +206,17 @@ export function MobileBottomSheet({
       }}
     >
       {/* Drag affordance — generously sized for touch */}
-      <div
-        className={pane ? 'hidden' : 'grid place-items-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none'}
+      <button
+        type="button"
+        className={pane ? 'hidden' : 'grid w-full place-items-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none bg-transparent border-0'}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        role="button"
         aria-label={t('shellChrome.layout.dragToResizeAriaLabel')}
       >
-        <div className="w-10 h-1.5 rounded-full bg-muted-foreground/40" />
-      </div>
+        <span className="w-10 h-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+      </button>
       <MobilePanelHeader title={title} onClose={onClose} className={pane ? 'pt-2 border-b' : undefined} />
       <div data-mobile-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain border-t">
         {children}

@@ -294,35 +294,43 @@ function DropZone({
   const { t } = useTranslation(); const [hover, setHover] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <label
-      onDragOver={(e) => { e.preventDefault(); setHover(true); }}
+    // HTML5 file dropzone wraps the accessible file <label>/<input>; drag/drop events require a container handler.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <section
+      aria-label={t('mcp.mcpPlayground.dropHint')}
+      onDragOver={(e) => { if (disabled) return; e.preventDefault(); setHover(true); }}
       onDragLeave={() => setHover(false)}
       onDrop={(e) => {
         e.preventDefault();
         setHover(false);
+        if (disabled) return;
         const f = e.dataTransfer.files[0];
         if (f && /\.ifc(zip)?$/i.test(f.name)) onFile(f);
       }}
-      className={cn(
-        'flex cursor-pointer flex-col items-center gap-1 rounded-md border-2 border-dashed px-3 py-4 text-center transition-colors',
-        hover ? 'border-[#d6ff3f]/60 bg-[#d6ff3f]/10' : 'border-white/15 hover:border-white/25',
-        disabled && 'pointer-events-none opacity-40',
-      )}
-      style={{ color: PAPER_DIM }}
     >
-      <Upload size={14} />
-      <span className="text-xs">{t('mcp.mcpPlayground.dropHint')}</span>
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".ifc,.ifczip"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onFile(f);
-        }}
-      />
-    </label>
+      <label
+        className={cn(
+          'flex cursor-pointer flex-col items-center gap-1 rounded-md border-2 border-dashed px-3 py-4 text-center transition-colors',
+          hover ? 'border-[#d6ff3f]/60 bg-[#d6ff3f]/10' : 'border-white/15 hover:border-white/25',
+          disabled && 'pointer-events-none opacity-40',
+        )}
+        style={{ color: PAPER_DIM }}
+      >
+        <Upload size={14} />
+        <span className="text-xs">{t('mcp.mcpPlayground.dropHint')}</span>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".ifc,.ifczip"
+          className="hidden"
+          disabled={disabled}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onFile(f);
+          }}
+        />
+      </label>
+    </section>
   );
 }
 

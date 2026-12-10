@@ -1,0 +1,141 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Behavioral accessibility coverage for the viewer jsx-a11y burn-down (W1-16a):
+ * native semantic elements replacing ARIA role stand-ins (<output>, <section>),
+ * combobox aria-controls linkage, heading children, and mount-focus callback
+ * refs replacing JSX autoFocus.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { render, cleanup, press } from '@/test/render';
+import { ComboInput } from '../ui/combo-input';
+import { AlertTitle } from '../ui/alert';
+import { EmptyState } from '../ui/empty-state';
+import { FloatingPanel } from './dock/FloatingPanel';
+import { LocationMapSearchBar } from './properties/location-map-search';
+import { HudHint } from '../viewport-ui/hud/HudHint';
+import { HudChip } from '../viewport-ui/hud/HudChip';
+import { HudValueField } from '../viewport-ui/hud/HudValueField';
+
+afterEach(cleanup);
+
+it('status announcements render as native <output> live regions instead of role="status" divs', () => {
+  const container = render(
+    <>
+      <HudHint>Click a face</HudHint>
+      <HudChip as="output">Basemap unavailable</HudChip>
+      <EmptyState as="output" icon={<span />} title="No topics" />
+    </>,
+  );
+  const outputs = [...container.querySelectorAll('output')];
+  assert.equal(outputs.length, 3, 'all three status regions render as native <output>');
+  assert.equal(outputs[0].textContent, 'Click a face');
+  assert.equal(outputs[1].textContent, 'Basemap unavailable');
+  assert.equal(outputs[1].getAttribute('aria-live'), 'polite');
+  assert.equal(outputs[2].textContent, 'No topics');
+  assert.equal(container.querySelector('[role="status"]'), null, 'no fallback role="status" elements');
+});
+
+it('ComboInput wires aria-controls to its portaled listbox and navigates options via keyboard', () => {
+  let committed = '';
+  const container = render(
+    <ComboInput
+      value=""
+      onChange={(next) => { committed = next; }}
+      options={['IfcWall', 'IfcSlab', 'IfcBeam']}
+      aria-label="IFC type"
+    />,
+  );
+  const input = container.querySelector<HTMLInputElement>('[role="combobox"]');
+  assert.ok(input, 'combobox input rendered');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(input.getAttribute('aria-controls'), null);
+
+  act(() => {
+    input.focus();
+  });
+
+  const listbox = document.body.querySelector<HTMLElement>('[role="listbox"]');
+  assert.ok(listbox, 'portaled listbox opened on focus');
+  assert.ok(listbox.id.length > 0, 'listbox has a generated id');
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(input.getAttribute('aria-controls'), listbox.id, 'combobox aria-controls references listbox id');
+
+  press(input, 'ArrowDown');
+  const options = [...listbox.querySelectorAll<HTMLElement>('[role="option"]')];
+  assert.equal(options[1].getAttribute('aria-selected'), 'true', 'ArrowDown advances option highlight');
+
+  press(input, 'Enter');
+  assert.equal(committed, 'IfcSlab', 'Enter commits highlighted option');
+  assert.equal(input.getAttribute('aria-controls'), null, 'aria-controls clears once listbox closes');
+});
+
+it('HudValueField and LocationMapSearchBar focus on mount via callback ref without HTML autoFocus', () => {
+  const fieldContainer = render(
+    <HudValueField value={12} onChange={() => {}} aria-label="Offset" />,
+  );
+  const spinbutton = fieldContainer.querySelector<HTMLElement>('[role="spinbutton"]');
+  assert.ok(spinbutton, 'spinbutton rendered in display mode');
+
+  press(spinbutton, 'Enter');
+  const fieldInput = fieldContainer.querySelector<HTMLInputElement>('input');
+  assert.ok(fieldInput, 'Enter switches field to edit input');
+  assert.equal(document.activeElement, fieldInput, 'mount-focus callback ref focuses HudValueField input');
+  assert.equal(fieldInput.hasAttribute('autofocus'), false, 'HudValueField omits HTML autofocus');
+
+  let closed = false;
+  const searchContainer = render(
+    <LocationMapSearchBar
+      query=""
+      onQueryChange={() => {}}
+      results={[]}
+      onResultsChange={() => {}}
+      loading={false}
+      placeholder="Search address"
+      onSelect={() => {}}
+      onClose={() => { closed = true; }}
+    />,
+  );
+  const searchInput = searchContainer.querySelector<HTMLInputElement>('input[aria-label="Search address"]');
+  assert.ok(searchInput, 'location search input rendered');
+  assert.equal(document.activeElement, searchInput, 'mount-focus callback ref focuses LocationMapSearchBar input');
+  assert.equal(searchInput.hasAttribute('autofocus'), false, 'LocationMapSearchBar omits HTML autofocus');
+
+  press(searchInput, 'Escape');
+  assert.equal(closed, true, 'Escape closes the search bar');
+});
+
+it('FloatingPanel renders a named <section> landmark and AlertTitle renders heading children', () => {
+  const container = render(
+    <>
+      <AlertTitle>Connection notice</AlertTitle>
+      <FloatingPanel
+        panel={{ id: 'properties', snap: 'free', x: 10, y: 10, w: 320, h: 240 }}
+        title="Properties"
+        zIndex={10}
+        bounds={{ left: 0, top: 0, right: 800, bottom: 600 }}
+        area={{ width: 800, height: 600, top: 0 }}
+        onRect={() => {}}
+        onSnap={() => {}}
+        onFocus={() => {}}
+        onDock={() => {}}
+        onClose={() => {}}
+      >
+        <div>Body</div>
+      </FloatingPanel>
+    </>,
+  );
+
+  const heading = container.querySelector('h5');
+  assert.ok(heading, 'AlertTitle renders an h5 heading');
+  assert.equal(heading.textContent, 'Connection notice');
+
+  const section = container.querySelector('section[aria-label="Properties"]');
+  assert.ok(section, 'FloatingPanel renders as a named <section> landmark');
+});

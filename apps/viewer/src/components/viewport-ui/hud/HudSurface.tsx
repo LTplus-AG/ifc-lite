@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { forwardRef, type HTMLAttributes } from 'react';
+import { forwardRef, type HTMLAttributes, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
@@ -18,16 +18,20 @@ import { cn } from '@/lib/utils';
  * where controls opt back into pointer events — set here, once, rather than
  * by every consumer.
  */
-export const HudSurface = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div
-      ref={ref}
-      className={cn(
-        'pointer-events-auto rounded-md border border-border bg-popover/[.94] text-popover-foreground backdrop-blur-md shadow-md',
-        className,
-      )}
-      {...props}
-    />
-  ),
+export interface HudSurfaceProps extends HTMLAttributes<HTMLElement> {
+  as?: 'div' | 'output';
+}
+
+export const HudSurface = forwardRef<HTMLElement, HudSurfaceProps>(
+  ({ as = 'div', className, ...props }, ref) => {
+    const classes = cn(
+      'pointer-events-auto rounded-md border border-border bg-popover/[.94] text-popover-foreground backdrop-blur-md shadow-md',
+      className,
+    );
+    if (as === 'output') {
+      return <output ref={ref as Ref<HTMLOutputElement>} className={classes} {...props} />;
+    }
+    return <div ref={ref as Ref<HTMLDivElement>} className={classes} {...props} />;
+  },
 );
 HudSurface.displayName = 'HudSurface';

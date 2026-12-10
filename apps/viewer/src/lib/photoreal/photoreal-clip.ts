@@ -127,15 +127,15 @@ export function resolvePhotorealClipPlanes(frame: ClipFrame, bounds: ClipBounds 
 
 function sectionKey(p: SectionPlane | undefined): string {
   if (!p?.enabled) return '';
-  const n = p.normal ? `${p.normal[0].toFixed(5)},${p.normal[1].toFixed(5)},${p.normal[2].toFixed(5)}` : '';
-  return `${p.axis}:${p.position.toFixed(4)}:${p.flipped ? 1 : 0}:${n}:${p.distance?.toFixed(5) ?? ''}:${p.min?.toFixed(4) ?? ''}:${p.max?.toFixed(4) ?? ''}`;
+  const n = p.normal ? `${p.normal[0]},${p.normal[1]},${p.normal[2]}` : '';
+  return `${p.axis}:${p.position}:${p.flipped ? 1 : 0}:${n}:${p.distance ?? ''}:${p.min ?? ''}:${p.max ?? ''}`;
 }
 
 /** Cheap per-frame fingerprint of every active clip volume on `frame`. */
 export function photorealClipKey(frame: ClipFrame): string {
   const parts: string[] = [];
   if (frame.sectionPlane?.enabled) parts.push(`s=${sectionKey(frame.sectionPlane)}`);
-  else if (frame.terrainClipY !== undefined) parts.push(`t=${frame.terrainClipY.toFixed(5)}`);
+  else if (frame.terrainClipY !== undefined) parts.push(`t=${frame.terrainClipY}`);
   if (frame.extraSectionPlanes?.length) {
     for (const p of frame.extraSectionPlanes) {
       if (p.enabled) parts.push(`e=${sectionKey(p)}`);
@@ -143,15 +143,26 @@ export function photorealClipKey(frame: ClipFrame): string {
   }
   if (frame.clipBox?.enabled) {
     const b = frame.clipBox;
-    parts.push(`b=${b.min.map((v) => v.toFixed(4)).join(',')}|${b.max.map((v) => v.toFixed(4)).join(',')}`);
+    parts.push(`b=${b.min.join(',')}|${b.max.join(',')}`);
   }
-  if (parts.length > 0 && frame.buildingRotation) parts.push(`r=${frame.buildingRotation.toFixed(6)}`);
+  if (parts.length > 0 && frame.buildingRotation) parts.push(`r=${frame.buildingRotation}`);
   return parts.join(';');
 }
 
 interface ClipVertex {
   x: number; y: number; z: number;
   nx: number; ny: number; nz: number;
+}
+
+/** Test the coordinates the tracer receives after narrowing to f32. */
+function hasClippedArea(a: ClipVertex, b: ClipVertex, c: ClipVertex): boolean {
+  const ux = Math.fround(b.x) - Math.fround(a.x);
+  const uy = Math.fround(b.y) - Math.fround(a.y);
+  const uz = Math.fround(b.z) - Math.fround(a.z);
+  const vx = Math.fround(c.x) - Math.fround(a.x);
+  const vy = Math.fround(c.y) - Math.fround(a.y);
+  const vz = Math.fround(c.z) - Math.fround(a.z);
+  return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) > 0;
 }
 
 function clipPolyAgainstPlane(
@@ -262,12 +273,14 @@ export function clipGroupByPlanes(
       poly = clipPolyAgainstPlane(poly, lp.nx, lp.ny, lp.nz, lp.d);
     }
     if (poly.length < 3) continue;
-    const base = pushVert(poly[0].x, poly[0].y, poly[0].z, poly[0].nx, poly[0].ny, poly[0].nz);
-    for (let k = 1; k < poly.length; k++) {
-      pushVert(poly[k].x, poly[k].y, poly[k].z, poly[k].nx, poly[k].ny, poly[k].nz);
-    }
+    const vertexIndices: (number | undefined)[] = [];
+    const indexOf = (i: number): number => {
+      const v = poly[i];
+      return vertexIndices[i] ??= pushVert(v.x, v.y, v.z, v.nx, v.ny, v.nz);
+    };
     for (let k = 1; k + 1 < poly.length; k++) {
-      outIdx.push(base, base + k, base + k + 1);
+      if (!hasClippedArea(poly[0], poly[k], poly[k + 1])) continue;
+      outIdx.push(indexOf(0), indexOf(k), indexOf(k + 1));
     }
   }
 

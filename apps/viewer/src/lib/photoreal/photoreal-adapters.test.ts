@@ -295,6 +295,15 @@ describe('collectPhotorealScene', () => {
     assert.equal(empty.bounds, null);
   });
 
+  it('drops a triangle clipped down to an edge (#13025)', () => {
+    const tri = triangle(1, [0, 0, 0], grey, { positions: new Float32Array([0, 0, 0, 0, 1, 0, 1, 0, 0]) });
+    const result = collectPhotorealScene(sourceOf([tri]), { clipPlanes: [{ normal: [1, 0, 0], distance: 0 }] });
+    assert.equal(result.triangles, 0);
+    assert.equal(result.pieces, 0, 'the session reports an empty view');
+    assert.deepEqual(result.groups, []);
+    assert.equal(result.bounds, null);
+  });
+
   it('applies colour overrides to flat meshes and splits overridden entities out of merged batches (#12386)', () => {
     const flat = triangle(1, [0, 0, 0], grey);
     const merged: MeshData = {

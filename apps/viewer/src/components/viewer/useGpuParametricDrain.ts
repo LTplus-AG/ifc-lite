@@ -35,6 +35,7 @@ import {
   destroyGpuDispatchHandle,
   dropPendingGpuParametricTerminal,
   filterCpuReplacedBuckets,
+  findUndecodedIfgpEntityIds,
   triggerCpuFallbackRemesh,
 } from './gpu-parametric-fallback.js';
 import { captureCameraFit, unionBounds, userMovedCamera, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
@@ -176,14 +177,16 @@ export function subscribeGpuParametricDrain(
           }
           const adoptedIds: number[] = [];
           const failedIds: number[] = [];
+          const cpuReplaced = getGpuParametricCpuReplacedEntityIds(item.modelId);
           let deviceChanged = false;
           try {
             // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
-            // Skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
-            const buckets = filterCpuReplacedBuckets(
-              mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset }),
-              getGpuParametricCpuReplacedEntityIds(item.modelId),
-            );
+            // Detect unknown-kind/skipped records so they fall back to CPU remesh instead of draining as success,
+            // and skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
+            const rawBuckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
+            const undecoded = findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, rawBuckets, cpuReplaced);
+            if (undecoded.length > 0) failedIds.push(...undecoded);
+            const buckets = filterCpuReplacedBuckets(rawBuckets, cpuReplaced);
             for (const bucket of buckets) {
               const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
               if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
@@ -237,6 +240,10 @@ export function subscribeGpuParametricDrain(
             }
           } catch (err) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
+            const adoptedSet = new Set(adoptedIds);
+            for (const gid of findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, [], cpuReplaced)) {
+              if (!adoptedSet.has(gid)) failedIds.push(gid);
+            }
           } finally {
             const genLive = genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
             const current = !disposed && ownerToken === activeDrainOwner && genLive;

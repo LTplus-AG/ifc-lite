@@ -1083,4 +1083,52 @@ describe('gpuParametricQueue', () => {
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(hasPendingGpuParametricBlobs(), false, 'stale drain must not requeue waiting blobs after recovery replay took ownership');
   });
+
+  it('routes unknown-kind IFGP records to CPU fallback failure tracking instead of draining as success (#13182)', async (t) => {
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial, true));
+    discardGpuParametricBlobs();
+    useViewerStore.setState(fixtureModels(fixtureModel('m1', { idOffset: 100 })));
+
+    // IFGP v1 blob with 1 record carrying an unknown kind (99) for local entity #42 (globalId 142).
+    const unknownKindBlob = new ArrayBuffer(12 + 124 + 16);
+    const dv = new DataView(unknownKindBlob);
+    dv.setUint32(0, 0x5047_4649, true);
+    dv.setUint32(4, 1, true);
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12, 99, true); // unknown kind
+    dv.setUint32(12 + 4, 42, true); // local entityId = 42
+    dv.setUint32(12 + 120, 16, true); // payloadLen = 16
+    enqueueGpuParametricBlobs('m1', [unknownKindBlob], gpuParametricGeneration());
+
+    const fakeDev = { limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 } };
+    const params: MutableRefObject<GpuParametricDrainParams> = {
+      current: {
+        rendererRef: {
+          current: {
+            getGPUDevice: () => fakeDev,
+            getPipeline: () => ({}),
+            isGpuTessellationEnabled: () => true,
+            getGpuTessellator: () => Promise.resolve({}),
+            getScene: () => ({ getBounds: () => null }),
+            requestRender: () => {},
+          } as unknown as Renderer,
+        },
+        isInitialized: true,
+        gpuRecoveryEpoch: 0,
+        modelIdToIndex: new Map([['m1', 0]]),
+        modelIdToOffset: new Map([['m1', 100]]),
+        cameraFittedRef: { current: false },
+        cameraSnapshotRef: { current: null },
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } } },
+        lastFitPolicyKindRef: { current: null },
+      },
+    };
+    const dispose = subscribeGpuParametricDrain(params, { current: null });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(hasFailedGpuParametricEntities('m1'), true, 'unknown-kind IFGP entity must be recorded as failed instead of silent success');
+    assert.equal(getGpuParametricFailedEntityIds('m1')?.has(142), true, 'global entityId 142 is flagged for CPU fallback');
+    assert.equal(getGpuParametricEntityIds('m1'), undefined);
+    dispose();
+  });
 });

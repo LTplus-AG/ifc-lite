@@ -28,6 +28,39 @@ export function destroyGpuDispatchHandle(h: GpuDispatchHandle): void {
   if (h.fallbackBuffer) { h.fallbackBuffer.destroy(); h.fallbackBuffer = null; }
 }
 
+/**
+ * Identify global entity IDs present in an `IFGP` blob whose record(s) were skipped by the decoder
+ * (e.g. unknown kind or short/truncated payload) so they fall back to CPU remesh instead of draining as success (#13182).
+ */
+export function findUndecodedIfgpEntityIds(
+  bytes: ArrayBuffer,
+  modelId: string,
+  models: ReturnType<typeof useViewerStore.getState>['models'],
+  rawBuckets: readonly DecodedGpuParametricBucket[],
+  cpuReplaced: ReadonlySet<number> | undefined,
+): number[] {
+  const localIds = extractIfgpLocalEntityIds(bytes);
+  if (localIds.length === 0) return [];
+  const expected = new Map<number, number>();
+  for (const localId of localIds) {
+    const gid = toGlobalIdFromModels(models, modelId, localId);
+    expected.set(gid, (expected.get(gid) ?? 0) + 1);
+  }
+  const decoded = new Map<number, number>();
+  const bump = (items: readonly { readonly entityId: number }[]) => {
+    for (const it of items) decoded.set(it.entityId, (decoded.get(it.entityId) ?? 0) + 1);
+  };
+  for (const b of rawBuckets) {
+    bump(b.parametric); bump(b.arbitrary); bump(b.sweptDisk); bump(b.revolved); bump(b.surfaceSweep);
+  }
+  const missing: number[] = [];
+  for (const [gid, count] of expected) {
+    if (cpuReplaced?.has(gid)) continue;
+    if ((decoded.get(gid) ?? 0) < count) missing.push(gid);
+  }
+  return missing;
+}
+
 /** Exclude entities already replaced by CPU fallback meshes so device-recovery replay never duplicates them. */
 export function filterCpuReplacedBuckets(
   buckets: readonly DecodedGpuParametricBucket[],

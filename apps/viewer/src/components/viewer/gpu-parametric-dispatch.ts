@@ -50,8 +50,8 @@ export function extractIfgpLocalEntityIds(bytes: ArrayBuffer): number[] {
   for (let i = 0; i < count && off + 124 <= dv.byteLength; i++) {
     const localId = dv.getUint32(off + 4, true);
     const next = off + 124 + dv.getUint32(off + 120, true);
-    if (next > dv.byteLength) break;
     out.push(localId);
+    if (next > dv.byteLength) break;
     off = next;
   }
   return out;

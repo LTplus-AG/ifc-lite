@@ -13,7 +13,7 @@
 
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
+import { ComplexPropertyBudget, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
@@ -75,6 +75,7 @@ export function collectPropertyAndQuantitySetMutations(
   // A shared set reached by an edit is only withheld once nothing else is
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
   const detachments = new SharedSetDetachments();
+  const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
     // A deleted entity must not cause the exporter to REMOVE anything.
@@ -180,7 +181,7 @@ export function collectPropertyAndQuantitySetMutations(
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
     // Each regenerated row and what it reuses come from one live source member, by id (#12585).
-    const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
+    const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget);
     // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.

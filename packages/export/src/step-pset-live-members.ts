@@ -18,7 +18,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet } from '@ifc-lite/data';
-import { type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
+import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -128,6 +128,7 @@ export function liveSetMembers(
   entityId: number,
   offers: ReadonlyArray<readonly [name: string, setId: number, relId?: number]>,
   sourceBase: PropertySet[] | undefined,
+  complexBudget?: ComplexPropertyBudget,
 ): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]> } {
   const live = new Map<string, LiveMember[]>();
   const unwritable = new Map<string, UnwritableMember[]>();
@@ -148,6 +149,11 @@ export function liveSetMembers(
     && typeof view.getTypeMutations === 'function'
     ? view
     : undefined;
+  let budget = complexBudget;
+  const memberRows = (setId: number, members: readonly LiveMember[]) => {
+    budget ??= ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
+    return extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView, budget);
+  };
   const sets = new Map<string, number[]>();
   for (const [name, id] of offers) {
     const ids = sets.get(name);
@@ -208,7 +214,7 @@ export function liveSetMembers(
         base ??= [...current];
         base[at] = {
           ...base[at],
-          properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView),
+          properties: memberRows(setId, members),
         };
       } else if (
         members.length > 0
@@ -220,7 +226,7 @@ export function liveSetMembers(
         base.push({
           name: setName,
           globalId: '',
-          properties: extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView),
+          properties: memberRows(setId, members),
         });
       } else {
         continue;

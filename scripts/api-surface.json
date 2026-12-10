@@ -8812,6 +8812,7 @@
     "ColumnarParser: class",
     "CompactEntityIndex: class",
     "CompactEntityIndexBuilder: class",
+    "ComplexPropertyBudget: class",
     "ComposedNode: interface",
     "ComposedNodeWithSources: interface",
     "CompressedSource: interface",

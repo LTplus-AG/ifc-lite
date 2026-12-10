@@ -120,8 +120,9 @@ function propertyRow(
  * (#12585): each record is one member as the caller reads it, edits included,
  * and its row is the one `extractPsetsFromIds` reads for such a record, listed
  * under its Name. A complex member's parts come from set `psetId`'s source
- * listing where the source set lists it there, or from `view` when either
- * the set or member was overlay-created, else the budget marker.
+ * listing where the source set lists it there, or from `view` (sharing the
+ * caller's model-scoped `complexBudget` when supplied) when either the set or
+ * member was overlay-created, else the budget marker.
  */
 export function extractPsetMemberRows(
     store: IfcDataStore,
@@ -129,6 +130,7 @@ export function extractPsetMemberRows(
     psetId: number,
     records: readonly IfcEntity[],
     view?: MetadataReadView,
+    complexBudget?: ComplexPropertyBudget,
 ): ExtractedProperty[] {
     const pset = propertyRecord(store, psetId, undefined, extractor);
     const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' && Array.isArray(pset.attributes?.[4]) ? pset.attributes[4] : [];
@@ -138,12 +140,12 @@ export function extractPsetMemberRows(
         if (ref !== null && !firstIndex.has(ref)) firstIndex.set(ref, i);
     }
     const setIsCreated = Boolean(view?.getNewEntity?.(psetId));
-    let complexBudget: ComplexPropertyBudget | undefined;
+    let budget = complexBudget;
     return records.map((record) => {
         const index = firstIndex.get(record.expressId) ?? -1;
         const useView = index < 0 && view !== undefined && (setIsCreated || Boolean(view.getNewEntity?.(record.expressId)));
         if (useView && record.type.toUpperCase() === 'IFCCOMPLEXPROPERTY') {
-            complexBudget ??= ComplexPropertyBudget.forInput(store.source?.length ?? 0);
+            budget ??= ComplexPropertyBudget.forInput(store.source?.length ?? 0);
         }
         return propertyRow(
             store,
@@ -153,7 +155,7 @@ export function extractPsetMemberRows(
             record,
             String(record.attributes?.[0] ?? ''),
             useView ? view : undefined,
-            useView ? complexBudget : undefined,
+            useView ? budget : undefined,
         );
     });
 }

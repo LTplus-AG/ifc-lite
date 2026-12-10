@@ -71,7 +71,10 @@ fn a_member_containing_the_separator_splits_the_one_way_it_can() {
 fn a_member_pointed_at_another_enumeration_is_single() {
     let members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
     let out = export(members, "EXISTING", "");
-    assert!(enumerated(&out).is_some(), "{out}");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCLABEL('EXISTING'))")) && !single(&out),
+        "{out}"
+    );
     for edit in [
         r##",{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"EnumerationReference","newValue":"#26"}"##,
         r##",{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@3","newValue":"#26"}"##,
@@ -109,7 +112,10 @@ fn a_value_of_exactly_4096_characters_splits_and_a_longer_one_is_single() {
     // Twin of `splits a value of exactly 4096 characters and writes a longer one as a single value`.
     let at = "x".repeat(4096);
     let out = export(&format!("IFCLABEL('{at}'),IFCLABEL('other')"), &at, "");
-    assert!(enumerated(&out).is_some() && !single(&out));
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains(&format!("(IFCLABEL('{at}'))")))
+            && !single(&out)
+    );
     let over = "x".repeat(4097);
     let out = export(&format!("IFCLABEL('{over}'),IFCLABEL('other')"), &over, "");
     assert!(enumerated(&out).is_none() && single(&out));
@@ -138,17 +144,33 @@ fn an_edited_date_time_or_duration_stays_enumerated() {
         "",
     );
     assert!(
-        enumerated(&out).is_some_and(|l| l.contains("(IFCDATE('2026-12-05'))")),
+        enumerated(&out).is_some_and(|l| l.contains("(IFCDATE('2026-12-05'))")) && !single(&out),
         "{out}"
     );
     let out = export("IFCDURATION('P1D'),IFCDURATION('P2D')", "P2D", "");
-    assert!(enumerated(&out).is_some() && !single(&out), "{out}");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCDURATION('P2D'))")) && !single(&out),
+        "{out}"
+    );
     let out = export(
         "IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')",
         "08:00:00",
         "",
     );
-    assert!(enumerated(&out).is_some() && !single(&out), "{out}");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCTIME('08:00:00'))")) && !single(&out),
+        "{out}"
+    );
+    let out = export(
+        "IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')",
+        "2026-12-04T08:00:00",
+        "",
+    );
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCDATETIME('2026-12-04T08:00:00'))"))
+            && !single(&out),
+        "{out}"
+    );
 }
 
 #[test]

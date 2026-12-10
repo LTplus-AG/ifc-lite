@@ -198,7 +198,6 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     view.setProperty(8, 'Pset_WallCommon', 'Status', value, valueType);
     return exportOf(store, view);
   };
-  const keepsEnumeration = (out: string) => /IFCPROPERTYENUMERATEDVALUE\('Status'/.test(out) && !/IFCPROPERTYSINGLEVALUE\('Status'/.test(out);
 
   it('splits a value of exactly 4096 characters and writes a longer one as a single value', async () => {
     const at = 'x'.repeat(4096);
@@ -219,10 +218,21 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
   });
 
   it('keeps an edited date, time or duration enumerated: these wrappers hold strings too', async () => {
-    const out = await edited("IFCDATE('2026-12-04'),IFCDATE('2026-12-05')", '2026-12-05');
-    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDATE\('2026-12-05'\)\),#\d+\);/);
-    expect(keepsEnumeration(await edited("IFCDURATION('P1D'),IFCDURATION('P2D')", 'P2D'))).toBe(true);
-    expect(keepsEnumeration(await edited("IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')", '08:00:00'))).toBe(true);
+    const dateOut = await edited("IFCDATE('2026-12-04'),IFCDATE('2026-12-05')", '2026-12-05');
+    expect(dateOut).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDATE\('2026-12-05'\)\),#\d+\);/);
+    expect(dateOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+
+    const durationOut = await edited("IFCDURATION('P1D'),IFCDURATION('P2D')", 'P2D');
+    expect(durationOut).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDURATION\('P2D'\)\),#\d+\);/);
+    expect(durationOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+
+    const timeOut = await edited("IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')", '08:00:00');
+    expect(timeOut).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCTIME\('08:00:00'\)\),#\d+\);/);
+    expect(timeOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+
+    const dateTimeOut = await edited("IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')", '2026-12-04T08:00:00');
+    expect(dateTimeOut).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDATETIME\('2026-12-04T08:00:00'\)\),#\d+\);/);
+    expect(dateTimeOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
   });
 
   it('keeps an edited descriptive measure enumerated: IfcDescriptiveMeasure is a STRING', async () => {
@@ -710,6 +720,40 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(out).not.toContain(COMPLEX_PROPERTY_BUDGET_MARKER);
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Complex',\$,IFCLABEL\('V: hello'\),\$\);/);
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Added',\$,IFCLABEL\('new'\),\$\);/);
+  });
+
+  it('shares one complex-property budget across all edited host rebuilds while keeping overlay resolution', async () => {
+    const extraWalls = Array.from({ length: 9 }, (_, i) => {
+      const id = 101 + i;
+      return `#${id}=IFCWALL('2Z2BGIG3j5fRzbeoRb8${String(id)}',$,'Wall ${id}',$,$,$,$,$,$);`;
+    }).join('\n');
+    const multiWallSource = FIXTURE.replace(
+      "#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,$);",
+      `#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,$);\n${extraWalls}`,
+    );
+    const buildSharedCreatedComplex = async (hostIds: readonly number[]) => {
+      const { store, view } = await setup(multiWallSource, true);
+      new StoreEditor(store, view);
+      const payload = 'a'.repeat(1000);
+      const childIds = Array.from({ length: 50 }, (_, i) =>
+        `#${view.createEntity('IfcPropertySingleValue', [`C${i}`, null, { typed: { type: 'IFCLABEL', value: payload } }, null]).expressId}`);
+      const complex = view.createEntity('IfcComplexProperty', ['Complex', null, 'Usage', childIds]).expressId;
+      const added = view.createEntity('IfcPropertySingleValue', ['Added', null, { typed: { type: 'IFCLABEL', value: 'old' } }, null]).expressId;
+      const createdSet = view.createEntity('IfcPropertySet', ['0createdComplexBudget1', null, 'New', null, [`#${complex}`, `#${added}`]]).expressId;
+      view.createEntity('IfcRelDefinesByProperties', ['0createdComplexRel002', null, null, null, hostIds.map((id) => `#${id}`), `#${createdSet}`]);
+      for (const hostId of hostIds) {
+        view.setProperty(hostId, 'New', 'Added', 'new', PropertyValueType.String);
+      }
+      return exportOf(store, view);
+    };
+
+    const singleOut = await buildSharedCreatedComplex([8]);
+    expect(singleOut).not.toContain(COMPLEX_PROPERTY_BUDGET_MARKER);
+    expect(singleOut).toContain(`IFCPROPERTYSINGLEVALUE('Complex',$,IFCLABEL('C0: ${'a'.repeat(1000)}`);
+
+    const sharedOut = await buildSharedCreatedComplex([8, 101, 102, 103, 104, 105, 106, 107, 108, 109]);
+    expect(sharedOut).toContain(`IFCPROPERTYSINGLEVALUE('Complex',$,IFCLABEL('C0: ${'a'.repeat(1000)}`);
+    expect(sharedOut).toContain(COMPLEX_PROPERTY_BUDGET_MARKER);
   });
 
   it('retains deferred unwritable errors when conflicting source sets share a name, while keeping deleted and hidden-host exemptions', async () => {

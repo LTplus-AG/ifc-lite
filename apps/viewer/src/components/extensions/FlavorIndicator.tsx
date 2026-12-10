@@ -16,8 +16,8 @@
 import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
 import type { Flavor } from '@ifc-lite/extensions';
+import { Separator } from '@/components/ui/separator';
 import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
-import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { localizedFlavorDescription, localizedFlavorName } from './localized-flavor-metadata';
 
@@ -52,44 +52,30 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
     };
   }, [host]);
 
-  if (!host && !runtimePresent) return null;
+  // Only surface in the status bar when a non-default custom flavor is active
+  // so everyday sessions carry zero "Default" noise.
+  if ((!host && !runtimePresent) || !flavor) return null;
 
-  const name = flavor ? localizedFlavorName(flavor, t) : undefined;
-  const description = flavor ? localizedFlavorDescription(flavor, t) : undefined;
-  const label = name ?? t('common.default');
-  // Slightly more emphasised treatment than the surrounding status
-  // bar items so the entry to the flavor system is visible without
-  // an animated walkthrough. Bordered chip + foreground text on
-  // active, muted on default.
+  const name = localizedFlavorName(flavor, t);
+  const description = localizedFlavorDescription(flavor, t);
+  const label = name;
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={
-        flavor
-          ? t('extensionsFlavors.flavorIndicator.activeAriaLabel', { name: name ?? flavor.name })
-          : `${label}. ${t('extensionsFlavors.flavorIndicator.inactiveAriaLabel')}`
-      }
-      title={
-        flavor
-          ? description
-            ? t('extensionsFlavors.flavorIndicator.activeTitleWithDescription', { name: name ?? flavor.name, description })
-            : t('extensionsFlavors.flavorIndicator.activeTitle', { name: name ?? flavor.name })
-          : t('extensionsFlavors.flavorIndicator.inactiveTitle')
-      }
-      className={cn(
-        // Width (~71px) already clears 24px; the chip's own height (~21px)
-        // is short by ~3px (#5826). `inset-x-0` keeps width unchanged — the
-        // surrounding row separates items with dedicated `Separator`s, so
-        // only height needs the hit-slop.
-        // Same ghost item as its status-bar neighbours (#8802 R1): the old
-        // outlined pill read as the bar's one button.
-        'relative flex items-center gap-1.5 rounded px-1 -mx-1 transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[\'\'] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        flavor ? 'text-foreground' : 'text-muted-foreground',
-      )}
-    >
-      <Palette className={cn('h-3.5 w-3.5', flavor && 'text-primary')} />
-      <span className="max-w-36 truncate">{label}</span>
-    </button>
+    <>
+      <Separator orientation="vertical" className="h-3.5" />
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={t('extensionsFlavors.flavorIndicator.activeAriaLabel', { name })}
+        title={
+          description
+            ? t('extensionsFlavors.flavorIndicator.activeTitleWithDescription', { name, description })
+            : t('extensionsFlavors.flavorIndicator.activeTitle', { name })
+        }
+        className="relative flex items-center gap-1.5 rounded px-1 -mx-1 text-foreground transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <Palette className="h-3.5 w-3.5 text-primary" />
+        <span className="max-w-36 truncate">{label}</span>
+      </button>
+    </>
   );
 }

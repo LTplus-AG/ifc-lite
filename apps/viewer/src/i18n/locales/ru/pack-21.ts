@@ -153,6 +153,8 @@ export const pack21Ru = {
   "hierarchy.panel.noModelTitle": "Нет модели",
   "hierarchy.panel.noModelHint": "Структура отобразится здесь после загрузки",
   "hierarchy.panel.searchPlaceholder": "Поиск...",
+  "hierarchy.panel.filterTreePlaceholder": "Фильтр дерева…",
+  "hierarchy.panel.groupingModeAriaLabel": "Группировка дерева: {mode}",
   "hierarchy.panel.searchInputLabel": "Поиск по иерархии",
   "hierarchy.panel.noMatches": "Совпадений по запросу “{query}” не найдено",
   "hierarchy.panel.clearSearch": "Очистить поиск",

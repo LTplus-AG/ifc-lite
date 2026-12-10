@@ -348,8 +348,8 @@ export function runOxlintAndEffects(root) {
 }
 
 const KNIP_ITEM_CATEGORIES = [
-  'binaries', 'dependencies', 'devDependencies', 'optionalPeerDependencies', 'unlisted', 'unresolved',
-  'exports', 'nsExports', 'types', 'nsTypes', 'enumMembers', 'namespaceMembers', 'duplicates', 'subpaths',
+  'binaries', 'dependencies', 'devDependencies', 'optionalPeerDependencies', 'unlisted', 'unresolved', 'exports', 'nsExports',
+  'types', 'nsTypes', 'enumMembers', 'classMembers', 'namespaceMembers', 'duplicates', 'subpaths', 'catalog', 'catalogReferences', 'cycles',
 ];
 
 /** Validate and summarize Knip JSON reporter output (fail closed on schema mismatch). */
@@ -376,11 +376,12 @@ export function parseKnipReport(rawStdout) {
       }
     }
     let itemCount = item.files ? item.files.length : 0;
-    for (const k of KNIP_ITEM_CATEGORIES) {
+    for (const k of Object.keys(item)) {
+      if (k === 'file' || k === 'files' || k === 'owners') continue;
       const val = item[k];
       if (val !== undefined && !Array.isArray(val)) throw new Error(`knip JSON report schema mismatch: expected array for \`${k}\``);
       const len = val ? val.length : 0;
-      counts[k] += len;
+      counts[k] = (counts[k] ?? 0) + len;
       itemCount += len;
     }
     if (itemCount > 0 && item.file) issuesByFile.push({ file: item.file, count: itemCount });

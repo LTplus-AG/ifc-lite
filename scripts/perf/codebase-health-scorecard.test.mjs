@@ -96,8 +96,21 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
     }),
   );
   assert.equal(distinctObjects.counts.files, 2);
+
+  const classMemberOnly = parseKnipReport(
+    JSON.stringify({
+      issues: [{ file: 'cls.ts', owners: [{ name: '@team' }], classMembers: [{ name: 'unusedMethod' }], catalog: ['dep'] }],
+    }),
+  );
+  assert.equal(classMemberOnly.counts.classMembers, 1);
+  assert.equal(classMemberOnly.counts.catalog, 1);
+  assert.equal(classMemberOnly.totalIssues, 2);
   assert.throws(
     () => parseKnipReport('{"issues":[{"file":"a.ts","exports":{"x":{}}}]}'),
+    /schema mismatch/,
+  );
+  assert.throws(
+    () => parseKnipReport('{"issues":[{"file":"a.ts","classMembers":"bad"}]}'),
     /schema mismatch/,
   );
 });

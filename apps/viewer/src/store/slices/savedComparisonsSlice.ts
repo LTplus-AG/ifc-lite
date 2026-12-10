@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { StateCreator } from 'zustand';
-import { isSavedComparison, type SavedComparison } from '@/lib/compare/savedComparisons';
+import { isSavedComparison, type SavedComparison } from '@/lib/compare/savedComparisonSchema';
 import { sameReportEvidence } from '@/lib/flow/report-provenance';
 import { comparisonContent } from '@/lib/compare/savedComparisonPersistence';
 import type { ContentCommitReceipt } from '@/lib/storage/content-library';

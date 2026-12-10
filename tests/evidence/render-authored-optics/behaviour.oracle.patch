@@ -1,0 +1,22 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-scene.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-scene.ts
+@@ -219,7 +219,8 @@
+     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
+     if (!md) continue;
+     const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
+-    const optics = undefined;
++    const optics = !piece.entityIds?.length && piece.appearanceStyleId !== undefined
++      ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
+     pieces.push(md);
+     pieceOptics.push(optics);
+     piecePresets.push(preset);
+@@ -237,7 +238,8 @@
+       if (!isInstancedPieceVisible(piece, visibility)) continue;
+       if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
+       const preset = visibility.materialPreset?.(piece);
+-      const optics = undefined;
++      const optics = piece.appearanceStyleId !== undefined
++        ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
+       pieces.push(piece);
+       pieceOptics.push(optics);
+       piecePresets.push(preset);

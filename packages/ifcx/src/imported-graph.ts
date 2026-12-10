@@ -19,13 +19,21 @@ import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearan
  * ordering, eligibility, occurrence identity, deduplication, numerical operations
  * and completion. No host geometry walker or precomputed operation list exists.
  */
-export function executeImportedGraph(composed: Map<string, ComposedNode>, pathToId: Map<string, number>, mode: 1 | 2 | 3) {
+export function executeImportedGraph(
+  composed: Map<string, ComposedNode>,
+  pathToId: Map<string, number>,
+  mode: 1 | 2 | 3,
+  maskedEdges?: ReadonlyMap<ComposedNode, ReadonlySet<string>>,
+) {
   const { nodes, indices } = sourceGraph(composed);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {
-    open.identityString(node.path).u32(node.children.size);
+    // Keep the baked nodes addressable for every other occurrence.
+    const masked = maskedEdges?.get(node);
+    open.identityString(node.path).u32(node.children.size - (masked?.size ?? 0));
     for (const [edge, child] of node.children) {
+      if (masked?.has(edge)) continue;
       const index = indices.get(child);
       if (index === undefined) throw new Error('Imported geometry: source graph changed during admission');
       open.identityString(edge).u32(index);

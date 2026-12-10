@@ -18,7 +18,16 @@ export function createPlacedEntityBoundsLookup(meshes: MeshData[] | null) {
   };
 }
 
-export function placedBoundsExcludingTypes(meshes: MeshData[], excluded: ReadonlySet<string>, hiddenIds?: ReadonlySet<number>) {
-  const included = meshes.filter((mesh) => (!mesh.ifcType || !excluded.has(mesh.ifcType)) && !hiddenIds?.has(mesh.expressId));
+export function placedBoundsExcludingTypes(
+  meshes: MeshData[],
+  excluded: ReadonlySet<string>,
+  hiddenIds?: ReadonlySet<number>,
+  inHiddenModel?: (id: number) => boolean,
+) {
+  const included = meshes.filter((mesh) =>
+    (!mesh.ifcType || !excluded.has(mesh.ifcType))
+    && !hiddenIds?.has(mesh.expressId)
+    && !inHiddenModel?.(mesh.expressId),
+  );
   return unionEntityBounds(null, [...new Set(included.map((mesh) => mesh.expressId))], createPlacedEntityBoundsLookup(included));
 }

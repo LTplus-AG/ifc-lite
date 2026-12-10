@@ -226,9 +226,7 @@
   1032 packages/provenance/src/merge-model.ts
    609 packages/provenance/src/node-hash.ts
    529 packages/query/src/duckdb-integration.ts
-   410 packages/renderer/src/camera-animation.ts
-   583 packages/renderer/src/camera-controls.ts
-   684 packages/renderer/src/camera.ts
+   662 packages/renderer/src/camera.ts
    652 packages/renderer/src/picker.ts
    951 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts

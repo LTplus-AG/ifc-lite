@@ -19,9 +19,14 @@
  * (all overridden) and a "remaining" sub-batch (all not), each routed
  * through its appropriate pipeline.
  *
+ * An entity the user faded (`transparencyOverrides`, #13179) is never
+ * promoted: it stays transparent and its draw paints the colour with the fade kept.
+ *
  * These helpers express the routing decision as pure functions so they
  * can be unit-tested without a GPU device. See issue #677.
  */
+
+import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
 
 export type RGBAOverrideMap = ReadonlyMap<number, readonly [number, number, number, number]>;
 
@@ -40,20 +45,6 @@ export const OPAQUE_ALPHA_CUTOFF = 0.99;
 export const DEFAULT_GHOST_ALPHA = 0.12;
 
 /**
- * Minimum override alpha that triggers opaque-pipeline promotion.
- *
- * Lens "ghost" colours used to fade unmatched entities sit at alpha 0.15
- * (see `packages/lens/src/colors.ts`). Promoting a ghost overlay would
- * cause a previously-near-invisible IfcSpace to render as an opaque
- * cyan box with a faint gray tint — a regression for users running lens
- * rules that don't target IfcSpace. Anything at this threshold or above
- * was clearly a deliberate colour choice (colorize, transparent action,
- * IDS pass/fail) and gets promoted; ghost-tier overlays are left in the
- * native transparent path (where they remain invisible, same as today).
- */
-const OVERRIDE_PROMOTION_MIN_ALPHA = 0.2;
-
-/**
  * Decide whether a mesh should render through the transparent pipeline.
  *
  * @param alpha          Resolved alpha for the mesh (post `transparencyOverrides`).
@@ -69,11 +60,14 @@ export function shouldRouteMeshTransparent(
   transparency: number,
   expressId: number,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): boolean {
   const nativelyTransparent = alpha < OPAQUE_ALPHA_CUTOFF || transparency > 0.01;
   if (!nativelyTransparent) return false;
+  // The user asked to see through it (#13179): never promote it back to opaque.
+  if (userFaded?.(expressId)) return true;
   // Lens / Pset override above the ghost threshold → promote to opaque,
-  // the only draws the colour table paints (#6076).
+  // where the colour table paints it (#6076).
   if (colorOverrides != null) {
     const override = colorOverrides.get(expressId);
     if (override != null && override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA) return false;
@@ -92,11 +86,14 @@ export function shouldRouteMeshTransparent(
  * @param alpha          Resolved batch alpha (post `transparencyOverrides`).
  * @param expressIds     The (sub-)batch's expressIds.
  * @param colorOverrides Active lens / Pset override map, or null when none.
+ * @param userFaded      Whether the user faded an id (#13179). A batch holding
+ *                       one stays transparent; its draw paints with the fade kept.
  */
 export function shouldRouteBatchTransparent(
   alpha: number,
   expressIds: ReadonlyArray<number>,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): boolean {
   if (alpha >= OPAQUE_ALPHA_CUTOFF) return false;
   if (colorOverrides == null || colorOverrides.size === 0 || expressIds.length === 0) {
@@ -106,6 +103,7 @@ export function shouldRouteBatchTransparent(
   // must be split upstream — promoting them whole would turn non-overridden
   // batchmates opaque (regression flagged on PR #682).
   for (const eid of expressIds) {
+    if (userFaded?.(eid)) return true;
     const override = colorOverrides.get(eid);
     if (override == null || override[3] < OVERRIDE_PROMOTION_MIN_ALPHA) return true;
   }
@@ -127,13 +125,14 @@ export function shouldRouteBatchTransparent(
 export function splitVisibleIdsByPromotion(
   visibleIds: Iterable<number>,
   colorOverrides: RGBAOverrideMap | null,
+  userFaded?: (expressId: number) => boolean,
 ): { promoted: Set<number>; remaining: Set<number> } | null {
   if (colorOverrides == null || colorOverrides.size === 0) return null;
   const promoted = new Set<number>();
   const remaining = new Set<number>();
   for (const id of visibleIds) {
     const o = colorOverrides.get(id);
-    if (o != null && o[3] >= OVERRIDE_PROMOTION_MIN_ALPHA) promoted.add(id);
+    if (o != null && o[3] >= OVERRIDE_PROMOTION_MIN_ALPHA && !userFaded?.(id)) promoted.add(id);
     else remaining.add(id);
   }
   if (promoted.size === 0) return null;

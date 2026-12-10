@@ -18,6 +18,7 @@ fn output(
         id: 4242,
         meshes: Vec::new(),
         finishes: Vec::new(),
+        styles: Vec::new(),
         geometry_hash,
         geometry_aabb,
         geometry_volume,

@@ -10,12 +10,52 @@
 //! element indices.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::aabb::Aabb;
 use crate::bvh::Bvh;
 use crate::narrow::{test_pair, ClashStatus, DistanceKind};
-use crate::tri_mesh::TriMesh;
+use crate::tri_mesh::{TriMesh, TriMeshScratch};
+
+/// Tiny open-addressed `u64` pair dedup set (avoids `HashSet<(u32, u32)>` WASM bloat).
+struct PairSet {
+    slots: Vec<u64>,
+    len: usize,
+}
+
+impl PairSet {
+    fn new() -> Self {
+        Self { slots: Vec::new(), len: 0 }
+    }
+
+    fn insert(&mut self, a: u32, b: u32) -> bool {
+        let key = ((a as u64) << 32) | (b as u64);
+        if self.len * 2 >= self.slots.len() {
+            let new_cap = (self.slots.len() * 2).max(64);
+            let mut next = vec![u64::MAX; new_cap];
+            let mask = new_cap - 1;
+            for &old in &self.slots {
+                if old == u64::MAX { continue; }
+                let mut idx = (old.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask;
+                while next[idx] != u64::MAX { idx = (idx + 1) & mask; }
+                next[idx] = old;
+            }
+            self.slots = next;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask;
+        loop {
+            let cur = self.slots[idx];
+            if cur == key { return false; }
+            if cur == u64::MAX {
+                self.slots[idx] = key;
+                self.len += 1;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
 
 /// One classified clash between two elements (GLOBAL element indices).
 pub struct ClashRecord {
@@ -35,19 +75,22 @@ pub struct RuleResult {
     pub records: Vec<ClashRecord>,
 }
 
-/// Per-element geometry plus a lazily built per-triangle BVH.
+/// Per-element arena slice.
 struct Element {
     aabb: Aabb,
-    positions: Vec<f64>,
-    indices: Vec<u32>,
-    /// Built on first narrow-phase use, then cached for the session lifetime.
-    mesh: RefCell<Option<TriMesh>>,
+    pos_off: usize,
+    pos_len: usize,
+    idx_off: usize,
+    idx_len: usize,
 }
 
-/// A clash session: stores per-element geometry, element AABBs, and caches the
+/// A clash session: stores flat `f32` arenas, element AABBs, and caches the
 /// per-element triangle BVHs that the narrow phase needs.
 pub struct ClashSession {
+    positions: Rc<Vec<f32>>,
+    indices: Rc<Vec<u32>>,
     elements: Vec<Element>,
+    meshes: RefCell<Vec<Option<TriMesh>>>,
 }
 
 impl Default for ClashSession {
@@ -59,7 +102,10 @@ impl Default for ClashSession {
 impl ClashSession {
     pub fn new() -> Self {
         Self {
+            positions: Rc::new(Vec::new()),
+            indices: Rc::new(Vec::new()),
             elements: Vec::new(),
+            meshes: RefCell::new(Vec::new()),
         }
     }
 
@@ -84,35 +130,31 @@ impl ClashSession {
     ) {
         // Reset first, so a reused session does not accumulate stale elements.
         self.elements.clear();
+        self.meshes.borrow_mut().clear();
+        self.positions = Rc::new(positions.to_vec());
+        self.indices = Rc::new(indices.to_vec());
         let n = pos_ranges.len() / 2;
         self.elements.reserve(n);
         for e in 0..n {
-            // Default to an empty element so global indices stay aligned with the
-            // caller's arena even if this element's slices are malformed — no
-            // panic (which under `panic = abort` would poison the shared wasm
-            // module); it simply never produces a clash.
-            let mut element_positions: Vec<f64> = Vec::new();
-            let mut element_indices: Vec<u32> = Vec::new();
+            let mut pos_off = 0usize;
+            let mut pos_len = 0usize;
+            let mut idx_off = 0usize;
+            let mut idx_len = 0usize;
             let mut aabb = Aabb::new([0.0; 3], [0.0; 3]);
 
             let ranges_ok = e * 2 + 1 < idx_ranges.len() && e * 6 + 5 < aabbs.len();
             if ranges_ok {
-                let pos_off = pos_ranges[e * 2] as usize;
-                let pos_len = pos_ranges[e * 2 + 1] as usize;
-                let idx_off = idx_ranges[e * 2] as usize;
-                let idx_len = idx_ranges[e * 2 + 1] as usize;
-                if pos_off
-                    .checked_add(pos_len)
-                    .is_some_and(|end| end <= positions.len())
-                    && idx_off
-                        .checked_add(idx_len)
-                        .is_some_and(|end| end <= indices.len())
+                let po = pos_ranges[e * 2] as usize;
+                let pl = pos_ranges[e * 2 + 1] as usize;
+                let io = idx_ranges[e * 2] as usize;
+                let il = idx_ranges[e * 2 + 1] as usize;
+                if po.checked_add(pl).is_some_and(|end| end <= positions.len())
+                    && io.checked_add(il).is_some_and(|end| end <= indices.len())
                 {
-                    element_positions = positions[pos_off..pos_off + pos_len]
-                        .iter()
-                        .map(|&v| v as f64)
-                        .collect();
-                    element_indices = indices[idx_off..idx_off + idx_len].to_vec();
+                    pos_off = po;
+                    pos_len = pl;
+                    idx_off = io;
+                    idx_len = il;
                     let ab = e * 6;
                     aabb = Aabb::new(
                         [aabbs[ab] as f64, aabbs[ab + 1] as f64, aabbs[ab + 2] as f64],
@@ -121,30 +163,25 @@ impl ClashSession {
                 }
             }
 
-            self.elements.push(Element {
-                aabb,
-                positions: element_positions,
-                indices: element_indices,
-                mesh: RefCell::new(None),
-            });
+            self.elements.push(Element { aabb, pos_off, pos_len, idx_off, idx_len });
         }
+        self.meshes.borrow_mut().resize_with(n, || None);
     }
 
-    /// Build (or reuse) the cached triangle mesh for global element `idx` and
-    /// run `f` against it. Avoids re-borrowing the `RefCell` across the call.
-    fn with_mesh<R>(&self, idx: u32, f: impl FnOnce(&TriMesh) -> R) -> R {
-        let element = &self.elements[idx as usize];
-        {
-            let mut slot = element.mesh.borrow_mut();
-            if slot.is_none() {
-                *slot = Some(TriMesh::new(
-                    element.positions.clone(),
-                    element.indices.clone(),
-                ));
-            }
+    /// Build (or reuse) the cached triangle mesh for global element `idx`.
+    fn ensure_mesh(&self, meshes: &mut [Option<TriMesh>], idx: usize, scratch: &mut TriMeshScratch) {
+        if meshes[idx].is_none() {
+            let e = &self.elements[idx];
+            meshes[idx] = Some(TriMesh::from_flat_f32(
+                Rc::clone(&self.positions),
+                e.pos_off,
+                e.pos_len,
+                Rc::clone(&self.indices),
+                e.idx_off,
+                e.idx_len,
+                scratch,
+            ));
         }
-        let slot = element.mesh.borrow();
-        f(slot.as_ref().expect("mesh built above"))
     }
 
     /// Run one rule.
@@ -201,21 +238,28 @@ impl ClashSession {
 
         let mut records = Vec::new();
         let mut depth_floors = Vec::new();
-        for (a_global, b_global) in pairs {
-            let result = self.with_mesh(a_global, |mesh_a| {
-                self.with_mesh(b_global, |mesh_b| {
-                    test_pair(
-                        &self.elements[a_global as usize].aabb,
-                        mesh_a,
-                        &self.elements[b_global as usize].aabb,
-                        mesh_b,
-                        mode,
-                        tolerance,
-                        clearance,
-                        report_touch,
-                    )
-                })
-            });
+        let mut scratch = TriMeshScratch::default();
+        let mut meshes = self.meshes.borrow_mut();
+        for pair in pairs.chunks_exact(2) {
+            let a_global = pair[0];
+            let b_global = pair[1];
+            let ai = a_global as usize;
+            let bi = b_global as usize;
+            self.ensure_mesh(&mut meshes, ai, &mut scratch);
+            self.ensure_mesh(&mut meshes, bi, &mut scratch);
+            let (Some(mesh_a), Some(mesh_b)) = (meshes[ai].as_ref(), meshes[bi].as_ref()) else {
+                continue;
+            };
+            let result = test_pair(
+                &self.elements[ai].aabb,
+                mesh_a,
+                &self.elements[bi].aabb,
+                mesh_b,
+                mode,
+                tolerance,
+                clearance,
+                report_touch,
+            );
             if let Some(r) = result {
                 depth_floors.push(r.depth_floor);
                 records.push(ClashRecord {
@@ -252,7 +296,7 @@ impl ClashSession {
         group_a_in: &[u32],
         group_b_in: Option<&[u32]>,
         margin: f64,
-    ) -> Vec<(u32, u32)> {
+    ) -> Vec<u32> {
         // Defensively drop any out-of-range global indices at the public boundary.
         // The filter runs INSIDE the `Some` arm on purpose: filtering first and
         // then branching on emptiness would turn a two-sided rule whose B
@@ -275,35 +319,35 @@ impl ClashSession {
             .collect();
         let bvh = Bvh::build(&items);
 
-        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut pairs: Vec<u32> = Vec::new();
+        let mut hits: Vec<u32> = Vec::new();
 
         if let Some(group_b) = group_b {
-            let mut seen: HashSet<(u32, u32)> = HashSet::new();
+            let mut seen = PairSet::new();
             for &b_global in &group_b {
                 let b_aabb = self.elements[b_global as usize].aabb;
-                let hits = bvh.query_aabb(&b_aabb.inflate(margin));
-                for i in hits {
+                hits.clear();
+                bvh.query_aabb_into(&b_aabb.inflate(margin), &mut hits);
+                for &i in &hits {
                     let a_global = group_a[i as usize];
                     // Skip identical element index (same entity).
                     if a_global == b_global {
                         continue;
                     }
-                    let dedup = if a_global < b_global {
-                        (a_global, b_global)
-                    } else {
-                        (b_global, a_global)
-                    };
-                    if !seen.insert(dedup) {
+                    let (lo, hi) = if a_global < b_global { (a_global, b_global) } else { (b_global, a_global) };
+                    if !seen.insert(lo, hi) {
                         continue;
                     }
-                    pairs.push((a_global, b_global));
+                    pairs.push(a_global);
+                    pairs.push(b_global);
                 }
             }
         } else {
             for (i, &a_global) in group_a.iter().enumerate() {
                 let a_aabb = self.elements[a_global as usize].aabb;
-                let hits = bvh.query_aabb(&a_aabb.inflate(margin));
-                for j in hits {
+                hits.clear();
+                bvh.query_aabb_into(&a_aabb.inflate(margin), &mut hits);
+                for &j in &hits {
                     let j = j as usize;
                     if j <= i {
                         continue;
@@ -313,7 +357,8 @@ impl ClashSession {
                     if a_global == b_global {
                         continue;
                     }
-                    pairs.push((a_global, b_global));
+                    pairs.push(a_global);
+                    pairs.push(b_global);
                 }
             }
         }

@@ -44,6 +44,15 @@ import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
+import {
+  gpuParametricGeneration,
+  gpuParametricGlobalRevision,
+  gpuParametricModelGeneration,
+  gpuParametricRevision,
+  hasFailedGpuParametricEntities,
+  hasPendingGpuParametricBlobs,
+  hasRetainedGpuParametricBlobs,
+} from '@/store/gpuParametricQueue';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
@@ -93,6 +102,8 @@ export interface ReleasedExportContext {
   /** The models this operation was prepared for (#10887 r4647377537); absent: every model. The collector judges
    * release over exactly these, so a released model outside them cannot refuse or skew the operation. */
   readonly scope?: readonly string[];
+  /** On-demand CPU readback of live GPU-tessellated batches for this export scope (independent of CPU release state). */
+  readonly gpuMeshes?: readonly MeshData[];
 }
 
 type InstancedScene = {
@@ -101,6 +112,9 @@ type InstancedScene = {
   getInstancedMeshDataPieces?(expressId: number): MeshData[] | undefined;
   getInstancedEntityBounds?(expressId: number): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null;
   getInstancedTemplatesOf?(expressId: number, modelIndex?: number): readonly unknown[];
+  hasGpuTessellatedBatches?(): boolean;
+  getGpuTessellatedEntityIds?(): number[];
+  getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null;
 };
 
 /** One instanced entity as a world box, the shape a spatial index takes (`MeshWithBounds`). */
@@ -134,6 +148,13 @@ export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: 
     // No cached box (suppressed, or no occurrence with a finite template box): materialization decides, as before.
     if (!box || all === 0 || own !== all) { fallbackIds.add(id); continue; }
     boxes.push({ expressId: id, bounds: { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] } });
+  }
+  if (scene.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+    for (const id of scene.getGpuTessellatedEntityIds()) {
+      if (!inParseRange(modelRange, id)) continue;
+      const box = scene.getGpuTessellatedEntityBounds(id, owner);
+      if (box) boxes.push({ expressId: id, bounds: { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] } });
+    }
   }
   return { boxes, fallbackIds };
 }
@@ -195,7 +216,10 @@ export function withInstancedMeshes(
     return prepared.scopeModelIndices.has(index) && !prepared.instancedModelIndices.has(index);
   }) : live;
   const readBack = prepared && instancedIds ? prepared.instanced.filter((m) => instancedIds.has(m.expressId)) : prepared?.instanced ?? [];
-  const all = prepared ? [...readBack, ...residentInstances] : residentInstances;
+  const gpuExtra = context?.gpuMeshes && (!instancedIds || instancedIds.size > 0)
+    ? (instancedIds ? context.gpuMeshes.filter((m) => instancedIds.has(m.expressId)) : context.gpuMeshes)
+    : [];
+  const all = prepared ? [...readBack, ...residentInstances, ...gpuExtra] : [...residentInstances, ...gpuExtra];
   const ownerIndex = modelRange?.rendererModelIndex ?? (modelRange?.modelId
     ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
   const ownedBy = (m: MeshData, owner: number) => {
@@ -288,17 +312,78 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
  */
 export async function withReleasedExportGeometry<T>(run: (context: ReleasedExportContext) => T | Promise<T>, modelIds?: Iterable<string>,
   /** The resident geometry the export supplies, so an owner the store does not know is judged as the collector judges it. */
-  residentGeometry?: GeometryResult): Promise<T> {
+  residentGeometry?: GeometryResult,
+  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });
   await previous;
   try {
-    if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope });
-    const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     const renderer = getGlobalRenderer();
-    return await run({ prepared: await prepareReleasedExport(getViewerState(), renderer?.getScene(), scope), scope });
+    const scene = renderer?.getScene();
+    const includeGpu = options?.includeGpuTessellated !== false;
+    let gpuMeshes: MeshData[] | undefined;
+    const assertGpuReady = () => {
+      if (scope ? scope.some((id) => hasPendingGpuParametricBlobs(id)) : hasPendingGpuParametricBlobs()) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is still draining and unavailable for export');
+      }
+      if (scope ? scope.some((id) => hasFailedGpuParametricEntities(id)) : hasFailedGpuParametricEntities()) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is incomplete for export (one or more elements failed GPU tessellation)');
+      }
+    };
+    const snapshotGpuState = () => {
+      const indices = modelIndices(getViewerState().models);
+      const scopeIndices = scope
+        ? new Set(scope.map((id) => indices.get(id)).filter((idx): idx is number => idx !== undefined))
+        : undefined;
+      const allBatches = [...(scene?.getGpuTessellatedBatches?.() ?? [])];
+      const batches = scopeIndices
+        ? allBatches.filter((b) => { const idx = b.modelIndices?.[0]; return idx !== undefined && scopeIndices.has(idx); })
+        : allBatches;
+      const rev = scope
+        ? scope.map((id) => `${gpuParametricModelGeneration(id)}:${gpuParametricRevision(id)}`).join(',')
+        : String(gpuParametricGlobalRevision());
+      return { scopeIndices, allBatches, batches, gen: gpuParametricGeneration(), rev };
+    };
+    const assertGpuSnapshotCurrent = (snap: ReturnType<typeof snapshotGpuState>) => {
+      assertGpuReady();
+      const after = snapshotGpuState();
+      const changed = after.gen !== snap.gen || after.rev !== snap.rev
+        || after.batches.length !== snap.batches.length
+        || after.batches.some((b, i) => b !== snap.batches[i]);
+      if (changed) throw new GeometryUnavailableError('GPU-tessellated geometry changed during export readback');
+    };
+    let gpuSnap: ReturnType<typeof snapshotGpuState> | null = null;
+    if (includeGpu) {
+      assertGpuReady();
+      const snap = snapshotGpuState();
+      gpuSnap = snap;
+      const scopeHasRetainedGpu = scope ? scope.some((id) => hasRetainedGpuParametricBlobs(id)) : hasRetainedGpuParametricBlobs();
+      const scopeHasSceneBatches = snap.scopeIndices ? snap.batches.length > 0 : Boolean(scene?.hasGpuTessellatedBatches?.() && snap.allBatches.length > 0);
+      if (scopeHasSceneBatches || scopeHasRetainedGpu) {
+        const device = renderer?.getGPUDevice();
+        if (!device || !scopeHasSceneBatches || !scene?.getGpuTessellatedBatches) {
+          throw new GeometryUnavailableError('GPU-tessellated geometry is unavailable for readback (WebGPU device lost or recovering)');
+        }
+        if (!snap.scopeIndices || snap.scopeIndices.size > 0) {
+          const { readbackGpuBatchesAsMeshData } = await import('@ifc-lite/renderer/gpu-tessellation');
+          if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+          gpuMeshes = await readbackGpuBatchesAsMeshData(device, snap.allBatches, snap.scopeIndices ? { modelIndices: snap.scopeIndices } : {});
+          if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+          assertGpuSnapshotCurrent(snap);
+        }
+      }
+    }
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+    if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope, gpuMeshes });
+    const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+    const prepared = await prepareReleasedExport(getViewerState(), scene, scope);
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+    if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
+    return await run({ prepared, scope, gpuMeshes });
   } finally {
     finish();
   }

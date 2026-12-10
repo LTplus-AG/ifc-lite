@@ -19,7 +19,7 @@ import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { TranslationKey } from '@/i18n';
 import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
-import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, FileText, Globe2, ImageDown, Mountain, Puzzle } from 'lucide-react';
+import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, Clapperboard, FileText, Globe2, ImageDown, Mountain, Puzzle } from 'lucide-react';
 import type { ExportIconSet } from './toolbar/export-commands';
 import type { ExportRequest } from './useExportRunner';
 import type { Command } from './commandPaletteSearch';
@@ -46,6 +46,7 @@ const PALETTE_EXPORT_ICONS: ExportIconSet = {
   screenshot: Camera,
   pdf: FileText,
   'render-still': ImageDown,
+  'render-video': Clapperboard,
   extension: Puzzle,
 };
 
@@ -67,6 +68,7 @@ const EXPORT_KEYWORDS: Record<ExportCommandId, string> = {
   screenshot: 'capture png image viewport',
   pdf: 'pdf print drawing scale view download',
   'render-still': 'render photoreal path trace raytrace still image png 1080p 4k transparent download',
+  'render-video': 'render photoreal path trace video animation movie mp4 presentation saved views camera path download',
 };
 
 /** The palette's flat "Export CSV: <table>" labels, one per CSV table. */

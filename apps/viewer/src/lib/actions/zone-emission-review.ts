@@ -16,6 +16,7 @@ import { parseZoneEmissionProposal, type ZoneEmissionProposal } from './zone-emi
 import type { ModelChangeReceipt } from './model-change-commit';
 import { batchDigest } from './model-change-preview';
 import { sameReportEvidence } from '@/lib/flow/report-provenance';
+import { sameModelEvidence } from '@/lib/model-evidence-inputs';
 export function prepareZoneEmission(store: StoreApi<ViewerState>, input: ZoneEmissionProposal) {
   const proposal = parseZoneEmissionProposal(JSON.stringify(input)), state = store.getState();
   const deny = mutationDenial(state, proposal.modelId); if (deny) throw new Error(deny);
@@ -33,11 +34,11 @@ export function prepareZoneEmission(store: StoreApi<ViewerState>, input: ZoneEmi
     return { outcome, created: created.map(row => ({ expressId: row.expressId, type: row.type })) };
   }).result;
   const original = JSON.stringify({ proposal, snapshot, dry }), digest = batchDigest({ proposal, snapshot, dry });
-  const sources = [...state.models].map(([id, model]) => ({ id, model, source: model.ifcDataStore?.source, hash: model.sourceContentHash, fingerprint: model.sourceFingerprint }));
+  const sources = [...state.models.values()].map(model => ({ model, source: model.ifcDataStore?.source, hash: model.sourceContentHash, fingerprint: model.sourceFingerprint }));
   /** The loaded source owners this review bound are unchanged (validate() also re-reads its evaluation snapshot). */
   const sourceOwnersCurrent = () => {
     const current = store.getState();
-    return sources.length === current.models.size && sources.every(row => current.models.get(row.id) === row.model && row.model.ifcDataStore?.source === row.source
+    return sameModelEvidence(state.models, current.models) && sources.every(row => row.model.ifcDataStore?.source === row.source
       && row.model.sourceContentHash === row.hash && row.model.sourceFingerprint === row.fingerprint);
   };
   // What validate()'s snapshot reads first: the set by content, and the evaluation, which must be current and the

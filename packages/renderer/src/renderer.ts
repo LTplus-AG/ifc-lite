@@ -1330,16 +1330,23 @@ export class Renderer {
         }, (error) => this.reportUploadLoss(error));
     }
 
-    /**
-     * Get model bounds (used for section planes, fitToView, etc.)
-     */
     getModelBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
         return this.modelBounds;
     }
 
-    /**
-     * Set model bounds (used when computing bounds from batches)
-     */
+    /** Bounds used by the raster and photoreal section sliders. */
+    getSectionRangeBounds(options: RenderOptions): ReturnType<typeof resolveSectionPlaneFrame>['bounds'] {
+        return this.resolveSectionFrame(options).bounds;
+    }
+    private resolveSectionFrame(options: RenderOptions, logSectionBounds = false) {
+        const meshes = options.sectionPlane || options.extraSectionPlanes?.length
+            ? this.scene.getMeshes().filter((mesh) => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds)) : [];
+        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(), meshes,
+            pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds, spendLogLatch: () => { this._loggedSectionBounds = true; } });
+    }
+    private sectionOverlayBounds() {
+        return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds(), this.externalTileLayer?.getBounds?.()].flatMap((bounds) => bounds ? [bounds] : []));
+    }
     setModelBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): void {
         this.modelBoundsTracker.set(bounds);
     }
@@ -1846,35 +1853,14 @@ export class Renderer {
                 });
             }
 
-            // Write uniform data to each mesh's buffer BEFORE recording commands
-            // This ensures each mesh has its own color data
             const allMeshes = [...opaqueMeshes, ...transparentMeshes];
-
-            // This frame's clip plane and the bounds the section slider is
-            // expressed in — resolved in render-section-plane.ts, which owns
-            // the bounds aggregation, the terrain-clip and explicit-plane
-            // branches, and the one-shot diagnostic log (issue #2425).
-            const sectionFrame = resolveSectionPlaneFrame({
-                options,
-                batchedMeshes: this.scene.getBatchedMeshes(),
-                meshes,
-                pointCloudBounds: unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds(), this.externalTileLayer?.getBounds?.()].flatMap((b) => (b ? [b] : []))), // #8564
-                logSectionBounds: !this._loggedSectionBounds,
-                spendLogLatch: () => { this._loggedSectionBounds = true; },
-            });
+            const sectionFrame = this.resolveSectionFrame(options, !this._loggedSectionBounds);
             const sectionPlaneData = sectionFrame.sectionPlaneData;
             const extraClipPlanes = sectionFrame.extraPlanes;
             const { bounds: frameBounds } = sectionFrame;
             this._sectionFrameInput = frameBounds && { primary: options.sectionPlane ?? null, extras: options.extraSectionPlanes ?? [], bounds: frameBounds, buildingRotation: options.buildingRotation };
-            // Section bounds are frame-local: their visible Gaussian union must
-            // never replace persistent fit bounds or discard annotation extents.
-            // Load/overlay paths own model + camera scene bounds; the Gaussian
-            // layer independently updates the camera's depth-only extent (#8564).
-
-            // Stash what we actually clipped this frame so the GPU picker mirrors it (section/crop-clipped
-            // geometry must be unpickable, not just hidden). `flipped` matches the mesh flags packed below;
-            // terrainClipY feeds sectionPlaneData too. Snapshot, don't alias the caller's arrays/object, so
-            // an in-place mutation after render() can't make pick() mirror a different cut.
+            // Keep section bounds frame-local; Gaussian depth and model fitting are independent (#8564).
+            // Snapshot the clip for picking so caller mutations cannot change what was rendered.
             this._activePickSection = sectionPlaneData?.enabled
                 ? {
                     normal: [...sectionPlaneData.normal] as [number, number, number],

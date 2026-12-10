@@ -21,7 +21,8 @@ export interface SheetPlacementSource {
 export function useSheetPlacement(drawing: Drawing2D | null, axis: SectionAxis, source?: SheetPlacementSource): SheetPlacement | null {
   const sheet = source?.sheet;
   const isPinned = source?.isPinned ?? false;
-  const cached = source?.cached ?? null;
+  // Only a pinned resolve reads the cache; the canvas rewrites it on every unpinned draw, so keying on it would re-resolve each render.
+  const cached = isPinned ? source?.cached ?? null : null;
   return useMemo(() => (drawing && sheet ? resolveSheetTransform({
     sheet, axis, isPinned, cached,
     drawingBounds: sheetBoundsForDrawing(drawing),

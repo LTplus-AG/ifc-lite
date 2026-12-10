@@ -15,7 +15,8 @@
  */
 
 import { useAsyncRun } from '@/hooks/useAsyncRun';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ChevronRight, X, Wrench, Check } from 'lucide-react';
 import {
   inferCapabilities,
@@ -64,8 +65,8 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
   const { t } = useTranslation();
   const host = useExtensionHost();
   const defaultName = t('extensionsPanels.promoteToolDialog.defaultName');
-  const [name, setName] = useState(initialName ?? defaultName);
-  const nameEditedRef = useRef(false);
+  const [editedName, setEditedName] = useState<string | null>(null);
+  const name = editedName ?? initialName ?? defaultName;
   const [hotkey, setHotkey] = useState('');
   const [icon, setIcon] = useState<string>('wrench');
   const [pending, setPending] = useState<{ bytes: Uint8Array; summary: ExtensionInstallSummary } | null>(null);
@@ -73,16 +74,10 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
 
   const inference = useMemo(() => inferCapabilities(source), [source]);
 
-  useEffect(() => {
-    if (!open) {
-      setPending(null);
-      nameEditedRef.current = false;
-      return;
-    }
-    if (!nameEditedRef.current) {
-      setName(initialName ?? defaultName);
-    }
-  }, [defaultName, initialName, open]);
+  if (useChanged([open]) && !open) {
+    if (pending !== null) setPending(null);
+    if (editedName !== null) setEditedName(null);
+  }
 
   const handlePromote = () => start(async ({ isCurrent }) => {
     try {
@@ -166,10 +161,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
             <Input
               id="tool-name"
               value={name}
-              onChange={(e) => {
-                nameEditedRef.current = true;
-                setName(e.target.value);
-              }}
+              onChange={(e) => setEditedName(e.target.value)}
               placeholder={t('extensionsPanels.promoteToolDialog.namePlaceholder')}
             />
           </div>

@@ -25,7 +25,7 @@ import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { render, cleanup, click, advance } from '@/test/render.js';
+import { render, renderCommits, cleanup, click, advance } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import type { ListDefinition } from '@/lib/lists';
 import { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
@@ -209,5 +209,25 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
       /List failed/,
       'an ordinary empty/null result must not render as a failure',
     );
+  });
+
+  it('#12305 hands off pendingListDraft straight to the builder on the first commit and clears the store flag', () => {
+    seedStore([]);
+    const ui = renderCommits(<ListPanel />, (el) => ({
+      inBuilder: Boolean(el.querySelector('input[placeholder*="list name" i], input[value="Draft From Search"]')),
+    }));
+    assert.equal(ui.container.querySelector('input[value="Draft From Search"]'), null);
+
+    const draft: ListDefinition = {
+      ...definitionWithNoMatch(),
+      id: 'list-draft-1',
+      name: 'Draft From Search',
+    };
+    const commits = ui.during(() => {
+      useViewerStore.getState().setPendingListDraft(draft);
+    });
+    assert.ok(commits.length > 0, 'expected at least one commit when pendingListDraft arrives');
+    assert.equal(commits[0].inBuilder, true, 'first commit must already render the builder instead of flashing the library');
+    assert.equal(useViewerStore.getState().pendingListDraft, null, 'consumed draft must be cleared from the store');
   });
 });

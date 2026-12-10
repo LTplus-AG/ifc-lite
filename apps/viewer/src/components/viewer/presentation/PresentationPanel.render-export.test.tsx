@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, render, waitFor } from '@/test/render.js';
 import { resetFeaturesForTest } from '@/lib/features';
 import { presentationStepMs } from '@/lib/presentation/playback';
 import { useViewerStore } from '@/store';
@@ -37,7 +37,7 @@ it('offers the MP4 export in the Presentation panel only where the export menu w
   assert.equal(videoButtons(render(<PresentationPanel />)).length, 0, 'Render off: not offered');
 });
 
-it('counts every view the video plays, with the length it plays them for (#12438)', () => {
+it('counts every view the video plays, with the length it plays them for (#12438)', async () => {
   // Every view plays its step: one before the first camera holds the opening camera, one after keeps the last.
   const views = [view('lead', null), view('a', camera), view('b', null)];
   useViewerStore.setState({ ...fixtureModels(fixtureModel('model')), basketViews: views });
@@ -46,7 +46,9 @@ it('counts every view the video plays, with the length it plays them for (#12438
   assert.ok(button && !button.disabled, 'a model and a saved camera: the export can start');
   click(button);
   const seconds = views.reduce((ms, v) => ms + presentationStepMs(v), 0) / 1000;
-  const shown = /Saved views: (\d+)\. Frames: (\d+), ([\d.]+) s\./.exec(document.body.textContent ?? '');
+  const summary = () => /Saved views: (\d+)\. Frames: (\d+), ([\d.]+) s\./.exec(document.body.textContent ?? '');
+  await waitFor(() => summary() !== null, 'the first click opens the lazy video dialog');
+  const shown = summary();
   assert.ok(shown, 'the dialog describes the sequence');
   assert.equal(shown[1], '3', 'all three views are in the file');
   const frames = Math.ceil(seconds * 30); // the default 30 fps

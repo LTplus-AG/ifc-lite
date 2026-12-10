@@ -55,7 +55,7 @@ const MAX_VIDEO_FRAMES = 1800;
 
 /** A video of the saved presentation views, each frame traced like a still (#12438). */
 export function RenderVideoExportDialog(props: RenderExportDialogProps) {
-  return renderExportsEnabled() ? <RenderExportDialog {...props} video /> : null;
+  return <RenderExportDialog {...props} video />;
 }
 
 export function RenderStillExportDialog(props: RenderExportDialogProps) {

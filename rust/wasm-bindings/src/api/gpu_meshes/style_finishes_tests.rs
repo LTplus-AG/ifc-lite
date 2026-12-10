@@ -95,12 +95,12 @@ fn a_mesh_takes_the_finish_of_the_style_its_colour_came_from() {
 /// batch hands over, stamped from the joined finish and otherwise `undefined`.
 #[test]
 fn the_js_mesh_reports_its_finish_through_the_getters() {
-    let js = mesh_js_with_finish(mesh_from_item(Some(10)), Some(steel()));
+    let js = mesh_js_with_finish(mesh_from_item(Some(10)), Some(steel()), 10);
     assert_eq!((js.metallic(), js.roughness()), (Some(1.0), Some(0.1)));
     let half = SpecularMaterial { metallic: None, roughness: Some(0.9) };
-    let js = mesh_js_with_finish(mesh_from_item(Some(11)), Some(half));
+    let js = mesh_js_with_finish(mesh_from_item(Some(11)), Some(half), 11);
     assert_eq!((js.metallic(), js.roughness()), (None, Some(0.9)), "a half-authored finish stays half");
-    let js = mesh_js_with_finish(mesh_from_item(Some(10)), None);
+    let js = mesh_js_with_finish(mesh_from_item(Some(10)), None, 0);
     assert_eq!((js.metallic(), js.roughness()), (None, None));
     assert_eq!(finish_at(&[], 3), None, "an empty join result is no finish");
 }

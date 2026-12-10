@@ -20,6 +20,7 @@ import { activeLensShift, updateCameraMatrices, updateCameraRelativeFrame } from
 import { CameraOrientation } from './camera-orientation.js';
 import { pickFitPolicy, type Bounds3, type FitPolicy, type PickFitPolicyOptions } from './camera-fit-policy.js';
 import {
+  areFiniteNumbers,
   DEFAULT_ORTHO_SIZE,
   isUsableBounds,
   isUsableLensShift,
@@ -27,7 +28,7 @@ import {
 } from './camera-guards.js';
 import type { PanOptions } from './camera-pan.js';
 import { RelativeToEyeFrame } from './relative-to-eye.js';
-import { advanceSurfaceZoom, createSurfaceZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
+import { advanceSurfaceZoom, createSurfaceZoomState, reconcilePlainZoomState, resetSurfaceZoomState, type SurfaceZoomPoint } from './camera-surface-zoom.js';
 import { canAdmitZoomPose } from './camera-zoom.js';
 import { CAMERA_CONSTANTS } from './constants.js';
 
@@ -97,7 +98,7 @@ export class Camera {
     if (!Number.isFinite(aspect) || aspect <= 0) return;
     // A redundant viewport update must not invalidate a pending pick snapshot (#6882).
     if (aspect === this.state.camera.aspect) return;
-    this.state.camera.aspect = aspect;
+    this.state.camera.aspect = aspect; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 
@@ -128,8 +129,8 @@ export class Camera {
     // viewpoint's `orthoSize` but not its `fov`, so a malformed file-supplied
     // value reaches here unvalidated (#2441). Keep the current fov instead.
     if (!Number.isFinite(fov)) return;
-    this.state.camera.fov = Math.max(0.01, Math.min(Math.PI - 0.01, fov));
-    this.updateMatrices();
+    const next = Math.max(0.01, Math.min(Math.PI - 0.01, fov));
+    if (next !== this.state.camera.fov) { this.state.camera.fov = next; resetSurfaceZoomState(this.surfaceZoom); } this.updateMatrices();
   }
 
   /**
@@ -152,7 +153,7 @@ export class Camera {
     if (!isUsableLensShift(x) || !isUsableLensShift(y)) return;
     const shift = this.state.lensShift;
     if (shift.x === x && shift.y === y) return;
-    this.state.lensShift = { x, y };
+    this.state.lensShift = { x, y }; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 
@@ -177,8 +178,8 @@ export class Camera {
 
   /** Restrict interactive orbit/pan/zoom (embed `controls` param, #2934). */
   setInteractionMode(mode: InteractionMode): void {
-    this.interactionMode = mode;
-    this.controls.setInteractionMode(mode);
+    if (this.interactionMode !== mode) resetSurfaceZoomState(this.surfaceZoom);
+    this.interactionMode = mode; this.controls.setInteractionMode(mode);
   }
 
   /**
@@ -220,23 +221,21 @@ export class Camera {
    * @param canvasHeight - Canvas height
    * @param fastZoom - Pure dolly (Shift / Cesium): the full step translates the rig
    * @param surfacePoint - World point on the visible surface under the cursor
-   *   (#5393). Zooming IN approaches it and stops short of it; it is ignored
-   *   for zoom-out, fast zoom and orthographic. The surface step applies no
-   *   inertia, so `addVelocity` has no effect on it.
+   *   (#5393, #13193). Zooming IN approaches it, holds a tactile standoff
+   *   detent, then pushes through on sustained scroll; ignored for zoom-out,
+   *   fast zoom and orthographic. Surface zoom applies no inertia.
    */
-  zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: Vec3): void {
-    if (!Number.isFinite(delta)) return;
+  zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: SurfaceZoomPoint): void {
+    if (!Number.isFinite(delta) || delta === 0) return;
     if (surfacePoint && delta < 0 && !fastZoom && this.zoomTowardSurface(delta, surfacePoint)) return;
+    const prev = { position: { ...this.state.camera.position }, target: { ...this.state.camera.target }, up: { ...this.state.camera.up } };
     if (!this.controls.zoom(delta, mouseX, mouseY, canvasWidth, canvasHeight, fastZoom)) return;
-    resetSurfaceZoomState(this.surfaceZoom);
-    if (addVelocity) {
-      const normalizedDelta = Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1);
-      this.animator.addZoomVelocity(normalizedDelta);
-    }
+    reconcilePlainZoomState(this.surfaceZoom, this.state, delta, Boolean(fastZoom), prev);
+    if (addVelocity) this.animator.addZoomVelocity(Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1));
   }
 
   /** One zoom-in notch toward a picked surface point; false = not applied. */
-  private zoomTowardSurface(delta: number, point: Vec3): boolean {
+  private zoomTowardSurface(delta: number, point: SurfaceZoomPoint): boolean {
     if (this.interactionMode !== 'all' || this.state.projectionMode !== 'perspective') return false;
     const budget = Math.min(Math.abs(delta) * CAMERA_CONSTANTS.ZOOM_SENSITIVITY, CAMERA_CONSTANTS.MAX_ZOOM_DELTA);
     const next = advanceSurfaceZoom(this.state, point, budget, this.surfaceZoom);
@@ -253,7 +252,7 @@ export class Camera {
    * Fit view to bounding box. Sets camera to southeast isometric view (typical
    * BIM starting view). Y-up coordinate system: Y is vertical
    */
-  fitToBounds(min: Vec3, max: Vec3): void { resetSurfaceZoomState(this.surfaceZoom); this.projection.fitToBounds(min, max); }
+  fitToBounds(min: Vec3, max: Vec3): void { if (!isUsableBounds(min, max)) return; this.projection.fitToBounds(min, max); resetSurfaceZoomState(this.surfaceZoom); }
 
   /**
    * Update camera animation and inertia
@@ -403,7 +402,7 @@ export class Camera {
    * Set first-person mode
    */
   enableFirstPersonMode(enabled: boolean): void {
-    this.firstPerson.setEnabled(enabled);
+    resetSurfaceZoomState(this.surfaceZoom); this.firstPerson.setEnabled(enabled);
   }
 
   /**
@@ -530,7 +529,7 @@ export class Camera {
 
   getRotation(): { azimuth: number; elevation: number } { return this.orientation.getRotation(); }
 
-  setRotation(azimuth: number, elevation: number): void { resetSurfaceZoomState(this.surfaceZoom); this.orientation.setRotation(azimuth, elevation); }
+  setRotation(azimuth: number, elevation: number): void { const t = this.state.camera.target; if (!areFiniteNumbers(azimuth, elevation, t.x, t.y, t.z)) return; this.orientation.setRotation(azimuth, elevation); resetSurfaceZoomState(this.surfaceZoom); }
 
   /**
    * Unproject screen coordinates to a ray in world space
@@ -573,7 +572,7 @@ export class Camera {
       if (derived !== null) this.state.orthoSize = derived;
     }
 
-    this.state.projectionMode = mode;
+    this.state.projectionMode = mode; resetSurfaceZoomState(this.surfaceZoom);
     this.updateMatrices();
   }
 
@@ -608,7 +607,7 @@ export class Camera {
     // into a saved viewpoint either.
     const next = usableOrthoSize(size);
     if (next === null) return;
-    this.state.orthoSize = next;
+    if (next !== this.state.orthoSize) resetSurfaceZoomState(this.surfaceZoom); this.state.orthoSize = next;
     this.updateMatrices();
   }
 

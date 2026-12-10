@@ -7,7 +7,7 @@ import type { CameraAnimator } from './camera-animation.js';
 import { areFiniteNumbers, isUsableDistance } from './camera-guards.js';
 import { viewBasis } from './math.js';
 
-/** Angle from the pole within which `getRotation` reads the heading from the screen's up (#9501). */
+/** Angle from the pole within which `getRotation` blends in the screen-up heading (#9501). */
 const POLE_BLEND = (10 * Math.PI) / 180;
 
 /** Absolute orientation and readouts share the camera's authored f64 pose. */
@@ -46,34 +46,31 @@ export class CameraOrientation {
     const horizontal = Math.hypot(dir.x, dir.z);
     const elevation = (Math.atan2(dir.y, horizontal) * 180) / Math.PI;
 
-    // Two readings of the heading, blended continuously within POLE_BLEND of ±90°.
-    // For upright horizon-locked frames both vectors share the exact horizontal
-    // azimuth direction; if an externally authored inverted pose cancels the two
-    // terms, fall back cleanly to the dominant non-zero vector.
+    // Two readings of the heading (#9501, #13191): away from the pole the
+    // camera's horizontal offset carries it (`atan2(dir.x, dir.z)`), preserving
+    // position-based azimuth across rolled/inverted poses. Near exact ±90°,
+    // screen-up carries plan-spin azimuth, blended in proportion to
+    // `max(0, dot(H_dir, H_up))` so opposing headings during inverted pitch
+    // never cancel through zero or hit a branch cutoff while agreeing headings
+    // and preset tweens remain identical.
     const screenUp = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up).up;
     const screenUpHorizontal = Math.hypot(screenUp.x, screenUp.z);
     const weight = Math.min(1, horizontal / distance / Math.sin(POLE_BLEND));
     const side = dir.y < 0 ? -1 : 1;
-    let hx = 0;
-    let hz = 0;
-    if (horizontal > 0) {
-      hx += (weight * dir.x) / horizontal;
-      hz += (weight * dir.z) / horizontal;
+    let azimuthRad = 0;
+    if (horizontal <= 1e-12 * distance) {
+      azimuthRad = screenUpHorizontal > 1e-9 ? Math.atan2(-side * screenUp.x, -side * screenUp.z) : 0;
+    } else if (weight >= 1 || screenUpHorizontal <= 1e-9) {
+      azimuthRad = Math.atan2(dir.x, dir.z);
+    } else {
+      const dx = dir.x / horizontal;
+      const dz = dir.z / horizontal;
+      const ux = (-side * screenUp.x) / screenUpHorizontal;
+      const uz = (-side * screenUp.z) / screenUpHorizontal;
+      const upBlend = (1 - weight) * Math.max(0, dx * ux + dz * uz);
+      azimuthRad = Math.atan2(weight * dx + upBlend * ux, weight * dz + upBlend * uz);
     }
-    if (screenUpHorizontal > 1e-9 && weight < 1) {
-      hx += ((1 - weight) * -side * screenUp.x) / screenUpHorizontal;
-      hz += ((1 - weight) * -side * screenUp.z) / screenUpHorizontal;
-    }
-    if (Math.hypot(hx, hz) < 1e-9) {
-      if (horizontal > 1e-9) {
-        hx = dir.x / horizontal;
-        hz = dir.z / horizontal;
-      } else if (screenUpHorizontal > 1e-9) {
-        hx = (-side * screenUp.x) / screenUpHorizontal;
-        hz = (-side * screenUp.z) / screenUpHorizontal;
-      }
-    }
-    const azimuth = ((Math.atan2(hx, hz) * 180) / Math.PI + 360) % 360;
+    const azimuth = (((azimuthRad * 180) / Math.PI) % 360 + 360) % 360;
 
     return { azimuth, elevation };
   }
@@ -122,11 +119,21 @@ export class CameraOrientation {
       y: target.y + distance * sinElev,
       z: target.z + distance * cosElev * cosTheta,
     };
-    // Keep world Y up off the pole (preserving callers expecting `(0,1,0)`),
-    // switching smoothly to orthonormal screen-up within 0.001° of ±90°.
-    this.state.camera.up = Math.abs(clampedElev) >= 89.999
-      ? { x: -sinElev * sinTheta, y: cosElev, z: -sinElev * cosTheta }
-      : { x: 0, y: 1, z: 0 };
+    // Keep exact world Y up across ordinary elevations (|elev| <= 85°), and
+    // C¹-smoothly blend into the orthonormal meridian screen-up across (85°, 90°]
+    // so `getUp()` has no step discontinuity and never becomes collinear with look.
+    const absElev = Math.abs(clampedElev);
+    if (absElev <= 85) {
+      this.state.camera.up = { x: 0, y: 1, z: 0 };
+    } else {
+      const s = (absElev - 85) / 5;
+      const w = s * s * (3 - 2 * s);
+      const ux = w * (-sinElev * sinTheta);
+      const uy = (1 - w) + w * cosElev;
+      const uz = w * (-sinElev * cosTheta);
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      this.state.camera.up = { x: ux / uLen, y: uy / uLen, z: uz / uLen };
+    }
     this.updateMatrices();
   }
 }

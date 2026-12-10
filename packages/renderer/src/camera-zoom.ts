@@ -25,13 +25,7 @@ function normalizedScreenRight(forward: Vec3, up: Vec3): Vec3 {
     ? { x: v.x * scale, y: v.y * scale, z: v.z * scale } : { x: 0, y: 0, z: 0 };
 }
 
-/**
- * Scene bounding-sphere radius from `orbitAnchorBounds ?? sceneBounds` (null
- * when neither is set or usable). Translation-invariant (`max - min`), so
- * high-offset georeferenced scenes yield the same local scale as origin scenes.
- */
-export function sceneScaleRadius(state: CameraInternalState): number | null {
-  const bounds = state.orbitAnchorBounds ?? state.sceneBounds;
+function boundsRadius(bounds: { min: Vec3; max: Vec3 } | null): number | null {
   if (!bounds || !isUsableBounds(bounds.min, bounds.max)) return null;
   const radius = Math.hypot(
     bounds.max.x - bounds.min.x,
@@ -39,6 +33,15 @@ export function sceneScaleRadius(state: CameraInternalState): number | null {
     bounds.max.z - bounds.min.z,
   ) * 0.5;
   return Number.isFinite(radius) && radius > 0 ? radius : null;
+}
+
+/**
+ * Scene bounding-sphere radius from `orbitAnchorBounds`, falling back to
+ * `sceneBounds` when the orbit bounds are absent or degenerate (e.g. point-sized).
+ * Translation-invariant (`max - min`), so georeferenced scenes yield local scale.
+ */
+export function sceneScaleRadius(state: CameraInternalState): number | null {
+  return boundsRadius(state.orbitAnchorBounds) ?? boundsRadius(state.sceneBounds);
 }
 
 /**

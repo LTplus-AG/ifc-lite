@@ -21,7 +21,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { Camera } from './camera.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { Vec3 } from './types.js';
 
 function len(v: Vec3): number {
@@ -137,7 +136,7 @@ describe('Camera.setRotation (absolute orientation)', () => {
     }
   });
 
-  it('honors near-pole elevations continuously across [-90°, +90°] without a MIN_PHI dead zone', () => {
+  it('honors near-pole elevations continuously across [-90°, +90°] without a MIN_PHI dead zone or getUp jump', () => {
     const camera = new Camera();
     camera.setRotation(0, 89.9);
     assert.ok(Math.abs(camera.getRotation().elevation - 89.9) < 1e-6);
@@ -147,6 +146,20 @@ describe('Camera.setRotation (absolute orientation)', () => {
     assert.strictEqual(camera.getRotation().elevation, 90);
     camera.setRotation(0, -120);
     assert.strictEqual(camera.getRotation().elevation, -90);
+
+    // Continuous C¹ transition of getUp() across 89.9989° -> 89.9991° -> 90°
+    // (no threshold jump) while preserving azimuth arbitrarily close to ±90°.
+    camera.setRotation(0, 89.9989);
+    const upA = { ...camera.getUp() };
+    camera.setRotation(0, 89.9991);
+    const upB = { ...camera.getUp() };
+    camera.setRotation(0, 90);
+    const upC = { ...camera.getUp() };
+    assert.ok(Math.hypot(upB.x - upA.x, upB.y - upA.y, upB.z - upA.z) < 1e-4, 'getUp jumped across 89.999°');
+    assert.ok(Math.hypot(upC.x - upB.x, upC.y - upB.y, upC.z - upB.z) < 1e-4, 'getUp jumped into 90°');
+    camera.setRotation(135, 89.99999);
+    const nearPole = camera.getRotation();
+    assert.ok(Math.abs(nearPole.azimuth - 135) < 1e-3 && Math.abs(nearPole.elevation - 89.99999) < 1e-5);
   });
 
   it('supersedes an animation already in flight instead of being erased by it', () => {

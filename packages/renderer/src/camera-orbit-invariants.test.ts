@@ -50,6 +50,16 @@ function wrapAngleDeg(delta: number): number {
   return d;
 }
 
+function assertRawUpOrthonormal(camera: Camera, label: string): void {
+  const pos = camera.getPosition(), tgt = camera.getTarget(), rawUp = camera.getUp();
+  const f = { x: tgt.x - pos.x, y: tgt.y - pos.y, z: tgt.z - pos.z };
+  const fLen = len(f), uLen = len(rawUp);
+  assert.ok(Number.isFinite(fLen) && fLen > 1e-6, `${label}: degenerate look length ${fLen}`);
+  assert.ok(Number.isFinite(uLen) && Math.abs(uLen - 1) < 1e-6, `${label}: raw up not unit (|up|=${uLen})`);
+  const cosAngle = Math.abs((f.x * rawUp.x + f.y * rawUp.y + f.z * rawUp.z) / (fLen * uLen));
+  assert.ok(cosAngle < 1e-6, `${label}: raw authored up collinear/non-orthogonal to look (|dot|=${cosAngle})`);
+}
+
 function assertOrthonormalFinite(camera: Camera, label: string): void {
   const vp = camera.getViewProjMatrix().m;
   const p = camera.getProjMatrix().m;
@@ -57,15 +67,10 @@ function assertOrthonormalFinite(camera: Camera, label: string): void {
     assert.ok(Number.isFinite(vp[i]), `${label}: viewProj[${i}] non-finite`);
     assert.ok(Number.isFinite(p[i]), `${label}: proj[${i}] non-finite`);
   }
+  assertRawUpOrthonormal(camera, label);
+  assert.ok(camera.getUp().y >= -1e-6, `${label}: camera flipped upside-down (rawUp.y=${camera.getUp().y})`);
   const b = cameraBasis(camera);
-  for (const [name, vec] of [['right', b.right], ['up', b.up], ['forward', b.forward]] as const) {
-    assert.ok(Number.isFinite(vec.x) && Number.isFinite(vec.y) && Number.isFinite(vec.z), `${label}: ${name} non-finite`);
-    assert.ok(Math.abs(len(vec) - 1) < 1e-6, `${label}: |${name}|=${len(vec)}`);
-  }
-  assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6, `${label}: dot(right,up)`);
-  assert.ok(Math.abs(dot(b.right, b.forward)) < 1e-6, `${label}: dot(right,forward)`);
-  assert.ok(Math.abs(dot(b.up, b.forward)) < 1e-6, `${label}: dot(up,forward)`);
-  assert.ok(b.up.y >= -1e-6, `${label}: camera flipped upside-down (screenUp.y=${b.up.y})`);
+  assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6 && Math.abs(dot(b.up, b.forward)) < 1e-6, `${label}: viewBasis orthonormal`);
 }
 
 function finishPreset(camera: Camera, view: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right', bounds?: { min: Vec3; max: Vec3 }, rotation?: number): void {
@@ -287,23 +292,35 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
   });
 
   it('orbit inertia coasts smoothly to exact ±90° without jumping, flipping, or drifting pivot', () => {
-    const camera = new Camera();
-    camera.setAspect(W / H);
-    camera.setTarget(0, 0, 0);
-    camera.setPosition(10, 20, 15);
-    camera.setOrbitCenter({ x: 3, y: 4, z: -2 });
-    const s0 = camera.projectToScreen({ x: 3, y: 4, z: -2 }, W, H)!;
-    for (let i = 0; i < 8; i++) camera.orbit(5, 30, true);
-    let maxDrift = 0;
-    for (let f = 0; f < 120; f++) {
-      const active = camera.update(16);
-      assertOrthonormalFinite(camera, `inertia frame ${f}`);
-      const s = camera.projectToScreen({ x: 3, y: 4, z: -2 }, W, H);
-      assert.ok(s, `inertia frame ${f}: pivot lost`);
-      maxDrift = Math.max(maxDrift, Math.hypot(s.x - s0.x, s.y - s0.y));
-      if (!active) break;
+    const pivot = { x: 3, y: 4, z: -2 };
+    for (const [label, seedX, seedY, requireSettle] of [
+      ['mixed', 5, 22, false],
+      ['pitch-only', 0, 22, true],
+    ] as const) {
+      const camera = new Camera();
+      camera.setAspect(W / H);
+      camera.setTarget(0, 0, 0);
+      camera.setPosition(10, 20, 15);
+      camera.setOrbitCenter(pivot);
+      const s0 = camera.projectToScreen(pivot, W, H)!;
+      for (let i = 0; i < 2; i++) camera.orbit(seedX, seedY, true);
+      const elevAfterSeed = camera.getRotation().elevation;
+      assert.ok(elevAfterSeed < 80, `${label}: seed already hit pole (${elevAfterSeed}°)`);
+      let maxDrift = 0, peakElev = elevAfterSeed, settledFrame = -1;
+      for (let f = 0; f < 120; f++) {
+        const active = camera.update(16);
+        assertOrthonormalFinite(camera, `${label} inertia frame ${f}`);
+        peakElev = Math.max(peakElev, camera.getRotation().elevation);
+        const s = camera.projectToScreen(pivot, W, H);
+        assert.ok(s, `${label} inertia frame ${f}: pivot lost`);
+        maxDrift = Math.max(maxDrift, Math.hypot(s.x - s0.x, s.y - s0.y));
+        if (!active) { settledFrame = f; break; }
+      }
+      assert.ok(peakElev > elevAfterSeed + 10, `${label}: inertia did not advance pitch (${elevAfterSeed}° -> ${peakElev}°)`);
+      assert.ok(peakElev >= 89.999999, `${label}: inertia did not reach zenith (${peakElev}°)`);
+      assert.ok(maxDrift <= 0.5, `${label}: inertia pivot drift ${maxDrift} px > 0.5 px`);
+      if (requireSettle) assert.ok(settledFrame >= 0 && settledFrame < 40, `pitch-only inertia did not shed at pole (settledFrame=${settledFrame})`);
     }
-    assert.ok(maxDrift <= 0.5, `inertia pivot drift ${maxDrift} px > 0.5 px`);
   });
 
   it('rolled/inverted BCF poses orbit without 180° flips, and singular preset tweens stay orthonormal', () => {
@@ -317,23 +334,104 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
       c.setPosition(0, 0, 20);
       c.setTarget(0, 0, 0);
       c.setUp(up.x, up.y, up.z);
+      const startPos = { ...c.getPosition() };
       for (const [dx, dy] of [[0, 10], [0, -10], [10, 0]] as const) {
         const b0 = cameraBasis(c);
         c.orbit(dx, dy);
         const b1 = cameraBasis(c);
         const expected = Math.hypot(dx, dy) * CC.ORBIT_SENSITIVITY;
+        const stepAngle = basisDelta(b0, b1).angleRad;
         assert.ok(c.getViewProjMatrix().m.every(Number.isFinite), `${label}: finite VP`);
-        assert.ok(Math.abs(dot(b1.right, b1.up)) < 1e-6, `${label}: orthonormal`);
-        assert.ok(basisDelta(b0, b1).angleRad <= expected * 1.15 + 1e-6, `${label}: no snap`);
+        assertRawUpOrthonormal(c, `${label} (${dx},${dy})`);
+        assert.ok(stepAngle >= expected * 0.85 - 1e-6 && stepAngle <= expected * 1.15 + 1e-6,
+          `${label} (${dx},${dy}): expected ~${expected}, got ${stepAngle}`);
+      }
+      if (label === 'inverted-180deg') {
+        // Verify exact reversal from inverted BCF pose and smooth escape in either pitch direction.
+        const rev = new Camera();
+        rev.setAspect(W / H);
+        rev.setPosition(0, 0, 20);
+        rev.setTarget(0, 0, 0);
+        rev.setUp(0, -1, 0);
+        rev.orbit(0, 10);
+        assert.ok(Math.hypot(rev.getPosition().x - startPos.x, rev.getPosition().y - startPos.y, rev.getPosition().z - startPos.z) > 1);
+        rev.orbit(0, -10);
+        assert.ok(Math.hypot(rev.getPosition().x - startPos.x, rev.getPosition().y - startPos.y, rev.getPosition().z - startPos.z) < 1e-9,
+          'reversing vertical drag on inverted BCF pose must return to the starting pose');
+        for (const dy of [10, -10] as const) {
+          const esc = new Camera();
+          esc.setAspect(W / H);
+          esc.setPosition(0, 0, 20);
+          esc.setTarget(0, 0, 0);
+          esc.setUp(0, -1, 0);
+          for (let i = 0; i < 40; i++) esc.orbit(0, dy);
+          assert.ok(esc.getUp().y >= -1e-6, `inverted escape dy=${dy} must settle upright (up.y=${esc.getUp().y})`);
+          assertRawUpOrthonormal(esc, `inverted escape dy=${dy}`);
+        }
+        // Non-polar front-facing BCF poses preserve position-based azimuth (0°)
+        // across 90° roll and full 180° inversion without moving eye/target (#13191).
+        const rolledReadout = new Camera();
+        rolledReadout.setTarget(0, 0, 0);
+        rolledReadout.setPosition(0, 0, 20);
+        for (const rollUp of [[0, 1, 0], [1, 0, 0], [0, -1, 0], [-1, 0, 0]] as const) {
+          rolledReadout.setUp(rollUp[0], rollUp[1], rollUp[2]);
+          const az = rolledReadout.getRotation().azimuth;
+          assert.ok(Math.abs(wrapAngleDeg(az - 0)) < 1e-6,
+            `front-facing BCF roll up=${JSON.stringify(rollUp)} changed azimuth to ${az}°`);
+        }
+        // ViewCube azimuth must stay smooth across +84.9° -> +85.1° inverted pitch
+        // and under small transverse up perturbations at 85° (no cutoff flip, #13191).
+        const inv = new Camera();
+        inv.setTarget(0, 0, 0);
+        const rA = (84.9 * Math.PI) / 180, rB = (85.1 * Math.PI) / 180, r85 = (85 * Math.PI) / 180;
+        inv.setPosition(0, 20 * Math.sin(rA), 20 * Math.cos(rA));
+        inv.setUp(0, -Math.cos(rA), Math.sin(rA));
+        const azA = inv.getRotation().azimuth;
+        inv.setPosition(0, 20 * Math.sin(rB), 20 * Math.cos(rB));
+        inv.setUp(0, -Math.cos(rB), Math.sin(rB));
+        const azB = inv.getRotation().azimuth;
+        assert.ok(Math.abs(wrapAngleDeg(azB - azA)) < 1, `inverted ViewCube heading flipped: ${azA}° -> ${azB}°`);
+        inv.setPosition(0, 20 * Math.sin(r85), 20 * Math.cos(r85));
+        let prevPerturbedAz: number | null = null;
+        for (const ux of [0.002, 0.001, 0, -0.001, -0.002]) {
+          inv.setUp(ux, -Math.cos(r85), Math.sin(r85));
+          const az = inv.getRotation().azimuth;
+          if (prevPerturbedAz !== null) {
+            assert.ok(Math.abs(wrapAngleDeg(az - prevPerturbedAz)) < 1,
+              `inverted up perturbation flipped azimuth at ux=${ux}: ${prevPerturbedAz}° -> ${az}°`);
+          }
+          prevPerturbedAz = az;
+        }
+        // Slightly tilted inverted pose pitching -85.1° then -0.1° (#13191).
+        const invTilt = new Camera();
+        invTilt.setTarget(0, 0, 0);
+        invTilt.setPosition(0, 0, 20);
+        invTilt.setUp(0.00012, -1, 0);
+        invTilt.orbit(0, ((-85.1 * Math.PI) / 180) / CC.ORBIT_SENSITIVITY);
+        const azBeforeStep = invTilt.getRotation().azimuth;
+        invTilt.orbit(0, ((-0.1 * Math.PI) / 180) / CC.ORBIT_SENSITIVITY);
+        const azAfterStep = invTilt.getRotation().azimuth;
+        assert.ok(Math.abs(wrapAngleDeg(azAfterStep - azBeforeStep)) < 1,
+          `tilted inverted pitch flipped azimuth: ${azBeforeStep}° -> ${azAfterStep}°`);
       }
     }
 
+    // Overflowing separation `(0, 1e155, 0)` must be rejected consistently by orbit and frame tween.
+    const huge = new Camera();
+    huge.setTarget(0, 0, 0);
+    huge.setPosition(0, 1e155, 0);
+    huge.orbit(10, 0);
+    assert.deepStrictEqual(huge.getPosition(), { x: 0, y: 1e155, z: 0 }, 'overflowing separation must leave eye unchanged');
+
     const bounds = { min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 10, z: 10 } };
-    for (const [name, fromView, toView] of [
-      ['back->top', 'back', 'top'],
-      ['front->bottom', 'front', 'bottom'],
-      ['top->bottom', 'top', 'bottom'],
-    ] as const) {
+    const diagInv = 1 / Math.SQRT2;
+    const tweenCases: ReadonlyArray<readonly [string, 'back' | 'front' | 'top', 'top' | 'bottom' | { x: number; y: number; z: number }, Vec3]> = [
+      ['back->top', 'back', 'top', { x: 0, y: -1, z: 0 }],
+      ['front->bottom', 'front', 'bottom', { x: 0, y: 1, z: 0 }],
+      ['top->bottom', 'top', 'bottom', { x: 0, y: 1, z: 0 }],
+      ['front->diag(0,1,1)', 'front', { x: 0, y: 1, z: 1 }, { x: 0, y: -diagInv, z: -diagInv }],
+    ];
+    for (const [name, fromView, dest, expectedLook] of tweenCases) {
       const c = new Camera();
       c.setAspect(W / H);
       finishPreset(c, fromView, bounds);
@@ -343,19 +441,43 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
       const originalRaf = Reflect.get(globalThis, 'requestAnimationFrame');
       Reflect.set(globalThis, 'requestAnimationFrame', () => 0);
       try {
-        c.setPresetView(toView, bounds);
+        const startBasis = cameraBasis(c);
+        let prevBasis = startBasis, maxFromStart = 0;
+        if (typeof dest === 'string') c.setPresetView(dest, bounds);
+        else c.setPresetDirection(dest, bounds);
         for (let step = 1; step <= 20; step++) {
           clock += 15;
           c.update(15);
           assert.ok(c.getViewProjMatrix().m.every(Number.isFinite), `${name} step ${step}: finite VP`);
           assert.ok(c.getDistance() > 1, `${name} step ${step}: eye collided with target`);
-          const b = cameraBasis(c);
-          assert.ok(Math.abs(dot(b.right, b.up)) < 1e-6 && Math.abs(dot(b.up, b.forward)) < 1e-6, `${name}: orthonormal`);
+          // Verify RAW authored camera.up (not viewBasis-repaired) stays orthonormal through completion.
+          assertRawUpOrthonormal(c, `${name} step ${step}`);
+          const nextBasis = cameraBasis(c);
+          assert.ok(basisDelta(prevBasis, nextBasis).angleRad < 0.6, `${name} step ${step}: basis flip`);
+          maxFromStart = Math.max(maxFromStart, basisDelta(startBasis, nextBasis).angleRad);
+          prevBasis = nextBasis;
         }
+        assert.ok(maxFromStart > 0.3, `${name}: tween did not move (${maxFromStart} rad)`);
+        assert.ok(dot(prevBasis.forward, expectedLook) > 0.999999, `${name}: did not reach destination look`);
       } finally {
         if (hadRaf) Reflect.set(globalThis, 'requestAnimationFrame', originalRaf);
         else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
       }
+    }
+    // Identical overflowing endpoints must stay on +Y rather than jumping to +Z mid-tween.
+    let hugeClock = 60_000;
+    huge.setAnimationClock(() => hugeClock);
+    const hadRafHuge = Object.prototype.hasOwnProperty.call(globalThis, 'requestAnimationFrame');
+    const origRafHuge = Reflect.get(globalThis, 'requestAnimationFrame');
+    Reflect.set(globalThis, 'requestAnimationFrame', () => 0);
+    try {
+      void huge.animateToWithUp({ x: 0, y: 1e155, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 }, 300);
+      hugeClock += 150;
+      huge.update(150);
+      assert.deepStrictEqual(huge.getPosition(), { x: 0, y: 1e155, z: 0 }, 'overflowing tween jumped off +Y');
+    } finally {
+      if (hadRafHuge) Reflect.set(globalThis, 'requestAnimationFrame', origRafHuge);
+      else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
     }
   });
 });

@@ -73,7 +73,7 @@ function smallCabinIfc(): { name: string; content: string } {
 const HOUSE_PATH = join(process.cwd(), 'tests/models/ara3d/AC20-FZK-Haus.ifc');
 const MODELS: ModelSpec[] = [
   { id: 'small-cabin', label: 'Small 2m Cabin', syntheticIfc: smallCabinIfc },
-  ...(existsSync(HOUSE_PATH) ? [{ id: 'ac20-fzk-haus', label: 'AC20-FZK-Haus', filePath: HOUSE_PATH }] : []),
+  { id: 'ac20-fzk-haus', label: 'AC20-FZK-Haus', filePath: HOUSE_PATH },
   ...(EXTRA_MODEL_PATH && existsSync(EXTRA_MODEL_PATH) ? [{
     id: basename(EXTRA_MODEL_PATH, '.ifc').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     label: basename(EXTRA_MODEL_PATH), filePath: EXTRA_MODEL_PATH, optional: true,
@@ -112,8 +112,9 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     } } }).__ifc_lite_viewer_store__;
     const s = store?.getState();
     const settled = (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__;
+    const hasViewProj = typeof (globalThis as { __ifc_lite_view_projection__?: unknown }).__ifc_lite_view_projection__ === 'function';
     return !!s && !s.loading && s.models.size === 1 && !!s.cameraCallbacks.getViewpoint?.()
-      && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
+      && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
   }, undefined, { timeout: 180_000 });
   await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); });
   return page.evaluate(() => {
@@ -135,7 +136,12 @@ async function readCameraState(page: Page) {
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): { cameraCallbacks: { getViewpoint(): Viewpoint } } } }).__ifc_lite_viewer_store__;
     const vp = store.getState().cameraCallbacks.getViewpoint();
-    const viewProj = (globalThis as { __ifc_lite_view_projection__?: () => number[] }).__ifc_lite_view_projection__?.() ?? [];
+    const readViewProj = (globalThis as { __ifc_lite_view_projection__?: () => number[] }).__ifc_lite_view_projection__;
+    if (typeof readViewProj !== 'function') throw new Error('__ifc_lite_view_projection__ hook is missing (#13193)');
+    const viewProj = readViewProj();
+    if (!Array.isArray(viewProj) || viewProj.length !== 16) {
+      throw new Error(`Expected 16-element viewProj matrix, got ${Array.isArray(viewProj) ? viewProj.length : typeof viewProj}`);
+    }
     const marker = document.querySelector<HTMLElement>('[data-orbit-pivot-marker]');
     const visible = !!marker && marker.style.visibility === 'visible' && marker.className.includes('opacity-100');
     const markerPos = visible ? { x: parseFloat(marker.style.left), y: parseFloat(marker.style.top) } : null;
@@ -191,6 +197,9 @@ const distOf = (vp: Viewpoint) => Math.hypot(vp.position.x - vp.target.x, vp.pos
 
 for (const model of MODELS) {
   test(`camera orbit zenith + zoom unstickability on ${model.label}`, async ({ page }) => {
+    if (model.filePath && !existsSync(model.filePath)) {
+      test.skip(true, `Fixture missing (${model.filePath}) — run \`pnpm fixtures\` to fetch it`);
+    }
     if (model.optional) test.setTimeout(420_000);
     const { sceneRadius, bounds } = await loadModel(page, model);
     const initial = await readCameraState(page);
@@ -224,7 +233,7 @@ for (const model of MODELS) {
       await page.mouse.move(curX, curY);
       if (shotName) await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
       const now = await readCameraState(page);
-      if (!now.viewProj.every(Number.isFinite)) nonFiniteMatrices++;
+      if (now.viewProj.length !== 16 || !now.viewProj.every(Number.isFinite)) nonFiniteMatrices++;
       const d = basisDelta(prev.vp, now.vp), b = d.basis1;
       maxOrthonormErr = Math.max(maxOrthonormErr, Math.abs(b.right.x * b.up.x + b.right.y * b.up.y + b.right.z * b.up.z));
       if (b.up.y < -1e-6) upsideDownFrames++;
@@ -292,21 +301,37 @@ for (const model of MODELS) {
     const homeDistToCenter = distOf(homeState.vp);
     const homeDir = { x: (homeTarget.x - homePos.x) / homeDistToCenter, y: (homeTarget.y - homePos.y) / homeDistToCenter, z: (homeTarget.z - homePos.z) / homeDistToCenter };
 
-    let minDistDuringIn = Infinity, maxForwardProgress = 0, smallStepHoldNotches = 0, prevPosIn = homePos;
+    let minDistDuringIn = Infinity, maxForwardProgress = 0, smallStepHoldNotches = 0;
+    let curHoldRun = 0, maxHoldRun = 0, firstDetentProgress: number | null = null, prevPosIn = homePos;
     for (let i = 0; i < 140; i++) {
       await dispatchWheel(-120, centerX, centerY, i === 0 || i === 25 || i === 75 || i % 12 === 0);
       const st = await readCameraState(page);
       minDistDuringIn = Math.min(minDistDuringIn, distOf(st.vp));
-      if (i > 10 && Math.hypot(st.vp.position.x - prevPosIn.x, st.vp.position.y - prevPosIn.y, st.vp.position.z - prevPosIn.z) < 1e-4) smallStepHoldNotches++;
+      const stepDist = Math.hypot(st.vp.position.x - prevPosIn.x, st.vp.position.y - prevPosIn.y, st.vp.position.z - prevPosIn.z);
+      const fwdProgress = (st.vp.position.x - homePos.x) * homeDir.x + (st.vp.position.y - homePos.y) * homeDir.y + (st.vp.position.z - homePos.z) * homeDir.z;
+      if (i > 5 && stepDist < 1e-4) {
+        smallStepHoldNotches++;
+        curHoldRun++;
+        maxHoldRun = Math.max(maxHoldRun, curHoldRun);
+        if (curHoldRun >= 2 && firstDetentProgress === null) firstDetentProgress = fwdProgress;
+      } else {
+        curHoldRun = 0;
+      }
       prevPosIn = st.vp.position;
-      maxForwardProgress = Math.max(maxForwardProgress, (st.vp.position.x - homePos.x) * homeDir.x + (st.vp.position.y - homePos.y) * homeDir.y + (st.vp.position.z - homePos.z) * homeDir.z);
+      maxForwardProgress = Math.max(maxForwardProgress, fwdProgress);
       if (i === 25) await saveShot(page, model.id, '05-zoom-facade-closeup');
       if (i === 75) await saveShot(page, model.id, '06-zoom-interior-pushthrough');
     }
 
     const insideState = await readCameraState(page);
     const insidePos = insideState.vp.position, insideFwd = viewBasisFromPose(insideState.vp).forward;
-    const penetratedIntoModel = maxForwardProgress > homeDistToCenter - sceneRadius * 0.55;
+    const postDetentForwardProgress = firstDetentProgress !== null ? maxForwardProgress - firstDetentProgress : 0;
+    // Requires BOTH a >=2-notch facade standoff hold (guaranteed minimum from 0.35 detent budget
+    // minus <0.1 contact leftover at 0.1/notch; impossible under plain null-pick zoom, which
+    // advances >= 0.1 * floor >= 1 mm per notch) AND subsequent interior traversal past the facade.
+    const penetratedIntoModel = firstDetentProgress !== null
+      && postDetentForwardProgress > 0.1 * sceneRadius
+      && maxForwardProgress > homeDistToCenter - sceneRadius * 0.55;
     const requiredAxialTravel = Math.max(0, 0.5 * sceneRadius - distOf(insideState.vp)) - 1e-2;
     let recoveryNotches = -1, distAfter25 = 0, travelAfter25 = 0;
     for (let i = 1; i <= 25; i++) {
@@ -327,6 +352,10 @@ for (const model of MODELS) {
       for (let i = 0; i < 200; i++) c.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
     }, { x: skyX, y: skyY });
     const afterEmptyIn = await readCameraState(page);
+    const emptyInDist = distOf(afterEmptyIn.vp);
+    if (!TELEMETRY_ONLY) {
+      expect(emptyInDist, 'Phase D empty-space zoom-in must reach close-up before recovery').toBeLessThan(0.5 * sceneRadius);
+    }
     let emptyRecoveryNotches = -1;
     for (let i = 1; i <= 25; i++) {
       await dispatchWheel(120, skyX, skyY, false);
@@ -346,7 +375,8 @@ for (const model of MODELS) {
       },
       topPresetFrame1: { topHorizElevDriftDeg: Number(topHorizElevDriftDeg.toFixed(4)), topHorizStepRatio: Number(topHorizStepRatio.toFixed(4)) },
       zoom: {
-        minDistDuringIn: Number(minDistDuringIn.toFixed(5)), smallStepHoldNotches, penetratedIntoModel,
+        minDistDuringIn: Number(minDistDuringIn.toFixed(5)), smallStepHoldNotches, maxHoldRun,
+        postDetentForwardProgress: Number(postDetentForwardProgress.toFixed(3)), penetratedIntoModel,
         recoveryNotches, distAfter25: Number(distAfter25.toFixed(3)), travelAfter25: Number(travelAfter25.toFixed(3)), emptyRecoveryNotches,
       },
     };
@@ -368,6 +398,8 @@ for (const model of MODELS) {
       expect(topHorizElevDriftDeg).toBeLessThan(1e-3);
       expect(topHorizStepRatio).toBeLessThanOrEqual(1.05);
       expect(minDistDuringIn).toBeGreaterThanOrEqual(0.01);
+      expect(maxHoldRun, 'facade standoff detent hold must occur (fails on plain null-pick zoom)').toBeGreaterThanOrEqual(2);
+      expect(postDetentForwardProgress, 'must resume interior traversal after facade detent').toBeGreaterThan(0.1 * sceneRadius);
       expect(penetratedIntoModel).toBe(true);
       expect(recoveryNotches).toBeGreaterThan(0);
       expect(recoveryNotches).toBeLessThanOrEqual(25);
@@ -378,26 +410,35 @@ for (const model of MODELS) {
 }
 
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
+  test.setTimeout(90_000);
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference');
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
   const dispatchAndDrain = async (deltaY: number) => page.evaluate(async ({ deltaY, x, y }) => {
-    const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): { cameraCallbacks: { getViewpoint(): Viewpoint } } } }).__ifc_lite_viewer_store__;
-    const dist = () => { const v = store.getState().cameraCallbacks.getViewpoint(); return Math.hypot(v.position.x - v.target.x, v.position.y - v.target.y, v.position.z - v.target.z); };
-    document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-    const deadline = performance.now() + 1500;
-    let still = 0, last = dist();
-    while (still < 4 && performance.now() < deadline) {
-      await new Promise((r) => requestAnimationFrame(r));
-      const now = dist();
-      still = Math.abs(now - last) < 1e-7 ? still + 1 : 0;
-      last = now;
-    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+        reject(new Error('Timed out waiting for zoom camera-interaction event after wheel notch'));
+      }, 3000);
+      const onInteracted = (event: Event) => {
+        if ((event as CustomEvent<{ kind?: string }>).detail?.kind !== 'zoom') return;
+        clearTimeout(timer);
+        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+        resolve();
+      };
+      window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+      document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(
+        new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
+      );
+    });
   }, { deltaY, x: cx, y: cy });
 
   for (let i = 0; i < 35; i++) await dispatchAndDrain(-120);
   const closeDist = distOf((await readCameraState(page)).vp);
   expect(closeDist).toBeGreaterThanOrEqual(0.01);
+  if (!TELEMETRY_ONLY) {
+    expect(closeDist, 'smoothed inward phase must reach close-up before recovery').toBeLessThan(0.5 * sceneRadius);
+  }
   let recoveredAt = -1;
   for (let i = 1; i <= 25; i++) {
     await dispatchAndDrain(120);

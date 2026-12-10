@@ -34,12 +34,14 @@ mod bvh;
 mod canonical;
 mod depth;
 mod generated;
+mod mesh_geom;
 mod narrow;
 mod obb;
-mod triangle;
-mod tri_mesh;
-mod vec3;
 mod session;
+mod tri_bvh;
+mod tri_mesh;
+mod triangle;
+mod vec3;
 
 pub use aabb::Aabb;
 pub use narrow::{ClashStatus, DistanceKind};

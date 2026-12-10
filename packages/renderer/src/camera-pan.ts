@@ -30,7 +30,7 @@ import {
   isUsableUp,
   usableOrthoSize,
 } from './camera-guards.js';
-import { sceneScaleRadius, targetDepthFloor } from './camera-zoom.js';
+import { targetDepthFloor } from './camera-zoom.js';
 
 export interface PanOptions {
   /** Viewport height in CSS pixels (`rect.height`, #5383) for exact 1:1 cursor tracking. */
@@ -68,6 +68,16 @@ export function clonePanOptions(options?: PanOptions): PanOptions | undefined {
   };
 }
 
+function usableScaledBounds(bounds: { min: Vec3; max: Vec3 } | null): { bounds: { min: Vec3; max: Vec3 }; radius: number } | null {
+  if (!bounds || !isUsableBounds(bounds.min, bounds.max)) return null;
+  const radius = Math.hypot(
+    bounds.max.x - bounds.min.x,
+    bounds.max.y - bounds.min.y,
+    bounds.max.z - bounds.min.z,
+  ) * 0.5;
+  return Number.isFinite(radius) && radius > 0 ? { bounds, radius } : null;
+}
+
 /**
  * Empty-sky / fallback view-axis depth when no valid foreground surface hit is
  * available. Uses `dist = |position - target|`, bounded above by the scene
@@ -76,20 +86,18 @@ export function clonePanOptions(options?: PanOptions): PanOptions | undefined {
  */
 function fallbackPanDepth(state: CameraInternalState, forward: Vec3, dist: number): number {
   if (dist === 0) return 0;
-  const bounds = state.orbitAnchorBounds ?? state.sceneBounds;
-  if (bounds && isUsableBounds(bounds.min, bounds.max)) {
-    const radius = sceneScaleRadius(state);
-    if (radius !== null) {
-      const p = state.camera.position;
-      const cx = (bounds.min.x + bounds.max.x) * 0.5;
-      const cy = (bounds.min.y + bounds.max.y) * 0.5;
-      const cz = (bounds.min.z + bounds.max.z) * 0.5;
-      const dCenter = (cx - p.x) * forward.x + (cy - p.y) * forward.y + (cz - p.z) * forward.z;
-      const dFar = dCenter + radius;
-      if (Number.isFinite(dFar) && dFar > 0) {
-        const cap = Math.max(dFar, targetDepthFloor(state));
-        if (dist > cap) return cap;
-      }
+  const resolved = usableScaledBounds(state.orbitAnchorBounds) ?? usableScaledBounds(state.sceneBounds);
+  if (resolved) {
+    const { bounds, radius } = resolved;
+    const p = state.camera.position;
+    const cx = (bounds.min.x + bounds.max.x) * 0.5;
+    const cy = (bounds.min.y + bounds.max.y) * 0.5;
+    const cz = (bounds.min.z + bounds.max.z) * 0.5;
+    const dCenter = (cx - p.x) * forward.x + (cy - p.y) * forward.y + (cz - p.z) * forward.z;
+    const dFar = dCenter + radius;
+    if (Number.isFinite(dFar) && dFar > 0) {
+      const cap = Math.max(dFar, targetDepthFloor(state));
+      if (dist > cap) return cap;
     }
   }
   return dist;

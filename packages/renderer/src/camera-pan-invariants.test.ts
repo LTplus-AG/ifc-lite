@@ -126,6 +126,13 @@ describe('Adaptive 1:1 surface panning invariants', () => {
     const moved = Math.abs(camera.getPosition().x - before.x);
     assert.ok(moved > 0.5 && moved < 6, `empty-sky fallback must stay bounded to scene depth, moved ${moved} m`);
 
+    const deg = new Camera();
+    deg.setAspect(W / H); deg.setSceneBounds(bounds);
+    deg.setOrbitAnchorBounds({ min: { x: 0, y: 5, z: -200 }, max: { x: 0, y: 5, z: -200 } });
+    deg.setPosition(0, 5, 12); deg.setTarget(0, 5, -488);
+    deg.pan(100, 0, false, { canvasWidth: W, canvasHeight: H });
+    assert.ok(Math.abs(Math.abs(deg.getPosition().x) - moved) < 1e-6, 'point-sized orbitAnchorBounds must fall back to sceneBounds');
+
     const badOptions = [
       { canvasWidth: W, canvasHeight: H, surfacePoint: { x: 0, y: 5, z: 11.999 } },
       { canvasWidth: W, canvasHeight: H, surfacePoint: { x: 0, y: 5, z: 20 } },

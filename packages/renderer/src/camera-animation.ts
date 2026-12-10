@@ -202,6 +202,8 @@ export class CameraAnimator {
         this.velocity.pan.y = 0;
         this.panOptions = undefined;
       }
+    } else if (this.panOptions) {
+      this.panOptions = undefined;
     }
 
     if (Math.abs(this.velocity.zoom) > this.minVelocity) {

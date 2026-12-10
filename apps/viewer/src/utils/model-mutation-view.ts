@@ -10,7 +10,7 @@ import {
   discardUnchangedMutationViews,
   modelExpressIdFloor,
   registerModelWithRetainedEdits,
-} from './retained-mutation-views.js';
+} from './mutation-view-bookkeeping.js';
 
 export {
   discardOverlappingRetainedEdits,

@@ -14,6 +14,28 @@ import { isGeometryHeld } from '@/lib/pick-gating';
 import { isSceneSettled } from '@/lib/scene-settled';
 import { viewportSelection } from './heldSelection.js';
 
+let solidClash: { opacity: Map<number, number>; clash: ReadonlyMap<number, unknown>; kept: Map<number, number> | null } | null = null;
+
+/**
+ * The user's per-element opacity for this frame (#13179). X-Ray owns
+ * transparency while on (its focus stays solid, its context ghosts), and a
+ * clash highlight keeps its own pair solid. Memoized on the input maps.
+ */
+function userTransparency(
+  opacity: Map<number, number>, ghostExcept: ReadonlySet<number> | null | undefined, clash: ReadonlyMap<number, unknown> | null | undefined,
+): Map<number, number> | null {
+  if (opacity.size === 0 || ghostExcept != null || !clash?.size) {
+    solidClash = null;
+    return opacity.size === 0 || ghostExcept != null ? null : opacity;
+  }
+  if (solidClash?.opacity !== opacity || solidClash.clash !== clash) {
+    const kept = new Map(opacity);
+    for (const id of clash.keys()) kept.delete(id);
+    solidClash = { opacity, clash, kept: kept.size > 0 ? kept : null };
+  }
+  return solidClash.kept;
+}
+
 /** One option builder for ordinary frames and owned captures (#6709). */
 export function viewportRenderOptions(
   renderer: Renderer, p: UseAnimationLoopParams, continuous: boolean,
@@ -27,12 +49,14 @@ export function viewportRenderOptions(
   const state = useViewerStore.getState();
   const held = isGeometryHeld(state);
   const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
+  const clash = p.clashHighlightColorsRef.current;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
+    transparencyOverrides: userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, clash),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
-    emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
+    emphasizeOverrides: (clash?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,
     clearColor: p.clearColorRef.current,
     visualEnhancement: p.visualEnhancementRef.current,

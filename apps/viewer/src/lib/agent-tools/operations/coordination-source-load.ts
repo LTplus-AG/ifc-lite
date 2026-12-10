@@ -7,13 +7,13 @@ import { loadResolvedSourcePrefs, isPrefsConfigured } from '@/lib/sources/prefer
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { useViewerStore } from '@/store';
-import { coordination } from './coordination-common';
+import { sourceCoordination } from './coordination-common';
 import { internal, invalidInput, stale, unavailable } from './refusals';
 interface SourceLoad { provider: string; project_id: string; container_id: string; file_id: string; revision_id: string; filename: string }
-export const coordinationSourceLoadOperations = [coordination<SourceLoad>('sources.loadModel', 'Download an exact native provider file and await canonical useIfcLoader.loadFile federation loading. Downloads support cancellation; after native load admission, cancellation waits for its actual terminal outcome.', ['network', 'configuration', 'view'], {
+export const coordinationSourceLoadOperations = [sourceCoordination<SourceLoad>('sources.loadModel', 'Download an exact native provider file and await canonical useIfcLoader.loadFile federation loading. Downloads support cancellation; after native load admission, cancellation waits for its actual terminal outcome.', ['network', 'configuration', 'view'], {
   type: 'object', properties: { provider: { type: 'string', minLength: 1, maxLength: 200 }, project_id: { type: 'string', minLength: 1, maxLength: 1000 }, container_id: { type: 'string', minLength: 1, maxLength: 1000 }, file_id: { type: 'string', minLength: 1, maxLength: 1000 }, revision_id: { type: 'string', maxLength: 1000 }, filename: { type: 'string', minLength: 1, maxLength: 500 } }, required: ['provider', 'project_id', 'container_id', 'file_id', 'revision_id', 'filename'], additionalProperties: false,
 }, async (i, c) => {
-  const addModel = coordinationModelAdder(), host = coordinationSources(), provider = host.get(i.provider);
+  const addModel = coordinationModelAdder(), host = coordinationSources(); const provider = host.get(i.provider);
   if (!provider) throw invalidInput('unknown-target', 'Unknown native source provider.');
   const prefs = loadResolvedSourcePrefs(provider.manifest); if (!isPrefsConfigured(provider.manifest, prefs)) throw unavailable('Configure the source provider first.');
   const ctx = host.createContext(provider.manifest, prefs);

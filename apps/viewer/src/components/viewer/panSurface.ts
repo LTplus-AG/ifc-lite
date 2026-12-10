@@ -79,8 +79,9 @@ export function createDragPanAnchor(
         return;
       }
       if (!pickSurface.live?.()) return;
+      const pose = cameraPoseKey(camera);
       void pickSurface.probed?.(pos.x, pos.y).then((probed) => {
-        if (probed && mine === gesture && isPointInFrontOfCamera(camera, probed)) anchorPoint = probed;
+        if (probed && mine === gesture && cameraPoseKey(camera) === pose && isPointInFrontOfCamera(camera, probed)) anchorPoint = probed;
       });
     },
 

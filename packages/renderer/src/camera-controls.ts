@@ -106,6 +106,7 @@ export class CameraControls {
    * and zero frame-1 snap out of top/bottom presets.
    */
   orbit(deltaX: number, deltaY: number): boolean {
+    this.lastOrbitPitchClamped = false;
     if (!areFiniteNumbers(deltaX, deltaY)) return false;
     if (this.interactionMode === 'pan' || this.interactionMode === 'none') return false;
 

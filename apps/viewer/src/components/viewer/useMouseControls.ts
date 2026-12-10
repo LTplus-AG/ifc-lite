@@ -634,7 +634,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
         }
 
         // Always update camera state immediately (feels responsive); the touch controls share this (#9042)
-        applyDragNavigation(camera, dragNavigationFor(activeToolRef.current, mouseState.isPanning), dx, dy, mouseState.isPanning ? panAnchor.options() : undefined);
+        applyDragNavigation(camera, dragNavigationFor(activeToolRef.current, mouseState.isPanning), dx, dy, (mouseState.isPanning || activeToolRef.current === 'pan') ? panAnchor.options() : undefined);
 
         mouseState.lastX = e.clientX;
         mouseState.lastY = e.clientY;

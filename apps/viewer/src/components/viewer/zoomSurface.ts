@@ -15,7 +15,14 @@ import { isPivotRaycastTooExpensive, type PivotCensusScene } from './orbitPivotC
 import { surfaceProbeFor, type SurfaceProbeCamera, type SurfaceProbeRenderer } from './surfaceProbe.js';
 
 /** World-space point on the visible surface under the cursor or pinch. */
-export interface SurfacePoint { x: number; y: number; z: number }
+export interface SurfacePoint {
+  x: number;
+  y: number;
+  z: number;
+  readonly expressId?: number;
+  readonly modelIndex?: number;
+  readonly normal?: { x: number; y: number; z: number };
+}
 
 /** A canvas point (CSS px) to the surface under it, or null for empty space. */
 export interface ZoomSurfacePicker {
@@ -39,7 +46,14 @@ export interface ZoomSurfacePicker {
 /** What {@link createZoomSurfacePicker} needs from the renderer. */
 export interface ZoomSurfaceRenderer extends SurfaceProbeRenderer {
   getScene(): PivotCensusScene;
-  raycastScene(x: number, y: number, options: ZoomSurfacePickOptions): { intersection: { point: SurfacePoint } } | null;
+  raycastScene(x: number, y: number, options: ZoomSurfacePickOptions): {
+    intersection: {
+      point: SurfacePoint;
+      expressId?: number;
+      modelIndex?: number;
+      normal?: { x: number; y: number; z: number };
+    };
+  } | null;
 }
 export interface ZoomSurfacePickOptions { isStreaming: boolean; hiddenIds: Set<number>; isolatedIds: Set<number> | null }
 
@@ -89,7 +103,21 @@ export function createZoomSurfacePicker(
   const probe = surfaceProbeFor(renderer, camera);
   const pick: ZoomSurfacePicker = (x, y) => {
     const options = getPickOptions();
-    if (!isSurfaceRaycastGated(renderer, camera, options.isStreaming)) return renderer.raycastScene(x, y, options)?.intersection.point ?? null;
+    if (!isSurfaceRaycastGated(renderer, camera, options.isStreaming)) {
+      const hit = renderer.raycastScene(x, y, options)?.intersection;
+      if (!hit) return null;
+      const expressId = hit.expressId ?? hit.point.expressId;
+      const modelIndex = hit.modelIndex ?? hit.point.modelIndex;
+      const normal = hit.normal ?? hit.point.normal;
+      return {
+        x: hit.point.x,
+        y: hit.point.y,
+        z: hit.point.z,
+        ...(expressId !== undefined ? { expressId } : {}),
+        ...(modelIndex !== undefined ? { modelIndex } : {}),
+        ...(normal !== undefined ? { normal } : {}),
+      };
+    }
     if (!probe) return null;
     const scene = visibilityKey(options);
     const point = probe.peek(x, y, scene);
@@ -106,12 +134,20 @@ export function createZoomSurfacePicker(
   return pick;
 }
 
-/** Both ends of the view ray: a look-around keeps the position but turns it. */
+/** Both ends of the view ray and projection parameters that define a cursor ray. */
 export interface ZoomPoseCamera {
   getPosition(): SurfacePoint;
   getTarget(): SurfacePoint;
   /** Camera screen-up vector (included in pose key when available). */
   getUp?(): SurfacePoint;
+  /** Vertical FOV in radians (included in pose key when available). */
+  getFOV?(): number;
+  /** Perspective aspect ratio (included in pose key when available). */
+  getAspect?(): number;
+  /** Perspective lens shift in NDC (included in pose key when available). */
+  getLensShift?(): { x: number; y: number };
+  /** Active projection mode (included in pose key when available). */
+  getProjectionMode?(): string;
   /** Orthographic half-height; a centred ortho zoom changes only this. */
   getOrthoSize?(): number;
 }
@@ -135,8 +171,17 @@ export function isPointInFrontOfCamera(camera: ZoomPoseCamera, point: SurfacePoi
  * a look-around) left a different one.
  */
 export function cameraPoseKey(c: ZoomPoseCamera): string {
-  const p = c.getPosition(), t = c.getTarget(), u = c.getUp?.();
-  return u ? `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}|${u.x},${u.y},${u.z}` : `${p.x},${p.y},${p.z}|${t.x},${t.y},${t.z}`;
+  const p = c.getPosition(), t = c.getTarget(), u = c.getUp?.(), ls = c.getLensShift?.();
+  return [
+    `${p.x},${p.y},${p.z}`,
+    `${t.x},${t.y},${t.z}`,
+    u ? `${u.x},${u.y},${u.z}` : '',
+    c.getFOV?.() ?? '',
+    c.getAspect?.() ?? '',
+    ls ? `${ls.x},${ls.y}` : '',
+    c.getProjectionMode?.() ?? '',
+    c.getOrthoSize?.() ?? '',
+  ].join('|');
 }
 
 /**

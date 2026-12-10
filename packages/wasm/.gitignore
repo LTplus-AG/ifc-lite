@@ -21,3 +21,6 @@ pkg-geoparquet/
 
 # Generated semantic rule-engine runtime; same as pkg-diff.
 pkg-semantic/
+
+# Generated Render optics runtime; its declaration is tracked.
+pkg-render-optics/

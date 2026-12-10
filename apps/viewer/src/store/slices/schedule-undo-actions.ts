@@ -17,6 +17,7 @@ import type {
   ScheduleSet,
   ScheduleSlice,
   ScheduleSnapshot,
+  ScheduleStoreState,
 } from './schedule-types.js';
 
 export const SCHEDULE_STACK_MAX = 50;
@@ -157,6 +158,23 @@ function captureInverseSnapshot(
   };
 }
 
+function syncScheduleDirtyModels(state: ScheduleStoreState, isEdited: boolean): Set<string> {
+  const newDirty = new Set(state.dirtyModels);
+  const sourceModelId = state.scheduleSourceModelId;
+  if (sourceModelId) {
+    if (isEdited) {
+      newDirty.add(sourceModelId);
+    } else {
+      const hasPropertyEdits = state.mutationViews?.has(sourceModelId) ?? false;
+      const hasGeorefEdits = state.georefMutations?.has(sourceModelId) ?? false;
+      if (!hasPropertyEdits && !hasGeorefEdits) {
+        newDirty.delete(sourceModelId);
+      }
+    }
+  }
+  return newDirty;
+}
+
 /**
  * Restore a snapshot (shared by undo, redo, and transaction abort).
  */
@@ -169,12 +187,7 @@ function applySnapshot(
 ): void {
   if (snap.kind === 'full') {
     set(state => {
-      const sourceModelId = state.scheduleSourceModelId;
-      const newDirty = new Set(state.dirtyModels);
-      if (sourceModelId) {
-        if (snap.isEdited) newDirty.add(sourceModelId);
-        else newDirty.delete(sourceModelId);
-      }
+      const newDirty = syncScheduleDirtyModels(state, snap.isEdited);
       const bump = (state.mutationVersion ?? 0) + 1;
       return {
         scheduleData: snap.data,
@@ -191,12 +204,7 @@ function applySnapshot(
   }
 
   set(state => {
-    const sourceModelId = state.scheduleSourceModelId;
-    const newDirty = new Set(state.dirtyModels);
-    if (sourceModelId) {
-      if (snap.priorIsEdited) newDirty.add(sourceModelId);
-      else newDirty.delete(sourceModelId);
-    }
+    const newDirty = syncScheduleDirtyModels(state, snap.priorIsEdited);
     const bump = (state.mutationVersion ?? 0) + 1;
 
     const current = state.scheduleData;

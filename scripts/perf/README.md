@@ -11,20 +11,24 @@ bundles left the tree in #9054.
 ## Startup JS in one boot chunk (#13220)
 
 Non-recursive `codeSplitting` groups left Rolldown to give each module shared
-between startup and a lazy chunk its own chunk, so index.html preloaded about
-670 files, median ~1.3 KB. A top-priority group on Rolldown's `$initial` tag
+between startup and a lazy chunk its own chunk, so index.html preloaded
+hundreds of sub-2 KB files. A top-priority group on Rolldown's `$initial` tag
 gathers them into one chunk. Startup loads them all anyway, and a lazy chunk
 that needs one imports an already-loaded file. Eager bytes fell too: fewer
 chunk boundaries meant less import/export glue.
 
-- `$initial` is computed before tree-shaking of side-effect-free barrels: a
-  barrel import pulls the whole package in (drawing-2d, ids). The group
-  therefore defers to the groups that keep code lazy and skips barrel-only
-  modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
+- `$initial` counts the unused re-exports of side-effect-free barrels, so a
+  barrel import pulls a whole lazy package in (drawing-2d, ids). The group
+  therefore leaves modules to the groups that keep code lazy and skips
+  barrel-only modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
 - A static `importedIds` closure is far worse than `$initial`: barrels pulled
-  echarts, acorn and the structural writes onto startup (+4.6 MB).
+  echarts, acorn and the structural writes onto startup.
+- `entriesAware` on the group does not replace the hosted-entry exclusion: it
+  counts dynamic entries, so it splits startup back into hundreds of chunks,
+  and merging them reintroduces startup cycles.
 - The group must outrank the groups that gather only startup code, or their
-  chunks import the boot chunk back and form startup cycles.
+  chunks import the boot chunk back and form startup cycles. React and its DOM
+  runtime stay in their own vendor chunk, which imports nothing from boot.
 - Entry modules and Vite's modulepreload polyfill stay out of the group: taking
   them turned index.html into a dozen module scripts, and made the hosted entry
   import the whole viewer statically.

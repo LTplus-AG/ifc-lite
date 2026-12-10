@@ -32,6 +32,7 @@ export function viewerHostConfig(): Plugin[] {
   let base = '/';
   let root = '';
   let hosted = false;
+  let building = false;
   let logger: Logger | undefined;
   const preload: Plugin = {
     name: 'ifc-lite-viewer-host-preload',
@@ -79,6 +80,7 @@ export function viewerHostConfig(): Plugin[] {
     configResolved(config) {
       base = config.base;
       root = config.root;
+      building = config.command === 'build';
       logger = config.logger;
       hosted = Boolean(config.env.VITE_VIEWER_CONFIG_URL);
     },
@@ -94,7 +96,7 @@ export function viewerHostConfig(): Plugin[] {
     // The viewer is an entry too, so Rolldown tags its startup graph `$initial`
     // and the boot chunk gathers it (vite-chunks.ts, #13220).
     options(options) {
-      if (!hosted) return null;
+      if (!hosted || !building) return null;
       const { input } = options;
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('viewer-host-config: expected named build inputs');
       return { ...options, input: { ...input, viewer: `${root}/src/bootstrap.tsx` } };

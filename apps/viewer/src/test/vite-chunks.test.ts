@@ -214,6 +214,9 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
     // Lazy groups: the drawing generator, STEP export, the CodeMirror state.
     'packages/drawing-2d/src/drawing-generator.ts', 'packages/export/src/step-exporter.ts',
     'node_modules/@codemirror/state/dist/index.js',
+    // Vendors keep their own chunks: React's chunk imports nothing from boot.
+    'node_modules/.pnpm/react-dom@19.2.0/node_modules/react-dom/cjs/react-dom.production.js',
+    'node_modules/.pnpm/react@19.2.0/node_modules/react/index.js',
     // Entries and what index.html runs before them.
     'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'vite/modulepreload-polyfill.js',
     // Reached only through a side-effect-free barrel.

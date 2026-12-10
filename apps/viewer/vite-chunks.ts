@@ -4,8 +4,9 @@
 
 /** Group large third-party payloads without claiming their shared dependencies. */
 export function vendorChunk(id: string): string | undefined {
-  // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
-  if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-dom';
+  // React and its DOM runtime in their own cacheable vendor chunk, outside the
+  // boot chunk. React rides along so that this chunk imports nothing from boot.
+  if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return 'react-dom';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
@@ -330,7 +331,7 @@ export function viewerCodeSplitting() {
     includeDependenciesRecursively: false,
     tags: ['$initial' as const],
     test(id: string) {
-      if (notBootCode.test(id) || hostedEntryGraph.has(id)) return false;
+      if (notBootCode.test(id) || hostedEntryGraph.has(id) || vendorChunk(id)) return false;
       const claimant = byPriority.find((group) => group.test.test(id));
       return !claimant || !lazyChunkGroups.has(claimant);
     },

@@ -306,7 +306,7 @@ export default defineConfig(({ mode }) => {
     target: 'esnext',
     assetsDir, // #4886
     manifest: true, // Browser tests use the emitted paths for lazy entries.
-    chunkSizeWarningLimit: 6000,
+    chunkSizeWarningLimit: 7000, // The boot chunk holds all startup code, ~6.4 MB (#13220).
     // PostHog uses these maps to symbolicate production errors. Generating
     // them costs build time and memory, which is tight during Vercel's WASM link.
     // scripts/vercel-build.sh enables them only with a PostHog CLI key, uploads

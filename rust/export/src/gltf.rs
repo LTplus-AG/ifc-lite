@@ -35,7 +35,7 @@ use ifc_lite_geometry::{
     collate_refs_in_basis, InstanceMeshRef, InstanceMeta, InstanceTemplate, Matrix4,
 };
 use ifc_lite_processing::{
-    build_entity_index_parallel, process, MeshCoordinateSpace, MeshFrame, OnBatch, ProcessingRequest, ProcessingResult,
+    build_entity_index_parallel, process, MeshCoordinateSpace, OnBatch, ProcessingRequest, ProcessingResult,
 };
 #[cfg(test)]
 use ifc_lite_processing::MeshData;
@@ -46,7 +46,11 @@ use serde_json::Value;
 
 // Split-out submodules (kept child modules so they can reach this module's private
 // assembler internals via `super`; the code moved verbatim, so output is unchanged).
+mod chunker;
 mod element_nodes;
+mod emit_mesh;
+use chunker::Chunker;
+use emit_mesh::{pack_glb, push_mesh, push_mesh_quantized};
 mod from_meshes;
 mod matrix;
 mod finish;
@@ -55,7 +59,10 @@ use crate::material_key::MaterialKey;
 use ifc_lite_processing::style::SpecularMaterial;
 
 mod material;
+mod nodes;
 mod options;
+pub(super) use nodes::frame_parts;
+use nodes::{bounds_midpoint, scene_root, site_restore};
 mod schema;
 mod texture;
 use material::{attach_texture, geom_color_key, make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
@@ -74,447 +81,6 @@ pub use from_meshes::{try_export_glb_from_meshes, try_export_glb_from_meshes_wit
 use matrix::{
     affine_inverse, compose_world_meta, occurrence_node_matrix, occurrence_node_matrix_composed,
 };
-
-/// Streams geometry into one or more glTF buffers. Each buffer holds three bufferViews
-/// (positions | normals | indices); a buffer is flushed when adding the next mesh would
-/// push it over `cap`. With `cap = usize::MAX` and no `sink` it is a single embedded
-/// buffer (the GLB path) and produces byte-identical output to writing the three Vecs
-/// directly. With a `cap` and a `sink` it is multi-buffer glTF: each finished buffer's
-/// `.bin` goes to the sink (kept out of memory) and gets an external `uri`.
-struct Chunker<'s> {
-    pos: Vec<u8>,
-    norm: Vec<u8>,
-    idx: Vec<u8>,
-    /// Opt-in `TEXCOORD_0` run (#7955 J5). Empty unless a textured mesh was
-    /// pushed; a chunk with UVs gets a fourth bufferView after the indices.
-    uv: Vec<u8>,
-    /// Opt-in embedded images (#7955 J5), appended after the single GLB
-    /// buffer's runs by [`Self::embed_image`]. Empty by default.
-    img: Vec<u8>,
-    buffer_views: Vec<BufferView>,
-    buffers: Vec<Buffer>,
-    vec3_stride: u32, // 8 quantized SHORT (6 tight + 2 pad), 12 f32
-    cap: usize,
-    next_buffer: u32,
-    sink: Option<&'s mut dyn FnMut(String, Vec<u8>)>,
-}
-
-impl<'s> Chunker<'s> {
-    fn new(vec3_stride: u32, cap: usize, sink: Option<&'s mut dyn FnMut(String, Vec<u8>)>) -> Self {
-        Self {
-            pos: Vec::new(),
-            norm: Vec::new(),
-            idx: Vec::new(),
-            uv: Vec::new(),
-            img: Vec::new(),
-            buffer_views: Vec::new(),
-            buffers: Vec::new(),
-            vec3_stride,
-            cap,
-            next_buffer: 0,
-            sink,
-        }
-    }
-
-    /// The bufferView index the current (not-yet-flushed) chunk's POSITION will take.
-    /// Normals are `+ 1`, indices `+ 2`, UVs (when any) `+ 3`. Stable until the next `flush`.
-    fn bv_base(&self) -> u32 {
-        self.buffer_views.len() as u32
-    }
-
-    /// Flush before pushing a mesh of `next_bytes` if it would overflow the current
-    /// (non-empty) chunk. No-op at `cap = usize::MAX`.
-    fn maybe_flush(&mut self, next_bytes: usize) {
-        let used = self.pos.len() + self.norm.len() + self.idx.len() + self.uv.len();
-        if used > 0 && used.saturating_add(next_bytes) > self.cap {
-            self.flush();
-        }
-    }
-
-    fn flush(&mut self) {
-        if self.pos.is_empty() {
-            // The single-buffer GLB path keeps exactly one (possibly empty) buffer to
-            // match the legacy output byte-for-byte; multi-buffer skips empty chunks.
-            if self.sink.is_none() && self.next_buffer == 0 {
-                self.buffers.push(Buffer { byte_length: 0, uri: None });
-                self.next_buffer += 1;
-            }
-            return;
-        }
-        // Lengths in usize; assert the 4 GiB limit BEFORE narrowing to u32, so an
-        // over-limit single buffer (GLB path, cap = usize::MAX) fails loudly with the
-        // message the worker's `OutputTooLarge` classifier matches, rather than silently
-        // wrapping `as u32` into a corrupt glTF (release builds set overflow-checks off).
-        // Multi-buffer chunks are < cap, so they never approach this.
-        let (pl, nl, il, ul) = (self.pos.len(), self.norm.len(), self.idx.len(), self.uv.len());
-        let total = pl + nl + il + ul;
-        assert!(
-            total <= u32::MAX as usize,
-            "GLB binary buffer is {total} bytes, over the glTF 32-bit buffer limit \
-             (4 GiB); the model is too large for a single GLB",
-        );
-        let buf = self.next_buffer;
-        self.buffer_views.push(BufferView {
-            buffer: buf, byte_offset: 0, byte_length: pl as u32,
-            byte_stride: Some(self.vec3_stride), target: Some(34962),
-        });
-        self.buffer_views.push(BufferView {
-            buffer: buf, byte_offset: pl as u32, byte_length: nl as u32,
-            byte_stride: Some(self.vec3_stride), target: Some(34962),
-        });
-        self.buffer_views.push(BufferView {
-            buffer: buf, byte_offset: (pl + nl) as u32, byte_length: il as u32,
-            byte_stride: None, target: Some(34963),
-        });
-        if ul > 0 {
-            self.buffer_views.push(BufferView {
-                buffer: buf, byte_offset: (pl + nl + il) as u32, byte_length: ul as u32,
-                byte_stride: Some(8), target: Some(34962),
-            });
-        }
-        match self.sink.as_mut() {
-            Some(sink) => {
-                // Multi-buffer: concatenate this chunk's three runs, hand it to the sink,
-                // and reset the runs for the next chunk.
-                let mut bin = Vec::with_capacity(total);
-                bin.extend_from_slice(&self.pos);
-                bin.extend_from_slice(&self.norm);
-                bin.extend_from_slice(&self.idx);
-                bin.extend_from_slice(&self.uv);
-                self.pos.clear();
-                self.norm.clear();
-                self.idx.clear();
-                self.uv.clear();
-                let name = format!("buffer{buf}.bin");
-                self.buffers.push(Buffer { byte_length: total as u32, uri: Some(name.clone()) });
-                sink(name, bin);
-            }
-            None => {
-                // Single embedded GLB buffer: leave pos/norm/idx in place so the packer
-                // writes them straight into the container — no intermediate concatenated
-                // copy. `cap == usize::MAX` on this path, so `flush` runs exactly once and
-                // the runs are never reset mid-stream. Pin that load-bearing invariant: a
-                // second non-empty flush here would push a duplicate buffer AND leave the
-                // now-unreset runs to be written twice.
-                debug_assert!(
-                    self.next_buffer == 0,
-                    "single-buffer GLB path must flush exactly once (cap == usize::MAX)",
-                );
-                self.buffers.push(Buffer { byte_length: total as u32, uri: None });
-            }
-        }
-        self.next_buffer += 1;
-    }
-
-    /// Embed one encoded image in the single GLB buffer after its flushed
-    /// runs (#7955 J5) and return its bufferView. An image view has no
-    /// accessor; align each start so a following image view also starts on a
-    /// four-byte boundary. Only the in-memory GLB path calls this, after flush.
-    fn embed_image(&mut self, bytes: &[u8]) -> u32 {
-        debug_assert!(self.sink.is_none() && self.buffers.len() == 1, "embedded images need the single GLB buffer");
-        let runs = self.pos.len() + self.norm.len() + self.idx.len() + self.uv.len();
-        let padding = (4 - (runs + self.img.len()) % 4) % 4;
-        self.img.resize(self.img.len() + padding, 0);
-        let offset = runs + self.img.len();
-        self.img.extend_from_slice(bytes);
-        let total = runs + self.img.len();
-        assert!(
-            total <= u32::MAX as usize,
-            "GLB binary buffer is {total} bytes, over the glTF 32-bit buffer limit \
-             (4 GiB); the model is too large for a single GLB",
-        );
-        self.buffers[0].byte_length = total as u32;
-        self.buffer_views.push(BufferView {
-            buffer: 0, byte_offset: offset as u32, byte_length: bytes.len() as u32,
-            byte_stride: None, target: None,
-        });
-        self.buffer_views.len() as u32 - 1
-    }
-}
-
-/// Emit one mesh's geometry (positions/normals/indices baked by `vertex_offset`),
-/// its three accessors, deduped material, and a glTF `Mesh`; returns the mesh
-/// index. `vertex_offset` is added to each local position before the f32 downcast:
-/// for a UNIQUE mesh it is `origin - scene_center` (the self-contained
-/// world-minus-center bake), for a SHARED mesh it is zero (pure local geometry,
-/// placed via the occurrence node's translation). Bumps the deduped `stats`.
-#[allow(clippy::too_many_arguments)]
-fn push_mesh(
-    ch: &mut Chunker,
-    accessors: &mut Vec<Accessor>,
-    meshes: &mut Vec<Mesh>,
-    materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<MaterialKey, u32>,
-    mesh: &MeshView,
-    vertex_offset: [f64; 3],
-    lit: bool,
-    emissive: bool,
-    stats: &mut GltfStats,
-) -> u32 {
-    let nverts = (mesh.positions.len() / 3) as u32;
-    // f32: 24 bytes/vertex (pos+normal) + 4/index. Flush before writing if needed.
-    ch.maybe_flush(mesh.positions.len() * 8 + mesh.indices.len() * 4);
-    let bv = ch.bv_base();
-    let pos_off = ch.pos.len() as u32;
-    let norm_off = ch.norm.len() as u32;
-    let idx_off = ch.idx.len() as u32;
-
-    // One reservation per run instead of amortized regrowth on every 4-byte push.
-    ch.pos.reserve(mesh.positions.len() * 4);
-    ch.norm.reserve(mesh.normals.len() * 4);
-    ch.idx.reserve(mesh.indices.len() * 4);
-
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-    for p in mesh.positions.chunks_exact(3) {
-        // Bake each component (f64 add, monotone f32 downcast) into a 12-byte vertex
-        // and write it in one extend; the bytes equal three back-to-back
-        // `f32::to_le_bytes`, so the buffer is unchanged.
-        let mut vbuf = [0u8; 12];
-        for k in 0..3 {
-            let baked = (p[k] as f64 + vertex_offset[k]) as f32;
-            vbuf[k * 4..k * 4 + 4].copy_from_slice(&baked.to_le_bytes());
-            if baked < min[k] {
-                min[k] = baked;
-            }
-            if baked > max[k] {
-                max[k] = baked;
-            }
-        }
-        ch.pos.extend_from_slice(&vbuf);
-    }
-    // Normals + indices are copied verbatim (no per-element transform), so reinterpret
-    // each whole slice as LE bytes in one memcpy — byte-identical on LE targets (the
-    // only ones this crate builds for) to the per-element `to_le_bytes` loop.
-    ch.norm.extend_from_slice(bytemuck::cast_slice::<f32, u8>(mesh.normals));
-    ch.idx.extend_from_slice(bytemuck::cast_slice::<u32, u8>(mesh.indices));
-
-    let pos_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv,
-        byte_offset: pos_off,
-        component_type: 5126, // FLOAT
-        count: nverts,
-        ty: "VEC3",
-        normalized: None,
-        min: Some(min),
-        max: Some(max),
-    });
-    let norm_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv + 1,
-        byte_offset: norm_off,
-        component_type: 5126,
-        count: nverts,
-        ty: "VEC3",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-    let idx_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv + 2,
-        byte_offset: idx_off,
-        component_type: 5125, // UNSIGNED_INT
-        count: mesh.indices.len() as u32,
-        ty: "SCALAR",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-
-    // A textured view gets its textured material from `attach_texture`, next;
-    // interning its colour material too would leave an unused material.
-    let material = mesh.appearance.is_none().then(|| {
-        *material_map.entry(mesh.material_key()).or_insert_with(|| {
-            let idx = materials.len() as u32;
-            materials.push(make_material(mesh.color, mesh.material_key(), lit, emissive));
-            idx
-        })
-    });
-
-    let mesh_idx = meshes.len() as u32;
-    meshes.push(Mesh {
-        primitives: vec![Primitive {
-            attributes: Attributes { position: pos_acc, normal: norm_acc, texcoord_0: None },
-            indices: idx_acc,
-            material,
-        }],
-    });
-
-    stats.meshes += 1;
-    stats.vertices += nverts as usize;
-    stats.triangles += mesh.indices.len() / 3;
-    mesh_idx
-}
-
-/// Like [`push_mesh`] but emits `KHR_mesh_quantization` geometry: positions and
-/// normals as **normalized SHORT**, indices as **u16** when the mesh has <= 65535 verts
-/// (else u32). Positions are quantized per-mesh over the mesh's LOCAL bbox (no
-/// `vertex_offset` bake) — the returned `(center, half_extent)` is the dequant the caller
-/// folds onto the mesh's node (`local = center + half_extent * normalized`). Normals stay
-/// unit directions in local space; the renderer's normal matrix (inverse-transpose of the
-/// node's non-uniform dequant scale) restores world normals. Bumps the deduped `stats`.
-#[allow(clippy::too_many_arguments)]
-fn push_mesh_quantized(
-    ch: &mut Chunker,
-    accessors: &mut Vec<Accessor>,
-    meshes: &mut Vec<Mesh>,
-    materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<MaterialKey, u32>,
-    mesh: &MeshView,
-    lit: bool,
-    emissive: bool,
-    stats: &mut GltfStats,
-) -> (u32, [f64; 3], [f64; 3]) {
-    let nverts = (mesh.positions.len() / 3) as u32;
-    // 16 bytes/vertex: SHORT pos + SHORT normal, each padded to an 8-byte stride; plus up
-    // to 4 B/index. Used to decide whether to flush the chunk before writing this mesh.
-    ch.maybe_flush(nverts as usize * 16 + mesh.indices.len() * 4);
-    let bv = ch.bv_base();
-
-    // Per-mesh bbox -> center + half-extent. Guard degenerate (flat/zero) axes so the
-    // dequant scale is never zero (that axis quantizes to a constant 0).
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for p in mesh.positions.chunks_exact(3) {
-        for k in 0..3 {
-            let v = p[k] as f64;
-            lo[k] = lo[k].min(v);
-            hi[k] = hi[k].max(v);
-        }
-    }
-    let mut center = [0.0f64; 3];
-    let mut half = [1.0f64; 3];
-    for k in 0..3 {
-        center[k] = (lo[k] + hi[k]) * 0.5;
-        let h = (hi[k] - lo[k]) * 0.5;
-        if h > 0.0 {
-            half[k] = h;
-        }
-    }
-
-    // Positions: SHORT normalized, per-axis to [-32767, 32767], then a 4th SHORT of
-    // padding. The pad makes the per-vertex stride 8 bytes: a bufferView shared by
-    // multiple accessors must declare a `byteStride`, which glTF requires to be a
-    // multiple of 4 (a tight SHORT VEC3 is 6).
-    ch.pos.reserve(nverts as usize * 8);
-    let pos_off = ch.pos.len() as u32;
-    let mut qmin = [i16::MAX; 3];
-    let mut qmax = [i16::MIN; 3];
-    for p in mesh.positions.chunks_exact(3) {
-        // 3 SHORT + 1 SHORT pad, built in a stack buffer and written once; the trailing
-        // two bytes stay zero (== `0i16` LE pad), so the stream is byte-identical.
-        let mut vbuf = [0u8; 8];
-        for k in 0..3 {
-            let n = ((p[k] as f64 - center[k]) / half[k]).clamp(-1.0, 1.0);
-            let q = (n * 32767.0).round() as i16;
-            vbuf[k * 2..k * 2 + 2].copy_from_slice(&q.to_le_bytes());
-            qmin[k] = qmin[k].min(q);
-            qmax[k] = qmax[k].max(q);
-        }
-        ch.pos.extend_from_slice(&vbuf);
-    }
-
-    // Normals: SHORT normalized. The mesh node carries the non-uniform dequant scale
-    // `half`, so the renderer applies its inverse-transpose `S(1/half)` to each stored
-    // normal. Pre-multiply by `half` and renormalize so that cancels and the rendered
-    // direction is the true normal. Padded to the same 8-byte stride as positions.
-    ch.norm.reserve(nverts as usize * 8);
-    let norm_off = ch.norm.len() as u32;
-    for nrm in mesh.normals.chunks_exact(3) {
-        let mut v = [
-            nrm[0] as f64 * half[0],
-            nrm[1] as f64 * half[1],
-            nrm[2] as f64 * half[2],
-        ];
-        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if len > 0.0 {
-            v = [v[0] / len, v[1] / len, v[2] / len];
-        }
-        // 3 SHORT + 1 SHORT pad in a stack buffer; trailing zero pad unchanged.
-        let mut vbuf = [0u8; 8];
-        for (k, c) in v.into_iter().enumerate() {
-            let q = (c.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-            vbuf[k * 2..k * 2 + 2].copy_from_slice(&q.to_le_bytes());
-        }
-        ch.norm.extend_from_slice(&vbuf);
-    }
-
-    // Indices: u16 when every index fits (max index = nverts - 1 <= 65535, i.e.
-    // nverts <= 65536), else u32. Pad the section to 4 bytes so a following u32-index
-    // mesh stays 4-aligned regardless of this mesh's index width.
-    let small = nverts <= u16::MAX as u32 + 1;
-    let idx_off = ch.idx.len() as u32;
-    ch.idx.reserve(mesh.indices.len() * if small { 2 } else { 4 } + 3);
-    if small {
-        for &i in mesh.indices {
-            ch.idx.extend_from_slice(&(i as u16).to_le_bytes());
-        }
-    } else {
-        // u32 indices are copied verbatim — one memcpy of the whole run (LE targets).
-        ch.idx.extend_from_slice(bytemuck::cast_slice::<u32, u8>(mesh.indices));
-    }
-    while !ch.idx.len().is_multiple_of(4) {
-        ch.idx.push(0);
-    }
-
-    let qf = |a: [i16; 3]| [a[0] as f32, a[1] as f32, a[2] as f32];
-    let pos_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv,
-        byte_offset: pos_off,
-        component_type: 5122, // SHORT
-        count: nverts,
-        ty: "VEC3",
-        normalized: Some(true),
-        min: Some(qf(qmin)),
-        max: Some(qf(qmax)),
-    });
-    let norm_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv + 1,
-        byte_offset: norm_off,
-        component_type: 5122,
-        count: nverts,
-        ty: "VEC3",
-        normalized: Some(true),
-        min: None,
-        max: None,
-    });
-    let idx_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: bv + 2,
-        byte_offset: idx_off,
-        component_type: if small { 5123 } else { 5125 }, // UNSIGNED_SHORT / UNSIGNED_INT
-        count: mesh.indices.len() as u32,
-        ty: "SCALAR",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-
-    let key = mesh.material_key();
-    let material = *material_map.entry(key).or_insert_with(|| {
-        let idx = materials.len() as u32;
-        materials.push(make_material(mesh.color, mesh.material_key(), lit, emissive));
-        idx
-    });
-
-    let mesh_idx = meshes.len() as u32;
-    meshes.push(Mesh {
-        primitives: vec![Primitive {
-            attributes: Attributes { position: pos_acc, normal: norm_acc, texcoord_0: None },
-            indices: idx_acc,
-            material: Some(material),
-        }],
-    });
-
-    stats.meshes += 1;
-    stats.vertices += nverts as usize;
-    stats.triangles += mesh.indices.len() / 3;
-    (mesh_idx, center, half)
-}
 
 /// A minimal borrowed view of one renderable mesh for glTF assembly — lets the
 /// from-bytes path (`process_geometry`) and the from-meshes path (the viewer's already
@@ -555,116 +121,6 @@ fn view_ok(v: &MeshView) -> bool {
         && v.positions.len() >= 9
         && v.positions.len().is_multiple_of(3)
         && v.normals.len() == v.positions.len()
-}
-
-/// Core glTF/GLB assembler over pre-filtered mesh views.
-///
-/// Placement model (the fix for "all centre aligned"): each view's vertices are
-/// LOCAL to its per-element `origin` (`world = origin + position`). We compute one
-/// model-wide `scene_center`, bake `world - scene_center` into the f32 vertex
-/// buffer, and ride the single large `scene_center` on ONE root-node translation
-/// that parents every element node. This keeps vertices small (f32-precise even at
-/// georef scale) AND self-contained: a consumer that ignores node transforms sees
-/// the whole model uniformly offset, never each element collapsed onto the origin
-/// (the failure mode of per-element `node.translation`).
-///
-/// `rtc_zup` is the model RTC / site-local offset (Z-up) that `process_geometry`
-/// subtracted when baking vertices; the instancing path needs it to express each
-/// occurrence's relative transform in the same POST-RTC frame the baked geometry
-/// lives in. Pass `[0, 0, 0]` when geometry is already absolute (the from-meshes
-/// path, which never instances anyway).
-/// Build the glTF document, streaming geometry through `ch` (single embedded buffer for
-/// GLB, or chunked external buffers for multi-buffer glTF). Returns the `Gltf` for the
-/// caller to pack (GLB) or serialize (glTF); the binary lives in `ch` afterwards
-/// (the `ch.pos`/`ch.norm`/`ch.idx` runs for the single-buffer case, which `pack_glb`
-/// writes straight into the container, or already handed to the chunk sink).
-// Cohesive builder: these are the orthogonal knobs of one glTF pass (metadata,
-// model id, lit/emissive material, RTC origin, quantization) and packing them
-// into a struct would not reduce the real coupling. #1427 added `emissive`.
-/// The site placement to restore on a scene root, and the RTC offset that was
-/// subtracted, read from a `ProcessingResult`.
-///
-/// Shared by all three export paths. They each build their own root, and fixing
-/// only the plain one meant the same file came out kilometres apart depending
-/// on whether it was large enough to stream. One reader is the cheapest way to
-/// stop that recurring.
-fn site_restore(result: &ProcessingResult) -> (MeshCoordinateSpace, [f64; 3], Option<Vec<f64>>) {
-    frame_parts(result.frame)
-}
-
-/// [`site_restore`] for a frame that did not come off a `ProcessingResult`
-/// (the from-meshes path, handed a restore matrix: #7734).
-pub(super) fn frame_parts(frame: MeshFrame) -> (MeshCoordinateSpace, [f64; 3], Option<Vec<f64>>) {
-    // All three read off the one frame the bake used (#7684), the same value
-    // OBJ, USD and BOS restore through (`MeshFrame::to_world`). Only the
-    // site-local tier removed a rotation, so only there is there one to put
-    // back on the scene ROOT; `model_rtc` and `raw_ifc` still need the
-    // translation restored, which is why `rtc_zup` returns unconditionally.
-    let (x, y, z) = frame.rtc_offset();
-    // The tag travels with them. `baked_basis_yup` used to re-derive it from
-    // `site_zup.is_some()`, which is this same tier rule written a second time
-    // in a second vocabulary (#4611); it now reads the tag itself.
-    (frame.coordinate_space(), [x, y, z], frame.site_placement().map(|m| m.to_vec()))
-}
-
-/// Build the scene root: the model centre, plus the site placement the baker
-/// removed, so the exported scene is in world coordinates.
-///
-/// glTF has no notion of an IFC site frame. A scene is in its own world, and
-/// someone loading two georeferenced models expects them to line up.
-fn scene_root(
-    scene_center: [f64; 3],
-    space: MeshCoordinateSpace,
-    rtc_zup: [f64; 3],
-    site_zup: Option<&[f64]>,
-) -> (Option<[f64; 3]>, Option<[f32; 4]>) {
-    // The restore is `MeshFrame::world_matrix`, the one inverse every writer
-    // shares (#7734); here it is carried into the glTF axes and applied to the
-    // centre the vertices were baked relative to, so the model lands rotated
-    // about the right point.
-    let world = crate::frame::yup_matrix4(&MeshFrame::from_parts(space, rtc_zup, site_zup).world_matrix());
-    let rotated = !(0..3).all(|c| {
-        (0..3).all(|r| world[c * 4 + r] == if r == c { 1.0 } else { 0.0 })
-    });
-    let rotation = rotated.then(|| quaternion_from_column_major(&world));
-    let c = scene_center;
-    let out = [
-        world[0] * c[0] + world[4] * c[1] + world[8] * c[2] + world[12],
-        world[1] * c[0] + world[5] * c[1] + world[9] * c[2] + world[13],
-        world[2] * c[0] + world[6] * c[1] + world[10] * c[2] + world[14],
-    ];
-    let center_nonzero = c.iter().any(|v| v.abs() > ifc_lite_geometry::math::tol::IDENTITY_EPS);
-    let translation = (center_nonzero || out.iter().any(|v| v.abs() > ifc_lite_geometry::math::tol::IDENTITY_EPS)).then_some(out);
-    (translation, rotation)
-}
-
-/// Unit quaternion (x, y, z, w) from the rotation part of a column-major 4x4.
-///
-/// Shepperd's method: pick the largest of the four diagonal combinations so the
-/// square root is never taken of something near zero, which is where the naive
-/// trace formula loses precision and, at 180 degrees, its sign.
-fn quaternion_from_column_major(m: &[f64; 16]) -> [f32; 4] {
-    let at = |r: usize, c: usize| m[c * 4 + r];
-    let (m00, m11, m22) = (at(0, 0), at(1, 1), at(2, 2));
-    let trace = m00 + m11 + m22;
-    let (x, y, z, w) = if trace > 0.0 {
-        let s = (trace + 1.0).sqrt() * 2.0;
-        ((at(2, 1) - at(1, 2)) / s, (at(0, 2) - at(2, 0)) / s, (at(1, 0) - at(0, 1)) / s, 0.25 * s)
-    } else if m00 > m11 && m00 > m22 {
-        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
-        (0.25 * s, (at(0, 1) + at(1, 0)) / s, (at(0, 2) + at(2, 0)) / s, (at(2, 1) - at(1, 2)) / s)
-    } else if m11 > m22 {
-        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
-        ((at(0, 1) + at(1, 0)) / s, 0.25 * s, (at(1, 2) + at(2, 1)) / s, (at(0, 2) - at(2, 0)) / s)
-    } else {
-        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
-        ((at(0, 2) + at(2, 0)) / s, (at(1, 2) + at(2, 1)) / s, 0.25 * s, (at(1, 0) - at(0, 1)) / s)
-    };
-    let n = (x * x + y * y + z * z + w * w).sqrt();
-    if n < 1e-12 {
-        return [0.0, 0.0, 0.0, 1.0];
-    }
-    [(x / n) as f32, (y / n) as f32, (z / n) as f32, (w / n) as f32]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1083,10 +539,11 @@ fn build_gltf_with(
     ch.flush();
     textures.embed_images(ch);
 
+    let (buffer_views, buffers) = ch.take_buffers();
     let gltf = assemble_gltf_document(
         include_metadata, (lit, emissive), quantize, &stats,
         scene_nodes, nodes, meshes, materials, accessors,
-        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), textures.into_json(),
+        buffer_views, buffers, textures.into_json(),
     );
 
     (gltf, stats)
@@ -1264,7 +721,7 @@ fn try_export_glb_from_result(
         );
         refuse_empty(&stats)?;
         let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-        Ok((pack_glb(&json, &[&ch.pos, &ch.norm, &ch.idx, &ch.uv, &ch.img]), stats))
+        Ok((pack_glb(&json, &ch.runs()), stats))
     })
 }
 
@@ -1312,10 +769,6 @@ pub fn export_gltf_streaming_with_index(
     sink: impl FnMut(GltfBuffer),
 ) -> Result<Vec<u8>, ExportError> {
     export_gltf_streaming_impl(content, opts, Some(index), chunk_cap, sink)
-}
-
-fn bounds_midpoint(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|axis| (min[axis] + max[axis]) * 0.5)
 }
 
 fn export_gltf_streaming_impl(
@@ -1472,10 +925,11 @@ fn export_gltf_streaming_impl(
     let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
     ch.flush();
 
+    let (buffer_views, buffers) = ch.take_buffers();
     let gltf = assemble_gltf_document(
         opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
         scene_nodes, nodes, meshes, materials, accessors,
-        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), GltfTextures::default(),
+        buffer_views, buffers, GltfTextures::default(),
     );
     Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
 }
@@ -2593,55 +2047,6 @@ fn bake_mesh(
         }
     }
 }
-
-
-/// Pack a glTF JSON document and the binary buffer's three runs (positions | normals |
-/// indices) into a GLB container (little-endian). The runs are appended straight into the
-/// output — no intermediate concatenated `bin` copy — so the single-buffer GLB path holds
-/// only one full copy of the geometry at pack time instead of two.
-fn pack_glb(json_bytes: &[u8], runs: &[&[u8]]) -> Vec<u8> {
-    let bin_len: usize = runs.iter().map(|run| run.len()).sum();
-    let json_pad = (4 - (json_bytes.len() % 4)) % 4;
-    let bin_pad = (4 - (bin_len % 4)) % 4;
-    let padded_json = json_bytes.len() + json_pad;
-    let padded_bin = bin_len + bin_pad;
-
-    let total = 12 + 8 + padded_json + 8 + padded_bin;
-    // The GLB container total and chunk lengths are u32 (little-endian). This is
-    // the authoritative 4 GiB guard: it covers the JSON chunk + 28 bytes of
-    // framing + padding on top of the binary buffer, which the assemble_glb check
-    // (binary buffer only) does not. Fail loud instead of wrapping into a corrupt
-    // container. (Reachable only for a ~4 GiB native export; wasm32 OOMs first.)
-    assert!(
-        total <= u32::MAX as usize,
-        "GLB total size is {total} bytes, over the glTF 32-bit container limit (4 GiB)",
-    );
-    let mut out = Vec::with_capacity(total);
-
-    // GLB header
-    out.extend_from_slice(b"glTF"); // magic 0x46546C67 little-endian
-    out.extend_from_slice(&2u32.to_le_bytes()); // version
-    out.extend_from_slice(&(total as u32).to_le_bytes());
-
-    // JSON chunk (space-padded)
-    out.extend_from_slice(&(padded_json as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(json_bytes);
-    out.extend(std::iter::repeat_n(0x20, json_pad));
-
-    // BIN chunk (zero-padded): the runs written back-to-back are byte-identical to
-    // the old `positions ++ normals ++ indices` concatenation; the opt-in UV and
-    // image runs (#7955 J5) are empty unless textures were exported.
-    out.extend_from_slice(&(padded_bin as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    for run in runs {
-        out.extend_from_slice(run);
-    }
-    out.extend(std::iter::repeat_n(0x00, bin_pad));
-
-    out
-}
-
 #[cfg(test)]
 #[path = "gltf_tests.rs"]
 pub(crate) mod tests;

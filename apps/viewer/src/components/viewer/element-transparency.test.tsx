@@ -139,11 +139,9 @@ describe('per-element transparency (#13179)', () => {
   });
 
   it('an open palette re-reads availability when opacity changes (Reset transparency enables)', () => {
-    const before = palettePrerequisites(useViewerStore.getState());
+    assert.equal(palettePrerequisites(useViewerStore.getState()).hasOpacity, false);
     useViewerStore.getState().setElementOpacity([B], 0.3);
-    const after = palettePrerequisites(useViewerStore.getState());
-    assert.ok(Object.keys(after).some((key) => !Object.is(before[key as keyof typeof before], after[key as keyof typeof after])),
-      'the shallow snapshot the palette subscribes to must change');
+    assert.equal(palettePrerequisites(useViewerStore.getState()).hasOpacity, true, 'the snapshot the palette subscribes to changes');
   });
 
   it('a non-finite opacity makes the element solid instead of storing NaN', () => {

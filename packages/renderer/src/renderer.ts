@@ -1739,6 +1739,7 @@ export class Renderer {
         const xray = this._xrayAlpha;
         const alphaForMesh = (expressId: number, fallback: number): number => xray.forEntity(expressId, fallback);
         const alphaForBatch = (batch: AlphaBatchLike, fallback: number): number => xray.forBatch(batch, fallback);
+        const userFades = options.emphasizeOverrides === true ? undefined : xray.fades; // emphasis stays opaque (#13179)
 
         // Lens / Pset color overrides: when an entity has an override, force
         // its base draw through the opaque pipeline (unless the user faded it,
@@ -1828,7 +1829,7 @@ export class Renderer {
                     alpha,
                     transparency,
                     mesh.expressId,
-                    colorOverrides, xray.fades,
+                    colorOverrides, userFades,
                 );
 
                 if (isTransparent) {
@@ -2277,13 +2278,13 @@ export class Renderer {
                 const partialRequests = new PartialBatchRequests(
                     colorOverrides,
                     xray,
-                    (b) => this.scene.canPartitionBatch(b),
+                    (b) => this.scene.canPartitionBatch(b), userFades,
                 );
                 const partiallyVisibleBatches = partialRequests.items;
                 const route = (b: BatchedMesh, part: AlphaBatchLike | null): void => {
                     if (part) filtered.set(b, part);
                     const drawn = part ?? b;
-                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides, xray.fades) ? transparentBatches : opaqueBatches).push(b);
+                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides, userFades) ? transparentBatches : opaqueBatches).push(b);
                 };
 
                 // Discard-free / no-object-id twins when nothing clips (opaque-draw-variants.ts); clipBox.enabled = packClipBox's bit below.
@@ -2432,9 +2433,8 @@ export class Renderer {
                     tpl[58] = qz ? qz.min[2] : 0;
                     tpl[59] = qz ? qz.step : 0;
 
-                    const fades = xray.fades;
                     const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).some(fades)));
+                        && (!transparent || (userFades !== undefined && xray.holdsFade(drawnPart(batch))));
                     packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit
@@ -2666,7 +2666,7 @@ export class Renderer {
                             const isTransparent = shouldRouteBatchTransparent(
                                 alphaForBatch(subBatch, color[3]),
                                 batchEntities(subBatch),
-                                colorOverrides, xray.fades,
+                                colorOverrides, userFades,
                             );
                             if (isTransparent) {
                                 transparentSubBatches.push(subBatch);

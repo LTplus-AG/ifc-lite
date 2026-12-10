@@ -109,6 +109,7 @@ export class XRayAlpha {
   // batch object that gains ids while a model streams, and a later id may resolve differently.
   private readonly batchCache = new WeakMap<object, { alpha: number; groups: AlphaGroup[] | null; count: number }>();
   private readonly ghostCache = new WeakMap<object, { ghost: boolean; count: number }>();
+  private readonly fadeCache = new WeakMap<object, { fade: boolean; count: number }>();
 
   constructor(options: RenderOptions, selectedExpressIds: ReadonlySet<number>) {
     const src = options.transparencyOverrides;
@@ -171,6 +172,17 @@ export class XRayAlpha {
     }
     this.ghostCache.set(batch, { ghost, count: batchEntryStamp(batch) });
     return ghost;
+  }
+
+  /** Whether any id in the batch is user-faded ({@link fades}). Cached per X-Ray epoch like {@link isGhostBatch}. */
+  holdsFade(batch: AlphaBatchLike): boolean {
+    const fades = this.fades;
+    if (fades === undefined) return false;
+    const cached = this.fadeCache.get(batch);
+    if (cached !== undefined && cached.count === batchEntryStamp(batch)) return cached.fade;
+    const fade = batchEntities(batch).some(fades);
+    this.fadeCache.set(batch, { fade, count: batchEntryStamp(batch) });
+    return fade;
   }
 
   /**

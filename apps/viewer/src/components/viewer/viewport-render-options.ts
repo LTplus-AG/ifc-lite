@@ -19,7 +19,7 @@ let solidClash: { opacity: Map<number, number>; clash: ReadonlyMap<number, unkno
 /**
  * The user's per-element opacity for this frame (#13179). X-Ray owns
  * transparency while on (its focus stays solid, its context ghosts), and a
- * clash highlight keeps its own pair solid. Memoized so a frame allocates nothing.
+ * clash highlight keeps its own pair solid. Memoized on the input maps.
  */
 function userTransparency(
   opacity: Map<number, number>, ghostExcept: ReadonlySet<number> | null | undefined, clash: ReadonlyMap<number, unknown> | null | undefined,

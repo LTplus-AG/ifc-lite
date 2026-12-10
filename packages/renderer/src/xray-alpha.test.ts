@@ -33,6 +33,12 @@ describe('XRayAlpha.fades (#13179)', () => {
     assert.deepEqual([1, 2, 3, 4].map(xray.fades!), [true, false, false, false]);
     assert.equal(new XRayAlpha({ ghostExceptIds: new Set([1]) }, NONE).fades, undefined, 'an X-Ray ghost is not a user fade');
   });
+  it('holdsFade is true for a batch holding a user-faded id', () => {
+    const xray = new XRayAlpha({ transparencyOverrides: new Map([[3, 0.3]]) }, NONE);
+    assert.equal(xray.holdsFade({ expressIds: [1, 2] }), false);
+    assert.equal(xray.holdsFade({ expressIds: [2, 3] }), true);
+    assert.equal(new XRayAlpha({}, NONE).holdsFade({ expressIds: [3] }), false, 'no overrides, no fade');
+  });
 });
 
 describe('XRayAlpha resolves alpha per entity', () => {

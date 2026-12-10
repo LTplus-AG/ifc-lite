@@ -58,11 +58,13 @@ export class PartialBatchRequests {
    *                       now (`Scene.canPartitionBatch`). Injected rather than
    *                       reached for, so the split logic stays testable without
    *                       a Scene or a GPU.
+   * @param userFaded      This frame's user-fade test (#13179): a faded id is never promoted.
    */
   constructor(
     private readonly colorOverrides: RGBAOverrideMap | null,
     private readonly xray: XRayAlpha,
     private readonly canPartition: (batch: BatchedMesh) => boolean,
+    private readonly userFaded?: (expressId: number) => boolean,
   ) {}
 
   /** The slots requested so far, for the cache's retire sweep. */
@@ -97,11 +99,11 @@ export class PartialBatchRequests {
       // frames while its content is unchanged. Each may split by promotion too.
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
-        this.emit(batch, mixedPromotion(g.ids, this.colorOverrides, g.alpha < OPAQUE_ALPHA_CUTOFF, this.xray.fades) ?? g.ids, alphaSlotSuffix(i));
+        this.emit(batch, mixedPromotion(g.ids, this.colorOverrides, g.alpha < OPAQUE_ALPHA_CUTOFF, this.userFaded) ?? g.ids, alphaSlotSuffix(i));
       }
       return true;
     }
-    const split = mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.xray.fades);
+    const split = mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.userFaded);
     if (split == null || !this.canPartition(batch)) return false;
     this.emit(batch, split, '');
     return true;
@@ -113,7 +115,7 @@ export class PartialBatchRequests {
    * now. A cold batch cannot be until its pieces are back from disk (#9136).
    */
   wantsSplit(batch: BatchedMesh, isTransparent: boolean, ids: Set<number> | null = null): boolean {
-    return this.alphaGroups(batch, ids) != null || mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.xray.fades) != null;
+    return this.alphaGroups(batch, ids) != null || mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.userFaded) != null;
   }
 
   private alphaGroups(batch: BatchedMesh, ids: Set<number> | null): AlphaGroup[] | null {

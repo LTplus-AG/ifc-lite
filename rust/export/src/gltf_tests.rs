@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Tests for `gltf.rs`, split out under the house pattern (AGENTS.md).
-//!
-//! `gltf.rs` sits on the module-size ratchet's allowlist at its recorded
-//! budget, and the ratchet counts non-test lines -- so tests that grow with
-//! the module have to live beside it rather than inside it.
+//! Behaviour and binary-layout tests for the glTF and GLB exporters.
 
 use super::*;
 // The exporters route through the quality-carrying entry point now, so the

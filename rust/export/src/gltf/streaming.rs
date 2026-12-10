@@ -10,7 +10,7 @@ use crate::material_key::MaterialKey;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_processing::{process, OnBatch, ProcessingResult};
 
-use super::streamed_request;
+use super::bounded::streamed_request;
 use super::build::{view_ok, MeshView};
 use super::chunker::Chunker;
 use super::element_nodes::SceneNodes;

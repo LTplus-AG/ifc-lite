@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_processing::{process, OnBatch};
 
-use super::{
+use super::bounded::{
     streamed_request, BoundedGlbPlan, RetainedMesh, StreamedMeshMeta, StreamedWrite,
 };
 use super::material::geom_color_key;

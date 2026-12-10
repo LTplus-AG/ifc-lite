@@ -5,11 +5,92 @@ use rustc_hash::FxHashMap;
 
 use crate::material_key::MaterialKey;
 
+use super::bounded::StreamedMeshMeta;
 use super::build::MeshView;
 use super::chunker::Chunker;
 use super::material::make_material;
 use super::options::GltfStats;
 use super::schema::{Accessor, Attributes, Material, Mesh, Primitive};
+
+/// Per-mesh local bbox center + half-extent (degenerate axes guarded to 1.0) from bounds.
+pub(super) fn meta_quant_frame(meta: &StreamedMeshMeta) -> ([f64; 3], [f64; 3]) {
+    let mut c = [0.0f64; 3];
+    let mut h = [1.0f64; 3];
+    for k in 0..3 {
+        let (lo, hi) = (meta.local_min[k] as f64, meta.local_max[k] as f64);
+        c[k] = (lo + hi) * 0.5;
+        let hh = (hi - lo) * 0.5;
+        if hh > 0.0 {
+            h[k] = hh;
+        }
+    }
+    (c, h)
+}
+
+/// Push the three accessors (pos/norm/idx) for a bounded-plan mesh at precomputed offsets.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_planned_accessors(
+    accessors: &mut Vec<Accessor>,
+    meta: &StreamedMeshMeta,
+    quantize: bool,
+    q_center: [f64; 3],
+    q_half: [f64; 3],
+    vertex_offset: [f64; 3],
+    (pos_len, norm_len, idx_len): (u64, u64, u64),
+) -> (u32, u32, u32) {
+    let pos_acc = accessors.len() as u32;
+    let (pos_min, pos_max, comp, norm_flag, idx_comp) = if quantize {
+        let q1 = |v: f32, k: usize| -> f32 {
+            let n = ((v as f64 - q_center[k]) / q_half[k]).clamp(-1.0, 1.0);
+            ((n * 32767.0).round() as i16) as f32
+        };
+        let qv = |v: [f32; 3]| [q1(v[0], 0), q1(v[1], 1), q1(v[2], 2)];
+        let small = meta.nverts <= u16::MAX as u32 + 1;
+        (qv(meta.local_min), qv(meta.local_max), 5122, Some(true), if small { 5123 } else { 5125 })
+    } else {
+        let bake = |local: [f32; 3]| -> [f32; 3] {
+            [
+                (local[0] as f64 + vertex_offset[0]) as f32,
+                (local[1] as f64 + vertex_offset[1]) as f32,
+                (local[2] as f64 + vertex_offset[2]) as f32,
+            ]
+        };
+        (bake(meta.local_min), bake(meta.local_max), 5126, None, 5125)
+    };
+    accessors.push(Accessor {
+        buffer_view: 0,
+        byte_offset: pos_len as u32,
+        component_type: comp,
+        count: meta.nverts,
+        ty: "VEC3",
+        normalized: norm_flag,
+        min: Some(pos_min),
+        max: Some(pos_max),
+    });
+    let norm_acc = accessors.len() as u32;
+    accessors.push(Accessor {
+        buffer_view: 1,
+        byte_offset: norm_len as u32,
+        component_type: comp,
+        count: meta.nverts,
+        ty: "VEC3",
+        normalized: norm_flag,
+        min: None,
+        max: None,
+    });
+    let idx_acc = accessors.len() as u32;
+    accessors.push(Accessor {
+        buffer_view: 2,
+        byte_offset: idx_len as u32,
+        component_type: idx_comp,
+        count: meta.nidx,
+        ty: "SCALAR",
+        normalized: None,
+        min: None,
+        max: None,
+    });
+    (pos_acc, norm_acc, idx_acc)
+}
 
 /// Emit one f32 mesh's geometry, accessors, deduped material, and glTF `Mesh`.
 #[allow(clippy::too_many_arguments)]

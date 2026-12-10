@@ -8,6 +8,9 @@
 
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseExpressSchema } from '../src/index.js';
 import { generateTypeScript } from '../src/typescript-generator.js';
 import type { RegistryData, RegistryEntity, RegistryAttribute } from '../src/schema-registry-codec.js';
@@ -25,6 +28,36 @@ async function emittedRegistry(code: string): Promise<{
 }> {
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   return await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+}
+
+/**
+ * Compile generated TypeScript modules with `--noUnusedLocals` enabled
+ * and return all TypeScript pre-emit diagnostics.
+ */
+function compileGeneratedWithNoUnusedLocals(files: Record<string, string>): readonly ts.Diagnostic[] {
+  const dir = mkdtempSync(join(tmpdir(), 'ifc-codegen-ts-'));
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+    const paths: string[] = [];
+    for (const [name, content] of Object.entries(files)) {
+      const filePath = join(dir, name);
+      writeFileSync(filePath, content);
+      paths.push(filePath);
+    }
+    const options: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      strict: true,
+      noUnusedLocals: true,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+    const program = ts.createProgram(paths, options);
+    return ts.getPreEmitDiagnostics(program);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe('TypeScript Generator', () => {
@@ -175,6 +208,104 @@ describe('TypeScript Generator', () => {
       expect(code.entities).toContain('IntValue: number;');
       expect(code.entities).toContain('BoolValue: boolean;');
       expect(code.entities).toContain('StrValue: string;');
+    });
+
+    it('imports only types, enums, and selects referenced by generated entities', () => {
+      const schema = parseExpressSchema(`
+        SCHEMA TEST;
+
+        TYPE IfcLabel = STRING;
+        END_TYPE;
+
+        TYPE IfcUnusedMeasure = REAL;
+        END_TYPE;
+
+        TYPE IfcWallTypeEnum = ENUMERATION OF
+          (MOVABLE
+          ,SOLIDWALL);
+        END_TYPE;
+
+        TYPE IfcUnusedEnum = ENUMERATION OF
+          (ALPHA
+          ,BETA);
+        END_TYPE;
+
+        TYPE IfcValue = SELECT
+          (IfcLabel
+          ,IfcUnusedMeasure);
+        END_TYPE;
+
+        TYPE IfcUnusedSelect = SELECT
+          (IfcLabel);
+        END_TYPE;
+
+        ENTITY IfcWall;
+          Name : OPTIONAL IfcLabel;
+          PredefinedType : OPTIONAL IfcWallTypeEnum;
+          Value : OPTIONAL IfcValue;
+        END_ENTITY;
+
+        END_SCHEMA;
+      `);
+
+      const code = generateTypeScript(schema);
+
+      // Referenced symbols are imported
+      expect(code.entities).toContain("import type {\n  IfcLabel,\n} from './types.js';");
+      expect(code.entities).toContain("import type {\n  IfcWallTypeEnum,\n} from './enums.js';");
+      expect(code.entities).toContain("import type {\n  IfcValue,\n} from './selects.js';");
+
+      // Unreferenced symbols (including ones used only inside selects.ts) are omitted
+      expect(code.entities).not.toContain('IfcUnusedMeasure');
+      expect(code.entities).not.toContain('IfcUnusedEnum');
+      expect(code.entities).not.toContain('IfcUnusedSelect');
+
+      // Compiling the emitted bundle with --noUnusedLocals produces zero diagnostics
+      const diagnostics = compileGeneratedWithNoUnusedLocals({
+        'types.ts': code.types,
+        'enums.ts': code.enums,
+        'selects.ts': code.selects,
+        'entities.ts': code.entities,
+      });
+      expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
+    });
+
+    it('omits empty import blocks when entities reference no types, enums, or selects', () => {
+      const schema = parseExpressSchema(`
+        SCHEMA TEST;
+
+        TYPE IfcUnusedMeasure = REAL;
+        END_TYPE;
+
+        TYPE IfcUnusedEnum = ENUMERATION OF
+          (ALPHA);
+        END_TYPE;
+
+        TYPE IfcUnusedSelect = SELECT
+          (IfcUnusedMeasure);
+        END_TYPE;
+
+        ENTITY IfcSimple;
+          Title : STRING;
+          Count : INTEGER;
+        END_ENTITY;
+
+        END_SCHEMA;
+      `);
+
+      const code = generateTypeScript(schema);
+
+      expect(code.entities).not.toContain("from './types.js'");
+      expect(code.entities).not.toContain("from './enums.js'");
+      expect(code.entities).not.toContain("from './selects.js'");
+
+      const diagnostics = compileGeneratedWithNoUnusedLocals({
+        'types.ts': code.types,
+        'enums.ts': code.enums,
+        'selects.ts': code.selects,
+        'entities.ts': code.entities,
+      });
+      expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
     });
   });
 

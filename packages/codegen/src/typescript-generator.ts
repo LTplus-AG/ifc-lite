@@ -45,12 +45,23 @@ function generateEntityInterfaces(schema: ExpressSchema): string {
   const enumNamesSet = new Set(schema.enums.map(e => e.name));
   const selectNamesSet = new Set(schema.selects.map(s => s.name));
 
+  // Sort entities by dependency order (parents before children) and build the
+  // body first so only types/enums/selects referenced by entity interfaces are
+  // imported (keeps generated entities.ts clean under --noUnusedLocals).
+  const sortedEntities = topologicalSort(schema.entities);
+  let body = '';
+  for (const entity of sortedEntities) {
+    body += generateEntityInterface(entity);
+    body += '\n\n';
+  }
+  const referenced = new Set(body.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? []);
+
   // Types to import from types.ts (exclude those that are enums or selects)
   const typeNames = schema.types
-    .filter(t => !enumNamesSet.has(t.name) && !selectNamesSet.has(t.name))
+    .filter(t => !enumNamesSet.has(t.name) && !selectNamesSet.has(t.name) && referenced.has(t.name))
     .map(t => t.name);
-  const enumNames = schema.enums.map(e => e.name);
-  const selectNames = schema.selects.map(s => s.name);
+  const enumNames = schema.enums.map(e => e.name).filter(name => referenced.has(name));
+  const selectNames = schema.selects.map(s => s.name).filter(name => referenced.has(name));
 
   let code = `/**
  * IFC Entity Interfaces
@@ -74,13 +85,7 @@ function generateEntityInterfaces(schema: ExpressSchema): string {
     code += `import type {\n  ${selectNames.join(',\n  ')},\n} from './selects.js';\n\n`;
   }
 
-  // Sort entities by dependency order (parents before children)
-  const sortedEntities = topologicalSort(schema.entities);
-
-  for (const entity of sortedEntities) {
-    code += generateEntityInterface(entity);
-    code += '\n\n';
-  }
+  code += body;
 
   return `${code.trimEnd()}\n`;
 }

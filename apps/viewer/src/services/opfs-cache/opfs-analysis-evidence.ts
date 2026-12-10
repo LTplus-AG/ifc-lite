@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compactMeshBounds, NORMAL_COORD_THRESHOLD_M, type EntityWorldAabb, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { NORMAL_COORD_THRESHOLD_M, type EntityWorldAabb, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { compactMeshBounds } from '@ifc-lite/geometry/compact';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { AABBUtils } from '@ifc-lite/spatial';

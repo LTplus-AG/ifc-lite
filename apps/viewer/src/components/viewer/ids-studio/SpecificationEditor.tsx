@@ -75,13 +75,13 @@ export function SpecificationEditor({ spec, specId, index, count }: { spec: IDSS
       <AddFacetMenu specId={specId} section="requirements" />
     </div>
     <div className="flex flex-wrap gap-1">
-      <Button size="sm" variant="outline" className="h-7" onClick={duplicate}><Copy className="mr-1 h-3 w-3" aria-hidden />{t('idsStudio.spec.duplicate')}</Button>
+      <Button size="sm" variant="outline" className="h-7" onClick={duplicate}><Copy className="mr-1 h-3 w-3" aria-hidden />{t('common.duplicate')}</Button>
       <Button size="sm" variant="outline" className="h-7" disabled={index === 0} onClick={() => dispatch([moveSpecOp(specId, index - 1)])}
         aria-label={t('idsStudio.spec.moveUp')}><ArrowUp className="h-3 w-3" aria-hidden /></Button>
       <Button size="sm" variant="outline" className="h-7" disabled={index >= count - 1} onClick={() => dispatch([moveSpecOp(specId, index + 1)])}
         aria-label={t('idsStudio.spec.moveDown')}><ArrowDown className="h-3 w-3" aria-hidden /></Button>
       <Button size="sm" variant="outline" className="h-7 text-destructive" onClick={() => { if (dispatch([removeSpecOp(specId)]).ok) select(null); }}>
-        <Trash2 className="mr-1 h-3 w-3" aria-hidden />{t('idsStudio.spec.remove')}
+        <Trash2 className="mr-1 h-3 w-3" aria-hidden />{t('common.remove')}
       </Button>
     </div>
     <NodeDiagnostics nodeId={specId} />

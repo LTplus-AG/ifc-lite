@@ -329,6 +329,8 @@ export interface RenderOptions {
   // for the rest of the gesture (see InteractionEffectsGovernor). Full
   // quality is always restored on the next non-interacting frame.
   isInteracting?: boolean;
+  /** Skip AO/edge post passes and speculative secondary pipeline builds while a model load is in flight (ignored during color captures). */
+  deferPostPasses?: boolean;
   // The app's own intentional cap on continuous render cadence in ms
   // (e.g. the large-model interaction throttle). When set, the effects
   // governor judges missed frames against this slower schedule instead of

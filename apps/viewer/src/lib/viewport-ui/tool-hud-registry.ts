@@ -3,12 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ComponentType } from 'react';
-import { MeasureOverlay } from '@/components/viewer/tools/MeasurePanel';
+import { lazyToolComponent } from './lazy-tool-component';
 import { SectionBar, SectionScene } from './lazy-section-tool';
 import { TOOL_IDS } from './tool-ids';
 
-// Resolves once the Section tool's chunks are loaded (see `lazy-section-tool.tsx`).
+// Resolves once the Section / Measure tool chunks are loaded.
 export { loadSectionTool } from './lazy-section-tool';
+const measure = lazyToolComponent(() =>
+  import('@/components/viewer/tools/MeasurePanel').then((m) => m.MeasureOverlay),
+);
+export const loadMeasureTool = measure.ready;
 import { SelectEditScene } from '@/components/viewer/tools/SelectEditScene';
 import { CommandBar, CommandScene } from '@/components/viewer/tools/command/CommandHud';
 // Registers the built-in modeling commands the `command` row renders.
@@ -67,7 +71,7 @@ export const TOOL_HUD: Record<ToolId, ToolHudEntry> = {
   // Measure still carries its own bar inside its scene component (#5510
   // splits it into a Bar + Scene). Registered as the scene slot so it
   // renders exactly as before, without a bespoke branch in `ToolOverlays`.
-  measure: { Scene: MeasureOverlay },
+  measure: { Scene: measure.Component },
   // The Section bar (#5499); its hint is dynamic (pick / cut / off), so the
   // scene side renders it rather than this table's static `hint` key. Both load
   // on first use (#7616): `ToolOverlays` mounts them under a Suspense boundary.

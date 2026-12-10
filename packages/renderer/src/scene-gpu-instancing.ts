@@ -58,6 +58,7 @@ export class SceneInstancePool {
   private current: GpuInstancePool | null = null;
   /** Hide/isolate inputs last applied (their own copies). */
   private hidden = new Set<number>();
+  private hiddenModelPool = new Map<number, number>(); // poolIndex -> expressId hidden via direct snapshot model hide
   private isolated = new Set<number>();
   /** Pool occurrence count when the sets above were applied (late shards need re-application). */
   private appliedRegistrations = 0;
@@ -199,23 +200,63 @@ export class SceneInstancePool {
    * set USER_HIDDEN on their occurrences; isolation sets ISOLATED on members
    * and flips one uniform bit.
    */
-  applyVisibility(occurrences: ReadonlyMap<number, readonly InstancedOccurrence[]>, hiddenIds: Ids, isolatedIds: Ids): void {
+  applyVisibility(
+    occurrences: ReadonlyMap<number, readonly InstancedOccurrence[]>,
+    hiddenIds: Ids,
+    isolatedIds: Ids,
+    templates?: readonly (InstancedTemplateGPU | undefined)[],
+    hiddenModels?: ReadonlySet<number> | null,
+  ): void {
     const pool = this.current;
     if (!pool) return;
     // A shard that streamed in since the last apply carries fresh (zero) state: re-apply all.
     const full = pool.registrations !== this.appliedRegistrations;
-    const apply = (prev: Set<number>, next: Ids, bit: number): Set<number> => {
-      const nextSet = new Set<number>();
-      for (const eid of next ?? []) if (occurrences.has(eid)) nextSet.add(eid);
-      const write = (eid: number, on: boolean): void => {
-        for (const loc of occurrences.get(eid) ?? []) if (loc.poolIndex !== undefined && loc.poolIndex >= 0) pool.setVisibilityBit(loc.poolIndex, bit, on);
-      };
-      for (const eid of prev) if (!nextSet.has(eid)) write(eid, false);
-      for (const eid of nextSet) if (full || !prev.has(eid)) write(eid, true);
-      return nextSet;
-    };
-    this.hidden = apply(this.hidden, hiddenIds, POOL_STATE_USER_HIDDEN);
-    this.isolated = apply(this.isolated, isolatedIds, POOL_STATE_ISOLATED);
+    const nextModelHidden = new Map<number, number>();
+    if (hiddenModels && hiddenModels.size > 0 && templates) {
+      for (const [eid, locs] of occurrences) {
+        for (const loc of locs) {
+          const tmpl = templates[loc.templateIndex];
+          if (loc.poolIndex !== undefined && loc.poolIndex >= 0 && tmpl && hiddenModels.has(tmpl.modelIndex)) {
+            nextModelHidden.set(loc.poolIndex, eid);
+          }
+        }
+      }
+    }
+    const nextHidden = new Set<number>();
+    for (const eid of hiddenIds ?? []) if (occurrences.has(eid)) nextHidden.add(eid);
+    for (const eid of this.hidden) {
+      if (!nextHidden.has(eid)) {
+        for (const loc of occurrences.get(eid) ?? []) {
+          if (loc.poolIndex !== undefined && loc.poolIndex >= 0 && !nextModelHidden.has(loc.poolIndex)) pool.setVisibilityBit(loc.poolIndex, POOL_STATE_USER_HIDDEN, false);
+        }
+      }
+    }
+    for (const [poolIdx, eid] of this.hiddenModelPool) {
+      if (!nextModelHidden.has(poolIdx) && !nextHidden.has(eid)) pool.setVisibilityBit(poolIdx, POOL_STATE_USER_HIDDEN, false);
+    }
+    for (const eid of nextHidden) {
+      if (full || !this.hidden.has(eid)) {
+        for (const loc of occurrences.get(eid) ?? []) if (loc.poolIndex !== undefined && loc.poolIndex >= 0) pool.setVisibilityBit(loc.poolIndex, POOL_STATE_USER_HIDDEN, true);
+      }
+    }
+    for (const poolIdx of nextModelHidden.keys()) {
+      if (full || !this.hiddenModelPool.has(poolIdx)) pool.setVisibilityBit(poolIdx, POOL_STATE_USER_HIDDEN, true);
+    }
+    this.hidden = nextHidden;
+    this.hiddenModelPool = nextModelHidden;
+    const nextIsolated = new Set<number>();
+    for (const eid of isolatedIds ?? []) if (occurrences.has(eid)) nextIsolated.add(eid);
+    for (const eid of this.isolated) {
+      if (!nextIsolated.has(eid)) {
+        for (const loc of occurrences.get(eid) ?? []) if (loc.poolIndex !== undefined && loc.poolIndex >= 0) pool.setVisibilityBit(loc.poolIndex, POOL_STATE_ISOLATED, false);
+      }
+    }
+    for (const eid of nextIsolated) {
+      if (full || !this.isolated.has(eid)) {
+        for (const loc of occurrences.get(eid) ?? []) if (loc.poolIndex !== undefined && loc.poolIndex >= 0) pool.setVisibilityBit(loc.poolIndex, POOL_STATE_ISOLATED, true);
+      }
+    }
+    this.isolated = nextIsolated;
     pool.setIsolationActive(isolatedIds != null);
     this.appliedRegistrations = pool.registrations;
   }
@@ -267,7 +308,7 @@ export class SceneInstancePool {
   /** Drop the pool and its hide/isolate bookkeeping (device recovery rebuilds a new one). */
   clear(): void {
     this.current?.destroy(); this.current = null;
-    this.hidden = new Set(); this.isolated = new Set(); this.appliedRegistrations = 0; this.hovered = [];
+    this.hidden = new Set(); this.hiddenModelPool = new Map(); this.isolated = new Set(); this.appliedRegistrations = 0; this.hovered = [];
   }
 }
 

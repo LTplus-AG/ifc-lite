@@ -63,9 +63,9 @@ export function DocumentMenu({ document, onUpsert, onDelete, onActivate }: Docum
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-48 text-xs">
-          <DropdownMenuItem disabled={!document} onSelect={rename}><Pencil className="h-3.5 w-3.5 mr-2" />{t('documentMenu.rename')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!document} onSelect={duplicate}><Copy className="h-3.5 w-3.5 mr-2" />{t('documentMenu.duplicate')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!document} onSelect={() => document && onDelete(document.id)}><Trash2 className="h-3.5 w-3.5 mr-2" />{t('documentMenu.delete')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!document} onSelect={rename}><Pencil className="h-3.5 w-3.5 mr-2" />{t('common.rename')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!document} onSelect={duplicate}><Copy className="h-3.5 w-3.5 mr-2" />{t('common.duplicate')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!document} onSelect={() => document && onDelete(document.id)}><Trash2 className="h-3.5 w-3.5 mr-2" />{t('common.delete')}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!document} onSelect={() => document && exportDocument(document)}><Download className="h-3.5 w-3.5 mr-2" />{t('documentMenu.exportTemplate')}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}><Upload className="h-3.5 w-3.5 mr-2" />{t('documentMenu.importTemplate')}</DropdownMenuItem>

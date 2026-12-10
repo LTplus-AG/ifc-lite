@@ -49,7 +49,7 @@ function PagedRevisionHistory({ provider, listRevisions, ctx, projectId, file, c
     <p className="break-words">{file.name}</p>
     <ul>{revisions.map(revision => <li key={revision.id}><RevisionDetails revision={revision} locale={locale} /></li>)}</ul>
     {error && <p role="alert">{t('sources.writeBack.historyError', { reason: error })}</p>}
-    {history.loading && <output>{t('sources.writeBack.loading')}</output>}
+    {history.loading && <output>{t('common.loading')}</output>}
     {history.hasMore && <Button type="button" variant="outline" disabled={history.loadingMore} onClick={history.loadMore}>{t('sources.writeBack.moreHistory')}</Button>}
   </section>;
 }

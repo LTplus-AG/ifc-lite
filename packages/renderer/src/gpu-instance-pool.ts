@@ -171,6 +171,7 @@ export class GpuInstancePool {
     this.count = this.freeRanges.popTail(end);
     for (let i = this.count; i < end; i++) this.setState(i, 0); // fresh state when those ids are allocated again
     this.registrations++;
+    if (this.count === 0) this.trim();
     return empty;
   }
 
@@ -253,7 +254,7 @@ export class GpuInstancePool {
   /** Release growth slack: shrink the tables to the occurrence ids in use (a settled load calls this). */
   trim(): void {
     const cap = Math.min(roundCapacity(this.count), this.maxOccurrences);
-    if (this.count > 0 && cap < this.capacity) this.resize(cap);
+    if (cap < this.capacity) this.resize(cap);
   }
 
   private resize(cap: number): void {

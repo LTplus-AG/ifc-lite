@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { InstancedRteDeltaStream } from './instanced-rte.js';
+import { invalidateInstancedRteDeltas, type InstancedRteDeltaStream } from './instanced-rte.js';
 import { destroyTemplateBuffer } from './gpu-instance-groups.js';
 
 export interface InstancedTemplateGPU {
@@ -80,5 +80,6 @@ export interface InstancedTemplateCpu {
 export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU, geometry = true): void {
   if (geometry) { template.vertexBuffer.destroy(); template.indexBuffer.destroy(); }
   destroyTemplateBuffer(template.instanceBuffer);
+  invalidateInstancedRteDeltas(template.rteDeltas);
   destroyTemplateBuffer(template.rteDeltas.buffer);
 }

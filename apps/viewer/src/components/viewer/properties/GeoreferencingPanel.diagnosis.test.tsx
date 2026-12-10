@@ -12,17 +12,20 @@
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, Profiler, useState } from 'react';
 import { registerLocale, setLocale } from '@/i18n/registry';
 import { georeferencingDe } from '@/i18n/locales/de/georeferencing';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { LazyByTypeMap, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { registerFinalizePending } from '@/lib/scene-settled';
 import { advance, cleanup, click, render, settle, type } from '@/test/render.js';
 import { georefCheckFixture as fixture, parseIfcBytes as parse, seedGeorefModel as seed } from '@/test/georef-check-fixture.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
 import { EpsgLookupDialog } from './EpsgLookupDialog';
+import GeorefDiagnosisSection from './georef-diagnosis-section';
 
 const initialState = useViewerStore.getState();
 const AREA_OF_USE_2056 = /Area of use: longitude 5\.\d+° to 10\.\d+°, latitude 45\.\d+° to 47\.\d+°\./;
@@ -194,4 +197,114 @@ it('renders the German doctor detail with the fixture height (#10658)', async ()
   assert.equal(detail?.textContent, 'OrthogonalHeight 540000 ergibt eine Höhe von 540000 m außerhalb des plausiblen Bereichs. Prüfen, ob Millimeter statt Karteneinheiten eingetragen wurden.');
   act(() => setLocale('en'));
   assert.match(detail?.textContent ?? '', /gives a height of 540000 m/);
+});
+
+it('does not let a prior diagnosis settling between commit and passive cleanup run or overwrite', async () => {
+  const rawStore1 = await fixture('height-in-millimetres');
+  let diagnosed = 0;
+  const store1: IfcDataStore = {
+    ...rawStore1,
+    relationshipsPending: undefined,
+    entityIndex: {
+      ...rawStore1.entityIndex,
+      byType: new LazyByTypeMap({ expressIds: new Uint32Array(0), typeStrings: [], typeIndices: new Uint16Array(0) }),
+    },
+    get source() {
+      diagnosed += 1;
+      return rawStore1.source;
+    },
+  };
+
+  let finalizeBusy = true;
+  const releaseFinalize = registerFinalizePending(() => finalizeBusy);
+  const origSetTimeout = globalThis.setTimeout;
+  const origRaf = globalThis.requestAnimationFrame;
+  const polls: Array<() => void> = [];
+  const zeroTasks: Array<() => void> = [];
+  const rafs: Array<() => void> = [];
+  let captureFrame = false;
+  let onNextCommit: (() => void) | null = null;
+
+  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prevActEnv = g.IS_REACT_ACT_ENVIRONMENT;
+
+  try {
+    globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 100 && typeof callback === 'function') {
+        polls.push(() => callback(...rest));
+        const id = origSetTimeout(() => {}, 0);
+        clearTimeout(id);
+        return id;
+      }
+      if (captureFrame && ms === 0 && typeof callback === 'function') {
+        zeroTasks.push(() => callback(...rest));
+        const id = origSetTimeout(() => {}, 0);
+        clearTimeout(id);
+        return id;
+      }
+      return origSetTimeout(callback, ms, ...rest);
+    }) as typeof globalThis.setTimeout;
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback): number => {
+      if (!captureFrame) return origRaf(callback);
+      rafs.push(() => callback(0));
+      return 0;
+    };
+
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('m1'), ifcDataStore: store1 }),
+      editEnabled: true,
+      georefMutations: new Map(),
+    });
+    let switchModel!: (next: string) => void;
+    const Harness = () => {
+      const [modelId, setModelId] = useState('m1');
+      switchModel = setModelId;
+      return (
+        <Profiler id="georef" onRender={() => { onNextCommit?.(); }}>
+          <GeorefDiagnosisSection
+            modelId={modelId}
+            editable
+            shownInPanel={{ doubleGeoref: false, scaleMismatch: false }}
+          />
+        </Profiler>
+      );
+    };
+    render(<Harness />);
+
+    assert.equal(polls.length, 1);
+    finalizeBusy = false;
+    captureFrame = true;
+    polls.shift()!();
+    rafs.shift()!();
+    rafs.shift()!();
+    assert.equal(zeroTasks.length, 1);
+    const fireSettled = zeroTasks[0]!;
+
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.requestAnimationFrame = origRaf;
+
+    assert.equal(diagnosed, 0, 'deferred store has not been scanned before commit');
+    onNextCommit = () => {
+      onNextCommit = null;
+      fireSettled();
+      // Cross React Scheduler's 5 ms frame interval so it yields before flushing
+      // passive effects, letting microtasks settle in the commit-to-cleanup gap.
+      const yieldAt = performance.now() + 8;
+      while (performance.now() < yieldAt) {
+        // intentional short spin to cross React Scheduler's frameInterval
+      }
+    };
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    switchModel('missing');
+    await new Promise((r) => origSetTimeout(r, 40));
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.requestAnimationFrame = origRaf;
+    g.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    releaseFinalize();
+  }
+  await settle();
+
+  assert.equal(onNextCommit, null, 'commit callback fired');
+  assert.equal(diagnosed, 0, 'stale diagnosis must not run or land after a dependency change commits');
 });

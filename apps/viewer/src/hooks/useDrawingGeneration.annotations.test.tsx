@@ -24,6 +24,10 @@ import { useViewerStore } from '@/store';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 type Plane = { axis: 'down' | 'front' | 'side'; position: number; flipped: boolean };
 const SECTION_PLANE: Plane = { axis: 'down', position: 50, flipped: false };

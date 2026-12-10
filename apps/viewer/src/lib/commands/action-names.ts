@@ -6,6 +6,6 @@ import type { TranslationKey } from '@/i18n';
 
 /** One user-facing name per action, shared by every surface that offers it. */
 export const ACTION_NAME_KEYS = {
-  showAll: 'commands.visibility.showAll',
+  showAll: 'common.showAll',
   copyGlobalId: 'commands.edit.copyGlobalId',
 } as const satisfies Record<'showAll' | 'copyGlobalId', TranslationKey>;

@@ -2,11 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Rust half of the merged one-decomposition-parent parity pin (#5727 and
-//! #5802, the twins of #5471, #5726 and #5725). The TypeScript half is
-//! `packages/export/src/merged-single-parent.parity.test.ts`; both read
+//! Rust half of the merged one-parent parity pin (#5727 and #5802, the twins
+//! of #5471, #5726 and #5725, and #12741 for an edited type). The TypeScript
+//! half is `packages/export/src/merged-single-parent.parity.test.ts`; both read
 //! `fixtures/merged_single_parent_vectors.json`, whose expectations come from
-//! IFC's `Decomposes` / `Nests : SET [0:1]`, not from either exporter's output.
+//! IFC's `Decomposes` / `Nests` / `IsTypedBy : SET [0:1]`, not from either
+//! exporter's output.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,6 +38,8 @@ struct Case {
     models: Vec<Vec<String>>,
     parents: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    parent_names: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     absent: Vec<String>,
 }
 
@@ -57,6 +60,18 @@ fn guid_of(content: &str) -> HashMap<u32, String> {
             let (id, rest) = l.strip_prefix('#')?.split_once('=')?;
             let guid = rest.split_once("('")?.1.split('\'').next()?;
             Some((id.trim().parse().ok()?, guid.to_string()))
+        })
+        .collect()
+}
+
+/// `#id=TYPE('guid',$,'name'…` → (id, name) for every line with a quoted Name.
+fn name_of(content: &str) -> HashMap<u32, String> {
+    content
+        .lines()
+        .filter_map(|l| {
+            let (id, _) = l.strip_prefix('#')?.split_once('=')?;
+            let name = args(l).get(2)?.strip_prefix('\'')?.strip_suffix('\'')?.to_string();
+            Some((id.trim().parse().ok()?, name))
         })
         .collect()
 }
@@ -126,13 +141,15 @@ fn merged_export_keeps_one_decomposition_parent_per_object() {
             Some(other) => panic!("{}: mergeSites {other:?} has no Rust mapping in this harness", case.name),
         }
         let (out, _) = export_merged_models(&models, &opts);
-        let guids = guid_of(&out);
+        let (guids, names) = (guid_of(&out), name_of(&out));
         let mut parents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut parent_names: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut filled: HashMap<u32, usize> = HashMap::new();
         for (single, list) in rels(&out, &rel_types) {
             for id in list {
                 *filled.entry(id).or_default() += 1;
                 parents.entry(guids[&id].clone()).or_default().push(guids[&single].clone());
+                parent_names.entry(guids[&id].clone()).or_default().extend(names.get(&single).cloned());
             }
         }
         let doubled: Vec<_> = filled.iter().filter(|(_, &n)| n > 1).collect();
@@ -141,6 +158,11 @@ fn merged_export_keeps_one_decomposition_parent_per_object() {
             let mut got = parents.get(child).cloned().unwrap_or_default();
             got.sort();
             assert_eq!(&got, want, "{}: parents of {child}\n{out}", case.name);
+        }
+        for (child, want) in &case.parent_names {
+            let mut got = parent_names.get(child).cloned().unwrap_or_default();
+            got.sort();
+            assert_eq!(&got, want, "{}: parent names of {child}\n{out}", case.name);
         }
         for guid in &case.absent {
             assert!(!out.contains(guid.as_str()), "{}: {guid} must not be written\n{out}", case.name);

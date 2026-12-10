@@ -33,7 +33,7 @@ export { runRoomAction };
 const MODE_KEYS: Record<RoomMode, TranslationKey> = {
   pick: 'roomTool.mode.pick',
   draw: 'roomTool.mode.draw',
-  edit: 'roomLayout.mode.edit',
+  edit: 'common.edit',
 };
 const DRAW_KEYS: Record<SlabDrawMode, TranslationKey> = {
   rectangle: 'modelingCommand.slab.rectangle',

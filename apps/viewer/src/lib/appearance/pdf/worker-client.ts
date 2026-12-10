@@ -9,6 +9,7 @@ import {
   type PdfWorkerRequest,
   type PdfWorkerResponse,
 } from './types.js';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 export interface PdfWorker {
   onmessage: ((event: MessageEvent<PdfWorkerResponse>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
@@ -61,89 +62,31 @@ export function createPdfWorkerClient(
           ),
         );
       const id = ++sequence;
-      return new Promise((resolve, reject) => {
-        let worker: PdfWorker;
-        try {
-          worker = factory();
-        } catch (error) {
-          reject(
-            new PdfAppearanceError(
-              'unsupported',
-              `Cannot start PDF worker: ${String(error)}`,
-            ),
-          );
-          return;
-        }
-        let settled = false,
-          timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = (error?: Error, result?: PdfJobResult) => {
-          if (settled) return;
-          settled = true;
-          if (timer !== undefined) clearTimeout(timer);
-          signal?.removeEventListener('abort', abort);
-          worker.onmessage = worker.onerror = worker.onmessageerror = null;
-          worker.terminate();
-          if (id === sequence) abortCurrent = undefined;
-          if (error) reject(error);
-          else resolve(result!);
-        };
-        const abort = () => finish(cancelled());
-        abortCurrent = abort;
-        signal?.addEventListener('abort', abort, { once: true });
-        timer = setTimeout(
-          () =>
-            finish(
-              new PdfAppearanceError(
-                'budget',
-                'PDF page processing timed out. Choose a smaller document or crop.',
-              ),
-            ),
-          timeout,
-        );
-        worker.onmessage = (event) => {
-          const response = event.data;
-          if (!response || response.id !== id || id !== sequence || settled)
-            return;
+      return oneShotWorkerRun<PdfWorker, PdfWorkerResponse, PdfJobResult>({
+        createWorker: factory,
+        signal,
+        timeoutMs: timeout,
+        registerCancel: (cancel) => { abortCurrent = cancel; },
+        onSettle: () => { if (id === sequence) abortCurrent = undefined; },
+        createAbortError: cancelled,
+        createStartError: (error) => new PdfAppearanceError('unsupported', `Cannot start PDF worker: ${String(error)}`),
+        createTimeoutError: () => new PdfAppearanceError('budget', 'PDF page processing timed out. Choose a smaller document or crop.'),
+        createCrashError: (event) => new PdfAppearanceError('render', event.message || 'The PDF worker stopped unexpectedly.'),
+        createMessageError: () => new PdfAppearanceError('render', 'The PDF worker returned unreadable page data.'),
+        createPostError: (error) => new PdfAppearanceError('render', String(error)),
+        onMessage: (response, { resolve, reject }) => {
+          if (!response || response.id !== id || id !== sequence) return;
           if ('error' in response) {
-            finish(
-              new PdfAppearanceError(
-                response.error.code,
-                response.error.message,
-              ),
-            );
+            reject(new PdfAppearanceError(response.error.code, response.error.message));
             return;
           }
           if (!response.result || response.result.kind !== job.kind) {
-            finish(
-              new PdfAppearanceError(
-                'render',
-                'The PDF worker returned an unexpected result.',
-              ),
-            );
+            reject(new PdfAppearanceError('render', 'The PDF worker returned an unexpected result.'));
             return;
           }
-          finish(undefined, response.result);
-        };
-        worker.onerror = (event) =>
-          finish(
-            new PdfAppearanceError(
-              'render',
-              event.message || 'The PDF worker stopped unexpectedly.',
-            ),
-          );
-        worker.onmessageerror = () =>
-          finish(
-            new PdfAppearanceError(
-              'render',
-              'The PDF worker returned unreadable page data.',
-            ),
-          );
-        try {
-          worker.postMessage({ id, source, job, password });
-        } catch (error) {
-          finish(new PdfAppearanceError('render', String(error)));
-        }
-        if (signal?.aborted) abort();
+          resolve(response.result);
+        },
+        post: (worker) => worker.postMessage({ id, source, job, password }),
       });
     },
   };

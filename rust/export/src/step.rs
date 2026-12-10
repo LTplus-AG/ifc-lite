@@ -216,6 +216,8 @@ fn emit<W: std::io::Write>(
     let mut slot_fill = crate::schema_ifc2x3_slots::Ifc2x3SlotFill::new(
         owner_histories.into_iter().find(|id| included.contains(id)),
     );
+    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
+    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     // IFC4-required `$` slots (#5307) and enum members the target lacks (#5365).
     let mut ids = crate::step_ids::IdAllocator::after(max_id);
     let mut checks = crate::schema_enum::ConversionChecks::for_source(content, &source_schema, &schema, opts, true, &|id, start| index.is_kept(id, start), &mut || ids.allocate());
@@ -226,8 +228,6 @@ fn emit<W: std::io::Write>(
     // valid IFC2X3.
     let targets_ifc2x3 = crate::schema_convert::targets_ifc2x3(&schema);
 
-    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
-    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     let mut withheld_warnings: Vec<String> = Vec::new();
 
     // Emit copies and repointed referrers together. Share the allocator with property sets (#7682).
@@ -257,7 +257,7 @@ fn emit<W: std::io::Write>(
     let track_written = !opts.property_mutations.is_empty();
     let mut written_ids = HashSet::new();
     for id in order {
-        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) {
+        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) && !checks.georef.drops(*id) {
             if let Some(&(s, e)) = line_of.get(id) {
                 let raw = crate::schema_typed_properties::source_text(&content[s..e], checks.typed_properties.enabled);
                 // Apply root-attribute edits first (original-schema positions), then convert.

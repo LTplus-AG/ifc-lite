@@ -16,7 +16,7 @@
 import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
 import type { Flavor } from '@ifc-lite/extensions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { localizedFlavorDescription, localizedFlavorName } from './localized-flavor-metadata';
@@ -28,6 +28,7 @@ interface FlavorIndicatorProps {
 export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   const { t } = useTranslation();
   const host = useOptionalExtensionHost();
+  const runtimePresent = useViewerRuntimePresent();
   const [flavor, setFlavor] = useState<Flavor | undefined>();
 
   useEffect(() => {
@@ -51,11 +52,11 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
     };
   }, [host]);
 
-  if (!host) return null;
+  if (!host && !runtimePresent) return null;
 
   const name = flavor ? localizedFlavorName(flavor, t) : undefined;
   const description = flavor ? localizedFlavorDescription(flavor, t) : undefined;
-  const label = name ?? t('extensionsFlavors.flavorIndicator.defaultLabel');
+  const label = name ?? t('common.default');
   // Slightly more emphasised treatment than the surrounding status
   // bar items so the entry to the flavor system is visible without
   // an animated walkthrough. Bordered chip + foreground text on
@@ -67,7 +68,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
       aria-label={
         flavor
           ? t('extensionsFlavors.flavorIndicator.activeAriaLabel', { name: name ?? flavor.name })
-          : t('extensionsFlavors.flavorIndicator.inactiveAriaLabel')
+          : `${label}. ${t('extensionsFlavors.flavorIndicator.inactiveAriaLabel')}`
       }
       title={
         flavor

@@ -281,6 +281,26 @@ describe('widened byte-range readers: source-shape equivalence', () => {
       expect(fromAccessor).toEqual(fromRaw);
       expect(fromReference).toEqual(fromRaw);
     });
+
+    it('reads only a bounded prefix of each record from a non-contiguous source, growing it for a long type token', () => {
+      const longType = `IFC${'X'.repeat(600)}`; // runs past the first 256-byte prefix
+      const text = `#1=IFCWALL('${'a'.repeat(1 << 20)}');\n#2= ${longType}($);\n#3=IFCSLAB($);\n`;
+      const raw = new TextEncoder().encode(text);
+      const at = (needle: string): number => text.indexOf(needle);
+      const starts = new Uint32Array([at('#1='), at('#2='), at('#3=')]);
+      const lengths = new Uint32Array([at('#2=') - 1, at('#3=') - 1 - at('#2='), text.length - 1 - at('#3=')]);
+      const ids = new Uint32Array([1, 2, 3]);
+      const reference = referenceSourceBytes(raw);
+      const reads: number[] = [];
+      const spy: IfcSourceBytes = { ...reference, slice: (start, end) => { reads.push(end - start); return reference.slice(start, end); } };
+
+      const refs = buildEntityRefsFromIndex(spy, ids, starts, lengths);
+
+      expect(refs.map((r) => r.type)).toEqual(['IFCWALL', longType, 'IFCSLAB']);
+      expect(refs).toEqual(buildEntityRefsFromIndex(raw, ids, starts, lengths));
+      // The 1 MiB record costs one 256-byte read, the long token one regrow (256 -> 1024, clamped to its length).
+      expect(reads).toEqual([256, 256, lengths[1], lengths[2]]);
+    });
   });
 
   // Explicit, generous timeout (not vitest's 5000ms default): this test

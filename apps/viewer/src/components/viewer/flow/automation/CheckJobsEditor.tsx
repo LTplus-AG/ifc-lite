@@ -95,7 +95,7 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
         <p>{t('automationEditor.targetsHint')}</p>
         {targets.map((target, ti) => <div key={ti} className="flex gap-1">
           <ModelSelectorEditor value={target} slots={slots} label={t('automationEditor.target')} onChange={(next) => update(index, { targets: targets.map((value, i) => i === ti ? next : value) })} />
-          <button className={automationButton} type="button" onClick={() => update(index, { targets: targets.filter((_, i) => i !== ti) })}>{t('automationEditor.remove')}</button>
+          <button className={automationButton} type="button" onClick={() => update(index, { targets: targets.filter((_, i) => i !== ti) })}>{t('common.remove')}</button>
         </div>)}
         <button className={automationButton} type="button" onClick={() => update(index, { targets: [...targets, { kind: 'filename', filename: 'model.ifc' } satisfies ModelSelector] })}>{t('automationEditor.addTarget')}</button>
         <TagBindingsEditor referenced={referenced} value={job.tagBindings ?? {}} onChange={(tagBindings) => update(index, { tagBindings })} />
@@ -108,7 +108,7 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
           }} />
         </>}
         <button className={automationButton} type="button" disabled={index === 0} onClick={() => { const next = [...jobs]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; onChange(next); }}>{t('automationEditor.up')}</button>
-        <button className={automationButton} type="button" onClick={() => onChange(jobs.filter((_, i) => i !== index))}>{t('automationEditor.remove')}</button>
+        <button className={automationButton} type="button" onClick={() => onChange(jobs.filter((_, i) => i !== index))}>{t('common.remove')}</button>
       </fieldset>;
     })}
     <button className={automationButton} type="button" disabled={jobs.length >= 100} onClick={() => onChange([...jobs, { id: crypto.randomUUID(), enabled: true,

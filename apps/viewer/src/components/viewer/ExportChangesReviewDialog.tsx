@@ -74,7 +74,7 @@ function describeEntity(
     });
   }
   if (!dataStore) return t('exportChangesReviewDialog.entityIdLabel', { id: entityId });
-  const typeName = dataStore.entities.getTypeName(entityId) || t('exportChangesReviewDialog.unknownTypeFallback');
+  const typeName = dataStore.entities.getTypeName(entityId) || t('common.unknown');
   const name = dataStore.entities.getName(entityId);
   return name
     ? t('exportChangesReviewDialog.entityTypeIdNameLabel', { type: typeName, id: entityId, name })
@@ -179,7 +179,7 @@ export function ExportChangesReviewDialog({
       }
       contentClassName="sm:max-w-2xl overflow-hidden"
       optionsClassName="py-2"
-      cancelLabel={t('exportChangesReviewDialog.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('exportChangesReviewDialog.exportButton')}
       exportingLabel={t('exportChangesReviewDialog.exportingLabel')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Hand ifc-lite a fixed depth instead of the levels: a zero-depth solid then extrudes and the rejection test must go red.",
+  "key": "rust/ifcx-kernel/src/lib.rs",
+  "mutation": "tests/evidence/ifcx-kernel-extrusion-gate/fixed-depth.oracle.patch",
+  "test": "rust/ifcx-kernel/tests/kernel.rs"
+}

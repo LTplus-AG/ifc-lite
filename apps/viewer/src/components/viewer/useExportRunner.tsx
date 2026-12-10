@@ -101,7 +101,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
   }, [ifcDataStore, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
   const dialog = requested
-    ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger />} />
+    ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger hidden />} />
     : null;
 
   return { runExport, dialog, extensionExporters };

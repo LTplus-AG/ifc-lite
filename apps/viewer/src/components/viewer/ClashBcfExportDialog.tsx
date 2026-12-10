@@ -260,7 +260,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
             </span>
           )}
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={exporting}>
-            {t('clashTools.bcfExport.cancelButton')}
+            {t('common.cancel')}
           </Button>
           <Button onClick={() => void handleExport()} disabled={!canExport}>
             {exporting ? (
@@ -268,7 +268,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
             ) : (
               <Download className="h-4 w-4 mr-1.5" />
             )}
-            {exporting ? t('clashTools.bcfExport.exportingLabel') : t('clashTools.bcfExport.exportButton', { count: preview.topics })}
+            {exporting ? t('common.exporting') : t('clashTools.bcfExport.exportButton', { count: preview.topics })}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -21,6 +21,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RhinoImport } from '@ifc-lite/rhino3dm';
 
 import { RhinoImportError } from '@/lib/import/rhino-import-client';
+import { createModelMutationView } from '@/utils/model-mutation-view';
 import {
   CRAFTED_BUILDING_GLOBAL_ID,
   CRAFTED_PROJECT_GLOBAL_ID,
@@ -90,6 +91,18 @@ describe('rhinoViewerModel, crafted .3dm', () => {
     assert.deepEqual(sets[2].properties.map((p) => [p.name, p.value]), [['Comment', 'left as written']]);
     assert.equal(dataStore.properties.getPropertyValue(1, 'Rhino', 'Layer'), 'Walls');
     assert.deepEqual(dataStore.getQuantities(1), [], 'a .3dm carries no quantities');
+  });
+
+  it('keeps imported wall properties visible through the mutation view (#12518)', async () => {
+    const { dataStore } = await payloadOf(await craftRhino3dm());
+    const view = createModelMutationView(dataStore, 'rhino');
+    const wallSets = () => view.getForEntity(1);
+    const common = wallSets().find(set => set.name === 'Pset_WallCommon');
+    assert.equal(common?.properties.find(prop => prop.name === 'IsExternal')?.value, 'TRUE');
+
+    view.deletePropertySet(1, 'Pset_WallCommon');
+    assert.equal(wallSets().some(set => set.name === 'Pset_WallCommon'), false);
+    assert.ok(wallSets().some(set => set.name === 'Rhino'));
   });
 
   it('keeps the millimetre file in metres and the known vertex at its viewer coordinate', async () => {

@@ -42,7 +42,7 @@ import { hasGeorefEdits } from './step-export-source';
 import { useTranslation } from '@/i18n';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExportProgress } from '@ifc-lite/export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
@@ -508,12 +508,12 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       icon={<Download className="h-5 w-5" />}
       title={t('exportDialog.title')}
       description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || mergeSkipNote || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
-      cancelLabel={t('exportDialog.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('exportDialog.exportButton')}
       exportingLabel={t('exportDialog.exportingLabel')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('exportDialog.resultSuccessTitle')}
-      errorTitle={t('exportDialog.resultErrorTitle')}
+      errorTitle={t('common.error')}
       exportDisabled={!selectedModel || !schema || !exportAllowed}
       onExport={handleExport}
       onOpenStateChange={handleDialogOpenStateChange}

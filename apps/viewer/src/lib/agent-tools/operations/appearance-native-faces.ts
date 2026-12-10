@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { operation, type OperationContext } from './contract';
+import { operation, nativeJsonMeta, nativeJsonOut as out, type OperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
 import { decodeAppearanceSettings } from './appearance-native-common';
 import {
@@ -18,22 +18,8 @@ import type { AppearancePlan } from '@/lib/appearance/planner-types';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import { changeNativeFaceMask, faceMaskRequests, reconcileFaceMasks, type FaceMasks } from '@/lib/appearance/face-masks';
 import { invalidInput, stale, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: write ? (['view'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('appearance', id, description, write ? ['view'] : ['read']);
 function candidate(c: OperationContext, id: string) {
   assertToolActive(c);
   return inspectAnalyticsAppearanceCandidate(c.host, id, c.model.id);

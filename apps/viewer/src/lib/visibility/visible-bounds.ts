@@ -20,6 +20,7 @@
 
 import type { BoundingBox3D } from '@/utils/viewportUtils';
 import { robustFitBoundsFull, type RobustFitMeshInput } from '@/components/viewer/robustFitBoundsAccumulator';
+import { unionBounds } from '@/components/viewer/streamingBounds';
 import { localIdInParseRange, type OwnershipModel } from '@/store/globalId';
 
 export interface EffectiveVisibility {
@@ -67,6 +68,8 @@ export interface FitAllInput {
   wholeScene: BoundingBox3D;
   /** Centres of the visible Gaussian captures (#8565): framed, never measured. */
   captures?: BoundingBox3D | null;
+  /** Cached extent of a shown GPU-only model whose flat meshes are absent. */
+  directSnapshotBounds?: BoundingBox3D | null;
   /** True for an id whose whole model is hidden. Its flat meshes and its instanced occurrences are both left
    *  out: a hidden model is not drawn, so neither Fit All nor Home frames any of it. */
   inHiddenModel?: (id: number) => boolean;
@@ -116,12 +119,11 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D | null {
   const sane = (b: BoundingBox3D | null | undefined) => (b && isSaneBounds(b) ? b : null);
   // Untrimmed (Home on a federation) past the sane span falls back to the trimmed box, never to the load-time one alone.
   const meshes = fit ? (input.untrimmed ? sane(fit.full) ?? sane(fit.robust) : sane(fit.robust ?? fit.full)) : null;
-  // A capture is a whole model, not one element of a sparse tail: never trimmed.
-  const c = input.captures;
+  // Whole-model extents must survive element outlier trimming. With an
+  // isolation active, a whole snapshot box cannot frame the isolated subset.
+  const snapshot = input.visibility.isolated === null ? input.directSnapshotBounds : null;
+  const captures = input.captures ? unionBounds(snapshot ?? null, input.captures) : snapshot;
   // Only hidden models: framing the load-time box would frame them. (Drawn elements without bounds yet still fall back.)
-  if (input.noModelShown || (!meshes && !c && shownCandidates === 0 && hiddenCandidates > 0)) return null;
-  if (!c) return meshes ?? input.wholeScene;
-  if (!meshes) return c;
-  return { min: { x: Math.min(meshes.min.x, c.min.x), y: Math.min(meshes.min.y, c.min.y), z: Math.min(meshes.min.z, c.min.z) },
-    max: { x: Math.max(meshes.max.x, c.max.x), y: Math.max(meshes.max.y, c.max.y), z: Math.max(meshes.max.z, c.max.z) } };
+  if (input.noModelShown || (!meshes && !captures && shownCandidates === 0 && hiddenCandidates > 0)) return null;
+  return (captures ? unionBounds(meshes, captures) : meshes) ?? input.wholeScene;
 }

@@ -16,17 +16,20 @@ import type { MeshFinish } from './types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { LOD_MIN_TRIANGLES } from './lod-simplify.js';
+import type { SceneSnapshotCompactPage } from './scene-snapshot-compact-pages.js';
+
+export type { CompactSnapshotSource, SceneSnapshotCompactPage } from './scene-snapshot-compact-pages.js';
 
 /**
  * Bump on ANY change to what a batch's bytes mean: vertex layout, quantization,
  * the merge or LOD builders, id lanes, this format. A stale snapshot is not
  * rejected by anything else and would draw garbage.
  */
-export const SCENE_SNAPSHOT_REVISION = 5; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653); 4: piece index counts, paged identities; 5: lattice edge distortion guard (#12879)
+export const SCENE_SNAPSHOT_REVISION = 6; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653); 4: piece index counts, paged identities; 5: lattice edge distortion guard (#12879); 6: optional compact GPU pages
 
-const MAGIC = 0x53534649; // "IFSS"
-const HEADER_BYTES = 16;
-const PAYLOAD_ALIGN = 16;
+export const SCENE_SNAPSHOT_MAGIC = 0x53534649; // "IFSS"
+export const SCENE_SNAPSHOT_HEADER_BYTES = 16;
+export const SCENE_SNAPSHOT_PAYLOAD_ALIGN = 16;
 
 type Vec3 = [number, number, number];
 
@@ -64,6 +67,8 @@ export interface SceneSnapshot {
   sharedFrameOrigins: [number, Vec3][];
   activeBuckets: [string, string][];
   batches: SceneSnapshotBatch[];
+  /** Optional trimmed 12-byte compact GPU pages for frame-1 draw & pick without chunk decode. */
+  compactPages?: SceneSnapshotCompactPage[];
   /** The host's own JSON-safe state, stored and returned as is. */
   hostData?: unknown;
 }
@@ -89,9 +94,22 @@ export function sceneSnapshotPolicy(quantized: boolean, lod: boolean, chunking: 
     lod ? `lod${LOD_MIN_TRIANGLES}` : 'nolod', chunking ? chunking.cellSize : 'nochunk'].join('|');
 }
 
+/**
+ * True when `stored` can be drawn cleanly under `current`: exact match, or an
+ * f32 snapshot (`f`) adopted on a quantized-enabled renderer (`q`), since f32
+ * batches always render through the standard f32 pipeline.
+ */
+export function sceneSnapshotPolicyCompatible(stored: string, current: string): boolean {
+  if (stored === current) return true;
+  const a = stored.split('|');
+  const b = current.split('|');
+  return a.length === 5 && b.length === 5
+    && a[0] === b[0] && a[1] === b[1] && a[2] === 'f' && b[2] === 'q' && a[3] === b[3] && a[4] === b[4];
+}
+
 let crcTable: Uint32Array | undefined;
 
-function crc32(bytes: Uint8Array): number {
+export function snapshotCrc32(bytes: Uint8Array): number {
   if (!crcTable) {
     crcTable = new Uint32Array(256);
     for (let n = 0; n < 256; n++) {
@@ -105,9 +123,9 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-type PayloadRef = [offset: number, length: number];
+export type PayloadRef = [offset: number, length: number];
 
-interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'pieceIndexCounts' | 'vertexData' | 'indices' | 'lod1Indices'> {
+export interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'pieceIndexCounts' | 'vertexData' | 'indices' | 'lod1Indices'> {
   expressIds: PayloadRef;
   laneIds?: PayloadRef;
   ordinals: PayloadRef;
@@ -117,86 +135,37 @@ interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds
   lod1Indices?: PayloadRef;
 }
 
-interface SnapshotTable extends Omit<SceneSnapshot, 'batches' | 'paged'> {
+export interface CompactPageTableRow extends Omit<SceneSnapshotCompactPage, 'expressIds' | 'vertexData' | 'indices' | 'lod1Indices' | 'lod1VertexData'> {
+  expressIds: PayloadRef;
+  vertexData: PayloadRef;
+  indices: PayloadRef;
+  lod1Indices?: PayloadRef;
+  lod1VertexData?: PayloadRef;
+}
+
+export interface SnapshotTable extends Omit<SceneSnapshot, 'batches' | 'paged' | 'compactPages'> {
   payloadBytes: number;
   paged: PayloadRef;
   batches: BatchTableRow[];
+  compactPages?: CompactPageTableRow[];
 }
 
-/** The encoded snapshot as its head (header, table, padding) and its 16-byte-aligned payload parts. */
-function snapshotParts(snapshot: SceneSnapshot): { head: BlobPart[]; payloads: Uint8Array[] } {
-  const payloads: Uint8Array[] = [];
-  let payloadBytes = 0;
-  const place = (view: ArrayBufferView): PayloadRef => {
-    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    const offset = payloadBytes;
-    payloads.push(bytes);
-    payloadBytes += bytes.byteLength;
-    const padding = -payloadBytes & (PAYLOAD_ALIGN - 1);
-    if (padding) payloads.push(new Uint8Array(padding));
-    payloadBytes += padding;
-    return [offset, bytes.byteLength];
-  };
-  const table: SnapshotTable = { ...snapshot, payloadBytes: 0, paged: place(snapshot.paged), batches: snapshot.batches.map(({ expressIds, laneIds, ordinals, pieceIndexCounts, vertexData, indices, lod1Indices, ...row }) => ({
-    ...row,
-    expressIds: place(expressIds),
-    ...(laneIds ? { laneIds: place(laneIds) } : {}),
-    ordinals: place(ordinals),
-    pieceIndexCounts: place(pieceIndexCounts),
-    vertexData: place(vertexData),
-    indices: place(indices),
-    ...(lod1Indices ? { lod1Indices: place(lod1Indices) } : {}),
-  })) };
-  table.payloadBytes = payloadBytes;
-  const tableBytes = new TextEncoder().encode(JSON.stringify(table));
-  const header = new DataView(new ArrayBuffer(HEADER_BYTES));
-  header.setUint32(0, MAGIC, true);
-  header.setUint32(4, SCENE_SNAPSHOT_REVISION, true);
-  header.setUint32(8, tableBytes.byteLength, true);
-  header.setUint32(12, crc32(tableBytes), true);
-  const tablePadding = new Uint8Array(-(HEADER_BYTES + tableBytes.byteLength) & (PAYLOAD_ALIGN - 1));
-  return { head: [header.buffer, tableBytes, tablePadding] as BlobPart[], payloads };
-}
-
-export function encodeSceneSnapshot(snapshot: SceneSnapshot): Blob {
-  const { head, payloads } = snapshotParts(snapshot);
-  return new Blob([...head, ...payloads] as BlobPart[]);
-}
-
-/**
- * The same bytes as {@link encodeSceneSnapshot}, copied into the Blob a slice
- * at a time with `yieldToHost` between slices, so a large scene is never one
- * long task. A Blob made of Blobs references them; nothing is copied twice.
- */
-export async function encodeSceneSnapshotInSlices(snapshot: SceneSnapshot, yieldToHost: () => Promise<void>, sliceBytes = 4 << 20): Promise<Blob> {
-  const { head, payloads } = snapshotParts(snapshot);
-  const slices: Blob[] = [];
-  let pending: Uint8Array[] = [];
-  let pendingBytes = 0;
-  for (const part of payloads) {
-    pending.push(part);
-    pendingBytes += part.byteLength;
-    if (pendingBytes < sliceBytes) continue;
-    slices.push(new Blob(pending as BlobPart[]));
-    pending = [];
-    pendingBytes = 0;
-    await yieldToHost();
-  }
-  if (pending.length > 0) slices.push(new Blob(pending as BlobPart[]));
-  return new Blob([...head, ...slices]);
-}
+export { encodeSceneSnapshot, encodeSceneSnapshotInSlices } from './scene-snapshot-encode.js';
 
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
-/** The snapshot in `buffer`, or null for anything this build must not draw. */
-export function decodeSceneSnapshot(buffer: ArrayBuffer): SceneSnapshot | null {
-  if (buffer.byteLength < HEADER_BYTES) return null;
-  const header = new DataView(buffer);
+/** The snapshot in `input` (ArrayBuffer or 16-byte-aligned Uint8Array view), or null for anything this build must not draw. */
+export function decodeSceneSnapshot(input: ArrayBuffer | Uint8Array): SceneSnapshot | null {
+  const buffer = input instanceof Uint8Array ? input.buffer : input;
+  const baseOffset = input instanceof Uint8Array ? input.byteOffset : 0;
+  const byteLength = input.byteLength;
+  if (byteLength < SCENE_SNAPSHOT_HEADER_BYTES || (baseOffset & (SCENE_SNAPSHOT_PAYLOAD_ALIGN - 1)) !== 0) return null;
+  const header = new DataView(buffer, baseOffset, SCENE_SNAPSHOT_HEADER_BYTES);
   const tableBytes = header.getUint32(8, true);
-  if (header.getUint32(0, true) !== MAGIC || header.getUint32(4, true) !== SCENE_SNAPSHOT_REVISION
-    || HEADER_BYTES + tableBytes > buffer.byteLength) return null;
-  const tableView = new Uint8Array(buffer, HEADER_BYTES, tableBytes);
-  if (crc32(tableView) !== header.getUint32(12, true)) return null;
+  if (header.getUint32(0, true) !== SCENE_SNAPSHOT_MAGIC || header.getUint32(4, true) !== SCENE_SNAPSHOT_REVISION
+    || SCENE_SNAPSHOT_HEADER_BYTES + tableBytes > byteLength) return null;
+  const tableView = new Uint8Array(buffer, baseOffset + SCENE_SNAPSHOT_HEADER_BYTES, tableBytes);
+  if (snapshotCrc32(tableView) !== header.getUint32(12, true)) return null;
   let table: SnapshotTable;
   try {
     table = JSON.parse(new TextDecoder().decode(tableView)) as SnapshotTable;
@@ -204,22 +173,61 @@ export function decodeSceneSnapshot(buffer: ArrayBuffer): SceneSnapshot | null {
     console.warn('[Scene] snapshot table did not parse', err);
     return null;
   }
-  const start = (HEADER_BYTES + tableBytes + PAYLOAD_ALIGN - 1) & -PAYLOAD_ALIGN;
-  if (start + table.payloadBytes !== buffer.byteLength || !Array.isArray(table.batches)) return null;
-  const inRange = ([offset, length]: PayloadRef, width: number) => offset >= 0 && length >= 0
-    && offset % PAYLOAD_ALIGN === 0 && length % width === 0 && offset + length <= table.payloadBytes;
+  const relStart = (SCENE_SNAPSHOT_HEADER_BYTES + tableBytes + SCENE_SNAPSHOT_PAYLOAD_ALIGN - 1) & -SCENE_SNAPSHOT_PAYLOAD_ALIGN;
+  if (!table || typeof table !== 'object' || relStart + table.payloadBytes !== byteLength || !Array.isArray(table.batches)) return null;
+  const start = baseOffset + relStart;
+  const isRef = (v: unknown): v is PayloadRef => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]) && Number.isInteger(v[1]);
+  const isLodPart = (v: unknown, lod0Len: number, lod1Len: number, hasLod1Verts: boolean): boolean => {
+    if (!v || typeof v !== 'object') return false;
+    const p = v as Record<string, unknown>, b = p.bounds as Record<string, unknown> | undefined;
+    if (!b || typeof b !== 'object' || !isVec3(b.min) || !isVec3(b.max)
+      || !Number.isInteger(p.lod0Start) || (p.lod0Start as number) < 0 || !Number.isInteger(p.lod0Count) || (p.lod0Count as number) < 0
+      || typeof p.lod1 !== 'boolean'
+      || !Number.isInteger(p.lod1Start) || (p.lod1Start as number) < 0 || !Number.isInteger(p.lod1Count) || (p.lod1Count as number) < 0) return false;
+    return (p.lod0Start as number) + (p.lod0Count as number) <= lod0Len
+      && (!p.lod1 || ((p.lod1Start as number) + (p.lod1Count as number) <= lod1Len && ((p.lod1Count as number) === 0 || hasLod1Verts)));
+  };
+  const inRange = (ref: unknown, width: number): ref is PayloadRef => isRef(ref) && ref[0] >= 0 && ref[1] >= 0
+    && ref[0] % SCENE_SNAPSHOT_PAYLOAD_ALIGN === 0 && ref[1] % width === 0 && ref[0] + ref[1] <= table.payloadBytes;
   const u32 = ([offset, length]: PayloadRef) => new Uint32Array(buffer, start + offset, length / 4);
   const batches: SceneSnapshotBatch[] = [];
-  if (!Array.isArray(table.paged) || !inRange(table.paged, 12)) return null;
-  for (const { expressIds, laneIds, ordinals, pieceIndexCounts, vertexData, indices, lod1Indices, ...row } of table.batches) {
+  if (!inRange(table.paged, 12)) return null;
+  for (const entry of table.batches) {
+    if (!entry || typeof entry !== 'object') return null;
+    const { expressIds, laneIds, ordinals, pieceIndexCounts, vertexData, indices, lod1Indices, ...row } = entry;
     if (!inRange(expressIds, 4) || !inRange(ordinals, 4) || !inRange(vertexData, 1) || !inRange(indices, 4)
-      || !Array.isArray(pieceIndexCounts) || !inRange(pieceIndexCounts, 4) || pieceIndexCounts[1] !== ordinals[1]
-      || (lod1Indices && !inRange(lod1Indices, 4)) || (laneIds && !inRange(laneIds, 4)) || expressIds[1] !== ordinals[1]
+      || !inRange(pieceIndexCounts, 4) || pieceIndexCounts[1] !== ordinals[1]
+      || (lod1Indices !== undefined && !inRange(lod1Indices, 4)) || (laneIds !== undefined && !inRange(laneIds, 4)) || expressIds[1] !== ordinals[1]
       || (row.origin !== undefined && !isVec3(row.origin))) return null;
     batches.push({ ...row, expressIds: u32(expressIds), ...(laneIds ? { laneIds: u32(laneIds) } : {}), ordinals: u32(ordinals), pieceIndexCounts: u32(pieceIndexCounts),
       vertexData: new Uint8Array(buffer, start + vertexData[0], vertexData[1]),
       indices: u32(indices), ...(lod1Indices ? { lod1Indices: u32(lod1Indices) } : {}) });
   }
+  let compactPages: SceneSnapshotCompactPage[] | undefined;
+  if (table.compactPages !== undefined) {
+    if (!Array.isArray(table.compactPages)) return null;
+    compactPages = [];
+    for (const entry of table.compactPages) {
+      if (!entry || typeof entry !== 'object') return null;
+      const { expressIds, vertexData, indices, lod1Indices, lod1VertexData, ...row } = entry;
+      if (!inRange(expressIds, 4) || !inRange(vertexData, 12) || !inRange(indices, 2) || (indices[1] & 3) !== 0
+        || (lod1Indices !== undefined) !== (lod1VertexData !== undefined)
+        || (lod1Indices !== undefined && (!inRange(lod1Indices, 2) || (lod1Indices[1] & 3) !== 0))
+        || (lod1VertexData !== undefined && !inRange(lod1VertexData, 12))
+        || (row.lodParts !== undefined && (!Array.isArray(row.lodParts) || !row.lodParts.every((p) => isLodPart(p, indices[1] / 2, lod1Indices ? lod1Indices[1] / 2 : 0, !!lod1VertexData && lod1VertexData[1] > 0))))
+        || !isVec3(row.origin) || !row.bounds || !isVec3(row.bounds.min) || !isVec3(row.bounds.max)
+        || !row.quantized || !isVec3(row.quantized.min) || !Number.isFinite(row.quantized.step) || row.quantized.step <= 0) return null;
+      compactPages.push({
+        ...row,
+        expressIds: u32(expressIds),
+        vertexData: new Uint8Array(buffer, start + vertexData[0], vertexData[1]),
+        indices: new Uint16Array(buffer, start + indices[0], indices[1] / 2),
+        ...(lod1Indices ? { lod1Indices: new Uint16Array(buffer, start + lod1Indices[0], lod1Indices[1] / 2) } : {}),
+        ...(lod1VertexData ? { lod1VertexData: new Uint8Array(buffer, start + lod1VertexData[0], lod1VertexData[1]) } : {}),
+      });
+    }
+  }
   return { policy: table.policy, pieceCount: table.pieceCount, paged: u32(table.paged), nextSplitId: table.nextSplitId,
-    sharedFrameOrigins: table.sharedFrameOrigins, activeBuckets: table.activeBuckets, batches, hostData: table.hostData };
+    sharedFrameOrigins: table.sharedFrameOrigins, activeBuckets: table.activeBuckets, batches,
+    ...(compactPages ? { compactPages } : {}), hostData: table.hostData };
 }

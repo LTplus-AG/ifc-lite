@@ -107,7 +107,7 @@ export type SceneDeviceRecoveryPreparation =
   | { ok: false; reason: 'cpu-geometry-released' | 'scene-not-settled' | 'unsupported-authored-meshes' | 'cold-restore-failed' };
 
 function recoveryBlocker(host: SceneRecoveryHost): Exclude<SceneDeviceRecoveryPreparation, { ok: true }> | null {
-  if (host.geometryReleased || host.ephemeralStreamingMode) {
+  if (host.geometryReleased || host.ephemeralStreamingMode || host.instancedTemplateCpu.some((cpu) => cpu?.positions.length === 0)) {
     return { ok: false, reason: 'cpu-geometry-released' };
   }
   if (

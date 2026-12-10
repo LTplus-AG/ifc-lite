@@ -345,17 +345,12 @@ export class PickingManager {
             let pointHits: Set<number>;
             try {
                 pointHits = await picker.pickRect(
-                    sx0, sy0, sx1, sy1,
-                    viewport.width, viewport.height,
-                    [],
-                    this.camera.getViewProjMatrix().m,
-                    cpuPointSnap.nodes,
-                    cpuPointSnap.sizing,
-                    undefined,
-                    clip,
-                    pointRteSnapshot,
+                    sx0, sy0, sx1, sy1, viewport.width, viewport.height, [],
+                    this.camera.getViewProjMatrix().m, cpuPointSnap.nodes, cpuPointSnap.sizing,
+                    undefined, clip, pointRteSnapshot, undefined, externalPrePass,
                 );
             } catch (err) {
+                if (externalPrePass?.consumed) throw err;
                 // `picker.pickRect` rethrows any readback failure that is not a
                 // device-loss abort. The box hits are already computed and this
                 // branch could not throw at all before the point pass was added,
@@ -363,9 +358,9 @@ export class PickingManager {
                 console.warn('[PickingManager] point-cloud rect pick failed; returning current-viewport bounding-box hits only:', err);
                 return this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) ? boxHits : new Set();
             }
-            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return new Set();
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || externalPrePass?.stale) return new Set();
             if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) {
-                return boxHits;
+                return externalPrePass?.consumed ? new Set() : boxHits;
             }
             for (const id of pointHits) boxHits.add(id);
             return boxHits;

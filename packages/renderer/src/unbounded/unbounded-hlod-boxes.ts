@@ -48,6 +48,7 @@ export class UnboundedHlodBoxes {
   private pickInstCap = 0;
   private pickDrawCount = 0;
   private useDedicatedPickBuf = false;
+  private destroyed = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
   private dirty = false;
@@ -111,11 +112,13 @@ export class UnboundedHlodBoxes {
   }
 
   getResidentGpuBytes(): number {
+    if (this.destroyed) return 0;
     return this.unitVb.size + this.unitIb.size + (this.instBuf?.size ?? 0) + (this.pickInstBuf?.size ?? 0);
   }
 
   /** Rebuild the GPU instance buffer omitting tiles that already have resident leaf geometry. */
   sync(residentTileIds: ReadonlySet<number>): number {
+    if (this.destroyed) return 0;
     if (!this.dirty) return this.drawCount;
     this.dirty = false;
     const total = this.boxes.length;
@@ -214,7 +217,7 @@ export class UnboundedHlodBoxes {
   }
 
   encode(pass: GPURenderPassEncoder): number {
-    if (this.drawCount === 0 || !this.instBuf) return 0;
+    if (this.destroyed || this.drawCount === 0 || !this.instBuf) return 0;
     pass.setVertexBuffer(0, this.unitVb);
     pass.setVertexBuffer(1, this.instBuf, 0, this.drawCount * BOX_STRIDE_BYTES);
     pass.setIndexBuffer(this.unitIb, 'uint16');
@@ -223,6 +226,7 @@ export class UnboundedHlodBoxes {
   }
 
   encodePick(pass: GPURenderPassEncoder): number {
+    if (this.destroyed) return 0;
     const count = this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount;
     const buf = this.useDedicatedPickBuf ? this.pickInstBuf : this.instBuf;
     if (count === 0 || !buf) return 0;
@@ -234,6 +238,8 @@ export class UnboundedHlodBoxes {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
     this.unitVb.destroy();
     this.unitIb.destroy();
     this.instBuf?.destroy();

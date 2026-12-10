@@ -399,7 +399,7 @@ export class Picker {
         readBuffer.mapAsync(1),
         extReadback ? extReadback.mapIds() : Promise.resolve(null),
       ]);
-      if (this.destroyed || this.readbacks.deviceLost) return new Set();
+      if (this.destroyed || this.readbacks.deviceLost || (extReadback && !extView)) return new Set();
       const view = new Uint32Array(readBuffer.getMappedRange());
       return mergePickRectSamples(
         view, rowStride / 4, extView, extReadback ? extReadback.rowStride / 4 : 0, rectW, rectH,

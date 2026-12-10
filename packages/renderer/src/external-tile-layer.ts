@@ -92,6 +92,8 @@ export interface ExternalPickRectReadback {
 
 export interface ExternalPickRectPrePass {
   readonly consumed: boolean;
+  /** Set when external tile state changed or was destroyed mid-readback so callers retry instead of merging a half-occluded frame. */
+  readonly stale?: boolean;
   encode(
     encoder: GPUCommandEncoder,
     depthView: GPUTextureView,
@@ -326,33 +328,37 @@ export async function pickRectWithExternalTileLayer(
   pickNativeRect: (prePass?: ExternalPickRectPrePass) => Promise<Set<number>>,
 ): Promise<Set<number>> {
   if (options?.isStreaming) return new Set();
-  let prePass: ExternalPickRectPrePass | null = null;
-  let invalidationEpoch: number | undefined;
-  let snapshot: RelativeToEyeSnapshot | undefined;
-  if (layer.preparePickRectPass && isPointRteFrameAvailable(camera)) {
-    invalidationEpoch = pointRteInvalidationEpoch(camera);
-    snapshot = capturePointRteSnapshot(camera);
-    if (snapshot) {
-      prePass = await layer.preparePickRectPass({
-        device,
-        snapshot,
-        clip: toClipState(clip),
-        hiddenIds: options?.hiddenIds ?? null,
-        isolatedIds: options?.isolatedIds ?? null,
-      });
+  let nativeIds: Set<number> = new Set();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let prePass: ExternalPickRectPrePass | null = null;
+    let invalidationEpoch: number | undefined;
+    let snapshot: RelativeToEyeSnapshot | undefined;
+    if (layer.preparePickRectPass && isPointRteFrameAvailable(camera)) {
+      invalidationEpoch = pointRteInvalidationEpoch(camera);
+      snapshot = capturePointRteSnapshot(camera);
+      if (snapshot) {
+        prePass = await layer.preparePickRectPass({
+          device, snapshot, clip: toClipState(clip),
+          hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
+        });
+      }
     }
-  }
-  let nativeIds: Set<number>;
-  try {
-    nativeIds = await pickNativeRect(prePass ?? undefined);
-  } finally {
-    prePass?.cleanup();
-  }
-  if (prePass?.consumed) {
-    if (snapshot && (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot))) {
+    try {
+      nativeIds = await pickNativeRect(prePass ?? undefined);
+    } finally {
+      prePass?.cleanup();
+    }
+    if (prePass?.stale) {
+      if (attempt === 0) continue;
       return new Set();
     }
-    return nativeIds;
+    if (prePass?.consumed) {
+      if (snapshot && (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot))) {
+        return new Set();
+      }
+      return nativeIds;
+    }
+    break;
   }
   if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return nativeIds;
   const rect = canvas.getBoundingClientRect();

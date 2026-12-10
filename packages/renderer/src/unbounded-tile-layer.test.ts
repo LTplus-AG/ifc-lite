@@ -1367,5 +1367,176 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const nextHit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: makeCameraFrame([0, 0, 20]) });
     assert.equal(nextHit?.expressId, 9001);
     layer.destroy();
+    assert.equal(layer.getResidentGpuBytes(), 0, 'destroy() must release HLOD unit buffers and report 0 resident GPU bytes');
+  });
+
+  it('reports 0 resident GPU bytes after UnboundedTileLayer.destroy() even with synced HLOD boxes (#13178)', () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    layer.setHlodBoxes([
+      { tileId: 1, min: [0, 0, 0], max: [2, 2, 2], rgba8: 0xff808080, sampleProductId: 501 },
+      { tileId: 2, min: [3, 0, 0], max: [5, 2, 2], rgba8: 0xff808080, sampleProductId: 502 },
+    ], [0, 0, 0]);
+    layer.setVisibilityState(new Set([501]), null);
+    const enc = fake.device.createCommandEncoder();
+    layer.encode({
+      device: fake.device, encoder: enc,
+      colorView: { label: 'c' } as unknown as GPUTextureView,
+      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1,
+      width: 64, height: 48, frame: makeCameraFrame([0, 0, 20]),
+      fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
+    });
+    assert.ok(layer.getResidentGpuBytes() > 0, 'resident bytes positive while HLOD boxes and pick buffers live');
+    layer.destroy();
+    assert.equal(layer.getResidentGpuBytes(), 0, 'destroyed layer must report 0 resident GPU bytes including HLOD unitVb/unitIb');
+    assert.equal(layer.getStats().residentGpuBytes, 0);
+  });
+
+  it('aborts stale shared-depth Picker.pickRect and retries cleanly in pickRectWithExternalTileLayer when a tile evicts mid-readback (#13178)', async () => {
+    const { Picker } = await import('./picker.js');
+    const { pickRectWithExternalTileLayer } = await import('./external-tile-layer.js');
+    const { Camera } = await import('./camera.js');
+
+    // 1. Direct Picker.pickRect: when external pre-pass wrote shared depth and mapIds() returns null (stale epoch),
+    // Picker.pickRect must NOT treat null as an empty external image and return a depth-occluded native set.
+    const fake = createFakeGpuDevice();
+    const pickerDev = new Proxy(fake.device as unknown as Record<string, unknown>, {
+      get(target, prop, receiver) {
+        if (prop === 'createComputePipeline') return () => ({ getBindGroupLayout: () => ({}) });
+        if (prop === 'createRenderPipeline') return (d: GPURenderPipelineDescriptor) => ({ ...fake.device.createRenderPipeline(d), getBindGroupLayout: () => ({}) });
+        if (prop === 'pushErrorScope') return () => {};
+        if (prop === 'popErrorScope') return async () => null;
+        if (prop === 'limits') return { maxBufferSize: 256 * 1024 * 1024, minUniformBufferOffsetAlignment: 256 };
+        if (prop === 'createCommandEncoder') {
+          return () => {
+            const enc = fake.device.createCommandEncoder();
+            const baseCopy = enc.copyTextureToBuffer.bind(enc);
+            enc.copyTextureToBuffer = (src, dst, size) => {
+              baseCopy(src, dst, size);
+              const dstBuf = dst.buffer as FakeBuffer;
+              // Native color readback buffer has no label -> fill texel 0 with native mesh index 1 (expressId 42).
+              if (!dstBuf.label) {
+                new Uint32Array(dstBuf.bytes.buffer, dstBuf.bytes.byteOffset, 4).fill(1);
+              }
+            };
+            return enc;
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }) as unknown as GPUDevice;
+    const picker = new Picker({ getDevice: () => pickerDev } as never, 16, 16);
+    const nativeMesh = {
+      expressId: 42,
+      vertexBuffer: pickerDev.createBuffer({ size: 64, usage: GPUBufferUsage.VERTEX }),
+      indexBuffer: pickerDev.createBuffer({ size: 12, usage: GPUBufferUsage.INDEX }),
+      indexCount: 3,
+      color: [1, 1, 1, 1],
+    };
+    let cleanedUp = false;
+    const stalePrePass = {
+      consumed: true,
+      stale: true,
+      encode: () => ({
+        rowStride: 256,
+        mapIds: async () => null,
+        cleanup: () => { cleanedUp = true; },
+      }),
+      cleanup: () => { cleanedUp = true; },
+    };
+    const staleRes = await picker.pickRect(
+      0, 0, 3, 3, 16, 16, [nativeMesh as never], new Float32Array(16),
+      undefined, undefined, undefined, null, undefined, undefined, stalePrePass,
+    );
+    assert.equal(staleRes.size, 0, 'Picker.pickRect must abort stale external readback instead of returning depth-occluded native IDs');
+    assert.equal(cleanedUp, true);
+    picker.destroy();
+
+    // 2. End-to-end pickRectWithExternalTileLayer: tile 1 is evicted during attempt 0's readback ->
+    // prePass.stale triggers one clean retry against the post-eviction scene, exposing native mesh 42.
+    const fake2 = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake2.device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [9001], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    const sharedDepth = fake2.device.createTexture({ label: 'native-pick-depth', size: { width: 64, height: 48 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+    let attempts = 0;
+    const retried = await pickRectWithExternalTileLayer(
+      layer, fake2.device, fakeCanvas, camera, 16, 12, 48, 36, {}, undefined,
+      async (prePass) => {
+        attempts++;
+        assert.ok(prePass);
+        const enc = fake2.device.createCommandEncoder();
+        const rb = prePass.encode(enc, sharedDepth.createView(), 64, 48, { x: 16, y: 12, width: 32, height: 24 });
+        if (attempts === 1) {
+          assert.ok(rb, 'attempt 1 encodes resident tile 1');
+          fake2.device.queue.submit([enc.finish()]);
+          // Evict tile 1 while external readback is mapping -> mapIds() returns null and marks prePass.stale = true.
+          layer.evictTile(1);
+          const extIds = await rb.mapIds();
+          assert.equal(extIds, null);
+          assert.equal(prePass.stale, true);
+          return new Set<number>();
+        }
+        // Attempt 2 runs after eviction: no resident tiles left, so native mesh 42 behind the evicted tile is picked cleanly.
+        assert.equal(rb, null, 'attempt 2 has no external tiles after eviction');
+        return new Set<number>([42]);
+      },
+    );
+    assert.equal(attempts, 2, 'pickRectWithExternalTileLayer must retry once on stale external prePass');
+    assert.deepEqual([...retried], [42], 'retry recovers native mesh 42 that was occluded by the evicted tile');
+    layer.destroy();
+    assert.equal(layer.getResidentGpuBytes(), 0);
+  });
+
+  it('forwards externalPrePass through PickingManager CPU-route point-only pickRect (#13178)', async () => {
+    const { PickingManager } = await import('./picking-manager.js');
+    const { Camera } = await import('./camera.js');
+    const { Scene } = await import('./scene.js');
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const scene = new Scene();
+    // Add a GPU batched mesh without CPU pieces so PickingManager takes the `!plan` CPU box-select + point-only GPU route.
+    scene.addGpuTessellatedBatch({
+      colorKey: 'opaque',
+      vertexBuffer: {} as GPUBuffer,
+      indexBuffer: {} as GPUBuffer,
+      indexCount: 3,
+      color: [1, 1, 1, 1],
+      expressIds: [10],
+    } as never);
+
+    let forwardedPrePass: unknown = null;
+    const stubPicker = {
+      canPickLanes: () => false,
+      pickRect: async (
+        _x0: number, _y0: number, _x1: number, _y1: number,
+        _w: number, _h: number, _meshes: unknown, _vp: unknown,
+        _pts: unknown, _sz: unknown, _inst: unknown, _clip: unknown,
+        _rte: unknown, _lanes: unknown, extPrePass: unknown,
+      ) => {
+        forwardedPrePass = extPrePass;
+        return new Set<number>([777]);
+      },
+    };
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    const pm = new PickingManager(camera, scene, stubPicker as never, fakeCanvas, () => ({ ok: true, value: undefined }));
+    pm.setPointPickProvider(() => ({
+      nodes: [{ expressId: 777 } as never],
+      sizing: { pointSize: 4, minSize: 1, maxSize: 16, mode: 'fixed' } as never,
+    }));
+
+    const prePass = { consumed: false, encode: () => null, cleanup: () => {} };
+    const hits = await pm.pickRect(0, 0, 64, 48, undefined, undefined, prePass);
+    assert.equal(forwardedPrePass, prePass, '!plan CPU route point-only pickRect must forward externalPrePass for shared depth');
+    assert.ok(hits.has(777));
   });
 });

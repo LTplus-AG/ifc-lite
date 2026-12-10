@@ -330,21 +330,18 @@ export class UnboundedTilePicker {
       if (rectBuf) {
         this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);
         rectBuf.destroy();
-        rectBuf = null;
-        rectBufBytes = 0;
+        rectBuf = null; rectBufBytes = 0;
       }
-      if (!released) {
-        released = true;
-        this.inFlight = null;
-        releaseFlight();
-      }
+      if (!released) { released = true; this.inFlight = null; releaseFlight(); }
     };
-    const state = { consumed: false };
+    const state = { consumed: false, stale: false };
     return {
       get consumed() { return state.consumed; },
+      get stale() { return state.stale; },
       encode: (encoder, depthView, width, height, rect): ExternalPickRectReadback | null => {
         state.consumed = true;
-        if (this.destroyed || getEpoch() !== callEpoch || rect.width <= 0 || rect.height <= 0) return null;
+        if (getEpoch() !== callEpoch) { state.stale = true; return null; }
+        if (this.destroyed || rect.width <= 0 || rect.height <= 0) return null;
         const targets = this.ensureTargets(width, height, true);
         const uBuf = this.ensureUniformSlots(tiles.length + 1);
         const encoded = encodeUnboundedPickPass(
@@ -370,9 +367,11 @@ export class UnboundedTilePicker {
         const activeBytes = rectBufBytes;
         return {
           rowStride,
-          mapIds: () => mapFilteredRectIds(
-            activeBuf, activeBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds,
-          ),
+          mapIds: async () => {
+            const ids = await mapFilteredRectIds(activeBuf, activeBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds);
+            if (!ids) state.stale = true;
+            return ids;
+          },
           cleanup: releaseAll,
         };
       },

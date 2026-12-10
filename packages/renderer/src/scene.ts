@@ -262,10 +262,8 @@ export class Scene {
   private readonly tombstonedTemplates = new Set<number>();         // template slots holding a deleted entity's records (#10639)
   private instancedOverridden: Set<number> = new Set();            // currently colour-overridden instanced express_ids
   private instancedGhosted = new Map<number, number>();            // instanced express_ids faded by X-Ray or a per-element alpha (#13179) -> written alpha
-  private readonly occurrenceWriter: OccurrenceColorWriter = {   // the private writers, for writeOccurrenceColor
-    writeInstanceColor: (device, eid, color) => this.writeInstanceColor(device, eid, color),
-    writeOriginalInstanceColors: (device, eid, alpha) => this.writeOriginalInstanceColors(device, eid, alpha),
-  };
+  private readonly occurrenceWriter: OccurrenceColorWriter = { writeInstanceColor: (d, eid, c) => this.writeInstanceColor(d, eid, c), // the private writers,
+    writeOriginalInstanceColors: (d, eid, alpha) => this.writeOriginalInstanceColors(d, eid, alpha) }; // for writeOccurrenceColor
   // The colours the instanced channel was last overridden with. Ghosting reads
   // THIS rather than the flat path's `colorOverrides`: the two are set by
   // different calls and can diverge, and a fade must compose with whatever is
@@ -3349,16 +3347,13 @@ export class Scene {
    * channels share the instance colour bytes, so whichever wrote last would
    * otherwise win.
    *
-   * `overrides` carries per-element alphas (`RenderOptions.transparencyOverrides`, #13179);
-   * an entry wins over the ghost alpha, as on the flat path.
-   *
    * `ghostExceptIds == null` means no X-Ray: everything ghosted is restored.
    */
   setInstancedGhosting(
     ghostExceptIds: ReadonlySet<number> | null | undefined,
     selectedIds: ReadonlySet<number> | null | undefined,
     ghostAlpha: number,
-    overrides?: ReadonlyMap<number, number> | null,
+    overrides?: ReadonlyMap<number, number> | null, // per-element alphas (#13179); an entry beats the ghost alpha, as on the flat path
   ): void {
     const device = this.instancedDevice;
     if (!device || this.instancedTemplates.length === 0) return;
@@ -3376,13 +3371,11 @@ export class Scene {
       // Back to whatever owns the colour now: an override if one is active,
       // otherwise the occurrence's baked colour.
       const override = this.instancedOverrideColors?.get(eid);
-      if (override) writeOccurrenceColor(this.occurrenceWriter, device, eid, override, undefined);
-      else this.restoreInstanceColor(device, eid);
+      if (override) writeOccurrenceColor(this.occurrenceWriter, device, eid, override, undefined); else this.restoreInstanceColor(device, eid);
     }
 
     for (const eid of toFade) {
-      const alpha = next.get(eid) ?? ghostAlpha;
-      writeOccurrenceColor(this.occurrenceWriter, device, eid, this.instancedOverrideColors?.get(eid), alpha);
+      writeOccurrenceColor(this.occurrenceWriter, device, eid, this.instancedOverrideColors?.get(eid), next.get(eid) ?? ghostAlpha);
     }
 
     this.instancedGhosted = next;

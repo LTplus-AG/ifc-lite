@@ -84,6 +84,7 @@ export function ensureMutationAuthoringRuntime(): Promise<void> {
   loadingPromise ??= Promise.all([
     import('./mutationSlice.js'),
     import('@/sdk/adapters/mutation-view'),
+    import('@/lib/commands/modeling/transaction'),
   ]).then(
     ([mod, viewMod]) => { loadedModule = mod; loadedViewModule = viewMod; hydratePendingBindings(mod); },
     (error: unknown) => { loadingPromise = null; throw error; },

@@ -35,6 +35,7 @@ pub(crate) struct PropMut {
     pub(crate) value: Value,
     pub(crate) value_type: Option<u8>,
     pub(crate) unit: Option<String>,
+    pub(crate) data_type: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +96,10 @@ impl Overlay {
     fn set_prop(&mut self, e: u32, set: &str, name: &str, m: PropMut) {
         ordered_insert(self.prop_keys.entry(e).or_default(), (set.to_string(), name.to_string()));
         self.props.insert((e, set.to_string(), name.to_string()), m);
+    }
+
+    pub(crate) fn prop_data_type(&self, e: u32, set: &str, name: &str) -> Option<&str> {
+        self.props.get(&(e, set.to_string(), name.to_string())).and_then(|m| m.data_type.as_deref())
     }
 
     pub(crate) fn drop_prop(&mut self, e: u32, set: &str, name: &str) {
@@ -194,21 +199,25 @@ impl Overlay {
         Value::Null
     }
 
-    /// `setProperty(entity, set, name, value, valueType)` as the replay calls it.
-    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str, value: Value, ty: u8) {
+    /// `setProperty(entity, set, name, value, valueType, …, dataType)` as the replay calls it.
+    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) {
         let in_base = base.psets(e).iter().any(|p| p.name == set);
         let in_new = self.new_pset(e, set).is_some();
-        let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: None, data_type: None };
         if !in_base && !in_new {
-            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop] });
+            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
         } else if in_new {
             let pset = self.new_pset(e, set).expect("checked above");
-            match pset.properties.iter_mut().find(|p| p.name == name) {
-                Some(slot) => *slot = prop,
-                None => pset.properties.push(prop),
+            match pset.properties.iter_mut().find(|p| p.name == prop.name) {
+                Some(slot) => *slot = prop.clone(),
+                None => pset.properties.push(prop.clone()),
             }
         }
-        self.set_prop(e, set, name, PropMut { op: Op::Set, value, value_type: Some(ty), unit: None });
+        self.set_prop(
+            e,
+            set,
+            &prop.name,
+            PropMut { op: Op::Set, value: prop.value, value_type: Some(prop.ty), unit: prop.unit, data_type: prop.data_type },
+        );
         self.touch(e, set, false);
     }
 
@@ -222,7 +231,7 @@ impl Overlay {
         }
         let in_base = base.psets(e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name));
         if in_base {
-            self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None });
+            self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {
             self.drop_prop(e, set, name);
         }
@@ -247,11 +256,12 @@ impl Overlay {
             let value = m.get("value").cloned().unwrap_or(Value::Null);
             let ty = m.get("type").and_then(json_number).map_or(pvt::STRING, |n| n as u8);
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
-            properties.push(Prop { name, ty, value, unit, data_type: None });
+            let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
+            properties.push(Prop { name, ty, value, unit, data_type });
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {
-            self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit });
+            self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }
         self.touch(e, set, false);
     }
@@ -269,7 +279,7 @@ impl Overlay {
             }
             self.deleted_psets.insert((e, set.to_string()));
             for p in pset.properties {
-                self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None });
+                self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }
         }
         self.touch(e, set, false);

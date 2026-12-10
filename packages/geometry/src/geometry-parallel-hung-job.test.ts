@@ -204,6 +204,7 @@ describe('processParallel hung geometry call recovery (#4884)', () => {
       'init',
       'set-merge-layers',
       'set-instancing-enabled',
+      'set-gpu-parametric',
       'set-compute-geometry-hashes',
       'set-tessellation-quality',
       'set-skip-small-cuts',

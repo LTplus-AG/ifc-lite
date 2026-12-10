@@ -157,6 +157,7 @@ export const pack29Ru = {
   "federationSetupControls.result.failedSlot": "{name} ({reason})",
   "pointCloudPanel.title": "Облако точек",
   "pointCloudPanel.close": "Закрыть панель облака точек",
+  "pointCloudPanel.inlineRenderFailed": "Не удалось отобразить облако точек, встроенное в файл IFCx.",
   "pointCloudPanel.assetCount": {
     one: "{count} объект",
     many: "{count} объектов",

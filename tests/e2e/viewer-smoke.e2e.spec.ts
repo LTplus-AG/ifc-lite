@@ -357,3 +357,200 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     expect(failures, failures.join('\n\n')).toEqual([]);
   });
 });
+
+/** Hold the real production chunk until the assertion on its pending state has run. */
+async function holdViewerChunk(page: Page, name: string) {
+  const pattern = new RegExp(`/assets/${name}-[\\w-]{8}\\.js$`);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(pattern, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return { pattern, release };
+}
+
+async function loadArchitectureSample(page: Page) {
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__?.getState();
+    return state?.models.size === 1 && !state.loading && !state.geometryStreamingActive
+      && [...state.models.values()].every((model) => (model.geometryResult?.meshes.length ?? 0) > 0);
+  }, undefined, { timeout: 120_000 });
+}
+
+test('#13016 closes a child window before the pop-out portal loads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'PanelWindowHost');
+  try {
+    await loadArchitectureSample(page);
+    await page.evaluate(() => {
+      const state = globalThis.__ifc_lite_viewer_store__.getState();
+      state.showWorkspacePanel('properties');
+      state.setSidebarActivePanel('properties');
+      Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
+    });
+    await page.getByRole('button', { name: 'Sidebar options', exact: true }).click();
+    const requested = page.waitForRequest(chunk.pattern);
+    const opened = page.waitForEvent('popup');
+    await page.getByRole('menuitem', { name: 'Pop out to another screen', exact: true }).click();
+    const popup = await opened;
+    await requested;
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
+    await expect.poll(() => popup.isClosed()).toBe(true);
+  } finally {
+    chunk.release();
+  }
+});
+
+async function requestWallMenu(page: Page, selectWall = false) {
+  return page.evaluate((select) => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    const [modelId, model] = [...state.models][0];
+    const entities = model.ifcDataStore!.entities;
+    const wall = [...entities.expressId].find((id) => entities.getTypeName(id) === 'IfcWall');
+    if (wall === undefined) throw new Error('Architecture sample has no IfcWall');
+    const globalId = state.toGlobalId(modelId, wall);
+    if (select) state.setSelectedEntityId(globalId);
+    state.openContextMenu(globalId, 320, 240);
+    return globalId;
+  }, selectWall);
+}
+
+test('#13016 cancels a pending context menu on resize and preserves menu scrolling', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    await requestWallMenu(page);
+    await requested;
+    await page.setViewportSize({ width: 1200, height: 750 });
+    await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().contextMenu.isOpen)).toBe(false);
+  } finally {
+    chunk.release();
+  }
+
+  await requestWallMenu(page);
+  const menu = page.getByRole('menu', { name: 'Entity actions' });
+  await expect(menu).toBeVisible();
+  await menu.dispatchEvent('wheel', { deltaY: 10 });
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 })));
+  await expect(menu).toBeHidden();
+});
+
+test('#13016 consumes Escape while the context menu downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  const menu = page.getByRole('menu', { name: 'Entity actions' });
+  let wallId: number;
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    wallId = await requestWallMenu(page, true);
+    await requested;
+    await page.keyboard.press('Escape');
+    const state = await page.evaluate(() => {
+      const current = globalThis.__ifc_lite_viewer_store__.getState();
+      return { open: current.contextMenu.isOpen, selected: current.selectedEntityId };
+    });
+    expect(state).toEqual({ open: false, selected: wallId });
+  } finally {
+    chunk.release();
+  }
+  await requestWallMenu(page);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId)).toBe(wallId);
+});
+
+test('#13016 consumes Escape while advanced search downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'SearchModal');
+  const dialog = page.getByRole('dialog', { name: 'Advanced Search' });
+  const shortcut = 'ControlOrMeta+Shift+F';
+  const searchState = () => page.evaluate(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return { open: state.searchModalOpen, selected: state.selectedEntityId };
+  });
+  let selectedId: number;
+  try {
+    await loadArchitectureSample(page);
+    selectedId = await page.evaluate(() => {
+      const state = globalThis.__ifc_lite_viewer_store__.getState();
+      const [modelId, model] = [...state.models][0];
+      const id = state.toGlobalId(modelId, model.geometryResult!.meshes[0].expressId);
+      state.setSelectedEntityId(id);
+      return id;
+    });
+    await page.locator('canvas[data-viewport="main"]').focus();
+    const requested = page.waitForRequest(chunk.pattern);
+    await page.keyboard.press(shortcut);
+    await requested;
+    expect(await searchState()).toEqual({ open: true, selected: selectedId });
+    await page.keyboard.press('Escape');
+    expect(await searchState()).toEqual({ open: false, selected: selectedId });
+  } finally {
+    chunk.release();
+  }
+
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press(shortcut);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: 'Advanced search query' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(await searchState()).toEqual({ open: false, selected: selectedId });
+});
+
+test('#13016 shows one HUD status while the globe downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'CesiumOverlay');
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(true));
+    await requested;
+    const loading = page.getByRole('status').filter({ hasText: 'Loading 3D context...' });
+    await expect(loading).toHaveCount(1);
+    await expect(loading).toBeVisible();
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+    await expect(loading).toHaveCount(0);
+  } finally {
+    chunk.release();
+  }
+});
+
+test('#13016 reports an unavailable inline IFCx point cloud on the active viewport', async ({ page }) => {
+  const scan = {
+    header: { ifcxVersion: 'ifcx_alpha' },
+    imports: [],
+    schemas: {},
+    data: [{ path: 'scan', attributes: {
+      'bsi::ifc::class': { code: 'IfcGeographicElement', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcGeographicElement' },
+      'points::array': { positions: [[0, 1, 2], [3, 4, 5]] },
+    } }],
+  };
+  // Warm normal IFCx ingestion and the mesh renderer before faulting newly
+  // requested feature JS. The production bundler can rename those chunks.
+  await page.goto('/?model=/samples/hello-wall.ifcx');
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__?.getState();
+    return !state?.loading && [...(state?.models.values() ?? [])]
+      .some((model) => (model.geometryResult?.meshes.length ?? 0) > 0);
+  }, undefined, { timeout: 120_000 });
+  // Keep the app open to observe the error after its automatic reload
+  // allowance has already been spent on this deployment.
+  await page.evaluate(() => sessionStorage.setItem('ifclite:chunk-skew-reload-ts', String(Date.now())));
+  await page.route(/\/assets\/[^/]+\.js$/, (route) => route.abort());
+  await page.locator('#file-input-add').setInputFiles({
+    name: 'inline-scan.ifcx',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(scan)),
+  });
+  await expect(page.getByText('Could not display the inline IFCx point cloud.', { exact: true })).toBeVisible();
+  // Adding IFCx composes the scan into the open base layer under its original name.
+  await expect.poll(() => page.evaluate(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return [...state.models.values()].some((model) =>
+      model.geometryResult?.pointClouds?.some((asset) => asset.chunk.pointCount === 2));
+  })).toBe(true);
+  await expect(page.locator('[data-viewport] canvas').first()).toBeVisible();
+});

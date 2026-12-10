@@ -12,7 +12,7 @@
  */
 
 import type { EntityRef } from './types.js';
-import { federationRegistry } from '@ifc-lite/renderer';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { effectiveMetadataRecord } from '@ifc-lite/parser';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';

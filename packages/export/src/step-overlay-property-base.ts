@@ -26,6 +26,7 @@ export function overlayPropertyBase(
     properties: extractPropertiesOnDemand(source, entityId).map(set => ({
       name: set.name, globalId: set.globalId ?? '',
       properties: set.properties.map(property => ({ ...property, value: property.value as PropertyValue })),
+      ...(set.predefined ? { predefined: true as const } : {}),
     })),
     quantities: extractQuantitiesOnDemand(source, entityId).map(set => ({
       // Saved identities belong to the source, not a derived set of this new owner.

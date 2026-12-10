@@ -51,6 +51,16 @@ for (const [label, values] of [['Package', totals], ['Module', modules]]) {
 if (args.includes('--expect-lazy')) {
   for (const suffix of [
     '/components/viewer/BCFPanel.tsx',
+    '/components/viewer/bcf/BCFOverlay.tsx',
+    '/components/viewer/CesiumOverlay.tsx',
+    '/lib/geo/cesium-bridge.ts',
+    '/packages/geo/dist/egm96-undulation-data.js',
+    '/components/viewer/PropertiesPanel.tsx',
+    '/components/viewer/SearchModal.tsx',
+    '/components/viewer/ExportDialog.tsx',
+    '/components/viewer/RenderStillExportDialog.tsx',
+    '/lib/collab/collab-session-runtime.ts',
+    '/packages/renderer/src/pointcloud/point-cloud-renderer.ts',
     '/components/viewer/validation/ValidationPanel.tsx',
     '/components/viewer/LensPanel.tsx',
     '/components/viewer/bcf/BCFDraftsDialog.tsx',

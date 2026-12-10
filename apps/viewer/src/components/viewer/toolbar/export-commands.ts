@@ -29,19 +29,21 @@ import type React from 'react';
 import type { TranslationKey } from '@/i18n';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { CesiumIonExportDialog } from '../CesiumIonExportDialog';
-import { ExportDialog } from '../ExportDialog';
-import { ExportChangesButton } from '../ExportChangesButton';
-import { AnonymizedExportDialog } from '../anonymized-export/AnonymizedExportDialog';
-import { GLBExportDialog } from '../GLBExportDialog';
-import { CityJsonExportCommand } from '../CityJsonExportCommand';
-import { KmzExportDialog } from '../KmzExportDialog';
-import { EnergyModelExportDialog } from '../EnergyModelExportDialog';
-import { UsdExportDialog } from '../UsdExportDialog';
-import { RhinoExportCommand } from '../RhinoExportCommand';
-import { LandXmlTerrainExportCommand } from '../LandXmlTerrainExportCommand';
-import { PdfViewExportDialog } from '../PdfViewExportDialog';
-import { RenderStillExportCommand } from '../RenderStillExportCommand';
+import { createLazyExportDialog } from './lazy-export-dialog';
+
+const CesiumIonExportDialog = createLazyExportDialog(() => import('../CesiumIonExportDialog').then((m) => ({ default: m.CesiumIonExportDialog })));
+const ExportDialog = createLazyExportDialog(() => import('../ExportDialog').then((m) => ({ default: m.ExportDialog })));
+const ExportChangesButton = createLazyExportDialog(() => import('../ExportChangesButton').then((m) => ({ default: m.ExportChangesButton })));
+const AnonymizedExportDialog = createLazyExportDialog(() => import('../anonymized-export/AnonymizedExportDialog').then((m) => ({ default: m.AnonymizedExportDialog })));
+const GLBExportDialog = createLazyExportDialog(() => import('../GLBExportDialog').then((m) => ({ default: m.GLBExportDialog })));
+const CityJsonExportCommand = createLazyExportDialog(() => import('../CityJsonExportDialog').then((m) => ({ default: m.CityJsonExportDialog })));
+const KmzExportDialog = createLazyExportDialog(() => import('../KmzExportDialog').then((m) => ({ default: m.KmzExportDialog })));
+const EnergyModelExportDialog = createLazyExportDialog(() => import('../EnergyModelExportDialog').then((m) => ({ default: m.EnergyModelExportDialog })));
+const UsdExportDialog = createLazyExportDialog(() => import('../UsdExportDialog').then((m) => ({ default: m.UsdExportDialog })));
+const RhinoExportCommand = createLazyExportDialog(() => import('../RhinoExportDialog').then((m) => ({ default: m.RhinoExportDialog })));
+const LandXmlTerrainExportCommand = createLazyExportDialog(() => import('../LandXmlTerrainExportDialog').then((m) => ({ default: m.LandXmlTerrainExportDialog })));
+const PdfViewExportDialog = createLazyExportDialog(() => import('../PdfViewExportDialog').then((m) => ({ default: m.PdfViewExportDialog })));
+const RenderStillExportDialog = createLazyExportDialog(() => import('../RenderStillExportDialog').then((m) => ({ default: m.RenderStillExportDialog })));
 
 /** The CSV tables the exporter can emit. */
 export type CsvExportType = 'entities' | 'properties' | 'quantities' | 'spatial';
@@ -309,7 +311,7 @@ export const EXPORT_COMMANDS = [
     // A path-traced still of the current view (#12437), beside the PDF view export.
     id: 'render-still',
     kind: 'dialog',
-    Dialog: RenderStillExportCommand,
+    Dialog: RenderStillExportDialog,
     labelKey: 'exportCommands.renderStill.label',
     menuLabelKey: 'exportCommands.renderStill.menuLabel',
     tooltipKey: 'exportCommands.renderStill.tooltip',

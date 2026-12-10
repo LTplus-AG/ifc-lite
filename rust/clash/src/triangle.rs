@@ -12,7 +12,7 @@
 //! `vec3` helpers, which are themselves Plato-backed adapters.
 
 use crate::generated::plato::Vec3 as PlatoVec3;
-use crate::vec3::{add, dist_sq, dot, scale, sub, Vec3};
+use crate::vec3::{add, cross, dist_sq, dot, scale, sub, Vec3};
 
 const EPS: f64 = 1e-12;
 
@@ -163,6 +163,43 @@ pub fn closest_pt_point_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let v = vb * denom;
     let w = vc * denom;
     add(a, add(scale(ab, v), scale(ac, w)))
+}
+
+/// Exact conservative plane-separation check: returns `true` only when all 3
+/// vertices of one triangle lie strictly on the same side of the other's plane
+/// at Euclidean distance strictly greater than `limit` (accounting for f64 error),
+/// proving `tri_tri_distance > limit` without running 9 seg-seg + 6 pt-tri tests.
+#[inline]
+pub fn tri_tri_plane_separated(
+    a0: Vec3, a1: Vec3, a2: Vec3,
+    b0: Vec3, b1: Vec3, b2: Vec3,
+    limit: f64,
+) -> bool {
+    let lim = limit * (1.0 + 1e-6) + 1e-9;
+    let lim2 = lim * lim;
+    let na = cross(sub(a1, a0), sub(a2, a0));
+    let na2 = dot(na, na);
+    if na2 > 1e-24 {
+        let d0 = dot(sub(b0, a0), na);
+        let d1 = dot(sub(b1, a0), na);
+        let d2 = dot(sub(b2, a0), na);
+        if (d0 > 0.0 && d1 > 0.0 && d2 > 0.0) || (d0 < 0.0 && d1 < 0.0 && d2 < 0.0) {
+            let m = d0.abs().min(d1.abs()).min(d2.abs());
+            if m * m > lim2 * na2 { return true; }
+        }
+    }
+    let nb = cross(sub(b1, b0), sub(b2, b0));
+    let nb2 = dot(nb, nb);
+    if nb2 > 1e-24 {
+        let d0 = dot(sub(a0, b0), nb);
+        let d1 = dot(sub(a1, b0), nb);
+        let d2 = dot(sub(a2, b0), nb);
+        if (d0 > 0.0 && d1 > 0.0 && d2 > 0.0) || (d0 < 0.0 && d1 < 0.0 && d2 < 0.0) {
+            let m = d0.abs().min(d1.abs()).min(d2.abs());
+            if m * m > lim2 * nb2 { return true; }
+        }
+    }
+    false
 }
 
 /// Minimum distance between two triangles, with the closest point on each.

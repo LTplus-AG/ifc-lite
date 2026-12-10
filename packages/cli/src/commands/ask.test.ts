@@ -33,6 +33,12 @@ interface StubQuery {
   count?: () => number;
 }
 
+interface WrappedQuery {
+  byType: (...types: string[]) => WrappedQuery;
+  toArray: () => ReadonlyArray<{ ref?: number | string; type?: string; name?: string; globalId?: string }>;
+  count: () => number;
+}
+
 function stubBim(overrides: {
   query?: () => StubQuery;
   storeys?: () => ReadonlyArray<{ ref?: number | string; name?: string }>;
@@ -41,11 +47,7 @@ function stubBim(overrides: {
   properties?: (ref: number) => ReadonlyArray<{ name: string; properties: ReadonlyArray<{ name: string; value: unknown }> }>;
   materials?: (ref: number) => { name?: string; materials?: readonly unknown[] } | null | undefined;
 }) {
-  const wrapQuery = (q: StubQuery): {
-    byType: (...types: string[]) => ReturnType<typeof wrapQuery>;
-    toArray: () => ReadonlyArray<{ ref?: number | string; type?: string; name?: string; globalId?: string }>;
-    count: () => number;
-  } => ({
+  const wrapQuery = (q: StubQuery): WrappedQuery => ({
     byType: (...types: string[]) => wrapQuery(q.byType ? q.byType(...types) : q),
     toArray: () => q.toArray?.() ?? [],
     count: () => q.count?.() ?? q.toArray?.().length ?? 0,

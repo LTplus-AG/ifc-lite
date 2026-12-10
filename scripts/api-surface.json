@@ -7275,6 +7275,17 @@
     "meshVertexCount: function",
     "visitCompactPayload: function"
   ],
+  "@ifc-lite/geometry/compact-shell": [
+    "CompactDecodeArena: interface",
+    "absorbCompactExactBounds: function",
+    "adoptCompactMeshes: function",
+    "boundsView: function",
+    "decodeCompactMesh: function",
+    "decodeCompactPositionsIndices: function",
+    "decodeCompactPositionsIndicesInto: function",
+    "processBatchBounds: function",
+    "retainedDecode: function"
+  ],
   "@ifc-lite/geometry/geometry-class": [
     "GEOM_CLASS_INSTANCED_TYPE: const",
     "GEOM_CLASS_LAYER_SLICE: const",
@@ -15692,6 +15703,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",
@@ -15845,6 +15857,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",

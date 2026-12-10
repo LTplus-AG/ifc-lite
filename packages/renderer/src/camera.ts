@@ -22,10 +22,10 @@ import { pickFitPolicy, type Bounds3, type FitPolicy, type PickFitPolicyOptions 
 import {
   DEFAULT_ORTHO_SIZE,
   isUsableBounds,
-  isUsableDistance,
   isUsableLensShift,
   usableOrthoSize,
 } from './camera-guards.js';
+import type { PanOptions } from './camera-pan.js';
 import { RelativeToEyeFrame } from './relative-to-eye.js';
 import { advanceSurfaceZoom, createSurfaceZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
 import { canAdmitZoomPose } from './camera-zoom.js';
@@ -197,21 +197,16 @@ export class Camera {
   }
 
   /**
-   * Pan camera (Y-up coordinate system)
+   * Pan camera (Y-up coordinate system).
+   * Pass viewport CSS dimensions and grabbed `surfacePoint` (or `depth`) for exact 1:1 tracking.
    */
-  pan(deltaX: number, deltaY: number, addVelocity = false): void {
-    // Pan speed depends on distance; compute before pan (pan preserves distance).
-    // `getDistance()` reports the pose verbatim, so a malformed one makes this NaN —
-    // and the inertia loop *latches* it: it spends velocity only while
-    // `Math.abs(velocity) > minVelocity`, false for NaN, so a NaN pan velocity is
-    // never applied and never decays, staying dead for the rest of the session even
-    // after the pose is corrected (#2441). Skip it rather than seed an invented speed.
-    const distance = this.getDistance();
-    // Gate inertia on whether `pan` applied, same reason as `orbit` above (#2934 review).
-    if (!this.controls.pan(deltaX, deltaY)) return;
+  pan(deltaX: number, deltaY: number, addVelocity = false, options?: PanOptions): void {
+    // Gate inertia on whether `pan` applied, same reason as `orbit` above (#2934 review),
+    // and keep pan inertia in scale-invariant pixel velocity so malformed poses cannot latch it (#2441).
+    if (!this.controls.pan(deltaX, deltaY, options)) return;
     resetSurfaceZoomState(this.surfaceZoom);
-    if (addVelocity && isUsableDistance(distance, 0)) {
-      this.animator.addPanVelocity(deltaX, deltaY, distance * 0.001);
+    if (addVelocity) {
+      this.animator.addPanVelocity(deltaX, deltaY, options);
     }
   }
 

@@ -15,6 +15,7 @@
 import type { Vec3 } from './types.js';
 import {
   acceptZoomStep,
+  canAdmitZoomPose,
   captureZoomState,
   computeOrthoZoomSize,
   computePerspectiveZoomStep,
@@ -23,13 +24,13 @@ import {
   zoomPerspective,
 } from './camera-zoom.js';
 import { computeOrbitStep } from './camera-orbit-frame.js';
+import { computePanOffset, type PanOptions } from './camera-pan.js';
 import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { CameraInternalState } from './camera-state.js';
 import {
   areFiniteNumbers,
   isUsableCursorAnchor,
   isUsableDistance,
-  isUsableUp,
 } from './camera-guards.js';
 
 function sub(a: Vec3, b: Vec3): Vec3 {
@@ -42,20 +43,6 @@ function length(v: Vec3): number {
 
 function scale(v: Vec3, s: number): Vec3 {
   return { x: v.x * s, y: v.y * s, z: v.z * s };
-}
-
-/** Total finite normalization degrading to the zero vector (#2479). */
-function normalize(v: Vec3): Vec3 {
-  const len = length(v);
-  return Number.isFinite(len) && len > 1e-10 ? scale(v, 1 / len) : { x: 0, y: 0, z: 0 };
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return {
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  };
 }
 
 function addInPlace(v: Vec3, offset: Vec3): void {
@@ -148,38 +135,28 @@ export class CameraControls {
   /**
    * Pan camera (Y-up coordinate system).
    * Moves both position and target by the same offset (preserves orbit relationship).
+   * Scales 1:1 with visible surface depth (`d_pan`) in perspective and `orthoSize`
+   * in orthographic mode, bounded atomically by the `#7493` RTE envelope.
    */
-  pan(deltaX: number, deltaY: number): boolean {
-    if (!areFiniteNumbers(deltaX, deltaY)) return false;
+  pan(deltaX: number, deltaY: number, options?: PanOptions): boolean {
     if (this.interactionMode === 'orbit' || this.interactionMode === 'none') return false;
 
-    const dir = sub(this.state.camera.position, this.state.camera.target);
-    const dist = length(dir);
-    if (!isUsableDistance(dist, 0)) return false;
+    const offset = computePanOffset(this.state, deltaX, deltaY, options);
+    if (!offset) return false;
 
-    // Preserves the existing drag-sign convention (`cross(dir, upRef) === -screenRight`)
-    // and `#2441` malformed-plan fallback. Because `camera.up` now tracks the continuous
-    // orthonormal screen-up through exact ±90°, both branches agree smoothly at the poles.
-    const horizSq = dir.x * dir.x + dir.z * dir.z;
-    let upRef: Vec3;
-    if (horizSq > 1e-12) {
-      upRef = { x: 0, y: 1, z: 0 };
-    } else {
-      const u = this.state.camera.up;
-      const uHoriz = Math.sqrt(u.x * u.x + u.z * u.z);
-      upRef = isUsableUp(u) && uHoriz > 1e-6
-        ? { x: u.x / uHoriz, y: 0, z: u.z / uHoriz }
-        : { x: 0, y: 0, z: 1 };
-    }
-    const right = normalize(cross(dir, upRef));
-    const up = normalize(cross(right, dir));
-
-    const speed = dist * CC.PAN_SPEED_MULTIPLIER;
-    const offset = {
-      x: (right.x * deltaX + up.x * deltaY) * speed,
-      y: (right.y * deltaX + up.y * deltaY) * speed,
-      z: (right.z * deltaX + up.z * deltaY) * speed,
+    const nextPosition = {
+      x: this.state.camera.position.x + offset.x,
+      y: this.state.camera.position.y + offset.y,
+      z: this.state.camera.position.z + offset.z,
     };
+    const nextTarget = {
+      x: this.state.camera.target.x + offset.x,
+      y: this.state.camera.target.y + offset.y,
+      z: this.state.camera.target.z + offset.z,
+    };
+    if (!canAdmitZoomPose({ position: nextPosition, target: nextTarget }, this.state.camera)) {
+      return false;
+    }
 
     this.translateAll(offset);
     this.updateMatrices();

@@ -21,7 +21,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { Camera } from './camera.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { Vec3 } from './types.js';
 
 function len(v: Vec3): number {

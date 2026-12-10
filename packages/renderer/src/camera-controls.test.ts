@@ -30,21 +30,11 @@ function sub(a: Vec3, b: Vec3): Vec3 {
   return vec3(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-function dot(a: Vec3, b: Vec3): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
 function approxEqual(a: number, b: number, eps = 1e-6): void {
   assert.ok(
     Math.abs(a - b) < eps,
     `expected ${a} ≈ ${b} (diff=${Math.abs(a - b)})`,
   );
-}
-
-/** Angle between two vectors in radians. */
-function angleBetween(a: Vec3, b: Vec3): number {
-  const d = dot(a, b) / (len(a) * len(b));
-  return Math.acos(Math.max(-1, Math.min(1, d)));
 }
 
 function makeMat4(): Mat4 {

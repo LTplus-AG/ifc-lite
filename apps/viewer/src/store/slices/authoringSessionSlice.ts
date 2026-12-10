@@ -177,6 +177,7 @@ function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
     if (drawingRoof(s) !== drawingRoof(prev)) settleRoofPlane(api.setState, api.getState);
     if (s.models !== prev.models && hasUnboundedStreamingModel(s.models)) {
+      if (s.anonymizedExportRequested) api.getState().setAnonymizedExportRequested(false);
       if (s.activeTool === 'measure') api.getState().setActiveTool('select');
       if (api.getState().workspaceMode === 'model' || api.getState().editEnabled) {
         api.getState().setEditEnabled(false);

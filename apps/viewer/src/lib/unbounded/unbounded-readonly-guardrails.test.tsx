@@ -10,6 +10,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
 import { Ifc5Exporter } from '@ifc-lite/export';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -60,6 +61,8 @@ import { PersistentToolHosts } from '@/components/viewer/PersistentToolHosts';
 import { AnonymizedExportDialog } from '@/components/viewer/anonymized-export/AnonymizedExportDialog';
 import { ExportDialog } from '@/components/viewer/ExportDialog';
 import { ExportDialogShell } from '@/components/viewer/ExportDialogShell';
+import { PdfViewExportDialog } from '@/components/viewer/PdfViewExportDialog';
+import { clearGlobalRefs, setGlobalCanvasRef, setGlobalRendererRef } from '@/lib/renderer-ref';
 import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { en } from '@/i18n/en';
@@ -112,6 +115,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
   afterEach(() => {
     cleanup();
     clearDownloads();
+    clearGlobalRefs();
     mock.restoreAll();
     useViewerStore.setState(initialState);
   });
@@ -492,6 +496,117 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       click(btn);
     }
     assert.equal(document.querySelector('[role="dialog"]'), null, 'clicking aria-disabled AuthorTab tools must not open dialogs');
+  });
+
+  it('#13218 clears pending anonymizedExportRequested on streaming load and refuses custom exportViewPdf resolving after streaming load', async () => {
+    const normal = {
+      ...fixtureModel('normal-pdf-anon'),
+      geometryResult: {
+        meshes: [{
+          expressId: 10,
+          positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+          normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+          indices: new Uint32Array([0, 1, 2]),
+          color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
+        }],
+        totalTriangles: 1,
+        totalVertices: 3,
+        coordinateInfo: {
+          originShift: { x: 0, y: 0, z: 0 },
+          originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 0 } },
+          shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 0 } },
+          hasLargeCoordinates: false,
+        },
+      },
+    };
+    const streamed = { ...fixtureModel('streamed-pdf-anon', { idOffset: 1000 }), isUnboundedStreaming: true };
+    useViewerStore.setState({
+      ...initialState,
+      ...fixtureModels(normal),
+      activeModelId: normal.id,
+      anonymizedExportRequested: true,
+    });
+    assert.equal(useViewerStore.getState().anonymizedExportRequested, true);
+
+    useViewerStore.setState({ ...fixtureModels(normal, streamed), activeModelId: normal.id });
+    assert.equal(useViewerStore.getState().anonymizedExportRequested, false, 'loading a streaming model clears pending anonymizedExportRequested');
+
+    useViewerStore.setState({ ...fixtureModels(normal), activeModelId: normal.id });
+    assert.equal(useViewerStore.getState().anonymizedExportRequested, false, 'removing the streaming model does not reopen stale anonymized request');
+    render(<AnonymizedExportDialog surface="context_menu" />);
+    assert.equal(document.querySelector('[data-export-dialog-shell]'), null);
+    cleanup();
+
+    const stubCamera = {
+      getPosition: () => ({ x: 1, y: 1, z: 10 }),
+      getTarget: () => ({ x: 1, y: 1, z: 0 }),
+      getUp: () => ({ x: 0, y: 1, z: 0 }),
+      getProjectionMode: () => 'orthographic' as const,
+      getOrthoSize: () => 5,
+      getDistance: () => 10,
+      getFOV: () => Math.PI / 4,
+      getSceneBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 0 } }),
+    };
+    const stubCanvas = document.createElement('canvas');
+    Object.defineProperty(stubCanvas, 'clientHeight', { value: 800 });
+    Object.defineProperty(stubCanvas, 'clientWidth', { value: 1200 });
+    setGlobalCanvasRef({ current: stubCanvas });
+    setGlobalRendererRef({
+      current: Object.assign(Object.create(null), {
+        getCamera: () => stubCamera,
+        getScene: () => ({ hasGpuTessellatedBatches: () => false, getAllInstancedMeshData: () => [] }),
+      }) as never,
+    });
+
+    let resolvePdf!: () => void;
+    const pdfExportCalled = new Promise<void>((resolve) => {
+      resolvePdf = resolve;
+    });
+    let releaseProducer!: () => void;
+    const producerGate = new Promise<void>((resolve) => {
+      releaseProducer = resolve;
+    });
+
+    render(
+      <PdfViewExportDialog
+        surface="ribbon"
+        trigger={<button type="button" data-test-open-pdf>Open PDF</button>}
+        exportViewPdf={async () => {
+          resolvePdf();
+          await producerGate;
+          return {
+            filename: 'view.pdf',
+            page: { widthMm: 210, heightMm: 297 },
+            strokeCount: 1,
+            shading: null,
+          };
+        }}
+      />,
+    );
+
+    const openBtn = document.querySelector<HTMLButtonElement>('[data-test-open-pdf]');
+    assert.ok(openBtn);
+    click(openBtn);
+    await advance(50);
+
+    const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] button')]
+      .find((b) => b.textContent?.trim() === 'Export');
+    assert.ok(exportBtn, 'PDF Export button renders');
+    assert.equal(exportBtn.disabled, false, 'PDF Export button starts enabled on normal model');
+    click(exportBtn);
+    await pdfExportCalled;
+
+    await act(async () => {
+      useViewerStore.setState({ ...fixtureModels(normal, streamed), activeModelId: normal.id });
+      releaseProducer();
+    });
+    await advance(50);
+
+    assert.match(
+      document.querySelector('[data-export-dialog-shell]')?.textContent ?? '',
+      /read-only streaming mode/i,
+      'custom exportViewPdf resolving after a streaming model loads surfaces the read-only refusal instead of succeeding',
+    );
   });
 
   it('refuses clash detection on unbounded streaming models', async () => {

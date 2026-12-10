@@ -239,8 +239,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
         if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
-        downloadBlob(blob, result.filename);
-        return result;
+        downloadBlob(blob, result.filename); return result;
       });
       const result = await runExport({
         view: source.view,
@@ -254,6 +253,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         includeScaleStamp: showScaleStamp,
         onProgress: (stage) => setPhase(viewPdfPhaseLabel(stage)),
       });
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       const message = t('sheetsPdf.pdfView.exportSuccessToast', { scale: formatScaleFactorLabel(scaleFactor), width: formatMm(result.page.widthMm), height: formatMm(result.page.heightMm) });
       toast.success(message);
       trackExportCompleted({

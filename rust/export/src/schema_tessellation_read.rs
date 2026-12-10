@@ -13,7 +13,7 @@ use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_tessellation_omit::{
     COLOUR_MAP, POLYGONAL_TEXTURE_MAP, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS, TEXTURE_MAP,
 };
-use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan, Point};
+use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, shell, Face, Plan, Point, Shell};
 
 pub(crate) const TRIANGULATED: &str = "IFCTRIANGULATEDFACESET";
 pub(crate) const POLYGONAL: &str = "IFCPOLYGONALFACESET";
@@ -31,10 +31,18 @@ pub(crate) struct Span {
     pub(crate) end: usize,
 }
 
+/// A closed set whose parts touch at a point without sharing an edge there: refused at its record, with what it names.
+pub(crate) struct Refusal {
+    pub(crate) id: u32,
+    pub(crate) entity_type: &'static str,
+    pub(crate) points: u32,
+    pub(crate) face_records: Vec<u32>,
+}
+
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
-    /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge exactly twice: written as a surface model.
+    /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge once each way: written as a surface model.
     pub(crate) opened: bool,
     pub(crate) unset: bool,
     /// Marked closed, but the faces fall into patches that share no point: an `IfcClosedShell` is one connected shell, so each patch is a face set of a surface model.
@@ -181,10 +189,10 @@ impl<'a> Index<'a> {
             .collect()
     }
 
-    /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces.
-    pub(crate) fn sets(&self) -> Vec<Set> {
+    /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces; and the closed sets it reads but refuses.
+    pub(crate) fn sets(&self) -> (Vec<Set>, Vec<Refusal>) {
         let mut lists: HashMap<u32, Option<Rc<Vec<Point>>>> = HashMap::new();
-        let mut sets: Vec<Set> = Vec::new();
+        let (mut sets, mut refused): (Vec<Set>, Vec<Refusal>) = (Vec::new(), Vec::new());
         // Read only once a set would be a surface model: most models have none.
         let mut operands: Option<Option<HashSet<u32>>> = None;
         for &id in &self.order {
@@ -224,9 +232,14 @@ impl<'a> Index<'a> {
                 .raw_faces(triangles, &slots)
                 .and_then(|raw| plan_faces(&list, &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
-            // A declared closed set must still meet each edge twice.
-            let opened = closed == ".T."
-                && (plan.opened || !crate::schema_tessellation::sealed(&plan.faces));
+            // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
+            let closes = if closed == ".T." && !plan.opened { shell(&plan.faces, &list) } else { Shell::Open };
+            // Parts touching at a point are refused even beside a separate part: the policy is the contact's, not the patch count's.
+            if closes == Shell::Touching {
+                refused.push(Refusal { id, entity_type: if triangles { TRIANGULATED } else { POLYGONAL }, points, face_records });
+                continue;
+            }
+            let opened = closed == ".T." && closes == Shell::Open;
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
@@ -253,11 +266,12 @@ impl<'a> Index<'a> {
                 plan,
             });
         }
-        sets
+        (sets, refused)
     }
 
-    pub(crate) fn representations(&self, sets: &[Set]) -> HashMap<u32, Option<&'static str>> {
+    pub(crate) fn representations(&self, sets: &[Set], refused: &[Refusal]) -> HashMap<u32, Option<&'static str>> {
         let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        let refused: HashSet<u32> = refused.iter().map(|r| r.id).collect();
         let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
             if ty != SHAPE {
@@ -278,7 +292,10 @@ impl<'a> Index<'a> {
                 .into_iter()
                 .filter(|r| self.type_of(*r) != Some(STYLED))
                 .collect();
-            if !items.iter().any(|item| by_id.contains_key(item)) {
+            // A representation over a refused set is left to that set's refusal, the reason the export gives.
+            if !items.iter().any(|item| by_id.contains_key(item))
+                || items.iter().any(|item| refused.contains(item))
+            {
                 continue;
             }
             let kinds: Vec<_> = items.iter().map(|item| {

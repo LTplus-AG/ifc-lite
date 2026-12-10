@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RenderOptions } from '@ifc-lite/renderer';
-import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
+import { compositePhotorealBackdrop, PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import { PhotorealBlockedError, photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
 import { PhotorealSceneSync } from './photoreal-scene-sync.js';
@@ -169,6 +169,7 @@ export class PhotorealSession {
     // A scheduled rebuild still runs: the content watch already took its
     // key, so resume() would not notice the change again.
     this.pauseTracing();
+    this.worker?.abortCaptures();
     this.hideOverlay();
   }
 
@@ -298,11 +299,11 @@ export class PhotorealSession {
   private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
     this.blocker = reason;
+    this.active.abort();
     this.pauseTracing();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
   }
-
 
   private epochKey(): string { return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`; }
   private imageKey(): string { return `${this.lastCameraKey}|${this.epochKey()}`; }
@@ -333,11 +334,19 @@ export class PhotorealSession {
     // The current image stays up while the new light or quality traces.
     if (cost === 'trace') this.traceSettingsRevision++;
   }
+  async capturePng(): Promise<Blob | null> {
+    if (!this.worker || !this.presenter?.shown) return null;
+    const signal = this.active.signal;
+    const background = this.settings.background;
+    const clearColor = this.options.renderOptions().clearColor?.slice();
+    const blob = await this.worker.capturePng();
+    const png = blob ? await compositePhotorealBackdrop(blob, background, clearColor) : null;
+    signal.throwIfAborted();
+    return png;
+  }
 
-  /** A fixed-size still of the current view (#12437), or a video of `animation` (#12438), after any pending scene rebuild. */
   async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal, animation?: PhotorealAnimation): Promise<Blob> {
-    const lifetime = this.active.signal;
-    const exportSignal = AbortSignal.any(signal ? [signal, lifetime] : [lifetime]);
+    const exportSignal = signal ? AbortSignal.any([signal, this.active.signal]) : this.active.signal;
     // An edit not seen yet, or made during a rebuild, schedules another rebuild to wait for.
     await whenIdle(() => !this.disposed && !this.parked && !this.checkInvalidated() && this.scene.rebuilding, exportSignal);
     if (this.blocker) throw new PhotorealBlockedError(this.blocker);
@@ -346,13 +355,12 @@ export class PhotorealSession {
     return this.worker.exportStill(photorealExportRequest(input), onProgress, exportSignal)
       .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
   }
-
   exportLimits(): PhotorealExportLimits | null { return this.worker?.limits ?? null; }
-
   private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {
     this.disposed = true;
+    this.active.abort();
     this.abort.abort();
     this.scene.dispose();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
@@ -369,11 +377,19 @@ export class PhotorealSession {
 
   private showOverlay(): void {
     if (!this.presenter) return;
+    const wasPresented = this.stats.presented;
     this.presenter.present(this.presentedKey, this.backdrop());
     this.stats.presentedSceneRevision = this.stats.sceneRevision;
+    this.stats.presented = true;
+    if (!wasPresented) this.emit();
   }
 
-  private hideOverlay(): void { this.presenter?.hide(); }
+  private hideOverlay(): void {
+    const wasPresented = this.stats.presented;
+    this.presenter?.hide();
+    this.stats.presented = false;
+    if (wasPresented) this.emit();
+  }
 
   private resize(): void {
     const { width, height } = photorealTraceSize(this.options.renderer.getCanvas());

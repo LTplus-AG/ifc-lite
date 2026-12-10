@@ -138,22 +138,16 @@ export function computeOrbitStep(
       deltaTheta = theta2 - theta1;
       pitchClamped = Math.abs(deltaTheta) < Math.abs(pitchDeltaReq) - 1e-12;
     } else {
-      // Externally authored inverted BCF pose (Uy < 0): never snap 180°.
-      if (Math.abs(f1.y) < 1e-12) {
-        // Exact upside-down horizon: user's nonzero drag chooses escape side.
-        deltaTheta = Math.max(-HALF_PI, Math.min(HALF_PI, pitchDeltaReq));
-      } else {
-        const theta1 = Math.atan2(-f1.y, u1.y);
-        if (theta1 > HALF_PI && pitchDeltaReq < 0) {
-          theta2 = Math.max(-HALF_PI, theta1 + pitchDeltaReq);
-          deltaTheta = theta2 - theta1;
-        } else if (theta1 < -HALF_PI && pitchDeltaReq > 0) {
-          theta2 = Math.min(HALF_PI, theta1 + pitchDeltaReq);
-          deltaTheta = theta2 - theta1;
-        } else {
-          pitchClamped = true;
-        }
-      }
+      // Externally authored inverted BCF pose (Uy < 0): never snap 180° and allow
+      // smooth continuous pitch in either direction across ±pi into the upright
+      // hemisphere, stopping cleanly at the far upright extremum (never re-inverting).
+      const rawTheta = Math.atan2(-f1.y, u1.y);
+      const thetaInv = rawTheta < 0 ? rawTheta + Math.PI * 2 : rawTheta;
+      const clamped = pitchDeltaReq > 0
+        ? Math.min(HALF_PI * 5, thetaInv + pitchDeltaReq)
+        : Math.max(-HALF_PI, thetaInv + pitchDeltaReq);
+      deltaTheta = clamped - thetaInv;
+      pitchClamped = Math.abs(deltaTheta) < Math.abs(pitchDeltaReq) - 1e-12;
     }
   } else if (zeroRoll) {
     theta2 = Math.atan2(-f1.y, Math.max(0, u1.y));

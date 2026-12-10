@@ -322,14 +322,40 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
       c.setPosition(0, 0, 20);
       c.setTarget(0, 0, 0);
       c.setUp(up.x, up.y, up.z);
+      const startPos = { ...c.getPosition() };
       for (const [dx, dy] of [[0, 10], [0, -10], [10, 0]] as const) {
         const b0 = cameraBasis(c);
         c.orbit(dx, dy);
         const b1 = cameraBasis(c);
         const expected = Math.hypot(dx, dy) * CC.ORBIT_SENSITIVITY;
+        const stepAngle = basisDelta(b0, b1).angleRad;
         assert.ok(c.getViewProjMatrix().m.every(Number.isFinite), `${label}: finite VP`);
         assertRawUpOrthonormal(c, `${label} (${dx},${dy})`);
-        assert.ok(basisDelta(b0, b1).angleRad <= expected * 1.15 + 1e-6, `${label}: no snap`);
+        assert.ok(stepAngle >= expected * 0.85 - 1e-6 && stepAngle <= expected * 1.15 + 1e-6,
+          `${label} (${dx},${dy}): expected ~${expected}, got ${stepAngle}`);
+      }
+      if (label === 'inverted-180deg') {
+        // Verify exact reversal from inverted BCF pose and smooth escape in either pitch direction.
+        const rev = new Camera();
+        rev.setAspect(W / H);
+        rev.setPosition(0, 0, 20);
+        rev.setTarget(0, 0, 0);
+        rev.setUp(0, -1, 0);
+        rev.orbit(0, 10);
+        assert.ok(Math.hypot(rev.getPosition().x - startPos.x, rev.getPosition().y - startPos.y, rev.getPosition().z - startPos.z) > 1);
+        rev.orbit(0, -10);
+        assert.ok(Math.hypot(rev.getPosition().x - startPos.x, rev.getPosition().y - startPos.y, rev.getPosition().z - startPos.z) < 1e-9,
+          'reversing vertical drag on inverted BCF pose must return to the starting pose');
+        for (const dy of [10, -10] as const) {
+          const esc = new Camera();
+          esc.setAspect(W / H);
+          esc.setPosition(0, 0, 20);
+          esc.setTarget(0, 0, 0);
+          esc.setUp(0, -1, 0);
+          for (let i = 0; i < 40; i++) esc.orbit(0, dy);
+          assert.ok(esc.getUp().y >= -1e-6, `inverted escape dy=${dy} must settle upright (up.y=${esc.getUp().y})`);
+          assertRawUpOrthonormal(esc, `inverted escape dy=${dy}`);
+        }
       }
     }
 

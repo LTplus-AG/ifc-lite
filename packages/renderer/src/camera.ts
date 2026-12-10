@@ -27,7 +27,7 @@ import {
   usableOrthoSize,
 } from './camera-guards.js';
 import { RelativeToEyeFrame } from './relative-to-eye.js';
-import { advanceSurfaceZoom, createSurfaceZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
+import { advanceSurfaceZoom, createSurfaceZoomState, reconcilePlainZoomState, resetSurfaceZoomState } from './camera-surface-zoom.js';
 import { canAdmitZoomPose } from './camera-zoom.js';
 import { CAMERA_CONSTANTS } from './constants.js';
 
@@ -232,11 +232,11 @@ export class Camera {
   zoom(delta: number, addVelocity = false, mouseX?: number, mouseY?: number, canvasWidth?: number, canvasHeight?: number, fastZoom?: boolean, surfacePoint?: Vec3): void {
     if (!Number.isFinite(delta)) return;
     if (surfacePoint && delta < 0 && !fastZoom && this.zoomTowardSurface(delta, surfacePoint)) return;
+    const prev = { position: { ...this.state.camera.position }, target: { ...this.state.camera.target } };
     if (!this.controls.zoom(delta, mouseX, mouseY, canvasWidth, canvasHeight, fastZoom)) return;
-    resetSurfaceZoomState(this.surfaceZoom);
+    reconcilePlainZoomState(this.surfaceZoom, this.state, delta, Boolean(fastZoom), prev);
     if (addVelocity) {
-      const normalizedDelta = Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1);
-      this.animator.addZoomVelocity(normalizedDelta);
+      this.animator.addZoomVelocity(Math.sign(delta) * Math.min(Math.abs(delta) * 0.001, 0.1));
     }
   }
 

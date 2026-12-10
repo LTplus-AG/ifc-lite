@@ -124,4 +124,36 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     wheel(c, 5, HIT);
     assert.equal(c.getPosition().z, 10);
   });
+
+  it('preserves wall-thickness push-through grace across a transient probe miss, but clears on zoom-out (#13193)', () => {
+    const outerFace = { x: 0, y: 0, z: 2 };
+    const innerFace = { x: 0, y: 0, z: 1.7 };
+    const c = camera();
+    // Cross outer face via normal approach + detent break.
+    let crossed = false;
+    for (let i = 0; i < 80; i++) {
+      c.zoom(-100, false, undefined, undefined, undefined, undefined, false, outerFace);
+      if (c.getPosition().z < outerFace.z) { crossed = true; break; }
+    }
+    assert.ok(crossed, 'must cross outer wall face');
+    assert.ok(c.getPosition().z > innerFace.z, `eye should still sit ahead of inner face (z=${c.getPosition().z})`);
+
+    // Transient depth-probe miss: one plain inward notch must decrement grace without wiping it.
+    c.zoom(-100);
+    assert.ok(c.getPosition().z > innerFace.z, `transient plain notch should still leave inner face ahead (z=${c.getPosition().z})`);
+
+    // Inner exit face now arrives: must glide straight past on this single notch (no second detent).
+    c.zoom(-100, false, undefined, undefined, undefined, undefined, false, innerFace);
+    assert.ok(c.getPosition().z < innerFace.z, `inner exit face triggered a second detent (z=${c.getPosition().z})`);
+
+    // Control: zooming out after crossing must clear grace so the next inward surface hit stops normally.
+    const cOut = camera();
+    for (let i = 0; i < 80 && cOut.getPosition().z >= outerFace.z; i++) {
+      cOut.zoom(-100, false, undefined, undefined, undefined, undefined, false, outerFace);
+    }
+    cOut.zoom(100);
+    const ahead = { x: 0, y: 0, z: cOut.getPosition().z - 0.25 };
+    cOut.zoom(-100, false, undefined, undefined, undefined, undefined, false, ahead);
+    assert.ok(cOut.getPosition().z > ahead.z, `zoom-out failed to clear grace (z=${cOut.getPosition().z}, ahead=${ahead.z})`);
+  });
 });

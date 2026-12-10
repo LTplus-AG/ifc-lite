@@ -112,8 +112,9 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     } } }).__ifc_lite_viewer_store__;
     const s = store?.getState();
     const settled = (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__;
+    const hasViewProj = typeof (globalThis as { __ifc_lite_view_projection__?: unknown }).__ifc_lite_view_projection__ === 'function';
     return !!s && !s.loading && s.models.size === 1 && !!s.cameraCallbacks.getViewpoint?.()
-      && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
+      && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
   }, undefined, { timeout: 180_000 });
   await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); });
   return page.evaluate(() => {
@@ -135,7 +136,12 @@ async function readCameraState(page: Page) {
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): { cameraCallbacks: { getViewpoint(): Viewpoint } } } }).__ifc_lite_viewer_store__;
     const vp = store.getState().cameraCallbacks.getViewpoint();
-    const viewProj = (globalThis as { __ifc_lite_view_projection__?: () => number[] }).__ifc_lite_view_projection__?.() ?? [];
+    const readViewProj = (globalThis as { __ifc_lite_view_projection__?: () => number[] }).__ifc_lite_view_projection__;
+    if (typeof readViewProj !== 'function') throw new Error('__ifc_lite_view_projection__ hook is missing (#13193)');
+    const viewProj = readViewProj();
+    if (!Array.isArray(viewProj) || viewProj.length !== 16) {
+      throw new Error(`Expected 16-element viewProj matrix, got ${Array.isArray(viewProj) ? viewProj.length : typeof viewProj}`);
+    }
     const marker = document.querySelector<HTMLElement>('[data-orbit-pivot-marker]');
     const visible = !!marker && marker.style.visibility === 'visible' && marker.className.includes('opacity-100');
     const markerPos = visible ? { x: parseFloat(marker.style.left), y: parseFloat(marker.style.top) } : null;
@@ -224,7 +230,7 @@ for (const model of MODELS) {
       await page.mouse.move(curX, curY);
       if (shotName) await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
       const now = await readCameraState(page);
-      if (!now.viewProj.every(Number.isFinite)) nonFiniteMatrices++;
+      if (now.viewProj.length !== 16 || !now.viewProj.every(Number.isFinite)) nonFiniteMatrices++;
       const d = basisDelta(prev.vp, now.vp), b = d.basis1;
       maxOrthonormErr = Math.max(maxOrthonormErr, Math.abs(b.right.x * b.up.x + b.right.y * b.up.y + b.right.z * b.up.z));
       if (b.up.y < -1e-6) upsideDownFrames++;

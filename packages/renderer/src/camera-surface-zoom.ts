@@ -73,6 +73,45 @@ export function resetSurfaceZoomState(tracker: SurfaceZoomState): void {
   tracker.lastTarget = null;
 }
 
+/**
+ * Reconcile surface-zoom state after a plain-zoom fallback step (#13193).
+ * Preserves and decrements `pushThroughGrace` across a transient depth-probe
+ * miss on an inward perspective notch so a thick wall's inner face does not
+ * trigger a second detent; clears state on zoom-out, fast zoom, ortho,
+ * external pose changes, or once the grace distance is spent.
+ */
+export function reconcilePlainZoomState(
+  tracker: SurfaceZoomState,
+  state: CameraInternalState,
+  delta: number,
+  fastZoom: boolean,
+  prevPose: SurfaceZoomPose,
+): void {
+  if (
+    delta < 0
+    && !fastZoom
+    && state.projectionMode === 'perspective'
+    && tracker.pushThroughGrace > 0
+    && tracker.lastEye !== null
+    && tracker.lastTarget !== null
+    && Math.hypot(prevPose.position.x - tracker.lastEye.x, prevPose.position.y - tracker.lastEye.y, prevPose.position.z - tracker.lastEye.z) <= 1e-6
+    && Math.hypot(prevPose.target.x - tracker.lastTarget.x, prevPose.target.y - tracker.lastTarget.y, prevPose.target.z - tracker.lastTarget.z) <= 1e-6
+  ) {
+    const pos = state.camera.position;
+    const moved = Math.hypot(pos.x - prevPose.position.x, pos.y - prevPose.position.y, pos.z - prevPose.position.z);
+    const remaining = tracker.pushThroughGrace - moved;
+    if (remaining > 0) {
+      tracker.pushPressure = 0;
+      tracker.detentAnchor = null;
+      tracker.pushThroughGrace = remaining;
+      tracker.lastEye = { ...pos };
+      tracker.lastTarget = { ...state.camera.target };
+      return;
+    }
+  }
+  resetSurfaceZoomState(tracker);
+}
+
 /** Scale-aware surface standoff (metres): `clamp(0.004 * R, 0.02, 0.25)` or `0.02 m`. */
 export function surfaceZoomStandoff(state: CameraInternalState): number {
   const radius = sceneScaleRadius(state);

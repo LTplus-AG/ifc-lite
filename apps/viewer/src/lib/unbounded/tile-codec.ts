@@ -27,14 +27,16 @@ export interface UnboundedPrototypePayload {
 export interface UnboundedInstancedGroupPayload {
   repMapId: number;
   protoKey: number;
+  hashLo?: number;
+  hashHi?: number;
   instances: Uint8Array;
 }
 
 export interface UnboundedTilePayload {
   tileId: number;
-  originYup: [number, number, number];
-  boundsMin: [number, number, number];
-  boundsMax: [number, number, number];
+  originYup: readonly [number, number, number];
+  boundsMin: readonly [number, number, number];
+  boundsMax: readonly [number, number, number];
   opaquePages: UnboundedTilePagePayload[];
   transparentPages: UnboundedTilePagePayload[];
   productIds: Uint32Array;
@@ -57,7 +59,8 @@ export interface UnboundedTileMeta {
 
 const TILE_META_STRIDE = 40; // 10 * 4 bytes
 const TILE_META_MAGIC = 0x544D5431; // 'TMT1'
-const TILE_BLOB_MAGIC = 0x55544C31; // 'UTL1'
+const TILE_BLOB_MAGIC_V1 = 0x55544C31; // 'UTL1'
+const TILE_BLOB_MAGIC = 0x55544C32; // 'UTL2' (carries optional 64-bit prototype hash per instance group)
 
 export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBuffer {
   const buf = new ArrayBuffer(8 + tiles.length * TILE_META_STRIDE);
@@ -118,7 +121,7 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
   countPages(p.opaquePages);
   countPages(p.transparentPages);
   for (const pr of p.prototypes) bytes += 44 + align4(pr.vertices.byteLength) + pr.indices.byteLength;
-  for (const ig of p.instancedGroups) bytes += 12 + align4(ig.instances.byteLength);
+  for (const ig of p.instancedGroups) bytes += 24 + align4(ig.instances.byteLength);
 
   const buf = new ArrayBuffer(bytes);
   const dv = new DataView(buf);
@@ -157,7 +160,13 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
     wBytes(new Uint8Array(pr.indices.buffer, pr.indices.byteOffset, pr.indices.byteLength));
   }
   for (const ig of p.instancedGroups) {
-    wU32(ig.repMapId); wU32(ig.protoKey); wU32(ig.instances.byteLength);
+    if ((ig.hashLo === undefined) !== (ig.hashHi === undefined)) {
+      throw new RangeError('encodeTilePayload: instancedGroup must provide both hashLo and hashHi, or neither');
+    }
+    const hasHash = ig.hashLo !== undefined && ig.hashHi !== undefined;
+    wU32(ig.repMapId); wU32(ig.protoKey); wU32(hasHash ? 1 : 0);
+    wU32(hasHash ? ig.hashLo! : 0); wU32(hasHash ? ig.hashHi! : 0);
+    wU32(ig.instances.byteLength);
     wBytes(ig.instances);
   }
   return buf;
@@ -179,7 +188,9 @@ export function decodeTilePayload(buf: ArrayBuffer): UnboundedTilePayload | null
     return s;
   };
 
-  if (rU32() !== TILE_BLOB_MAGIC) return null;
+  const magic = rU32();
+  if (magic !== TILE_BLOB_MAGIC && magic !== TILE_BLOB_MAGIC_V1) return null;
+  const hasGroupHashes = magic === TILE_BLOB_MAGIC;
   const tileId = rU32();
   if (tileId === null) return null;
   const originYup: [number, number, number] = [rF64(), rF64(), rF64()];
@@ -226,14 +237,27 @@ export function decodeTilePayload(buf: ArrayBuffer): UnboundedTilePayload | null
     if (!vertices || !idxBytes) return null;
     prototypes.push({ repMapId, hashLo, hashHi, vertices, indices: new Uint32Array(idxBytes.buffer), localBounds });
   }
-  if (instN * 12 > total - off) return null;
+  const instHeaderBytes = hasGroupHashes ? 24 : 12;
+  if (instN * instHeaderBytes > total - off) return null;
   const instancedGroups: UnboundedInstancedGroupPayload[] = [];
   for (let i = 0; i < instN; i++) {
-    const repMapId = rU32(), protoKey = rU32(), iBytes = rU32();
+    const repMapId = rU32(), protoKey = rU32();
+    let hashLo: number | undefined, hashHi: number | undefined;
+    if (hasGroupHashes) {
+      const hasHash = rU32(), lo = rU32(), hi = rU32();
+      if (hasHash === null || lo === null || hi === null) return null;
+      if (hasHash !== 0 && hasHash !== 1) return null;
+      if (hasHash === 1) { hashLo = lo; hashHi = hi; }
+    }
+    const iBytes = rU32();
     if (repMapId === null || protoKey === null || iBytes === null) return null;
     const instances = rBytes(iBytes);
     if (!instances) return null;
-    instancedGroups.push({ repMapId, protoKey, instances });
+    instancedGroups.push(
+      hashLo !== undefined && hashHi !== undefined
+        ? { repMapId, protoKey, hashLo, hashHi, instances }
+        : { repMapId, protoKey, instances },
+    );
   }
   return {
     tileId, originYup, boundsMin, boundsMax, opaquePages, transparentPages,

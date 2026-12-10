@@ -350,6 +350,81 @@ describe('unbounded external storage primitives', () => {
     for (const cut of [0, 16, 108, encoded.byteLength - 12, encoded.byteLength - 1]) {
       assert.equal(decodeTilePayload(encoded.slice(0, cut)), null, `cut at ${cut} bytes must return null`);
     }
+
+    // UTL2 roundtrips optional 64-bit prototype hashes on instanced groups and rejects malformed flags/partial hashes.
+    const hashedPayload = {
+      ...payload,
+      instancedGroups: [
+        { repMapId: 77, protoKey: 77, hashLo: 0xdeadbeef, hashHi: 0x01020304, instances: instBytes },
+        { repMapId: 78, protoKey: 78, instances: instBytes },
+      ],
+    };
+    const hashedBuf = encodeTilePayload(hashedPayload);
+    assert.equal(new DataView(hashedBuf).getUint32(0, true), 0x55544c32, 'encodeTilePayload must emit UTL2 magic');
+    const hashedDec = decodeTilePayload(hashedBuf);
+    assert.ok(hashedDec);
+    assert.equal(hashedDec.instancedGroups[0]?.hashLo, 0xdeadbeef);
+    assert.equal(hashedDec.instancedGroups[0]?.hashHi, 0x01020304);
+    assert.equal(hashedDec.instancedGroups[1]?.hashLo, undefined);
+    assert.equal(hashedDec.instancedGroups[1]?.hashHi, undefined);
+    assert.throws(
+      () => encodeTilePayload({
+        ...payload,
+        instancedGroups: [{ repMapId: 77, protoKey: 77, hashLo: 1, instances: instBytes }],
+      }),
+      RangeError,
+      'partial hashLo without hashHi must be rejected',
+    );
+    // Corrupt UTL2 hasHash flag (value 2) must return null.
+    const corruptFlag = hashedBuf.slice(0);
+    const dvCorrupt = new DataView(corruptFlag);
+    const firstGroupStart = hashedBuf.byteLength - (24 + instBytes.byteLength) * 2;
+    dvCorrupt.setUint32(firstGroupStart + 8, 2, true);
+    assert.equal(decodeTilePayload(corruptFlag), null, 'invalid UTL2 hasHash flag must be rejected');
+
+    // Backward compatibility: legacy UTL1 blob (12-byte instanced group header, no hash fields) still decodes.
+    const v1Buf = new ArrayBuffer(108 + 12 + instBytes.byteLength);
+    const v1Dv = new DataView(v1Buf);
+    v1Dv.setUint32(0, 0x55544c31, true); // 'UTL1'
+    v1Dv.setUint32(4, 9, true);
+    v1Dv.setUint32(96, 1, true); // instN = 1
+    v1Dv.setUint32(108, 77, true);
+    v1Dv.setUint32(112, 77, true);
+    v1Dv.setUint32(116, instBytes.byteLength, true);
+    new Uint8Array(v1Buf, 120).set(instBytes);
+    const v1Dec = decodeTilePayload(v1Buf);
+    assert.ok(v1Dec);
+    assert.equal(v1Dec.tileId, 9);
+    assert.equal(v1Dec.instancedGroups.length, 1);
+    assert.equal(v1Dec.instancedGroups[0]?.hashLo, undefined);
+    assert.deepEqual(Array.from(v1Dec.instancedGroups[0]!.instances), Array.from(instBytes));
+  });
+
+  it('SortedU32PairTable.findFirstKeyForValue scans multi-page SSTs in O(1) RAM and guards uint32 bounds', () => {
+    const run = new MemSyncHandle();
+    const sst = new MemSyncHandle();
+    const tbl = new SortedU32PairTable(run, sst, 4096);
+    const count = 10_000; // spans >1 64 KiB SST page (8,192 pairs/page)
+    const keys = new Uint32Array(count);
+    const vals = new Uint32Array(count);
+    for (let i = 0; i < count; i++) {
+      keys[i] = 1 + (i % 50);
+      vals[i] = 1_000_000 + i;
+    }
+    // Place a high uint32 (> 2^31) value in a late key on page 2.
+    keys[count - 1] = 49;
+    vals[count - 1] = 3_299_800_755;
+    tbl.appendBatch(keys, vals);
+    const res = tbl.finalize();
+    assert.ok(res.fences.length >= 2, 'fixture must span at least 2 SST pages');
+
+    assert.equal(tbl.findFirstKeyForValue(1_000_000), 1);
+    assert.equal(tbl.findFirstKeyForValue(3_299_800_755), 49, 'must resolve >2^31 uint32 product IDs across page boundaries');
+    assert.equal(tbl.findFirstKeyForValue(999_999), null);
+    assert.equal(tbl.findFirstKeyForValue(-1), null);
+    assert.equal(tbl.findFirstKeyForValue(Number.NaN), null);
+    assert.equal(tbl.findFirstKeyForValue(1.5), null);
+    assert.equal(tbl.findFirstKeyForValue(0x1_0000_0000), null);
   });
 
   it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {

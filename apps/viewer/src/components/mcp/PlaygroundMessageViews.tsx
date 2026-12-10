@@ -11,6 +11,7 @@ import { useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -54,14 +55,15 @@ export function PlaygroundWelcome({
           </span>
           <div className="flex flex-col gap-1.5">
             {starterPrompts.map((p) => (
-              <button
+              <Button
                 key={p}
                 type="button"
+                variant="ghost"
                 onClick={() => onPickPrompt(p)}
-                className="text-left text-xs leading-snug text-scrim-foreground/80 underline-offset-4 hover:text-[#d6ff3f] hover:underline"
+                className="h-auto justify-start p-0 text-left text-xs font-normal leading-snug text-scrim-foreground/80 underline-offset-4 hover:bg-transparent hover:text-ok hover:underline whitespace-normal"
               >
                 ↳ {p}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -106,7 +108,7 @@ export function PlaygroundMessageView({ msg }: { msg: ChatMessage }): ReactNode 
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
             {msg.displayTextKey ? t(msg.displayTextKey) : msg.text}
           </ReactMarkdown>
-          {msg.pending && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-[#d6ff3f]" />}
+          {msg.pending && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-ok-solid" />}
         </div>
       )}
       {msg.pending && !msg.text && !msg.displayTextKey && msg.toolCalls && msg.toolCalls.length > 0 && (
@@ -132,13 +134,14 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
         isErr ? 'border-danger-border/40 bg-danger-surface' : 'border-scrim-foreground/10 bg-scrim-foreground/5',
       )}
     >
-      <button
+      <Button
         type="button"
+        variant="ghost"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left"
+        className="flex h-auto w-full items-center justify-start gap-2 rounded-none px-3 py-2 text-left font-normal hover:bg-scrim-foreground/5"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <Wrench size={12} className={isErr ? 'text-brand-red' : 'text-[#d6ff3f]'} />
+        <Wrench size={12} className={isErr ? 'text-brand-red' : 'text-ok'} />
         <code className="font-mono text-xs" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
           {call.name}
         </code>
@@ -151,7 +154,7 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
               <span
                 className={cn(
                   'rounded px-1 py-px uppercase tracking-widest',
-                  isErr ? 'bg-brand-red/20 text-brand-red' : 'bg-[#d6ff3f]/15 text-[#d6ff3f]',
+                  isErr ? 'bg-brand-red/20 text-brand-red' : 'bg-ok-surface text-ok',
                 )}
                 style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
@@ -160,7 +163,7 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
             </>
           )}
         </span>
-      </button>
+      </Button>
       {download && <InlineDownload download={download} />}
       {open && (
         <div className="border-t border-scrim-foreground/10 px-3 py-2.5">

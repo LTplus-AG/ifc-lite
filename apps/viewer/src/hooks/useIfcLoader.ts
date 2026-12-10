@@ -1619,11 +1619,7 @@ export function useIfcLoader() {
           if (isStale()) {
             console.warn(`[useIfc] ${target.kind} stream ABORTED: stale session (mine=${currentSession}, current=${loadSessionRef.current}) - superseded by a newer load`);
             await closeGeometryIterator();
-            // 'complete' never ran, so nothing is chained on dataStorePromise.
-            // The orphaned parser worker self-terminates on its own watchdog
-            // and may reject it — swallow that so the abort doesn't surface as
-            // an unhandled rejection (mirrors the catch path below).
-            void dataStorePromise.catch(() => {});
+            void dataStorePromise.catch(() => { /* swallow-ok: orphaned parser worker self-terminates on its watchdog after session abort */ });
             break;
           }
 
@@ -1987,11 +1983,7 @@ export function useIfcLoader() {
         if (closeGeometryIterator) {
           await closeGeometryIterator();
         }
-        // The parser worker may be parked in `waitForEntityIndex` (the aborted
-        // geometry pre-pass would have unblocked it); it self-terminates on its
-        // own watchdog. Swallow the now-orphaned dataStorePromise rejection so
-        // it doesn't surface as an unhandled rejection.
-        void dataStorePromise.catch(() => {});
+        void dataStorePromise.catch(() => { /* swallow-ok: orphaned parser worker self-terminates on its watchdog after geometry stream abort */ });
         if (isStale()) return;
         console.error('[useIfc] Error in processing:', err);
         // A WASM engine-load failure (e.g. the geometry binary 404'd) surfaces

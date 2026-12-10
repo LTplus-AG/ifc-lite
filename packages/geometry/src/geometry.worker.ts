@@ -44,7 +44,7 @@ import { handlePrefixScout, runInlineWarmup } from './worker-prefix-scout.js';
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
 import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 import type {
-  GeometryWorkerErrorMessage,
+  GeometryWorkerBatchMessage, GeometryWorkerErrorMessage,
   GeometryWorkerMemoryMessage,
   GeometryWorkerProgressMessage,
   GeometryWorkerRequest,

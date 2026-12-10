@@ -9,6 +9,8 @@
 
 import type { CSSProperties, MutableRefObject, ReactNode } from 'react';
 import { Box, ChevronDown, ChevronRight, Download, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { LoadedPlaygroundModel } from './playground-dispatcher';
@@ -34,14 +36,15 @@ export function PlaygroundDownloadsPanel({ theme }: { theme: PlaygroundThemeStyl
         <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-widest">
           {t('mcp.mcpPlayground.downloadsCount', { count: files.length })}
         </span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
           onClick={() => playgroundFiles.clear()}
           style={{ ...theme.mono, color: theme.paperDim }}
-          className="text-2xs uppercase tracking-widest hover:text-scrim-foreground"
+          className="h-auto p-0 text-2xs uppercase tracking-widest hover:bg-transparent hover:text-scrim-foreground"
         >
           {t('mcp.mcpPlayground.clear')}
-        </button>
+        </Button>
       </div>
       <ul className="flex flex-col gap-1.5">
         {files.map((f) => (
@@ -67,24 +70,24 @@ export function PlaygroundDownloadsPanel({ theme }: { theme: PlaygroundThemeStyl
                 {t('mcp.mcpPlayground.fromSource', { source: f.source })}
               </span>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
+                <IconButton
+                  label={t('mcp.mcpPlayground.removeAriaLabel')}
+                  size="icon-xs"
                   onClick={() => playgroundFiles.remove(f.id)}
                   className="rounded p-1 text-scrim-foreground/40 hover:bg-scrim-foreground/5 hover:text-scrim-foreground"
-                  aria-label={t('mcp.mcpPlayground.removeAriaLabel')}
-                  title={t('mcp.mcpPlayground.removeTitle')}
                 >
                   <Trash2 size={12} />
-                </button>
-                <button
+                </IconButton>
+                <Button
                   type="button"
+                  size="sm"
                   onClick={() => playgroundFiles.download(f.id)}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-2xs font-semibold"
+                  className="h-auto inline-flex items-center gap-1 rounded px-2 py-1 text-2xs font-semibold"
                   style={{ background: theme.accent, color: theme.night, ...theme.mono }}
                 >
                   <Download size={11} />
                   {t('mcp.mcpPlayground.download')}
-                </button>
+                </Button>
               </div>
             </div>
           </li>
@@ -111,11 +114,12 @@ export function PlaygroundViewerPanel({
 }): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className={cn('border-b border-scrim-foreground/10 transition-[height]')}>
-      <button
+    <div className={cn('border-b border-scrim-foreground/10 transition-all')}>
+      <Button
         type="button"
+        variant="ghost"
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 hover:bg-scrim-foreground/5"
+        className="flex h-auto w-full items-center justify-between gap-3 rounded-none px-4 py-2.5 font-normal hover:bg-scrim-foreground/5"
       >
         <span className="flex items-center gap-2">
           <Box size={13} style={{ color: theme.accent }} />
@@ -134,7 +138,7 @@ export function PlaygroundViewerPanel({
           )}
           {open ? <ChevronDown size={14} style={{ color: theme.paperDim }} /> : <ChevronRight size={14} style={{ color: theme.paperDim }} />}
         </span>
-      </button>
+      </Button>
       {open && (
         <div className="relative h-90 w-full border-t border-scrim-foreground/10">
           <PlaygroundViewer

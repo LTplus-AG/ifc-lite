@@ -12,7 +12,6 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { useChanged } from '@/hooks/useChanged';
 import type { AnchorGeoreference } from '@/lib/geo/useAnchorGeoreference';
 import { viewerPointToProjected } from '@/lib/geo/pick-to-geo';
 import { mapUnitsToMeters } from '@/lib/geo/cesium-placement';
@@ -22,7 +21,6 @@ import {
   type LatLon,
 } from '@/lib/geo/reproject';
 import { useTranslation } from '@/i18n/useTranslation';
-import { createCesiumBridge } from '@/lib/geo/cesium-bridge';
 import { isGeographicProj4 } from '@ifc-lite/geo/proj4';
 import { useViewerStore } from '@/store';
 // Side-effect import: merges the measure catalogue into the runtime `en`
@@ -77,7 +75,7 @@ export function useProjectedLatLon(
   point: Vec3Like | null,
   anchor: AnchorGeoreference | null,
 ): LatLon | null {
-  const [latLon, setLatLon] = useState<LatLon | null>(null);
+  const [resolvedLatLon, setResolvedLatLon] = useState<{ key: string; value: LatLon | null } | null>(null);
   const heightsAreEllipsoidal = useViewerStore((s) => s.cesiumHeightsAreEllipsoidal);
   const coordinateInfo = anchor?.eff.coordinateInfo ?? anchor?.coordinateInfo;
   // A frame depends on every conversion coefficient and the actual geometry
@@ -92,6 +90,7 @@ export function useProjectedLatLon(
   const frame = useMemo(() => anchor ? resolveProjection(anchor.eff.projectedCRS).then(async (definition) => {
     if (!definition) return null;
     if (!isGeographicProj4(definition)) return { geographic: false as const, bridge: null };
+    const { createCesiumBridge } = await import('@/lib/geo/cesium-bridge');
     const bridge = await createCesiumBridge(anchor.eff.mapConversion, anchor.eff.projectedCRS,
       coordinateInfo, anchor.eff.lengthUnitScale, undefined, heightsAreEllipsoidal);
     return { geographic: true as const, bridge };
@@ -105,9 +104,8 @@ export function useProjectedLatLon(
   const key = point && anchor ? JSON.stringify([frameKey, point, anchor.originViewer]) : '';
 
   // Never show the previous point's coordinates under the current label.
-  if (useChanged([key])) setLatLon(null);
   useEffect(() => {
-    if (!point || !anchor || !frame) return;
+    if (!point || !anchor || !frame || !key) return;
     let cancelled = false;
     void frame.then(async (resolved) => {
       if (!resolved) return null;
@@ -119,10 +117,10 @@ export function useProjectedLatLon(
       return reprojectPointToLatLon(projected.eastings, projected.northings,
         anchor.eff.projectedCRS, anchor.eff.lengthUnitScale);
     }).then((r) => {
-      if (!cancelled) setLatLon(r);
+      if (!cancelled) setResolvedLatLon({ key, value: r });
     }).catch((error: unknown) => {
       console.warn('[measure] picked-point reprojection failed', error);
-      if (!cancelled) setLatLon(null);
+      if (!cancelled) setResolvedLatLon({ key, value: null });
     });
     return () => {
       cancelled = true;
@@ -132,5 +130,5 @@ export function useProjectedLatLon(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return latLon;
+  return key && resolvedLatLon?.key === key ? resolvedLatLon.value : null;
 }

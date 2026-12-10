@@ -31,6 +31,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { taskStartEpoch, taskFinishEpoch } from '@/store/slices/schedule-task-dates';
+import { msToIsoDuration, toIsoUtc } from '@/store/slices/schedule-edit-helpers';
 import type { GanttTimeScale, ScheduleTimeRange } from '@/store';
 import { KEYBOARD_PRIORITY, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 
@@ -61,35 +62,6 @@ export function pxPerMs(pixelWidth: number, range: ScheduleTimeRange): number {
   const span = range.end - range.start;
   if (span <= 0 || pixelWidth <= 0) return 0;
   return pixelWidth / span;
-}
-
-/** Convert epoch ms → ISO-8601 UTC with seconds (no ms), matching the parser. */
-function epochToIso(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  return (
-    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T` +
-    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
-  );
-}
-
-/** Milliseconds → ISO-8601 duration (same shape the animator / exporter emit). */
-function msToIsoDuration(ms: number): string {
-  const clamped = Math.max(0, Math.round(ms));
-  if (clamped === 0) return 'PT0S';
-  const days = Math.floor(clamped / 86_400_000);
-  const remAfterDays = clamped - days * 86_400_000;
-  const hours = Math.floor(remAfterDays / 3_600_000);
-  const remAfterHours = remAfterDays - hours * 3_600_000;
-  const mins = Math.floor(remAfterHours / 60_000);
-  let out = 'P';
-  if (days > 0) out += `${days}D`;
-  if (hours > 0 || mins > 0) {
-    out += 'T';
-    if (hours > 0) out += `${hours}H`;
-    if (mins > 0) out += `${mins}M`;
-  }
-  return out === 'P' ? 'P0D' : out;
 }
 
 interface DragSession {
@@ -197,6 +169,11 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
         break;
     }
 
+    // A bar dragged outside years 0000-9999 stays where it last fit (#13128).
+    const startIso = toIsoUtc(liveStart);
+    const finishIso = toIsoUtc(liveFinish);
+    if (startIso === undefined || finishIso === undefined) return;
+
     sess.liveStartMs = liveStart;
     sess.liveFinishMs = liveFinish;
 
@@ -204,8 +181,8 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
     // fires 60 times a second but lands as ONE undo entry.
     const store = useViewerStore.getState();
     store.updateTaskTime(sess.taskGlobalId, {
-      scheduleStart: epochToIso(liveStart),
-      scheduleFinish: epochToIso(liveFinish),
+      scheduleStart: startIso,
+      scheduleFinish: finishIso,
       scheduleDuration: msToIsoDuration(liveFinish - liveStart),
     });
 

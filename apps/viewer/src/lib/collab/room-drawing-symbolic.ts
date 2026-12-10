@@ -5,6 +5,7 @@
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { getWholeSourceForWorker, parseSymbolicFlat } from '@/lib/overlay-parse';
 import { buildSymbolicDrawingLines } from '@/lib/overlay-parse/symbolic-drawing-lines';
+import { tagGridAxisLines } from '@/lib/overlay-parse/grid-axes-from-flat';
 import { placeRoomSymbolic, roomSymbolicSource } from './room-symbolic-source';
 import {
   overlayRtcContextFor,
@@ -40,7 +41,9 @@ export async function roomDrawingSymbolic(
     rtc.frame,
   );
   if (roomSource) flat = placeRoomSymbolic(flat, roomSource);
-  return buildSymbolicDrawingLines(flat, 0);
+  const drawing = buildSymbolicDrawingLines(flat, 0);
+  tagGridAxisLines(flat, drawing.lines);
+  return drawing;
 }
 
 /** Snapshot the source/frame authority once for both a drawing key and parse. */

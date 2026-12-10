@@ -17,6 +17,7 @@ export const miscPanelsBDe = {
   'federationSetupControls.result.failedSlot': '{name} ({reason})',
   'pointCloudPanel.title': 'Punktwolke',
   'pointCloudPanel.close': 'Punktwolkenbereich schließen',
+  'pointCloudPanel.inlineRenderFailed': 'Die eingebettete IFCx-Punktwolke konnte nicht angezeigt werden.',
   'pointCloudPanel.assetCount': { one: '{count} Asset', other: '{count} Assets' },
   'pointCloudPanel.colourSectionLabel': 'Farbe',
   'pointCloudPanel.colorMode.rgb.label': 'RGB',

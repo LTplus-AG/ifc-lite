@@ -27,13 +27,6 @@ import { objectIdentity } from '../utils/objectIdentity.js';
 
 type ViewerStateSnapshot = ViewerState;
 
-type BasketVisibleStats = {
-  visibleCount: number;
-  addCount: number;
-  removeCount: number;
-  basketCount: number;
-};
-
 export type BasketInputSource = 'selection' | 'hierarchy' | 'visible' | 'empty';
 
 type CacheEntry = { key: string; refs: EntityRef[] };
@@ -523,21 +516,4 @@ export function isBasketIsolationActiveFromStore(): boolean {
     if (!state.isolatedEntities.has(id)) return false;
   }
   return true;
-}
-
-export function getVisibleBasketStatsFromStore(): BasketVisibleStats {
-  const state = getViewerState();
-  const visibleRefs = getVisibleBasketEntityRefsFromStore();
-  const visibleKeys = new Set<string>(visibleRefs.map(entityRefToString));
-  let removeCount = 0;
-  for (const key of state.pinboardEntities) {
-    if (visibleKeys.has(key)) removeCount++;
-  }
-
-  return {
-    visibleCount: visibleKeys.size,
-    addCount: Math.max(0, visibleKeys.size - removeCount),
-    removeCount,
-    basketCount: state.pinboardEntities.size,
-  };
 }

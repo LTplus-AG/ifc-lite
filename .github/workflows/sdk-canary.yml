@@ -26,6 +26,7 @@ name: SDK canary
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packages/a2ui/**'
       - 'packages/ai/**'
@@ -95,6 +96,10 @@ env:
 jobs:
   canary:
     name: Run canary bundles
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main')
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
 
@@ -110,7 +115,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -119,9 +124,42 @@ jobs:
         uses: ./.github/actions/restore-pnpm-store
 
       # @ifc-lite/cli transitively type-depends on @ifc-lite/wasm (its deps'
-      # .d.ts files reference it), and @ifc-lite/wasm's build is wasm-pack —
-      # so this job needs the full wasm toolchain too.
+      # .d.ts files reference it). The WASM comes from the build cache main
+      # writes (wasm-build-cache.yml, same key and steps as test.yml). On a hit
+      # the toolchain is skipped, so the `^build` of @ifc-lite/wasm in
+      # "Build extensions + CLI" finds no wasm-pack and keeps the restored
+      # runtime (scripts/build-wasm.sh). On a miss, or CI_WASM_CACHE not `on`,
+      # that same `^build` builds it from source, once.
+      - name: Plan the WASM build cache
+        id: wasmplan
+        continue-on-error: true
+        env:
+          # No PR_BATCH: test.yml's batch run is the one that rebuilds and compares.
+          CI_WASM_CACHE: ${{ vars.CI_WASM_CACHE }}
+        run: node scripts/ci-wasm-cache.mjs plan
+
+      - name: Restore the WASM build cache
+        id: wasmrestore
+        if: steps.wasmplan.outputs.active == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wasmplan.outputs.paths }}
+          key: ${{ steps.wasmplan.outputs.key }}
+
+      - name: Resolve the WASM build
+        id: wasm
+        if: steps.wasmplan.outputs.active == 'true'
+        continue-on-error: true
+        env:
+          WASM_CACHE_MODE: ${{ steps.wasmplan.outputs.mode }}
+          WASM_CACHE_VERIFY: ${{ steps.wasmplan.outputs.verify }}
+          WASM_CACHE_STORE: ${{ steps.wasmplan.outputs.store }}
+          WASM_CACHE_KEY: ${{ steps.wasmplan.outputs.key }}
+          WASM_CACHE_HIT: ${{ steps.wasmrestore.outputs.cache-hit }}
+        run: node scripts/ci-wasm-cache.mjs resolve
+
       - name: Setup WASM build toolchain
+        if: steps.wasm.outputs.build != 'false'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: sdk-canary
@@ -131,8 +169,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build WASM
-        run: bash scripts/build-wasm.sh
+      # Plan turns the cache off for a workflow without this exact step (no
+      # `env:`, nothing else in `run:`). It runs only when the build is saved,
+      # which a pull_request run never is, so a miss builds once, in turbo.
+      - name: Build WASM (cache active)
+        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.save == 'true'
+        run: bash scripts/ci-wasm-build.sh
 
       # `turbo build` honours `^build`, so this builds every workspace
       # dependency of cli/extensions in topological order. The previous

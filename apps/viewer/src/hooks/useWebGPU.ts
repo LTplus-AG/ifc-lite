@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useSyncExternalStore } from 'react';
-import { requestAdapterWithTimeout } from '@ifc-lite/renderer';
+import { prewarmAdapterWithTimeout } from '@ifc-lite/renderer/core';
 
 /**
  * Why WebGPU is unavailable, grouped by the remedy that actually applies —
@@ -83,7 +83,7 @@ function probeWebGPU(force = false): Promise<WebGPUStatus> {
     }
 
     try {
-      const adapter = await requestAdapterWithTimeout(gpu); // #9076: a hung request reports no-gpu, Retry asks again
+      const adapter = await prewarmAdapterWithTimeout(gpu); // #9076: a hung request reports no-gpu, Retry asks again
       return adapter
         ? { supported: true, checking: false, reason: null, category: null }
         : { supported: false, checking: false, reason: 'No compatible GPU adapter found', category: 'no-gpu' };

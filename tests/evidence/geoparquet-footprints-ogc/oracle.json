@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Write the footprint rings as the shared outline code leaves them, without the OGC pass: the bridge railing's posts then cross the rail and the validity witness must go red.",
-  "key": "rust/export/src/parquet_bos_footprints.rs",
-  "mutation": "tests/evidence/geoparquet-footprints-ogc/behaviour.oracle.patch",
-  "test": "rust/export/tests/geoparquet_footprints.rs"
-}

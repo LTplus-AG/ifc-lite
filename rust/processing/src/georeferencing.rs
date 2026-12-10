@@ -15,9 +15,7 @@
 
 use std::sync::Arc;
 
-use ifc_lite_core::{
-    keyword_eq, EntityDecoder, EntityIndex, EntityScanner, GeoRefExtractor, IfcType,
-};
+use ifc_lite_core::{EntityDecoder, EntityIndex, GeoRefExtractor, IfcType};
 use serde::{Deserialize, Serialize};
 
 /// Georeferencing metadata (`IfcMapConversion` + `IfcProjectedCRS`).
@@ -182,52 +180,10 @@ pub fn extract_georeferencing_with_index(
     content: &[u8],
     entity_index: &Arc<EntityIndex>,
 ) -> Option<Georeferencing> {
-    let mut entity_types = Vec::new();
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, _, _)) = scanner.next_entity() {
-        if let Some(ifc_type) = georeferencing_candidate_type(type_name) {
-            entity_types.push((id, ifc_type));
-        }
-    }
     extract_georeferencing_from_candidates(
-        &mut EntityDecoder::with_arc_index(content, entity_index.clone()), &entity_types)
-}
-
-/// Candidate classification shared by standalone extraction and the native
-/// geometry scan. Preserves file order, including all sites.
-///
-/// `type_name` is the STEP keyword exactly as the scanner read it, and STEP
-/// keyword case is not significant (ISO 10303-21), so the comparison is
-/// case-insensitive. A case-sensitive match silently classified every entity in
-/// a lowercase- or CamelCase-keyword file as a non-candidate, and the model then
-/// reported no georeferencing at all despite carrying complete data (#4497).
-/// `keyword_eq` rather than an uppercase copy: this runs once per entity in
-/// the scan loop, and the comparison is against fixed literals, so there is
-/// nothing an allocated canonical form would be reused for — the same shape
-/// `processor::quick_metadata::is_quick_spatial_type_ci` uses.
-pub(crate) fn georeferencing_candidate_type(type_name: &str) -> Option<IfcType> {
-    // Dispatch on length first: this runs for every scanned entity, and a
-    // non-candidate then costs one length match and at most three
-    // case-folded comparisons (no more than before IFC4X3 support).
-    let candidates: &[(&str, IfcType)] = match type_name.len() {
-        7 => &[("IFCSITE", IfcType::IfcSite)],
-        10 => &[("IFCPROJECT", IfcType::IfcProject)],
-        14 => &[("IFCPROPERTYSET", IfcType::IfcPropertySet)],
-        15 => &[("IFCPROJECTEDCRS", IfcType::IfcProjectedCRS)],
-        // Scaled's first eight attributes have the base conversion layout.
-        16 => &[
-            ("IFCMAPCONVERSION", IfcType::IfcMapConversion),
-            ("IFCGEOGRAPHICCRS", IfcType::IfcGeographicCRS),
-            ("IFCWELLKNOWNTEXT", IfcType::IfcWellKnownText),
-        ],
-        17 => &[("IFCRIGIDOPERATION", IfcType::IfcRigidOperation)],
-        22 => &[("IFCMAPCONVERSIONSCALED", IfcType::IfcMapConversion)],
-        _ => return None,
-    };
-    candidates
-        .iter()
-        .find(|(keyword, _)| keyword_eq(type_name, keyword))
-        .map(|(_, ifc_type)| ifc_type.clone())
+        &mut EntityDecoder::with_arc_index(content, entity_index.clone()),
+        &GeoRefExtractor::scan_candidates(content),
+    )
 }
 
 /// Reuse candidates from the geometry scan, avoiding the remaining whole-file

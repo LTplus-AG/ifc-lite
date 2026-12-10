@@ -43,6 +43,7 @@ const REMESH_REL = 'apps/viewer/src/lib/remesh/remesh-service.ts';
 const ROTATE_REL = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts';
 // The recipient's reconstruct region moved here with #4444 (one model per slot).
 const RECONSTRUCT_REL = 'apps/viewer/src/lib/collab/room-reconstruct.ts';
+const ROOM_STORE_LOOKUP = '    const store = roomStoreFor(get(), modelId);';
 
 const realCollab = readFileSync(join(ROOT, COLLAB_REL), 'utf8');
 const realMutation = readFileSync(join(ROOT, MUTATION_REL), 'utf8');
@@ -52,7 +53,7 @@ const realRotate = readFileSync(join(ROOT, ROTATE_REL), 'utf8');
 const realReconstruct = readFileSync(join(ROOT, RECONSTRUCT_REL), 'utf8');
 
 /**
- * Writes a (possibly mutated) four-file tree to a temp dir and runs the
+ * Writes the guard's (possibly mutated) inputs to a temp dir and runs the
  * checker on it via `--root`. The checker only ever reads these files by
  * their fixed relative path, so nothing else needs to exist in the tree.
  */
@@ -75,6 +76,12 @@ function runOn({ collab = realCollab, mutation = realMutation, wallResize = real
 function replaceOnce(source, anchor, replacement) {
   assert.ok(source.includes(anchor), `mutation anchor drifted, not found in source: ${anchor}`);
   return source.replace(anchor, replacement);
+}
+
+function mutateMirrorEntityRemove(replacement) {
+  const handler = realCollab.match(/^  mirrorEntityRemove: \(modelId, entityId\) => \{\n[\s\S]*?^  \},$/m)?.[0];
+  assert.ok(handler, 'mirrorEntityRemove handler not found in collabSlice');
+  return realCollab.replace(handler, replaceOnce(handler, ROOM_STORE_LOOKUP, replacement));
 }
 
 test('the unmutated repo passes', () => {
@@ -141,23 +148,9 @@ test('RED: a template literal spelling the required call, with the real call del
   // `mirrorEntityRemove` check with no real call anywhere in the region.
   // Confirmed against the PRE-FIX checker (git history) that this exact
   // mutation was accepted (exit 0) before `blankNoise` blanked quasi text.
-  const collab = replaceOnce(
-    realCollab,
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;\n' +
-      '    const store = roomStoreFor(get(), modelId);\n' +
-      '    const attempt = liveCollabAttempt();\n' +
-      '    const docApi = attempt?.apis?.doc;\n' +
-      '    if (!session || !store || !attempt || !docApi) return;',
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;\n' +
-      '    const debugMsg = `would call roomStoreFor(get(), modelId) here`;\n' +
-      '    const store = null;\n' +
-      '    const attempt = liveCollabAttempt();\n' +
-      '    const docApi = attempt?.apis?.doc;\n' +
-      '    if (!session || !store || !attempt || !docApi) return;',
+  const collab = mutateMirrorEntityRemove(
+    '    const debugMsg = `would call roomStoreFor(get(), modelId) here`;\n' +
+      '    const store = null;',
   );
   const { status, out } = runOn({ collab });
   assert.equal(status, 1, out);
@@ -170,24 +163,9 @@ test('a `${...}` interpolation inside a template literal is scanned as real code
   // an interpolation is a live expression, so a banned shape hidden inside
   // `${...}` must still be caught. Reproduces this in `mirrorEntityRemove`,
   // whose ban list includes bare `.activeModelId`.
-  const collab = replaceOnce(
-    realCollab,
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;\n' +
-      '    const store = roomStoreFor(get(), modelId);\n' +
-      '    const attempt = liveCollabAttempt();\n' +
-      '    const docApi = attempt?.apis?.doc;\n' +
-      '    if (!session || !store || !attempt || !docApi) return;',
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;\n' +
-      // eslint-disable-next-line no-template-curly-in-string -- mutation payload: a real template literal in the SOURCE UNDER TEST
-      '    const debugMsg = `active is ${get().activeModelId}`;\n' +
-      '    const store = roomStoreFor(get(), modelId);\n' +
-      '    const attempt = liveCollabAttempt();\n' +
-      '    const docApi = attempt?.apis?.doc;\n' +
-      '    if (!session || !store || !attempt || !docApi) return;',
+  const collab = mutateMirrorEntityRemove(
+    // eslint-disable-next-line no-template-curly-in-string -- mutation payload: a real template literal in the SOURCE UNDER TEST
+    '    const debugMsg = `active is ${get().activeModelId}`;\n' + ROOM_STORE_LOOKUP,
   );
   const { status, out } = runOn({ collab });
   assert.equal(status, 1, out);
@@ -200,15 +178,8 @@ test('a real string that merely CONTAINS a backtick character is still blanked a
   // holding a literal backtick character must not be misread as opening a
   // template literal (which would desync quote/backtick tracking for the
   // rest of the file and could hide or fabricate a hit).
-  const collab = replaceOnce(
-    realCollab,
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;',
-    'mirrorEntityRemove: (modelId, entityId) => {\n' +
-      "    const backtickInAString = 'a lone ` character';\n" +
-      '    // Room model only — see `mirrorPlacementEdit`.\n' +
-      '    const session = get().collabSession;',
+  const collab = mutateMirrorEntityRemove(
+    "    const backtickInAString = 'a lone ` character';\n" + ROOM_STORE_LOOKUP,
   );
   const { status, out } = runOn({ collab });
   assert.equal(status, 0, out);

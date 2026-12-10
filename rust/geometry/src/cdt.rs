@@ -87,7 +87,9 @@ pub fn take_cdt_recovery_fallbacks() -> (u64, u64) {
 use crate::Point2;
 use enc_grid::EncGrid;
 use predicates::{dist2, rings_to_pslg, segments_properly_cross, strictly_between};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Target minimum angle for refinement, expressed as `cos(angle)` so the
@@ -253,6 +255,8 @@ struct Cdt {
     /// Ordinary geometry callers preserve their historical best-effort break;
     /// hostile terrain parsing reports the bound explicitly.
     fail_on_legalization_guard: bool,
+    /// Reusable per-insertion cavity scratch (avoids BTreeSet/BTreeMap allocs per point).
+    scratch: insertion::InsertScratch,
 }
 
 impl Cdt {
@@ -349,6 +353,7 @@ impl Cdt {
             cos_min_angle: COS_MIN_ANGLE,
             failed: false,
             fail_on_legalization_guard,
+            scratch: insertion::InsertScratch::default(),
         };
         cdt.tris.push(Tri {
             v: [super_base, super_base + 1, super_base + 2],
@@ -370,22 +375,6 @@ impl Cdt {
         }
         cdt.restore_constrained_delaunay_with_progress(progress)?;
         Ok(Some(cdt))
-    }
-
-    /// Wire adjacency for an internal cavity edge once both owners are known.
-    fn link_internal(
-        &mut self,
-        owner: &mut BTreeMap<(usize, usize), (usize, usize)>,
-        key: (usize, usize),
-        ti: usize,
-        e: usize,
-    ) {
-        if let Some(&(ot, oe)) = owner.get(&key) {
-            self.tris[ti].n[e] = ot;
-            self.tris[ot].n[oe] = ti;
-        } else {
-            owner.insert(key, (ti, e));
-        }
     }
 
     /// Split a triangle that strictly contains `vi` (or has `vi` on an edge)
@@ -420,7 +409,8 @@ impl Cdt {
             return Ok(());
         }
         self.tris[t].alive = false;
-        let mut owner: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+        let mut owner: [(usize, usize, usize); 3] = [(NONE, 0, 0); 3];
+        let mut owner_len = 0usize;
         let mut children: Vec<usize> = Vec::new();
         for e in 0..3 {
             progress()?;
@@ -443,8 +433,15 @@ impl Cdt {
                     self.tris[n[e]].n[oe] = ti;
                 }
             }
-            self.link_internal(&mut owner, ekey(b, vi), ti, 1);
-            self.link_internal(&mut owner, ekey(vi, a), ti, 2);
+            for (other, edge) in [(b, 1usize), (a, 2usize)] {
+                if let Some(&(_, ot, oe)) = owner[..owner_len].iter().find(|&&(k, _, _)| k == other) {
+                    self.tris[ti].n[edge] = ot;
+                    self.tris[ot].n[oe] = ti;
+                } else if owner_len < 3 {
+                    owner[owner_len] = (other, ti, edge);
+                    owner_len += 1;
+                }
+            }
         }
         let mut stack: Vec<(usize, usize)> = children.iter().map(|&c| (c, 0usize)).collect();
         self.legalize_with_progress(&mut stack, progress)?;
@@ -1094,7 +1091,7 @@ impl Cdt {
     }
 
     /// Restore the Delaunay property everywhere EXCEPT across constraint edges
-    /// (constrained Delaunay). Pushes every non-constraint edge once.
+    /// (constrained Delaunay). Pushes each undirected interior non-constraint edge once.
     fn restore_constrained_delaunay_with_progress(
         &mut self,
         progress: &mut dyn FnMut() -> Result<(), crate::terrain_cdt::TerrainCdtError>,
@@ -1102,10 +1099,20 @@ impl Cdt {
         let mut stack: Vec<(usize, usize)> = Vec::new();
         for ti in 0..self.tris.len() {
             progress()?;
-            if self.tris[ti].alive {
-                for e in 0..3 {
-                    stack.push((ti, e));
+            if !self.tris[ti].alive {
+                continue;
+            }
+            let v = self.tris[ti].v;
+            let n = self.tris[ti].n;
+            for e in 0..3 {
+                let nb = n[e];
+                if nb == NONE || ti <= nb || !self.tris[nb].alive {
+                    continue;
                 }
+                if self.cset.contains(&ekey(v[e], v[(e + 1) % 3])) {
+                    continue;
+                }
+                stack.push((ti, e));
             }
         }
         self.legalize_with_progress(&mut stack, progress)

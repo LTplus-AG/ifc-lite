@@ -7,7 +7,7 @@ import { useFederatedGeometry } from './useFederatedGeometry';
 import { useFilteredGeometry } from './useFilteredGeometry';
 import { withTypeHidden } from './type-hidden-index.js';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { Suspense, useMemo, useRef, useState, useCallback, useEffect, useSyncExternalStore } from 'react';
+import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
@@ -26,6 +26,9 @@ import { GeometryModeBanner } from './GeometryModeBanner';
 import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
+import { HudChip } from '@/components/viewport-ui/hud/HudChip';
+import { HudItem } from '@/components/viewport-ui/hud/HudItem';
+import { Spinner } from '@/components/ui/spinner';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
 import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
@@ -36,8 +39,6 @@ import { BasepointOverlay } from './BasepointOverlay';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
-import { BCFOverlay } from './bcf/BCFOverlay';
-import { CesiumOverlay } from './CesiumOverlay';
 import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
 import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
@@ -92,6 +93,9 @@ const ScanDetectionOverlay = lazyChunk(() => import('./useScanDetectionOverlay')
     return { default: () => null };
   }));
 
+const BCFOverlay = lazyChunk(() => import('./bcf/BCFOverlay').then(({ BCFOverlay }) => ({ default: BCFOverlay })));
+const CesiumOverlay = lazyChunk(() => import('./CesiumOverlay').then(({ CesiumOverlay }) => ({ default: CesiumOverlay })));
+
 /** The viewport takes an edit's geometry in the edit's own task, so it reads live state (#10535). */
 export function ViewportContainer() {
   return <LiveViewerScope><ViewportContainerLive /></LiveViewerScope>;
@@ -139,18 +143,10 @@ function ViewportContainerLive() {
   const { t } = useTranslation();
 
   const viewerStoreApi = getViewerStoreApi();
-  const viewportStoreState = useSyncExternalStore(
-    viewerStoreApi.subscribe,
-    viewerStoreApi.getState,
-    viewerStoreApi.getState,
-  );
-
-  const {
-    geometryResult,
-    ifcDataStore,
-    models,
-    geometryContentVersion,
-  } = viewportStoreState;
+  const geometryResult = useViewerStore((s) => s.geometryResult);
+  const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const models = useViewerStore((s) => s.models);
+  const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const storeModels = models;
 
   // Multi-model: create mapping from modelId to modelIndex (stable order)
@@ -673,7 +669,7 @@ function ViewportContainerLive() {
                   {/* Troubleshooting Section */}
                   <button
                     onClick={() => setShowTroubleshooting(!showTroubleshooting)}
-                    className="mt-4 flex items-center gap-2 text-xs font-mono uppercase tracking-wide text-amber-600 hover:text-amber-500 dark:text-amber-400 dark:hover:text-amber-300 transition-colors"
+                    className="mt-4 flex items-center gap-2 text-xs font-mono uppercase tracking-wide text-foreground hover:text-foreground transition-colors"
                   >
                     <ChevronDown className={`h-4 w-4 transition-transform ${showTroubleshooting ? 'rotate-180' : ''}`} />
                     {showTroubleshooting
@@ -701,7 +697,7 @@ function ViewportContainerLive() {
             beyond scroll reach (the logo used to vanish under the toolbar
             on short viewports). Instead an inner min-h-full column centers
             when there is room and grows scrollably from the top when not. */}
-        <div className={`absolute inset-0 z-10 overflow-auto p-4 md:p-8 ${!webgpu.checking && !webgpu.supported ? 'pt-[min(40vh,14rem)] md:pt-[min(40vh,14rem)]' : ''}`}>
+        <div className={`absolute inset-0 z-10 overflow-auto px-4 pb-4 pt-16 md:p-8 ${!webgpu.checking && !webgpu.supported ? 'pt-[min(40vh,14rem)] md:pt-[min(40vh,14rem)]' : ''}`}>
           <div className="min-h-full w-full flex flex-col items-center justify-center">
 
           {/* The start screen — its own modules (#5119) so this file's
@@ -745,16 +741,24 @@ function ViewportContainerLive() {
 
       {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
       {cesiumEnabled && georef && (
-        <CesiumOverlay
-          mapConversion={georef.mapConversion}
-          cameraMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          geometryResult={cesiumGeometryResult}
-          computedIsolatedIds={computedIsolatedIds}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
+        <Suspense fallback={
+          <HudItem region="top-left" order={2}>
+            <HudChip icon={<Spinner size="sm" className="text-muted-foreground" />}>
+              <output>{t('cesiumGeo.overlay.loadingLabel')}</output>
+            </HudChip>
+          </HudItem>
+        }>
+          <CesiumOverlay
+            mapConversion={georef.mapConversion}
+            cameraMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            geometryResult={cesiumGeometryResult}
+            computedIsolatedIds={computedIsolatedIds}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        </Suspense>
       )}
       {georef?.mapConversion && georef.baseMapConversion && (
         <CesiumPlacementGizmo
@@ -787,7 +791,7 @@ function ViewportContainerLive() {
       <SceneOverlayRoot>
         <AnnotationLayer />
         <CollabPresenceLayer />
-        {bcfOverlayVisible && <BCFOverlay />}
+        {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
         <BasepointOverlay />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
         <ZoneOverlay />

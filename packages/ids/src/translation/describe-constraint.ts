@@ -106,6 +106,7 @@ function describeBounds(
   translations: Translations
 ): string {
   const t = translations.constraints.bounds;
+
   // Date, time and duration bounds are kept as lexemes (#7399).
   const tb = constraint.temporalBounds;
   const minInclusive = tb?.minInclusive ?? constraint.minInclusive;
@@ -113,25 +114,39 @@ function describeBounds(
   const minExclusive = tb?.minExclusive ?? constraint.minExclusive;
   const maxExclusive = tb?.maxExclusive ?? constraint.maxExclusive;
 
-  if (minInclusive !== undefined && maxInclusive !== undefined) {
-    return interpolate(t.between, { min: minInclusive, max: maxInclusive });
+  // Every facet is enforced, so every facet is named, the lower bound
+  // first; only the first one used to be (#13031).
+  const parts: string[] = [];
+  const pair = minInclusive !== undefined && maxInclusive !== undefined;
+  if (pair) parts.push(interpolate(t.between, { min: minInclusive, max: maxInclusive }));
+  else if (minInclusive !== undefined) parts.push(interpolate(t.atLeast, { min: minInclusive }));
+  if (minExclusive !== undefined) parts.push(interpolate(t.greaterThan, { min: minExclusive }));
+  if (!pair && maxInclusive !== undefined) parts.push(interpolate(t.atMost, { max: maxInclusive }));
+  if (maxExclusive !== undefined) parts.push(interpolate(t.lessThan, { max: maxExclusive }));
+  // A count of 1 takes its own words ("1 decimal place", not "places").
+  const counts: Array<[keyof typeof t, keyof typeof t, number | undefined]> = [
+    ['length', 'lengthOne', constraint.length],
+    ['minLength', 'minLengthOne', constraint.minLength],
+    ['maxLength', 'maxLengthOne', constraint.maxLength],
+    ['totalDigits', 'totalDigitsOne', constraint.totalDigits],
+    ['fractionDigits', 'fractionDigitsOne', constraint.fractionDigits],
+  ];
+  for (const [key, keyOne, count] of counts) {
+    if (count !== undefined) parts.push(interpolate(t[count === 1 ? keyOne : key], { count }));
   }
 
-  if (minInclusive !== undefined) {
-    return interpolate(t.atLeast, { min: minInclusive });
+  // A facet that could not be read makes the restriction reject every
+  // value (#4231); "any value" said the opposite (#13031). The facets that
+  // were read are still named, before it.
+  const unreadable = constraint.unparseableFacets ?? [];
+  if (unreadable.length > 0) {
+    parts.push(interpolate(t.unreadable, {
+      facets: unreadable.map((f) => `xs:${f.facet}="${f.rawValue}"`).join(', '),
+    }));
   }
 
-  if (maxInclusive !== undefined) {
-    return interpolate(t.atMost, { max: maxInclusive });
-  }
-
-  if (minExclusive !== undefined) {
-    return interpolate(t.greaterThan, { min: minExclusive });
-  }
-
-  if (maxExclusive !== undefined) {
-    return interpolate(t.lessThan, { max: maxExclusive });
-  }
-
-  return 'any value';
+  if (parts.length === 0) return 'any value';
+  return parts.reduce((first, second) =>
+    interpolate(translations.constraints.conjunction, { first, second })
+  );
 }

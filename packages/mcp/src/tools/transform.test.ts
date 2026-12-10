@@ -179,6 +179,26 @@ describe('model_merge', () => {
     expect(await readFile(out, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
   });
 
+  it('refuses an IFC4 face set in its IFC2X3 pre-check, as the merge does not convert it (#12692)', async () => {
+    const faceSet = `#90= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#91= IFCTRIANGULATEDFACESET(#90,$,.F.,((1,2,3)),$);
+#92= IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#91));
+`;
+    await writeFile(join(tmp, 'f.ifc'), model('F', 'Level 1', faceSet), 'utf-8');
+    ctx.registry.add(await loadIfcModel(join(tmp, 'f.ifc'), { modelId: 'f' }));
+    const out = join(tmp, 'merged-face-set.ifc');
+    await expect(call('model_merge', { model_ids: ['a', 'f'], schema: 'IFC2X3', file_path: out })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      message: expect.stringContaining("Cannot merge 'f' into IFC2X3"),
+      details: { modelId: 'f', lossReport: expect.arrayContaining([expect.objectContaining({ type: 'IFCTRIANGULATEDFACESET', kind: 'blocked' })]) },
+    });
+    await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
+    // A whole model_convert does convert it, so its pre-check lets it through.
+    const converted = join(tmp, 'face-set-2x3.ifc');
+    await call('model_convert', { model_id: 'f', schema: 'IFC2X3', file_path: converted });
+    expect(await readFile(converted, 'utf-8')).toMatch(/#91=\s*IFCFACEBASEDSURFACEMODEL\(/);
+  });
+
   it('leaves an IFC5 model out of the default list', async () => {
     ctx.registry.add(await loadIfcModel(join(tmp, 'b.ifc'), { modelId: 'b' }));
     ctx.registry.add(await loadIfcModel(join(tmp, 'b.ifc'), { modelId: 'x' }));

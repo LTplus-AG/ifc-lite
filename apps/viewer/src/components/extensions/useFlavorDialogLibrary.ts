@@ -24,9 +24,10 @@ export function useFlavorDialogLibrary(host: ExtensionHostService, open: boolean
     });
   }, [host]);
   const refresh = useCallback(() => {
+    if (current.current.host !== host || !current.current.open) return Promise.resolve();
     setLibrary(previous => ({ ...previous, phase: 'loading' }));
     return load();
-  }, [load]);
+  }, [host, load]);
   useEffect(() => {
     if (!open) return;
     void load();

@@ -17,12 +17,10 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { useChanged } from '@/hooks/useChanged';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { sunPosition, sunTimes, azimuthAltitudeToEnu } from '@ifc-lite/solar';
 import { useViewerStore } from '@/store';
-import { computeCesiumModelOrigin } from '@/lib/geo/cesium-bridge';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { enuToViewerDirection } from '@/lib/geo/solar-direction';
@@ -49,12 +47,25 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const setSolarSunDirection = useViewerStore((s) => s.setSolarSunDirection);
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
 
-  const [origin, setOrigin] = useState<SiteOrigin | null>(null);
+  const [originState, setOriginState] = useState<{
+    mapConversion: MapConversion;
+    projectedCRS: ProjectedCRS;
+    coordinateInfo: CoordinateInfo | undefined;
+    lengthUnitScale: number;
+    origin: SiteOrigin | null;
+  } | null>(null);
 
   const mapConversion = georef?.mapConversion;
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
   const lengthUnitScale = georef?.lengthUnitScale ?? 1;
+  const origin = solarEnabled && mapConversion && projectedCRS
+    && originState?.mapConversion === mapConversion
+    && originState.projectedCRS === projectedCRS
+    && originState.coordinateInfo === coordinateInfo
+    && originState.lengthUnitScale === lengthUnitScale
+    ? originState.origin
+    : null;
 
   // Map-absolute geometry (#2526): `computeCesiumModelOrigin` neutralises the
   // conversion internally, so the sun rotation below must read the SAME
@@ -72,29 +83,38 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   }, [mapConversion, projectedCRS?.mapUnitScale, coordinateInfo, lengthUnitScale]);
 
   // Resolve the site's lat/lon once per georeference (proj4 lookup is async).
-  if (useChanged([solarEnabled, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale])) setOrigin(null);
   useEffect(() => {
     if (!solarEnabled || !mapConversion || !projectedCRS) return;
     let cancelled = false;
     (async () => {
       try {
+        const { computeCesiumModelOrigin } = await import('@/lib/geo/cesium-bridge');
+        if (cancelled) return;
         const resolved = await computeCesiumModelOrigin(
           mapConversion,
           projectedCRS,
-          georef?.coordinateInfo,
-          georef?.lengthUnitScale ?? 1,
+          coordinateInfo,
+          lengthUnitScale,
         );
         if (!cancelled) {
-          setOrigin(resolved
-            ? { latitude: resolved.latitude, longitude: resolved.longitude, gamma: resolved.gamma }
-            : null);
+          setOriginState({
+            mapConversion,
+            projectedCRS,
+            coordinateInfo,
+            lengthUnitScale,
+            origin: resolved
+              ? { latitude: resolved.latitude, longitude: resolved.longitude, gamma: resolved.gamma }
+              : null,
+          });
         }
       } catch {
-        if (!cancelled) setOrigin(null);
+        if (!cancelled) {
+          setOriginState({ mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, origin: null });
+        }
       }
     })();
     return () => { cancelled = true; };
-  }, [solarEnabled, mapConversion, projectedCRS, georef?.coordinateInfo, georef?.lengthUnitScale]);
+  }, [solarEnabled, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
 
   // Publish the viewer-space sun direction for the studied instant.
   useEffect(() => {

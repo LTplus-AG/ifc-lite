@@ -20,7 +20,7 @@ import type { PaletteAvailability } from '@/components/viewer/palette-availabili
 import type { ExporterContribution } from '@ifc-lite/extensions';
 import { toast } from '@/components/ui/toast';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { activeModelName, downloadFile, modelExportFilename, normalizeExtension } from '@/lib/export/download';
 import { useTranslation } from '@/i18n';

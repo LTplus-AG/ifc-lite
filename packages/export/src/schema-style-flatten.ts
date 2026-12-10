@@ -23,7 +23,8 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeRange } from './source-ref-bounds.js';
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { splitStepListBody, splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
 import { convertStepLine, type IfcSchemaVersion } from './schema-converter.js';
 import { GRID_FRAME_TYPES, GridFrames } from './schema-grid-frames.js';
 
@@ -32,16 +33,14 @@ const ASSIGNMENT = 'IFCPRESENTATIONSTYLEASSIGNMENT';
 const MAX_DEPTH = 8;
 
 function listMembers(arg: string): string[] | null {
-  const t = arg.trim();
-  if (t.startsWith('(') && t.endsWith(')')) {
-    const items = splitTopLevelStepArguments(t.slice(1, -1));
-    return items === null ? null : items.map((m) => m.trim());
-  }
-  return [t];
+  const list = unwrapStepListSlot(arg);
+  if (list) return splitStepListBody(list.body).map(withoutComments);
+  const t = withoutComments(arg);
+  return t.startsWith('(') || t.endsWith(')') ? null : [t];
 }
 
 function refId(token: string): number | null {
-  const m = /^#\s*(\d+)$/.exec(token.trim());
+  const m = /^#\s*(\d+)$/.exec(withoutComments(token));
   return m ? Number(m[1]) : null;
 }
 
@@ -227,13 +226,15 @@ export class StyleFlatten {
 
   /** `arg` without its references to an emptied styled item; null when `arg` is one. */
   private strip(arg: string, depth: number): string | null {
-    const t = arg.trim();
-    const id = refId(t);
+    const id = refId(arg);
     if (id !== null && this.emptied.has(id)) return null;
-    const items = depth < MAX_DEPTH && t.startsWith('(') && t.endsWith(')') ? splitTopLevelStepArguments(t.slice(1, -1)) : null;
-    if (items) {
+    const list = depth < MAX_DEPTH ? unwrapStepListSlot(arg) : null;
+    if (list) {
+      const items = splitStepListBody(list.body);
       const kept = items.map((m) => this.strip(m, depth + 1));
-      if (kept.some((k, i) => k !== items[i])) return `(${kept.filter((k): k is string => k !== null).join(',')})`;
+      if (kept.some((k, i) => k !== items[i])) {
+        return `${list.leading}(${kept.filter((k): k is string => k !== null).join(',')})${list.trailing}`;
+      }
     }
     return arg;
   }

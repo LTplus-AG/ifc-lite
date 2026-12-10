@@ -33,7 +33,7 @@ import { useTranslation } from '@/i18n';
 // The structural "Reassign class" action is elevated as a distinct accent
 // affordance — it transforms the element rather than adding data to it.
 const RECLASS_TOOL_CLS =
-  'h-7 min-w-0 gap-1.5 rounded-md px-2.5 text-2xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-300/70 bg-sky-500/10 shadow-none transition-colors hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-300 dark:ring-sky-700/60 dark:bg-sky-500/10 dark:hover:text-sky-200';
+  'h-7 min-w-0 gap-1.5 rounded-md px-2.5 text-2xs font-semibold text-foreground ring-1 ring-inset ring-line-strong bg-muted shadow-none transition-colors hover:bg-accent hover:text-foreground';
 
 interface ReassignClassDialogProps {
   modelId: string;
@@ -113,13 +113,13 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
 
         <div className="grid gap-4 py-4">
           {/* current → target */}
-          <div className="flex items-center gap-2 rounded-md border border-sky-200/70 bg-sky-50/40 px-3 py-2.5 dark:border-sky-900/60 dark:bg-sky-950/20">
+          <div className="flex items-center gap-2 rounded-md border border-line-strong bg-muted px-3 py-2.5">
             <code className="flex-1 truncate font-mono text-2xs text-muted-foreground" title={entityType}>{entityType}</code>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-foreground" />
             <code
               className={cn(
                 'flex-1 truncate text-right font-mono text-2xs font-medium',
-                targetChanged ? 'text-sky-600 dark:text-sky-300' : 'text-zinc-400 dark:text-zinc-600',
+                targetChanged ? 'text-foreground' : 'text-zinc-400 dark:text-zinc-600',
               )}
               title={trimmedTarget || undefined}
             >
@@ -140,8 +140,8 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
                     className={cn(
                       'rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors',
                       trimmedTarget === t
-                        ? 'border-sky-400 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                        : 'border-border text-muted-foreground hover:border-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/30',
+                        ? 'border-line-strong bg-muted text-foreground'
+                        : 'border-border text-muted-foreground hover:border-line-strong hover:bg-accent',
                     )}
                   >
                     {t.replace(/^Ifc/, '')}
@@ -213,13 +213,13 @@ export function ReassignBadge({ modelId, entityId, entityType }: { modelId: stri
 
   if (!pending) return null;
   return (
-    <div className="flex items-center gap-1.5 rounded-md border border-sky-200/70 bg-sky-50/50 px-2 py-1 text-2xs dark:border-sky-900/60 dark:bg-sky-950/25">
-      <Replace className="h-3 w-3 shrink-0 text-sky-500" />
+    <div className="flex items-center gap-1.5 rounded-md border border-line-strong bg-muted px-2 py-1 text-2xs">
+      <Replace className="h-3 w-3 shrink-0 text-foreground" />
       <span className="text-muted-foreground">{t('propertyEditor.reassign.badge')}</span>
-      <ArrowRight className="h-3 w-3 shrink-0 text-sky-400" />
-      <code className="font-mono font-medium text-sky-600 dark:text-sky-300">{pending.newType}</code>
+      <ArrowRight className="h-3 w-3 shrink-0 text-foreground" />
+      <code className="font-mono font-medium text-foreground">{pending.newType}</code>
       {pending.predefinedType && (
-        <code className="font-mono text-sky-500/80 dark:text-sky-300/70">· {pending.predefinedType}</code>
+        <code className="font-mono text-foreground">· {pending.predefinedType}</code>
       )}
       <span className="ml-auto text-muted-foreground">{t('propertyEditor.reassign.onExport')}</span>
     </div>

@@ -237,6 +237,7 @@ export function ListPanel() {
     <div className="flex flex-col h-full">
       <PanelHeader
         icon={<Table2 />}
+        showHostedTitle={view !== 'library'}
         title={view === 'library' ? t('lists.panel.title') : view === 'builder'
           ? (editingList ? t('lists.panel.editList') : t('lists.panel.newList')) : t('lists.panel.results')}
         meta={view === 'results' && listResult && (

@@ -14,7 +14,7 @@
  *     put a different picture on screen than the one the user set up.
  */
 
-import { isEntityVisible, type Renderer, type RenderOptions } from '@ifc-lite/renderer';
+import { isEntityVisible, type Renderer, type RenderOptions } from '@ifc-lite/renderer/core';
 import { isPhotorealExcludedType } from './photoreal-merged-mesh.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 

@@ -100,7 +100,7 @@ function nameEnd(text: string, from: number): number {
  * Index past the number at `from`, or -1: one complete STEP numeric literal
  * (core's `read_step_number`), an `INTEGER` within `i64`.
  */
-function numberEnd(text: string, from: number): number {
+export function numberEnd(text: string, from: number): number {
   let i = from;
   while (i < text.length && isNumberRunCode(text.charCodeAt(i))) i++;
   const token = text.slice(from, i);
@@ -110,6 +110,13 @@ function numberEnd(text: string, from: number): number {
     if (value > I64_MAX || value < I64_MIN) return -1;
   }
   return i;
+}
+
+/** Whether the numeric token spells zero independently of the exponent. */
+export function hasZeroMantissa(token: string): boolean {
+  const exp = token.search(/[Ee]/);
+  const mantissa = exp === -1 ? token : token.slice(0, exp);
+  return !/[1-9]/.test(mantissa);
 }
 
 /** Read one STEP number with the shared numeric grammar and surrounding trivia. */

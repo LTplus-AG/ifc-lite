@@ -65,6 +65,9 @@
     "projected_crs_conversion_based_INCH",
     "projected_crs_no_map_unit_defers_to_project_unit",
     "epset_map_conversion_ifc2x3",
+    "epset_projected_crs_only_ifc2x3",
+    "epset_projected_crs_only_blank_name_falls_back_to_site",
+    "epset_projected_crs_only_blank_name_declares_nothing",
     "epset_map_conversion_millimetre_unit",
     "epset_map_unit_label_DECAMETRE",
     "epset_map_unit_label_HECTOMETRE",
@@ -483,6 +486,40 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "name": "epset_projected_crs_only_ifc2x3",
+      "_note": "#12665: an IFC2X3 file whose only georeference is ePSet_ProjectedCRS (what a CRS-only IFC4 model converts to) declares that CRS with no placement, as an IfcProjectedCRS without an IfcMapConversion does, so source is absent.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0ppppppppppppppppppppp',$,'P',$,$,$,$,$,$);\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#21=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);\n#22=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);\n#23=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#21,#22));\n#24=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#23);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": null,
+        "crsName": "EPSG:2056",
+        "geodeticDatum": "CH1903+",
+        "mapUnit": "METRE",
+        "mapUnitScale": 1.0
+      }
+    },
+    {
+      "name": "epset_projected_crs_only_blank_name_declares_nothing",
+      "_note": "#12665: alone, a CRS-only ePSet_ProjectedCRS with a blank Name declares nothing (a blank Name is no name, as in Rust).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0ppppppppppppppppppppp',$,'P',$,$,$,$,$,$);\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('  '),$);\n#21=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);\n#23=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#21));\n#24=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#23);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": false
+      }
+    },
+    {
+      "name": "epset_projected_crs_only_blank_name_falls_back_to_site",
+      "_note": "#12665: a CRS-only ePSet_ProjectedCRS whose Name is blank names no CRS, so it declares nothing and the site fallback answers, as for a blank-named IfcProjectedCRS (projected_crs_only_blank_name_falls_back_to_site).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0ppppppppppppppppppppp',$,'P',$,$,$,$,$,$);\n#4=IFCSITE('1abc',$,'Site',$,$,$,$,$,.ELEMENT.,(51,30,0),(14,28,0),0.,$,$);\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('  '),$);\n#21=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);\n#23=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#21));\n#24=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#23);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "siteLocation",
+        "crsName": "EPSG:4326",
+        "eastings": 14.466666666666667,
+        "northings": 51.5,
+        "orthogonalHeight": 0.0
       }
     },
       {

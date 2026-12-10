@@ -225,7 +225,7 @@ describe('handleExportPDF (non-sheet) fills cut polygons like the SVG export', (
       overrideRules: [],
     });
     assert.ok(setsColor(text, 'fill', '#008000'), 'material fill');
-    assert.match(text, /^0\.70\d* w$/m, 'the engine default 0.25 mm outline (0.71 pt), as in the SVG export');
+    assert.match(text, /^1\.98\d* w$/m, 'the IfcWall ISO 0.7 mm cut pen (1.98 pt), as in the SVG export (#12697)');
   });
 
   it('uses mesh material colours and their opacity with the 3D colours preset', async () => {

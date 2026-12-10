@@ -15,7 +15,7 @@ export const viewerShellDe = {
   "viewerShell.star.dismiss": "GitHub-Einladung dauerhaft schließen",
   "viewerShell.chunkError.loadFailed": "{label} konnte nicht geladen werden",
   "viewerShell.chunkError.crashed": "{label} funktioniert nicht mehr",
-  "viewerShell.chunkError.loadFailedDetail": "Meist wurde die Anwendung aktualisiert, während Ihr Tab geöffnet war.",
+  "viewerShell.chunkError.loadFailedDetail": "Meist wurde die Anwendung aktualisiert, während der Tab geöffnet war.",
   "viewerShell.chunkError.crashedDetail": "Ein unerwarteter Fehler hat die Darstellung verhindert.",
   "viewerShell.chunkError.reload": "Neu laden",
   "viewerShell.staleDeployment.notice": "Eine neue Viewer-Version ist verfügbar — zum Fortfahren neu laden.",

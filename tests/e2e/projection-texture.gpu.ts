@@ -51,7 +51,8 @@ export async function runTextureDepthWitness() {
   });
   const rows: { reverseDrawOrder: boolean; cutoutOwner: number; opaqueOwner: number }[] = [];
   try {
-    await pipeline.visibility.prepare();
+    const texturedPipeline = pipeline.getTexturedPipeline();
+    await pipeline.visibility.prepare(texturedPipeline);
     for (const reverseDrawOrder of [false, true]) {
       const image = device.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }); resources.push(image);
       const encoder = device.createCommandEncoder();
@@ -61,7 +62,7 @@ export async function runTextureDepthWitness() {
           { view: pipeline.getObjectIdTextureView(), resolveTarget: image.createView(), loadOp: 'clear', storeOp: 'store' },
         ], depthStencilAttachment: { view: pipeline.getDepthTextureView(), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0, stencilLoadOp: 'clear', stencilStoreOp: 'store', stencilClearValue: 0 },
       }, true, 64, 64);
-      pass.setPipeline(pipeline.getTexturedPipeline()); pass.setBindGroup(1, pipeline.getEnvironmentBindGroup()); pass.setIndexBuffer(index, 'uint32');
+      pass.setPipeline(texturedPipeline); pass.setBindGroup(1, pipeline.getEnvironmentBindGroup()); pass.setIndexBuffer(index, 'uint32');
       for (const piece of reverseDrawOrder ? [...pieces].reverse() : pieces) {
         pass.setBindGroup(0, piece.group); pass.setVertexBuffer(0, piece.vertex);
         pass.drawIndexed(6, 1, 3); // The skipped prefix must remain skipped in the prepass.

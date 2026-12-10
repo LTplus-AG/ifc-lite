@@ -44,7 +44,7 @@ export function ModelTabPicker({ fragment }: { fragment: string }) {
       connection.close();
     };
   }, [fragment]);
-  const available = useSyncExternalStore(subscribe, () => port.current !== undefined);
+  const available = useSyncExternalStore(subscribe, () => port.current !== undefined, () => false);
   function deliver(to: string) {
     if (attempt.current || !port.current) return;
     const id = crypto.randomUUID();

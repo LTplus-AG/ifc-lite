@@ -29,18 +29,18 @@ const _: () = assert!(
     "ifc-lite-export assumes a little-endian target (GLB is LE; cast_slice byte reinterpretation)",
 );
 
-use crate::color_space::{material_key as color_key, srgba_to_linear};
 use crate::error::ExportError;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_geometry::{
     collate_refs_in_basis, InstanceMeshRef, InstanceMeta, InstanceTemplate, Matrix4,
 };
 use ifc_lite_processing::{
-    build_entity_index_parallel, process, MeshCoordinateSpace, MeshData, MeshFrame, OnBatch,
-    ProcessingRequest, ProcessingResult, TessellationQuality,
+    build_entity_index_parallel, process, MeshCoordinateSpace, MeshFrame, OnBatch, ProcessingRequest, ProcessingResult,
 };
-use serde::Serialize;
-use serde_json::{json, Value};
+#[cfg(test)]
+use ifc_lite_processing::MeshData;
+#[cfg(test)]
+use serde_json::Value;
 
 // Split-out submodules (kept child modules so they can reach this module's private
 // assembler internals via `super`; the code moved verbatim, so output is unchanged).
@@ -52,10 +52,18 @@ use finish::{with_finishes, CollectFinishes, OnFinishedBatch, SparseFinishes};
 use crate::material_key::MaterialKey;
 use ifc_lite_processing::style::SpecularMaterial;
 
-type FlatKey = (u128, [u32; 2]);
+mod material;
+mod options;
+mod schema;
 mod texture;
+use material::{attach_texture, geom_color_key, make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
+#[cfg(test)]
+use options::mesh_visible;
+pub use options::{GltfOptions, GltfStats};
+use options::VisibilityFilter;
+use schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Gltf, Material, Mesh, Node, Primitive};
 use element_nodes::SceneNodes;
-use texture::{GltfTextures, TextureInfo, TextureTable, ViewTexture};
+use texture::{GltfTextures, TextureTable, ViewTexture};
 
 // The infallible assembler is crate-private (#7675); only its tests name it.
 #[cfg(test)]
@@ -64,520 +72,6 @@ pub use from_meshes::{try_export_glb_from_meshes, try_export_glb_from_meshes_wit
 use matrix::{
     affine_inverse, compose_world_meta, occurrence_node_matrix, occurrence_node_matrix_composed,
 };
-
-/// Options for glTF/GLB export.
-///
-/// ```
-/// # use ifc_lite_export::{GltfOptions, TessellationQuality};
-/// let opts = GltfOptions::default().with_tessellation_quality(TessellationQuality::Low);
-/// ```
-///
-/// `#[non_exhaustive]` plus builders, for the reason [`ModelOptions`] gives:
-/// this will grow, and `non_exhaustive` forbids EVERY struct expression from
-/// outside this crate, `..Default::default()` included. Builders are the shape
-/// that keeps an external caller compiling when a field is added. The fields
-/// stay public, so reading one or assigning to one still works.
-///
-/// [`ModelOptions`]: crate::ModelOptions
-#[non_exhaustive]
-pub struct GltfOptions {
-    /// Attach `asset.extras` (counts) and per-node `extras.expressId`.
-    pub include_metadata: bool,
-    /// Restrict to these express ids (isolation allowlist). `None` ⇒ no filter,
-    /// every mesh is a candidate; `Some(empty)` ⇒ the filter is ACTIVE and
-    /// matched nothing, so every mesh is excluded. Do not collapse the two —
-    /// an active isolation that matches zero elements must export nothing, not
-    /// silently fall back to the whole model (matches the null-vs-empty
-    /// convention already used by `packages/export/src/reference-collector.ts`
-    /// and `packages/renderer/src/entity-visibility.ts` on the TS side).
-    pub isolated: Option<Vec<u32>>,
-    /// Exclude these express ids (hidden in the viewer).
-    pub hidden: Vec<u32>,
-    /// Exclude meshes whose IFC type is in this set (class-level visibility toggle).
-    pub hidden_types: Vec<String>,
-    /// Emit standard (lit) PBR materials so external viewers shade the model from
-    /// its normals. When `false`, materials are tagged `KHR_materials_unlit` and
-    /// render flat with just the apparent base colour (the historical behaviour,
-    /// kept for colour-accurate exports). Default `true`. (#1321)
-    pub lit: bool,
-    /// Make every material self-illuminating by setting `emissiveFactor` to its
-    /// base colour. Targets renderers with no ambient/IBL and a single hard sun —
-    /// notably **Google Earth**, which ignores `KHR_materials_unlit` and lit the
-    /// model so dark that shadow-side faces went black (#1427). `emissiveFactor`
-    /// is core glTF 2.0 (not an extension), so every compliant renderer honours
-    /// it; the base colour is kept too, so a viewer that ignores emissive is no
-    /// worse than today (never blacker than the lit result). Default `false`.
-    pub emissive: bool,
-    /// Per-model id stamped into every node's `extras.modelId` (federation: lets a
-    /// host distinguish elements from different models that share express-id space).
-    /// `None` ⇒ single model, no `modelId` emitted. Requires `include_metadata`.
-    pub model_id: Option<String>,
-    /// Quantize geometry with `KHR_mesh_quantization`: 16-bit SHORT positions +
-    /// normals per-mesh over each mesh's own bbox, with the dequant on a node transform.
-    /// ~2x smaller, precision-safe (sub-2 mm per-mesh on the measured corpus). Default
-    /// `false` — the unquantized f32 output is byte-identical to before. three.js
-    /// `GLTFLoader` decodes it natively, but a loader without the extension cannot open
-    /// the file (it is `extensionsRequired`), so only enable when the consumer supports it.
-    pub quantize: bool,
-    /// Tessellation density. `Medium` is the golden-output identity; coarser
-    /// levels trade curve fidelity for vertex count on tube-heavy models.
-    pub tessellation_quality: TessellationQuality,
-    /// Opt into material-layer wall slicing; default false.
-    pub layer_slicing: bool,
-    /// Bytes the bounded single-GLB assembler may spend keeping the distinct
-    /// shapes of its first pass, so the second pass writes them from memory
-    /// instead of meshing the model again. Past the budget it keeps nothing and
-    /// meshes twice. The output is identical either way, and peak memory adds
-    /// up to about the budget to the output. Default `0`: never keep, so the bounded
-    /// assembler's peak stays the output plus one batch.
-    pub single_pass_budget_bytes: u64,
-    /// Export IFC surface textures (#7955 J5): `TEXCOORD_0` from the canonical
-    /// UVs plus `images`/`samplers`/`textures`, with the style colour kept as
-    /// `baseColorFactor` and `MASK` at the viewer's 0.004 texel-alpha discard
-    /// (hidden, as in the viewer, when the tint alpha is at most 0.01). A
-    /// decoded texture is embedded as a PNG bufferView in the binary chunk; an
-    /// `IfcImageTexture` keeps its `URLReference` as a relative `uri` (an
-    /// absolute, scheme or `..`-escaping reference is refused). Textured
-    /// meshes are never deduped or instanced. Default `false`: output is
-    /// byte-identical to an export without the option. Supported by the
-    /// in-memory GLB assembler only: combined with `quantize`, or on an input
-    /// that routes to the bounded or multi-buffer assemblers, or in a build
-    /// without the `gltf-textures` Cargo feature, the export is refused with
-    /// [`ExportError::UnsupportedOption`] rather than silently dropping it.
-    pub textures: bool,
-    /// Group each element's part nodes under one node per IFC element, named
-    /// by its `GlobalId` (#9011), so a tool that identifies objects by node
-    /// name can map a picked or loaded object back to its element. Each element
-    /// node sits directly under the scene and carries a copy of the scene
-    /// root's translation and site rotation (f64 translation, unit quaternion),
-    /// so every part keeps its exact world pose; geometry, accessors, materials
-    /// and the binary chunk are unchanged. An element without a usable
-    /// `GlobalId` keeps its own node, unnamed. Applies to every from-bytes
-    /// assembler (in-memory GLB, bounded GLB, multi-buffer glTF). Default
-    /// `false`: one unnamed root over every part, byte-identical to before.
-    pub name_by_global_id: bool,
-}
-
-impl Default for GltfOptions {
-    fn default() -> Self {
-        Self {
-            include_metadata: false,
-            isolated: None,
-            hidden: Vec::new(),
-            hidden_types: Vec::new(),
-            lit: true,
-            emissive: false,
-            model_id: None,
-            quantize: false,
-            tessellation_quality: TessellationQuality::Medium,
-            layer_slicing: false,
-            single_pass_budget_bytes: 0,
-            textures: false,
-            name_by_global_id: false,
-        }
-    }
-}
-
-impl GltfOptions {
-    /// Opt into the native material-layer wall slicing path.
-    #[must_use]
-    pub fn with_layer_slicing(mut self, on: bool) -> Self {
-        self.layer_slicing = on;
-        self
-    }
-
-    /// See [`GltfOptions::single_pass_budget_bytes`].
-    #[must_use]
-    pub fn with_single_pass_budget_bytes(mut self, bytes: u64) -> Self {
-        self.single_pass_budget_bytes = bytes;
-        self
-    }
-
-    /// See [`GltfOptions::include_metadata`].
-    #[must_use]
-    pub fn with_include_metadata(mut self, yes: bool) -> Self {
-        self.include_metadata = yes;
-        self
-    }
-
-    /// See [`GltfOptions::isolated`]. `None` ⇒ no filter; `Some(ids)` (empty or
-    /// not) ⇒ an active allowlist — pass `Some(vec![])` deliberately to export
-    /// nothing, never as a stand-in for "no filter".
-    #[must_use]
-    pub fn with_isolated(mut self, ids: Option<Vec<u32>>) -> Self {
-        self.isolated = ids;
-        self
-    }
-
-    /// See [`GltfOptions::hidden`].
-    #[must_use]
-    pub fn with_hidden(mut self, ids: Vec<u32>) -> Self {
-        self.hidden = ids;
-        self
-    }
-
-    /// See [`GltfOptions::hidden_types`].
-    #[must_use]
-    pub fn with_hidden_types(mut self, types: Vec<String>) -> Self {
-        self.hidden_types = types;
-        self
-    }
-
-    /// See [`GltfOptions::lit`].
-    #[must_use]
-    pub fn with_lit(mut self, yes: bool) -> Self {
-        self.lit = yes;
-        self
-    }
-
-    /// See [`GltfOptions::emissive`].
-    #[must_use]
-    pub fn with_emissive(mut self, yes: bool) -> Self {
-        self.emissive = yes;
-        self
-    }
-
-    /// See [`GltfOptions::model_id`].
-    #[must_use]
-    pub fn with_model_id(mut self, id: Option<String>) -> Self {
-        self.model_id = id;
-        self
-    }
-
-    /// See [`GltfOptions::quantize`].
-    #[must_use]
-    pub fn with_quantize(mut self, yes: bool) -> Self {
-        self.quantize = yes;
-        self
-    }
-
-    /// See [`GltfOptions::tessellation_quality`].
-    #[must_use]
-    pub fn with_tessellation_quality(mut self, quality: TessellationQuality) -> Self {
-        self.tessellation_quality = quality;
-        self
-    }
-
-    /// See [`GltfOptions::textures`].
-    #[must_use]
-    pub fn with_textures(mut self, yes: bool) -> Self {
-        self.textures = yes;
-        self
-    }
-
-    /// See [`GltfOptions::name_by_global_id`].
-    #[must_use]
-    pub fn with_name_by_global_id(mut self, yes: bool) -> Self {
-        self.name_by_global_id = yes;
-        self
-    }
-
-    /// The assemblers other than the in-memory GLB one cannot carry textures.
-    fn refuse_textures(&self, assembler: &'static str) -> Result<(), ExportError> {
-        match self.textures {
-            true => Err(ExportError::UnsupportedOption { option: "textures", detail: assembler }),
-            false => Ok(()),
-        }
-    }
-}
-
-/// Coverage stats for a GLB export.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GltfStats {
-    pub meshes: usize,
-    pub vertices: usize,
-    pub triangles: usize,
-    pub materials: usize,
-    /// Rep-identity groups that were instanced WITHOUT the #3666 reconstruction
-    /// check: the shared template's geometry is substituted at each occurrence's
-    /// pose on the strength of the identity hash alone, which a merged
-    /// multi-model file has been measured to collide (the occurrence still
-    /// renders, up to 2m from where it belongs).
-    ///
-    /// Always 0 from the in-memory assembler, which verifies every exact-tier
-    /// pairing. Non-zero only from [`try_export_glb_streaming_bounded`], which holds
-    /// a PLAN and not geometry (`retain_emitted_meshes: false` is the whole
-    /// reason it bounds memory), so it has no occurrence vertices to compare and
-    /// cannot run the check as written. That gap was a comment inside the
-    /// bounded assembler and invisible to its callers; this is it at the seam,
-    /// where a caller choosing between the two paths can read it.
-    pub unverified_instance_groups: usize,
-}
-
-// ── glTF 2.0 JSON schema (subset) ──────────────────────────────────────────
-
-#[derive(Serialize)]
-struct Gltf {
-    asset: Asset,
-    scene: u32,
-    scenes: Vec<Scene>,
-    nodes: Vec<Node>,
-    meshes: Vec<Mesh>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    materials: Option<Vec<Material>>,
-    accessors: Vec<Accessor>,
-    #[serde(rename = "bufferViews")]
-    buffer_views: Vec<BufferView>,
-    buffers: Vec<Buffer>,
-    #[serde(rename = "extensionsUsed", skip_serializing_if = "Option::is_none")]
-    extensions_used: Option<Vec<&'static str>>,
-    #[serde(rename = "extensionsRequired", skip_serializing_if = "Option::is_none")]
-    extensions_required: Option<Vec<&'static str>>,
-    /// Opt-in texture arrays (#7955 J5); empty, and so absent, by default.
-    #[serde(flatten)]
-    textures: GltfTextures,
-}
-
-#[derive(Serialize)]
-struct Asset {
-    version: &'static str,
-    generator: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extras: Option<Value>,
-}
-
-#[derive(Serialize)]
-struct Scene {
-    nodes: Vec<u32>,
-}
-
-#[derive(Serialize)]
-struct Node {
-    // The element's `GlobalId` on an element node (#9011); absent otherwise.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mesh: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    children: Option<Vec<u32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    translation: Option<[f64; 3]>,
-    // Unit quaternion (x, y, z, w), glTF order. Carries a rotated `IfcSite`
-    // placement on the scene root. TRS rather than `matrix` because `matrix` is
-    // f32 here, and a megametre site translation in f32 lands on a 0.125 m
-    // grid, coarser than the defect it would be fixing. A unit quaternion's
-    // components are all within one, so f32 costs nothing there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rotation: Option<[f32; 4]>,
-    // Per-mesh dequantization scale for the `KHR_mesh_quantization` path: maps the
-    // normalized SHORT positions back to the mesh's local bbox half-extent. Combined with
-    // `translation` it forms the dequant TRS; absent (and thus identity) on the f32 path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scale: Option<[f64; 3]>,
-    // Column-major 4x4 (glTF convention) placing an instanced occurrence's shared
-    // template geometry at its world pose. Mutually exclusive with `translation`
-    // (glTF forbids both on one node); instanced occurrence nodes use `matrix`,
-    // flat/root nodes use `translation`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    matrix: Option<[f32; 16]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extras: Option<Value>,
-}
-
-#[derive(Serialize)]
-struct Mesh {
-    primitives: Vec<Primitive>,
-}
-
-#[derive(Serialize)]
-struct Primitive {
-    attributes: Attributes,
-    indices: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    material: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Attributes {
-    #[serde(rename = "POSITION")]
-    position: u32,
-    #[serde(rename = "NORMAL")]
-    normal: u32,
-    #[serde(rename = "TEXCOORD_0", skip_serializing_if = "Option::is_none")]
-    texcoord_0: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Material {
-    #[serde(rename = "pbrMetallicRoughness")]
-    pbr: Pbr,
-    // `Some` only for emissive exports (#1427): RGB self-illumination equal to the
-    // base colour, so renderers without ambient/IBL (Google Earth) still show the
-    // true colour instead of a sun-shaded near-black. Core glTF 2.0, so universal.
-    #[serde(rename = "emissiveFactor", skip_serializing_if = "Option::is_none")]
-    emissive_factor: Option<[f32; 3]>,
-    // `Some` only for unlit exports (#1321); a lit material omits it entirely so
-    // the viewer applies standard PBR lighting from the mesh normals.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extensions: Option<Extensions>,
-    #[serde(rename = "alphaMode", skip_serializing_if = "Option::is_none")]
-    alpha_mode: Option<&'static str>,
-    /// `Some` only for a textured `MASK` material (#7955 J5).
-    #[serde(rename = "alphaCutoff", skip_serializing_if = "Option::is_none")]
-    alpha_cutoff: Option<f32>,
-    // IFC face winding isn't reliably outward (the viewer renders cull-none /
-    // double-sided), so single-sided glTF consumers would cull inward-wound or
-    // coplanar faces → "missing geometry". Match the viewer: always double-sided.
-    #[serde(rename = "doubleSided")]
-    double_sided: bool,
-}
-
-#[derive(Serialize)]
-struct Pbr {
-    #[serde(rename = "baseColorFactor")]
-    base_color_factor: [f32; 4],
-    #[serde(rename = "metallicFactor")]
-    metallic_factor: f32,
-    #[serde(rename = "roughnessFactor")]
-    roughness_factor: f32,
-    #[serde(rename = "baseColorTexture", skip_serializing_if = "Option::is_none")]
-    base_color_texture: Option<TextureInfo>,
-}
-
-#[derive(Serialize)]
-struct Extensions {
-    #[serde(rename = "KHR_materials_unlit")]
-    khr_materials_unlit: EmptyObj,
-}
-
-#[derive(Serialize)]
-struct EmptyObj {}
-
-#[derive(Serialize)]
-struct Accessor {
-    #[serde(rename = "bufferView")]
-    buffer_view: u32,
-    #[serde(rename = "byteOffset")]
-    byte_offset: u32,
-    #[serde(rename = "componentType")]
-    component_type: u32,
-    count: u32,
-    #[serde(rename = "type")]
-    ty: &'static str,
-    // `KHR_mesh_quantization`: marks SHORT/BYTE position+normal accessors as normalized
-    // (the renderer maps the integer range to [-1,1]). Omitted (None) on the f32 path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    normalized: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min: Option<[f32; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max: Option<[f32; 3]>,
-}
-
-#[derive(Serialize)]
-struct BufferView {
-    buffer: u32,
-    #[serde(rename = "byteOffset")]
-    byte_offset: u32,
-    #[serde(rename = "byteLength")]
-    byte_length: u32,
-    #[serde(rename = "byteStride", skip_serializing_if = "Option::is_none")]
-    byte_stride: Option<u32>,
-    /// `None` only for an embedded image's view (#7955 J5), which has no target.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Buffer {
-    #[serde(rename = "byteLength")]
-    byte_length: u32,
-    // Relative path to an external `.bin` (multi-buffer glTF). `None` for the embedded
-    // GLB binary chunk (buffer 0, uri-less by spec) — omitted, so GLB output is unchanged.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uri: Option<String>,
-}
-
-// ── Build ───────────────────────────────────────────────────────────────────
-
-/// Precomputed visibility filter: the shared id/type filters
-/// ([`crate::visibility::ElementFilter`], hashed once per export) plus glTF's
-/// geometry sanity gate.
-struct VisibilityFilter {
-    ids: crate::visibility::ElementFilter,
-}
-
-impl VisibilityFilter {
-    fn new(opts: &GltfOptions) -> Self {
-        Self { ids: crate::visibility::ElementFilter::new(&opts.hidden, opts.isolated.as_deref(), &opts.hidden_types) }
-    }
-
-    fn visible(&self, mesh: &MeshData) -> bool {
-        if mesh.geometry_class == crate::mesh_input::GEOM_CLASS_INSTANCED_TYPE {
-            return false; // instanced type library duplicates occurrence geometry
-        }
-        if !self.ids.keeps(mesh.express_id, &mesh.ifc_type) {
-            return false;
-        }
-        // Geometry sanity: matching, non-empty, triangulated.
-        !mesh.indices.is_empty()
-            && mesh.positions.len() >= 9
-            && mesh.positions.len().is_multiple_of(3)
-            && mesh.normals.len() == mesh.positions.len()
-    }
-}
-
-/// Convenience wrapper that builds a one-shot [`VisibilityFilter`] — used by tests that
-/// check a single mesh. Production hot loops build the filter once and call
-/// [`VisibilityFilter::visible`] directly, so this is test-only.
-#[cfg(test)]
-fn mesh_visible(mesh: &MeshData, opts: &GltfOptions) -> bool {
-    VisibilityFilter::new(opts).visible(mesh)
-}
-
-
-/// One material for a mesh colour: the single source of the lit / unlit / emissive
-/// rules, shared by every assembler so the paths cannot drift. `emissive` takes
-/// precedence over `unlit` because the KHR_materials_unlit spec mandates
-/// `emissiveFactor = 0`, making the two mutually exclusive; never emit a
-/// spec-violating material that declares unlit AND a non-zero emissiveFactor (#1427).
-fn make_material(color: [f32; 4], key: MaterialKey, lit: bool, emissive: bool) -> Material {
-    let linear_rgb = srgba_to_linear(color);
-    let [metallic, roughness] = key.finish();
-    Material {
-        pbr: Pbr {
-            base_color_factor: linear_rgb,
-            metallic_factor: metallic,
-            roughness_factor: roughness,
-            base_color_texture: None,
-        },
-        emissive_factor: emissive.then_some([linear_rgb[0], linear_rgb[1], linear_rgb[2]]),
-        extensions: if lit || emissive {
-            None
-        } else {
-            Some(Extensions { khr_materials_unlit: EmptyObj {} })
-        },
-        alpha_mode: if color[3] < 1.0 { Some("BLEND") } else { None },
-        alpha_cutoff: None,
-        double_sided: true,
-    }
-}
-
-/// 128-bit content key for the flat-remainder dedup: the mesh's LOCAL geometry
-/// (positions / normals / indices, hashed as raw bit patterns) folded with its
-/// colour. Two meshes the rep-identity collator did NOT flag instanceable but whose
-/// BAKED local buffers are nonetheless bit-identical (same shape, same orientation,
-/// same colour) share one emitted glTF mesh placed by a node translation. Colour is
-/// in the key because the glTF material rides the primitive, not the node.
-///
-/// One single-pass `xxh3_128` over the three attribute runs (reinterpreted as bytes,
-/// which is a no-op on the LE-only targets this crate builds for — the exact same bit
-/// patterns the old per-`f32::to_bits` fold hashed) plus a `u64` length frame before
-/// each run so concatenated buffers can't alias. The digest only ever gates key
-/// EQUALITY (dedup grouping) and never appears in the output, so bit-identical meshes
-/// still collapse together and the emitted GLB is byte-for-byte unchanged; the win is
-/// ~20-50x less hashing on large models (xxh3 bulk vs element-wise SipHash-1-3).
-///
-/// Because the digest never leaves this function, the IMPLEMENTATION is free: any
-/// sound 128-bit hash groups the same meshes. The algorithm lives in
-/// `ifc_lite_core::hash::ContentHash` (MIT `twox-hash`).
-fn geom_color_key(positions: &[f32], normals: &[f32], indices: &[u32], color: [f32; 4]) -> u128 {
-    let (r, g, b, a) = color_key(color);
-    let mut h = ifc_lite_core::hash::ContentHash::new();
-    h.write_f32s(positions).write_f32s(normals).write_u32s(indices);
-    h.write(&r.to_le_bytes()).write(&g.to_le_bytes()).write(&b.to_le_bytes()).write(&a.to_le_bytes());
-    h.finish()
-}
 
 /// Streams geometry into one or more glTF buffers. Each buffer holds three bufferViews
 /// (positions | normals | indices); a buffer is flushed when adding the next mesh would
@@ -1018,114 +512,6 @@ fn push_mesh_quantized(
     stats.vertices += nverts as usize;
     stats.triangles += mesh.indices.len() / 3;
     (mesh_idx, center, half)
-}
-
-/// Per-node `extras` (`expressId` / `ifcType`, plus `GlobalId` / `modelId` when
-/// available) when metadata is requested. `GlobalId` is the IFC EXPRESS attribute
-/// (PascalCase); the others are synthetic, hence camelCase.
-fn node_extras(
-    include_metadata: bool,
-    express_id: u32,
-    ifc_type: &str,
-    global_id: Option<&str>,
-    model_id: Option<&str>,
-) -> Option<Value> {
-    if !include_metadata {
-        return None;
-    }
-    let mut extras = json!({ "expressId": express_id, "ifcType": ifc_type });
-    let obj = extras.as_object_mut().expect("json! built an object");
-    if let Some(g) = global_id {
-        // EXPRESS PascalCase for the IFC attribute, per the export naming convention
-        // (AGENTS.md). `expressId`/`ifcType`/`modelId` are synthetic, hence camelCase.
-        obj.insert("GlobalId".to_string(), json!(g));
-    }
-    if let Some(m) = model_id {
-        obj.insert("modelId".to_string(), json!(m));
-    }
-    Some(extras)
-}
-
-/// A quantized mesh's dequantization frame: local-bbox (center, half extent).
-type Dequant = ([f64; 3], [f64; 3]);
-
-/// Push the node(s) for one instanced occurrence placed by `matrix`; returns the
-/// index its parent lists. With a quantized `dequant` (center, half), the dequant
-/// is a non-uniform scale, and folding it into the matrix would make three.js
-/// `Matrix4.decompose` mangle the rotation·scale. So the MESH node carries the
-/// dequant TRS and `extras` (a raycast pick hits the mesh) under a parent that
-/// carries the matrix. Both assemblers place occurrences through here.
-fn push_occurrence_node(
-    nodes: &mut Vec<Node>,
-    mesh: u32,
-    matrix: [f32; 16],
-    dequant: Option<Dequant>,
-    extras: Option<Value>,
-) -> u32 {
-    let mesh_node = nodes.len() as u32;
-    let (translation, scale) = dequant.map_or((None, None), |(c, h)| (Some(c), Some(h)));
-    nodes.push(Node {
-        name: None,
-        rotation: None,
-        mesh: Some(mesh),
-        children: None,
-        translation,
-        scale,
-        matrix: dequant.is_none().then_some(matrix),
-        extras,
-    });
-    if dequant.is_none() {
-        return mesh_node;
-    }
-    nodes.push(Node {
-        name: None,
-        rotation: None,
-        mesh: None,
-        children: Some(vec![mesh_node]),
-        translation: None,
-        scale: None,
-        matrix: Some(matrix),
-        extras: None,
-    });
-    mesh_node + 1
-}
-
-/// Give the mesh [`push_mesh`] just wrote its `TEXCOORD_0` and textured
-/// material (#7955 J5). Runs immediately after it, before any flush, so the
-/// UV run lands in the same chunk as the geometry (`bv_base() + 3`).
-/// `push_mesh` interned no colour material for it.
-#[allow(clippy::too_many_arguments)]
-fn attach_texture(
-    ch: &mut Chunker,
-    accessors: &mut Vec<Accessor>,
-    mesh: &mut Mesh,
-    materials: &mut Vec<Material>,
-    textures: &mut TextureTable,
-    appearance: ViewTexture<'_>,
-    color: [f32; 4],
-    key: MaterialKey,
-    (lit, emissive): (bool, bool),
-) {
-    let Some(material) = textures.material(materials, appearance.texture, color, key, (lit, emissive)) else {
-        debug_assert!(false, "texture {} was not prepared", appearance.texture.texture_id);
-        return;
-    };
-    let uv_off = ch.uv.len() as u32;
-    ch.uv.extend_from_slice(bytemuck::cast_slice::<f32, u8>(appearance.uvs));
-    let uv_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: ch.bv_base() + 3,
-        byte_offset: uv_off,
-        component_type: 5126, // FLOAT
-        count: (appearance.uvs.len() / 2) as u32,
-        ty: "VEC2",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-    let primitive = &mut mesh.primitives[0];
-    primitive.attributes.texcoord_0 = Some(uv_acc);
-    primitive.material = Some(material);
 }
 
 /// A minimal borrowed view of one renderable mesh for glTF assembly — lets the
@@ -1695,42 +1081,11 @@ fn build_gltf_with(
     ch.flush();
     textures.embed_images(ch);
 
-    let asset_extras = if include_metadata {
-        Some(json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        }))
-    } else {
-        None
-    };
-
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views: std::mem::take(&mut ch.buffer_views),
-        buffers: std::mem::take(&mut ch.buffers),
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !lit && !emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        // `KHR_mesh_quantization` is hard-required: a loader without it cannot read the
-        // SHORT-normalized attributes at all.
-        extensions_required: quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: textures.into_json(),
-    };
+    let gltf = assemble_gltf_document(
+        include_metadata, (lit, emissive), quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), textures.into_json(),
+    );
 
     (gltf, stats)
 }
@@ -2115,37 +1470,11 @@ fn export_gltf_streaming_impl(
     let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
     ch.flush();
 
-    let asset_extras = opts.include_metadata.then(|| {
-        json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        })
-    });
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views: std::mem::take(&mut ch.buffer_views),
-        buffers: std::mem::take(&mut ch.buffers),
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !opts.lit && !opts.emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if opts.quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        extensions_required: opts.quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: GltfTextures::default(),
-    };
+    let gltf = assemble_gltf_document(
+        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), GltfTextures::default(),
+    );
     Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
 }
 
@@ -3042,37 +2371,11 @@ fn plan_bounded_glb(
         scene_root(scene_center, space, rtc_zup, site_zup.as_deref());
     let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
 
-    let asset_extras = opts.include_metadata.then(|| {
-        json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        })
-    });
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views,
-        buffers,
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !opts.lit && !opts.emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        extensions_required: quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: GltfTextures::default(),
-    };
+    let gltf = assemble_gltf_document(
+        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        buffer_views, buffers, GltfTextures::default(),
+    );
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
 
     // Projected container size in u64 (see `glb_container_size`): this crate also

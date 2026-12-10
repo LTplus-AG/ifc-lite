@@ -49,7 +49,7 @@
 # (F3a #7775), 531 -> 306 lines, under the 400 budget.
 # +4: build the index once in parallel on the fail-closed try_/project_glb_size large-model GLB paths (perf/parallel-scan).
 # +81: emissive-material knob for KMZ/Google Earth (#1427) - make_material lit/unlit/emissive branch + emissive param threaded through build_gltf/export_glb_from_meshes and their tests.
-    4028 rust/export/src/gltf.rs
+    2714 rust/export/src/gltf.rs
 # NEW (#5116): a non-rooted type with no representation in the target schema
 # (common real-world input: any IFC4 model with tessellated geometry) must not
 # panic here, since export_merged/export_merged_models have no fallible

@@ -262,8 +262,8 @@ export class Scene {
   private readonly tombstonedTemplates = new Set<number>();         // template slots holding a deleted entity's records (#10639)
   private instancedOverridden: Set<number> = new Set();            // currently colour-overridden instanced express_ids
   private instancedGhosted = new Map<number, number>();            // instanced express_ids faded by X-Ray or a per-element alpha (#13179) -> written alpha
-  private readonly occurrenceWriter: OccurrenceColorWriter = { writeInstanceColor: (d, eid, c) => this.writeInstanceColor(d, eid, c), // the private writers,
-    writeOriginalInstanceColors: (d, eid, alpha) => this.writeOriginalInstanceColors(d, eid, alpha) }; // for writeOccurrenceColor
+  private readonly occurrenceWriter: OccurrenceColorWriter = { // the private writers, for writeOccurrenceColor
+    writeInstanceColor: (d, eid, c) => this.writeInstanceColor(d, eid, c), writeOriginalInstanceColors: (d, eid, a) => this.writeOriginalInstanceColors(d, eid, a) };
   // The colours the instanced channel was last overridden with. Ghosting reads
   // THIS rather than the flat path's `colorOverrides`: the two are set by
   // different calls and can diverge, and a fade must compose with whatever is

@@ -432,6 +432,10 @@ export class Scene {
   addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds, this.modelTranslations)) this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.hasBatches(); }
   isGpuTessellatedBatch(batch: BatchedMesh): boolean { return this.gpuBatches.contains(batch); }
+  getGpuTessellatedBatches(): readonly BatchedMesh[] { return this.gpuBatches.getBatches(); }
+  getGpuTessellatedEntityIds(): number[] { return this.gpuBatches.getEntityIds(); }
+  getGpuTessellatedEntityBounds(expressId: number, modelIndex?: number): BoundingBox | null { return this.gpuBatches.getEntityBoundsForModel(expressId, modelIndex); }
+  removeGpuTessellatedModel(modelIndex: number): boolean { if (!this.gpuBatches.removeModel(modelIndex)) return false; this.bumpPickGeometryRevision(); return true; }
   getGpuEntityModelMatches(expressId: number, matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean): (number | undefined)[] { return this.gpuBatches.matchingModelIndices(expressId, matchBox); }
   private removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }
 
@@ -1433,7 +1437,8 @@ export class Scene {
     // (null) instanced bounds.
     const flatMoved = this.translateFlatMeshesForEntity(expressId, delta, beforeWrite);
     const instancedMoved = this.translateInstancedEntity(expressId, delta);
-    return flatMoved || instancedMoved;
+    const gpuMoved = this.gpuBatches.translateEntity(expressId, delta);
+    return flatMoved || instancedMoved || gpuMoved;
   }
 
   /**
@@ -3609,10 +3614,10 @@ export class Scene {
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
   releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); }
-  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat or instanced piece, placements kept
+  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
-    this.destroyAllInstancedTemplates(); // templates own their buffers; freed slots are already-destroyed holes (no double-destroy)
+    this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); // templates & GPU batches own their buffers
     this.clearFlatGeometry(); freeSceneCodec(this);
   }
 
@@ -3653,7 +3658,6 @@ export class Scene {
     this.streamWork.clear(); freeSceneCodec(this);
     for (const mesh of this.meshes) destroyGpuResources(mesh);
     for (const batch of this.batchedMeshes) destroyGpuResources(batch);
-    this.gpuBatches.clear();
     for (const tm of this.texturedMeshes) {
       tm.vertexBuffer.destroy();
       tm.indexBuffer.destroy();

@@ -66,7 +66,7 @@ export function createGpuTessellatedBatchedMesh(
   result: GpuTessellationResult,
   options: {
     id?: number; colorKey: string; color: [number, number, number, number];
-    device: GPUDevice; pipeline: RenderPipeline; modelIndex?: number; origin?: [number, number, number];
+    device: GPUDevice; pipeline: Pick<RenderPipeline, 'getUniformBufferSize' | 'getBindGroupLayout'>; modelIndex?: number; origin?: [number, number, number];
     dispatchHandle?: { fallbackBuffer: GPUBuffer | null } | null;
   },
 ): BatchedMesh {
@@ -77,7 +77,7 @@ export function createGpuTessellatedBatchedMesh(
   const ox = options.origin ? options.origin[0] : 0, oy = options.origin ? options.origin[1] : 0, oz = options.origin ? options.origin[2] : 0;
   let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
   const expressIds: number[] = [], modelIndices: (number | undefined)[] = [];
-  const spanMap = new Map<number, { indexOffset: number; indexCount: number }[]>();
+  const spanMap = new Map<number, { vertexOffset: number; vertexCount: number; indexOffset: number; indexCount: number }[]>();
   const spanBounds = new Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }[]>();
   const indexRanges: [number, number][] = [];
   for (const sp of result.spans) {
@@ -97,8 +97,9 @@ export function createGpuTessellatedBatchedMesh(
     }
     expressIds.push(sp.entityId); modelIndices.push(options.modelIndex);
     const list = spanMap.get(sp.entityId);
-    if (list) list.push({ indexOffset: sp.indexOffset, indexCount: sp.indexCount });
-    else spanMap.set(sp.entityId, [{ indexOffset: sp.indexOffset, indexCount: sp.indexCount }]);
+    const range = { vertexOffset: sp.vertexOffset, vertexCount: sp.vertexCount, indexOffset: sp.indexOffset, indexCount: sp.indexCount };
+    if (list) list.push(range);
+    else spanMap.set(sp.entityId, [range]);
     const box = { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } };
     const bList = spanBounds.get(sp.entityId);
     if (bList) bList.push(box); else spanBounds.set(sp.entityId, [box]);

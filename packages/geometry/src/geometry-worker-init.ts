@@ -58,6 +58,9 @@ export function postGeometryWorkerInit(
     type: 'set-instancing-enabled',
     enabled: options?.enableInstancing !== false,
   });
+  if (options?.gpuParametric === true) {
+    worker.postMessage({ type: 'set-gpu-parametric', enabled: true });
+  }
   // Compact GPU records (compact-geometry.ts): a fresh worker has the encoder off, so only a host that asks says so.
   if (options && isCompactCellSize(options.compactCellSize) && compactRecordsFor(options)) worker.postMessage({ type: 'set-compact-geometry', cellSize: options.compactCellSize });
   // Issue #924: forward the geometry-hash tolerance the same way — always

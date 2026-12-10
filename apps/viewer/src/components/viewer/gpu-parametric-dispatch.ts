@@ -1,0 +1,198 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Byte-budget chunking and per-kind isolated compute dispatch for decoded `IFGP`
+ * colour buckets (`useGpuParametricDrain`).
+ *
+ * Splits each of the 5 geometry kinds against `device.limits.maxStorageBufferBindingSize`
+ * (using vertex/index byte budgets rather than a fixed item count so large swept disks
+ * never exceed the 128 MiB storage-binding limit), falls back to binary splitting if a
+ * dispatch still hits a storage limit, and isolates errors per kind so one failure never
+ * discards handles from the other kinds in the same colour bucket.
+ */
+
+import type {
+  DecodedGpuParametricBucket,
+  GpuDispatchHandle,
+  GpuTessellator,
+} from '@ifc-lite/renderer/gpu-tessellation';
+
+type GpuTessModule = typeof import('@ifc-lite/renderer/gpu-tessellation');
+
+const DEFAULT_MAX_STORAGE_BYTES = 128 * 1024 * 1024;
+const MAX_ITEMS_PER_DISPATCH = 2048;
+const VERTEX_BYTES = 28;
+const INDEX_BYTES = 4;
+
+export interface DispatchLimits {
+  readonly maxStorageBytes: number;
+  readonly maxItems: number;
+}
+
+export function resolveDispatchLimits(device: Pick<GPUDevice, 'limits'> | null | undefined): DispatchLimits {
+  const raw = device?.limits?.maxStorageBufferBindingSize;
+  const maxStorageBytes = typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+    ? Math.floor(Math.min(raw, DEFAULT_MAX_STORAGE_BYTES) * 0.75)
+    : Math.floor(DEFAULT_MAX_STORAGE_BYTES * 0.75);
+  return { maxStorageBytes, maxItems: MAX_ITEMS_PER_DISPATCH };
+}
+
+/** Partition `items` into contiguous slices whose cumulative estimated buffer bytes stay within `limits`. */
+export function chunkByByteBudget<T>(
+  items: readonly T[],
+  estimateBytes: (item: T) => number,
+  limits: DispatchLimits,
+): (readonly T[])[] {
+  if (items.length === 0) return [];
+  const chunks: (readonly T[])[] = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < items.length; i++) {
+    const itemBytes = Math.max(1, estimateBytes(items[i]!));
+    if (i > start && (i - start >= limits.maxItems || bytes + itemBytes > limits.maxStorageBytes)) {
+      chunks.push(items.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += itemBytes;
+  }
+  chunks.push(start === 0 ? items : items.slice(start));
+  return chunks;
+}
+
+interface PackedSummary {
+  readonly count: number;
+  readonly totalVertices: number;
+  readonly totalIndices: number;
+  readonly fallbackIndices: readonly number[];
+}
+
+function exceedsStorageLimit(packed: PackedSummary, maxStorageBytes: number): boolean {
+  return packed.totalVertices * VERTEX_BYTES > maxStorageBytes
+    || packed.totalIndices * INDEX_BYTES > maxStorageBytes;
+}
+
+/** Pack and dispatch one kind with automatic binary splitting when a packed buffer exceeds storage limits. */
+function dispatchKindWithSplit<T, P extends PackedSummary>(
+  items: readonly T[],
+  estimateBytes: (item: T) => number,
+  pack: (slice: readonly T[]) => P,
+  dispatch: (packed: P) => GpuDispatchHandle,
+  kindLabel: string,
+  limits: DispatchLimits,
+  outHandles: GpuDispatchHandle[],
+): void {
+  const runSlice = (slice: readonly T[]): void => {
+    if (slice.length === 0) return;
+    const packed = pack(slice);
+    if (packed.count > 0 && exceedsStorageLimit(packed, limits.maxStorageBytes) && slice.length > 1) {
+      const mid = Math.ceil(slice.length / 2);
+      runSlice(slice.slice(0, mid));
+      runSlice(slice.slice(mid));
+      return;
+    }
+    if (packed.fallbackIndices.length > 0) {
+      console.warn(`[useGpuParametricDrain] ${packed.fallbackIndices.length} ${kindLabel} item(s) rejected by GPU packer`);
+    }
+    if (packed.count === 0) return;
+    try {
+      outHandles.push(dispatch(packed));
+    } catch (err) {
+      if (slice.length > 1) {
+        const mid = Math.ceil(slice.length / 2);
+        runSlice(slice.slice(0, mid));
+        runSlice(slice.slice(mid));
+        return;
+      }
+      console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch threw:`, err);
+    }
+  };
+  for (const chunk of chunkByByteBudget(items, estimateBytes, limits)) {
+    try {
+      runSlice(chunk);
+    } catch (err) {
+      console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch chunk failed:`, err);
+    }
+  }
+}
+
+export function dispatchColorBucket(
+  bucket: DecodedGpuParametricBucket,
+  mod: Pick<
+    GpuTessModule,
+    | 'packParametricExtrusions'
+    | 'packArbitraryExtrusions'
+    | 'packSweptDisks'
+    | 'packRevolvedSolids'
+    | 'packSurfaceCurveSweeps'
+  >,
+  tessellator: Pick<
+    GpuTessellator,
+    | 'dispatchParametricExtrusions'
+    | 'dispatchArbitraryExtrusions'
+    | 'dispatchSweptDisks'
+    | 'dispatchRevolvedSolids'
+    | 'dispatchSurfaceCurveSweeps'
+  >,
+  limits: DispatchLimits,
+): GpuDispatchHandle[] {
+  const handles: GpuDispatchHandle[] = [];
+  if (bucket.parametric.length > 0) {
+    dispatchKindWithSplit(
+      bucket.parametric,
+      () => 256 * VERTEX_BYTES,
+      (s) => mod.packParametricExtrusions(s),
+      (p) => tessellator.dispatchParametricExtrusions(p),
+      'parametric',
+      limits,
+      handles,
+    );
+  }
+  if (bucket.arbitrary.length > 0) {
+    dispatchKindWithSplit(
+      bucket.arbitrary,
+      (it) => Math.max(16, (it.outer.length / 2) * 8) * VERTEX_BYTES,
+      (s) => mod.packArbitraryExtrusions(s),
+      (p) => tessellator.dispatchArbitraryExtrusions(p),
+      'arbitrary',
+      limits,
+      handles,
+    );
+  }
+  if (bucket.sweptDisk.length > 0) {
+    dispatchKindWithSplit(
+      bucket.sweptDisk,
+      (it) => Math.max(1, it.points.length / 3) * Math.max(3, it.segments) * (it.innerRadius ? 2 : 1) * VERTEX_BYTES,
+      (s) => mod.packSweptDisks(s),
+      (p) => tessellator.dispatchSweptDisks(p),
+      'swept-disk',
+      limits,
+      handles,
+    );
+  }
+  if (bucket.revolved.length > 0) {
+    dispatchKindWithSplit(
+      bucket.revolved,
+      (it) => Math.max(3, it.segments) * Math.max(3, it.outer.length / 2) * 4 * VERTEX_BYTES,
+      (s) => mod.packRevolvedSolids(s),
+      (p) => tessellator.dispatchRevolvedSolids(p),
+      'revolved',
+      limits,
+      handles,
+    );
+  }
+  if (bucket.surfaceSweep.length > 0) {
+    dispatchKindWithSplit(
+      bucket.surfaceSweep,
+      (it) => Math.max(2, it.points.length / 3) * Math.max(3, it.outer.length / 2) * 4 * VERTEX_BYTES,
+      (s) => mod.packSurfaceCurveSweeps(s),
+      (p) => tessellator.dispatchSurfaceCurveSweeps(p),
+      'surface-sweep',
+      limits,
+      handles,
+    );
+  }
+  return handles;
+}

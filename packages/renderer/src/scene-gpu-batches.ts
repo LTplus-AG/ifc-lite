@@ -8,53 +8,13 @@ import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-
 import { destroyGpuResources, unionOfBoxes } from './scene-geometry.js';
 import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 
-interface GpuBatchSpanMeta {
-  device: GPUDevice;
-  spans: Map<number, { indexOffset: number; indexCount: number }[]>;
-  spanBounds: ReadonlyMap<number, readonly BoundingBox[]>;
-}
+import {
+  cloneBox, deleteGpuBatchSpanMeta, getGpuBatchSpanMeta, mergeBox,
+  registerGpuBatchSpanMeta, sameBox, translateEntityInGpuBatch,
+  translateModelBoxesInGpuBatches, zeroIndexSpan,
+} from './scene-gpu-translate.js';
 
-const ZERO_INDICES = new Uint32Array(16384);
-const batchSpanMeta = new WeakMap<BatchedMesh, GpuBatchSpanMeta>();
-
-/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans and per-span analytical bounds. */
-export function registerGpuBatchSpanMeta(
-  batch: BatchedMesh,
-  device: GPUDevice,
-  spans: Map<number, { indexOffset: number; indexCount: number }[]>,
-  spanBounds: ReadonlyMap<number, readonly BoundingBox[]>,
-): void {
-  batchSpanMeta.set(batch, { device, spans, spanBounds });
-}
-
-function sameBox(a: BoundingBox, b: BoundingBox): boolean {
-  return a.min.x === b.min.x && a.min.y === b.min.y && a.min.z === b.min.z
-    && a.max.x === b.max.x && a.max.y === b.max.y && a.max.z === b.max.z;
-}
-
-function zeroIndexSpan(device: GPUDevice, buffer: GPUBuffer, indexOffset: number, indexCount: number): void {
-  let pos = indexOffset, rem = indexCount;
-  while (rem > 0) {
-    const chunk = Math.min(rem, ZERO_INDICES.length);
-    const view = chunk === ZERO_INDICES.length ? ZERO_INDICES : ZERO_INDICES.subarray(0, chunk);
-    device.queue.writeBuffer(buffer, pos * 4, view);
-    pos += chunk; rem -= chunk;
-  }
-}
-
-function mergeBox(a: BoundingBox, b: BoundingBox): BoundingBox {
-  return {
-    min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
-    max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
-  };
-}
-
-function cloneBox(b: BoundingBox, dx = 0, dy = 0, dz = 0): BoundingBox {
-  return {
-    min: { x: b.min.x + dx, y: b.min.y + dy, z: b.min.z + dz },
-    max: { x: b.max.x + dx, y: b.max.y + dy, z: b.max.z + dz },
-  };
-}
+export { getGpuBatchSpanMeta, registerGpuBatchSpanMeta };
 
 /**
  * Owns opt-in GPU-tessellated batches, their per-model entity bounds (isolated
@@ -90,7 +50,7 @@ export class SceneGpuBatches {
     }
     const distinctIds = new Set(batch.expressIds);
     if (distinctIds.size > 1) {
-      const meta = batchSpanMeta.get(batch);
+      const meta = getGpuBatchSpanMeta(batch);
       if (!meta) throw new RangeError('Multi-entity GPU BatchedMesh requires registered per-entity index spans (use createGpuTessellatedBatchedMesh)');
       for (const id of distinctIds) {
         if (!meta.spans.has(id)) {
@@ -114,7 +74,7 @@ export class SceneGpuBatches {
     translations?.registerDrawable(batch, translationModel);
     this.batches.push(batch);
     this.batchSet.add(batch);
-    const meta = batchSpanMeta.get(batch);
+    const meta = getGpuBatchSpanMeta(batch);
     const boxMap = new Map<number, BoundingBox[]>();
     for (const id of distinctIds) {
       const spanList = meta?.spanBounds.get(id);
@@ -139,18 +99,24 @@ export class SceneGpuBatches {
   }
 
   translateModelBounds(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
-    const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
-    if (dx === 0 && dy === 0 && dz === 0) return;
+    if (translateModelBoxesInGpuBatches(this.batches, modelIndex, from, to, this.batchEntityBoxes, this.cachedRaycastLayers)) {
+      this.cachedUnionBounds = null;
+    }
+  }
+
+  /** Translate one entity's GPU-tessellated spans in place (exploded levels, gizmo moves, edit cards). */
+  translateEntity(expressId: number, delta: readonly [number, number, number]): boolean {
+    if (this.batches.length === 0) return false;
     let moved = false;
     for (const b of this.batches) {
-      if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
-      const map = this.batchEntityBoxes.get(b);
-      if (!map) continue;
-      for (const [id, list] of map) map.set(id, list.map((box) => cloneBox(box, dx, dy, dz)));
-      this.cachedRaycastLayers.delete(b);
-      moved = true;
+      if (translateEntityInGpuBatch(b, expressId, delta, this.batchEntityBoxes, this.cachedRaycastLayers)) {
+        moved = true;
+      }
     }
-    if (moved) this.cachedUnionBounds = null;
+    if (moved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) {
+      this.cachedUnionBounds = null;
+    }
+    return moved;
   }
 
   removeEntity(expressId: number, translations?: ModelTranslations): boolean {
@@ -175,12 +141,12 @@ export class SceneGpuBatches {
       }
       if (nextIds.length === 0) {
         destroyGpuResources(b);
-        batchSpanMeta.delete(b);
+        deleteGpuBatchSpanMeta(b);
         this.batchEntityBoxes.delete(b);
         this.batches.splice(i, 1);
         this.batchSet.delete(b);
       } else {
-        const meta = batchSpanMeta.get(b);
+        const meta = getGpuBatchSpanMeta(b);
         if (meta) {
           const spans = meta.spans.get(expressId);
           if (spans) {
@@ -372,10 +338,48 @@ export class SceneGpuBatches {
     }
   }
 
+  getBatches(): readonly BatchedMesh[] {
+    return [...this.batches];
+  }
+
+  getEntityIds(): number[] {
+    const ids = new Set<number>();
+    this.appendExpressIds(ids);
+    return Array.from(ids);
+  }
+
+  getEntityBoundsForModel(expressId: number, modelIndex?: number): BoundingBox | null {
+    if (modelIndex === undefined) return this.mergeEntityBounds(expressId, null);
+    let acc: BoundingBox | null = null;
+    for (const b of this.batches) {
+      if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
+      const list = this.batchEntityBoxes.get(b)?.get(expressId);
+      if (!list) continue;
+      for (const box of list) acc = acc ? mergeBox(acc, box) : cloneBox(box);
+    }
+    return acc;
+  }
+
+  removeModel(modelIndex: number): boolean {
+    let removed = false;
+    for (let i = this.batches.length - 1; i >= 0; i--) {
+      const b = this.batches[i]!;
+      if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
+      destroyGpuResources(b);
+      deleteGpuBatchSpanMeta(b);
+      this.batchEntityBoxes.delete(b);
+      this.batches.splice(i, 1);
+      this.batchSet.delete(b);
+      removed = true;
+    }
+    if (removed) this.invalidateCache();
+    return removed;
+  }
+
   clear(): void {
     for (const b of this.batches) {
       destroyGpuResources(b);
-      batchSpanMeta.delete(b);
+      deleteGpuBatchSpanMeta(b);
     }
     this.batches = [];
     this.batchSet.clear();

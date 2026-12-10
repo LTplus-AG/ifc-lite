@@ -23,6 +23,7 @@ import type { Picker } from './picker.js';
 import type { RenderPipeline } from './pipeline.js';
 import { PickingManager } from './picking-manager.js';
 import { Renderer } from './renderer.js';
+import { Scene } from './scene.js';
 import type { BatchedMesh } from './types.js';
 
 function makeBoxPackedMesh(
@@ -1040,6 +1041,181 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       }
       assert.throws(() => new GpuTessellator(makeDevice({ maxBind: 16 }).dev).dispatchSweptDisks(dBatch), RangeError);
       assert.equal(liveBuffers, 0);
+    } finally {
+      (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
+      (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;
+    }
+  });
+
+  it('decodes IFGP v1 binary blobs across all 5 kinds, splits lane pages, preserves & translates GPU batches, and supports readback', async () => {
+    assert.equal(typeof gpuTess.decodeGpuParametricBlob, 'function');
+    assert.equal(typeof gpuTess.readbackGpuBatchesAsMeshData, 'function');
+    const chunks: ArrayBuffer[] = [];
+    const header = new ArrayBuffer(12);
+    const hdv = new DataView(header);
+    hdv.setUint32(0, 0x5047_4649, true); // literal "IFGP"
+    hdv.setUint32(4, 1, true); // literal IFGP v1
+    hdv.setUint32(8, 7, true);
+    chunks.push(header);
+    const pushItem = (kind: number, entityId: number, color: [number, number, number, number], tr: readonly number[], payload: ArrayBuffer) => {
+      const ih = new ArrayBuffer(124);
+      const dv = new DataView(ih);
+      dv.setUint32(0, kind, true); dv.setUint32(4, entityId, true);
+      for (let i = 0; i < 4; i++) dv.setFloat32(8 + i * 4, color[i]!, true);
+      for (let i = 0; i < 12; i++) dv.setFloat64(24 + i * 8, tr[i]!, true);
+      dv.setUint32(120, payload.byteLength, true);
+      chunks.push(ih, payload);
+    };
+    const idTr = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    // Kind 0: parametric extrusion (two distinct 2^24 lane pages)
+    const p0 = new ArrayBuffer(40);
+    const dv0 = new DataView(p0);
+    dv0.setUint32(0, ParametricProfileKind.Rectangle, true); dv0.setFloat32(4, 3, true);
+    dv0.setFloat32(8, 2, true); dv0.setFloat32(12, 1, true);
+    pushItem(0, 10, [0.8, 0.2, 0.1, 1], [1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 5], p0);
+    pushItem(0, (1 << 24) + 5, [0.8, 0.2, 0.1, 1], idTr, p0);
+    // Kind 1: arbitrary extrusion with f64 outer (4 pts) + 1 f64 hole (3 pts)
+    const p1 = new ArrayBuffer(16 + 4 + (4 + 3) * 16);
+    const dv1 = new DataView(p1);
+    dv1.setFloat32(0, 2.5, true); dv1.setUint32(4, 1, true); dv1.setUint32(8, 4, true); dv1.setUint32(12, 1, true);
+    dv1.setUint32(16, 3, true);
+    [0, 0, 4, 0, 4, 4, 0, 4, 1, 1, 2, 1, 1, 2].forEach((v, i) => dv1.setFloat64(20 + i * 8, v, true));
+    pushItem(1, 11, [0.8, 0.2, 0.1, 1], idTr, p1);
+    // Kind 2: swept disk with precomputed u/v axes (2 stations)
+    const p2 = new ArrayBuffer(20 + 2 * 12 * 3);
+    const dv2 = new DataView(p2);
+    dv2.setFloat32(0, 0.2, true); dv2.setFloat32(4, 0.1, true); dv2.setUint32(8, 12, true);
+    dv2.setUint32(12, 2, true); dv2.setUint32(16, 2, true);
+    [0, 0, 0, 0, 0, 5, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0].forEach((v, i) => dv2.setFloat32(20 + i * 4, v, true));
+    pushItem(2, 12, [0.8, 0.2, 0.1, 1], idTr, p2);
+    // Kind 3: revolved solid with f32 outer (4 pts) + 1 hole (3 pts)
+    const p3 = new ArrayBuffer(44 + 4 + (4 + 3) * 8);
+    const dv3 = new DataView(p3);
+    [0, 0, 0, 0, 1, 0].forEach((v, i) => dv3.setFloat32(i * 4, v, true));
+    dv3.setFloat32(24, Math.PI / 2, true); dv3.setUint32(28, 12, true); dv3.setUint32(32, 0, true);
+    dv3.setUint32(36, 4, true); dv3.setUint32(40, 1, true); dv3.setUint32(44, 3, true);
+    [1, 0, 3, 0, 3, 2, 1, 2, 1.5, 0.5, 2.5, 0.5, 1.5, 1.5].forEach((v, i) => dv3.setFloat32(48 + i * 4, v, true));
+    pushItem(3, 13, [0.8, 0.2, 0.1, 1], idTr, p3);
+    // Kind 4: surface-curve sweep with f32 outer (4 pts) + 1 hole (3 pts) + 2 stations with precomputed axes
+    const p4 = new ArrayBuffer(16 + 4 + (4 + 3) * 8 + 2 * 12 * 3);
+    const dv4 = new DataView(p4);
+    dv4.setUint32(0, 2, true); dv4.setUint32(4, 4, true); dv4.setUint32(8, 1, true); dv4.setUint32(12, 2, true);
+    dv4.setUint32(16, 3, true);
+    [0, 0, 2, 0, 2, 2, 0, 2, 0.5, 0.5, 1.5, 0.5, 0.5, 1.5].forEach((v, i) => dv4.setFloat32(20 + i * 4, v, true));
+    [0, 0, 0, 0, 0, 3, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0].forEach((v, i) => dv4.setFloat32(20 + 14 * 4 + i * 4, v, true));
+    pushItem(4, 14, [0.8, 0.2, 0.1, 1], idTr, p4);
+    // Unknown kind 99 with distinct color must NOT create an empty bucket
+    pushItem(99, 15, [0.1, 0.9, 0.1, 1], idTr, new ArrayBuffer(4));
+
+    const totalLen = chunks.reduce((s, c) => s + c.byteLength, 0);
+    const blob = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const c of chunks) { blob.set(new Uint8Array(c), pos); pos += c.byteLength; }
+
+    const decoded = gpuTess.decodeGpuParametricBlob(blob, { entityIdBias: 100 });
+    assert.equal(decoded.length, 2, 'distinct 2^24 lane pages split into separate buckets; unknown kind creates no bucket');
+    assert.equal(decoded[0]!.parametric[0]!.entityId, 110);
+    // Z-up (1,2,5) -> Y-up (1, 5, -2) without pre-packing lift distortion.
+    assert.deepEqual([decoded[0]!.parametric[0]!.transform[3], decoded[0]!.parametric[0]!.transform[7], decoded[0]!.parametric[0]!.transform[11]], [1, 5, -2]);
+    assert.equal(decoded[0]!.arbitrary.length, 1);
+    assert.equal(decoded[0]!.arbitrary[0]!.holes?.length, 1);
+    assert.equal(decoded[0]!.sweptDisk.length, 1);
+    assert.equal(decoded[0]!.sweptDisk[0]!.uAxes?.length, 6);
+    assert.equal(decoded[0]!.revolved.length, 1);
+    assert.equal(decoded[0]!.revolved[0]!.holes?.length, 1);
+    assert.equal(decoded[0]!.surfaceSweep.length, 1);
+    assert.equal(decoded[0]!.surfaceSweep[0]!.holes?.length, 1);
+    assert.equal(decoded[0]!.surfaceSweep[0]!.uAxes?.length, 6);
+    assert.equal(decoded[1]!.parametric[0]!.entityId, (1 << 24) + 105);
+    assert.deepEqual(gpuTess.decodeGpuParametricBlob(new Uint8Array(4)), []);
+
+    // Verify Scene.clearFlatGeometry preserves GPU batches (P0 reshape safety), while removeGpuTessellatedModel & clear() tear them down;
+    // also verify model-scoped getGpuTessellatedEntityBounds isolates overlapping-id collab models.
+    const scene = new Scene();
+    let destroyed = 0;
+    const mkBatch = (eid: number, modelIndex: number, minX: number) => ({
+      id: 0, colorKey: 'k', color: [1, 1, 1, 1] as [number, number, number, number],
+      vertexBuffer: { destroy() { destroyed++; } } as unknown as GPUBuffer,
+      indexBuffer: { destroy() { destroyed++; } } as unknown as GPUBuffer,
+      indexCount: 3, expressIds: [eid], modelIndices: [modelIndex],
+      bindGroup: {} as GPUBindGroup, bounds: { min: [minX, 0, 0] as [number, number, number], max: [minX + 1, 1, 1] as [number, number, number] },
+    });
+    scene.addGpuTessellatedBatch(mkBatch(10, 0, 0));
+    scene.addGpuTessellatedBatch(mkBatch(10, 1, 50));
+    scene.addGpuTessellatedBatch(mkBatch(20, 1, 60));
+    scene.clearFlatGeometry();
+    assert.equal(scene.hasGpuTessellatedBatches(), true, 'flat reshape must preserve surviving GPU-tessellated batches');
+    assert.equal(destroyed, 0);
+    assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.x, 0);
+    assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.x, 50);
+    assert.equal(scene.translateMeshesForEntity(20, [0, 5, 0]), true, 'exploded/gizmo move must translate GPU-tessellated entity');
+    assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.min.y, 5);
+    assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.max.y, 6);
+    assert.equal(scene.translateMeshesForEntity(9999, [0, 5, 0]), false);
+    assert.deepEqual(scene.getGpuTessellatedEntityIds().sort((a, b) => a - b), [10, 20]);
+    assert.equal(scene.removeGpuTessellatedModel(1), true);
+    assert.equal(scene.removeGpuTessellatedModel(1), false);
+    assert.equal(destroyed, 4);
+    assert.deepEqual(scene.getGpuTessellatedEntityIds(), [10]);
+    scene.clear();
+    assert.equal(scene.hasGpuTessellatedBatches(), false);
+    assert.equal(destroyed, 6);
+
+    // Verify readbackGpuBatchesAsMeshData compacts live vertices, skips degenerate tris, honors modelIndices/origin, and destroys staging buffers.
+    const prevUsage = (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage;
+    const prevMap = (globalThis as { GPUMapMode?: unknown }).GPUMapMode;
+    (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = { COPY_DST: 8, MAP_READ: 1 };
+    (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
+    try {
+      // 3 vertices (each 7 f32 words: px,py,pz,nx,ny,nz,id) + 1 valid tri + 1 degenerate tri
+      const vData = new Float32Array([
+        0, 0, 0, 0, 1, 0, 10,
+        1, 0, 0, 0, 1, 0, 10,
+        0, 0, 1, 0, 1, 0, 10,
+      ]);
+      const iData = new Uint32Array([0, 1, 2, 0, 0, 0]);
+      const bufData = new WeakMap<GPUBuffer, Uint8Array>();
+      const vGpu = { size: vData.byteLength, destroy() {} } as unknown as GPUBuffer;
+      const iGpu = { size: iData.byteLength, destroy() {} } as unknown as GPUBuffer;
+      bufData.set(vGpu, new Uint8Array(vData.buffer));
+      bufData.set(iGpu, new Uint8Array(iData.buffer));
+      let stageLive = 0;
+      const mockDev = {
+        createBuffer: ({ size }: { size: number }) => {
+          stageLive++;
+          const mem = new Uint8Array(size);
+          let alive = true;
+          const b = {
+            size,
+            mapAsync: async () => {},
+            getMappedRange: () => mem.buffer,
+            unmap: () => {},
+            destroy: () => { if (alive) { alive = false; stageLive--; } },
+          } as unknown as GPUBuffer;
+          bufData.set(b, mem);
+          return b;
+        },
+        createCommandEncoder: () => ({
+          copyBufferToBuffer: (src: GPUBuffer, sOff: number, dst: GPUBuffer, dOff: number, len: number) => {
+            bufData.get(dst)!.set(bufData.get(src)!.subarray(sOff, sOff + len), dOff);
+          },
+          finish: () => ({}),
+        }),
+        queue: { submit: () => {} },
+      } as unknown as GPUDevice;
+      const rbBatch = {
+        id: 1, colorKey: 'k', color: [0.5, 0.6, 0.7, 1] as [number, number, number, number],
+        vertexBuffer: vGpu, indexBuffer: iGpu, indexCount: 6, expressIds: [10], modelIndices: [2],
+        origin: [5, 6, 7] as [number, number, number], bindGroup: {} as GPUBindGroup,
+      };
+      const meshes = await gpuTess.readbackGpuBatchesAsMeshData(mockDev, [rbBatch], { modelIndices: new Set([2]) });
+      assert.equal(stageLive, 0, 'staging buffers destroyed in finally');
+      assert.equal(meshes.length, 1);
+      assert.equal(meshes[0]!.expressId, 10);
+      assert.equal(meshes[0]!.modelIndex, 2);
+      assert.deepEqual(Array.from(meshes[0]!.indices), [0, 1, 2], 'degenerate triangle stripped');
+      assert.deepEqual(meshes[0]!.origin, [5, 6, 7]);
+      assert.deepEqual(await gpuTess.readbackGpuBatchesAsMeshData(mockDev, [rbBatch], { modelIndices: new Set([99]) }), []);
     } finally {
       (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
       (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;

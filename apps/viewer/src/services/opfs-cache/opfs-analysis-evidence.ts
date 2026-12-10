@@ -38,6 +38,7 @@ export function packAnalysisEvidence(meshes: readonly MeshData[], instanced: Ins
       row = { expressId: mesh.expressId };
       flat.set(mesh.expressId, row);
     }
+    // Preserve the first defined whole-entity hash, matching buildEntityFingerprints.
     row.geometryHash ??= mesh.geometryHash;
     if (mesh.geometryAabb && row.geometryAabb !== mesh.geometryAabb) {
       row.geometryAabb = row.geometryAabb ? AABBUtils.union(row.geometryAabb, mesh.geometryAabb) : mesh.geometryAabb;

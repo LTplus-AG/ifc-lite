@@ -1010,7 +1010,7 @@ describe('buildEntityFingerprints - placement of a geometry-less product', () =>
   });
 });
 
-it('#12980 compares cached flat and instanced evidence without loading triangles', async () => {
+it('#12980 matches resident multi-piece and instanced fingerprints after an OPFS metadata round trip', async () => {
   const { encodeOpfsMeta, decodeOpfsMeta } = await import('@/services/opfs-cache/opfs-meta-codec');
   const { restoreInstancedEvidence } = await import('@/services/opfs-cache/opfs-analysis-evidence');
   const store = await storeFromStep([
@@ -1020,30 +1020,40 @@ it('#12980 compares cached flat and instanced evidence without loading triangles
   const box: EntityWorldAabb = { min: [500000, 20, 3000000], max: [500003.25, 23, 3000001.5] };
   const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 1 } };
   const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
-  const flat = [{ ...meshes(1, 0n)[0], geometryAabb: box, geometryVolume: 3.125 }];
+  const otherBox: EntityWorldAabb = { min: [500004, 19, 3000002], max: [500006, 21, 3000004] };
+  const flat: MeshData[] = [
+    { ...meshes(1, 0n)[0], geometryHash: undefined },
+    { ...meshes(1, 0n)[0], geometryAabb: box, geometryVolume: 3.125 },
+    { ...meshes(1, 9n)[0], geometryAabb: otherBox, geometryVolume: 3.125 },
+  ];
   const instanced = {
     instancedGeometryHashes: new Map([[2, (1n << 63n) + 7n]]),
     instancedGeometryAabbs: new Map([[2, box]]),
     instancedGeometryVolumes: new Map([[2, 2.5]]),
   };
-  const buffer = encodeOpfsMeta(store, { totalVertices: 3, totalTriangles: 1, meshCount: 1, maxExpressId: 2, coordinateInfo },
+  const buffer = encodeOpfsMeta(store, { totalVertices: 3, totalTriangles: 1, meshCount: flat.length, maxExpressId: 2, coordinateInfo },
     { analysis: { meshes: flat, instanced } });
   const restored = decodeOpfsMeta(buffer, store.source, () => undefined);
   assert.ok(restored?.analysis);
   const cold = await buildEntityFingerprints({ modelId: 'm', store, meshes: flat, ...instanced, idOffset: 0 });
-  const warm = await buildEntityFingerprints({ modelId: 'm', store, meshes: [], cachedFlatGeometry: restored.analysis.flat, ...restoreInstancedEvidence(restored.analysis.instanced), idOffset: 0 });
+  const warm = await buildEntityFingerprints({
+    modelId: 'm', store: restored.dataStore, meshes: [], cachedFlatGeometry: restored.analysis.flat,
+    ...restoreInstancedEvidence(restored.analysis.instanced), idOffset: 0,
+  });
   assert.deepStrictEqual(warm, cold);
   assert.deepStrictEqual(warm.map(entity => entity.geometryHash), [0n, (1n << 63n) + 7n]);
+  assert.deepStrictEqual(warm[0].aabb, { min: [500000, 19, 3000000], max: [500006, 23, 3000004] });
+  assert.equal(warm[0].volume, 3.125);
   assert.equal(hasGeometryHashes(warm), true);
 
   // The snapshot stores source IDs. Live geometry and fingerprint refs use
   // the assigned renderer IDs when that same source has a federation offset.
   const federated = { modelId: 'm', store, idOffset: 1_000_000 };
   const federatedCold = await buildEntityFingerprints({
-    ...federated, meshes: [{ ...flat[0], expressId: 1_000_001 }],
+    ...federated, meshes: flat.map(piece => ({ ...piece, expressId: 1_000_001 })),
   });
   const federatedWarm = await buildEntityFingerprints({
-    ...federated, meshes: [], cachedFlatGeometry: restored.analysis.flat,
+    ...federated, store: restored.dataStore, meshes: [], cachedFlatGeometry: restored.analysis.flat,
   });
   assert.deepStrictEqual(federatedWarm, federatedCold);
   assert.deepStrictEqual(federatedWarm.find(entity => entity.geometryHash === 0n)?.ref,

@@ -246,6 +246,54 @@ test('#12980 opening a file retries a failed welcome-screen viewport', async ({ 
   }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
 });
 
+test('#12980 opening a file recreates a prewarm viewport after device recovery fails', async ({ page }) => {
+  test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
+  await page.addInitScript(() => {
+    const adapter = (globalThis as { GPUAdapter?: {
+      prototype: { requestDevice(...args: unknown[]): Promise<{ destroy(): void }> };
+    } }).GPUAdapter;
+    if (!adapter) throw new Error('WebGPU adapter is unavailable');
+    const nativeRequest = adapter.prototype.requestDevice;
+    let first = true;
+    let blockRecoveryDevices = false;
+    window.addEventListener('test-allow-new-device', () => { blockRecoveryDevices = false; }, { once: true });
+    adapter.prototype.requestDevice = async function (this: unknown, ...args: unknown[]) {
+      if (blockRecoveryDevices) {
+        throw new DOMException('Fixture rejected a recovery device', 'OperationError');
+      }
+      const device = await nativeRequest.apply(this, args);
+      if (first) {
+        first = false;
+        const lost = new Promise<{ reason: string; message: string }>((resolveLoss) => {
+          window.addEventListener('test-lose-prewarm-device', () => {
+            blockRecoveryDevices = true;
+            device.destroy();
+            resolveLoss({ reason: 'unknown', message: 'Fixture lost the prewarm device' });
+          }, { once: true });
+        });
+        Object.defineProperty(device, 'lost', { value: lost });
+      }
+      return device;
+    };
+  });
+  await page.goto('/?perfTrace=1&perf.opfsCache=0');
+  await page.waitForFunction(() => {
+    const store = (globalThis as Record<string, any>).__ifc_lite_viewer_store__;
+    return !!store?.getState().cameraCallbacks?.getViewpoint?.();
+  }, null, { timeout: LOAD_TIMEOUT_MS });
+  const canvas = page.locator('canvas[data-viewport="main"]');
+  await expect(canvas).toHaveCount(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
+  await expect(canvas).toHaveCount(0, { timeout: 10_000 });
+  await page.evaluate(() => window.dispatchEvent(new Event('test-allow-new-device')));
+  await openFixture(page, WARM_UP_FIXTURE);
+  await expect(canvas).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const frame = (globalThis as Record<string, any>).__ifc_lite_render_frame__?.();
+    return frame?.batchesDrawn ?? 0;
+  }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
+});
+
 
 test('#12980 a cached georeferenced IFC renders in World View', async ({ context }) => {
   const authored = 'tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc';

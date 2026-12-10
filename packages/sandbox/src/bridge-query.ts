@@ -6,7 +6,7 @@
  * Bridge schema — bim.query namespace methods.
  */
 
-import type { EntityData, EntityRef } from '@ifc-lite/sdk';
+import type { EntityData } from '@ifc-lite/sdk';
 import type { NamespaceSchema } from './bridge-schema.js';
 import { withAliases, toRef, mapNamedProperties } from './bridge-helpers.js';
 

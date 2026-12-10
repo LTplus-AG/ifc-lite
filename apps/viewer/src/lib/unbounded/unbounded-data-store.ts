@@ -177,6 +177,7 @@ export class UnboundedDataStore implements IfcDataStore {
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
   isEntitySetsTruncated(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.setsTruncated); }
+  hasOmittedPredefinedSets(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.predefinedSetsOmitted); }
 
   /** Track active panel selection so an oversized entry stays readable until selection moves away. */
   setActiveEntity(expressId: number | null): void {
@@ -345,7 +346,7 @@ export class UnboundedDataStore implements IfcDataStore {
     const directTypePsetIds = extractDirectTypePropertySetIds(rec, this.schemaVersion);
     const ownPsetIds = directTypePsetIds.length > 0 ? Array.from(new Set([...psetIds, ...directTypePsetIds])) : psetIds;
 
-    const { propertySets, quantitySets, setsTruncated } = await hydrateEntitySets(
+    const { propertySets, quantitySets, setsTruncated, predefinedSetsOmitted } = await hydrateEntitySets(
       ownPsetIds,
       typeIds,
       (ids, maxBytes) => this.fetchStepRecordsBatchBudgeted(ids, maxBytes),
@@ -355,6 +356,7 @@ export class UnboundedDataStore implements IfcDataStore {
     const entry: HydratedEntry = {
       entity, propertySets, quantitySets, approxBytes,
       ...(setsTruncated ? { setsTruncated } : {}),
+      ...(predefinedSetsOmitted ? { predefinedSetsOmitted } : {}),
     };
 
     if (this.hydrationGeneration !== gen) return entry;

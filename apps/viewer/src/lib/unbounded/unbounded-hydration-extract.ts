@@ -181,6 +181,8 @@ export interface HydratedEntry {
   approxBytes: number;
   /** True when working-memory byte budget or definition/child caps truncated set hydration. */
   setsTruncated?: true;
+  /** True when referenced predefined/unsupported set definitions (e.g. IfcDoorLiningProperties) were omitted (#13194). */
+  predefinedSetsOmitted?: true;
 }
 
 export function decodeEntitySummary(
@@ -278,7 +280,7 @@ export async function hydrateEntitySets(
   typeIds: readonly number[],
   fetchBatch: (ids: readonly number[], maxBytes: number) => Promise<BudgetedRecordBatchResult>,
   maxBatchBytes = MAX_HYDRATION_BATCH_BYTES,
-): Promise<{ propertySets: PropertySet[]; quantitySets: QuantitySet[]; setsTruncated?: true }> {
+): Promise<{ propertySets: PropertySet[]; quantitySets: QuantitySet[]; setsTruncated?: true; predefinedSetsOmitted?: true }> {
   let remainingBytes = maxBatchBytes;
   let truncated = false;
   const fetchBounded = async (ids: readonly number[]): Promise<Map<number, DecodedStepRecord>> => {
@@ -351,11 +353,12 @@ export async function hydrateEntitySets(
   const caches: DecodedChildCaches = { props: new Map(), qtys: new Map() };
   const own = extractSetsFromRecords(ownDefIds, defRecs, childRecs, unitRecs, caches);
   const inherited = extractSetsFromRecords(inheritedDefIds, defRecs, childRecs, unitRecs, caches);
-  if (own.omitted || inherited.omitted) truncated = true;
+  const predefinedSetsOmitted = own.omitted || inherited.omitted;
   return {
     propertySets: mergeInheritedPropertySets(own.propertySets, inherited.propertySets),
     quantitySets: mergeInheritedQuantitySets(own.quantitySets, inherited.quantitySets),
     ...(truncated ? { setsTruncated: true as const } : {}),
+    ...(predefinedSetsOmitted ? { predefinedSetsOmitted: true as const } : {}),
   };
 }
 

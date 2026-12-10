@@ -5,7 +5,7 @@
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import { isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
+import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
@@ -1083,6 +1083,7 @@ export function PropertiesPanel() {
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
   const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
+  const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -1128,6 +1129,11 @@ export function PropertiesPanel() {
       {unboundedSetsTruncated && (
         <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
           {t('properties.panel.setsTruncatedNotice')}
+        </output>
+      )}
+      {unboundedPredefinedOmitted && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.predefinedSetsOmittedNotice')}
         </output>
       )}
 

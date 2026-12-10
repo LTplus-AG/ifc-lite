@@ -22,6 +22,7 @@ export interface AsyncHydratingDataStore {
   hydrateEntityAsync(expressId: number): Promise<unknown>;
   isEntityHydrated?: (expressId: number) => boolean;
   isEntitySetsTruncated?: (expressId: number) => boolean;
+  hasOmittedPredefinedSets?: (expressId: number) => boolean;
   onHydrationChange?: (listener: (event?: HydrationChangeEvent) => void) => () => void;
   setActiveEntity?: (expressId: number | null) => void;
 }
@@ -35,6 +36,11 @@ export function isAsyncHydratingDataStore(value: unknown): value is AsyncHydrati
 export function isUnboundedSetsTruncated(dataStore: unknown, expressId: number | null | undefined): boolean {
   if (!expressId || !isAsyncHydratingDataStore(dataStore)) return false;
   return Boolean(dataStore.isEntitySetsTruncated?.(expressId));
+}
+
+export function hasUnboundedOmittedPredefinedSets(dataStore: unknown, expressId: number | null | undefined): boolean {
+  if (!expressId || !isAsyncHydratingDataStore(dataStore)) return false;
+  return Boolean(dataStore.hasOmittedPredefinedSets?.(expressId));
 }
 
 export function useUnboundedEntityHydration(

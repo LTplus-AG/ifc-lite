@@ -42,10 +42,12 @@ interface MockHydrationEvent {
 interface MockAsyncStore extends IfcDataStore {
   hydrateEntityAsync: (expressId: number) => Promise<unknown>;
   isEntitySetsTruncated: (expressId: number) => boolean;
+  hasOmittedPredefinedSets: (expressId: number) => boolean;
   onHydrationChange: (listener: (event?: MockHydrationEvent) => void) => () => void;
   setServerState: (ready: boolean) => void;
   setRejectNextHydrate: (reject: boolean) => void;
   setSetsTruncated: (truncated: boolean) => void;
+  setPredefinedSetsOmitted: (omitted: boolean) => void;
   emit: (event: MockHydrationEvent) => void;
   hydrateCalls: number[];
 }
@@ -60,6 +62,7 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
   let hydrated = false;
   let rejectNext = false;
   let setsTruncated = false;
+  let predefinedSetsOmitted = false;
   let hydratedPsets: PropertySet[] = [];
   const listeners = new Set<(event?: MockHydrationEvent) => void>();
   const hydrateCalls: number[] = [];
@@ -103,6 +106,7 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
     getQuantities: (): QuantitySet[] => [],
     hydrateCalls,
     isEntitySetsTruncated: (id: number) => hydrated && id === expressId && setsTruncated,
+    hasOmittedPredefinedSets: (id: number) => hydrated && id === expressId && predefinedSetsOmitted,
     setServerState: (ready: boolean) => {
       indexReady = ready;
       hydrated = false;
@@ -111,6 +115,7 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
     },
     setRejectNextHydrate: (reject: boolean) => { rejectNext = reject; },
     setSetsTruncated: (truncated: boolean) => { setsTruncated = truncated; },
+    setPredefinedSetsOmitted: (omitted: boolean) => { predefinedSetsOmitted = omitted; },
     emit,
     onHydrationChange: (listener) => {
       listeners.add(listener);
@@ -229,7 +234,12 @@ describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
     assert.match(
       container.textContent ?? '',
       /exceeded the streaming memory limit/i,
-      'PropertiesPanel must show an incomplete-data notice when setsTruncated is true',
+      'PropertiesPanel must show the memory-limit notice when setsTruncated is true',
+    );
+    assert.doesNotMatch(
+      container.textContent ?? '',
+      /predefined property sets are omitted/i,
+      'memory-limit truncation alone must not show the predefined-sets-omitted notice',
     );
 
     // Invalidate and fail the follow-up hydration: stale memoized Pset_WallCommon must clear rather than linger.
@@ -294,6 +304,30 @@ describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
       container.textContent ?? '',
       /Pour Wall 52G/,
       'GlobalId-linked schedule task must appear as soon as async hydration delivers the GlobalId',
+    );
+  });
+
+  it('distinguishes omitted predefined sets from streaming memory-limit truncation in PropertiesPanel (#13194)', async () => {
+    const DOOR_TYPE_ID = 9221;
+    const store = createMockAsyncStore(DOOR_TYPE_ID);
+    store.setPredefinedSetsOmitted(true);
+    seedFederatedStore('unbounded-5', store, DOOR_TYPE_ID);
+
+    const container = render(<PropertiesPanel />);
+    await settle();
+    store.setServerState(true);
+    await settle();
+
+    assert.match(container.textContent ?? '', /Pset_WallCommon/);
+    assert.match(
+      container.textContent ?? '',
+      /predefined property sets are omitted/i,
+      'PropertiesPanel must show the predefined-sets-omitted notice when predefinedSetsOmitted is true',
+    );
+    assert.doesNotMatch(
+      container.textContent ?? '',
+      /exceeded the streaming memory limit/i,
+      'omitting an unsupported predefined set must NOT claim the streaming memory limit was exceeded',
     );
   });
 });

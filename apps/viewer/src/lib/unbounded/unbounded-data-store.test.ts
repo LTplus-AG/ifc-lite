@@ -878,13 +878,16 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.equal(typePset.properties.find((p) => p.name === 'IsExternal')?.value, true);
     assert.equal(store.properties.getForEntity(9210).find((p) => p.name === 'Pset_WallCommon')?.properties.length, 2);
     assert.equal(store.isEntitySetsTruncated(9210), false);
+    assert.equal(store.hasOmittedPredefinedSets(9210), false);
 
     // Regression (#13194): predefined sets (e.g. IfcDoorLiningProperties) on a type keep ordinary
-    // sets intact and mark setsTruncated rather than silently omitting them.
+    // sets intact and mark predefinedSetsOmitted (NOT memory-limit setsTruncated).
     const doorTypeHydrated = await store.hydrateEntityAsync(9221);
     assert.equal(doorTypeHydrated?.propertySets.find((p) => p.name === 'Pset_WallCommon')?.properties.length, 2);
-    assert.equal(doorTypeHydrated?.setsTruncated, true);
-    assert.equal(store.isEntitySetsTruncated(9221), true);
+    assert.equal(doorTypeHydrated?.predefinedSetsOmitted, true);
+    assert.equal(store.hasOmittedPredefinedSets(9221), true);
+    assert.equal(doorTypeHydrated?.setsTruncated, undefined, 'predefined set omission must not report memory-limit truncation');
+    assert.equal(store.isEntitySetsTruncated(9221), false);
     assert.equal(store.entities.getGlobalId(9001), wallGuid);
 
     // Regression (#13194): GUID lookup verifies exact GlobalId against colliding candidates & rejects non-matching 22-char GUIDs.
@@ -1005,6 +1008,8 @@ describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #1
     assert.ok(capped);
     assert.equal(capped.setsTruncated, true, 'cumulative batch byte cap must explicitly flag setsTruncated');
     assert.equal(capStore.isEntitySetsTruncated(3001), true);
+    assert.equal(capped.predefinedSetsOmitted, undefined);
+    assert.equal(capStore.hasOmittedPredefinedSets(3001), false);
     assert.ok((capped.propertySets[0]?.properties.length ?? 0) < 12, 'must stop collecting child records before exceeding 8 MiB working cap');
     assert.ok(capFile.sliceCalls - slicesBefore < 12, 'must stop slicing additional blocks once working-memory byte cap is reached');
 

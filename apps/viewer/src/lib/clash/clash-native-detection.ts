@@ -91,7 +91,21 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       const current = useViewerStore.getState();
       // Presets as they were when the run STARTED: an edit during the run must not relabel its findings.
       // The user's exclusion rules as they apply to this result now. Built off this tick (see the module).
-      void notifyClashRunComplete(res, { models: current.models, exclusionRules: current.clashExclusions, reviews: current.clashReviews, ...hostInputs });
+      const exclDesc = Object.getOwnPropertyDescriptor(hostInputs, 'exclusions');
+      const ctx: ClashRunHostContext = {
+        models: current.models,
+        exclusionRules: current.clashExclusions,
+        reviews: current.clashReviews,
+        exclusions: exclDesc?.get ? new Set<string>() : hostInputs.exclusions,
+        tagInputs: hostInputs.tagInputs,
+        presets: hostInputs.presets,
+        rules: hostInputs.rules,
+        elementTypes: hostInputs.elementTypes,
+      };
+      if (exclDesc?.get) {
+        Object.defineProperty(ctx, 'exclusions', { enumerable: true, configurable: true, get: exclDesc.get });
+      }
+      void notifyClashRunComplete(res, ctx);
     }
     return published;
   };

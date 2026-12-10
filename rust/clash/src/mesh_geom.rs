@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use crate::aabb::Aabb;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::bvh::Bvh;
 use crate::bvh::{js_max, js_min};
 use crate::tri_bvh::TriBvh;
@@ -47,7 +47,7 @@ pub(crate) fn instanced_world_vertex_f32(
 
 pub(crate) enum MeshGeom {
     /// Owned `f64` buffers (used by native unit tests with non-`f32` literal coordinates).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     OwnedF64 {
         positions: Vec<f64>,
         indices: Vec<u32>,
@@ -73,7 +73,7 @@ pub(crate) enum MeshGeom {
 }
 
 pub(crate) enum MeshBvh {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     Wide(Bvh),
     Compact(TriBvh),
 }
@@ -131,7 +131,7 @@ pub(crate) fn sanitize_indices(src: &[u32], vertex_count: usize) -> (Option<Vec<
     (Some(clean), count)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[inline]
 pub(crate) fn vertex_f64(positions: &[f64], i: u32) -> Vec3 {
     let o = (i as usize) * 3;

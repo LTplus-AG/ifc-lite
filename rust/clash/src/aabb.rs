@@ -96,8 +96,7 @@ impl FiniteAabbAcc {
     #[inline]
     pub fn push(&mut self, v: Vec3) {
         self.any = true;
-        for axis in 0..3 {
-            let c = v[axis];
+        for (axis, &c) in v.iter().enumerate() {
             if !c.is_finite() { continue; }
             if c < self.min[axis] { self.min[axis] = c; }
             if c > self.max[axis] { self.max[axis] = c; }

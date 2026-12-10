@@ -14,10 +14,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::aabb::Aabb;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::bvh::Bvh;
 pub(crate) use crate::mesh_geom::{instanced_world_vertex_f32, TriMeshScratch};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 use crate::mesh_geom::vertex_f64;
 use crate::mesh_geom::{
     compute_probe_seed, sanitize_indices, tri_bounds_f32, tri_bounds_from_verts, vertex_f32_slice,
@@ -50,7 +50,7 @@ fn cube_around(p: Vec3, h: f64) -> Aabb {
 
 impl TriMesh {
     /// Build from owned world-space `positions` (`f64`) and local triangle `indices`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub fn new(positions: Vec<f64>, indices: Vec<u32>) -> Self {
         let vertex_count = positions.len() / 3;
         let (clean, count) = sanitize_indices(&indices, vertex_count);
@@ -179,11 +179,11 @@ impl TriMesh {
     pub(crate) fn mem_bytes(&self) -> usize {
         let bvh_bytes = match &self.bvh {
             MeshBvh::Compact(b) => b.mem_bytes(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshBvh::Wide(b) => b.mem_bytes(),
         };
         let extra = match &self.geom {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshGeom::OwnedF64 { positions, indices } => positions.capacity() * 8 + indices.capacity() * 4,
             MeshGeom::FlatF32 { clean_indices, .. } | MeshGeom::InstancedTwoStep { clean_indices, .. } => {
                 clean_indices.as_ref().map_or(0, |v| v.capacity() * 4)
@@ -205,7 +205,7 @@ impl TriMesh {
     pub fn vertex(&self, i: u32) -> Vec3 {
         let o = (i as usize) * 3;
         match &self.geom {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshGeom::OwnedF64 { positions, .. } => [positions[o], positions[o + 1], positions[o + 2]],
             MeshGeom::FlatF32 { positions, pos_off, .. } => {
                 let p = *pos_off + o;
@@ -237,7 +237,7 @@ impl TriMesh {
         if self.count == 0 { return; }
         match &self.bvh {
             MeshBvh::Compact(b) => b.query_aabb_into(bounds, out),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshBvh::Wide(b) => b.query_aabb_into(bounds, out),
         }
     }
@@ -309,7 +309,7 @@ impl TriMesh {
         let mut hits = Vec::new();
         match &self.bvh {
             MeshBvh::Compact(b) => b.raycast_into(p, RAY_DIR, &mut hits),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshBvh::Wide(b) => b.raycast_into(p, RAY_DIR, &mut hits),
         }
         for t in hits {
@@ -334,7 +334,7 @@ impl TriMesh {
     #[inline]
     pub(crate) fn vertex_count(&self) -> usize {
         match &self.geom {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshGeom::OwnedF64 { positions, .. } => positions.len() / 3,
             MeshGeom::FlatF32 { vertex_count, .. } => *vertex_count,
             MeshGeom::InstancedTwoStep { positions, .. } => positions.len() / 3,
@@ -345,7 +345,7 @@ impl TriMesh {
     pub(crate) fn tri_indices(&self, t: usize) -> [u32; 3] {
         let o = t * 3;
         match &self.geom {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(test)]
             MeshGeom::OwnedF64 { indices, .. } => [indices[o], indices[o + 1], indices[o + 2]],
             MeshGeom::FlatF32 { indices, idx_off, clean_indices, .. } => {
                 if let Some(clean) = clean_indices {

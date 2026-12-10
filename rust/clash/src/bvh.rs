@@ -121,7 +121,7 @@ impl Bvh {
     }
 
     /// Approximate heap memory owned by this BVH in bytes.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn mem_bytes(&self) -> usize {
         self.nodes.capacity() * std::mem::size_of::<Node>()
     }
@@ -165,7 +165,7 @@ impl Bvh {
     }
 
     /// Return the ids of items whose bounds intersect `query`.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn query_aabb(&self, query: &Aabb) -> Vec<u32> {
         let mut results = Vec::new();
         self.query_aabb_into(query, &mut results);
@@ -174,6 +174,7 @@ impl Bvh {
 
     /// Append ids of items whose bounds the ray from `origin` along `direction`
     /// may hit into `results`, in left-then-right pre-order.
+    #[cfg(test)]
     pub fn raycast_into(&self, origin: Vec3, direction: Vec3, results: &mut Vec<u32>) {
         if self.nodes.is_empty() {
             return;
@@ -218,7 +219,7 @@ impl Bvh {
     /// Return the ids of items whose bounds the ray from `origin` along
     /// `direction` may hit. Mirrors the TS `BVH.raycast`, including its
     /// normalisation of `direction` and its left-then-right traversal.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn raycast(&self, origin: Vec3, direction: Vec3) -> Vec<u32> {
         let mut results = Vec::new();
         self.raycast_into(origin, direction, &mut results);

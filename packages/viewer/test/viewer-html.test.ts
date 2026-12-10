@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 import { getViewerHtml } from '../src/viewer-html.js';
 
 /** Extract the document title, which is where the model name is interpolated. */
@@ -100,5 +101,201 @@ describe('getViewerHtml — model name escaping', () => {
     const html = getViewerHtml('m.ifc');
     assert.doesNotMatch(html, /<script[^>]+src=["']https?:/i);
     assert.doesNotMatch(html, /<link[^>]+href=["']https?:/i);
+  });
+});
+
+interface MockElement {
+  style: Record<string, string>;
+  textContent: string;
+  title: string;
+  innerHTML: string;
+  width: number;
+  height: number;
+  clientWidth: number;
+  clientHeight: number;
+  appendChild: () => void;
+  addEventListener: () => void;
+  getBoundingClientRect: () => { left: number; top: number; width: number; height: number };
+  getContext: (kind: string) => unknown;
+}
+
+interface ViewerRuntimeExports {
+  mat4: {
+    create(): Float32Array;
+    multiply(a: Float32Array, b: Float32Array): Float32Array;
+  };
+  addMeshBatch(meshes: Array<{
+    expressId: number;
+    ifcType: string;
+    positions: Float32Array;
+    normals: Float32Array;
+    indices: Uint32Array;
+    color: [number, number, number, number];
+  }>): void;
+  entityMap: Map<number, {
+    vertexCount: number;
+    indexCount: number;
+    ifcType: string;
+    pickIndex: number;
+    boundsMin: [number, number, number];
+    boundsMax: [number, number, number];
+  }>;
+  boundsMin: [number, number, number];
+  boundsMax: [number, number, number];
+}
+
+interface ViewerVmResult {
+  runtime: ViewerRuntimeExports;
+  stats: {
+    linkedPrograms: number;
+    shaderCount: number;
+    bufferUploads: number;
+    sseUrls: string[];
+  };
+}
+
+/** Execute the emitted inline `<script type="module">` in a stubbed browser VM. */
+function runViewerScript(modelName: string): ViewerVmResult {
+  const html = getViewerHtml(modelName);
+  const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(match, 'viewer HTML must contain an inline module script');
+
+  let nextHandle = 1;
+  const stats = {
+    linkedPrograms: 0,
+    shaderCount: 0,
+    bufferUploads: 0,
+    sseUrls: [] as string[],
+  };
+
+  const glMethods: Record<string, (...args: unknown[]) => unknown> = {
+    createShader: () => nextHandle++,
+    createProgram: () => nextHandle++,
+    createBuffer: () => nextHandle++,
+    createVertexArray: () => nextHandle++,
+    createTexture: () => nextHandle++,
+    createFramebuffer: () => nextHandle++,
+    createRenderbuffer: () => nextHandle++,
+    getUniformLocation: () => nextHandle++,
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    shaderSource: () => { stats.shaderCount += 1; },
+    linkProgram: () => { stats.linkedPrograms += 1; },
+    bufferData: () => { stats.bufferUploads += 1; },
+  };
+  const gl = new Proxy(glMethods, {
+    get(target, prop) {
+      if (typeof prop === 'string' && prop in target) return target[prop];
+      if (typeof prop === 'string' && /^[A-Z0-9_]+$/.test(prop)) return 1;
+      return () => 0;
+    },
+  });
+
+  const elements = new Map<string, MockElement>();
+  const makeElement = (): MockElement => ({
+    style: {},
+    textContent: '',
+    title: '',
+    innerHTML: '',
+    width: 800,
+    height: 600,
+    clientWidth: 800,
+    clientHeight: 600,
+    appendChild: () => {},
+    addEventListener: () => {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    getContext: (kind: string) => (kind === 'webgl2' ? gl : null),
+  });
+
+  class MockEventSource {
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(url: string) {
+      stats.sseUrls.push(url);
+    }
+    close(): void {}
+  }
+
+  const sandbox: Record<string, unknown> = {
+    document: {
+      getElementById(id: string): MockElement {
+        let el = elements.get(id);
+        if (!el) {
+          el = makeElement();
+          elements.set(id, el);
+        }
+        return el;
+      },
+      createElement: () => makeElement(),
+    },
+    window: {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+    },
+    EventSource: MockEventSource,
+    requestAnimationFrame: () => 0,
+    setTimeout: (fn: () => void, ms?: number) => {
+      if ((ms ?? 0) === 0) queueMicrotask(fn);
+      return 1;
+    },
+    clearTimeout: () => {},
+    fetch: async () => ({ status: 204, arrayBuffer: async () => new ArrayBuffer(0) }),
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    performance,
+    TextEncoder,
+    TextDecoder,
+  };
+
+  const epilogue = `\nglobalThis.__viewer = { mat4, addMeshBatch, entityMap, boundsMin, boundsMax };`;
+  const context = vm.createContext(sandbox);
+  new vm.Script(`${match[1]}${epilogue}`).runInContext(context);
+
+  return {
+    runtime: sandbox.__viewer as ViewerRuntimeExports,
+    stats,
+  };
+}
+
+describe('getViewerHtml — inline client script execution', () => {
+  it('compiles and links the WebGL2 shader programs and exposes mat4 utilities', () => {
+    const { runtime, stats } = runViewerScript('house.ifc');
+    assert.equal(stats.linkedPrograms, 3, 'main, grid, and pick shader programs must link');
+    assert.equal(stats.shaderCount, 6, 'three vertex/fragment shader pairs must be supplied');
+    assert.deepEqual(stats.sseUrls, ['/events']);
+
+    const identity = runtime.mat4.create();
+    assert.deepEqual(
+      Array.from(identity),
+      [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    );
+    const product = runtime.mat4.multiply(identity, identity);
+    assert.deepEqual(Array.from(product), Array.from(identity));
+  });
+
+  it('ingests mesh batches into entityMap, tracks bounds, and uploads GPU buffers', () => {
+    const { runtime, stats } = runViewerScript('house.ifc');
+    const beforeUploads = stats.bufferUploads;
+
+    runtime.addMeshBatch([
+      {
+        expressId: 101,
+        ifcType: 'IfcWall',
+        positions: new Float32Array([0, 0, 0, 4, 0, 0, 4, 3, 2]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.8, 0.8, 0.8, 1],
+      },
+    ]);
+
+    const wall = runtime.entityMap.get(101);
+    assert.ok(wall, 'ingested entity must be recorded in entityMap');
+    assert.equal(wall.ifcType, 'IfcWall');
+    assert.equal(wall.vertexCount, 3);
+    assert.equal(wall.indexCount, 3);
+    assert.equal(wall.pickIndex, 1);
+    assert.deepEqual(Array.from(runtime.boundsMin), [0, 0, 0]);
+    assert.deepEqual(Array.from(runtime.boundsMax), [4, 3, 2]);
+    assert.ok(stats.bufferUploads > beforeUploads, 'scene upload must issue bufferData calls');
   });
 });

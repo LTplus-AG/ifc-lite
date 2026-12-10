@@ -38,7 +38,7 @@ use ifc_lite_processing::{
     build_entity_index_parallel, process, MeshCoordinateSpace, MeshFrame, OnBatch, ProcessingRequest, ProcessingResult,
 };
 #[cfg(test)]
-use ifc_lite_processing::MeshData;
+use ifc_lite_processing::{MeshData, TessellationQuality};
 #[cfg(test)]
 use serde_json::Value;
 

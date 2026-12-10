@@ -35,7 +35,7 @@ import { boundsWithLevelMarkerExtents, type Drawing2D } from '@ifc-lite/drawing-
 export type DrawingBounds = Drawing2D['bounds'];
 
 /** An element joins the frame when its gap to it is at most this share of the frame's larger side. */
-export const FIT_NEIGHBOURHOOD_RATIO = 0.25;
+const FIT_NEIGHBOURHOOD_RATIO = 0.25;
 
 /** Growth passes are bounded; each pass adds every element in reach, so real drawings settle in two or three. */
 const MAX_GROWTH_PASSES = 16;
@@ -96,7 +96,8 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
   });
   // A design-grid axis (#12776) is one object: its line and its bubbles (#13210).
   (drawing.gridSymbols ?? []).forEach(({ line, bubbles }, i) => {
-    const box = boxFor(undefined, undefined, `grid:${i}`);
+    const box = emptyBox();
+    elements.set(`grid:${i}`, box);
     grow(box, line.start.x, line.start.y);
     grow(box, line.end.x, line.end.y);
     for (const { center, radius } of bubbles) {

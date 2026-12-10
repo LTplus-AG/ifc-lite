@@ -6,7 +6,7 @@ import { withLevelMarkers, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type ViewerState } from '@/store';
-import { drawingFitBounds, FIT_NEIGHBOURHOOD_RATIO } from '@/lib/drawing/fit-bounds';
+import { drawingFitBounds } from '@/lib/drawing/fit-bounds';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
@@ -37,19 +37,7 @@ export function drawingWithLevelMarkers(
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).
   // Markers sit beside what Fit frames, so a detached far-off object on
   // either side neither stretches the datum lines nor drags Fit out to them.
-  // A design-grid axis (#12776) within Fit's reach of that frame widens it, so markers sit
-  // clear of an axis just outside the building and the datum lines reach it; a far site axis
-  // stays out, like any detached object.
-  const { min, max } = drawingFitBounds(drawing);
-  const anchorBounds = { min: { ...min }, max: { ...max } };
-  const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(max.x - min.x, max.y - min.y);
-  for (const { line, bubbles } of drawing.gridSymbols ?? []) {
-    const xs = [line.start.x, line.end.x, ...bubbles.flatMap(({ center, radius }) => [center.x - radius, center.x + radius])];
-    const lo = Math.min(...xs);
-    const hi = Math.max(...xs);
-    if (lo - max.x > reach || min.x - hi > reach) continue;
-    anchorBounds.min.x = Math.min(anchorBounds.min.x, lo);
-    anchorBounds.max.x = Math.max(anchorBounds.max.x, hi);
-  }
-  return withLevelMarkers(drawing, storeys, { labelUnitScale: getIfcLengthUnitScale(store), anchorBounds });
+  // Fit frames a design-grid axis (#12776) within its reach, bubbles and all (#13210), so
+  // markers sit clear of an axis just outside the building; a far site axis stays out.
+  return withLevelMarkers(drawing, storeys, { labelUnitScale: getIfcLengthUnitScale(store), anchorBounds: drawingFitBounds(drawing) });
 }

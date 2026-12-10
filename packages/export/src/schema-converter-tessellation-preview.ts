@@ -20,7 +20,7 @@ import { MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS } from './schema
 interface TessellationGroup {
   sourceType: string;
   targetType: string;
-  kind: 'lossy' | 'blocked';
+  kind: 'renamed' | 'lossy' | 'blocked';
   droppedAttributes: readonly string[];
   expressIds: number[];
 }
@@ -48,28 +48,43 @@ function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] 
   });
 }
 
-/** The entries the preview reports, and every record they speak for (a record with no loss is handled, and not reported). */
+/** The entries and lossless conversions the preview reports, and every record they speak for (omitted helper records are handled, and not reported). */
 export function previewTessellation(
   source: SourceRecords,
   from: IfcSchemaVersion,
   to: IfcSchemaVersion,
   alreadyHandled?: ReadonlySet<number>,
   extraListClaims?: ReadonlyMap<number, number>,
-): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
+): { entries: ConversionLossEntry[]; converted: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   const conversion = new TessellationConversion();
   conversion.fromSource(source, from, to, extraListClaims);
   const omitted = conversion.omittedIds();
   const handled = new Set<number>();
   const groups = new Map<string, TessellationGroup>();
+  const convertedGroups = new Map<string, TessellationGroup>();
   const attributes = (type: string): readonly string[] => attrNameTable(from)?.get(type) ?? [];
+  const addGroup = (
+    bucket: Map<string, TessellationGroup>,
+    sourceType: string,
+    id: number,
+    targetType: string,
+    kind: 'renamed' | 'lossy' | 'blocked',
+    droppedAttributes: readonly string[],
+  ) => {
+    const key = [sourceType, targetType, kind, ...droppedAttributes].join('|');
+    const group = bucket.get(key) ?? { sourceType, targetType, kind, droppedAttributes, expressIds: [] };
+    group.expressIds.push(id);
+    bucket.set(key, group);
+  };
   const note = (sourceType: string, id: number, targetType: string, kind: 'renamed' | 'lossy' | 'blocked', droppedAttributes: readonly string[]) => {
     handled.add(id);
-    if (kind === 'renamed') return;
-    const key = [sourceType, targetType, kind, ...droppedAttributes].join('|');
-    const group = groups.get(key) ?? { sourceType, targetType, kind, droppedAttributes, expressIds: [] };
-    group.expressIds.push(id);
-    groups.set(key, group);
+    if (kind === 'renamed') {
+      // Face-set rewrites report in `converted` without triggering `hasLoss`; omitted helper records stay internal.
+      if (targetType !== sourceType) addGroup(convertedGroups, sourceType, id, targetType, kind, droppedAttributes);
+      return;
+    }
+    addGroup(groups, sourceType, id, targetType, kind, droppedAttributes);
   };
   const populated = (id: number, slot: number): boolean => {
     const slots = source.slots(id);
@@ -106,5 +121,5 @@ export function previewTessellation(
     const type = source.type(id);
     if (!handled.has(id) && type !== undefined) note(type, id, type, 'lossy', attributes(type));
   }
-  return { entries: entriesOf([...groups.values()]), handled };
+  return { entries: entriesOf([...groups.values()]), converted: entriesOf([...convertedGroups.values()]), handled };
 }

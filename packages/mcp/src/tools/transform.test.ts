@@ -269,6 +269,33 @@ describe('model_convert', () => {
     expect(written).toMatch(/^#91=\s*IFCPOLYLINE\(\(#\d+,#\d+\)\);$/m);
     expect(written).not.toMatch(/IFCINDEXEDPOLYCURVE|IFCCARTESIANPOINTLIST2D/);
   });
+
+  it('reports lossless tessellated face sets in converted without setting lossReport', async () => {
+    const source = join(tmp, 'face-set.ifc');
+    await writeFile(
+      source,
+      model(
+        'E',
+        'Level 1',
+        "#90= IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#91= IFCTRIANGULATEDFACESET(#90,$,.F.,((1,2,3)),$);\n#92= IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#91));\n",
+      ),
+      'utf-8',
+    );
+    ctx.registry.add(await loadIfcModel(source, { modelId: 'e' }));
+    const res = await call('model_convert', { model_id: 'e', schema: 'IFC2X3', file_path: join(tmp, 'face-set-x3.ifc') });
+    expect(res.content[0]).toMatchObject({
+      text: expect.stringContaining('1 × IFCTRIANGULATEDFACESET (#91) will be written as IFCFACEBASEDSURFACEMODEL, nothing lost.'),
+    });
+    expectMatchesOutputSchema('model_convert', res.structuredContent);
+    expect(res.structuredContent.lossReport).toEqual([]);
+    expect(res.structuredContent.converted).toEqual([
+      { type: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', count: 1, droppedAttributes: [] },
+    ]);
+    const written = await readFile(join(tmp, 'face-set-x3.ifc'), 'utf-8');
+    expect(written).toMatch(/^#91=\s*IFCFACEBASEDSURFACEMODEL\(/m);
+    expect(written).toMatch(/^#92=\s*IFCSHAPEREPRESENTATION\(#20,'Body','SurfaceModel',\(#91\)\);$/m);
+    expect(written).not.toMatch(/IFCTRIANGULATEDFACESET|IFCCARTESIANPOINTLIST3D/);
+  });
 });
 
 it('protects an output registered by model_load during transform preparation (#11583)', async () => {

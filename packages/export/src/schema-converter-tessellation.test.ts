@@ -582,7 +582,12 @@ ${shape(12, '#11')}`;
     const sharedStore = await parse(model('IFC4', shared));
     const sharedReport = analyzeConversionLoss(sharedStore, 'IFC4', 'IFC2X3');
     expect(sharedReport.hasBlocking).toBe(false);
+    expect(sharedReport.hasLoss).toBe(false);
     expect(sharedReport.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
+    expect(sharedReport.converted).toEqual([
+      { sourceType: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [20] },
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACETEDBREP', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
     const { step } = await convert(shared);
     expect(record(step, 10)).toBeUndefined();
     expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
@@ -591,7 +596,9 @@ ${shape(12, '#11')}`;
     const extra = `${shared}
 #22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);`;
     const extraStore = await parse(model('IFC4', extra));
-    expect(analyzeConversionLoss(extraStore, 'IFC4', 'IFC2X3').hasBlocking).toBe(true);
+    const extraReport = analyzeConversionLoss(extraStore, 'IFC4', 'IFC2X3');
+    expect(extraReport.hasBlocking).toBe(true);
+    expect(extraReport.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'blocked', expressIds: [10] });
     await expect(convert(extra)).rejects.toThrow(/IfcArcIndex/);
   });
 });
@@ -601,3 +608,88 @@ function CUBE_POINTS_DATA(): string {
 #10=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
 #11=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`;
 }
+
+describe('tessellation follow-ups (#12610)', () => {
+  it('reverses only an inner bound with the same winding as its outer bound', async () => {
+    for (const [inner, flag] of [['(5,6,7)', 'F'], ['(5,7,6)', 'T']]) {
+      const { step } = await convert(voided(inner, '.F.'));
+      expect(ofType(step, 'IFCFACEBOUND')[0]).toMatch(new RegExp(`,\\.${flag}\\.\\);$`));
+    }
+  });
+
+  it('writes a lone triangle marked Closed as a surface model', async () => {
+    const { step } = await convert(cube('.T.').replace(CUBE_TRIANGLES, '((1,3,2))'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+  });
+
+  it('drops a polygon closing vertex with equal coordinates at another index', async () => {
+    const data = voided('(5,7,6)', '.F.')
+      .replace('(2.,2.,0.)))', '(2.,2.,0.),(-0.,0E0,0)))')
+      .replace('(1,2,3,4)', '(1,2,3,4,8)');
+    const { step } = await convert(data);
+    const outerBound = ofType(step, 'IFCFACEOUTERBOUND')[0];
+    const loopId = Number(/#(\d+)/.exec(outerBound.slice(outerBound.indexOf('(')))?.[1]);
+    const loop = record(step, loopId) ?? '';
+    const outerCoords = [...loop.slice(loop.indexOf('(')).matchAll(/#(\d+)/g)].map((m) => {
+      const pt = record(step, Number(m[1])) ?? '';
+      return /\((\([^)]+\))\)/.exec(pt)?.[1] ?? '';
+    });
+    expect(outerCoords).toEqual(['(0.,0.,0.)', '(9.,0.,0.)', '(9.,9.,0.)', '(0.,9.,0.)']);
+  });
+
+  it('reports lossless face-set rewrites in converted without triggering hasLoss', async () => {
+    const closedReport = analyzeConversionLoss(await parse(model('IFC4', cube('.T.'))), 'IFC4', 'IFC2X3');
+    expect(closedReport.hasLoss).toBe(false);
+    expect(closedReport.hasBlocking).toBe(false);
+    expect(closedReport.entries).toEqual([]);
+    expect(closedReport.converted).toEqual([
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACETEDBREP', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+    expect(closedReport.describe()).toContain('1 × IFCTRIANGULATEDFACESET (#11) will be written as IFCFACETEDBREP, nothing lost.');
+
+    const openTriReport = analyzeConversionLoss(await parse(model('IFC4', cube('.F.'))), 'IFC4', 'IFC2X3');
+    expect(openTriReport.hasLoss).toBe(false);
+    expect(openTriReport.entries).toEqual([]);
+    expect(openTriReport.converted).toEqual([
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+
+    const openPolyReport = analyzeConversionLoss(await parse(model('IFC4', voided('(5,7,6)', '.F.'))), 'IFC4', 'IFC2X3');
+    expect(openPolyReport.hasLoss).toBe(false);
+    expect(openPolyReport.entries).toEqual([]);
+    expect(openPolyReport.converted).toEqual([
+      { sourceType: 'IFCPOLYGONALFACESET', targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+
+    const mixedData = `${cube('.T.')}
+#13=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
+#14=IFCTRIANGULATEDFACESET(#13,$,.F.,${CUBE_TRIANGLES},$);
+${shape(15, '#14')}`;
+    const mixedReport = analyzeConversionLoss(await parse(model('IFC4', mixedData)), 'IFC4', 'IFC2X3');
+    expect(mixedReport.hasLoss).toBe(false);
+    expect(mixedReport.entries).toEqual([]);
+    expect(mixedReport.converted).toHaveLength(1);
+    expect(mixedReport.converted[0]).toMatchObject({
+      sourceType: 'IFCTRIANGULATEDFACESET',
+      targetType: 'IFCTRIANGULATEDFACESET',
+      kind: 'renamed',
+      droppedAttributes: [],
+      count: 2,
+      expressIds: [11, 14],
+    });
+    expect(mixedReport.converted[0].recordGroups?.map((g) => [g.targetType, g.expressIds])).toEqual([
+      ['IFCFACETEDBREP', [11]],
+      ['IFCFACEBASEDSURFACEMODEL', [14]],
+    ]);
+    expect(mixedReport.describe()).toEqual([
+      '1 × IFCTRIANGULATEDFACESET (#11) will be written as IFCFACETEDBREP, nothing lost.',
+      '1 × IFCTRIANGULATEDFACESET (#14) will be written as IFCFACEBASEDSURFACEMODEL, nothing lost.',
+    ]);
+
+    // A lossy face set stays in entries only, not converted.
+    const lossyReport = analyzeConversionLoss(await parse(model('IFC4', cube('.T.', '((0.,0.,1.))'))), 'IFC4', 'IFC2X3');
+    expect(lossyReport.hasLoss).toBe(true);
+    expect(lossyReport.converted).toEqual([]);
+  });
+});

@@ -6,10 +6,11 @@
 
 use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
-    mat4_to_affine3x4, transform_aabb_finite, validate_profile_2d, GpuParametricWriter,
-    GPU_DISK_MAX_VERTS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS, GPU_SWEEP_MAX_STATIONS,
-    GPU_SWEEP_MAX_WORK,
+    mat4_mul, mat4_to_affine3x4, transform_aabb_finite, validate_profile_2d, GpuParametricWriter,
+    GPU_DISK_MAX_VERTS, GPU_F32_POS_EPS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
+    GPU_SWEEP_MAX_STATIONS, GPU_SWEEP_MAX_WORK,
 };
+use crate::math::tol;
 use crate::processors::swept::{RevolvedPlan, SurfaceCurveSweepPlan, SweptDiskPlan};
 use crate::profile::Profile2D;
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
@@ -77,6 +78,12 @@ fn all_f32_finite(slices: &[&[f32]]) -> bool {
 }
 
 #[inline(never)]
+fn norm3_f64(c: &[f32]) -> f64 {
+    let (x, y, z) = (c[0] as f64, c[1] as f64, c[2] as f64);
+    (x * x + y * y + z * z).sqrt()
+}
+
+#[inline(never)]
 fn check_sweep_bounds(
     aff: &[f64; 12],
     points: &[f32],
@@ -84,25 +91,18 @@ fn check_sweep_bounds(
     v_axes: &[f32],
     base_pad: f64,
 ) -> bool {
-    let n = points.len() / 3;
     let (mut mn_x, mut mn_y, mut mn_z) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let (mut mx_x, mut mx_y, mut mx_z) = (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut max_reach = 1.5f64;
-    for j in 0..n {
-        let (px, py, pz) = (points[j * 3] as f64, points[j * 3 + 1] as f64, points[j * 3 + 2] as f64);
+    for ((p, u), v) in points.chunks_exact(3).zip(u_axes.chunks_exact(3)).zip(v_axes.chunks_exact(3)) {
+        let (px, py, pz) = (p[0] as f64, p[1] as f64, p[2] as f64);
         mn_x = mn_x.min(px);
         mx_x = mx_x.max(px);
         mn_y = mn_y.min(py);
         mx_y = mx_y.max(py);
         mn_z = mn_z.min(pz);
         mx_z = mx_z.max(pz);
-        let u_len = (u_axes[j * 3] as f64)
-            .hypot(u_axes[j * 3 + 1] as f64)
-            .hypot(u_axes[j * 3 + 2] as f64);
-        let v_len = (v_axes[j * 3] as f64)
-            .hypot(v_axes[j * 3 + 1] as f64)
-            .hypot(v_axes[j * 3 + 2] as f64);
-        max_reach = max_reach.max(u_len + v_len);
+        max_reach = max_reach.max(norm3_f64(u) + norm3_f64(v));
     }
     let pad = base_pad * max_reach;
     let Some((bmin, bmax)) = transform_aabb_finite(aff, mn_x - pad, mn_y - pad, mn_z - pad, mx_x + pad, mx_y + pad, mx_z + pad) else {
@@ -129,7 +129,7 @@ pub(super) fn emit_swept_disk(
     }
     let inner = plan.inner_radius.unwrap_or(0.0);
     if inner < 0.0
-        || (inner > 0.0 && (!is_f32_pos(inner) || ((plan.radius as f32) - (inner as f32)) <= 1e-12))
+        || (inner > 0.0 && (!is_f32_pos(inner) || ((plan.radius as f32) - (inner as f32)) <= GPU_F32_POS_EPS))
     {
         return false;
     }
@@ -137,10 +137,7 @@ pub(super) fn emit_swept_disk(
     if runs.is_empty() {
         return false;
     }
-    for (points, u_axes, v_axes, closed) in runs {
-        let (Some(ua), Some(va)) = (u_axes, v_axes) else {
-            return false;
-        };
+    for (points, ua, va, closed) in runs {
         let n = points.len() / 3;
         let min_pts = if closed { 3 } else { 2 };
         if n < min_pts
@@ -178,12 +175,12 @@ pub(super) fn emit_revolved(
         || segments < 3
         || segments > GPU_SWEEP_MAX_SEGS
         || !is_f32_finite(angle)
-        || (!full_circle && (angle as f32).abs() <= 1e-6)
-        || axis_dir.z.abs() > 1e-6
+        || (!full_circle && (angle as f32).abs() <= tol::ANGLE_EPS as f32)
+        || axis_dir.z.abs() > tol::CURVE_JUNCTION_EPS
     {
         return false;
     }
-    let aff = mat4_to_affine3x4(&(base_world * pos_m));
+    let aff = mat4_to_affine3x4(&mat4_mul(base_world, &pos_m));
     if !is_affine_invertible_f32(&aff) {
         return false;
     }
@@ -193,10 +190,10 @@ pub(super) fn emit_revolved(
         return false;
     }
     for region in &regions {
-        let region_f32 = round_profile_f32(region);
-        if !full_circle && region_f32.holes.iter().any(|h| !h.is_empty()) {
+        if !full_circle && region.holes.iter().any(|h| !h.is_empty()) {
             return false;
         }
+        let region_f32 = round_profile_f32(region);
         let Some((total_pts, _)) = validate_profile_2d(
             &region_f32,
             GPU_SWEEP_MAX_PTS,
@@ -209,11 +206,11 @@ pub(super) fn emit_revolved(
         if total_pts * segments > GPU_SWEEP_MAX_WORK {
             return false;
         }
-        let max_r = region_f32
-            .outer
-            .iter()
-            .map(|p| (p.x - axis_loc.x).hypot(p.y - axis_loc.y).hypot(-axis_loc.z))
-            .fold(0.0f64, f64::max);
+        let mut max_r = 0.0f64;
+        for p in &region_f32.outer {
+            let (dx, dy) = (p.x - axis_loc.x, p.y - axis_loc.y);
+            max_r = max_r.max((dx * dx + dy * dy + axis_loc.z * axis_loc.z).sqrt());
+        }
         let Some((bmin, bmax)) = transform_aabb_finite(
             &aff,
             axis_loc.x - max_r, axis_loc.y - max_r, axis_loc.z - max_r,
@@ -259,10 +256,10 @@ pub(super) fn emit_surface_sweep(
     };
     let strips = if closed { stations } else { stations - 1 };
     for region in &plan.regions {
-        let region_f32 = round_profile_f32(region);
-        if region_f32.holes.iter().any(|h| !h.is_empty()) {
+        if region.holes.iter().any(|h| !h.is_empty()) {
             return false;
         }
+        let region_f32 = round_profile_f32(region);
         let Some((total_pts, _)) = validate_profile_2d(
             &region_f32,
             GPU_SWEEP_MAX_PTS,
@@ -275,11 +272,10 @@ pub(super) fn emit_surface_sweep(
         if total_pts * strips > GPU_SWEEP_MAX_WORK {
             return false;
         }
-        let max_prof_r = region_f32
-            .outer
-            .iter()
-            .map(|p| p.x.hypot(p.y))
-            .fold(0.0f64, f64::max);
+        let mut max_prof_r = 0.0f64;
+        for p in &region_f32.outer {
+            max_prof_r = max_prof_r.max((p.x * p.x + p.y * p.y).sqrt());
+        }
         if !check_sweep_bounds(&aff, &points, &u_axes, &v_axes, max_prof_r) {
             return false;
         }

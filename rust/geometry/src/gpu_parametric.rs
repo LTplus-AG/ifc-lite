@@ -16,7 +16,7 @@ mod sweeps;
 use crate::extrusion_generic::{is_approximately_circular_profile, profile_has_extreme_aspect_ratio};
 use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_pos,
-    is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32,
+    is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
     GpuParametricWriter, GPU_MAX_POLY_VERTS,
 };
@@ -74,8 +74,11 @@ fn emit_extrusion(
         if !is_f32_pos(depth) {
             return false;
         }
-        let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
-        let m = base_world * position.unwrap_or_else(Matrix4::identity) * local * spec.pos_2d;
+        let mut m = if let Some(pos) = position { mat4_mul(base_world, &pos) } else { *base_world };
+        if let Some(local) = extrusion_local_transform(&direction, depth) {
+            m = mat4_mul(&m, &local);
+        }
+        m = mat4_mul(&m, &spec.pos_2d);
         let aff = mat4_to_affine3x4(&m);
         if !is_affine_invertible_f32(&aff)
             || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
@@ -92,8 +95,10 @@ fn emit_extrusion(
     if regions.is_empty() || !is_f32_pos(depth) {
         return false;
     }
-    let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
-    let m = base_world * position.unwrap_or_else(Matrix4::identity) * local;
+    let mut m = if let Some(pos) = position { mat4_mul(base_world, &pos) } else { *base_world };
+    if let Some(local) = extrusion_local_transform(&direction, depth) {
+        m = mat4_mul(&m, &local);
+    }
     let aff = mat4_to_affine3x4(&m);
     if !is_affine_invertible_f32(&aff) {
         return false;
@@ -172,8 +177,16 @@ impl GeometryRouter {
             return false;
         };
         let (rx, ry, rz) = self.rtc_offset();
-        let rtc_mat = Matrix4::new_translation(&nalgebra::Vector3::new(-rx, -ry, -rz));
-        let base_world = rtc_mat * placement.transform * Matrix4::new_scaling(self.unit_scale());
+        let s = self.unit_scale();
+        let mut base_world = placement.transform;
+        for c in 0..3 {
+            for r in 0..3 {
+                base_world[(r, c)] *= s;
+            }
+        }
+        base_world[(0, 3)] -= rx;
+        base_world[(1, 3)] -= ry;
+        base_world[(2, 3)] -= rz;
         let quality = self.tessellation_quality();
         let cp = writer.checkpoint();
 

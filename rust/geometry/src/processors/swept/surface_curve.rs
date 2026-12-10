@@ -59,6 +59,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
 
     /// Resolve profiles, directrix samples and solid Position using the same
     /// production admission. Retains raw file units, before router placement.
+    #[inline(never)]
     pub(crate) fn lower(
         &self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: TessellationQuality,

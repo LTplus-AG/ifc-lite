@@ -15,12 +15,32 @@
 mod validate;
 
 pub(crate) use validate::{
-    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_non_neg,
-    is_f32_pos, is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32,
+    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
+    is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
-    GPU_DISK_MAX_VERTS, GPU_MAX_POLY_VERTS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
+    GPU_DISK_MAX_VERTS, GPU_F32_POS_EPS, GPU_MAX_POLY_VERTS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
     GPU_SWEEP_MAX_STATIONS, GPU_SWEEP_MAX_WORK,
 };
+
+#[inline(never)]
+pub(crate) fn mat4_mul(a: &nalgebra::Matrix4<f64>, b: &nalgebra::Matrix4<f64>) -> nalgebra::Matrix4<f64> {
+    a * b
+}
+
+#[inline(never)]
+pub(crate) fn all_f32_pos(vals: &[f64]) -> bool {
+    vals.iter().all(|&v| is_f32_pos(v))
+}
+
+#[inline(never)]
+pub(crate) fn all_f32_non_neg(vals: &[f64]) -> bool {
+    vals.iter().all(|&v| is_f32_finite(v) && (v as f32) >= 0.0)
+}
+
+#[inline(never)]
+pub(crate) fn all_diff_pos_f32(diffs: &[f64]) -> bool {
+    diffs.iter().all(|&v| (v as f32) > GPU_F32_POS_EPS)
+}
 
 use crate::profile::Profile2D;
 

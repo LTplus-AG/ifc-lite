@@ -24,7 +24,7 @@ fn f32_val(v: f64) -> f64 {
     (v as f32) as f64
 }
 
-#[inline]
+#[inline(never)]
 fn clamp_non_neg(v: f64, max: f64) -> f64 {
     if v.is_finite() && max.is_finite() && max > 0.0 {
         v.clamp(0.0, max)
@@ -33,6 +33,7 @@ fn clamp_non_neg(v: f64, max: f64) -> f64 {
     }
 }
 
+#[inline(never)]
 fn read_profile_pos_2d(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Matrix4<f64>> {
     let mut pos_2d = Matrix4::identity();
     if let Some(pos_attr) = profile.get(2) {
@@ -54,6 +55,7 @@ fn read_profile_pos_2d(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> 
     Some(pos_2d)
 }
 
+#[inline(never)]
 fn extract_basic_profile(
     profile: &DecodedEntity,
     seg_circle: f64,
@@ -134,6 +136,7 @@ fn extract_basic_profile(
     Some(kind)
 }
 
+#[inline(never)]
 fn extract_steel_profile(
     profile: &DecodedEntity,
     quality: TessellationQuality,

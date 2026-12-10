@@ -56,6 +56,7 @@ impl SweptDiskPlan {
         mesh
     }
 
+    #[inline(never)]
     pub(crate) fn extract_gpu_runs(&self) -> Vec<(Vec<f32>, Option<Vec<f32>>, Option<Vec<f32>>, bool)> {
         if self.miter_chords && self.curve_points.len() > 2 {
             let sections = super::miter::MiterSections::build(

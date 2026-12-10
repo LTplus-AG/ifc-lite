@@ -18,21 +18,22 @@ pub(crate) const GPU_SWEEP_MAX_STATIONS: usize = 512;
 pub(crate) const GPU_SWEEP_MAX_WORK: usize = 16_384;
 pub(crate) const GPU_DISK_MAX_VERTS: usize = 65_536;
 
-#[inline]
+#[inline(never)]
 pub(crate) fn is_f32_finite(x: f64) -> bool {
     x.is_finite() && (x as f32).is_finite()
 }
 
-#[inline]
+#[inline(never)]
 pub(crate) fn is_f32_pos(x: f64) -> bool {
     is_f32_finite(x) && (x as f32) > 1e-12
 }
 
-#[inline]
+#[inline(never)]
 pub(crate) fn is_f32_non_neg(x: f64) -> bool {
     is_f32_finite(x) && (x as f32) >= 0.0
 }
 
+#[inline(never)]
 pub(crate) fn mat4_to_affine3x4(m: &Matrix4<f64>) -> [f64; 12] {
     [
         m[(0, 0)], m[(0, 1)], m[(0, 2)], m[(0, 3)],
@@ -41,24 +42,33 @@ pub(crate) fn mat4_to_affine3x4(m: &Matrix4<f64>) -> [f64; 12] {
     ]
 }
 
+#[inline(never)]
+fn cross32_finite(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> Option<[f32; 3]> {
+    let (p0, p1, p2, p3, p4, p5) = (ay * bz, az * by, az * bx, ax * bz, ax * by, ay * bx);
+    let (x, y, z) = (p0 - p1, p2 - p3, p4 - p5);
+    for v in [p0, p1, p2, p3, p4, p5, x, y, z] {
+        if !v.is_finite() {
+            return None;
+        }
+    }
+    Some([x, y, z])
+}
+
 /// Mirror `isF32AffineInvertible` in `pack-helpers.ts` so GPU packers never reject admitted transforms.
 #[inline(never)]
 pub(crate) fn is_affine_invertible_f32(m: &[f64; 12]) -> bool {
-    if !m.iter().all(|&v| is_f32_finite(v)) {
-        return false;
+    for &v in m {
+        if !is_f32_finite(v) {
+            return false;
+        }
     }
     let (m0, m1, m2) = (m[0] as f32, m[1] as f32, m[2] as f32);
     let (m4, m5, m6) = (m[4] as f32, m[5] as f32, m[6] as f32);
     let (m8, m9, m10) = (m[8] as f32, m[9] as f32, m[10] as f32);
-    let cross32 = |ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32| -> Option<[f32; 3]> {
-        let (p0, p1, p2, p3, p4, p5) = (ay * bz, az * by, az * bx, ax * bz, ax * by, ay * bx);
-        let (x, y, z) = (p0 - p1, p2 - p3, p4 - p5);
-        [p0, p1, p2, p3, p4, p5, x, y, z].iter().all(|v| v.is_finite()).then_some([x, y, z])
-    };
     let (Some(c0), Some(_), Some(_)) = (
-        cross32(m1, m5, m9, m2, m6, m10),
-        cross32(m2, m6, m10, m0, m4, m8),
-        cross32(m0, m4, m8, m1, m5, m9),
+        cross32_finite(m1, m5, m9, m2, m6, m10),
+        cross32_finite(m2, m6, m10, m0, m4, m8),
+        cross32_finite(m0, m4, m8, m1, m5, m9),
     ) else {
         return false;
     };
@@ -68,12 +78,15 @@ pub(crate) fn is_affine_invertible_f32(m: &[f64; 12]) -> bool {
     let det64 = (m0 as f64) * ((m5 as f64) * (m10 as f64) - (m6 as f64) * (m9 as f64))
         - (m1 as f64) * ((m4 as f64) * (m10 as f64) - (m6 as f64) * (m8 as f64))
         + (m2 as f64) * ((m4 as f64) * (m9 as f64) - (m5 as f64) * (m8 as f64));
-    [d0, d1, d2, s01, s12, s02, det32].iter().all(|v| v.is_finite())
-        && det32.abs() > 1e-24
-        && det64.abs() > 1e-24
-        && det32.signum() == (det64.signum() as f32)
+    for v in [d0, d1, d2, s01, s12, s02, det32] {
+        if !v.is_finite() {
+            return false;
+        }
+    }
+    det32.abs() > 1e-24 && det64.abs() > 1e-24 && det32.signum() == (det64.signum() as f32)
 }
 
+#[inline(never)]
 pub(crate) fn rebase_affine_translation_2d(m: &[f64; 12], cx: f64, cy: f64) -> [f64; 12] {
     [
         m[0], m[1], m[2], m[3] + m[0] * cx + m[1] * cy,
@@ -127,11 +140,10 @@ pub(crate) fn far_world_exceeds_f32_tolerance(bmin: [f64; 3], bmax: [f64; 3]) ->
     if !(min_ext > 0.0) {
         return false;
     }
-    let max_abs = bmin
-        .iter()
-        .chain(bmax.iter())
-        .map(|v| v.abs())
-        .fold(0.0f64, f64::max);
+    let mut max_abs = 0.0f64;
+    for i in 0..3 {
+        max_abs = max_abs.max(bmin[i].abs()).max(bmax[i].abs());
+    }
     // Conservative 1.05x safety margin so TS ERR_SCALE expansion never flips the check.
     max_abs * 1.1920928955078125e-7 * 1.05 > min_ext * 0.01
 }
@@ -191,6 +203,7 @@ pub(crate) fn is_placed_parametric_non_degenerate_in_f32(
     }
 }
 
+#[inline(never)]
 fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
     if raw.len() < 3 {
         return Vec::new();
@@ -245,6 +258,7 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
     if out.len() >= 3 { out } else { dedup }
 }
 
+#[inline(never)]
 fn ring_area2_f64(pts: &[Point2<f64>]) -> f64 {
     let mut area2 = 0.0f64;
     for i in 0..pts.len() {
@@ -255,6 +269,7 @@ fn ring_area2_f64(pts: &[Point2<f64>]) -> f64 {
     area2
 }
 
+#[inline(never)]
 fn ring_bounds(pts: &[Point2<f64>]) -> [f64; 4] {
     let (mut mn_x, mut mn_y, mut mx_x, mut mx_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for p in pts {
@@ -266,6 +281,7 @@ fn ring_bounds(pts: &[Point2<f64>]) -> [f64; 4] {
     [mn_x, mn_y, mx_x, mx_y]
 }
 
+#[inline(never)]
 fn has_non_degenerate_ring_area_f32(pts: &[Point2<f64>], cx: f64, cy: f64) -> bool {
     let n = pts.len();
     if n < 3 {
@@ -290,6 +306,7 @@ fn has_non_degenerate_ring_area_f32(pts: &[Point2<f64>], cx: f64, cy: f64) -> bo
     span > 0.0 && area2.abs() > (span * span * 1e-6).max(1e-24)
 }
 
+#[inline(never)]
 fn is_hole_strictly_inside_outer(hole: &[Point2<f64>], outer: &[Point2<f64>], ob: [f64; 4]) -> bool {
     let span = (ob[2] - ob[0]).max(ob[3] - ob[1]);
     let eps = (span * 1e-7).max(1e-12);

@@ -94,13 +94,14 @@ impl GpuParametricWriter {
     }
 
     #[inline(never)]
-    fn write_u32(&mut self, v: u32) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
+    fn write_u32s(&mut self, s: &[u32]) {
+        for &v in s {
+            self.buf.extend_from_slice(&v.to_le_bytes());
+        }
     }
 
     #[inline(never)]
     fn write_f32s(&mut self, s: &[f32]) {
-        self.buf.reserve(s.len() * 4);
         for &v in s {
             self.buf.extend_from_slice(&v.to_le_bytes());
         }
@@ -108,33 +109,46 @@ impl GpuParametricWriter {
 
     #[inline(never)]
     fn write_f64s(&mut self, s: &[f64]) {
-        self.buf.reserve(s.len() * 8);
         for &v in s {
             self.buf.extend_from_slice(&v.to_le_bytes());
         }
     }
 
     #[inline(never)]
-    fn write_profile_header_and_pts(&mut self, profile: &Profile2D, as_f64: bool) {
-        self.write_u32(profile.outer.len() as u32);
-        self.write_u32(profile.holes.len() as u32);
+    fn profile_total_pts(profile: &Profile2D) -> usize {
+        let mut total = profile.outer.len();
         for h in &profile.holes {
-            self.write_u32(h.len() as u32);
+            total += h.len();
         }
-        let rings = std::iter::once(&profile.outer).chain(profile.holes.iter());
-        if as_f64 {
-            for r in rings {
-                for p in r {
-                    self.write_f64s(&[p.x, p.y]);
-                }
-            }
-        } else {
-            for r in rings {
-                for p in r {
-                    self.write_f32s(&[p.x as f32, p.y as f32]);
-                }
+        total
+    }
+
+    #[inline(never)]
+    fn write_ring_pts(&mut self, pts: &[nalgebra::Point2<f64>], as_f64: bool) {
+        for p in pts {
+            if as_f64 {
+                self.write_f64s(&[p.x, p.y]);
+            } else {
+                self.write_f32s(&[p.x as f32, p.y as f32]);
             }
         }
+    }
+
+    #[inline(never)]
+    fn write_profile_body(&mut self, profile: &Profile2D, as_f64: bool) {
+        for h in &profile.holes {
+            self.write_u32s(&[h.len() as u32]);
+        }
+        self.write_ring_pts(&profile.outer, as_f64);
+        for h in &profile.holes {
+            self.write_ring_pts(h, as_f64);
+        }
+    }
+
+    #[inline(never)]
+    fn write_profile_header_and_pts(&mut self, profile: &Profile2D, as_f64: bool) {
+        self.write_u32s(&[profile.outer.len() as u32, profile.holes.len() as u32]);
+        self.write_profile_body(profile, as_f64);
     }
 
     #[inline(never)]
@@ -147,15 +161,12 @@ impl GpuParametricWriter {
         payload_bytes: u32,
     ) {
         if self.buf.is_empty() {
-            self.write_u32(IFGP_MAGIC);
-            self.write_u32(IFGP_VERSION);
-            self.write_u32(0);
+            self.write_u32s(&[IFGP_MAGIC, IFGP_VERSION, 0]);
         }
-        self.write_u32(kind);
-        self.write_u32(entity_id);
+        self.write_u32s(&[kind, entity_id]);
         self.write_f32s(&color);
         self.write_f64s(transform);
-        self.write_u32(payload_bytes);
+        self.write_u32s(&[payload_bytes]);
         self.item_count += 1;
     }
 
@@ -170,7 +181,7 @@ impl GpuParametricWriter {
         params: &[f32; 8],
     ) {
         self.write_item_header(IFGP_KIND_PARAMETRIC_EXTRUSION, entity_id, color, transform, 40);
-        self.write_u32(profile_kind);
+        self.write_u32s(&[profile_kind]);
         self.write_f32s(&[depth]);
         self.write_f32s(params);
     }
@@ -185,11 +196,11 @@ impl GpuParametricWriter {
         flags: u32,
         profile: &Profile2D,
     ) {
-        let total_pts: usize = profile.outer.len() + profile.holes.iter().map(Vec::len).sum::<usize>();
+        let total_pts = Self::profile_total_pts(profile);
         let payload_bytes = (16 + profile.holes.len() * 4 + total_pts * 16) as u32;
         self.write_item_header(IFGP_KIND_ARBITRARY_EXTRUSION, entity_id, color, transform, payload_bytes);
         self.write_f32s(&[depth]);
-        self.write_u32(flags);
+        self.write_u32s(&[flags]);
         self.write_profile_header_and_pts(profile, true);
     }
 
@@ -213,9 +224,7 @@ impl GpuParametricWriter {
         let payload_bytes = (20 + points.len() * 4 + if has_axes { points.len() * 8 } else { 0 }) as u32;
         self.write_item_header(IFGP_KIND_SWEPT_DISK, entity_id, color, transform, payload_bytes);
         self.write_f32s(&[radius, inner_radius]);
-        self.write_u32(segments);
-        self.write_u32(flags);
-        self.write_u32((points.len() / 3) as u32);
+        self.write_u32s(&[segments, flags, (points.len() / 3) as u32]);
         self.write_f32s(points);
         if let (Some(ua), Some(va)) = (u_axes, v_axes) {
             self.write_f32s(ua);
@@ -237,14 +246,13 @@ impl GpuParametricWriter {
         full_circle: bool,
         profile: &Profile2D,
     ) {
-        let total_pts: usize = profile.outer.len() + profile.holes.iter().map(Vec::len).sum::<usize>();
+        let total_pts = Self::profile_total_pts(profile);
         let payload_bytes = (44 + profile.holes.len() * 4 + total_pts * 8) as u32;
         self.write_item_header(IFGP_KIND_REVOLVED, entity_id, color, transform, payload_bytes);
         self.write_f32s(&axis_location);
         self.write_f32s(&axis_direction);
         self.write_f32s(&[angle]);
-        self.write_u32(segments);
-        self.write_u32(u32::from(full_circle));
+        self.write_u32s(&[segments, u32::from(full_circle)]);
         self.write_profile_header_and_pts(profile, false);
     }
 
@@ -261,24 +269,14 @@ impl GpuParametricWriter {
         u_axes: &[f32],
         v_axes: &[f32],
     ) {
-        let total_pts: usize = profile.outer.len() + profile.holes.iter().map(Vec::len).sum::<usize>();
+        let total_pts = Self::profile_total_pts(profile);
         // bit 0 = closed directrix; bit 1 = precomputed (u_axes, v_axes) follow points.
         let flags = u32::from(closed) | 2u32;
         let payload_bytes =
             (16 + profile.holes.len() * 4 + total_pts * 8 + (points.len() + u_axes.len() + v_axes.len()) * 4) as u32;
         self.write_item_header(IFGP_KIND_SURFACE_SWEEP, entity_id, color, transform, payload_bytes);
-        self.write_u32(flags);
-        self.write_u32(profile.outer.len() as u32);
-        self.write_u32(profile.holes.len() as u32);
-        self.write_u32((points.len() / 3) as u32);
-        for h in &profile.holes {
-            self.write_u32(h.len() as u32);
-        }
-        for r in std::iter::once(&profile.outer).chain(profile.holes.iter()) {
-            for p in r {
-                self.write_f32s(&[p.x as f32, p.y as f32]);
-            }
-        }
+        self.write_u32s(&[flags, profile.outer.len() as u32, profile.holes.len() as u32, (points.len() / 3) as u32]);
+        self.write_profile_body(profile, false);
         self.write_f32s(points);
         self.write_f32s(u_axes);
         self.write_f32s(v_axes);

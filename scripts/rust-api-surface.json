@@ -180,6 +180,7 @@
     "GeometryHasher": "struct {  }",
     "GeometryProcessor": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "GeometryRouter": "struct {  }",
+    "GpuParametricWriter": "struct {  }",
     "GroupCut": "enum { Cut(Mesh); Rejected(GroupReject); Retessellated(Mesh) }",
     "GroupReject": "enum { BudgetTripped; EmptyHost; GateRejected; InvalidOutput; NoOverlap; Nonconforming; Unchanged }",
     "HostBbox": "struct { max: [f32; 3]; min: [f32; 3] }",

@@ -154,6 +154,9 @@ pub(super) fn emit_revolved(
     }
     for region in &regions {
         let region_f32 = round_profile_f32(region);
+        if !full_circle && region_f32.holes.iter().any(|h| !h.is_empty()) {
+            return false;
+        }
         let Some((total_pts, _)) = validate_profile_2d(
             &region_f32,
             GPU_SWEEP_MAX_PTS,
@@ -219,6 +222,9 @@ pub(super) fn emit_surface_sweep(
     let strips = if closed { stations } else { stations - 1 };
     for region in &plan.regions {
         let region_f32 = round_profile_f32(region);
+        if region_f32.holes.iter().any(|h| !h.is_empty()) {
+            return false;
+        }
         let Some((total_pts, _)) = validate_profile_2d(
             &region_f32,
             GPU_SWEEP_MAX_PTS,

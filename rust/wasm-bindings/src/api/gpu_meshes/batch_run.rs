@@ -18,7 +18,7 @@ impl IfcAPI {
         arm_instancing: bool,
     ) -> super::batch_output::BatchOutput {
         let plan = self.governing_global_plan(arm_instancing, wire.needs_shift);
-        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref(), true)
+        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref(), false).0
     }
 
     /// [`Self::produce_batch`] under the global instance plan `plan` governs it
@@ -30,7 +30,7 @@ impl IfcAPI {
         arm_instancing: bool,
         plan: Option<&super::global_plan::SharedGlobalPlan>,
         allow_gpu_parametric: bool,
-    ) -> super::batch_output::BatchOutput {
+    ) -> super::batch_output::BatchOutputWithGpu {
         let super::batch_wire::BatchWire {
             jobs_flat,
             style_ids,
@@ -129,6 +129,6 @@ impl IfcAPI {
             &csg_diag,
         );
 
-        (outputs, csg_diag, shard_occurrences, gpu_parametric.into_bytes())
+        ((outputs, csg_diag, shard_occurrences), gpu_parametric.into_bytes())
     }
 }

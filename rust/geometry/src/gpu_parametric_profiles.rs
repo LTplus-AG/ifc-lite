@@ -54,18 +54,12 @@ fn read_profile_pos_2d(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> 
     Some(pos_2d)
 }
 
-/// Extract compact parametric profile floats + 2D placement without sampling 2D contours.
-/// Evaluates all constraints on the f32-rounded wire values so `parametricExtrusionBudget`
-/// in `pack-extrusions.ts` can never reject an admitted profile.
-#[inline(never)]
-pub(super) fn extract_parametric_spec(
+fn extract_basic_profile(
     profile: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-    quality: TessellationQuality,
-) -> Option<ParametricProfileSpec> {
-    let seg_circle = quality.circle_profile_segments(36) as f64;
-    let seg_arc = quality.profile_arc_segments(6, 2) as f64;
-    let mut p = [0.0f64; 8];
+    seg_circle: f64,
+    seg_arc: f64,
+    p: &mut [f64; 8],
+) -> Option<GpuParametricKind> {
     let kind = match profile.ifc_type {
         IfcType::IfcRectangleProfileDef => {
             let (x, y) = (f32_val(profile.get_float(3)?), f32_val(profile.get_float(4)?));
@@ -135,6 +129,18 @@ pub(super) fn extract_parametric_spec(
             p[2] = seg_circle;
             GpuParametricKind::CircleHollow
         }
+        _ => return None,
+    };
+    Some(kind)
+}
+
+fn extract_steel_profile(
+    profile: &DecodedEntity,
+    quality: TessellationQuality,
+    seg_arc: f64,
+    p: &mut [f64; 8],
+) -> Option<GpuParametricKind> {
+    let kind = match profile.ifc_type {
         IfcType::IfcIShapeProfileDef => {
             let (rw, rd, rtw, rtf) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?, profile.get_float(6)?);
             let rrf = quality.profile_fillet_radius(
@@ -263,6 +269,23 @@ pub(super) fn extract_parametric_spec(
         }
         _ => return None,
     };
+    Some(kind)
+}
+
+/// Extract compact parametric profile floats + 2D placement without sampling 2D contours.
+/// Evaluates all constraints on the f32-rounded wire values so `parametricExtrusionBudget`
+/// in `pack-extrusions.ts` can never reject an admitted profile.
+#[inline(never)]
+pub(super) fn extract_parametric_spec(
+    profile: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+) -> Option<ParametricProfileSpec> {
+    let seg_circle = quality.circle_profile_segments(36) as f64;
+    let seg_arc = quality.profile_arc_segments(6, 2) as f64;
+    let mut p = [0.0f64; 8];
+    let kind = extract_basic_profile(profile, seg_circle, seg_arc, &mut p)
+        .or_else(|| extract_steel_profile(profile, quality, seg_arc, &mut p))?;
     let pos_2d = read_profile_pos_2d(profile, decoder)?;
     let params = p.map(|v| v as f32);
     let (hx, hy) = match kind {

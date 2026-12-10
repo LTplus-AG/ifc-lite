@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::{GeometryRouter, GpuParametricWriter, IFGP_MAGIC, IFGP_VERSION};
+use crate::{GeometryRouter, GpuParametricWriter};
 use crate::gpu_parametric_wire::{
     IFGP_KIND_ARBITRARY_EXTRUSION, IFGP_KIND_PARAMETRIC_EXTRUSION, IFGP_KIND_REVOLVED,
     IFGP_KIND_SURFACE_SWEEP, IFGP_KIND_SWEPT_DISK,
@@ -11,11 +11,10 @@ use ifc_lite_core::EntityDecoder;
 
 fn parse_header_and_records(bytes: &[u8]) -> Vec<(u32, u32, [f32; 4], [f64; 12], Vec<u8>)> {
     assert!(bytes.len() >= 12);
-    let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
     let ver = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    assert_eq!(magic, IFGP_MAGIC);
-    assert_eq!(ver, IFGP_VERSION);
+    assert_eq!(&bytes[0..4], b"IFGP");
+    assert_eq!(ver, 1u32);
     let mut off = 12usize;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {

@@ -25,16 +25,16 @@ pub(crate) use validate::{
 use crate::profile::Profile2D;
 
 /// Magic `"IFGP"` (`0x50474649` little-endian).
-pub const IFGP_MAGIC: u32 = 0x5047_4649;
+pub(crate) const IFGP_MAGIC: u32 = 0x5047_4649;
 /// Current binary wire version.
-pub const IFGP_VERSION: u32 = 1;
+pub(crate) const IFGP_VERSION: u32 = 1;
 
 /// Wire record discriminants (must stay 1:1 with the downstream TypeScript decoder).
-pub const IFGP_KIND_PARAMETRIC_EXTRUSION: u32 = 0;
-pub const IFGP_KIND_ARBITRARY_EXTRUSION: u32 = 1;
-pub const IFGP_KIND_SWEPT_DISK: u32 = 2;
-pub const IFGP_KIND_REVOLVED: u32 = 3;
-pub const IFGP_KIND_SURFACE_SWEEP: u32 = 4;
+pub(crate) const IFGP_KIND_PARAMETRIC_EXTRUSION: u32 = 0;
+pub(crate) const IFGP_KIND_ARBITRARY_EXTRUSION: u32 = 1;
+pub(crate) const IFGP_KIND_SWEPT_DISK: u32 = 2;
+pub(crate) const IFGP_KIND_REVOLVED: u32 = 3;
+pub(crate) const IFGP_KIND_SURFACE_SWEEP: u32 = 4;
 
 /// Parametric profile kinds matching `ParametricProfileKind` in TS (ZShape=12 excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

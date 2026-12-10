@@ -1035,4 +1035,17 @@ it('#12980 compares cached flat and instanced evidence without loading triangles
   assert.deepStrictEqual(warm, cold);
   assert.deepStrictEqual(warm.map(entity => entity.geometryHash), [0n, (1n << 63n) + 7n]);
   assert.equal(hasGeometryHashes(warm), true);
+
+  // The snapshot stores source IDs. Live geometry and fingerprint refs use
+  // the assigned renderer IDs when that same source has a federation offset.
+  const federated = { modelId: 'm', store, idOffset: 1_000_000 };
+  const federatedCold = await buildEntityFingerprints({
+    ...federated, meshes: [{ ...flat[0], expressId: 1_000_001 }],
+  });
+  const federatedWarm = await buildEntityFingerprints({
+    ...federated, meshes: [], cachedFlatGeometry: restored.analysis.flat,
+  });
+  assert.deepStrictEqual(federatedWarm, federatedCold);
+  assert.deepStrictEqual(federatedWarm.find(entity => entity.geometryHash === 0n)?.ref,
+    { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
 });

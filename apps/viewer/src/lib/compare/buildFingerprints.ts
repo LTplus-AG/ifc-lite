@@ -105,6 +105,7 @@ export interface BuildFingerprintsModel {
   store: IfcDataStore;
   /** Tessellated meshes. Express ids are federation-global (`local + idOffset`). */
   meshes: readonly MeshData[];
+  /** OPFS records primary-load evidence in the source IFC's local express IDs. */
   cachedFlatGeometry?: AnalysisEvidence['flat'];
   /**
    * Geometry-diff hashes for instanced-ONLY entities (#924) — repeated opaque
@@ -229,7 +230,7 @@ export async function buildEntityFingerprints(
   // A GPU-only reopen stores the original flat and instanced evidence without
   // reading triangle data. Live pieces win when an edited entity has new geometry.
   if (model.cachedFlatGeometry) for (const mesh of model.cachedFlatGeometry) {
-    const localId = mesh.expressId - idOffset;
+    const localId = mesh.expressId;
     if (geometryByLocalId.has(localId) || store.entities.getTypeName(localId) === 'Unknown') continue;
     geometryByLocalId.set(localId, mesh.geometryHash);
     if (mesh.geometryAabb) aabbByLocalId.set(localId, mesh.geometryAabb);

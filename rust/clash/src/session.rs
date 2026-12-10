@@ -120,7 +120,7 @@ impl ClashSession {
         tolerance: f64, clearance: f64, report_touch: bool,
     ) -> (RuleResult, Vec<Option<f64>>) {
         let margin = tolerance.max(if mode == 1 { clearance } else { 0.0 });
-        let mut cursor = BroadPhaseCursor::new(&self.aabbs_flat, None, group_a, group_b, margin, usize::MAX, true);
+        let mut cursor = BroadPhaseCursor::new(&self.aabbs_flat, None, group_a, group_b, margin, usize::MAX);
         let mut records = Vec::new();
         let mut depth_floors = Vec::new();
         let mut st = self.state.borrow_mut();

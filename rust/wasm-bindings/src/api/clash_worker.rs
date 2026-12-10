@@ -40,7 +40,7 @@ impl ClashChunkWorker {
     pub fn broad_next_page(&mut self, page_limit: u32) -> Vec<u32> {
         let Some(cursor) = self.cursor.as_mut() else { return vec![0, 0, 0, 1]; };
         let out = cursor.next_page_packed(page_limit as usize);
-        if out.get(3).copied().unwrap_or(1) != 0 { self.cursor = None; }
+        if cursor.is_done() { self.cursor = None; }
         out
     }
 

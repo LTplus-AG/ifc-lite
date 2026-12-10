@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Chunked narrow-phase worker engine with shared instanced prototypes,
-//! exact asymmetric AABB re-validation, Belady eviction, and LRU byte cap.
+//! exact asymmetric AABB re-validation, Belady eviction, and soft per-worker
+//! LRU byte budget (keeps the active pair pinned while evicting non-active meshes).
 
 use std::rc::Rc;
 

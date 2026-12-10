@@ -90,7 +90,6 @@ impl BroadPhaseCursor {
             if has_b != 0 { Some(group_b) } else { None },
             margin,
             limit,
-            false,
         ))
     }
 
@@ -102,7 +101,6 @@ impl BroadPhaseCursor {
         group_b_in: Option<&[u32]>,
         margin: f64,
         max_pairs: usize,
-        dedup_cross: bool,
     ) -> Self {
         let n = aabbs_f64.len() / 6;
         let n_u32 = n as u32;
@@ -116,12 +114,10 @@ impl BroadPhaseCursor {
             Bvh::build_indexed(&[])
         } else {
             let mut bounds = Vec::with_capacity(group_a.len());
-            for &g in &group_a {
-                bounds.push(read_aabb(&aabbs, g as usize));
-            }
+            for &g in &group_a { bounds.push(read_aabb(&aabbs, g as usize)); }
             Bvh::build_indexed(&bounds)
         };
-        let use_dedup = dedup_cross && group_b.is_some();
+        let use_dedup = !is_empty && group_b.is_some();
         Self {
             aabbs_f64: aabbs, object_ids: obj_ids, group_a, group_b, bvh, margin, max_pairs,
             outer_idx: 0, hits: Vec::new(), hit_pos: 0, emitted_total: 0, done: is_empty,

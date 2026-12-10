@@ -110,11 +110,11 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
     let obj_ids = [10u32, 10, 20, 30];
     let group_a = [0u32, 1, 2, 3];
 
-    let mut full = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, usize::MAX, false);
+    let mut full = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, usize::MAX);
     let full_page = full.next_page_packed(100);
     assert_eq!((full_page[1], full_page[2], full_page[3]), (5, 0, 1));
 
-    let mut paged = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, 3, false);
+    let mut paged = BroadPhaseCursor::new(&aabbs, Some(&obj_ids), &group_a, None, 0.0, 3);
     let (mut got, mut dropped) = (Vec::new(), 0u32);
     while !paged.is_done() {
         let p = paged.next_page_packed(2);
@@ -123,4 +123,38 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
     }
     assert_eq!(got, full_page[4..10]);
     assert_eq!(dropped, 2);
+}
+
+#[test]
+fn broad_cursor_from_packed_dedups_overlapping_cross_groups_13222() {
+    let aabbs = vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 0.5, 0.5, 0.5, 2.5, 2.5, 2.5];
+    let packed = [2u32, 2, 2, 1, 2, 0, 1, 0, 1, 1, 0];
+    let mut cursor = BroadPhaseCursor::from_packed(&aabbs, &packed, 0.0).unwrap();
+    let page = cursor.next_page_packed(10);
+    assert_eq!((page[1], page[2], page[3]), (1, 0, 1));
+    assert_eq!(&page[4..], &[0, 1]);
+}
+
+#[test]
+fn bvh_cache_evicts_non_active_under_zero_budget_while_pinning_active_pair_13222() {
+    let (pos, idx) = unit_box_mesh();
+    let (p_rc, i_rc) = (Rc::new(pos.clone()), Rc::new(idx.clone()));
+    let mut scratch = TriMeshScratch::default();
+    let mut cache = BvhLruCache::new(0);
+    for id in 0..3u32 {
+        let pin = id.saturating_sub(1);
+        let mesh = TriMesh::from_flat_f32(Rc::clone(&p_rc), 0, pos.len(), Rc::clone(&i_rc), 0, idx.len(), &mut scratch);
+        cache.insert(id, mesh, pin);
+    }
+    assert_eq!(cache.len(), 2);
+    let (m1, m2) = cache.get_pair(1, 2);
+    assert_eq!((m1.count, m2.count), (12, 12));
+    assert!(!cache.touch(0));
+    let mut worker = ChunkWorker::new(0);
+    let res = worker.run_chunk(
+        [pos.as_slice(), pos.as_slice()].concat(), &[0, pos.len() as u32, pos.len() as u32, pos.len() as u32],
+        [idx.as_slice(), idx.as_slice()].concat(), &[0, idx.len() as u32, idx.len() as u32, idx.len() as u32],
+        &[], &[], &[], &[0, 1], &[0], &[1], &[7], true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((res.meta[0], res.meta[2], res.meta[3]), (1, 1, 7));
 }

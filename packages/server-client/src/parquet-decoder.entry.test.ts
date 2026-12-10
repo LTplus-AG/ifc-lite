@@ -24,7 +24,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { decodeParquetGeometry } from './parquet-decoder.js';
+import { decodeParquetGeometry, readFlatTables } from './parquet-decoder.js';
 
 const require = createRequire(import.meta.url);
 
@@ -156,5 +156,20 @@ describe('decodeParquetGeometry against the resolved parquet-wasm', () => {
     expect(Array.from(mesh.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     expect(Array.from(mesh.indices)).toEqual([0, 1, 2]);
     expect(mesh.color).toEqual([0.25, 0.5, 0.75, 1]);
+  });
+
+  it('adapts Arrow IPC tables through readFlatTables into minimal ArrowTableLike views', async () => {
+    const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(oneTriangleGeometry());
+
+    expect(Object.keys(meshArrow)).toEqual(['getChild']);
+    expect(Object.keys(vertexArrow)).toEqual(['getChild']);
+    expect(Object.keys(indexArrow)).toEqual(['getChild']);
+
+    const expressIds = meshArrow.getChild('express_id');
+    expect(expressIds).not.toBeNull();
+    expect(Object.keys(expressIds!)).toEqual(['toArray', 'get']);
+    expect(Array.from(expressIds!.toArray())).toEqual([42]);
+    expect(expressIds!.get(0)).toBe(42);
+    expect(meshArrow.getChild('nonexistent_column')).toBeNull();
   });
 });

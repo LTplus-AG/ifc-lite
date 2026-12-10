@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import { countGlbMeshes, parseGLB, parseGLBToMeshData } from './glb.js';
+import { countGlbMeshes, extractGlbMapping, parseGLB, parseGLBToMeshData } from './glb.js';
 
 /**
  * Assemble a minimal GLB (12-byte header + JSON chunk + BIN chunk) the same way
@@ -61,6 +61,23 @@ describe('countGlbMeshes', () => {
     const { json, bin } = parseGLB(glb);
     expect(json.meshes).toHaveLength(1);
     expect(bin.byteLength).toBe(4);
+  });
+
+  it('exposes typed GLB JSON sections and maps node expressId metadata', () => {
+    const glb = buildGlb(
+      {
+        asset: { version: '2.0', generator: 'ifc-lite' },
+        nodes: [{ mesh: 0, extras: { expressId: 101 } }, { extras: { expressId: 202 } }],
+        meshes: [{ primitives: [] }],
+      },
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    const { json } = parseGLB(glb);
+    const version: string | undefined = json.asset.version;
+    const firstExpressId: number | undefined = json.nodes?.[0]?.extras?.expressId;
+    expect(version).toBe('2.0');
+    expect(firstExpressId).toBe(101);
+    expect(extractGlbMapping(glb)).toEqual({ '101': { node: 0, mesh: 0 } });
   });
 
   it('ignores a chunk appended after the declared total length instead of adopting it as the BIN chunk', () => {

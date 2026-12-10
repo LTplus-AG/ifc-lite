@@ -104,6 +104,18 @@ describe('columnsToParquet: unsigned columns', () => {
     const raw = await columnsToParquet({ Value: [3, 1200] });
     expect(isParquet(raw)).toBe(true);
   });
+
+  it('accepts readonly column arrays without copying at the call site', async () => {
+    const ids: readonly number[] = Object.freeze([10, 20]);
+    const names: readonly (string | null)[] = Object.freeze(['Wall', null]);
+    const bytes = await columnsToParquet(
+      { ExpressId: ids, Name: names },
+      undefined,
+      new Set(['ExpressId']),
+    );
+    expect(isParquet(bytes)).toBe(true);
+    expect(await readBack(bytes)).toEqual({ ExpressId: [10, 20], Name: ['Wall', null] });
+  });
 });
 
 describe('isParquet', () => {

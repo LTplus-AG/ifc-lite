@@ -412,7 +412,7 @@ function checkPredefinedType(
           });
         }
       } catch {
-        /* coherence pass already warned */
+        /* swallow-ok: coherence pass already warned on invalid regex pattern (W_REGEX_UNVERIFIED) */
       }
       break;
     }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, it, expect } from 'vitest';
 import { EntityExtractor } from './entity-extractor.js';
+import type { IfcAttributeValue } from './types.js';
 
 // #9928: selective decoding must preserve the full reader's value semantics.
 describe('selective STEP attribute decoding (#9928)', () => {
@@ -23,4 +24,16 @@ describe('selective STEP attribute decoding (#9928)', () => {
       expect(extractor.extractAttribute(ref, -1)).toBeUndefined();
     });
   }
+
+  it('returns typed IfcAttributeValue values for scalars, lists, and typed measures', () => {
+    const bytes = new TextEncoder().encode("#7=IFCWALL('guid',#2,(1,2),IFCLENGTHMEASURE(3.5),$);");
+    const ref = { expressId: 7, type: 'IFCWALL', byteOffset: 0, byteLength: bytes.length, lineNumber: 1 };
+    const extractor = new EntityExtractor(bytes);
+    const guid: IfcAttributeValue | undefined = extractor.extractAttribute(ref, 0);
+    const ownerRef: IfcAttributeValue | undefined = extractor.extractAttribute(ref, 1);
+    const list: IfcAttributeValue | undefined = extractor.extractAttribute(ref, 2);
+    const measure: IfcAttributeValue | undefined = extractor.extractAttribute(ref, 3);
+    const empty: IfcAttributeValue | undefined = extractor.extractAttribute(ref, 4);
+    expect([guid, ownerRef, list, measure, empty]).toEqual(['guid', 2, [1, 2], ['IFCLENGTHMEASURE', 3.5], null]);
+  });
 });

@@ -127,7 +127,6 @@ export class Drawing2DGenerator {
   private svgExporter = new SVGExporter();
 
   private gpuDevice: GPUDevice | null = null;
-  private initialized = false;
 
   /**
    * Initialize the generator with optional GPU device
@@ -138,7 +137,6 @@ export class Drawing2DGenerator {
       this.gpuCutter = new GPUSectionCutter(gpuDevice);
       await this.gpuCutter.initialize(100000); // Initial capacity
     }
-    this.initialized = true;
   }
 
   /**
@@ -236,7 +234,6 @@ export class Drawing2DGenerator {
       this.gpuCutter = null;
     }
     this.gpuDevice = null;
-    this.initialized = false;
   }
 }
 

@@ -75,22 +75,6 @@ async function loadParquet(): Promise<ParquetModule> {
 }
 
 /**
- * Decoded mesh metadata from Parquet.
- */
-interface MeshMetadata {
-  express_id: number;
-  ifc_type: string;
-  vertex_start: number;
-  vertex_count: number;
-  index_start: number;
-  index_count: number;
-  color_r: number;
-  color_g: number;
-  color_b: number;
-  color_a: number;
-}
-
-/**
  * Decode a Parquet geometry response from the server.
  *
  * Binary format:
@@ -118,6 +102,21 @@ export async function decodeParquetGeometry(data: ArrayBuffer, options?: MeshBuf
 export async function decodeParquetGeometryShapes(data: ArrayBuffer, options?: MeshBufferOptions): Promise<SharedShapeGeometry> {
   const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(data);
   return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, true, options);
+}
+
+function toArrowTableLike(
+  table: { getChild(name: string): { toArray(): unknown; get(index: number): unknown } | null },
+): ArrowTableLike {
+  return {
+    getChild(name: string) {
+      const col = table.getChild(name);
+      if (!col) return null;
+      return {
+        toArray: () => col.toArray() as ArrayLike<number>,
+        get: (index: number) => col.get(index),
+      };
+    },
+  };
 }
 
 /** The three tables of one flat geometry blob, as Arrow tables. */
@@ -162,14 +161,13 @@ export async function readFlatTables(data: ArrayBuffer): Promise<FlatTables> {
   const vertexTable = parquet.readParquet(vertexParquetData);
   const indexTable = parquet.readParquet(indexParquetData);
 
-  // Convert to Arrow tables for easier access. apache-arrow's browser
-  // export map hides the `.d.ts` from TS5's strict resolver — `any`
-  // here mirrors what the rest of server-client does.
-  const arrow: any = await import('apache-arrow');
+  // Convert to Arrow tables for easier access. Ambient types in
+  // `vendor-types.d.ts` cover `tableFromIPC` and `Table`.
+  const arrow = await import('apache-arrow');
 
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
+  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
+  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
   return { meshArrow, vertexArrow, indexArrow };
 }
 
@@ -217,9 +215,7 @@ export async function decodeOptimizedParquetGeometry(
 ): Promise<MeshData[]> {
   // Initialize WASM module (only runs once)
   const parquet = await ensureParquetInit();
-  // apache-arrow's browser export map hides the `.d.ts` from TS5's
-  // strict resolver — fall back to `any` for the dynamic import.
-  const arrow: any = await import('apache-arrow');
+  const arrow = await import('apache-arrow');
 
   const view = new DataView(data);
   let offset = 0;
@@ -272,11 +268,11 @@ export async function decodeOptimizedParquetGeometry(
   const indexTable = parquet.readParquet(indexData);
 
   // Convert to Arrow
-  const instanceArrow = arrow.tableFromIPC(instanceTable.intoIPCStream());
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const materialArrow = arrow.tableFromIPC(materialTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  const instanceArrow = toArrowTableLike(arrow.tableFromIPC(instanceTable.intoIPCStream()));
+  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
+  const materialArrow = toArrowTableLike(arrow.tableFromIPC(materialTable.intoIPCStream()));
+  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
+  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
 
   // As above: the column contract lives in `parquet-tables.ts`.
   return buildMeshesFromOptimizedTables({

@@ -10,8 +10,50 @@ import { linearToSrgb } from '@ifc-lite/data';
  * This is not a general-purpose glTF loader.
  */
 
+interface GlbNode {
+  mesh?: number;
+  extras?: { expressId?: number; [key: string]: unknown };
+  [key: string]: unknown;
+}
+interface GlbPrimitive {
+  attributes?: { POSITION?: number; NORMAL?: number; [key: string]: unknown };
+  indices?: number;
+  material?: number;
+  [key: string]: unknown;
+}
+interface GlbMesh {
+  primitives?: GlbPrimitive[];
+  [key: string]: unknown;
+}
+interface GlbAccessor {
+  bufferView: number;
+  byteOffset?: number;
+  count?: number | string;
+  type?: string;
+  componentType?: number;
+  [key: string]: unknown;
+}
+interface GlbBufferView {
+  byteOffset?: number;
+  byteLength?: number;
+  [key: string]: unknown;
+}
+interface GlbMaterial {
+  pbrMetallicRoughness?: { baseColorFactor?: unknown[]; [key: string]: unknown };
+  [key: string]: unknown;
+}
+interface GlbJson {
+  asset: { version?: string; generator?: string; [key: string]: unknown };
+  nodes?: GlbNode[];
+  meshes?: GlbMesh[];
+  accessors?: GlbAccessor[];
+  bufferViews?: GlbBufferView[];
+  materials?: GlbMaterial[];
+  [key: string]: unknown;
+}
+
 type ParsedGlb = {
-  json: any;
+  json: GlbJson;
   bin: Uint8Array;
 };
 
@@ -26,7 +68,7 @@ export function parseGLB(glb: Uint8Array): ParsedGlb {
   if (totalLen > glb.byteLength) throw new Error('Invalid GLB length');
 
   let offset = 12;
-  let json: any = null;
+  let json: GlbJson | null = null;
   let bin: Uint8Array | null = null;
   // Bound the walk by the DECLARED (and above, validated <= glb.byteLength)
   // `totalLen`, not the raw buffer length. Using `glb.byteLength` here let a
@@ -103,7 +145,7 @@ function typeComponents(type: string): number {
 export function extractGlbMapping(glb: Uint8Array): Record<string, { node: number; mesh: number }> {
   const { json } = parseGLB(glb);
   const out: Record<string, { node: number; mesh: number }> = {};
-  const nodes: any[] = Array.isArray(json?.nodes) ? json.nodes : [];
+  const nodes: GlbNode[] = Array.isArray(json?.nodes) ? json.nodes : [];
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     const meshIdx = typeof n?.mesh === 'number' ? n.mesh : null;
@@ -117,11 +159,11 @@ export function extractGlbMapping(glb: Uint8Array): Record<string, { node: numbe
 
 export function parseGLBToMeshData(glb: Uint8Array): MeshData[] {
   const { json, bin } = parseGLB(glb);
-  const nodes: any[] = Array.isArray(json?.nodes) ? json.nodes : [];
-  const meshes: any[] = Array.isArray(json?.meshes) ? json.meshes : [];
-  const accessors: any[] = Array.isArray(json?.accessors) ? json.accessors : [];
-  const bufferViews: any[] = Array.isArray(json?.bufferViews) ? json.bufferViews : [];
-  const materials: any[] = Array.isArray(json?.materials) ? json.materials : [];
+  const nodes: GlbNode[] = Array.isArray(json?.nodes) ? json.nodes : [];
+  const meshes: GlbMesh[] = Array.isArray(json?.meshes) ? json.meshes : [];
+  const accessors: GlbAccessor[] = Array.isArray(json?.accessors) ? json.accessors : [];
+  const bufferViews: GlbBufferView[] = Array.isArray(json?.bufferViews) ? json.bufferViews : [];
+  const materials: GlbMaterial[] = Array.isArray(json?.materials) ? json.materials : [];
 
   const DEFAULT_COLOR: [number, number, number, number] = [0.8, 0.8, 0.8, 1];
   const resolveMaterialColor = (materialIdx: unknown): [number, number, number, number] => {

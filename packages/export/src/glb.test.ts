@@ -194,4 +194,12 @@ describe('parseGLBToMeshData baseColorFactor decode', () => {
     expect(white.color[1]).toBeCloseTo(1, 6);
     expect(white.color[2]).toBeCloseTo(1, 6);
   });
+
+  it('types glTF primitive attributes as numeric accessor indices including TEXCOORD_0', () => {
+    const parsed = parseGLB(buildTriangleGlb([0.5, 0.5, 0.5, 1]));
+    const pos: number | undefined = parsed.json.meshes?.[0]?.primitives?.[0]?.attributes?.POSITION;
+    const uv: number | undefined = parsed.json.meshes?.[0]?.primitives?.[0]?.attributes?.TEXCOORD_0;
+    expect(pos).toBe(0);
+    expect(uv).toBeUndefined();
+  });
 });

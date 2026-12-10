@@ -16,7 +16,7 @@ interface GlbNode {
   [key: string]: unknown;
 }
 interface GlbPrimitive {
-  attributes?: { POSITION?: number; NORMAL?: number; [key: string]: unknown };
+  attributes?: Record<string, number>;
   indices?: number;
   material?: number;
   [key: string]: unknown;

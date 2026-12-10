@@ -13,7 +13,8 @@ import {
   decodeCompactPositionsIndicesInto,
   type CompactDecodeArena,
 } from '@ifc-lite/geometry/compact-shell';
-import type { CompactRef, MeshData } from '@ifc-lite/geometry';
+import type { CompactRef } from '@ifc-lite/geometry/compact';
+import type { MeshData } from '@ifc-lite/geometry';
 import type { ClashElementRef, ClashRuleCoverage } from '@ifc-lite/clash';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';

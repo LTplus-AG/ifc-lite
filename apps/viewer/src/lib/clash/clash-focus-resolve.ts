@@ -13,7 +13,7 @@
  *   `decodeCompactPositionsIndices` (zero `cells` WeakMap hydration!).
  */
 
-import type { CompactRef } from '@ifc-lite/geometry';
+import type { CompactRef } from '@ifc-lite/geometry/compact';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';

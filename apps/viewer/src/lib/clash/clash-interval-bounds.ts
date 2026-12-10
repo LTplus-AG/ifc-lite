@@ -128,7 +128,7 @@ export function tryExactIdentityInstancedBounds(
   tplMin: readonly [number, number, number],
   tplMax: readonly [number, number, number],
   allFinite: boolean,
-  mat3: readonly number[],
+  mat3: ArrayLike<number>,
   origin: readonly [number, number, number],
   out: Float64Array,
   outOffset: number,
@@ -160,7 +160,7 @@ export function tryExactIdentityInstancedBounds(
 export function writeInstancedOutwardBounds(
   tplMin: readonly [number, number, number],
   tplMax: readonly [number, number, number],
-  mat3: readonly number[],
+  mat3: ArrayLike<number>,
   origin: readonly [number, number, number],
   out: Float64Array,
   outOffset: number,
@@ -278,7 +278,7 @@ export function absorbF32WorldBounds(
 /** Exact world-frame AABB for one instanced occurrence via exact two-step f32 vertex scan. */
 export function exactInstancedBoundsScan(
   protoPositions: Float32Array,
-  mat3: readonly number[],
+  mat3: ArrayLike<number>,
   origin: readonly [number, number, number],
   out: Float64Array,
   outOffset: number,

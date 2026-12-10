@@ -78,7 +78,7 @@ export class CatalogColumnBuilder {
   pushInstanced(
     modelSlot: number, key: string, ref: number, localRef: number, tag: string,
     name: string | undefined, box: Float64Array, exact: boolean, tris: number,
-    protoId: number, mat3: readonly number[], origin: readonly [number, number, number],
+    protoId: number, mat3: ArrayLike<number>, origin: readonly [number, number, number],
   ): void {
     this.ensureElem();
     this.ensureInst();

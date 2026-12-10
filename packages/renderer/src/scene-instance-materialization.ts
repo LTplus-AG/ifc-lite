@@ -6,10 +6,26 @@ import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } 
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
 
+/** Read-only occurrence entry exposed by `Scene.getInstancedClashSnapshot()`. */
+export interface InstancedClashOccurrence {
+  readonly templateIndex: number;
+  readonly byteOffset: number;
+}
+
+/** Read-only CPU template exposed by `Scene.getInstancedClashSnapshot()`. */
+export interface InstancedClashTemplate {
+  readonly modelIndex: number;
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+  readonly instanceData: ArrayBuffer;
+  readonly canonicalAnchors?: Float64Array;
+  readonly canonicalMatrixTranslations?: Float32Array;
+}
+
 /** Read-only snapshot of live GPU-instanced CPU templates & entity occurrences (zero allocation). */
 export interface InstancedClashSnapshot {
-  readonly templates: readonly (Template | undefined)[];
-  readonly entityMap: ReadonlyMap<number, readonly Occurrence[]>;
+  readonly templates: readonly (InstancedClashTemplate | undefined)[];
+  readonly entityMap: ReadonlyMap<number, readonly InstancedClashOccurrence[]>;
   isSuppressed(expressId: number): boolean;
 }
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {

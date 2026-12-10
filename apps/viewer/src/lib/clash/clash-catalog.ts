@@ -11,9 +11,8 @@
  * exclusion indexing so viewport orbit and Cancel stay responsive.
  */
 
-import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
+import { compactBounds, compactRow, compactStep, meshTriangleCount, type CompactRef } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
-import type { CompactRef } from '@ifc-lite/geometry';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
@@ -136,7 +135,7 @@ async function buildClashCatalogInner(
   const modelIdList: string[] = [];
   const modelNameList: string[] = [];
   const exclusions = new CompactStepExclusions();
-  const federationIdentity: ClashFederationIdentity = new Map();
+  const federationIdentity = new Map<string, unknown>();
   const tmpBox = new Float64Array(6);
   const accBox = new Float64Array(6);
   const mat3Scratch = new Float32Array(9);
@@ -154,7 +153,7 @@ async function buildClashCatalogInner(
 
   for (const [modelId, model] of state.models) {
     if (modelIds && !modelIds.has(modelId)) continue;
-    const store: IfcDataStore | undefined = model.ifcDataStore;
+    const store: IfcDataStore | undefined = model.ifcDataStore ?? undefined;
     const geometryResult = model.geometryResult;
     if (!store || !geometryResult) continue;
 

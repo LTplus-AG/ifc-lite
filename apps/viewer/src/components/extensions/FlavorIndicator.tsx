@@ -15,7 +15,7 @@
 
 import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
-import type { Flavor } from '@ifc-lite/extensions';
+import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import { Separator } from '@/components/ui/separator';
 import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
@@ -54,7 +54,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
 
   // Only surface in the status bar when a non-default custom flavor is active
   // so everyday sessions carry zero "Default" noise.
-  if ((!host && !runtimePresent) || !flavor) return null;
+  if ((!host && !runtimePresent) || !flavor || flavor.id === DEFAULT_FLAVOR_ID) return null;
 
   const name = localizedFlavorName(flavor, t);
   const description = localizedFlavorDescription(flavor, t);

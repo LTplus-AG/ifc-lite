@@ -435,9 +435,13 @@
     [class*="-solid"], [aria-pressed="true"], [role="switch"], [data-state="checked"], [data-state="on"], [type="checkbox"], [type="radio"]) {
     outline-offset: 2px;
   }
-  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground, [aria-pressed="true"])) {
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground)) {
     outline-color: var(--ifl-paper);
     outline-offset: calc(-2 * var(--ifl-focus-width));
+  }
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex])[aria-pressed="true"]:not(.bg-primary):not(.bg-foreground)) {
+    outline-color: var(--ifl-focus);
+    outline-offset: calc(-1 * var(--ifl-focus-width));
   }
 }
 
@@ -471,9 +475,13 @@ body {
   [role="switch"], [data-state="checked"], [data-state="on"], input[type="checkbox"], input[type="radio"]) {
   outline-offset: 2px !important;
 }
-.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground, [aria-pressed="true"]) {
+.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground) {
   outline-color: var(--ifl-paper) !important;
   outline-offset: calc(-2 * var(--ifl-focus-width)) !important;
+}
+.shell-ribbon-band :focus-visible[aria-pressed="true"]:not(.bg-primary):not(.bg-foreground) {
+  outline-color: var(--ifl-focus) !important;
+  outline-offset: calc(-1 * var(--ifl-focus-width)) !important;
 }
 
 /* An ink-filled surface (the error toast) draws its children's inset ring in

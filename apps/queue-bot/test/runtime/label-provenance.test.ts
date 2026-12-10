@@ -17,7 +17,7 @@ import { BudgetExceededError, RateLimitError } from '../../src/github/errors.js'
 import { linkRel } from '../../src/github/http-util.js';
 import { MAX_LABEL_EVENT_PAGES, graphqlHistoryComplete, resolveAdmissionLabels } from '../../src/github/label-provenance.js';
 import { readWorld } from '../../src/github/read-world.js';
-import type { RawLabelEvent, RawPr } from '../../src/github/read-world-query.js';
+import { admissionLabels, type RawLabelEvent, type RawPr } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
 import { API, REPO, harness, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
 import { rawPr, scriptRepo } from './github-fixture.js';
@@ -183,8 +183,12 @@ describe('resolveAdmissionLabels', () => {
 describe('readWorld label provenance', () => {
   it('admits #12042: the maintainer queue sits in the tail GraphQL dropped (47 of 128, page flags false)', async () => {
     const { gh, client } = harness();
+    // As on #12042: the retained prefix ends with the label's removal (the ejection), and the maintainer's re-label is only in the dropped tail.
     const prefix = [gql('labeled', 'louistrue'), gql('unlabeled', 'grok-bot'), ...Array.from({ length: 45 }, () => gql('labeled', 'dev', 'area:viewer'))];
-    scriptRepo(gh, { prs: [rawPr(12042, { timelineItems: slice(128, prefix) }), rawPr(13017)] });
+    const truncated = rawPr(12042, { timelineItems: slice(128, prefix) });
+    // The GraphQL slice alone must deny, so only the REST tail can admit.
+    expect(admissionLabels(truncated, POLICY.labels.queue, POLICY.maintainers)).toEqual([]);
+    scriptRepo(gh, { prs: [truncated, rawPr(13017)] });
     serveEvents(gh, 12042, [noise(100), [...noise(19), rest('unlabeled', 'grok-bot'), rest('labeled', 'louistrue'), ...noise(7)]]);
     const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([12042, 13017]);

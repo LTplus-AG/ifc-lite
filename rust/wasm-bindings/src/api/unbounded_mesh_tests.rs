@@ -1,0 +1,185 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::IfcAPI;
+use crate::api::unbounded_mesh_pack::{
+    append_flat_mesh_paged, encode_oct_normal, pack_canonical_prototype, pack_rgba8,
+    zup_world_to_yup_tile_rows, Bounds3, MAX_PAGE_VERTICES,
+};
+
+const STYLED_AND_INSTANCED_IFC: &str = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('styled.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#6=IFCCARTESIANPOINT((10.,20.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,#2,#3);
+#8=IFCLOCALPLACEMENT($,#7);
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.0,0.3);
+#11=IFCEXTRUDEDAREASOLID(#10,#4,#2,3.0);
+#12=IFCCOLOURRGB($,0.9,0.1,0.1);
+#13=IFCSURFACESTYLERENDERING(#12,0.,$,$,$,$,$,$,.NOTDEFINED.);
+#14=IFCSURFACESTYLE('RedPaint',.BOTH.,(#13));
+#15=IFCSTYLEDITEM(#11,(#14),$);
+#16=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#17=IFCPRODUCTDEFINITIONSHAPE($,$,(#16));
+#18=IFCWALL('0123456789abcdefghijkl',$,'StyledWall',$,$,#5,#17,$);
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.0,0.1);
+#21=IFCEXTRUDEDAREASOLID(#20,#4,#2,2.0);
+#22=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));
+#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
+#24=IFCWINDOW('1123456789abcdefghijkl',$,'GlassWindow',$,$,#8,#23,$);
+#25=IFCMATERIAL('Glass');
+#26=IFCCOLOURRGB($,0.2,0.5,0.9);
+#27=IFCSURFACESTYLERENDERING(#26,0.6,$,$,$,$,$,$,.NOTDEFINED.);
+#28=IFCSURFACESTYLE('BlueGlass',.BOTH.,(#27));
+#29=IFCSTYLEDITEM($,(#28),$);
+#30=IFCSTYLEDREPRESENTATION($,'Style','Material',(#29));
+#31=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#30),#25);
+#32=IFCRELASSOCIATESMATERIAL('2123456789abcdefghijkl',$,$,$,(#24),#25);
+#40=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.5,0.5);
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.0);
+#42=IFCCOLOURRGB($,0.1,0.8,0.2);
+#43=IFCSURFACESTYLERENDERING(#42,0.,$,$,$,$,$,$,.NOTDEFINED.);
+#44=IFCSURFACESTYLE('GreenProto',.BOTH.,(#43));
+#45=IFCSTYLEDITEM(#41,(#44),$);
+#46=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#41));
+#47=IFCREPRESENTATIONMAP(#4,#46);
+#48=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);
+#49=IFCMAPPEDITEM(#47,#48);
+#50=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#49));
+#51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));
+#52=IFCFURNISHINGELEMENT('3123456789abcdefghijkl',$,'Chair',$,$,#8,#51,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
+    let api = IfcAPI::new();
+    let bytes = STYLED_AND_INSTANCED_IFC.as_bytes();
+    // Without sparseBegin, installing must return 0 rather than reporting phantom installs.
+    assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0);
+
+    api.sparse_begin(Vec::new(), 65_536);
+    // Unsorted duplicate list must still install both #1 and #18.
+    let installed = api.sparse_install_filtered(bytes, &[18, 1, 18, 99999]);
+    assert_eq!(installed, 2);
+    api.sparse_end_tile();
+}
+
+#[test]
+fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
+    let api = IfcAPI::new();
+    let bytes = STYLED_AND_INSTANCED_IFC.as_bytes();
+    api.sparse_begin(Vec::new(), 128 * 1024);
+
+    let all_ids: Vec<u32> = (1..=52).collect();
+    assert!(api.sparse_install_filtered(bytes, &all_ids) >= 35);
+
+    let res = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[18, 24, 52],
+            1.0,
+            [1000.0, 2000.0, 0.0], true,
+            [0.0, 0.0, 0.0],
+            &[], &[], &[],
+            &[], &[],
+            None,
+            &[47],
+            &[],
+        )
+        .expect("sparse tile mesh must succeed");
+
+    // 1. Authored IfcStyledItem on #18 wall must emit red (0.9, 0.1, 0.1, 1.0) into opaque pages.
+    let wall_idx = res.product_ids.iter().position(|&id| id == 18).expect("wall #18 meshed");
+    assert_eq!(res.product_colors[wall_idx], pack_rgba8([0.9, 0.1, 0.1, 1.0]));
+    assert!(!res.opaque_pages.is_empty(), "opaque wall must populate opaque_pages");
+
+    // 2. Authored material transparency on #24 window (0.2, 0.5, 0.9, 0.4) must route to transparent pages.
+    let win_idx = res.product_ids.iter().position(|&id| id == 24).expect("window #24 meshed");
+    assert_eq!(res.product_colors[win_idx], pack_rgba8([0.2, 0.5, 0.9, 0.4]));
+    assert!(!res.trans_pages.is_empty(), "translucent glass must populate trans_pages");
+
+    // 3. Single-occurrence IfcRepresentationMap #47 under RTC shift must still instance (count == 1).
+    assert_eq!(res.instance_count, 1);
+    assert_eq!(res.new_protos.len(), 1);
+    assert_eq!(res.new_protos[0].rep_map_id, 47);
+    let inst_bytes = res.inst_by_rep.get(&47).expect("instance group for repMap #47");
+    assert_eq!(inst_bytes.len(), 56);
+    let inst_rgba = u32::from_le_bytes(inst_bytes[48..52].try_into().unwrap());
+    let inst_id = u32::from_le_bytes(inst_bytes[52..56].try_into().unwrap());
+    assert_eq!(inst_id, 52);
+    assert_eq!(inst_rgba, pack_rgba8([0.1, 0.8, 0.2, 1.0]));
+
+    // 4. Re-meshing when repMap #47 is already in `built_rep_map_ids` must omit prototype bytes.
+    let res2 = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[52],
+            1.0,
+            [0.0, 0.0, 0.0], false,
+            [0.0, 0.0, 0.0],
+            &[], &[], &[],
+            &[], &[],
+            None,
+            &[47],
+            &[47],
+        )
+        .expect("second tile mesh must succeed");
+    assert_eq!(res2.instance_count, 1);
+    assert!(res2.new_protos.is_empty(), "already-built repMap must not resend prototype bytes");
+
+    api.sparse_end_tile();
+}
+
+#[test]
+fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
+    let id_m = [
+        1.0, 0.0, 0.0, 10.0,
+        0.0, 1.0, 0.0, 20.0,
+        0.0, 0.0, 1.0, 30.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let rows = zup_world_to_yup_tile_rows(&id_m, [0.0; 3], [1.0, 2.0, 3.0]);
+    assert_eq!(rows, [1.0, 0.0, 0.0, 9.0, 0.0, 1.0, 0.0, 28.0, 0.0, 0.0, 1.0, -23.0]);
+
+    let rot_z = [
+        0.0, -1.0, 0.0, 0.0,
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let r = zup_world_to_yup_tile_rows(&rot_z, [0.0; 3], [0.0; 3]);
+    assert!((r[0]).abs() < 1e-6 && (r[4]).abs() < 1e-6 && (r[8] - (-1.0)).abs() < 1e-6);
+    assert_ne!(encode_oct_normal(0.0, 1.0, 0.0), encode_oct_normal(0.0, -1.0, 0.0));
+
+    // Oversized mesh (> MAX_PAGE_VERTICES) must split cleanly across multiple u16 pages.
+    let vcount = MAX_PAGE_VERTICES + 5;
+    let positions = vec![1.0f32; vcount * 3];
+    let normals = vec![0.0f32; vcount * 3];
+    let mut indices = Vec::with_capacity(22_000 * 3);
+    for t in 0..22_000u32 {
+        indices.push((t * 3) % (vcount as u32));
+        indices.push((t * 3 + 1) % (vcount as u32));
+        indices.push((t * 3 + 2) % (vcount as u32));
+    }
+    let mut pages = Vec::new();
+    let mut bounds = Bounds3::empty();
+    append_flat_mesh_paged(&positions, &normals, &indices, 7, [0.0; 3], &mut pages, &mut bounds);
+    assert!(pages.len() >= 2, "oversized mesh must spill across multiple u16 pages");
+    assert!(pages.iter().all(|p| p.vertex_count <= MAX_PAGE_VERTICES));
+
+    // Non-finite prototype vertices must not produce NaN/Inf local bounds.
+    let proto = pack_canonical_prototype(99, &[f32::NAN, f32::INFINITY, 0.0], &[], &[0, 0, 0]);
+    assert_eq!(proto.local_min, [0.0; 3]);
+    assert_eq!(proto.local_max, [0.0; 3]);
+}

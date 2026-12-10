@@ -93,6 +93,7 @@ export function convertMeshCollectionToBatch(
             : undefined;
         // #3199: the two DISJOINT source ids. Read ONCE each, like `origin`
         // above -- every access crosses the wasm boundary and copies.
+        const appearanceStyleId = mesh.appearanceStyleId;
         const sourceGeometryItemId = (mesh as { geometryItemId?: number }).geometryItemId;
         const sourceMaterialId = (mesh as { materialId?: number }).materialId;
         // Local (pre-placement) AABB + placement transform (issue #1474);
@@ -129,6 +130,7 @@ export function convertMeshCollectionToBatch(
           // `undefined` for whichever does not apply, and spreading only the
           // defined one keeps them from both landing on the object. Older wasm
           // bundles lack both getters, so both spread to nothing.
+          ...(appearanceStyleId !== undefined ? { appearanceStyleId } : {}),
           ...(sourceGeometryItemId !== undefined ? { geometryItemId: sourceGeometryItemId } : {}),
           ...(sourceMaterialId !== undefined ? { materialId: sourceMaterialId } : {}),
           ...(material ? { material } : {}),

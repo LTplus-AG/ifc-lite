@@ -44,6 +44,9 @@
     "pkg-semantic/ifc-lite-semantic_bg.wasm",
     "pkg-semantic/ifc-lite-semantic.d.ts",
     "pkg-semantic/snippets/**",
+    "pkg-render-optics/ifc-lite-render-optics.js",
+    "pkg-render-optics/ifc-lite-render-optics_bg.wasm",
+    "pkg-render-optics/ifc-lite-render-optics.d.ts",
     "THIRD_PARTY_NOTICES.txt"
   ],
   "main": "./pkg/ifc-lite.js",
@@ -89,7 +92,12 @@
       "import": "./pkg-semantic/ifc-lite-semantic.js",
       "default": "./pkg-semantic/ifc-lite-semantic.js"
     },
-    "./semantic_bg.wasm": "./pkg-semantic/ifc-lite-semantic_bg.wasm"
+    "./semantic_bg.wasm": "./pkg-semantic/ifc-lite-semantic_bg.wasm",
+    "./render-optics": {
+      "types": "./pkg-render-optics/ifc-lite-render-optics.d.ts",
+      "import": "./pkg-render-optics/ifc-lite-render-optics.js",
+      "default": "./pkg-render-optics/ifc-lite-render-optics.js"
+    }
   },
   "sideEffects": false,
   "keywords": [

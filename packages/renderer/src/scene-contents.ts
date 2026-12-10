@@ -79,6 +79,7 @@ export interface SceneInstancedPiece {
   readonly color: readonly [number, number, number, number];
   readonly occurrenceKey: string;
   readonly geometryItemId?: number;
+  readonly appearanceStyleId?: number;
 }
 
 export interface SceneContents {

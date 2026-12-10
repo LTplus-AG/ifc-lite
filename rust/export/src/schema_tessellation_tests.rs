@@ -63,8 +63,10 @@ fn a_closed_triangulated_set_is_a_faceted_brep_with_shared_points() {
     let (out, _) = convert("IFC4", &cube(".T.", "$")).unwrap();
     let brep = record(&out, 11);
     assert!(brep.starts_with("#11=IFCFACETEDBREP(#"), "{brep}");
-    let shell = refs(&brep)[0];
-    assert_eq!(refs(&record(&out, shell)).len(), 12);
+    let shell_id = refs(&brep)[0];
+    let shell = record(&out, shell_id);
+    assert!(shell.starts_with(&format!("#{shell_id}=IFCCLOSEDSHELL((")), "{shell}");
+    assert_eq!(refs(&shell).len(), 12);
     assert_eq!(
         of_type(&out, "IFCCARTESIANPOINT").len(),
         9,
@@ -161,11 +163,17 @@ fn an_unset_closed_is_a_surface_model_and_is_reported() {
 
 #[test]
 fn normals_are_dropped_and_reported() {
-    let (out, warnings) = convert("IFC4", &cube(".T.", "(((0.,0.,1.)))")).unwrap();
-    assert!(!out.contains("(0.,0.,1.)))"));
+    let (out, warnings) = convert("IFC4", &cube(".T.", "((0.,0.,1.))")).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP(#"), "{out}");
+    assert!(!out.contains("IFCTRIANGULATEDFACESET"));
     assert!(
         warnings.join("\n").contains("1 face set Normals"),
         "{warnings:?}"
+    );
+    let (_, control_warnings) = convert("IFC4", &cube(".T.", "$")).unwrap();
+    assert!(
+        !control_warnings.join("\n").contains("Normals"),
+        "{control_warnings:?}"
     );
 }
 
@@ -177,7 +185,7 @@ fn dropped_normals_count_as_dropped_attribute_values() {
             .1
             .attribute_values_dropped
     };
-    assert_eq!(dropped("(((0.,0.,1.)))"), 1);
+    assert_eq!(dropped("((0.,0.,1.))"), 1);
     assert_eq!(dropped("$"), 0);
 }
 
@@ -266,6 +274,42 @@ fn a_polygonal_set_with_voids_writes_inner_bounds() {
             && !out.contains("POINTLIST3D")
     );
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    let mut inner_loops = Vec::new();
+    let mut bound_counts: Vec<(usize, usize)> = of_type(&out, "IFCFACE")
+        .into_iter()
+        .map(|face| {
+            let mut outer = 0;
+            let mut inner = 0;
+            for bound_id in refs(&face) {
+                let bound = record(&out, bound_id);
+                if bound.contains("=IFCFACEOUTERBOUND(") {
+                    outer += 1;
+                } else if bound.contains("=IFCFACEBOUND(") {
+                    inner += 1;
+                    inner_loops.push(refs(&bound)[0]);
+                } else {
+                    panic!("unexpected face bound: {bound}");
+                }
+            }
+            (outer, inner)
+        })
+        .collect();
+    bound_counts.sort_unstable();
+    assert_eq!(bound_counts, [(1, 0), (1, 1)]);
+    assert_eq!(inner_loops.len(), 1);
+    let inner_coords: Vec<String> = refs(&record(&out, inner_loops[0]))
+        .into_iter()
+        .map(|p| record(&out, p).split_once('=').unwrap().1.to_string())
+        .collect();
+    assert_eq!(
+        inner_coords,
+        [
+            "IFCCARTESIANPOINT((1.,1.,0.));",
+            "IFCCARTESIANPOINT((2.,1.,0.));",
+            "IFCCARTESIANPOINT((2.,2.,0.));",
+            "IFCCARTESIANPOINT((1.,2.,0.));",
+        ]
+    );
 }
 
 #[test]
@@ -345,14 +389,17 @@ fn an_index_outside_the_list_refuses_the_set_even_in_a_loop_too_short_to_keep() 
 
 #[test]
 fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
-    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n#32=IFCINDEXEDPOLYGONALTEXTUREMAP((),#11,#30,(#31));\n{}", shape("#11"));
-    let (out, warnings) = convert("IFC4", &data).unwrap();
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#29=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'t.png');\n#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n#32=IFCINDEXEDPOLYGONALTEXTUREMAP((#29),#11,#30,(#31));\n{}", shape("#11"));
+    let (out, warnings) = convert("IFC4X3", &data).unwrap();
     assert!(
-        !out.contains("TEXTURE")
+        !out.contains("IFCINDEXEDPOLYGONALTEXTUREMAP")
+            && !out.contains("IFCTEXTURECOORDINATEINDICES")
+            && !out.contains("IFCTEXTUREVERTEXLIST")
             && !out.contains("INDEXEDPOLYGONALFACE")
             && !out.contains("POINTLIST3D"),
         "{out}"
     );
+    assert!(record(&out, 29).starts_with("#29=IFCIMAGETEXTURE("), "{out}");
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
     assert!(
         warnings
@@ -364,9 +411,9 @@ fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
 
 #[test]
 fn a_face_another_record_still_names_is_kept_and_refuses_the_export() {
-    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
     // The face is kept, so the export refuses it by name: had it been left out, #31 would refuse instead.
-    let error = convert("IFC4", &data).unwrap_err();
+    let error = convert("IFC4X3", &data).unwrap_err();
     assert!(error.contains("#20 (IFCINDEXEDPOLYGONALFACE)"), "{error}");
 }
 
@@ -699,9 +746,16 @@ fn shared_point_list_between_face_set_and_indexed_polycurve_is_omitted_until_a_t
     assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
     assert!(record(&out, 20).starts_with("#20=IFCPOLYLINE("), "{out}");
 
-    // A third unconverted consumer (an arc-indexed curve) keeps #10 and refuses the export.
+    // A third consumer with no refusal of its own keeps #10 so the export refuses #10 itself
+    // (wrongly omitting #10 would let this export succeed).
+    let kept_by_third = format!("{shared}\n#22=IFCGEOMETRICSET((#10));");
+    let kept_err = convert("IFC4", &kept_by_third).unwrap_err();
+    assert!(kept_err.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{kept_err}");
+
+    // A third unconverted consumer (an arc-indexed curve) also keeps #10 and refuses the export.
     let extra = format!("{shared}\n#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);");
-    assert!(convert("IFC4", &extra).is_err());
+    let arc_err = convert("IFC4", &extra).unwrap_err();
+    assert!(arc_err.contains("IfcArcIndex"), "{arc_err}");
 }
 
 #[test]
@@ -726,7 +780,98 @@ fn a_polygon_closing_vertex_with_equal_coordinates_is_dropped_12610() {
         .replace("(2.,2.,0.)))", "(2.,2.,0.),(-0.,0E0,0)))")
         .replace("(1,2,3,4)", "(1,2,3,4,8)");
     let (out, _) = convert("IFC4", &data).unwrap();
-    assert_eq!(refs(&of_type(&out, "IFCPOLYLOOP")[0]).len(), 4, "{out}");
+    let outer_bound = &of_type(&out, "IFCFACEOUTERBOUND")[0];
+    let outer_loop = record(&out, refs(outer_bound)[0]);
+    let outer_coords: Vec<String> = refs(&outer_loop)
+        .into_iter()
+        .map(|p| record(&out, p).split_once('=').unwrap().1.to_string())
+        .collect();
+    assert_eq!(
+        outer_coords,
+        [
+            "IFCCARTESIANPOINT((0.,0.,0.));",
+            "IFCCARTESIANPOINT((9.,0.,0.));",
+            "IFCCARTESIANPOINT((9.,9.,0.));",
+            "IFCCARTESIANPOINT((0.,9.,0.));",
+        ],
+        "{out}"
+    );
+}
+
+/// `data` with a Boolean result over set #11, as the first or second operand, in a CSG representation (#12742).
+fn operand(data: &str, first: bool) -> String {
+    let operands = if first { "#11,#21" } else { "#21,#11" };
+    format!("{data}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,{operands});\n#21=IFCHALFSPACESOLID(#22,.F.);\n#22=IFCPLANE(#3);\n#23=IFCSHAPEREPRESENTATION(#2,'Body','CSG',(#20));")
+}
+
+#[test]
+fn a_closed_set_split_into_separate_solids_is_refused_as_a_boolean_operand() {
+    // Two tetrahedra that share no point, in one set marked closed: a surface model.
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.))";
+    let faces = "((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8))";
+    let split = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,{faces},$);\n{}", shape("#11"));
+    let (out, _) = convert("IFC4", &split).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    for first in [true, false] {
+        let error = convert("IFC4", &operand(&split, first)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "first operand {first}: {error}");
+    }
+}
+
+#[test]
+fn a_set_that_lost_a_face_or_is_open_is_refused_as_a_boolean_operand() {
+    for open in [cube(".T.", "$").replace("((1,3,2),", "((1,3,1),"), cube(".F.", "$"), cube("$", "$")] {
+        assert!(convert("IFC4", &open).is_ok());
+        let error = convert("IFC4", &operand(&open, true)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{error}");
+    }
+}
+
+#[test]
+fn a_closed_set_demoted_by_edge_incidence_is_refused_as_a_boolean_operand() {
+    // Three faces over four points keep every loop valid in one patch, but boundary edges appear once (unsealed).
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.))";
+    let unsealed = format!(
+        "{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(2,3,4)),$);\n{}",
+        shape("#11")
+    );
+    let (out, _) = convert("IFC4", &unsealed).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    for first in [true, false] {
+        let error = convert("IFC4", &operand(&unsealed, first)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "first operand {first}: {error}");
+    }
+}
+
+#[test]
+fn a_closed_boolean_operand_sharing_a_representation_with_an_open_set_stays_a_faceted_brep() {
+    let mixed = cube(".T.", "$").replace(&shape("#11"), &format!("#13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);\n#14=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));\n{}", shape("#11,#13")));
+    let (out, _) = convert("IFC4", &operand(&mixed, true)).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{}", record(&out, 11));
+    assert_eq!(record(&out, 20), "#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);");
+}
+
+#[test]
+fn an_unreadable_boolean_result_refuses_surface_model_face_sets() {
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.))";
+    let faces = "((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8))";
+    let split = format!(
+        "{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,{faces},$);\n{}",
+        shape("#11")
+    );
+    for bad in [
+        "#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);",
+        "#20=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#11);",
+    ] {
+        let error = convert("IFC4", &format!("{split}\n{bad}")).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{bad}: {error}");
+    }
+    let (closed_out, _) = convert(
+        "IFC4",
+        &format!("{}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);", cube(".T.", "$")),
+    )
+    .unwrap();
+    assert!(record(&closed_out, 11).starts_with("#11=IFCFACETEDBREP("), "{closed_out}");
 }
 
 #[test]
@@ -802,4 +947,24 @@ fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused_12565() {
     let (out, _) = convert("IFC4", &touching(".F.")).unwrap();
     let model = record(&out, 11);
     assert!(model.starts_with("#11=IFCFACEBASEDSURFACEMODEL((") && refs(&model).len() == 1, "{out}");
+}
+
+#[test]
+fn a_misoriented_closed_set_is_refused_as_a_boolean_operand_12565() {
+    let flipped = cube(".T.", "$").replace("((1,3,2),", "((1,2,3),");
+    let (out, _) = convert("IFC4", &flipped).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("), "{out}");
+    for first in [true, false] {
+        let error = convert("IFC4", &operand(&flipped, first)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "first operand {first}: {error}");
+    }
+}
+
+#[test]
+fn a_touching_closed_set_keeps_the_2_manifold_refusal_as_a_boolean_operand_12565() {
+    let expected = "Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold";
+    for first in [true, false] {
+        let error = convert("IFC4", &operand(&touching(".T."), first)).unwrap_err();
+        assert_eq!(error, expected, "first operand {first}");
+    }
 }

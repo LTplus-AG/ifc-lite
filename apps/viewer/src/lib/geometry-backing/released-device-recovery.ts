@@ -23,7 +23,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer';
+import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer/core';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getViewerState } from '@/store/viewerStoreHandle';

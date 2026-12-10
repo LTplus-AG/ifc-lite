@@ -22,7 +22,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingLine, EdgeData, SectionPlaneConfig } from './types.js';
 import { EdgeExtractor } from './edge-extractor.js';
 import { computeFaceNormal, weldVertices } from './edge-weld.js';
-import { getViewDirectionForPlane, signedDepth, type ProjectionBandDepths } from './projection-bands.js';
+import { type ProjectionBandDepths } from './projection-bands.js';
+import { getViewDirectionForPlane, signedDepth } from './projection-depth.js';
 import { vec3, vec3Dot, vec3Lerp, vec3Normalize } from './math.js';
 
 /**

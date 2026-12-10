@@ -9,10 +9,13 @@ import { Spinner } from '@/components/ui/spinner';
  *  still floats over the paper, the text annotation editor. */
 
 
+import { useMemo } from 'react';
+import { withoutSymbolizedBodies } from '@ifc-lite/drawing-2d';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { Drawing2DCanvas } from '../Drawing2DCanvas';
 import { TextAnnotationEditor } from '../TextAnnotationEditor';
+import { withDimensionLabels } from './drawDimensions2D';
 import type { DrawingViewModel } from './useDrawingViewModel';
 import type { DrawingLayers } from './useDrawingLayers';
 
@@ -21,12 +24,15 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
   const { drawing, status, drawnPlane, viewTransform, displayOptions } = vm;
   // Dimensions count as content: on an empty cut, saved ones from another cut
   // still show dimmed, and one being placed shows its points and preview.
-  const dimensionScene = vm.dimensionTool.scene;
+  const { scene: toolScene, layout: dimensionLayout } = vm.dimensionTool;
+  const dimensionScene = useMemo(() => withDimensionLabels(toolScene, layers.ifcDimensionLabels, dimensionLayout), [toolScene, layers.ifcDimensionLabels, dimensionLayout]);
   const hasDimensions = !!dimensionScene && (dimensionScene.dimensions.length > 0 || (dimensionScene.placedPoints?.length ?? 0) > 0);
-  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
+  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || (drawing.planSymbols?.length ?? 0) > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
   const editingAnnotation = vm.textAnnotation2DEditing
     ? vm.textAnnotations2D.find((a) => a.id === vm.textAnnotation2DEditing) ?? null
     : null;
+  // A door with a plan symbol is drawn as its swing; the store keeps its body for tags, snapping and caps (#12672).
+  const shown = useMemo(() => drawing && withoutSymbolizedBodies(drawing), [drawing]);
 
   return (
     <div
@@ -58,9 +64,9 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
         </div>
       )}
 
-      {status === 'ready' && drawing && hasContent && (
+      {status === 'ready' && drawing && shown && hasContent && (
         <Drawing2DCanvas
-          drawing={drawing}
+          drawing={shown}
           snapshotSourceDrawing={vm.sourceDrawing ?? drawing}
           transform={viewTransform}
           showHiddenLines={displayOptions.showHiddenLines}
@@ -87,7 +93,7 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
           cloudAnnotationPoints={vm.cloudAnnotation2DPoints}
           cloudAnnotations={vm.cloudAnnotations2D}
           selectedAnnotation={vm.selectedAnnotation2D?.type === 'tag' ? { type: 'text', id: vm.selectedAnnotation2D.id } : vm.selectedAnnotation2D}
-          dimensionScene={vm.dimensionTool.scene}
+          dimensionScene={dimensionScene}
           ifcAnnotationLines={layers.ifcAnnotationData.lines}
           ifcAnnotationTexts={layers.ifcAnnotationData.texts}
           ifcAnnotationFills={layers.ifcAnnotationData.fills}

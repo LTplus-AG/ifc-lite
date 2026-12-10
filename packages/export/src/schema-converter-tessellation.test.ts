@@ -90,9 +90,12 @@ describe('tessellated face sets in an IFC2X3 conversion (#12565)', () => {
   });
 
   it('drops Normals and reports them', async () => {
-    const { step, warnings } = await convert(cube('.T.', '(((0.,0.,1.)))'));
-    expect(step).not.toContain('(0.,0.,1.)))');
+    const { step, warnings } = await convert(cube('.T.', '((0.,0.,1.))'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(#\d+\);$/);
+    expect(step).not.toContain('IFCTRIANGULATEDFACESET');
     expect(warnings.join('\n')).toMatch(/1 face set Normals.* dropped/);
+    const control = await convert(cube('.T.', '$'));
+    expect(control.warnings.join('\n')).not.toContain('Normals');
   });
 
   it('indexes CoordIndex through PnIndex', async () => {
@@ -167,6 +170,18 @@ ${shape(12, '#11')}`;
       expect(boundCoords(outer)).toEqual(['(0.,0.,0.)', '(4.,0.,0.)', '(4.,4.,0.)', '(0.,4.,0.)']);
     }
     expect(boundCoords(innerBounds[0])).toEqual(['(1.,1.,0.)', '(2.,1.,0.)', '(2.,2.,0.)', '(1.,2.,0.)']);
+    const faceBounds = ofType(step, 'IFCFACE').map((face) =>
+      [...face.slice(face.indexOf('(')).matchAll(/#(\d+)/g)].map((m) => record(step, Number(m[1])) ?? ''),
+    );
+    expect(faceBounds.map((bounds) => bounds.length).sort()).toEqual([1, 2]);
+    const faceOuters = faceBounds.map((bounds) => bounds.filter((b) => /=IFCFACEOUTERBOUND\(/.test(b)));
+    const faceInners = faceBounds.map((bounds) => bounds.filter((b) => /=IFCFACEBOUND\(/.test(b)));
+    for (const faceOuter of faceOuters) {
+      expect(faceOuter).toHaveLength(1);
+      expect(boundCoords(faceOuter[0]!)).toEqual(['(0.,0.,0.)', '(4.,0.,0.)', '(4.,4.,0.)', '(0.,4.,0.)']);
+    }
+    expect(faceInners.map((bounds) => bounds.length).sort()).toEqual([0, 1]);
+    expect(boundCoords(faceInners.flat()[0]!)).toEqual(['(1.,1.,0.)', '(2.,1.,0.)', '(2.,2.,0.)', '(1.,2.,0.)']);
     expect(step).not.toMatch(/IFCINDEXEDPOLYGONALFACE|IFCPOLYGONALFACESET|POINTLIST3D/);
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
   });
@@ -205,9 +220,10 @@ ${shape(12, '#11')}`;
   });
 
   it('previews the conversion as lossy, not blocked, so the CLI does not stop before it runs', async () => {
-    const report = analyzeConversionLoss(await parse(model('IFC4', cube('.T.', '(((0.,0.,1.)))'))), 'IFC4', 'IFC2X3');
+    const report = analyzeConversionLoss(await parse(model('IFC4', cube('.T.', '((0.,0.,1.))'))), 'IFC4', 'IFC2X3');
     expect(report.hasBlocking).toBe(false);
     expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
+    expect(analyzeConversionLoss(await parse(model('IFC4', cube('.T.', '$'))), 'IFC4', 'IFC2X3').entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toBeUndefined();
   });
 
   it('converts a record spelled in mixed case, as STEP keywords are case-insensitive', async () => {
@@ -320,31 +336,33 @@ ${shape(12, '#11')}`;
 
   it('drops a polygonal texture map with its texture coordinate records, so no face is left naming them', async () => {
     const data = `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);
 #20=IFCINDEXEDPOLYGONALFACE((1,2,3));
 #11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
+#29=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'t.png');
 #30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));
 #31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);
-#32=IFCINDEXEDPOLYGONALTEXTUREMAP((),#11,#30,(#31));
+#32=IFCINDEXEDPOLYGONALTEXTUREMAP((#29),#11,#30,(#31));
 ${shape(12, '#11')}`;
-    const { step, warnings } = await convert(data, 'IFC4');
-    expect(step).not.toMatch(/TEXTURE|IFCINDEXEDPOLYGONALFACE|POINTLIST3D/);
+    const { step, warnings } = await convert(data, 'IFC4X3');
+    expect(step).not.toMatch(/IFCINDEXEDPOLYGONALTEXTUREMAP|IFCTEXTURECOORDINATEINDICES|IFCTEXTUREVERTEXLIST|IFCINDEXEDPOLYGONALFACE|IFCCARTESIANPOINTLIST3D/);
+    expect(record(step, 29)).toMatch(/^#29=IFCIMAGETEXTURE\(/);
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
     expect(warnings.join('\n')).toMatch(/1 IfcIndexedPolygonalTextureMap dropped/);
-    const report = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
+    const report = analyzeConversionLoss(await parse(model('IFC4X3', data)), 'IFC4X3', 'IFC2X3');
     expect(report.hasBlocking).toBe(false);
     expect(report.entries.find((e) => e.sourceType === 'IFCTEXTURECOORDINATEINDICES')).toMatchObject({ kind: 'lossy', expressIds: [31] });
   });
 
   it('keeps a face that another record still names', async () => {
     const data = `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)),$);
 #20=IFCINDEXEDPOLYGONALFACE((1,2,3));
 #11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
 #31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);
 ${shape(12, '#11')}`;
     // The face is kept, so the export refuses it by name: had it been left out, #31 would refuse instead.
-    await expect(convert(data)).rejects.toThrow(/#20=IFCINDEXEDPOLYGONALFACE/);
+    await expect(convert(data, 'IFC4X3')).rejects.toThrow(/#20=IFCINDEXEDPOLYGONALFACE/);
   });
 
   it('reports the TagList of an IFC4X3 point list it discards, in the export and in the preview', async () => {
@@ -432,17 +450,17 @@ ${shape(12, '#11')}`;
     });
 
     it('names the target each set is written as, and no other', async () => {
-      const closed = await preview(cube('.T.', '(((0.,0.,1.)))'));
+      const closed = await preview(cube('.T.', '((0.,0.,1.))'));
       expect(closed.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
-      const open = await preview(cube('.F.', '(((0.,0.,1.)))'));
+      const open = await preview(cube('.F.', '((0.,0.,1.))'));
       expect(open.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'lossy' });
       expect((await preview(cube('.T.'))).entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toBeUndefined();
     });
 
     it('keeps the source type for sets written as different types, and names each group its own target', async () => {
-      const data = `${cube('.T.', '(((0.,0.,1.)))')}
+      const data = `${cube('.T.', '((0.,0.,1.))')}
 #13=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
-#14=IFCTRIANGULATEDFACESET(#13,(((0.,0.,1.))),.F.,${CUBE_TRIANGLES},$);
+#14=IFCTRIANGULATEDFACESET(#13,((0.,0.,1.)),.F.,${CUBE_TRIANGLES},$);
 ${shape(15, '#14')}`;
       const report = await preview(data);
       const entry = report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
@@ -564,7 +582,12 @@ ${shape(12, '#11')}`;
     const sharedStore = await parse(model('IFC4', shared));
     const sharedReport = analyzeConversionLoss(sharedStore, 'IFC4', 'IFC2X3');
     expect(sharedReport.hasBlocking).toBe(false);
+    expect(sharedReport.hasLoss).toBe(false);
     expect(sharedReport.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
+    expect(sharedReport.converted).toEqual([
+      { sourceType: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [20] },
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACETEDBREP', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
     const { step } = await convert(shared);
     expect(record(step, 10)).toBeUndefined();
     expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
@@ -573,7 +596,9 @@ ${shape(12, '#11')}`;
     const extra = `${shared}
 #22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);`;
     const extraStore = await parse(model('IFC4', extra));
-    expect(analyzeConversionLoss(extraStore, 'IFC4', 'IFC2X3').hasBlocking).toBe(true);
+    const extraReport = analyzeConversionLoss(extraStore, 'IFC4', 'IFC2X3');
+    expect(extraReport.hasBlocking).toBe(true);
+    expect(extraReport.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'blocked', expressIds: [10] });
     await expect(convert(extra)).rejects.toThrow(/IfcArcIndex/);
   });
 });
@@ -583,6 +608,12 @@ function CUBE_POINTS_DATA(): string {
 #10=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
 #11=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`;
 }
+
+/** A second cube shifted by (1,1,1) whose first corner is the first cube's point 7. */
+const touching = (closed: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
+${shape(12, '#11')}`;
 
 describe('tessellation follow-ups (#12610)', () => {
   it('reverses only an inner bound with the same winding as its outer bound', async () => {
@@ -635,11 +666,6 @@ ${shape(12, '#11')}`;
   });
 
   it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model (#12565)', async () => {
-    // A second cube shifted by (1,1,1) whose first corner is the first cube's point 7.
-    const touching = (closed: string) => `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));
-#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
-${shape(12, '#11')}`;
     await expect(convert(touching('.T.'))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
     // A third cube apart from both splits the set into patches; the touching pair is still refused.
     const third = touching('.T.').replace('(1.,2.,2.)))', '(1.,2.,2.),(5.,0.,0.),(6.,0.,0.),(6.,1.,0.),(5.,1.,0.),(5.,0.,1.),(6.,0.,1.),(6.,1.,1.),(5.,1.,1.)))')
@@ -661,6 +687,145 @@ ${shape(12, '#11')}`;
       .replace('(2.,2.,0.)))', '(2.,2.,0.),(-0.,0E0,0)))')
       .replace('(1,2,3,4)', '(1,2,3,4,8)');
     const { step } = await convert(data);
-    expect(ofType(step, 'IFCPOLYLOOP')[0].match(/#\d+/g)).toHaveLength(5); // Record id and four vertices.
+    const outerBound = ofType(step, 'IFCFACEOUTERBOUND')[0];
+    const loopId = Number(/#(\d+)/.exec(outerBound.slice(outerBound.indexOf('(')))?.[1]);
+    const loop = record(step, loopId) ?? '';
+    const outerCoords = [...loop.slice(loop.indexOf('(')).matchAll(/#(\d+)/g)].map((m) => {
+      const pt = record(step, Number(m[1])) ?? '';
+      return /\((\([^)]+\))\)/.exec(pt)?.[1] ?? '';
+    });
+    expect(outerCoords).toEqual(['(0.,0.,0.)', '(9.,0.,0.)', '(9.,9.,0.)', '(0.,9.,0.)']);
+  });
+
+  it('reports lossless face-set rewrites in converted without triggering hasLoss', async () => {
+    const closedReport = analyzeConversionLoss(await parse(model('IFC4', cube('.T.'))), 'IFC4', 'IFC2X3');
+    expect(closedReport.hasLoss).toBe(false);
+    expect(closedReport.hasBlocking).toBe(false);
+    expect(closedReport.entries).toEqual([]);
+    expect(closedReport.converted).toEqual([
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACETEDBREP', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+    expect(closedReport.describe()).toContain('1 × IFCTRIANGULATEDFACESET (#11) will be written as IFCFACETEDBREP, nothing lost.');
+
+    const openTriReport = analyzeConversionLoss(await parse(model('IFC4', cube('.F.'))), 'IFC4', 'IFC2X3');
+    expect(openTriReport.hasLoss).toBe(false);
+    expect(openTriReport.entries).toEqual([]);
+    expect(openTriReport.converted).toEqual([
+      { sourceType: 'IFCTRIANGULATEDFACESET', targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+
+    const openPolyReport = analyzeConversionLoss(await parse(model('IFC4', voided('(5,7,6)', '.F.'))), 'IFC4', 'IFC2X3');
+    expect(openPolyReport.hasLoss).toBe(false);
+    expect(openPolyReport.entries).toEqual([]);
+    expect(openPolyReport.converted).toEqual([
+      { sourceType: 'IFCPOLYGONALFACESET', targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', droppedAttributes: [], count: 1, expressIds: [11] },
+    ]);
+
+    const mixedData = `${cube('.T.')}
+#13=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
+#14=IFCTRIANGULATEDFACESET(#13,$,.F.,${CUBE_TRIANGLES},$);
+${shape(15, '#14')}`;
+    const mixedReport = analyzeConversionLoss(await parse(model('IFC4', mixedData)), 'IFC4', 'IFC2X3');
+    expect(mixedReport.hasLoss).toBe(false);
+    expect(mixedReport.entries).toEqual([]);
+    expect(mixedReport.converted).toHaveLength(1);
+    expect(mixedReport.converted[0]).toMatchObject({
+      sourceType: 'IFCTRIANGULATEDFACESET',
+      targetType: 'IFCTRIANGULATEDFACESET',
+      kind: 'renamed',
+      droppedAttributes: [],
+      count: 2,
+      expressIds: [11, 14],
+    });
+    expect(mixedReport.converted[0].recordGroups?.map((g) => [g.targetType, g.expressIds])).toEqual([
+      ['IFCFACETEDBREP', [11]],
+      ['IFCFACEBASEDSURFACEMODEL', [14]],
+    ]);
+    expect(mixedReport.describe()).toEqual([
+      '1 × IFCTRIANGULATEDFACESET (#11) will be written as IFCFACETEDBREP, nothing lost.',
+      '1 × IFCTRIANGULATEDFACESET (#14) will be written as IFCFACEBASEDSURFACEMODEL, nothing lost.',
+    ]);
+
+    // A lossy face set stays in entries only, not converted.
+    const lossyReport = analyzeConversionLoss(await parse(model('IFC4', cube('.T.', '((0.,0.,1.))'))), 'IFC4', 'IFC2X3');
+    expect(lossyReport.hasLoss).toBe(true);
+    expect(lossyReport.converted).toEqual([]);
+  });
+});
+
+describe('a face set a Boolean result names as an operand (#12742)', () => {
+  /** `data` with a Boolean result over set #11, as `first` or second operand, in a CSG representation. */
+  const operand = (data: string, first = true) => `${data}
+#20=IFCBOOLEANRESULT(.DIFFERENCE.,${first ? '#11,#21' : '#21,#11'});
+#21=IFCHALFSPACESOLID(#22,.F.);
+#22=IFCPLANE(#3);
+${shape(23, '#20', 'CSG')}`;
+  /** Two tetrahedra that share no point, in one set marked closed: written as a surface model. */
+  const split = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8)),$);
+${shape(12, '#11')}`;
+  const preview = async (data: string) => analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries;
+  const blocked = async (data: string) => (await preview(data)).find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+
+  it('refuses a closed set split into separate solids rather than write a surface model as the operand', async () => {
+    expect(record((await convert(split)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    for (const first of [true, false]) {
+      await expect(convert(operand(split, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    }
+    expect(await blocked(operand(split))).toMatchObject({ kind: 'blocked' });
+  });
+
+  it('refuses a set that lost a face, or is open, rather than write a surface model as the operand', async () => {
+    for (const data of [cube('.T.').replace('((1,3,2),', '((1,3,1),'), cube('.F.'), cube('$')]) {
+      await expect(convert(operand(data))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+      expect(await blocked(operand(data))).toMatchObject({ kind: 'blocked' });
+    }
+  });
+
+  it('refuses a closed-flagged face set demoted solely by edge-incidence when named as a Boolean operand', async () => {
+    const unsealed = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(2,3,4)),$);
+${shape(12, '#11')}`;
+    expect(record((await convert(unsealed)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    for (const first of [true, false]) {
+      await expect(convert(operand(unsealed, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    }
+    expect(await blocked(operand(unsealed))).toMatchObject({ kind: 'blocked' });
+  });
+
+  it('refuses a misoriented closed face set demoted by the directed-edge check when named as a Boolean operand (#12565)', async () => {
+    const flipped = cube('.T.').replace('((1,3,2),', '((1,2,3),');
+    expect(record((await convert(flipped)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    for (const first of [true, false]) {
+      await expect(convert(operand(flipped, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    }
+    expect(await blocked(operand(flipped))).toMatchObject({ kind: 'blocked', expressIds: [11] });
+  });
+
+  it('keeps the 2-manifold refusal when a touching closed face set is named as a Boolean operand (#12565)', async () => {
+    for (const first of [true, false]) {
+      await expect(convert(operand(touching('.T.'), first))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
+    }
+    expect(await blocked(operand(touching('.T.')))).toMatchObject({ kind: 'blocked', expressIds: [11] });
+  });
+
+  it('still writes a closed operand as a faceted brep, also when it shares a representation with an open set', async () => {
+    const mixed = cube('.T.').replace(shape(12, '#11'), `#13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);\n#14=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));\n${shape(12, '#11,#13')}`);
+    const { step } = await convert(operand(mixed));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 20)).toBe('#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);');
+    expect((await preview(operand(mixed))).filter((e) => e.kind === 'blocked')).toEqual([]);
+  });
+
+  it('refuses surface-model face sets conservatively when a Boolean result record is unreadable', async () => {
+    for (const bad of ['#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);', '#20=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#11);']) {
+      const broken = `${split}\n${bad}`;
+      await expect(convert(broken)).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*unreadable Boolean result.*operand/);
+      expect(await blocked(broken)).toMatchObject({ kind: 'blocked' });
+    }
+    const { step } = await convert(`${cube('.T.')}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,);`);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
   });
 });

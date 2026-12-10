@@ -10,7 +10,7 @@ import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/r
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 /**
  * Make each model's geometry agree with the heading its placement declares.

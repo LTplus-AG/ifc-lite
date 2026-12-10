@@ -11,6 +11,7 @@ import { propertyRecord, propertyReference, type PropertyReadView } from './curr
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
@@ -62,11 +63,26 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);
   }
   const defs = definitions(store, occurrenceId, view);
-  const related = new Set(defs.related);
+  // Types carry predefined lining/panel sets through HasPropertySets or
+  // IfcRelDefinesByProperties. Occurrences keep the source path's
+  // IfcPropertySet-only scope for display reads, while the predefined-name
+  // guard still sees occurrence-attached records so edits cannot export a
+  // duplicate ordinary set beside them.
+  const keepPredefinedRelated = defs.type || isReadingPredefinedSetNames();
+  const related = new Set(keepPredefinedRelated ? defs.related : defs.related.filter(set => {
+    const className = propertyRecord(store, set, view)?.type.toUpperCase();
+    return !className || !PREDEFINED_PROPERTY_SET_CLASSES.has(className);
+  }));
   if (id !== occurrenceId) {
     // An alias inherits the immutable source baseline, not sets assigned to
     // the original after the copy was made. Its own live relations come first.
     for (const source of store.onDemandPropertyMap?.get(id) ?? []) related.add(source);
+    if (keepPredefinedRelated) {
+      for (const source of store.relationships?.getRelated(id, RelationshipType.DefinesByProperties, 'inverse') ?? []) {
+        const className = getEntityRefFromStore(store, source)?.type.toUpperCase();
+        if (className && PREDEFINED_PROPERTY_SET_CLASSES.has(className)) related.add(source);
+      }
+    }
   }
   const extractor = new EntityExtractor(store.source);
   const ownIds = new Set(defs.own);
@@ -74,7 +90,7 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     : extractPsetsFromIds(store, extractor, [...related], view);
   if (defs.type) appendSetsFromSecondSource(result, ownIds, new Set(result.map(setIdentityKey)), [...related],
     ids => extractPsetsFromIds(store, extractor, ids, view));
-  if (!store.source.length) {
+  if (store.sourceKind === 'tabular' || !store.source.length) {
     // A table-backed model has no source record to resolve. Preserve its
     // saved definitions alongside raw authored sets; a current raw definition
     // with that saved identity takes precedence.
@@ -101,4 +117,18 @@ export function readTypeProperties(store: IfcDataStore, id: number, view: Proper
     : readPropertySets(store, typeId, view);
   if (properties.length === 0) return null;
   return { typeId, typeName: typeof type.attributes[2] === 'string' ? type.attributes[2] : type.type.toUpperCase(), properties };
+}
+
+/**
+ * The names of the predefined property sets (`IfcDoorLiningProperties` and its
+ * kin) `entityId` carries via `HasPropertySets` or `IfcRelDefinesByProperties`,
+ * including one with no valued attribute, which {@link readPropertySets}
+ * leaves out like an empty `IfcPropertySet`. For an edit guard that must see
+ * the record, not its values.
+ */
+export function extractPredefinedPropertySetNames(
+  store: IfcDataStore,
+  entityId: number, view: MetadataReadView, occurrenceId = entityId,
+): string[] {
+  return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
 }

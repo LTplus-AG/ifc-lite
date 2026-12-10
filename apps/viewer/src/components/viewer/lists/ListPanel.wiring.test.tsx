@@ -25,9 +25,10 @@ import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { render, cleanup, click, advance } from '@/test/render.js';
+import { render, renderCommits, cleanup, click, advance } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import type { ListDefinition } from '@/lib/lists';
+import { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
 import { ListPanel } from './ListPanel.js';
 
 // `lists.*` keys resolve straight off `en.ts`'s own registration now
@@ -136,6 +137,24 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     useViewerStore.setState(initialState, true);
   });
 
+  it('#12041 shows the saved list editor title inside a host that labels the Lists tab', () => {
+    const definition = definitionWithNoMatch();
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(
+      <PanelHostHeaderContext.Provider value={true}>
+        <ListPanel />
+      </PanelHostHeaderContext.Provider>,
+    );
+
+    const heading = () => container.querySelector('[data-panel-header] h2')?.textContent;
+    assert.equal(heading(), 'Edit list');
+    const cancel = [...container.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+    assert.ok(cancel);
+    click(cancel);
+    assert.equal(heading(), undefined, 'the library uses the host tab title');
+  });
+
   it('a rejected name-pattern column ends in a visible error, not a silent empty result', async () => {
     const definition = definitionWithBadPattern();
     seedStore([definition]);
@@ -190,5 +209,25 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
       /List failed/,
       'an ordinary empty/null result must not render as a failure',
     );
+  });
+
+  it('#12305 hands off pendingListDraft straight to the builder on the first commit and clears the store flag', () => {
+    seedStore([]);
+    const ui = renderCommits(<ListPanel />, (el) => ({
+      inBuilder: Boolean(el.querySelector('input[placeholder*="list name" i], input[value="Draft From Search"]')),
+    }));
+    assert.equal(ui.container.querySelector('input[value="Draft From Search"]'), null);
+
+    const draft: ListDefinition = {
+      ...definitionWithNoMatch(),
+      id: 'list-draft-1',
+      name: 'Draft From Search',
+    };
+    const commits = ui.during(() => {
+      useViewerStore.getState().setPendingListDraft(draft);
+    });
+    assert.ok(commits.length > 0, 'expected at least one commit when pendingListDraft arrives');
+    assert.equal(commits[0].inBuilder, true, 'first commit must already render the builder instead of flashing the library');
+    assert.equal(useViewerStore.getState().pendingListDraft, null, 'consumed draft must be cleared from the store');
   });
 });

@@ -85,6 +85,7 @@ fn hatched_fill(express_id: u32) -> proc_types::SymbolicFillArea {
             1.0, 1.0, 2.0, 1.0, 2.0, 2.0, // hole (3 vertices)
         ],
         holes_offsets: vec![4],
+        style: proc_types::SymbolicFillStyle::Hatch { angle: 0.7853981, spacing: 0.1, line_rgba: [0.9, 0.6, 0.3, 0.5], background_rgba: Some([0.1, 0.2, 0.3, 1.0]) },
         fill_color: [0.9, 0.6, 0.3, 0.5],
         has_hatching: true,
         hatch_spacing: 0.1,
@@ -241,6 +242,10 @@ fn from_data_carries_the_hatching_style() {
         "the cross-hatch angle is a distinct value, not a copy of the primary"
     );
     assert_eq!(f.hatch_line_width(), 0.002);
+    // The `IfcColour` beside the hatching is its background, carried apart from the line colour.
+    assert!(f.has_background());
+    assert_eq!([f.background_r(), f.background_g(), f.background_b(), f.background_a()], [0.1, 0.2, 0.3, 1.0]);
+    assert_eq!([f.fill_r(), f.fill_g(), f.fill_b()], [0.9, 0.6, 0.3], "fill colour stays the line colour");
 }
 
 /// Single-direction hatching — the common case — has NO secondary angle, and

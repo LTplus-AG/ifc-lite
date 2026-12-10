@@ -23,6 +23,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, ChevronDown, ChevronUp, ExternalLink, Key } from 'lucide-react';
 import {
   Dialog,
@@ -100,15 +101,10 @@ export function ByokKeyModal({
   const [apiKeys, setApiKeys] = useState<ApiKeyConfig>(() => getApiKeys());
 
   // Re-sync the controlled tab whenever the modal re-opens with a (possibly new) initial provider.
-  useEffect(() => {
-    if (open) setProvider(initialProvider);
-  }, [open, initialProvider]);
+  if (useChanged([open, initialProvider]) && open) setProvider(initialProvider);
 
-  // Keep saved-state badges in sync across open/save/clear.
-  useEffect(() => {
-    setApiKeys(getApiKeys());
-    return subscribeApiKeys(() => setApiKeys(getApiKeys()));
-  }, []);
+  // Keep saved-state badges in sync across save and clear. The first read is the initial state.
+  useEffect(() => subscribeApiKeys(() => setApiKeys(getApiKeys())), []);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -127,14 +123,14 @@ export function ByokKeyModal({
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger
               value="anthropic"
-              className="flex items-center gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="flex items-center gap-1.5 data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('chatByok.provider.anthropic')}
               {apiKeys.anthropicKey && <Check className="h-3 w-3 text-ok" />}
             </TabsTrigger>
             <TabsTrigger
               value="openai"
-              className="flex items-center gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="flex items-center gap-1.5 data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('chatByok.provider.openai')}
               {apiKeys.openaiKey && <Check className="h-3 w-3 text-ok" />}

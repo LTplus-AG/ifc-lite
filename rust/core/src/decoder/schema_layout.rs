@@ -88,13 +88,14 @@ impl EntityDecoder<'_> {
     /// asks unless it met an IFC2X3/IFC4 grid placement), into this decoder's
     /// [`GridAxisIndex`], which may be shared across decoders of one source.
     pub fn grid_of_axis(&mut self, axis_id: u32) -> Option<u32> {
-        let slots: Vec<usize> = ["UAxes", "VAxes", "WAxes"]
-            .iter()
-            .filter_map(|name| self.attribute_index("IfcGrid", name))
-            .collect();
+        const GRID_AXIS_SLOTS: [usize; 3] = [
+            crate::slot::IfcGrid::U_AXES.index(),
+            crate::slot::IfcGrid::V_AXES.index(),
+            crate::slot::IfcGrid::W_AXES.index(),
+        ];
         self.grid_axis_index
             .axis_owners
-            .get_or_init(|| self.build_grid_axis_owners(&slots))
+            .get_or_init(|| self.build_grid_axis_owners(&GRID_AXIS_SLOTS))
             .get(&axis_id)
             .copied()
     }

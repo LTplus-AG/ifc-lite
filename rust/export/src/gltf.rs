@@ -38,7 +38,9 @@ use ifc_lite_processing::{
     build_entity_index_parallel, process, MeshCoordinateSpace, MeshFrame, OnBatch, ProcessingRequest, ProcessingResult,
 };
 #[cfg(test)]
-use ifc_lite_processing::{MeshData, TessellationQuality};
+use ifc_lite_processing::MeshData;
+#[cfg(all(test, feature = "gltf-textures"))]
+use ifc_lite_processing::TessellationQuality;
 #[cfg(test)]
 use serde_json::Value;
 

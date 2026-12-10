@@ -255,13 +255,17 @@ GitHub can return fewer nodes than `totalCount` with both page flags false (on
 #12042 it returned the 47 oldest of 128 events and dropped the newest
 `queue`). `src/github/label-provenance.ts` trusts that slice only when it
 provably holds the whole history and an event for every applied queue label.
-Otherwise it ignores the slice and reads `GET /issues/{pr}/events`: page one
-(ETag-cached), then from the `last` page backwards along `prev`, at most 10
-pages, until each applied queue label's newest `labeled`/`unlabeled` event is
-found. A REST error or an exhausted page cap denies the unresolved labels; a
+Otherwise it ignores the slice and reads `GET /issues/{pr}/events`: page one,
+then from the `last` page backwards along `prev`, at most 10 pages, until each
+applied queue label's newest `labeled`/`unlabeled` event is found. These reads
+are never conditional: page one's ETag can outlive a new event on a later page,
+and a 304 can omit `Link`, so a cached page could pose as the whole history
+(#13196). A REST error or an exhausted page cap denies the unresolved labels; a
 rate limit or a spent request budget fails the tick. This runs for every read
 PR carrying a queue label (not only readiness-eligible ones), so a truncated
-history costs about two requests per PR per tick and a complete one none.
+history costs about two full requests per PR per tick and a complete one none.
+Separately, the client's ETag store keeps each page's `Link` header and
+restores it on a 304 that omits it, so `paginate()` keeps its next links.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

@@ -135,6 +135,31 @@ describe('resolveAdmissionLabels', () => {
     expect(eventPages(gh, 4)).toEqual([1]);
   });
 
+  it('never sends a conditional request, so a stale page-one 304 cannot pose as the whole history (#13196)', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(9, { timelineItems: slice(128, [gql('labeled', 'louistrue')]) });
+    const path = `${API}/issues/9/events`;
+    const pageOne = [...noise(99), rest('labeled', 'louistrue')];
+    let tail: RestEvent[] = [];
+    gh.on('GET', path, (req: RecordedRequest) => {
+      const n = Number(new URL(req.url).searchParams.get('page') ?? '1');
+      // Page one's 100 events never change, so GitHub would answer its ETag with a bare 304 (no `Link`).
+      if (n === 1 && req.headers['if-none-match'] === '"p1"') return { status: 304, headers: { etag: '"p1"' } };
+      const headers: Record<string, string> = { etag: n === 1 ? '"p1"' : '"p2"' };
+      const url = (k: number) => `${BASE}${path}?per_page=100&page=${k}`;
+      if (n === 1 && tail.length) headers.link = `<${url(2)}>; rel="next", <${url(2)}>; rel="last"`;
+      if (n === 2) headers.link = `<${url(1)}>; rel="prev", <${url(1)}>; rel="first"`;
+      return { status: 200, body: n === 1 ? pageOne : tail, headers };
+    });
+    // Tick one: one page, the maintainer's `queue` is newest.
+    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual(['queue']);
+    // Tick two: an unauthorized relabel lands on a new page two.
+    tail = [rest('unlabeled', 'other-writer'), rest('labeled', 'other-writer')];
+    expect(await resolveAdmissionLabels(client, API, pr, POLICY)).toEqual([]);
+    expect(eventPages(gh, 9)).toEqual([1, 1, 2]);
+    expect(gh.calls('GET', path).every((c) => c.headers['if-none-match'] === undefined)).toBe(true);
+  });
+
   it('fails closed when the label is not resolved within the page cap', async () => {
     const { gh, client } = harness();
     const pr = rawPr(5, { timelineItems: slice(1500, []) });

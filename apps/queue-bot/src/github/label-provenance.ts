@@ -62,7 +62,7 @@ export function graphqlHistoryComplete(pr: RawPr, applied: readonly string[]): b
 
 /**
  * The newest label event for each of `labels`, from the REST issue events.
- * Reads page one (ETag-cached); when `Link` names a `last` page, walks from
+ * Reads page one; when `Link` names a `last` page, walks from
  * it backwards along `prev` until every label is resolved or
  * `MAX_LABEL_EVENT_PAGES` pages were read. Errors other than rate limit and
  * budget leave the remaining labels unresolved (denied).
@@ -71,7 +71,9 @@ async function latestRestLabelEvents(client: GitHubClient, api: string, pr: numb
   const pending = new Set(labels);
   const out: RawLabelEvent[] = [];
   try {
-    const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 } });
+    // Never conditional (#13196): page one's ETag can stay valid while new events land on later pages, and a 304
+    // need not carry `Link`, so a cached page could pose as the whole history. Truncated histories are rare.
+    const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 }, cache: false });
     const firstLink = first.headers.get('link');
     const last = linkRel(firstLink, 'last', client.baseUrl);
     // A `next` without a `last` gives no way to find the newest page: leave everything unresolved.
@@ -81,7 +83,7 @@ async function latestRestLabelEvents(client: GitHubClient, api: string, pr: numb
     for (let read = 1; pending.size > 0; read++) {
       if (!page) {
         if (!url || read > MAX_LABEL_EVENT_PAGES) break;
-        page = await client.get<RestIssueEvent[]>(url);
+        page = await client.get<RestIssueEvent[]>(url, { cache: false });
       }
       if (!Array.isArray(page.data)) break;
       takeNewest(page.data, pending, out);

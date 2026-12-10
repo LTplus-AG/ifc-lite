@@ -195,7 +195,9 @@ export class GitHubClient {
         this.recordQuota(res.headers);
         if (res.status === 304 && cached) {
           this.counters.notModified++;
-          return { status: cached.status, data: cached.data as T, headers: res.headers, notModified: true };
+          const headers = new Headers(res.headers);
+          if (cached.link !== undefined && headers.get('link') === null) headers.set('link', cached.link);
+          return { status: cached.status, data: cached.data as T, headers, notModified: true };
         }
         text = await res.text();
       } catch (error) {
@@ -242,7 +244,8 @@ export class GitHubClient {
       }
 
       const etag = res.headers.get('etag');
-      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body });
+      const link = res.headers.get('link');
+      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body, ...(link !== null ? { link } : {}) });
       return { status: res.status, data: body as T, headers: res.headers, notModified: false };
     }
   }

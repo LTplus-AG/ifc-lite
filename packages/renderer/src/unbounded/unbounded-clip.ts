@@ -34,6 +34,7 @@ export const UNBOUNDED_MAX_CLIP_PLANES = 5; // 1 primary + up to 4 extra planes
 
 export const VIS_FLAG_HIDDEN = 1;
 export const VIS_FLAG_SELECTED = 2;
+export const VIS_FLAG_SECTION_EXEMPT = 4;
 
 /**
  * Pack active primary + extra section planes and clip box relative to `cameraWorld`
@@ -77,20 +78,23 @@ export function packUnboundedClipUniforms(
   return { planeCount, clipBoxEnabled };
 }
 
-/** CPU mirror of the WGSL `isClipped(eyePos)` predicate for unit testing & verification. */
+/** CPU mirror of the WGSL `isClipped(eyePos, sectionExempt)` predicate for unit testing & verification. */
 export function isPointClipped(
   eyePos: readonly [number, number, number],
   uniformF32: Float32Array,
   uniformU32: Uint32Array,
+  sectionExempt = false,
 ): boolean {
-  const count = Math.min(uniformU32[24] ?? 0, UNBOUNDED_MAX_CLIP_PLANES);
-  for (let i = 0; i < count; i++) {
-    const off = 28 + i * 4;
-    const d = eyePos[0] * uniformF32[off]!
-      + eyePos[1] * uniformF32[off + 1]!
-      + eyePos[2] * uniformF32[off + 2]!
-      + uniformF32[off + 3]!;
-    if (d > 0) return true;
+  if (!sectionExempt) {
+    const count = Math.min(uniformU32[24] ?? 0, UNBOUNDED_MAX_CLIP_PLANES);
+    for (let i = 0; i < count; i++) {
+      const off = 28 + i * 4;
+      const d = eyePos[0] * uniformF32[off]!
+        + eyePos[1] * uniformF32[off + 1]!
+        + eyePos[2] * uniformF32[off + 2]!
+        + uniformF32[off + 3]!;
+      if (d > 0) return true;
+    }
   }
   if ((uniformU32[26] ?? 0) !== 0) {
     for (let a = 0; a < 3; a++) {
@@ -100,18 +104,22 @@ export function isPointClipped(
   return false;
 }
 
-/** Compute per-entity visibility + selection bitmask (`VIS_FLAG_HIDDEN | VIS_FLAG_SELECTED`). */
+/** Compute per-entity visibility, selection & section-exclusion bitmask. */
 export function computeEntityVisFlags(
   expressId: number,
   hiddenIds: ReadonlySet<number> | null,
   isolatedIds: ReadonlySet<number> | null,
   selectedIds: ReadonlySet<number> | null,
+  sectionExcludedIds: ReadonlySet<number> | null = null,
 ): number {
   const hidden = (hiddenIds !== null && hiddenIds.has(expressId))
     || (isolatedIds !== null && !isolatedIds.has(expressId));
   let flags = hidden ? VIS_FLAG_HIDDEN : 0;
   if (!hidden && selectedIds !== null && selectedIds.has(expressId)) {
     flags |= VIS_FLAG_SELECTED;
+  }
+  if (sectionExcludedIds !== null && sectionExcludedIds.has(expressId)) {
+    flags |= VIS_FLAG_SECTION_EXEMPT;
   }
   return flags;
 }
@@ -128,4 +136,51 @@ export function setsEqual(
     if (!b.has(v)) return false;
   }
   return true;
+}
+
+export interface VisibilityFilterState {
+  hiddenIds: ReadonlySet<number> | null;
+  isolatedIds: ReadonlySet<number> | null;
+  selectedIds: ReadonlySet<number> | null;
+  sectionExcludedIds: ReadonlySet<number> | null;
+}
+
+export function emptyVisibilityState(): VisibilityFilterState {
+  return { hiddenIds: null, isolatedIds: null, selectedIds: null, sectionExcludedIds: null };
+}
+
+export function visibilityStatesEqual(a: VisibilityFilterState, b: VisibilityFilterState): boolean {
+  return setsEqual(a.hiddenIds, b.hiddenIds)
+    && setsEqual(a.isolatedIds, b.isolatedIds)
+    && setsEqual(a.selectedIds, b.selectedIds)
+    && setsEqual(a.sectionExcludedIds, b.sectionExcludedIds);
+}
+
+export function cloneVisibilityState(v: VisibilityFilterState): VisibilityFilterState {
+  return {
+    hiddenIds: v.hiddenIds ? new Set(v.hiddenIds) : null,
+    isolatedIds: v.isolatedIds ? new Set(v.isolatedIds) : null,
+    selectedIds: v.selectedIds ? new Set(v.selectedIds) : null,
+    sectionExcludedIds: v.sectionExcludedIds ? new Set(v.sectionExcludedIds) : null,
+  };
+}
+
+export function unionUnboundedBounds(
+  hlodBounds: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null,
+  tiles: Iterable<{ boundsMin: readonly [number, number, number]; boundsMax: readonly [number, number, number] }>,
+): { min: [number, number, number]; max: [number, number, number] } | null {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const expand = (bMin: readonly [number, number, number], bMax: readonly [number, number, number]) => {
+    if (bMax[0] < bMin[0] || bMax[1] < bMin[1] || bMax[2] < bMin[2]) return;
+    if (bMin[0] < minX) minX = bMin[0];
+    if (bMin[1] < minY) minY = bMin[1];
+    if (bMin[2] < minZ) minZ = bMin[2];
+    if (bMax[0] > maxX) maxX = bMax[0];
+    if (bMax[1] > maxY) maxY = bMax[1];
+    if (bMax[2] > maxZ) maxZ = bMax[2];
+  };
+  if (hlodBounds) expand(hlodBounds.min, hlodBounds.max);
+  for (const t of tiles) expand(t.boundsMin, t.boundsMax);
+  return minX <= maxX ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
 }

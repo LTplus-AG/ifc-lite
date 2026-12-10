@@ -44,6 +44,10 @@ export class UnboundedHlodBoxes {
   private instBuf: GPUBuffer | null = null;
   private instCap = 0;
   private drawCount = 0;
+  private pickInstBuf: GPUBuffer | null = null;
+  private pickInstCap = 0;
+  private pickDrawCount = 0;
+  private useDedicatedPickBuf = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
   private dirty = false;
@@ -86,8 +90,28 @@ export class UnboundedHlodBoxes {
     return this.drawCount;
   }
 
+  get drawnPickBoxes(): number {
+    return this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount;
+  }
+
+  getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i]!;
+      if (b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
+      if (b.min[0] < minX) minX = b.min[0];
+      if (b.min[1] < minY) minY = b.min[1];
+      if (b.min[2] < minZ) minZ = b.min[2];
+      if (b.max[0] > maxX) maxX = b.max[0];
+      if (b.max[1] > maxY) maxY = b.max[1];
+      if (b.max[2] > maxZ) maxZ = b.max[2];
+    }
+    return minX <= maxX ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
+  }
+
   getResidentGpuBytes(): number {
-    return this.unitVb.size + this.unitIb.size + (this.instBuf?.size ?? 0);
+    return this.unitVb.size + this.unitIb.size + (this.instBuf?.size ?? 0) + (this.pickInstBuf?.size ?? 0);
   }
 
   /** Rebuild the GPU instance buffer omitting tiles that already have resident leaf geometry. */
@@ -135,6 +159,60 @@ export class UnboundedHlodBoxes {
     return n;
   }
 
+  /** Sync pick-only HLOD instances, zeroing hidden sampleProductIds without removing visible color proxies. */
+  syncPick(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null): number {
+    this.sync(residentTileIds);
+    if (!hiddenIds || hiddenIds.size === 0 || this.drawCount === 0) {
+      this.useDedicatedPickBuf = false;
+      this.pickDrawCount = this.drawCount;
+      return this.drawCount;
+    }
+    let hasHiddenSample = false;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i]!;
+      if (!residentTileIds.has(b.tileId) && b.sampleProductId && hiddenIds.has(b.sampleProductId >>> 0)) {
+        hasHiddenSample = true;
+        break;
+      }
+    }
+    if (!hasHiddenSample) {
+      this.useDedicatedPickBuf = false;
+      this.pickDrawCount = this.drawCount;
+      return this.drawCount;
+    }
+    const [ox, oy, oz] = this.originYup;
+    const out = new ArrayBuffer(this.boxes.length * BOX_STRIDE_BYTES);
+    const f32 = new Float32Array(out);
+    const u32 = new Uint32Array(out);
+    let n = 0;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i]!;
+      const sid = (b.sampleProductId ?? 0) >>> 0;
+      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
+      if (sid === 0 || hiddenIds.has(sid)) continue;
+      const base = n * 8;
+      f32[base] = b.min[0] - ox; f32[base + 1] = b.min[1] - oy; f32[base + 2] = b.min[2] - oz;
+      f32[base + 3] = b.max[0] - ox; f32[base + 4] = b.max[1] - oy; f32[base + 5] = b.max[2] - oz;
+      u32[base + 6] = b.rgba8 >>> 0;
+      u32[base + 7] = sid;
+      n++;
+    }
+    this.useDedicatedPickBuf = true;
+    this.pickDrawCount = n;
+    if (n === 0) return 0;
+    if (!this.pickInstBuf || this.pickInstCap < n) {
+      this.pickInstBuf?.destroy();
+      this.pickInstCap = Math.max(256, Math.ceil(n * 1.25));
+      this.pickInstBuf = this.device.createBuffer({
+        label: 'unbounded-hlod-pick-boxes',
+        size: this.pickInstCap * BOX_STRIDE_BYTES,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+    }
+    this.device.queue.writeBuffer(this.pickInstBuf, 0, new Uint8Array(out, 0, n * BOX_STRIDE_BYTES));
+    return n;
+  }
+
   encode(pass: GPURenderPassEncoder): number {
     if (this.drawCount === 0 || !this.instBuf) return 0;
     pass.setVertexBuffer(0, this.unitVb);
@@ -144,12 +222,27 @@ export class UnboundedHlodBoxes {
     return this.drawCount * 12;
   }
 
+  encodePick(pass: GPURenderPassEncoder): number {
+    const count = this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount;
+    const buf = this.useDedicatedPickBuf ? this.pickInstBuf : this.instBuf;
+    if (count === 0 || !buf) return 0;
+    pass.setVertexBuffer(0, this.unitVb);
+    pass.setVertexBuffer(1, buf, 0, count * BOX_STRIDE_BYTES);
+    pass.setIndexBuffer(this.unitIb, 'uint16');
+    pass.drawIndexed(36, count);
+    return count * 12;
+  }
+
   destroy(): void {
     this.unitVb.destroy();
     this.unitIb.destroy();
     this.instBuf?.destroy();
+    this.pickInstBuf?.destroy();
     this.instBuf = null;
+    this.pickInstBuf = null;
     this.drawCount = 0;
+    this.pickDrawCount = 0;
+    this.useDedicatedPickBuf = false;
     this.boxes = [];
   }
 }

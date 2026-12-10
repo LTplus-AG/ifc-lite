@@ -15,15 +15,22 @@
 import type { Camera } from './camera.js';
 import type { ClipBox, ExtraClipPlane } from './clip-types.js';
 import type { RenderPipeline } from './pipeline.js';
-import { capturePointRteSnapshot } from './pick-rte-snapshot.js';
+import {
+  capturePointRteSnapshot,
+  isPointRteFrameAvailable,
+  isPointRteSnapshotCurrent,
+  pointRteInvalidationEpoch,
+} from './pick-rte-snapshot.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 import type { PickClipState, PickOptions, PickResult, RenderOptions } from './types.js';
 
-/** Active section planes and axis-aligned clip box forwarded to both color and pick passes. */
+/** Active section planes, exclusions, and axis-aligned clip box forwarded to both color and pick passes. */
 export interface ExternalTileClipState {
   sectionPlane: { normal: readonly [number, number, number]; distance: number; flipped: boolean } | null;
   extraPlanes: readonly ExtraClipPlane[] | null;
   clipBox: ClipBox | null;
+  /** Express IDs exempt from primary and extra section planes; clip boxes still apply. */
+  sectionExcludedIds?: ReadonlySet<number> | null;
 }
 
 export interface ExternalTileEncodeInput {
@@ -65,6 +72,8 @@ export interface ExternalTileLayer {
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
   getResidentGpuBytes(): number;
   getTriangleCount(): number;
+  /** World-space Y-up AABB of loaded tiles / HLOD boxes for percentage section-plane resolution. */
+  getBounds?(): { min: [number, number, number]; max: [number, number, number] } | null;
   destroy(): void;
 }
 
@@ -74,6 +83,7 @@ function toClipState(clip?: PickClipState): ExternalTileClipState | undefined {
     sectionPlane: clip.sectionPlane ?? null,
     extraPlanes: clip.extraPlanes ?? null,
     clipBox: clip.clipBox ?? null,
+    sectionExcludedIds: clip.sectionExcludedIds ?? null,
   };
 }
 
@@ -126,14 +136,13 @@ export async function pickExternalTileLayer(
   clip?: PickClipState,
   options?: PickOptions,
 ): Promise<PickResult | null> {
+  if (!isPointRteFrameAvailable(camera)) return null;
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
+  const invalidationEpoch = pointRteInvalidationEpoch(camera);
   const snapshot = capturePointRteSnapshot(camera);
-  if (!snapshot) {
-    console.warn('[unbounded] pickExternalTileLayer: RTE snapshot unavailable');
-    return null;
-  }
-  return layer.pick({
+  if (!snapshot) return null;
+  const hit = await layer.pick({
     device,
     x,
     y,
@@ -144,4 +153,9 @@ export async function pickExternalTileLayer(
     hiddenIds: options?.hiddenIds,
     isolatedIds: options?.isolatedIds,
   });
+  if (!hit) return null;
+  if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
+    return null;
+  }
+  return hit;
 }

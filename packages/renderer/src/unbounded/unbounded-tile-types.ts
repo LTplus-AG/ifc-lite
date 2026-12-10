@@ -73,12 +73,15 @@ export interface ResidentInstancedGroupGpu {
 
 export interface SharedPrototypeGpu {
   protoKey: number;
+  repMapId: number;
   hashLo: number;
   hashHi: number;
   vb: GpuPageSlice;
   ib: GpuPageSlice;
   indexCount: number;
   triangles: number;
+  refCount: number;
+  lastUsedFrame: number;
 }
 
 export interface ResidentUnboundedTile {

@@ -92,4 +92,62 @@ describe('Renderer & Scene ExternalTileLayer integration', () => {
     assert.equal(renderer.getExternalTileLayer(), null);
     assert.equal(renderer.getScene().getResidentGpuBytes().total, 0);
   });
+
+  it('external tile bounds resolve percentage section planes and recoverRendererDevice reports external-tile-layer omission', async () => {
+    const { resolveSectionPlaneFrame } = await import('./render-section-plane.js');
+    const { recoverRendererDevice } = await import('./device-recovery.js');
+
+    // Percentage section plane at 50% over external-only tiles spanning Y=[1000, 2000] cuts at Y=1500.
+    const extBounds = { min: [0, 1000, 0] as [number, number, number], max: [50, 2000, 50] as [number, number, number] };
+    const sectionFrame = resolveSectionPlaneFrame({
+      options: { sectionPlane: { axis: 'down', position: 50, enabled: true } },
+      batchedMeshes: [],
+      meshes: [],
+      pointCloudBounds: extBounds,
+      logSectionBounds: false,
+      spendLogLatch: () => {},
+    });
+    assert.ok(sectionFrame.sectionPlaneData);
+    assert.equal(sectionFrame.sectionPlaneData.distance, 1500, 'external bounds must steer 50% Y section plane to Y=1500');
+
+    // Device recovery tearing down an installed external tile layer records 'external-tile-layer' omission.
+    let activeLayer: ExternalTileLayer | null = makeStubLayer(1024);
+    const omissions = new Set<'external-tile-layer'>();
+    const fakeScene = new Scene();
+    const host = {
+      device: {} as never,
+      pipeline: null as never,
+      scene: fakeScene,
+      overlays: { recoveryOmissions: () => [] },
+      pointCloudRenderer: null,
+      getExternalTileLayer: () => activeLayer,
+      recovery: {
+        inFlight: null,
+        lostReferenceImages: false,
+        quantizedBatchesRequested: false,
+        omissions,
+        pointCloudOptions: null,
+        replacementLostInfo: null,
+        releasedRebuild: null,
+        initStartedGeneration: 0,
+      },
+      deviceLost: true,
+      destroyed: false,
+      ready: false,
+      initGeneration: 0,
+      deviceLostGeneration: null,
+      initChain: Promise.resolve(),
+      deviceLossSequence: 1,
+      deviceLostInfo: { message: 'lost', reason: 'unknown' },
+      rejectReadyWaiters: () => {},
+      teardown: () => { activeLayer?.destroy(); activeLayer = null; },
+      initOnce: async () => { host.pipeline = {} as never; host.device = { getDevice: () => ({}) } as never; },
+      markReady: () => {},
+      refreshPlacementBounds: () => {},
+      requestRender: () => {},
+    };
+    const res = await recoverRendererDevice(host);
+    assert.equal(res.ok, true);
+    if (res.ok) assert.ok(res.omissions.includes('external-tile-layer'), 'recovery must report discarded external tile layer omission');
+  });
 });

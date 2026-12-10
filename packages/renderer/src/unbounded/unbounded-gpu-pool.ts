@@ -10,9 +10,10 @@
  *   - Allocates fixed-size `GPUBuffer` arenas (<= 64 MiB slabs up to a hard
  *     <= 512 MiB ceiling) partitioned into uniform 64 KiB pages managed by an
  *     integer free-list.
- *   - Uploads are chunked to `<= 4 MiB` per `queue.writeBuffer` call and gated
- *     on an in-flight byte credit counter released via `onSubmittedWorkDone`
- *     so Dawn's staging ring never spikes RAM or VRAM.
+ *   - Uploads are split into `<= 4 MiB` chunks and strictly gated on a 32 MiB
+ *     in-flight byte credit ceiling; excess chunks are queued and drained as
+ *     `onSubmittedWorkDone` returns credits (supporting single uploads > 32 MiB
+ *     without exceeding 32 MiB in flight).
  *   - Freed pages enter a retiring state until `onSubmittedWorkDone` resolves
  *     so an in-flight render pass never reads overwritten memory.
  */
@@ -38,6 +39,17 @@ interface ArenaSlab {
   state: Uint8Array;
 }
 
+interface QueuedChunk {
+  slice: GpuPageSlice;
+  byteOffset: number;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+export function pageRoundedBytes(byteLength: number): number {
+  const aligned = Math.ceil(byteLength / 4) * 4;
+  return Math.max(1, Math.ceil(aligned / GPU_PAGE_BYTES)) * GPU_PAGE_BYTES;
+}
+
 export class UnboundedGpuPagePool {
   private readonly device: GPUDevice;
   private readonly maxBytes: number;
@@ -45,10 +57,12 @@ export class UnboundedGpuPagePool {
   private readonly usage: GPUBufferUsageFlags;
   private readonly label: string;
   private readonly slabs: ArenaSlab[] = [];
+  private readonly pendingChunks: QueuedChunk[] = [];
   private allocatedBytes = 0;
   private livePayloadBytes = 0;
   private retiringPayloadBytes = 0;
   private inFlightUploadBytes = 0;
+  private deferredUploadBytes = 0;
   private destroyed = false;
 
   constructor(
@@ -69,29 +83,18 @@ export class UnboundedGpuPagePool {
     }
   }
 
-  get capacityBytes(): number {
-    return this.allocatedBytes;
-  }
+  get capacityBytes(): number { return this.allocatedBytes; }
+  get usedBytes(): number { return this.livePayloadBytes; }
+  get retiringBytes(): number { return this.retiringPayloadBytes; }
+  get budgetBytes(): number { return this.maxBytes; }
+  get pendingUploadBytes(): number { return this.inFlightUploadBytes; }
+  get queuedUploadBytes(): number { return this.deferredUploadBytes; }
 
-  get usedBytes(): number {
-    return this.livePayloadBytes;
-  }
-
-  get retiringBytes(): number {
-    return this.retiringPayloadBytes;
-  }
-
-  get budgetBytes(): number {
-    return this.maxBytes;
-  }
-
-  get pendingUploadBytes(): number {
-    return this.inFlightUploadBytes;
-  }
-
-  /** True when upload queue backpressure allows another chunked write now. */
+  /** True when remaining upload credit budget can submit `byteLength` immediately without queuing. */
   canAcceptUpload(byteLength: number): boolean {
-    return this.inFlightUploadBytes === 0 || this.inFlightUploadBytes + byteLength <= MAX_INFLIGHT_UPLOAD_BYTES;
+    if (byteLength <= 0) return true;
+    const aligned = Math.ceil(byteLength / 4) * 4;
+    return this.inFlightUploadBytes + this.deferredUploadBytes + aligned <= MAX_INFLIGHT_UPLOAD_BYTES;
   }
 
   /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full. */
@@ -125,7 +128,11 @@ export class UnboundedGpuPagePool {
     return this.claim(slabIndex, 0, pagesNeeded, aligned);
   }
 
-  /** Upload `data` into an allocated slice in `<= 4 MiB` chunks with queue credit tracking. */
+  /**
+   * Upload `data` into an allocated slice in `<= 4 MiB` chunks while strictly
+   * enforcing the 32 MiB in-flight credit ceiling (deferring excess chunks until
+   * `onSubmittedWorkDone` returns credits).
+   */
   upload(slice: GpuPageSlice, data: Uint8Array, destRelOffset = 0): void {
     if (this.destroyed || data.byteLength === 0) return;
     const total = data.byteLength;
@@ -136,29 +143,75 @@ export class UnboundedGpuPagePool {
         `[unbounded-gpu-pool] upload (${destRelOffset} + ${alignedTotal} B) exceeds slice capacity (${sliceCap} B)`,
       );
     }
-    this.inFlightUploadBytes += alignedTotal;
+
     for (let off = 0; off < total; off += MAX_WRITE_CHUNK_BYTES) {
       const len = Math.min(MAX_WRITE_CHUNK_BYTES, total - off);
+      const alignedLen = Math.ceil(len / 4) * 4;
       const sub = data.subarray(off, off + len);
-      if ((len & 3) === 0) {
-        this.device.queue.writeBuffer(slice.buffer, slice.byteOffset + destRelOffset + off, sub);
+      const byteOffset = slice.byteOffset + destRelOffset + off;
+      const canSubmitNow = this.pendingChunks.length === 0
+        && this.inFlightUploadBytes + alignedLen <= MAX_INFLIGHT_UPLOAD_BYTES;
+      if (canSubmitNow) {
+        if ((len & 3) === 0) {
+          this.submitChunk(slice.buffer, byteOffset, sub, alignedLen);
+        } else {
+          const padded = new Uint8Array(alignedLen);
+          padded.set(sub);
+          this.submitChunk(slice.buffer, byteOffset, padded, alignedLen);
+        }
       } else {
-        const padded = new Uint8Array(Math.ceil(len / 4) * 4);
-        padded.set(sub);
-        this.device.queue.writeBuffer(slice.buffer, slice.byteOffset + destRelOffset + off, padded);
+        const owned = new Uint8Array(alignedLen);
+        owned.set(sub);
+        this.pendingChunks.push({ slice, byteOffset, data: owned });
+        this.deferredUploadBytes += alignedLen;
       }
     }
+    this.drainPendingUploads();
+  }
+
+  private submitChunk(buffer: GPUBuffer, byteOffset: number, payload: Uint8Array, alignedLen: number): void {
+    this.inFlightUploadBytes += alignedLen;
+    this.device.queue.writeBuffer(buffer, byteOffset, payload as Uint8Array<ArrayBuffer>);
     const releaseCredits = () => {
-      this.inFlightUploadBytes = Math.max(0, this.inFlightUploadBytes - alignedTotal);
+      this.inFlightUploadBytes = Math.max(0, this.inFlightUploadBytes - alignedLen);
+      if (!this.destroyed) this.drainPendingUploads();
     };
     const done = this.device.queue.onSubmittedWorkDone?.();
     if (done) void done.then(releaseCredits, releaseCredits);
-    else releaseCredits();
+    else this.inFlightUploadBytes = Math.max(0, this.inFlightUploadBytes - alignedLen);
+  }
+
+  private drainPendingUploads(): void {
+    while (!this.destroyed && this.pendingChunks.length > 0) {
+      const head = this.pendingChunks[0]!;
+      const len = head.data.byteLength;
+      if (this.inFlightUploadBytes > 0 && this.inFlightUploadBytes + len > MAX_INFLIGHT_UPLOAD_BYTES) {
+        break;
+      }
+      this.pendingChunks.shift();
+      this.deferredUploadBytes = Math.max(0, this.deferredUploadBytes - len);
+      this.submitChunk(head.slice.buffer, head.byteOffset, head.data, len);
+    }
+  }
+
+  private cancelQueuedForSlice(slice: GpuPageSlice): void {
+    if (this.pendingChunks.length === 0) return;
+    let writeIdx = 0;
+    for (let i = 0; i < this.pendingChunks.length; i++) {
+      const c = this.pendingChunks[i]!;
+      if (c.slice === slice) {
+        this.deferredUploadBytes = Math.max(0, this.deferredUploadBytes - c.data.byteLength);
+      } else {
+        this.pendingChunks[writeIdx++] = c;
+      }
+    }
+    this.pendingChunks.length = writeIdx;
   }
 
   /** Immediately free a slice that was never written or submitted to the GPU (atomic rollback only). */
   releaseUnused(slice: GpuPageSlice): void {
     if (this.destroyed) return;
+    this.cancelQueuedForSlice(slice);
     const slab = this.slabs[slice.slabIndex];
     if (!slab) return;
     let releasedPages = 0;
@@ -174,6 +227,7 @@ export class UnboundedGpuPagePool {
   /** Release a slice back to the free-list AFTER the GPU finishes any pending submission. */
   release(slice: GpuPageSlice): void {
     if (this.destroyed) return;
+    this.cancelQueuedForSlice(slice);
     const slab = this.slabs[slice.slabIndex];
     if (!slab) return;
     let releasedPages = 0;
@@ -206,6 +260,8 @@ export class UnboundedGpuPagePool {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.pendingChunks.length = 0;
+    this.deferredUploadBytes = 0;
     for (const s of this.slabs) s.buffer.destroy();
     this.slabs.length = 0;
     this.allocatedBytes = 0;

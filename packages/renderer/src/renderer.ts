@@ -1858,7 +1858,7 @@ export class Renderer {
                 options,
                 batchedMeshes: this.scene.getBatchedMeshes(),
                 meshes,
-                pointCloudBounds: unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((b) => (b ? [b] : []))), // #8564
+                pointCloudBounds: unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds(), this.externalTileLayer?.getBounds?.()].flatMap((b) => (b ? [b] : []))), // #8564
                 logSectionBounds: !this._loggedSectionBounds,
                 spendLogLatch: () => { this._loggedSectionBounds = true; },
             });
@@ -2994,7 +2994,7 @@ export class Renderer {
      */
     async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
         if (!this.pickPathAlive()) return null;
-        if (this.externalTileLayer) return pickExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options);
+        if (this.externalTileLayer) { const hit = await pickExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options); if (hit) return hit; }
         return this.pickingManager.pick(x, y, options, this.activePickClip());
     }
 

@@ -150,7 +150,7 @@ export class UnboundedTilePicker {
   }
 
   getResidentGpuBytes(): number {
-    let bytes = this.uniformBuf?.size ?? 0;
+    let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size);
     if (this.targets) bytes += this.targets.width * this.targets.height * 8; // r32uint + depth32float
     return bytes;
   }
@@ -205,19 +205,22 @@ export class UnboundedTilePicker {
     getEpoch: () => number,
     clip?: ExternalTileClipState,
     allowHlod = true,
+    hiddenIds: ReadonlySet<number> | null = null,
   ): Promise<PickResult | null> {
     if (this.destroyed) return null;
     if (x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight) return null;
+    const callEpoch = getEpoch();
     while (this.inFlight) {
       await this.inFlight;
       if (this.destroyed) return null;
     }
-    const useHlod = allowHlod && hlodBoxes.drawnBoxes > 0;
+    if (getEpoch() !== callEpoch) return null;
+    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
     if (tiles.length === 0 && !useHlod) return null;
     let releaseFlight!: () => void;
     this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
     try {
-      const startEpoch = getEpoch();
+      const startEpoch = callEpoch;
       const targets = this.ensureTargets(viewportWidth, viewportHeight);
       const px = Math.max(0, Math.min(targets.width - 1, Math.floor((x / Math.max(1, viewportWidth)) * targets.width)));
       const py = Math.max(0, Math.min(targets.height - 1, Math.floor((y / Math.max(1, viewportHeight)) * targets.height)));
@@ -298,7 +301,7 @@ export class UnboundedTilePicker {
       if (hlodValid) {
         pass.setPipeline(this.hlodPipeline);
         pass.setBindGroup(0, instBg, [0]);
-        hlodBoxes.encode(pass);
+        hlodBoxes.encodePick(pass);
       }
       pass.end();
 
@@ -320,7 +323,7 @@ export class UnboundedTilePicker {
         for (let dy = 0; dy < rh; dy++) {
           for (let dx = 0; dx < rw; dx++) {
             const raw = mapped[dy * 64 + dx]! >>> 0;
-            if (raw === 0) continue;
+            if (raw === 0 || (hiddenIds !== null && hiddenIds.has(raw))) continue;
             const d = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
             if (d < bestDist) { bestDist = d; bestId = raw; }
           }

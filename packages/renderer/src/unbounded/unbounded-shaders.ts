@@ -25,12 +25,14 @@ struct TileFrameUniforms {
   clipBoxMax: vec4<f32>,
 };
 
-fn isClipped(eyePos: vec3<f32>) -> bool {
-  let count = min(u.tileMeta.x, 5u);
-  for (var i = 0u; i < count; i = i + 1u) {
-    let pl = u.clipPlanes[i];
-    if (dot(eyePos, pl.xyz) + pl.w > 0.0) {
-      return true;
+fn isClipped(eyePos: vec3<f32>, sectionExempt: bool) -> bool {
+  if (!sectionExempt) {
+    let count = min(u.tileMeta.x, 5u);
+    for (var i = 0u; i < count; i = i + 1u) {
+      let pl = u.clipPlanes[i];
+      if (dot(eyePos, pl.xyz) + pl.w > 0.0) {
+        return true;
+      }
     }
   }
   if (u.tileMeta.z != 0u) {
@@ -107,7 +109,7 @@ struct VsOut {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) normal: vec3<f32>,
   @location(1) color: vec4<f32>,
-  @location(2) @interpolate(flat) selected: u32,
+  @location(2) @interpolate(flat) flags: u32,
   @location(3) eyePos: vec3<f32>,
 };
 
@@ -121,18 +123,19 @@ fn vs_main(v: VsIn) -> VsOut {
   }
   let eyePos = (v.pos + u.deltaHigh.xyz) + u.deltaLow.xyz;
   let isSel = ((p.flags & 2u) != 0u) || (u.tileMeta.y != 0u && p.expressId == u.tileMeta.y);
+  let exempt = (p.flags & 4u) != 0u;
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   out.normal = decodeOctNormal(v.octNorm);
   out.color = unpackRgba8(p.rgba8);
-  out.selected = select(0u, 1u, isSel);
+  out.flags = select(0u, 1u, isSel) | select(0u, 2u, exempt);
   out.eyePos = eyePos;
   return out;
 }
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
-  if (isClipped(f.eyePos)) { discard; }
-  let rgb = shadeArchitectural(f.color.rgb, f.normal, f.selected != 0u);
+  if (isClipped(f.eyePos, (f.flags & 2u) != 0u)) { discard; }
+  let rgb = shadeArchitectural(f.color.rgb, f.normal, (f.flags & 1u) != 0u);
   return vec4<f32>(rgb, f.color.a);
 }
 `;
@@ -158,7 +161,7 @@ struct VsOut {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) normal: vec3<f32>,
   @location(1) color: vec4<f32>,
-  @location(2) @interpolate(flat) selected: u32,
+  @location(2) @interpolate(flat) flags: u32,
   @location(3) eyePos: vec3<f32>,
 };
 
@@ -182,18 +185,19 @@ fn vs_main(v: VsIn) -> VsOut {
     dot(v.row2.xyz, n0),
   );
   let isSel = ((v.instFlags & 2u) != 0u) || (u.tileMeta.y != 0u && v.expressId == u.tileMeta.y);
+  let exempt = (v.instFlags & 4u) != 0u;
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   out.normal = worldNorm;
   out.color = unpackRgba8(v.rgba8);
-  out.selected = select(0u, 1u, isSel);
+  out.flags = select(0u, 1u, isSel) | select(0u, 2u, exempt);
   out.eyePos = eyePos;
   return out;
 }
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
-  if (isClipped(f.eyePos)) { discard; }
-  let rgb = shadeArchitectural(f.color.rgb, f.normal, f.selected != 0u);
+  if (isClipped(f.eyePos, (f.flags & 2u) != 0u)) { discard; }
+  let rgb = shadeArchitectural(f.color.rgb, f.normal, (f.flags & 1u) != 0u);
   return vec4<f32>(rgb, f.color.a);
 }
 `;
@@ -233,7 +237,7 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) vec4<f32> {
-  if (isClipped(f.eyePos)) { discard; }
+  if (isClipped(f.eyePos, false)) { discard; }
   let rgb = shadeArchitectural(f.color.rgb, f.normal, false);
   return vec4<f32>(rgb, 1.0);
 }
@@ -261,6 +265,7 @@ struct VsOut {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) @interpolate(flat) rawExpressId: u32,
   @location(1) eyePos: vec3<f32>,
+  @location(2) @interpolate(flat) sectionExempt: u32,
 };
 
 @vertex
@@ -276,12 +281,13 @@ fn vs_main(v: VsIn) -> VsOut {
   // Dedicated r32uint pick target: raw untagged 32-bit IFC expressId (1..0xFFFFFFFF).
   out.rawExpressId = p.expressId;
   out.eyePos = eyePos;
+  out.sectionExempt = select(0u, 1u, (p.flags & 4u) != 0u);
   return out;
 }
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) u32 {
-  if (isClipped(f.eyePos)) { discard; }
+  if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
   return f.rawExpressId;
 }
 `;
@@ -304,6 +310,7 @@ struct VsOut {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) @interpolate(flat) rawExpressId: u32,
   @location(1) eyePos: vec3<f32>,
+  @location(2) @interpolate(flat) sectionExempt: u32,
 };
 
 @vertex
@@ -323,12 +330,13 @@ fn vs_main(v: VsIn) -> VsOut {
   // Dedicated instanced pick pass writes raw untagged 32-bit IFC expressId (1..0xFFFFFFFF).
   out.rawExpressId = v.expressId;
   out.eyePos = eyePos;
+  out.sectionExempt = select(0u, 1u, (v.instFlags & 4u) != 0u);
   return out;
 }
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) u32 {
-  if (isClipped(f.eyePos)) { discard; }
+  if (isClipped(f.eyePos, f.sectionExempt != 0u)) { discard; }
   return f.rawExpressId;
 }
 `;
@@ -364,7 +372,7 @@ fn vs_main(v: VsIn) -> VsOut {
 
 @fragment
 fn fs_main(f: VsOut) -> @location(0) u32 {
-  if (isClipped(f.eyePos)) { discard; }
+  if (isClipped(f.eyePos, false)) { discard; }
   return f.rawExpressId;
 }
 `;

@@ -275,8 +275,10 @@ PRs outside a batch), active batch members first, at most 24 requests per tick,
 and never below the 10-request queue-action reserve. A PR left unresolved
 (deferred, REST error) is never admitted: if it was already queued (batch member
 or queue entry) it keeps its label and place but readiness holds it as pending
-(`label-provenance`), so a batch holds its merge instead of ejecting it; any
-other unresolved queue label is dropped. Rate limits still fail the tick.
+(`label-provenance`), so a batch holds its merge instead of ejecting it. That
+hold never masks a real block (changes requested still ejects), and a
+speculative conflict with the queue prefix still defers. Any other unresolved
+queue label is dropped. Rate limits still fail the tick.
 Separately, the client's ETag store keeps each page's `Link` header and
 restores it on a 304 that omits it (a 304 that carries one replaces the stored
 link), so `paginate()` keeps its current next links.

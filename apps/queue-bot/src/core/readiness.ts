@@ -44,6 +44,17 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+  const r = signalReadiness(pr, policy);
+  // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
+  // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
+  if (pr.queueLabelUnverified && (r.ready || r.pending)) {
+    return blocked('label-provenance', 'queue label provenance not verified yet', true);
+  }
+  return r;
+}
+
+/** Readiness from the PR's own signals, without the queue-label provenance hold. */
+export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (pr.baseRef !== undefined && pr.baseRef !== policy.base) {
     return blocked('base-branch', `targets ${pr.baseRef}, not ${policy.base}`);
   }
@@ -57,9 +68,6 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
-
-  // Pending, so an active batch holds this entry's merge instead of ejecting it; the GitHub layer retries next tick.
-  if (pr.queueLabelUnverified) return blocked('label-provenance', 'queue label provenance not verified yet', true);
 
   if (pr.changesRequested) {
     return blocked('changes-requested', 'changes requested by a reviewer with write access');

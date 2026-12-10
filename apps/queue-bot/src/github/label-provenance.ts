@@ -96,7 +96,7 @@ export class LabelProvenance {
     const key = String(raw.number);
     const count = raw.timelineItems?.filteredCount;
     const cached = this.o.prior?.[key]?.labelEvents;
-    if (typeof count === 'number' && cached?.count === count && applied.every((l) => l in cached.latest)) {
+    if (typeof count === 'number' && cached?.count === count && applied.every((l) => Object.hasOwn(cached.latest, l))) {
       this.record(raw, state, cached);
       return;
     }
@@ -145,7 +145,7 @@ export class LabelProvenance {
   private async latestRestLabelEvents(pr: number, labels: readonly string[]): Promise<Record<string, string | null> | undefined> {
     const { client, api } = this.o;
     const pending = new Set(labels);
-    const latest: Record<string, string | null> = {};
+    const latest: Record<string, string | null> = Object.create(null);
     try {
       if (!this.take()) return undefined;
       // Never conditional (#13196): page one's ETag can stay valid while new events land on later pages, and a 304

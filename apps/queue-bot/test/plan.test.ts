@@ -992,4 +992,46 @@ describe('unverified queue-label provenance (#13196)', () => {
     const merged = step(world({ prs: [pr(1)], memory: out.memory, queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs: [greenRun(b.refSha ?? '')] }));
     expect(merged.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 1 }));
   });
+  it('ejects a batch member with changes requested even while its label is unverified (#13196)', () => {
+    const p = pr(1, { queueLabelUnverified: true, changesRequested: true });
+    const b = batch('b-0001', p);
+    const out = step(
+      world({
+        prs: [p],
+        memory: memory((m) => {
+          admitted(m, p);
+          m.batches = [b];
+        }),
+        queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }],
+        runs: [greenRun(b.refSha ?? '')],
+      }),
+    );
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready' }));
+    expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+  });
+
+  it('keeps deferring a speculative conflict while the label is unverified, without admitting it (#13196)', () => {
+    const first = pr(1);
+    const second = pr(2, { queueLabelUnverified: true });
+    const prefix = batch('b-0001', first);
+    const state = memory((m) => {
+      admitted(m, first);
+      admitted(m, second);
+      m.counters.batchSeq = 2;
+      m.batches = [prefix, batch('b-0002', second, {
+        baseSha: prefix.refSha ?? '',
+        status: 'building',
+        refSha: null,
+        testingSince: null,
+        conflict: { pr: second.number, detail: '409 merge conflict' },
+      })];
+    });
+    const out = step(world({ prs: [first, second], memory: state }));
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(out.memory.entries['2'].ejectedHead).toBeNull();
+    expect(out.memory.entries['2'].speculativeConflict?.prefix).toEqual([{ pr: 1, headSha: first.headSha }]);
+    expect(out.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+    expect(out.actions).not.toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: expect.arrayContaining([2]) }));
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, title: expect.stringContaining('provenance') }));
+  });
 });

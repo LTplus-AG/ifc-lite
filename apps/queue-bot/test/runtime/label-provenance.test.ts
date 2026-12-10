@@ -65,11 +65,11 @@ interface Resolved {
 async function tick(
   client: GitHubClient,
   prs: RawPr[],
-  opts: { memory?: DoMemory; prior?: Heads; eligible?: RawPr[] } = {},
+  opts: { memory?: DoMemory; prior?: Heads; eligible?: RawPr[]; policy?: typeof POLICY } = {},
 ): Promise<Map<number, Resolved>> {
   const heads: Heads = Object.fromEntries(prs.map((pr) => [String(pr.number), {}]));
   const memory = opts.memory ?? emptyMemory();
-  const provenance = new LabelProvenance({ client, api: API, policy: POLICY, memory, prior: opts.prior, heads, eligible: opts.eligible ?? prs });
+  const provenance = new LabelProvenance({ client, api: API, policy: opts.policy ?? POLICY, memory, prior: opts.prior, heads, eligible: opts.eligible ?? prs });
   const states = prs.map((pr) => {
     const state = toPrState(pr);
     provenance.admit(pr, state);
@@ -315,6 +315,29 @@ describe('LabelProvenance completeness, caching and budget (#13196)', () => {
     const moved = rawPr(22, { timelineItems: slice(130, []) });
     expect((await tick(client, [moved], { prior: first.heads })).get(22)!.labels).toEqual(['queue']);
     expect(eventPages(gh, 22)).toEqual([1, 2, 1, 2]);
+  });
+
+  it('records and reuses a queue label named __proto__ as an own key (#13196)', async () => {
+    const { gh, client } = harness();
+    const policy = { ...POLICY, labels: { ...POLICY.labels, queue: ['__proto__'] } };
+    serveEvents(gh, 24, [noise(100), [rest('labeled', 'louistrue', '__proto__')]]);
+    const pr = rawPr(24, { labels: { nodes: [{ name: '__proto__' }] }, timelineItems: slice(128, []) });
+    const first = (await tick(client, [pr], { policy })).get(24)!;
+    expect(first.labels).toEqual(['__proto__']);
+    const cache = first.heads['24'].labelEvents!;
+    expect(Object.hasOwn(cache.latest, '__proto__')).toBe(true);
+    expect(cache.latest['__proto__']).toBe('louistrue');
+    // Through storage (JSON) and back, the cached verdict still applies: no new request.
+    const prior = JSON.parse(JSON.stringify(first.heads)) as Heads;
+    const sent = gh.requests.length;
+    expect((await tick(client, [pr], { policy, prior })).get(24)!.labels).toEqual(['__proto__']);
+    expect(gh.requests.length).toBe(sent);
+    // A cache without that own key (only an inherited one) does not count as verified.
+    const other = rawPr(25, { labels: { nodes: [{ name: '__proto__' }] }, timelineItems: slice(128, []) });
+    const inherited = { '25': { labelEvents: { count: 128, latest: {} } } } as Heads;
+    serveEvents(gh, 25, [[rest('labeled', 'other-writer', '__proto__')]]);
+    expect((await tick(client, [other], { policy, prior: inherited })).get(25)!.labels).toEqual([]);
+    expect(eventPages(gh, 25)).toEqual([1]);
   });
 
   it('caches a page-cap denial so an unresolvable history is not reread every tick', async () => {

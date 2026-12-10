@@ -2,6 +2,7 @@
 
 import { byteView, indexStep, recordTokens, StepReadError } from './records.mjs';
 import { compareRenumbered } from './graph.mjs';
+export { compareIfcx } from './ifcx-compare.mjs';
 
 const equal = (left, right) => left.length === right.length && left.every((value, i) => value === right[i]);
 

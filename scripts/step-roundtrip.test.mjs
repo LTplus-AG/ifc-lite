@@ -2,9 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareStep } from './step-roundtrip/compare.mjs';
+import * as cmp from './step-roundtrip/compare.mjs';
 import { byteView, indexStep } from './step-roundtrip/records.mjs';
 import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './step-roundtrip/property.mjs';
+const { compareStep } = cmp;
 
 function step(records) {
   return Buffer.from(`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('audit'),'2;1');\nFILE_NAME('audit.ifc','2026-01-01T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${records}\nENDSEC;\nEND-ISO-10303-21;\n`);
@@ -132,4 +133,37 @@ test('semantic DATA equivalence reports header metadata and byte changes indepen
   assert.equal(compareStep(ts('2026-02-29T00:00:00'), ts('2026-01-01T24:00:00')).headerEqual, false);
   assert.equal(compareStep(ts('2026-01-01T00:00:00+25:00'), ts('2026-01-01T00:00:00+02:60')).headerEqual, false);
   assert.equal(compareStep(ts('2024-02-29T23:59:59+02:00'), ts('2026-01-01T00:00:00Z')).headerEqual, true);
+});
+
+test('compareIfcx enforces layer order, null tombstones, schemas and ignores header id/timestamp', () => {
+  assert.equal(typeof cmp.compareIfcx, 'function');
+  const base = {
+    header: { id: 'a', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'me', timestamp: '2026-01-01T00:00:00Z' },
+    imports: [{ uri: 'https://example.org/core.ifcx' }],
+    schemas: { 'x::a': { value: { dataType: 'String' } } },
+    data: [
+      { path: 'p1', attributes: { 'x::a': 'v1', 'x::n': -0 } },
+      { path: 'p2', attributes: { 'x::a': 'other' } },
+      { path: 'p1', attributes: { 'x::a': null } },
+    ],
+  };
+  const reorderedPaths = {
+    ...base,
+    header: { ...base.header, id: 'b', timestamp: '2027-02-02T00:00:00Z' },
+    data: [base.data[1], { path: 'p1', attributes: { 'x::a': 'v1', 'x::n': 0 } }, base.data[2]],
+  };
+  assert.equal(cmp.compareIfcx(base, reorderedPaths).status, 'pass');
+  // Reversing two layers on the same path changes override/tombstone semantics
+  const swappedLayers = { ...base, data: [base.data[2], base.data[1], base.data[0]] };
+  assert.equal(cmp.compareIfcx(base, swappedLayers).status, 'fail');
+  // Dropping a schema, extra top-level/node field, or changing author fails
+  assert.equal(cmp.compareIfcx(base, { ...base, schemas: {} }).status, 'fail');
+  assert.equal(cmp.compareIfcx({ ...base, extraTop: 1 }, base).status, 'fail');
+  assert.equal(cmp.compareIfcx(base, { ...base, header: { ...base.header, author: 'other' } }).status, 'fail');
+  assert.equal(cmp.compareIfcx('not json', base).status, 'fail');
+  // Comma-containing child keys sort lexicographically by key (not tuple toString)
+  const fakeCompose = (doc) => new Map(doc.data.map((n) => [n.path, { attributes: new Map(), children: new Map(Object.entries(n.children ?? {}).map(([k, v]) => [k, { path: v }])) }]));
+  const c1 = { ...base, data: [{ path: 'r', children: { a: 'b,c', 'a,b': 'c' } }] };
+  const c2 = { ...base, data: [{ path: 'r', children: { 'a,b': 'c', a: 'b,c' } }] };
+  assert.equal(cmp.compareIfcx(c1, c2, { composeIfcx: fakeCompose }).status, 'pass');
 });

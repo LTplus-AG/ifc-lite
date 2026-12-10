@@ -40,8 +40,6 @@
   --tabs-bg: var(--ifl-paper-2);
   --tabs-border: var(--ifl-line);
   --tab-text: var(--ifl-ink-2);
-  --tab-active-bg: var(--ifl-paper);
-  --tab-active-text: var(--ifl-ink);
   --tab-inactive-bg: var(--ifl-paper-2);
 }
 
@@ -82,6 +80,12 @@
 }
 
 @theme inline {
+  /* The strong rule (>=3:1 on every surface): chip outlines, the edge of a
+     floating surface (menu, popover, dialog, toast) that has no shadow to
+     lift it, and structural borders. `border` stays the decorative hairline. */
+  --color-line-strong: var(--ifl-line-strong);
+  /* Annotation ink: keys, hints, idle affordances (4.5:1 on paper surfaces). */
+  --color-ink-3: var(--ifl-ink-3);
   --color-canvas: var(--surface-canvas);
   --color-panel: var(--surface-panel);
   --color-raised: var(--surface-raised);
@@ -121,6 +125,13 @@
   }
   [data-scroll-fade="both"] {
     mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+  }
+  /* The ribbon band's edge buttons (`RibbonBand.tsx`): each shows while its
+     edge hides commands. Important: they rest `hidden`, a utility, which
+     would otherwise win over this component layer. */
+  .ribbon-band-frame:has(> [data-scroll-fade="start"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="start"],
+  .ribbon-band-frame:has(> [data-scroll-fade="end"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="end"] {
+    display: flex !important;
   }
 
   /* Splitters: a 1px divider at rest that keeps a 9px pointer target and
@@ -369,6 +380,11 @@
   --color-clash-overlap: var(--overlay-clash-overlap);
   --color-paper: var(--overlay-paper);
   --color-paper-ink: var(--overlay-paper-ink);
+  /* The 3D highlight groups (selection, hover, hovered wash), documented at
+     `OVERLAY_PALETTES` in lib/viewport-ui/overlay-theme.ts. */
+  --color-highlight-primary: var(--overlay-highlight-primary);
+  --color-highlight-secondary: var(--overlay-highlight-secondary);
+  --color-highlight-muted: var(--overlay-highlight-muted);
 
   /* Z scale for everything over the viewport. Use `z-(--z-hud)`; never a
      literal. scene < hud < hud popover < floating panel < chrome < modal < toast < command palette. */
@@ -400,12 +416,81 @@
   * {
     border-color: var(--color-border);
   }
+
+  /* The focus ring's colour, width and offset, held at all times by every
+     element that can take keyboard focus (the rules below repeat them under
+     :focus-visible to win over components). Focusing then only flips
+     `outline-style`, which is discrete, so a control's `transition-colors`
+     (or `transition-all`) has nothing to fade: the ring appears at once.
+     Scoped to focusable elements so an outline drawn for something else (a
+     drop target's dashed frame, an editor wrapper's own outline) keeps the
+     browser's offset, as before. Zero specificity and the base layer, so any
+     `outline-*` utility still wins. */
+  :where(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable="false"])) {
+    outline-color: var(--ifl-focus);
+    outline-width: var(--ifl-focus-width);
+    outline-offset: calc(-1 * var(--ifl-focus-width));
+  }
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):where(.bg-primary, .bg-destructive, .bg-foreground,
+    [class*="-solid"], [aria-pressed="true"], [role="switch"], [data-state="checked"], [data-state="on"], [type="checkbox"], [type="radio"]) {
+    outline-offset: 2px;
+  }
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground, [aria-pressed="true"])) {
+    outline-color: var(--ifl-paper);
+    outline-offset: calc(-2 * var(--ifl-focus-width));
+  }
 }
 
 body {
   background-color: var(--color-background);
   color: var(--color-foreground);
   font-feature-settings: "rlig" 1, "calt" 1;
+}
+
+/* Focus (IFClite): a 2 px ink ring on every keyboard-focused element. It
+   beats a component's own `focus-visible:outline-none`, so no control can
+   drop it, and it replaces the old 1 px ring shadow rather than stacking on
+   it. On an unfilled element it sits inset, so a parent's overflow clipping
+   (a list row in a scroll area) can never hide it. On an ink-filled control
+   (primary, destructive, a solid status, a pressed toggle, a checked switch,
+   checkbox, radio or `data-state` toggle) an inset ink ring would vanish into
+   the fill, so there it stands 2 px clear of the edge, as `@ifc-lite/brand`'s
+   base.css draws it; switches, checkboxes and radios take it in every state,
+   being too small for an inset ring either way. In the ribbon band, whose
+   overflow clips anything outside a button, a pressed (ink-filled) tool
+   draws the ring inset in paper instead, so the whole frame shows. The model canvas is
+   exempt: keyboard navigation focuses it programmatically, and a frame round
+   the whole viewport would read as a selection. */
+:focus-visible:not(canvas) {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus) !important;
+  outline-offset: calc(-1 * var(--ifl-focus-width)) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+:focus-visible:is(.bg-primary, .bg-destructive, .bg-foreground, [class*="-solid"], [aria-pressed="true"],
+  [role="switch"], [data-state="checked"], [data-state="on"], input[type="checkbox"], input[type="radio"]) {
+  outline-offset: 2px !important;
+}
+.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground, [aria-pressed="true"]) {
+  outline-color: var(--ifl-paper) !important;
+  outline-offset: calc(-2 * var(--ifl-focus-width)) !important;
+}
+
+/* An ink-filled surface (the error toast) draws its children's inset ring in
+   paper; an ink ring on its ink fill would vanish. */
+[data-ink-surface] :focus-visible {
+  outline-color: var(--ifl-paper) !important;
+}
+
+/* In-progress status reads as a hatch (IFClite chips): passed is an outline,
+   failed a solid ink fill, so status never depends on hue. */
+@utility status-hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--ifl-line) 0 1px, transparent 1px 5px);
+}
+/* The same hatch where it is the whole signal (a 10 px status dot, no word
+   inside): strong rule (>=3:1) on a tighter pitch, so it reads at 1x. */
+@utility status-hatch-strong {
+  background-image: repeating-linear-gradient(-45deg, var(--ifl-line-strong) 0 1px, transparent 1px 3px);
 }
 
 /* Zinc 400 is only 2.4-2.7:1 on the light viewer's white/zinc panel
@@ -512,24 +597,12 @@ body {
   background-color: var(--ink-muted);
 }
 
-/* Force dark backgrounds on data-state active tabs */
-.dark [data-state="active"] {
-  background-color: var(--surface-panel) !important;
-  color: var(--ink) !important;
-}
-
 /* Force dark hover backgrounds */
 .dark .hover\:bg-zinc-50:hover,
 .dark .hover\:bg-zinc-100:hover,
 .dark .hover\:bg-zinc-200:hover,
 .dark .hover\:bg-white:hover {
   background-color: var(--surface-raised) !important;
-}
-
-/* Force dark selected/active backgrounds */
-.dark .data-\[state\=active\]\:bg-white[data-state="active"],
-.dark .data-\[state\=active\]\:bg-zinc-100[data-state="active"] {
-  background-color: var(--surface-panel) !important;
 }
 
 /* Hierarchy panel hover */
@@ -589,18 +662,6 @@ body {
   }
 }
 
-/* Tab triggers */
-.tab-trigger {
-  background-color: transparent !important;
-  color: var(--tab-text) !important;
-}
-
-.tab-trigger[data-state="active"] {
-  background-color: var(--tab-active-bg) !important;
-  color: var(--tab-active-text) !important;
-  font-weight: 700;
-}
-
 /* Properties panel tabs: keep tab semantics, but use a clearer segmented active state */
 .properties-tabs-list {
   display: flex;
@@ -633,19 +694,6 @@ body {
 
 .properties-tab-trigger:first-child {
   border-left: 1px solid var(--tabs-border);
-}
-
-.properties-tab-trigger:hover {
-  background-color: color-mix(in srgb, var(--tab-active-bg) 90%, white 10%) !important;
-  color: var(--tab-active-text) !important;
-}
-
-.properties-tab-trigger[data-state="active"] {
-  background-color: var(--tab-active-bg) !important;
-  color: var(--tab-active-text) !important;
-  border-top-color: var(--color-primary) !important;
-  transform: translateY(2px);
-  box-shadow: none !important;
 }
 
 .properties-tab-trigger[data-state="active"] .panel-compact-icon,
@@ -841,6 +889,13 @@ body {
   align-items: center;
 }
 
+/* Values are data: one face for the whole value column, mono with tabular
+   figures, whatever the row renders (IFClite: mono for data). */
+.inspector-kv > :nth-child(2) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Two-column variant without the copy slot (nested material layers,
    structure readouts). */
 .inspector-kv-sub {
@@ -880,7 +935,8 @@ body {
   border-right: 0;
   background-color: transparent !important;
   color: var(--color-muted-foreground) !important;
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-weight: 400;
 }
 
 .properties-tab-trigger:hover {

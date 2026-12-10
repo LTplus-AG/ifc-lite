@@ -42,17 +42,20 @@ export function isNumericDisplay(value: string): boolean {
   return NUMERIC_VALUE.test(value.trim());
 }
 
-export function InspectorSectionTrigger({ title, count, icon, trailing, className }: {
+export function InspectorSectionTrigger({ title, count, icon, trailing, className, accessibleStatus, tooltip }: {
   title: ReactNode;
   count?: ReactNode;
   icon?: ReactNode;
   trailing?: ReactNode;
   className?: string;
+  accessibleStatus?: string;
+  tooltip?: string;
 }) {
   return (
-    <CollapsibleTrigger className={cn(INSPECTOR_TRIGGER, className)}>
+    <CollapsibleTrigger className={cn(INSPECTOR_TRIGGER, className)} title={tooltip}>
       {icon}
       <span className={INSPECTOR_TITLE}>{title}</span>
+      {accessibleStatus && <span className="sr-only"> — {accessibleStatus}</span>}
       {trailing}
       {count !== undefined && <span className={INSPECTOR_COUNT}>{count}</span>}
       <ChevronDown className={INSPECTOR_CHEVRON} aria-hidden="true" />
@@ -111,7 +114,9 @@ export function InspectorRow({ label, labelNode, labelCell, value, children, mon
   const useMono = mono ?? (shown !== '' && isNumericDisplay(shown));
   return (
     <div className={cn('inspector-kv group/copyrow min-h-7 gap-x-2 pl-3 pr-1 text-xs', className)} {...rowProps}>
-      {labelCell ?? <span className="min-w-0 truncate text-muted-foreground" title={label}>{labelNode ?? label}</span>}
+      {/* The key wraps rather than truncating: a long label (German "Entitäten insgesamt",
+          "Elements with Geometry") stays whole in a narrow panel. */}
+      {labelCell ?? <span className="min-w-0 break-words py-1 leading-tight text-muted-foreground" title={label}>{labelNode ?? label}</span>}
       <span
         className={cn('min-w-0 truncate text-foreground', useMono && 'font-mono tabular-nums', valueClassName)}
         title={shown || undefined}

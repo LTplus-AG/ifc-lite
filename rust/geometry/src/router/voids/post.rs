@@ -54,6 +54,9 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
     drop(kernel_failures);
 
     let malformed_openings = ctx.malformed_opening_boxes();
+    if !malformed_openings.is_empty() {
+        execution.record_incomplete_cut();
+    }
     let finish_mesh = |mut result: Mesh| {
         // UNDER-CUT REPAIR: a self-intersecting tessellated cutter (garbage
         // vertices metres from the real opening) makes the kernel UNDER-cut — a

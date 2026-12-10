@@ -23,7 +23,7 @@ import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
 import type { RecentRuleSet } from '@/lib/validation/recent-rule-sets';
 import { ManualValidationEntry, type ManualValidationEntryProps } from './ManualValidationEntry';
-import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON } from './ValidationEntryHeading';
+import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, ENTRY_LINK } from './ValidationEntryHeading';
 
 export interface InformationValidationEntryProps {
   onOpenRuleSetFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
@@ -66,7 +66,7 @@ export function InformationValidationEntry({
           <Plus className="h-3.5 w-3.5" />
           {t('validationPanel.entry.newRuleSet')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_BUTTON} onClick={() => fileInputRef.current?.click()}>
+        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => fileInputRef.current?.click()}>
           {t('validationPanel.entry.openRuleSet')}
         </Button>
         <input
@@ -76,7 +76,7 @@ export function InformationValidationEntry({
           className="hidden"
           onChange={(e) => { void handleFileSelect(e); }}
         />
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_BUTTON} onClick={() => idsInputRef.current?.click()}>
+        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => idsInputRef.current?.click()}>
           {t('validationPanel.entry.importIds')}
         </Button>
         <input
@@ -133,7 +133,7 @@ export function ValidationPanelEmpty({
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col gap-3 p-3" {...tourAnchor(TOUR_ANCHORS.validationEntry)}>
+    <div className="flex flex-col" {...tourAnchor(TOUR_ANCHORS.validationEntry)}>
       <section className={ENTRY_CARD} aria-label={t('validationPanel.entry.idsTitle')}>
         <EntryHeading icon={<ClipboardCheck />} title={t('validationPanel.entry.idsTitle')} description={t('validationPanel.entry.idsDescription')} />
         <div className={ENTRY_ACTIONS}>
@@ -160,4 +160,5 @@ export function ValidationPanelEmpty({
   );
 }
 
-const ENTRY_CARD = 'rounded-md border border-border p-3';
+/** One section per way in, separated by a hairline rule, not boxed inside the panel. */
+const ENTRY_CARD = 'border-b border-border p-3 last:border-b-0';

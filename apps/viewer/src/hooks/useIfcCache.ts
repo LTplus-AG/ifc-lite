@@ -10,22 +10,12 @@
  */
 
 import { useCallback } from 'react';
-import {
-  BinaryCacheReader,
-  BinaryCacheWriter,
-  openGeometryChunksV13,
-  SectionType,
-  toCacheDataStore,
-  type CacheDataStore,
-  type GeometryData,
-} from '@ifc-lite/cache';
+import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { createCacheChunkInflater } from './cacheChunkInflater.js';
-import { decodeCachedMetadata, loadFederatedCacheHit, readCachedInstancedShards, type CacheLoadResult } from './ifcCacheDecode.js';
+import type { CacheLoadResult, loadFederatedCacheHit } from './ifcCacheDecode.js';
 import { adoptCachedSceneSnapshot, captureSceneSnapshotOfHit, publishAdoptedSceneMeshes, abandonAdoptedSceneSnapshot, type AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
-import { makeColdGeometryProvider } from '../utils/coldGeometryProvider.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 
@@ -36,6 +26,14 @@ import { getCached, setCached, deleteCached, type CacheResult } from '../service
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { yieldForPaint } from '@ifc-lite/data';
+
+const cacheMiss = (): CacheLoadResult => ({ success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 });
+const loadCacheRuntime = () => import('./ifcCacheRuntime.js').catch((error: unknown) => {
+  console.warn('[useIfcCache] Cache runtime did not load:', error);
+  return null;
+});
+const loadFederatedFromCache: typeof loadFederatedCacheHit = async (...args) =>
+  (await loadCacheRuntime())?.loadFederatedCacheHit(...args) ?? cacheMiss();
 
 /**
  * Triangles a cache hit draws as transient streaming fragments for first paint
@@ -129,18 +127,20 @@ export function useIfcCache() {
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (instancedShardModelEpoch(modelId) === shardGeneration.epoch ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
+    const runtime = await loadCacheRuntime();
+    if (!runtime) return cacheMiss();
+    const supersededBeforeAdoption = supplyMoved();
+    if (supersededBeforeAdoption) return supersededBeforeAdoption;
+    const { createCacheChunkInflater, decodeCachedMetadata, makeColdGeometryProvider,
+      openGeometryChunksV13, readCachedInstancedShards } = runtime;
     let adopted: AdoptedSceneSnapshot | null = null;
     // Compressed geometry chunks inflate on workers, which boot while the metadata decodes (only when there are any).
     const inflater = createCacheChunkInflater();
     try {
       const cacheLoadStart = performance.now();
 
-      // Re-check before the first write (`setProgress` below writes the shared, active-model progress): `getCached`
-      // was awaited by the caller, so a newer load can own the active slot by now, and a superseded load posting
-      // "Loading from cache" over its progress is visible to the user even though no geometry moved.
-      if (isStale?.()) {
-        return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
-      }
+      // A newer load can own active-model progress after the lookup or runtime import.
+      if (isStale?.()) return cacheMiss();
 
       setProgress({ phase: 'Loading from cache', percent: 10 });
 
@@ -348,13 +348,12 @@ export function useIfcCache() {
     const { lastModified } = options;
     try {
       console.log(`[useIfcCache] Starting cache write for: ${fileName}`);
+      const runtime = await loadCacheRuntime();
+      if (!runtime) return null;
+      const { BinaryCacheReader, BinaryCacheWriter, SectionType, toCacheDataStore } = runtime;
       const writer = new BinaryCacheWriter();
 
-      // Adapt dataStore to cache format. `toCacheDataStore` is the package's
-      // own runtime→cache adapter and now the ONLY schemaVersion→SchemaVersion
-      // mapping: this hook used to keep an inline copy that spelled the enum
-      // out as bare 1/2/0 literals, so the two could drift apart silently.
-      // It carries the same entityCount fallback the inline copy had.
+      // The cache package owns the schema mapping and entity count fallback.
       const cacheDataStore: CacheDataStore = toCacheDataStore(dataStore);
 
       console.log('[useIfcCache] Writing cache buffer...');
@@ -392,7 +391,7 @@ export function useIfcCache() {
 
   return {
     loadFromCache,
-    loadFederatedFromCache: loadFederatedCacheHit,
+    loadFederatedFromCache,
     saveToCache,
     getCached,
     setCached,

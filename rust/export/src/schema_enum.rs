@@ -225,13 +225,14 @@ pub(crate) struct ConversionChecks {
     pub(crate) indexed_curves: crate::schema_indexed_curves::IndexedCurves,
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
+    /// Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565).
+    pub(crate) tessellation: crate::schema_tessellation::Tessellation,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
+    pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
-    /// Non-`$` source values the converted record has no slot for (#7683):
-    /// a trimmed tail, an alignment proxy's attributes past IfcProduct's, and
-    /// by-name remap sources with no same-named target attribute.
+    /// Non-`$` source values the converted record has no slot for (#7683): a trimmed tail, an alignment proxy's attributes past IfcProduct's, by-name remap sources with no same-named target attribute, and tessellation's Normals and TagLists (#12565).
     pub(crate) attribute_values_dropped: usize,
     upgrade_omissions: Vec<String>,
 }
@@ -250,8 +251,10 @@ impl ConversionChecks {
             forms: Default::default(),
             materials,
             boundaries: Default::default(),
+            tessellation: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
+            georef: Default::default(),
             plans: Default::default(),
             indexed_curves: Default::default(),
             merged: false,
@@ -259,46 +262,9 @@ impl ConversionChecks {
         }
     }
 
-    /// Source-derived orientations, link types and varying actions are safe only
-    /// for an unedited full export. `allocate` is the writer's express-id allocator.
-    #[inline(never)]
-    pub(crate) fn for_source(content: &[u8], from: &str, to: &str, opts: &crate::step_api::StepOptions, unchanged: bool, kept: &dyn Fn(u32, usize) -> bool, allocate: &mut dyn FnMut() -> Option<u32>) -> Self {
-        let (from, to) = (crate::schema_convert::canon(from), crate::schema_convert::canon(to));
-        // Read from the source's types alone, so it runs for every export (#10763).
-        let mut checks = Self::new(crate::schema_material_referent::MaterialReferents::scan(content, from, to, !unchanged, kept));
-        if !(unchanged && opts.included.is_none() && opts.attribute_mutations.is_empty() && opts.copy_on_write.is_empty()) {
-            checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
-            return checks;
-        }
-        checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
-        checks.structural.nesting = crate::schema_port_nesting::PortNesting::scan(content, from, to, kept);
-        match (from, to) {
-            ("IFC2X3", "IFC4") => {
-                let data = ifc_lite_core::EntityScanner::new(content).position();
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, data, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, data, kept);
-                checks.structural.allocate(&mut *allocate);
-                checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, false, allocate);
-                checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, false, allocate);
-            }
-            ("IFC4", "IFC2X3") => {
-                checks.structural.links = crate::schema_structural_links::StructuralLinks::scan(content, kept);
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc4(content, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc4(content, kept);
-                checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, true, allocate);
-                checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, true, allocate);
-            }
-            _ => {}
-        }
-        // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
-        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
-        checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
-        checks
-    }
-
     /// Whether the writer leaves out this source record: a conversion consumed it.
     pub(crate) fn drops(&self, id: u32) -> bool {
-        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
+        self.structural.ports.drops(id) || self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
     }
 
     /// Append the records a conversion created, then finish `body`; the change in record count.
@@ -321,9 +287,11 @@ impl ConversionChecks {
     ) -> std::io::Result<(isize, usize)> {
         use std::io::Write as _;
         let mut added = self.structural.added();
+        added.extend(self.tessellation.added());
         added.extend(self.structural.values.added());
         added.extend(self.indexed_curves.added());
         added.extend(self.structural.axes.added());
+        added.extend(self.georef.added());
         let count = added.len() as isize;
         for record in added {
             let record = match slots.as_deref_mut() {
@@ -378,6 +346,7 @@ impl ConversionChecks {
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out = self.ifc4_slots.warnings();
         out.extend(self.enums.warnings());
+        out.extend(self.tessellation.warnings());
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());
@@ -387,6 +356,7 @@ impl ConversionChecks {
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());
         out.extend(self.typed_properties.warning());
+        out.extend(self.georef.warnings());
         out
     }
 }

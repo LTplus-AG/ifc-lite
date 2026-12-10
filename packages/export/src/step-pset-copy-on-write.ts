@@ -25,15 +25,59 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
   type PropertySetContext,
+  entityLineText,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { readLeadingGuid } from './merged-guid.js';
+
+/**
+ * By set name, the source set a regenerated set replaces and the relations the
+ * element reached it through (none for a type object's own set); null when two
+ * distinct source sets share the name, so neither is the one replaced (#12616).
+ */
+export type SourceSetIds = ReadonlyMap<string, SourceSet | null>;
+export type SourceSetMap = Map<string, SourceSet | null>;
+interface SourceSet { setId: number; relIds: number[] }
+
+/**
+ * Notes that the element reached source set `setId`, named `name`, through
+ * `relId`. Says whether it is the first set seen under the name, the same set
+ * again, or a conflict: two distinct sets share the name, so it has no source set.
+ */
+export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | 'again' {
+  const seen = sets.get(name);
+  if (seen === undefined) {
+    sets.set(name, { setId, relIds: relId === undefined ? [] : [relId] });
+    return 'first';
+  }
+  if (seen === null) return 'conflict';
+  if (seen.setId !== setId) {
+    sets.set(name, null);
+    return 'conflict';
+  }
+  if (relId !== undefined) seen.relIds.push(relId);
+  return 'again';
+}
+
+/** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
+export interface KeptSetGlobalIdOptions {
+  /**
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * Set it when the output is merged with other models before it is saved
+   * (`bakeMutatedModels` does): the merge unifies records by GlobalId without
+   * comparing content (#12648), so a kept GlobalId would unify the edited set
+   * onto another model's copy and lose the edit.
+   */
+  freshEditedSetGlobalIds?: boolean;
+}
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -157,6 +201,84 @@ export function unmodifiedSourceMembers(
     else members.set(name, [memberId]);
   }
   return members;
+}
+
+/**
+ * The GlobalId a regenerated set, or the relation written for it, keeps from
+ * the source record it replaces (#12616), so a tool tracking the set by
+ * GlobalId still finds it. Only a record this export withholds qualifies: a
+ * set or relation still shared with another element is written too, and must
+ * not see its GlobalId twice. A malformed one gives way to the next withheld
+ * candidate. Only once, so when two elements copy one withheld
+ * set, the element edited first keeps it (both writers walk edits in that
+ * order). `claimed` spans the whole export. An element the session
+ * created, such as a copied wall, keeps none; the caller does not ask for one (#9296).
+ */
+export function keptSourceGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  sourceSets: SourceSetIds,
+  claimed: Set<number>,
+): (setName: string, part: 'set' | 'rel') => string | undefined {
+  return (setName, part) => {
+    const source = sourceSets.get(setName);
+    const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
+    const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
+    for (const id of candidates) {
+      if (!withheld.has(id) || claimed.has(id)) continue;
+      const guid = sourceGlobalIdOf(ctx, id);
+      if (guid === null) continue; // a malformed one gives way to the next
+      claimed.add(id);
+      return guid;
+    }
+    return undefined;
+  };
+}
+
+/**
+ * New GlobalIds for the export's regenerated sets and relations. With a
+ * seeded `guidRandom` and kept GlobalIds (#12616), a draw that equals the
+ * GlobalId of a withheld source set or relation is drawn again: the file may
+ * come from an export with the same seed, whose draws are those GlobalIds,
+ * and a copy may keep one. Every draw is a function of the seed, so the
+ * output stays reproducible.
+ */
+export function freshSetGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  options: KeptSetGlobalIdOptions & { guidRandom?: RandomSource },
+): () => string {
+  const random = options.guidRandom;
+  if (random === undefined || options.freshEditedSetGlobalIds) return () => generateIfcGuid(random);
+  let reserved: Set<string> | undefined;
+  return () => {
+    reserved ??= withheldSourceGlobalIds(pass, ctx);
+    for (let draw = 0; draw <= reserved.size; draw++) {
+      const guid = generateIfcGuid(random);
+      if (!reserved.has(guid)) return guid;
+    }
+    return generateIfcGuid(); // a source that only draws reserved GlobalIds
+  };
+}
+
+function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
+  const text = entityLineText(ctx, id);
+  return text === null ? null : readLeadingGuid(text);
+}
+
+function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
+  const guids = new Set<string>();
+  for (const { replaces } of [...pass.newPropertySets, ...pass.newQuantitySets]) {
+    for (const source of replaces.values()) {
+      if (!source) continue;
+      for (const id of [source.setId, ...source.relIds]) {
+        if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
+        const guid = sourceGlobalIdOf(ctx, id);
+        if (guid !== null) guids.add(guid);
+      }
+    }
+  }
+  return guids;
 }
 
 /**

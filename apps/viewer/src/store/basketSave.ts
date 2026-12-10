@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from './index.js';
-import { getGlobalRenderer } from '../hooks/useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 
 type BasketViewSource = 'selection' | 'visible' | 'hierarchy' | 'manual';

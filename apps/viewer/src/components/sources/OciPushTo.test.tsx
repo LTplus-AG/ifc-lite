@@ -4,8 +4,10 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 import { act, useState } from 'react';
+import { buildImageManifest } from '@ifc-lite/oci';
 import { advance, cleanup, click, render, type, waitFor } from '@/test/render';
 import { editedRegistryModel } from '@/test/registry-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
@@ -13,7 +15,7 @@ import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { authorizeRepository, finishHandoff, prepareHandoff, resourceSession } from '@/lib/registry/handoff-auth';
 import { pullHandoff } from '@/lib/registry/handoff-client';
 import { HANDOFF_PROTOCOL, readHandoff, registryConnections, saveRegistryConnection } from '@/lib/registry/handoff-contract';
-import { startServer, closeAll, send, type Handler } from '../../../../../packages/oci/test/fake-registry.js';
+import { startServer, closeAll, send, sha256, type Handler } from '../../../../../packages/oci/test/fake-registry.js';
 import { pushRegistry } from '../../../../../packages/oci/test/push-registry.js';
 import { installRegistryPopup, registryCallback } from '@/test/registry-oauth-fixture';
 import { useViewerStore } from '@/store';
@@ -506,3 +508,86 @@ test('launch rejects a registry grant when saved settings change during token ex
   assert.equal(registryConnections()[0].client_id, 'replacement-client');
   assert.equal(provider.requests.filter(request => request.method === 'POST' && request.url === '/exchange').length, 2);
 });
+
+
+for (const mediaType of ['application/x-step', 'model/step']) {
+  test(`file View keeps the pinned ${mediaType} layer through OAuth (#13099)`, async () => {
+    const repository = 'project/model';
+    const scope = `repository:${repository}:pull`;
+    const fixture = pushRegistry({ repository, accept: token => token === 'Bearer view-token' });
+    const headers = { 'Content-Type': 'application/json' };
+    const registry = await startServer(allowBrowser((req, res) => {
+      if (req.url === '/.well-known/oauth-authorization-server') {
+        const origin = `http://${req.headers.host}`;
+        return send(res, { headers, body: JSON.stringify({
+          issuer: origin, authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
+          response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
+        }) });
+      }
+      if (req.url === '/token') {
+        return send(res, { headers, body: JSON.stringify({
+          access_token: 'view-token', token_type: 'Bearer', expires_in: 300, scope,
+        }) });
+      }
+      return fixture.handler(req, res);
+    }));
+    saveRegistryConnection({
+      registry: registry.origin, authorization_server: registry.origin, client_id: 'ifc-lite',
+    });
+
+    const [firstIfc, secondIfc] = await Promise.all([
+      readFile(new URL('../../../public/samples/hello-wall.ifc', import.meta.url)),
+      readFile(new URL('../../../public/samples/building-architecture.ifc', import.meta.url)),
+    ]);
+    function addLayer(title: string, bytes: Uint8Array, type = mediaType) {
+      const digest = sha256(bytes);
+      fixture.store.blobs.set(digest, bytes);
+      return { descriptor: { mediaType: type, digest, size: bytes.length, annotations: { 'org.opencontainers.image.title': title } } };
+    }
+
+    const first = addLayer('first.ifc', firstIfc);
+    const selected = addLayer('second.step', secondIfc);
+    const nonIfc = addLayer('mechanical.step', new TextEncoder().encode(
+      "ISO-10303-21;HEADER;FILE_DESCRIPTION(('IFC4 exporter'),'2;1');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;",
+    ));
+    const wrongMedia = addLayer('other.txt', firstIfc, 'text/plain');
+    const manifest = await buildImageManifest({
+      artifactType: 'application/vnd.example.coordination.v1',
+      layers: [first.descriptor, selected.descriptor, nonIfc.descriptor, wrongMedia.descriptor],
+    });
+    fixture.store.manifests.set(manifest.digest, manifest);
+    const source = { registry: registry.origin, repository, digest: manifest.digest };
+    const fragment = Buffer.from(JSON.stringify({ protocol: HANDOFF_PROTOCOL, source, intent: 'view' })).toString('base64url');
+    const launch = window.location.origin + '/open-artifact?layer=1#handoff=' + fragment;
+    const signal = new AbortController().signal;
+
+    const authorization = new URL(await prepareHandoff(launch, signal));
+    assert.equal(authorization.searchParams.get('scope'), scope);
+    assert.equal(authorization.searchParams.has('layer'), false);
+    const { handoff, session } = await finishHandoff(registryCallback(authorization), signal);
+    assert.equal(handoff.intent, 'view');
+    assert.equal(session.scope, scope);
+
+    const prefix = `/v2/${repository}`;
+    const before = registry.requests.length;
+    const received = await pullHandoff(handoff.source, session, signal);
+    assert.deepEqual(received, { bytes: new Uint8Array(secondIfc), filename: 'second.step' });
+    const pulls = registry.requests.slice(before).filter(request => request.method === 'GET');
+    assert.deepEqual([...new Set(pulls.map(request => request.url))], [
+      `${prefix}/manifests/${manifest.digest}`, `${prefix}/blobs/${selected.descriptor.digest}`,
+    ]);
+
+    assert.deepEqual((await pullHandoff({ ...source, layer: 0 }, session, signal)).bytes, new Uint8Array(firstIfc));
+    await assert.rejects(pullHandoff(source, session, signal), /supported IFC package/);
+    await assert.rejects(pullHandoff({ ...source, layer: 2 }, session, signal), /supported IFC schema/);
+    const beforeInvalid = registry.requests.length;
+    await assert.rejects(pullHandoff({ ...source, layer: 3 }, session, signal), /not a STEP model/);
+    await assert.rejects(pullHandoff({ ...source, layer: 4 }, session, signal), /selected file is missing/);
+    assert(registry.requests.slice(beforeInvalid).every(request => !request.url.includes('/blobs/')));
+
+    const altered = new Uint8Array(secondIfc);
+    altered[altered.length - 1] = 0;
+    fixture.store.blobs.set(selected.descriptor.digest, altered);
+    await assert.rejects(pullHandoff(handoff.source, session, signal), { code: 'DIGEST_MISMATCH' });
+  });
+}

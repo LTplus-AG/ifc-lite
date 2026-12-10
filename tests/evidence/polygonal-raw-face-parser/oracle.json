@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip PnIndex remapping in polygonal_raw::try_parse_raw_indexed_polygonal_face so the PnIndex witness fails.",
+  "key": "rust/geometry/src/processors/tessellated/polygonal_raw.rs",
+  "mutation": "tests/evidence/polygonal-raw-face-parser/behaviour.oracle.patch",
+  "test": "rust/geometry/src/processors/tessellated/polygonal_raw_tests.rs"
+}

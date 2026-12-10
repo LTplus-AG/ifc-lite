@@ -41,6 +41,17 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
     expect(records(step, 'IFCRELCONNECTSPORTTOELEMENT')).toHaveLength(2);
   });
 
+  it('builds the upgraded nesting only from readable connections and endpoints (PR #12587)', async () => {
+    const store = await parse(model(vectors.source));
+    const byId = new Map(store.entityIndex.byId);
+    const port = byId.get(12)!;
+    byId.set(12, { ...port, byteLength: store.source.byteLength + 1 });
+    const result = new StepExporter({ ...store, entityIndex: { ...store.entityIndex, byId } }).export({ schema: 'IFC4' });
+    const step = new TextDecoder().decode(result.content);
+    expect(step).not.toMatch(/^#12=/m);
+    expect(records(step, 'IFCRELNESTS')).toEqual([expect.stringMatching(/,#10,\(#11\)\);$/)]);
+  });
+
   it('keeps one connection per port: later ones are dropped, whatever their element', async () => {
     const step = await convert(model(vectors.source), 'IFC4');
     // #18 repeats #15's port on the same proxy; #21 attaches #20's port to a proxy after a distribution element claimed it.

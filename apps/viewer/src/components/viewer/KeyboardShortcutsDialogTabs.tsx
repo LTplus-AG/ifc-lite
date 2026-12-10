@@ -47,9 +47,9 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
       <button
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-2 w-full rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-left transition-colors hover:bg-emerald-500/15"
+        className="flex items-center gap-2 w-full rounded-md bg-muted px-2.5 py-1.5 text-left transition-colors hover:bg-accent"
       >
-        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+        <ShieldCheck className="h-3.5 w-3.5 text-foreground shrink-0" />
         <span className="text-xs font-medium">{t('keyboardShortcuts.privacy.banner')}</span>
         {expanded ? (
           <ChevronDown className="h-3 w-3 ml-auto shrink-0 text-muted-foreground" />

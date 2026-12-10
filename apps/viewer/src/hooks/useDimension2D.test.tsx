@@ -588,3 +588,62 @@ it('#12305 a regenerated drawing clears the snap and markers on its first commit
   assert.ok(tool.scene?.markers?.length, 'and its key points are marked');
   assert.deepEqual(ui.during(() => useViewerStore.setState({ drawing2D: drawing() })), ['null|markers:0']);
 });
+
+it('in sheet mode attached dimensions follow the level-marker sheet fit instead of detaching', () => {
+  const s = sheet();
+  const view = { x: 0, y: 0, scale: 2 };
+  sheetMode = { sheet: { sheet: s, isPinned: false, cached: null }, view };
+  // 8 m wide drawing at 1:100 = 80 mm on a 100 mm viewport: without level markers it fits at 1:100,
+  // with a long paper-mm level label (~40 mm) it must shift/shrink inside the 95 mm padded viewport.
+  const label = 'Ground Floor Mezzanine ±0.00';
+  const d: Drawing2D = {
+    ...drawing(),
+    bounds: { min: { x: -5, y: 0 }, max: { x: 8, y: 2 } },
+    geometryBounds: { min: { x: 0, y: 0 }, max: { x: 8, y: 2 } },
+    levelMarkers: [{
+      name: 'Ground Floor Mezzanine',
+      elevation: 0,
+      y: 1,
+      label,
+      line: { start: { x: -0.45, y: 1 }, end: { x: 8, y: 1 } },
+      symbol: [
+        { start: { x: -0.45, y: 1 + 0.3 * 0.866 }, end: { x: -0.15, y: 1 + 0.3 * 0.866 } },
+        { start: { x: -0.15, y: 1 + 0.3 * 0.866 }, end: { x: -0.3, y: 1 } },
+        { start: { x: -0.3, y: 1 }, end: { x: -0.45, y: 1 + 0.3 * 0.866 } },
+      ],
+      text: { at: { x: -0.6, y: 1 }, heightM: 0.25, value: label },
+      paperMm: { symbol: 3, text: 2.5 },
+    }],
+  };
+  const plainPlacement = resolveSheetTransform({
+    sheet: s,
+    axis: 'down',
+    isPinned: false,
+    cached: null,
+    drawingBounds: { minX: d.bounds.min.x, minY: d.bounds.min.y, maxX: d.bounds.max.x, maxY: d.bounds.max.y },
+  }).transform;
+  const markedPlacement = resolveSheetTransform({
+    sheet: s,
+    axis: 'down',
+    isPinned: false,
+    cached: null,
+    drawingBounds: { minX: 0, minY: 0, maxX: 8, maxY: 2 },
+    levelMarkers: d.levelMarkers,
+  }).transform;
+  assert.ok(
+    Math.abs(markedPlacement.translateX - plainPlacement.translateX) > 1
+    || Math.abs(markedPlacement.scaleFactor - plainPlacement.scaleFactor) > 0.1,
+    'fixture must distinguish marker-aware fit from plain fit',
+  );
+
+  useViewerStore.setState({
+    drawing2D: d,
+    annotation2DActiveTool: 'none',
+    dimensions2D: [{ id: 'sheet-marked', a: { x: 0, y: 1 }, b: { x: 4, y: 1 }, offset: -0.5, orientation: 'aligned', plane: PLANE }],
+  });
+  render(<Harness />);
+  const expectedPt = drawingViewMapping(view, 'down', markedPlacement).toScreen({ x: 4, y: 1 });
+  const actualPt = tool.scene!.layout.mapping.toScreen({ x: 4, y: 1 });
+  assert.ok(Math.abs(actualPt.x - expectedPt.x) < 1e-6, `dimension X detached (${actualPt.x} vs ${expectedPt.x})`);
+  assert.ok(Math.abs(actualPt.y - expectedPt.y) < 1e-6, `dimension Y detached (${actualPt.y} vs ${expectedPt.y})`);
+});

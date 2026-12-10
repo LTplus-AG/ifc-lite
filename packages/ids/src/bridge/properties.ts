@@ -5,10 +5,8 @@
 import {
   type IfcDataStore,
   extractPropertiesOnDemand,
-  extractQuantitiesOnDemand,
   extractTypePropertiesOnDemand,
   extractTypeEntityOwnProperties,
-  extractTypeEntityOwnQuantities,
   extractMaterialPropertiesForMaterialId,
   getInheritanceChainAcrossSchemas,
   mergeInheritedPropertySets,
@@ -16,9 +14,24 @@ import {
 import { RelationshipType, exactTypeName } from '@ifc-lite/data';
 
 import type { PropertySetInfo } from '../types.js';
-import { idsDataTypeForQuantity } from './data-types.js';
-import { appendPredefinedPropertySets, typePredefinedPropertySets } from './predefined-property-sets.js';
+import {
+  type PropertySetSources,
+  combineOwnAndInheritedSources,
+  mergePredefinedSources,
+  partitionPropertySets,
+  projectSingleOwnerSources,
+  readInheritedPredefinedRecords,
+  readOwnPredefinedRecords,
+  readTypeOwnPredefinedRecords,
+} from './predefined-property-sets.js';
 import { projectProperty, type RawProp } from './project-property.js';
+import {
+  type QuantitySetRecord,
+  appendQuantitySets,
+  quantitySetInfo,
+  typeEntityOwnQuantitySetInfos,
+  typeOwnQuantitySets,
+} from './quantity-sets.js';
 import { resolveEntityMeasureScales, type EntityMeasureScales } from './units.js';
 
 /**
@@ -55,21 +68,26 @@ export function collectAllPropertySets(
   expressId: number,
   writtenWithoutUnit?: Set<object>
 ): PropertySetInfo[] {
-  const own: PropertySetInfo[] = [];
   const scales = resolveEntityMeasureScales(store, expressId);
-
-  appendInstancePropertySets(store, expressId, scales, own);
-  const firstQuantitySet = own.length;
-  appendQuantitySets(store, expressId, scales, own);
-  addEntries(own, writtenWithoutUnit, firstQuantitySet);
-  appendPredefinedPropertySets(store, expressId, scales, own);
   const typeName = resolveEntityTypeName(store, expressId);
-  appendMaterialOwnPropertySets(store, expressId, typeName, scales, own);
+  if (isTypeObjectClass(typeName) && store.source?.length) {
+    return typeEntityOwnSets(store, expressId, typeName, scales, writtenWithoutUnit);
+  }
 
-  const inherited = inheritedPropertySets(store, expressId, scales);
-  addEntries(inherited, writtenWithoutUnit);
-  // Merged per property, not per set — see `mergeInheritedPropertySets`.
-  const out = mergeInheritedPropertySets(own, inherited);
+  const instance = instancePropertySetSources(store, expressId, scales);
+  const own: PropertySetSources = {
+    ordinary: instance.ordinary,
+    predefined: mergePredefinedSources(store, readOwnPredefinedRecords(store, expressId, scales), instance.predefined),
+  };
+  const firstQuantitySet = own.ordinary.length;
+  appendQuantitySets(store, expressId, scales, own.ordinary);
+  addEntries(own.ordinary, writtenWithoutUnit, firstQuantitySet);
+  appendMaterialOwnPropertySets(store, expressId, typeName, scales, own.ordinary);
+
+  const inherited = inheritedPropertySetSources(store, expressId, scales);
+  addEntries(inherited.ordinary, writtenWithoutUnit);
+  addEntries(inherited.predefined, writtenWithoutUnit);
+  const out = combineOwnAndInheritedSources(own, inherited);
 
   if (out.length === 0) {
     return typeEntityOwnSets(store, expressId, typeName, scales, writtenWithoutUnit);
@@ -78,103 +96,39 @@ export function collectAllPropertySets(
 }
 
 /** Adds the entries of `sets[from..]` to `into`, when given. */
-function addEntries(sets: PropertySetInfo[], into: Set<object> | undefined, from = 0): void {
+function addEntries(
+  sets: ReadonlyArray<{ properties: PropertySetInfo['properties'] }>,
+  into: Set<object> | undefined,
+  from = 0
+): void {
   if (into) for (let i = from; i < sets.length; i++) for (const p of sets[i].properties) into.add(p);
 }
 
-function appendInstancePropertySets(
+const projectSet = (scales: EntityMeasureScales) =>
+  (pset: { name: string; properties?: RawProp[] }): PropertySetInfo => ({
+    name: pset.name,
+    properties: (pset.properties || []).map((p) => projectProperty(p, scales)),
+  });
+
+function instancePropertySetSources(
   store: IfcDataStore,
   expressId: number,
-  scales: EntityMeasureScales,
-  out: PropertySetInfo[]
-): void {
+  scales: EntityMeasureScales
+): PropertySetSources {
   let props = store.properties?.getForEntity?.(expressId) as
-    | Array<{ name: string; properties: RawProp[] }>
+    | Array<{ name: string; globalId?: string; properties: RawProp[]; predefined?: true }>
     | undefined;
   if (!props || props.length === 0) {
     props = extractPropertiesOnDemand(store, expressId) as Array<{
       name: string;
+      globalId?: string;
       properties: RawProp[];
+      predefined?: true;
     }>;
   }
-  if (!props || props.length === 0) return;
+  if (!props || props.length === 0) return { ordinary: [], predefined: [] };
 
-  for (const pset of props) {
-    out.push({
-      name: pset.name,
-      properties: (pset.properties || []).map((p) => projectProperty(p, scales)),
-    });
-  }
-}
-
-/**
- * `IfcPhysicalQuantity` (Qto_*) values are stored in the project's raw
- * author unit exactly like `IfcPropertySingleValue` (Pset_*) — an
- * `IfcQuantityLength`/`IfcQuantityArea`/`IfcQuantityVolume` is just as
- * much an IFC measure as a length/area/volume-typed property, so it
- * needs the same base-SI conversion `projectProperty` already applies
- * there. Route through it here too rather than building the value
- * inline, so the two paths can't drift again — see `applyUnitConversion`
- * in `units.ts` for the length/area/volume exponents.
- */
-function appendQuantitySets(
-  store: IfcDataStore,
-  expressId: number,
-  scales: EntityMeasureScales,
-  out: PropertySetInfo[]
-): void {
-  let quantities = store.quantities?.getForEntity?.(expressId);
-  if (!quantities || quantities.length === 0) {
-    quantities = extractQuantitiesOnDemand(store, expressId);
-  }
-  if (!quantities || quantities.length === 0) return;
-
-  for (const qset of quantities) out.push(quantitySetInfo(qset, scales));
-}
-
-/** The quantity-set shape both the parser's on-demand readers and the
- *  prebuilt `QuantityTable` return. */
-interface QuantitySetRecord {
-  name: string;
-  quantities?: ReadonlyArray<{ name: string; type: number; value: number }>;
-}
-
-/** One `IfcElementQuantity` as a property set, its values in base SI. */
-function quantitySetInfo(qset: QuantitySetRecord, scales: EntityMeasureScales): PropertySetInfo {
-  return {
-    name: qset.name,
-    properties: (qset.quantities || []).map((q) =>
-      projectProperty(
-        {
-          name: q.name,
-          value: q.value,
-          type: undefined,
-          dataType: idsDataTypeForQuantity(q.type),
-          ...quantityOwnUnit(q),
-        },
-        scales
-      )
-    ),
-  };
-}
-
-/**
- * A quantity's own `Unit`, in the `unit`/`unitSiScale` shape property records
- * use. The parser's `CollectedQuantity` reports a resolved unit as
- * `explicitUnitSiScale` and an unreadable one as `explicitUnitUnresolved`;
- * quantity-table rows carry neither and fall through to the project unit.
- */
-function quantityOwnUnit(quantity: object): Pick<RawProp, 'unit' | 'unitSiScale'> {
-  const q = quantity as {
-    explicitUnitSiScale?: number;
-    explicitUnitUnresolved?: true;
-    explicitUnit?: string;
-  };
-  if (q.explicitUnitSiScale !== undefined) {
-    return { unit: q.explicitUnit ?? '', unitSiScale: q.explicitUnitSiScale };
-  }
-  if (q.explicitUnitUnresolved) return { unit: '#?' };
-  return {};
+  return partitionPropertySets(props, projectSet(scales));
 }
 
 /**
@@ -229,17 +183,19 @@ function resolveEntityTypeName(store: IfcDataStore, expressId: number): string |
   return typeof entry === 'object' && 'type' in entry ? String((entry as { type: unknown }).type) : undefined;
 }
 
-function inheritedPropertySets(
+function inheritedPropertySetSources(
   store: IfcDataStore,
   expressId: number,
   scales: EntityMeasureScales
-): PropertySetInfo[] {
+): PropertySetSources {
   // Source-backed extraction (WASM/columnar parse) first; it bails on stores
   // with no `source` buffer — i.e. server-parsed stores — so fall back to the
   // prebuilt property table keyed by the element's IfcTypeProduct id (issue
   // #1787), mirroring the Lists adapter's server-path type fallback.
+  // Skip predefined records on the parser read so source-backed predefined
+  // records are decoded once below with record identity, kind, and SI scaling.
   const inheritedPsets =
-    extractTypePropertiesOnDemand(store, expressId)?.properties ??
+    extractTypePropertiesOnDemand(store, expressId, undefined, { includePredefined: false })?.properties ??
     typePropertySetsFromTable(store, expressId);
   // The type's quantity sets are inherited like its property sets (#7542):
   // `IfcTypeObject.HasPropertySets` holds both. Same two parse paths. The type
@@ -253,27 +209,20 @@ function inheritedPropertySets(
       ? typeOwnQuantitySets(store, sourceTypeId)
       : typeQuantitySetsFromTable(store, expressId);
 
-  const inherited = typeObjectSets(
-    inheritedPsets.map((pset) => ({
-      name: pset.name,
-      properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-    })),
-    inheritedQsets.map((qset) => quantitySetInfo(qset, scales)),
+  const { ordinary: ordinaryPsets, predefined: parserPredefined } = partitionPropertySets(
+    inheritedPsets,
+    projectSet(scales),
   );
-  // The type's predefined property sets (IfcDoorLiningProperties, ...) are
-  // inherited the same way (#7395). One sharing a name with an ordinary type
-  // set adds the properties that set lacks, rather than being dropped.
-  for (const pset of typePredefinedPropertySets(store, expressId, scales)) {
-    const same = inherited.find((p) => p.name === pset.name);
-    if (!same) {
-      inherited.push(pset);
-      continue;
-    }
-    for (const prop of pset.properties) {
-      if (!same.properties.some((p) => p.name === prop.name)) same.properties.push(prop);
-    }
-  }
-  return inherited;
+  const qsets = inheritedQsets.map((qset) => quantitySetInfo(qset, scales));
+  const ordinary = typeObjectSets(ordinaryPsets, qsets);
+  // Read predefined records from source relationships first so they carry record
+  // identity + schema kind, keeping ordinary/quantity sources ahead of predefined.
+  const predefined = mergePredefinedSources(
+    store,
+    readInheritedPredefinedRecords(store, expressId, scales),
+    parserPredefined,
+  );
+  return { ordinary, predefined };
 }
 
 /**
@@ -333,14 +282,23 @@ function typeEntityOwnSets(
   scales: EntityMeasureScales,
   writtenWithoutUnit: Set<object> | undefined
 ): PropertySetInfo[] {
-  const psets = extractTypeEntityOwnProperties(store, expressId).map((pset) => ({
-    name: pset.name,
-    properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-  }));
-  if (!isTypeObjectClass(typeName)) return psets;
-  const qsets = extractTypeEntityOwnQuantities(store, expressId).map((qset) => quantitySetInfo(qset, scales));
+  const isTypeObject = isTypeObjectClass(typeName);
+  const { ordinary: ordinaryPsets, predefined: parserPredefined } = partitionPropertySets(
+    extractTypeEntityOwnProperties(store, expressId, undefined, isTypeObject ? { includePredefined: false } : undefined),
+    projectSet(scales),
+  );
+  if (!isTypeObject) {
+    return projectSingleOwnerSources({ ordinary: ordinaryPsets, predefined: parserPredefined });
+  }
+  const qsets = typeEntityOwnQuantitySetInfos(store, expressId, scales);
   addEntries(qsets, writtenWithoutUnit);
-  return typeObjectSets(psets, qsets);
+  const ordinary = typeObjectSets(ordinaryPsets, qsets);
+  const predefined = mergePredefinedSources(
+    store,
+    readTypeOwnPredefinedRecords(store, expressId, scales),
+    parserPredefined,
+  );
+  return projectSingleOwnerSources({ ordinary, predefined });
 }
 
 const typeObjectByClass = new Map<string, boolean>();
@@ -355,29 +313,4 @@ function isTypeObjectClass(typeName: string | undefined): boolean {
     typeObjectByClass.set(typeName, known);
   }
   return known;
-}
-
-type TypeOwnQuantitySets = ReturnType<typeof extractTypeEntityOwnQuantities>;
-const typeOwnQuantityCache = new WeakMap<IfcDataStore, Map<number, TypeOwnQuantitySets>>();
-
-/**
- * The quantity sets an occurrence inherits from its type, read from the source
- * once per store and type (#7542). Every occurrence of the type asks, so
- * without the memo each one would decode the type entity again, also when the
- * type holds no quantity set. Only a type reached through `IfcRelDefinesByType`
- * gets an entry. Safe to share: the reader derives only from the immutable
- * source and entity index, and `quantitySetInfo` copies what it projects.
- */
-function typeOwnQuantitySets(store: IfcDataStore, typeId: number): TypeOwnQuantitySets {
-  let byType = typeOwnQuantityCache.get(store);
-  if (!byType) {
-    byType = new Map();
-    typeOwnQuantityCache.set(store, byType);
-  }
-  let sets = byType.get(typeId);
-  if (!sets) {
-    sets = extractTypeEntityOwnQuantities(store, typeId);
-    byType.set(typeId, sets);
-  }
-  return sets;
 }

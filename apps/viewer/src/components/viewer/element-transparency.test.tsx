@@ -138,13 +138,13 @@ describe('per-element transparency (#13179)', () => {
     assert.equal(rendererOverrides(), null);
   });
 
-  it('an open palette re-reads availability when opacity changes (Reset transparency enables)', () => {
+  it('the palette prerequisite snapshot changes when an opacity is set', () => {
     assert.equal(palettePrerequisites(useViewerStore.getState()).hasOpacity, false);
     useViewerStore.getState().setElementOpacity([B], 0.3);
     assert.equal(palettePrerequisites(useViewerStore.getState()).hasOpacity, true, 'the snapshot the palette subscribes to changes');
   });
 
-  it('a non-finite opacity makes the element solid instead of storing NaN', () => {
+  it('a NaN opacity makes the element solid instead of being stored', () => {
     useViewerStore.getState().setElementOpacity([B], 0.3);
     useViewerStore.getState().setElementOpacity([A, B], Number.NaN);
     assert.equal(useViewerStore.getState().elementOpacity.size, 0);

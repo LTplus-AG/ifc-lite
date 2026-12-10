@@ -368,6 +368,17 @@ describe('Orbit zenith continuity — Option B exact ±90° horizon-locked stop'
           assert.ok(esc.getUp().y >= -1e-6, `inverted escape dy=${dy} must settle upright (up.y=${esc.getUp().y})`);
           assertRawUpOrthonormal(esc, `inverted escape dy=${dy}`);
         }
+        // Non-polar front-facing BCF poses preserve position-based azimuth (0°)
+        // across 90° roll and full 180° inversion without moving eye/target (#13191).
+        const rolledReadout = new Camera();
+        rolledReadout.setTarget(0, 0, 0);
+        rolledReadout.setPosition(0, 0, 20);
+        for (const rollUp of [[0, 1, 0], [1, 0, 0], [0, -1, 0], [-1, 0, 0]] as const) {
+          rolledReadout.setUp(rollUp[0], rollUp[1], rollUp[2]);
+          const az = rolledReadout.getRotation().azimuth;
+          assert.ok(Math.abs(wrapAngleDeg(az - 0)) < 1e-6,
+            `front-facing BCF roll up=${JSON.stringify(rollUp)} changed azimuth to ${az}°`);
+        }
         // ViewCube azimuth must stay smooth across +84.9° -> +85.1° inverted pitch
         // and under small transverse up perturbations at 85° (no cutoff flip, #13191).
         const inv = new Camera();

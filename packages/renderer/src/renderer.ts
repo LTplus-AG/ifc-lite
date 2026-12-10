@@ -1335,9 +1335,13 @@ export class Renderer {
 
     /** Bounds used by the raster and photoreal section sliders. */
     getSectionRangeBounds(options: RenderOptions): ReturnType<typeof resolveSectionPlaneFrame>['bounds'] {
-        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(),
-            meshes: this.scene.getMeshes().filter((mesh) => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds)),
-            pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds: false, spendLogLatch: () => undefined }).bounds;
+        return this.resolveSectionFrame(options).bounds;
+    }
+    private resolveSectionFrame(options: RenderOptions, logSectionBounds = false) {
+        const meshes = options.sectionPlane || options.extraSectionPlanes?.length
+            ? this.scene.getMeshes().filter((mesh) => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds)) : [];
+        return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(), meshes,
+            pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds, spendLogLatch: () => { this._loggedSectionBounds = true; } });
     }
     private sectionOverlayBounds() {
         return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((bounds) => bounds ? [bounds] : []));
@@ -1849,14 +1853,7 @@ export class Renderer {
             }
 
             const allMeshes = [...opaqueMeshes, ...transparentMeshes];
-            const sectionFrame = resolveSectionPlaneFrame({
-                options,
-                batchedMeshes: this.scene.getBatchedMeshes(),
-                meshes,
-                pointCloudBounds: this.sectionOverlayBounds(), // #8564
-                logSectionBounds: !this._loggedSectionBounds,
-                spendLogLatch: () => { this._loggedSectionBounds = true; },
-            });
+            const sectionFrame = this.resolveSectionFrame(options, !this._loggedSectionBounds);
             const sectionPlaneData = sectionFrame.sectionPlaneData;
             const extraClipPlanes = sectionFrame.extraPlanes;
             const { bounds: frameBounds } = sectionFrame;

@@ -298,3 +298,24 @@ it('uses only visible individual meshes for the fallback section range (#13025)'
     });
     assert.deepEqual(range, { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } });
 });
+
+
+it('keeps the raster and Render section ranges independent of draw culling (#13025)', () => {
+    const mesh = (expressId: number, x: number) => ({ expressId, bounds: { min: [x, 0, 0], max: [x + 10, 10, 10] } });
+    const meshes = [mesh(1, 0), mesh(2, 100)];
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [], getMeshes: () => meshes },
+        pointCloudRenderer: null,
+        gaussianLayer: { getBounds: () => null },
+    });
+    const frame = {
+        sectionPlane: { axis: 'side' as const, position: 50, enabled: true },
+        enableFrustumCulling: true,
+    };
+    // Only mesh 1 would be submitted by the frustum-filtered draw pass.
+    const raster = renderer['resolveSectionFrame'](frame);
+    const range = renderer.getSectionRangeBounds(frame);
+    assert.deepEqual(range, raster.bounds);
+    assert.equal(raster.sectionPlaneData?.distance, 55);
+    assert.deepEqual(renderer.getSectionRangeBounds({ ...frame, enableFrustumCulling: false }), range);
+});

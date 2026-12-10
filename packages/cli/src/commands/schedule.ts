@@ -63,6 +63,7 @@ import { parseSortSpec, parseGroupBySpec, orderRows } from './schedule-group.js'
 import { parseSubtotalsSpec, buildSubtotalPlan } from './schedule-aggregate.js';
 import { resolvePreset } from './schedule-presets.js';
 import { loadScheduleSpec, saveScheduleSpec, type ScheduleSpec } from './schedule-spec.js';
+import { extractFirstMaterialName, type CliEntityLike, type CliEntityRef, type CliScheduleBim } from './cli-bim-types.js';
 
 const FORMATS = ['csv', 'json', 'md', 'html'] as const;
 type ScheduleFormat = (typeof FORMATS)[number];
@@ -78,7 +79,7 @@ type ScheduleFormat = (typeof FORMATS)[number];
  * entity-attribute list — the same surface `query --attributes` exposes — so a
  * missing value stays `null`.
  */
-export function resolveScheduleValue(entity: any, path: string, bim: any): unknown {
+export function resolveScheduleValue(entity: CliEntityLike, path: string, bim: CliScheduleBim): unknown {
   // `Material` is a pseudo-column: resolve the element's associated material
   // name through the same fallback chain `packages/mcp/src/material-naming.ts`
   // `materialFallbackName` applies (duplicated locally the same way
@@ -97,21 +98,12 @@ export function resolveScheduleValue(entity: any, path: string, bim: any): unkno
   // group-by/subtotal on `Material` buckets blank elements together under a
   // readable label instead of splitting on `null` vs `''` vs whitespace.
   if (path === 'Material') {
-    const mat = bim.materials(entity.ref) as
-      | {
-          name?: string;
-          materials?: Array<{ name?: string }>;
-          layers?: Array<{ materialName?: string }>;
-          profiles?: Array<{ materialName?: string }>;
-          constituents?: Array<{ materialName?: string }>;
-        }
-      | null
-      | undefined;
+    const mat = bim.materials(entity.ref);
     if (!mat) return '(no material)';
     return (
       firstNonBlank(
         mat.name,
-        mat.materials?.[0]?.name,
+        extractFirstMaterialName(mat),
         mat.layers?.find(l => !isBlank(l.materialName))?.materialName,
         mat.profiles?.find(p => !isBlank(p.materialName))?.materialName,
         mat.constituents?.find(c => !isBlank(c.materialName))?.materialName,
@@ -128,7 +120,7 @@ export function resolveScheduleValue(entity: any, path: string, bim: any): unkno
   // means. A dotted `Pset.Prop`/`Qto.Qty` path is unambiguous and always
   // goes straight through resolveColumnValue.
   if (!path.includes('.')) {
-    const attrs = bim.attributes(entity.ref) as Array<{ name: string; value: unknown }>;
+    const attrs = bim.attributes(entity.ref);
     const hit = attrs.find(a => a.name === path);
     if (hit && hit.value != null) return hit.value;
   }
@@ -161,12 +153,12 @@ function memoize<A, R>(fn: (arg: A) => R): (arg: A) => R {
  * N times for the identical entity, re-walking the same property-set list
  * from scratch each time.
  */
-function memoizedColumnAccessors(bim: any) {
+function memoizedColumnAccessors(bim: CliScheduleBim): CliScheduleBim {
   return {
-    properties: memoize((ref: any) => bim.properties(ref)),
-    quantities: memoize((ref: any) => bim.quantities(ref)),
-    attributes: memoize((ref: any) => bim.attributes(ref)),
-    materials: memoize((ref: any) => bim.materials(ref)),
+    properties: memoize((ref: CliEntityRef) => bim.properties(ref)),
+    quantities: memoize((ref: CliEntityRef) => bim.quantities(ref)),
+    attributes: memoize((ref: CliEntityRef) => bim.attributes(ref)),
+    materials: memoize((ref: CliEntityRef) => bim.materials(ref)),
   };
 }
 
@@ -176,9 +168,9 @@ function memoizedColumnAccessors(bim: any) {
  * (see `memoizedColumnAccessors`) — measured 5.6x on FM_ARC_DigitalHub,
  * 6 columns: 40.6ms -> 7.2ms per row build.
  */
-export function buildScheduleRows(entities: any[], columns: ScheduleColumn[], bim: any): ScheduleRow[] {
+export function buildScheduleRows(entities: readonly CliEntityLike[], columns: ScheduleColumn[], bim: CliScheduleBim): ScheduleRow[] {
   const cached = memoizedColumnAccessors(bim);
-  return entities.map((e: any) => columns.map(col => resolveScheduleValue(e, col.path, cached)));
+  return entities.map(e => columns.map(col => resolveScheduleValue(e, col.path, cached)));
 }
 
 /** Flags that take a value: the value is never the model path (`--type IfcWall m.ifc`). */

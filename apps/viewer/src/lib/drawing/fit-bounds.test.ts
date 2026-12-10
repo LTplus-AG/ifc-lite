@@ -22,7 +22,7 @@ const line = (entityId: number, x0: number, y0: number, x1: number, y1: number) 
 function drawingOf(parts: Partial<Drawing2D>, bounds: Drawing2D['bounds']): Drawing2D {
   return { cutPolygons: [], lines: [], projectionPolygons: [], ...parts, bounds } as unknown as Drawing2D;
 }
-/** A plan's grid axis from (x0, y0) to (x1, y1) in drawing space, which a plan reads from render (x, z). */
+/** A grid axis from render (x0, 0, z0) to (x1, 0, z1); a plan draws it at (x, z). */
 const gridAxis = (entityId: number, x0: number, y0: number, x1: number, y1: number): GridAxisWorld =>
   ({ entityId, tag: String(entityId), start: { x: x0, y: 0, z: y0 }, end: { x: x1, y: 0, z: y1 } });
 const box = (minX: number, minY: number, maxX: number, maxY: number) => ({ min: { x: minX, y: minY }, max: { x: maxX, y: maxY } });
@@ -135,11 +135,10 @@ describe('drawingFitBounds', () => {
   });
 
   it('frames a section bubble without its line, which spans the whole scene elevation (#13210)', () => {
-    const axis: GridAxisWorld = { entityId: 10, tag: 'A', start: { x: 5, y: 0, z: -10 }, end: { x: 5, y: 0, z: 10 } };
     const d = drawingOf({
       cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],
       // Terrain 40 m below the building sets the bottom of every grid line.
-      gridSymbols: sectionGridSymbols([axis], { axis: 'z', position: 0, flipped: false }, { min: -40, max: 8 }),
+      gridSymbols: sectionGridSymbols([gridAxis(10, 5, -10, 5, 10)], { axis: 'z', position: 0, flipped: false }, { min: -40, max: 8 }),
     }, box(0, -40, 10, 8.8));
     assert.deepEqual(rounded(drawingFitBounds(d)), box(0, 0, 10, 8.8));
   });

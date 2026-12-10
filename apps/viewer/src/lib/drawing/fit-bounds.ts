@@ -114,12 +114,8 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     for (const pt of p.polygon.outer) grow(box, pt.x, pt.y);
   });
   growThrough(frame, [...elements.values()]);
-  growThrough(frame, (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) => {
-    const box = emptyBox();
-    grow(box, center.x - radius, center.y - radius);
-    grow(box, center.x + radius, center.y + radius);
-    return box;
-  })));
+  growThrough(frame, (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) =>
+    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius }))));
 
   if (referenceBounds) {
     const { min, max } = referenceBounds;

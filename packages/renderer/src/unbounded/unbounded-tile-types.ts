@@ -104,4 +104,6 @@ export interface ResidentUnboundedTile {
   gpuBytes: number;
   lastUsedFrame: number;
   appliedVisVersion: number;
+  /** True while WebGPU `popErrorScope` is still verifying a newly allocated product buffer. */
+  productBufferPending?: boolean;
 }

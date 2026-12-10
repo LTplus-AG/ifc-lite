@@ -420,11 +420,11 @@ function makeFlatTriangleBytes(z: number, prodIdx: number): Uint8Array {
   return new Uint8Array(buf);
 }
 
-/** Build a 16 B/vertex instanced prototype triangle at local Z = 0. */
-function makeProtoTriangleBytes(): Uint8Array {
+/** Build a 16 B/vertex instanced prototype triangle at local Z = 0, optionally shifted in X. */
+function makeProtoTriangleBytes(offsetX = 0): Uint8Array {
   const buf = new ArrayBuffer(48);
   const dv = new DataView(buf);
-  const verts: Array<[number, number, number]> = [[-2, -2, 0], [2, -2, 0], [0, 2, 0]];
+  const verts: Array<[number, number, number]> = [[-2 + offsetX, -2, 0], [2 + offsetX, -2, 0], [offsetX, 2, 0]];
   for (let i = 0; i < 3; i++) {
     dv.setFloat32(i * 16 + 0, verts[i]![0], true);
     dv.setFloat32(i * 16 + 4, verts[i]![1], true);
@@ -862,9 +862,27 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       clipBox: { enabled: true, min: [-20, -20, -20] as [number, number, number], max: [20, 20, 20] as [number, number, number] },
     };
 
-    // Out-of-bounds clicks return null immediately.
-    assert.equal(await layer.pick({ device: fake.device, x: -1, y: 10, width: 64, height: 48, snapshot: snap, clip }), null);
-    assert.equal(await layer.pick({ device: fake.device, x: 64, y: 10, width: 64, height: 48, snapshot: snap, clip }), null);
+    // Out-of-bounds checks with pickable geometry covering the full viewport edge (#13178):
+    // inside edge hits, while adjacent out-of-bounds coordinates return null and open zero pick passes.
+    const fullScreenVerts = new Uint8Array(60);
+    const fsDv = new DataView(fullScreenVerts.buffer);
+    const fsPts: Array<[number, number, number]> = [[-30, -30, 0], [30, -30, 0], [0, 30, 0]];
+    for (let i = 0; i < 3; i++) {
+      fsDv.setFloat32(i * 20 + 0, fsPts[i]![0], true);
+      fsDv.setFloat32(i * 20 + 4, fsPts[i]![1], true);
+      fsDv.setFloat32(i * 20 + 8, fsPts[i]![2], true);
+      fsDv.setUint32(i * 20 + 16, 0, true);
+    }
+    assert.equal(layer.uploadTile(makeTilePayload(99, { originYup: [0, 0, 10], productIds: [77001], flatVertices: fullScreenVerts })), true);
+    assert.equal((await layer.pick({ device: fake.device, x: 0, y: 24, width: 64, height: 48, snapshot: snap, clip }))?.expressId, 77001);
+    assert.equal((await layer.pick({ device: fake.device, x: 63, y: 24, width: 64, height: 48, snapshot: snap, clip }))?.expressId, 77001);
+    const passesBeforeOob = fake.passes.length;
+    assert.equal(await layer.pick({ device: fake.device, x: -1, y: 24, width: 64, height: 48, snapshot: snap, clip }), null);
+    assert.equal(await layer.pick({ device: fake.device, x: 64, y: 24, width: 64, height: 48, snapshot: snap, clip }), null);
+    assert.equal(await layer.pick({ device: fake.device, x: 32, y: -1, width: 64, height: 48, snapshot: snap, clip }), null);
+    assert.equal(await layer.pick({ device: fake.device, x: 32, y: 48, width: 64, height: 48, snapshot: snap, clip }), null);
+    assert.equal(fake.passes.length, passesBeforeOob, 'out-of-bounds picks must not open any pick render pass');
+    layer.evictTile(99);
 
     // 1. Flat pick: verify full 32-bit boundary IDs (2^24, 0xFFFFFFFF) drawn from real productBuffer + vertexBuffer,
     //    real worldXYZ unprojection, hiddenIds filtering, and non-leaking restoration!
@@ -1712,18 +1730,20 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     //    Committing B must NOT reclaim A, and the uploaded tile must draw & pick A's instance cleanly.
     const fake = createFakeGpuDevice();
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const vertsA = makeProtoTriangleBytes(0);
+    const vertsB = makeProtoTriangleBytes(50); // Distinct off-screen geometry so binding B misses center pixel & differs in bytes (#13178).
     const keyA = layer.registerPrototype({
       repMapId: 47, hashLo: 0x1111, hashHi: 0x2222,
-      vertices: makeProtoTriangleBytes(), indices: Uint32Array.from([0, 1, 2]),
-      localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+      vertices: vertsA, indices: Uint32Array.from([0, 1, 2]),
+      localBounds: Float32Array.from([-2, -2, 0, 2, 2, 0]),
     });
     assert.ok(keyA !== null);
     const tileWithARefAndBProto: UnboundedTilePayload = {
       ...makeTilePayload(1, { originYup: [0, 0, 12], emptyFlat: true, productIds: [] }),
       prototypes: [{
         repMapId: 99, hashLo: 0x3333, hashHi: 0x4444,
-        vertices: makeProtoTriangleBytes(), indices: Uint32Array.from([0, 1, 2]),
-        localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+        vertices: vertsB, indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([48, -2, 0, 52, 2, 0]),
       }],
       instancedGroups: [{
         repMapId: 47, protoKey: keyA, hashLo: 0x1111, hashHi: 0x2222,
@@ -1736,7 +1756,11 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(layer.getTriangleCount(), 1, 'tile instance group referencing A must not be silently dropped');
     const snap = makeCameraFrame([0, 0, 20]);
     const hit = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
-    assert.equal(hit?.expressId, 7777, 'instance referencing pinned prototype A must pick cleanly');
+    assert.equal(hit?.expressId, 7777, 'instance referencing pinned prototype A must pick A at center (not off-screen B)');
+    const lastPass = fake.passes.at(-1)!;
+    const boundProtoVb = lastPass.vertexBuffers.find((v) => v.slot === 0)!;
+    const boundSlice = boundProtoVb.buffer.bytes.subarray(boundProtoVb.offset, boundProtoVb.offset + vertsA.byteLength);
+    assert.deepEqual(Array.from(boundSlice), Array.from(vertsA), 'bound vertex slice must match prototype A bytes, not B');
     layer.destroy();
 
     // 2. Removing the external layer (isLayerActive -> false) while pick() or pickRect() is pending
@@ -1780,5 +1804,393 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     resolveExtRect(new Set<number>([9999]));
     const rectPicked = await rectPromise;
     assert.deepEqual([...rectPicked], [42], 'removed external layer rect hit must be discarded');
+  });
+
+  it('conditions resumed pass stencil ops on depth format, compares view depth in ortho pick, and revalidates after Promise.all (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const {
+      chooseCloserPick,
+      pickWithExternalTileLayer,
+      spliceExternalOpaqueBeforeTransparent,
+    } = await import('./external-tile-layer.js');
+
+    // 1. depth32float resumed pass must omit stencilLoadOp/stencilStoreOp (#13178).
+    const fake = createFakeGpuDevice();
+    const resumedDescs: GPURenderPassDescriptor[] = [];
+    for (const depthFormat of ['depth32float', 'depth24plus-stencil8'] as const) {
+      const dummyPass = { end: () => {}, setPipeline: () => {}, setBindGroup: () => {} } as unknown as GPURenderPassEncoder;
+      const fakePipe = {
+        getDepthFormat: () => depthFormat,
+        getDepthTextureView: () => ({ label: 'depth-view' }) as unknown as GPUTextureView,
+        getSampleCount: () => 1,
+        getEnvironmentBindGroup: () => ({}) as unknown as GPUBindGroup,
+        visibility: {
+          resume: (_enc: GPUCommandEncoder, desc: GPURenderPassDescriptor) => {
+            resumedDescs.push(desc);
+            return dummyPass;
+          },
+        },
+      };
+      const stageLayer: ExternalTileLayer = {
+        supportsStageSplit: true,
+        encode: () => ({ drawCalls: 1, triangles: 1 }),
+        pick: async () => null,
+        getResidentGpuBytes: () => 0,
+        getTriangleCount: () => 1,
+        destroy: () => {},
+      };
+      const cam = new Camera();
+      cam.setPosition(0, 0, 20);
+      cam.setTarget(0, 0, 0);
+      spliceExternalOpaqueBeforeTransparent(
+        dummyPass, stageLayer, fake.device, fake.device.createCommandEncoder(),
+        ({ label: 'color' }) as unknown as GPUTextureView,
+        [{ view: ({ label: 'color' }) as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' }],
+        ({}) as unknown as GPURenderPipeline, fakePipe as never, 'bgra8unorm',
+        ({ width: 64, height: 48 }) as unknown as HTMLCanvasElement, cam, makeCameraFrame([0, 0, 20]), {}, {},
+      );
+    }
+    assert.equal(resumedDescs[0]!.depthStencilAttachment?.stencilLoadOp, undefined, 'depth32float must omit stencilLoadOp');
+    assert.equal(resumedDescs[0]!.depthStencilAttachment?.stencilStoreOp, undefined, 'depth32float must omit stencilStoreOp');
+    assert.equal(resumedDescs[1]!.depthStencilAttachment?.stencilLoadOp, 'load', 'depth24plus-stencil8 keeps stencilLoadOp');
+
+    // 2. Ortho view depth beats radial distance (#13178): looking down -Z from [0,0,20],
+    //    native [10,0,10] (view depth 10, dist^2=200) is in front of external [9.9,0,9.95] (view depth 10.05, dist^2=199.0125).
+    const pickedOrtho = chooseCloserPick(
+      { expressId: 200, modelIndex: 0, worldXYZ: { x: 9.9, y: 0, z: 9.95 } },
+      { expressId: 100, modelIndex: 0, worldXYZ: { x: 10, y: 0, z: 10 } },
+      { x: 0, y: 0, z: 20 },
+      { x: 0, y: 0, z: -1 },
+    );
+    assert.equal(pickedOrtho?.expressId, 100, 'closer view depth along camera axis must beat shorter radial distance');
+
+    // 3. Revalidate after Promise.all when external pick resolves before native pick (#13178).
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    let resolveNative!: (v: { expressId: number; modelIndex: number; worldXYZ: { x: number; y: number; z: number } } | null) => void;
+    let active = true;
+    const fastExtLayer: ExternalTileLayer = {
+      encode: () => ({ drawCalls: 0, triangles: 0 }),
+      pick: async () => ({ expressId: 888, modelIndex: 0, worldXYZ: { x: 0, y: 0, z: 15 } }),
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 0,
+      destroy: () => {},
+    };
+    const movePromise = pickWithExternalTileLayer(
+      fastExtLayer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined,
+      () => new Promise((res) => { resolveNative = res; }), () => active,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    // Camera moves while native pick is still pending -> both hits discarded.
+    camera.setPosition(5, 0, 20);
+    resolveNative(null);
+    assert.equal(await movePromise, null, 'camera move during native pick wait must invalidate earlier external hit');
+
+    // Layer removed while native pick is pending (camera unchanged) -> native hit preserved, external hit discarded.
+    const removePromise = pickWithExternalTileLayer(
+      fastExtLayer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined,
+      () => new Promise((res) => { resolveNative = res; }), () => active,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    active = false;
+    resolveNative({ expressId: 42, modelIndex: 0, worldXYZ: { x: 0, y: 0, z: 5 } });
+    assert.equal((await removePromise)?.expressId, 42, 'removing layer while native pick waits must fall back to native hit');
+  });
+
+  it('occludes external tiles behind native walls on CPU-route pickRect without point clouds and keeps boxHits fallback on empty prepass (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { PickingManager } = await import('./picking-manager.js');
+    const { Picker } = await import('./picker.js');
+    const { Scene } = await import('./scene.js');
+    const { pickRectWithExternalTileLayer } = await import('./external-tile-layer.js');
+
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    // Upload external tile at z=10 (10 m from camera at z=20).
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [5555], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const canvas = { width: 64, height: 48, getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+
+    const scene = new Scene();
+    // Force !plan CPU route: batched mesh + released geometry triggers route='lanes', where picker lacks lane pipelines -> plan=null.
+    (scene as unknown as { getBatchedMeshes: () => unknown[] }).getBatchedMeshes = () => [{}];
+    (scene as unknown as { isGeometryDataReleased: () => boolean }).isGeometryDataReleased = () => true;
+    (scene as unknown as { selectRect: () => Set<number> }).selectRect = () => new Set([101]);
+    // Native wall sits at distance 5 m from camera (z=15), completely covering external tile at distance 10 m (z=10).
+    let nativeWallDistance = 5;
+    (scene as unknown as { raycast: () => { expressId: number; modelIndex: number; distance: number } | null }).raycast = () => ({
+      expressId: 101, modelIndex: 0, distance: nativeWallDistance,
+    });
+
+    const pickerDev = Object.assign(Object.create(fake.device), {
+      createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createRenderPipeline: (desc: GPURenderPipelineDescriptor) => ({
+        ...fake.device.createRenderPipeline(desc),
+        getBindGroupLayout: () => ({}),
+      }),
+      pushErrorScope: () => {},
+      popErrorScope: async () => null,
+    }) as GPUDevice;
+    const picker = new Picker({ getDevice: () => pickerDev } as never, 64, 48);
+    (picker as unknown as { canPickLanes: () => boolean }).canPickLanes = () => false;
+    const pm = new PickingManager(camera, scene, picker, canvas, () => ({ ok: true, value: undefined }));
+    const occluded = await pickRectWithExternalTileLayer(
+      layer, fake.device, canvas, camera, 0, 0, 63, 47, {}, undefined,
+      (prePass) => pm.pickRect(0, 0, 63, 47, undefined, undefined, prePass),
+    );
+    assert.deepEqual([...occluded], [101], 'external tile fully behind closer native wall must be excluded on CPU pickRect route');
+
+    // Move native wall behind external tile (distance 15 m > 10 m) -> both native wall and visible external tile selected.
+    nativeWallDistance = 15;
+    const unoccluded = await pickRectWithExternalTileLayer(
+      layer, fake.device, canvas, camera, 0, 0, 63, 47, {}, undefined,
+      (prePass) => pm.pickRect(0, 0, 63, 47, undefined, undefined, prePass),
+    );
+    assert.deepEqual([...unoccluded].sort((a, b) => a - b), [101, 5555], 'external tile in front of native wall must remain selected');
+
+    // Empty external layer (consumed=true, wroteDepth=false) on CPU route WITH point cloud: readback error keeps boxHits fallback (#13178).
+    layer.evictTile(1);
+    pm.setPointPickProvider(() => ({
+      nodes: [{ id: 1 } as never],
+      sizing: { pointSize: 2, minPointSize: 1, maxPointSize: 4 } as never,
+    }));
+    const throwingPicker = {
+      canPickLanes: () => false,
+      pickRect: async () => { throw new Error('simulated point readback failure'); },
+    } as unknown as InstanceType<typeof Picker>;
+    pm.setPicker(throwingPicker);
+    const prePass = await layer.preparePickRectPass({ device: fake.device, snapshot: makeCameraFrame([0, 0, 20]) });
+    assert.equal(prePass?.consumed, true);
+    assert.equal(prePass?.wroteDepth, false);
+    const fallbackHits = await pm.pickRect(0, 0, 63, 47, undefined, undefined, prePass ?? undefined);
+    assert.deepEqual([...fallbackHits], [101], 'empty no-op external prepass must preserve boxHits fallback on point readback failure');
+    layer.destroy();
+  });
+
+  it('stages queued/OOM same-ID replacements, withholds deferred visibility flags, serializes concurrent pick filters, and keeps unsampled HLOD boxes out of pick depth (#13178)', async () => {
+    // 1. Staged same-ID replacement (>32 MiB queued writes) keeps old tile drawable & pickable until drain (#13178).
+    const fake = createFakeGpuDevice({ deferredWorkDone: true });
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+    const colorView = ({ label: 'c' }) as unknown as GPUTextureView;
+    const depthView = ({ label: 'd' }) as unknown as GPUTextureView;
+    const encInput = () => ({
+      device: fake.device, encoder: fake.device.createCommandEncoder(), colorView, depthView,
+      colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
+      sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
+      selectedExpressId: null,
+    });
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [1111], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    fake.flushWorkDone();
+    await Promise.resolve();
+    assert.equal((await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 1111);
+
+    // Upload 36 MiB replacement for same tileId 1 -> queues chunks > 32 MiB; old tile 1111 MUST remain drawable & pickable!
+    const bigVerts = new Uint8Array(36 * 1024 * 1024);
+    bigVerts.set(makeFlatTriangleBytes(0, 0), 0);
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [2222], flatVertices: bigVerts })), true);
+    assert.equal(layer.encode(encInput()).drawCalls > 0, true, 'old working tile must stay drawable while replacement drains');
+    assert.equal((await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 1111);
+    for (let i = 0; i < 4; i++) { fake.flushWorkDone(); await Promise.resolve(); }
+    assert.equal((await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 2222, 'replacement promotes once writes drain');
+    layer.destroy();
+
+    // 2. WebGPU OOM error scope on replacement productBuffer discards staged tile and retains working tile (#13178).
+    let failNextScope = false;
+    const oomFake = createFakeGpuDevice();
+    const scopes: string[] = [];
+    (oomFake.device as unknown as { pushErrorScope: (f: string) => void; popErrorScope: () => Promise<{ message: string } | null> }).pushErrorScope = (f) => { scopes.push(f); };
+    (oomFake.device as unknown as { popErrorScope: () => Promise<{ message: string } | null> }).popErrorScope = async () => {
+      const f = scopes.pop();
+      return failNextScope && f === 'out-of-memory' ? { message: 'simulated OOM' } : null;
+    };
+    const oomLayer = new UnboundedTileLayer(oomFake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    assert.equal(oomLayer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [3111], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal((await oomLayer.pick({ device: oomFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 3111);
+    failNextScope = true;
+    assert.equal(oomLayer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [3222], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal((await oomLayer.pick({ device: oomFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 3111, 'OOM replacement must not retire working tile');
+    oomLayer.destroy();
+
+    // 3. Deferred visibility flags when tilePool credits are exhausted: withhold tile + restore HLOD coverage immediately (#13178).
+    const visFake = createFakeGpuDevice({ deferredWorkDone: true });
+    const visLayer = new UnboundedTileLayer(visFake.device, { tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    visLayer.setHlodBoxes([{ tileId: 10, min: [-2, -2, 9], max: [2, 2, 11], rgba8: 0xff224466, sampleProductId: 5001 }], [0, 0, 0]);
+    assert.equal(visLayer.uploadTile(makeTilePayload(10, {
+      originYup: [0, 0, 10], emptyFlat: true, productIds: [], instExpressIds: [5001, 5002],
+      protoRepMapId: 47, protoHash: [1, 2], protoVertices: makeProtoTriangleBytes(0),
+    })), true);
+    visFake.flushWorkDone();
+    await Promise.resolve();
+    // Initial encode marks tile 10 ready -> HLOD box 10 suppressed (0 drawn HLOD boxes).
+    visLayer.encode({ ...encInput(), device: visFake.device, encoder: visFake.device.createCommandEncoder() });
+    assert.equal(visLayer.getTriangleCount(), 2, 'only tile 10 instanced triangles counted when HLOD box is covered');
+    // Exhaust 32 MiB credits via tile 11 (34 MiB) so tile 10's visibility patch queues.
+    assert.equal(visLayer.uploadTile(makeTilePayload(11, { originYup: [100, 0, 10], productIds: [6001], flatVertices: new Uint8Array(34 * 1024 * 1024) })), true);
+    // Change visibility (hide 5001) -> tile 10's flag write queues, so tile 10 must be withheld AND HLOD coverage must update immediately!
+    const encAfterHide = visLayer.encode({
+      ...encInput(), device: visFake.device, encoder: visFake.device.createCommandEncoder(),
+      hiddenIds: new Set([5001]),
+    });
+    assert.equal(encAfterHide.triangles, 12, 'withheld tile 10 must immediately fall back to its 12-triangle HLOD box');
+    // Pick under isolation [5002] while credits are still exhausted must NOT return foreground 5001 with stale flags.
+    assert.equal(await visLayer.pick({
+      device: visFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, isolatedIds: new Set([5002]),
+    }), null);
+    for (let i = 0; i < 4; i++) { visFake.flushWorkDone(); await Promise.resolve(); }
+    assert.equal((await visLayer.pick({
+      device: visFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, isolatedIds: new Set([5002]),
+    }))?.expressId, 5002, 'once flag write drains, isolated rear instance picks cleanly');
+    visLayer.destroy();
+
+    // 4. Concurrent picks with distinct isolation filters apply each filter under the picker lock (#13178).
+    let gateFirst: (() => Promise<void>) | null = null;
+    const concFake = createFakeGpuDevice({ onMapAsync: () => gateFirst ? gateFirst() : Promise.resolve() });
+    const concLayer = new UnboundedTileLayer(concFake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const dualInst = makeInstanceBytes([7001, 7002], [2, 0]); // 7001 at z=12 (front), 7002 at z=10 (rear).
+    assert.equal(concLayer.uploadTile({
+      ...makeTilePayload(1, { originYup: [0, 0, 10], emptyFlat: true, productIds: [] }),
+      prototypes: [{
+        repMapId: 47, hashLo: 7, hashHi: 8,
+        vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([-2, -2, 0, 2, 2, 0]),
+      }],
+      instancedGroups: [{ repMapId: 47, protoKey: 1, hashLo: 7, hashHi: 8, instances: dualInst }],
+      instanceCount: 2,
+    }), true);
+    let releaseBlocker!: () => void;
+    const blockerP = new Promise<void>((res) => { releaseBlocker = res; });
+    let calls = 0;
+    gateFirst = () => (++calls === 1 ? blockerP : Promise.resolve());
+    const pBlocker = concLayer.pick({ device: concFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    const pIsolated = concLayer.pick({ device: concFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, isolatedIds: new Set([7002]) });
+    const pCleared = concLayer.pick({ device: concFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, isolatedIds: null });
+    releaseBlocker();
+    const [r0, rIso, rClr] = await Promise.all([pBlocker, pIsolated, pCleared]);
+    assert.equal(r0?.expressId, 7001);
+    assert.equal(rIso?.expressId, 7002, 'queued pick A must keep its isolation filter instead of being clobbered by queued pick B');
+    assert.equal(rClr?.expressId, 7001, 'queued pick B must pick foreground instance after A completes');
+    concLayer.destroy();
+
+    // 5. Unsampled HLOD box (no sampleProductId) must NOT write pick depth in front of a pickable triangle (#13178).
+    const hlodFake = createFakeGpuDevice();
+    const hlodLayer = new UnboundedTileLayer(hlodFake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    assert.equal(hlodLayer.uploadTile(makeTilePayload(2, { originYup: [0, 0, 10], productIds: [8001], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    hlodLayer.setHlodBoxes([{ tileId: 99, min: [-3, -3, 13], max: [3, 3, 15], rgba8: 0xffaabbcc }], [0, 0, 0]); // closer z=15, no sampleProductId!
+    const colorDrawn = hlodLayer.encode({ ...encInput(), device: hlodFake.device, encoder: hlodFake.device.createCommandEncoder() });
+    assert.equal(colorDrawn.triangles, 13, 'color pass still draws the 12-triangle unsampled HLOD box + 1 flat triangle');
+    const behindHit = await hlodLayer.pick({ device: hlodFake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(behindHit?.expressId, 8001, 'unsampled HLOD box must not mask pick depth of triangle behind it');
+    hlodLayer.destroy();
+  });
+
+  it('uses preflight prototype identity, rejects impossible budgets before evicting, and sorts transparent tiles back-to-front (#13178)', async () => {
+    // 1. Preflight prototype identity: A registered as key 1 (repMap 47), group has protoKey: 2 + repMap 47 alongside incoming B (repMap 99 -> key 2).
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const keyA = layer.registerPrototype({
+      repMapId: 47, hashLo: 0xaa, hashHi: 0xbb,
+      vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+      localBounds: Float32Array.from([-2, -2, 0, 2, 2, 0]),
+    });
+    assert.equal(keyA, 1);
+    assert.equal(layer.uploadTile({
+      ...makeTilePayload(1, { originYup: [0, 0, 12], emptyFlat: true, productIds: [] }),
+      prototypes: [{
+        repMapId: 99, hashLo: 0xcc, hashHi: 0xdd,
+        vertices: makeProtoTriangleBytes(50), indices: Uint32Array.from([0, 1, 2]), // off-screen!
+        localBounds: Float32Array.from([48, -2, 0, 52, 2, 0]),
+      }],
+      instancedGroups: [{ repMapId: 47, protoKey: 2, instances: makeInstanceBytes([9001], [0]) }], // hash-less, protoKey 2 doesn't exist at preflight!
+      instanceCount: 1,
+    }), true);
+    const snap = makeCameraFrame([0, 0, 20]);
+    const hitA = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap });
+    assert.equal(hitA?.expressId, 9001, 'hash-less group must bind preflight-resolved prototype A (key 1), not newly assigned B (key 2)');
+    layer.destroy();
+
+    // 2. Proto registry rejects impossible batch (> pool budget) before retiring cached prototype A (#13178).
+    const pFake = createFakeGpuDevice();
+    const pLayer = new UnboundedTileLayer(pFake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 3 * GPU_PAGE_BYTES });
+    assert.ok(pLayer.registerPrototype({
+      repMapId: 1, hashLo: 10, hashHi: 20,
+      vertices: makeProtoTriangleBytes(0), indices: Uint32Array.from([0, 1, 2]),
+      localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+    }) !== null);
+    // Request B needing 2 vertex pages + 2 index pages = 4 pages > 3-page pool budget.
+    const bigProto = pLayer.registerPrototype({
+      repMapId: 2, hashLo: 30, hashHi: 40,
+      vertices: new Uint8Array(GPU_PAGE_BYTES + 16), indices: new Uint32Array((GPU_PAGE_BYTES / 4) + 4),
+      localBounds: Float32Array.from([-1, -1, 0, 1, 1, 0]),
+    });
+    assert.equal(bigProto, null);
+    assert.equal(pLayer.hasPrototypeHash(10, 20), true, 'impossible prototype batch must not retire cached prototype A');
+    pLayer.destroy();
+
+    // 3. Impossible product table (> productBudgetBytes) and impossible slice (> slabCap) must NOT evict resident tile (#13178).
+    const bFake = createFakeGpuDevice();
+    const bLayer = new UnboundedTileLayer(bFake.device, {
+      tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 4 * GPU_PAGE_BYTES, productBudgetBytes: 1024,
+    });
+    assert.equal(bLayer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 10], productIds: [1], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+    // 128 products = 2048 B > 1024 B productBudgetBytes.
+    assert.equal(bLayer.uploadTile(makeTilePayload(2, {
+      originYup: [0, 0, 10], productIds: Array.from({ length: 128 }, (_, i) => i + 10), flatVertices: makeFlatTriangleBytes(0, 0),
+    })), false);
+    assert.equal(bLayer.hasTile(1), true, 'oversized product table must not evict resident tile 1');
+    // 65 MiB vertex page > 64 MiB slab cap.
+    assert.equal(bLayer.uploadTile(makeTilePayload(3, {
+      originYup: [0, 0, 10], productIds: [3], flatVertices: new Uint8Array(65 * 1024 * 1024),
+    })), false);
+    assert.equal(bLayer.hasTile(1), true, 'slice exceeding 64 MiB slab cap must not evict resident tile 1');
+    bLayer.destroy();
+
+    // 4. Transparent tiles draw back-to-front regardless of upload order (#13178).
+    const tFake = createFakeGpuDevice();
+    const tLayer = new UnboundedTileLayer(tFake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const makeTransTile = (tileId: number, z: number): UnboundedTilePayload => ({
+      tileId,
+      originYup: [0, 0, z],
+      boundsMin: [-2, -2, z - 1],
+      boundsMax: [2, 2, z + 1],
+      opaquePages: [],
+      transparentPages: [{ vertices: makeFlatTriangleBytes(0, 0), indices: Uint16Array.from([0, 1, 2]), vertexCount: 3 }],
+      productIds: Uint32Array.from([tileId]),
+      productColors: Uint32Array.from([0x80ff0000]),
+      prototypes: [],
+      instancedGroups: [],
+      flatTriangles: 1,
+      instanceCount: 0,
+    });
+    // Upload NEAR tile (tile 1 at z=15, 5 m from camera) BEFORE FAR tile (tile 2 at z=5, 15 m from camera).
+    assert.equal(tLayer.uploadTile(makeTransTile(1, 15)), true);
+    assert.equal(tLayer.uploadTile(makeTransTile(2, 5)), true);
+    const passesBefore = tFake.passes.length;
+    tLayer.encode({
+      device: tFake.device, encoder: tFake.device.createCommandEncoder(),
+      colorView: ({ label: 'c' }) as unknown as GPUTextureView,
+      depthView: ({ label: 'd' }) as unknown as GPUTextureView,
+      colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
+      sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
+      selectedExpressId: null,
+    });
+    const tPass = tFake.passes[passesBefore]!;
+    assert.equal(tPass.draws.length, 2);
+    // Tile 2 (far) was uploaded second so its vb offset is larger than tile 1 (near); back-to-front draws tile 2 FIRST!
+    const firstDrawnOffset = tPass.vertexBuffers[0]!.offset;
+    const secondDrawnOffset = tPass.vertexBuffers[1]!.offset;
+    assert.ok(firstDrawnOffset > secondDrawnOffset, 'far transparent tile (2) must draw before near transparent tile (1) regardless of upload order');
+    tLayer.destroy();
   });
 });

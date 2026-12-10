@@ -8,6 +8,7 @@
  */
 
 import type { ExternalTileClipState } from '../external-tile-layer.js';
+import { restoreRtePickWorld, unprojectPickSample } from '../pick-world-position.js';
 import type { RelativeToEyeSnapshot } from '../relative-to-eye.js';
 import { tryPackRteDrawableDelta } from '../relative-to-eye.js';
 import {
@@ -242,22 +243,114 @@ export function encodeUnboundedPickPass(
   return encoder;
 }
 
-/** Copy mapped `r32uint` pick-rect samples into an owned array, zeroing any hidden IDs. */
+export type ExternalPickPixelOccluder = (
+  px: number,
+  py: number,
+  width: number,
+  height: number,
+  worldXYZ: { x: number; y: number; z: number },
+) => boolean;
+
+export interface FilteredRectReadbackOptions {
+  hiddenIds: ReadonlySet<number> | null;
+  isolatedIds: ReadonlySet<number> | null;
+  depthPlaneOffset?: number;
+  rect?: { x: number; y: number; width: number; height: number };
+  targetSize?: { width: number; height: number };
+  rowStride?: number;
+  snapshot?: RelativeToEyeSnapshot;
+  occluder?: ExternalPickPixelOccluder | null;
+}
+
+/** Scan a 5×5 neighborhood readback plane for the closest allowed entity hit and unproject its world position. */
+export function resolvePointPickFromPlanes(
+  rawBuf: ArrayBuffer,
+  planeBytes: number,
+  x0: number,
+  y0: number,
+  px: number,
+  py: number,
+  rw: number,
+  rh: number,
+  width: number,
+  height: number,
+  snapshot: RelativeToEyeSnapshot,
+  hiddenIds: ReadonlySet<number> | null,
+  isolatedIds: ReadonlySet<number> | null,
+): { expressId: number; modelIndex: number; worldXYZ?: { x: number; y: number; z: number } } | null {
+  const mappedIds = new Uint32Array(rawBuf, 0, rh * 64);
+  const mappedDepths = new Float32Array(rawBuf, planeBytes, rh * 64);
+  const cx = px - x0, cy = py - y0;
+  let bestId = 0, bestDist = Infinity, bestDepth = 0, bestPx = px, bestPy = py;
+  for (let dy = 0; dy < rh; dy++) {
+    for (let dx = 0; dx < rw; dx++) {
+      const raw = mappedIds[dy * 64 + dx]! >>> 0;
+      if (raw === 0) continue;
+      if ((hiddenIds && hiddenIds.has(raw)) || (isolatedIds && !isolatedIds.has(raw))) continue;
+      const d = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
+      if (d < bestDist) {
+        bestDist = d; bestId = raw; bestDepth = mappedDepths[dy * 64 + dx]!;
+        bestPx = x0 + dx; bestPy = y0 + dy;
+      }
+    }
+  }
+  if (bestId === 0) return null;
+  const vp = snapshot.getViewProjection().m;
+  const worldXYZ = restoreRtePickWorld(unprojectPickSample(vp, bestPx, bestPy, width, height, bestDepth), snapshot) ?? undefined;
+  return worldXYZ ? { expressId: bestId, modelIndex: 0, worldXYZ } : { expressId: bestId, modelIndex: 0 };
+}
+
+/** Copy mapped `r32uint` pick-rect samples into an owned array, zeroing hidden, non-isolated, or occluded pixels. */
 export async function mapFilteredRectIds(
   buf: GPUBuffer,
   byteLength: number,
   isStale: () => boolean,
   isDestroyed: () => boolean,
-  hiddenIds: ReadonlySet<number> | null,
+  opts: FilteredRectReadbackOptions,
 ): Promise<Uint32Array | null> {
   try {
     await buf.mapAsync(GPUMapMode.READ);
     try {
       if (isDestroyed() || isStale()) return null;
-      const copy = new Uint32Array(buf.getMappedRange(0, byteLength)).slice();
-      if (hiddenIds) {
+      const idBytes = opts.depthPlaneOffset ?? byteLength;
+      const raw = buf.getMappedRange(0, byteLength);
+      const copy = new Uint32Array(raw, 0, idBytes / 4).slice();
+      const depths = opts.depthPlaneOffset !== undefined
+        ? new Float32Array(raw, opts.depthPlaneOffset, idBytes / 4)
+        : null;
+      const { hiddenIds, isolatedIds, occluder, rect, targetSize, snapshot, rowStride } = opts;
+      const vp = snapshot?.getViewProjection().m;
+      const stridePx = rowStride ? rowStride / 4 : 0;
+      const confirmedVisible = new Set<number>();
+      if (occluder && depths && rect && targetSize && snapshot && vp && stridePx > 0) {
+        for (let dy = 0; dy < rect.height; dy++) {
+          const row = dy * stridePx;
+          for (let dx = 0; dx < rect.width; dx++) {
+            const id = copy[row + dx]! >>> 0;
+            if (id === 0) continue;
+            if ((hiddenIds && hiddenIds.has(id)) || (isolatedIds && !isolatedIds.has(id))) {
+              copy[row + dx] = 0;
+              continue;
+            }
+            if (confirmedVisible.has(id)) continue;
+            const depth = depths[row + dx]!;
+            const worldXYZ = restoreRtePickWorld(
+              unprojectPickSample(vp, rect.x + dx, rect.y + dy, targetSize.width, targetSize.height, depth),
+              snapshot,
+            );
+            if (worldXYZ && occluder(rect.x + dx, rect.y + dy, targetSize.width, targetSize.height, worldXYZ)) {
+              copy[row + dx] = 0;
+            } else {
+              confirmedVisible.add(id);
+            }
+          }
+        }
+      } else if (hiddenIds || isolatedIds) {
         for (let i = 0; i < copy.length; i++) {
-          if (copy[i] !== 0 && hiddenIds.has(copy[i]!)) copy[i] = 0;
+          const id = copy[i]! >>> 0;
+          if (id !== 0 && ((hiddenIds && hiddenIds.has(id)) || (isolatedIds && !isolatedIds.has(id)))) {
+            copy[i] = 0;
+          }
         }
       }
       return copy;

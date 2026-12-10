@@ -51,6 +51,7 @@ export class UnboundedHlodBoxes {
   private destroyed = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
+  private lastSyncedIds = new Set<number>();
   private dirty = false;
 
   constructor(device: GPUDevice) {
@@ -116,11 +117,18 @@ export class UnboundedHlodBoxes {
     return this.unitVb.size + this.unitIb.size + (this.instBuf?.size ?? 0) + (this.pickInstBuf?.size ?? 0);
   }
 
+  private sameResidentIds(ids: ReadonlySet<number>): boolean {
+    if (ids.size !== this.lastSyncedIds.size) return false;
+    for (const id of ids) { if (!this.lastSyncedIds.has(id)) return false; }
+    return true;
+  }
+
   /** Rebuild the GPU instance buffer omitting tiles that already have resident leaf geometry. */
   sync(residentTileIds: ReadonlySet<number>): number {
     if (this.destroyed) return 0;
-    if (!this.dirty) return this.drawCount;
+    if (!this.dirty && this.sameResidentIds(residentTileIds)) return this.drawCount;
     this.dirty = false;
+    this.lastSyncedIds = new Set(residentTileIds);
     const total = this.boxes.length;
     if (total === 0) {
       this.drawCount = 0;
@@ -162,23 +170,25 @@ export class UnboundedHlodBoxes {
     return n;
   }
 
-  /** Sync pick-only HLOD instances, zeroing hidden sampleProductIds without removing visible color proxies. */
+  /** Sync pick-only HLOD instances, excluding unsampled (id=0) and hidden boxes from pick depth while preserving color proxies. */
   syncPick(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null): number {
     this.sync(residentTileIds);
-    if (!hiddenIds || hiddenIds.size === 0 || this.drawCount === 0) {
+    if (this.drawCount === 0) {
       this.useDedicatedPickBuf = false;
-      this.pickDrawCount = this.drawCount;
-      return this.drawCount;
+      this.pickDrawCount = 0;
+      return 0;
     }
-    let hasHiddenSample = false;
+    let needsFilteredPickBuf = false;
     for (let i = 0; i < this.boxes.length; i++) {
       const b = this.boxes[i]!;
-      if (!residentTileIds.has(b.tileId) && b.sampleProductId && hiddenIds.has(b.sampleProductId >>> 0)) {
-        hasHiddenSample = true;
+      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
+      const sid = (b.sampleProductId ?? 0) >>> 0;
+      if (sid === 0 || (hiddenIds !== null && hiddenIds.has(sid))) {
+        needsFilteredPickBuf = true;
         break;
       }
     }
-    if (!hasHiddenSample) {
+    if (!needsFilteredPickBuf) {
       this.useDedicatedPickBuf = false;
       this.pickDrawCount = this.drawCount;
       return this.drawCount;
@@ -192,7 +202,7 @@ export class UnboundedHlodBoxes {
       const b = this.boxes[i]!;
       const sid = (b.sampleProductId ?? 0) >>> 0;
       if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
-      if (sid === 0 || hiddenIds.has(sid)) continue;
+      if (sid === 0 || (hiddenIds !== null && hiddenIds.has(sid))) continue;
       const base = n * 8;
       f32[base] = b.min[0] - ox; f32[base + 1] = b.min[1] - oy; f32[base + 2] = b.min[2] - oz;
       f32[base + 3] = b.max[0] - ox; f32[base + 4] = b.max[1] - oy; f32[base + 5] = b.max[2] - oz;

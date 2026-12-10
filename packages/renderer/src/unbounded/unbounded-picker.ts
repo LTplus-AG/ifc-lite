@@ -5,12 +5,11 @@
 /**
  * Dedicated untagged 32-bit GPU picker for unbounded streaming IFC models.
  *
- * Uses its own `r32uint` + reverse-Z `depth32float` render targets so full
- * unsigned 32-bit IFC expressIds (`1..4,294,967,295`, including `>= 2^24`,
- * `>= 2^30`, `>= 2^31`, and `0xFFFFFFFF`) NEVER collide with `Picker`'s tagged
- * high bits. Shares the exact `TileFrameUniforms` RTE section-plane / clip-box
- * packing and per-entity visibility bitmasks with the color pass, and rejects
- * stale readbacks if resident tiles change while `mapAsync` is in flight.
+ * Uses its own `r32uint` + `r32float` + reverse-Z `depth32float` render targets so
+ * full unsigned 32-bit IFC expressIds (`1..0xFFFFFFFF`) NEVER collide with `Picker`'s
+ * tagged high bits. Visibility buffer patching runs strictly under `inFlight` lock
+ * (and inside `encode` for shared-depth rectangle passes) so concurrent picks with
+ * distinct filters never overwrite one another's GPU visibility buffers.
  */
 
 import type {
@@ -18,24 +17,29 @@ import type {
   ExternalPickRectReadback,
   ExternalTileClipState,
 } from '../external-tile-layer.js';
-import { restoreRtePickWorld, unprojectPickSample } from '../pick-world-position.js';
 import type { RelativeToEyeSnapshot } from '../relative-to-eye.js';
 import type { PickResult } from '../types.js';
-import {
-  UNBOUNDED_UNIFORM_FLOATS,
-  UNBOUNDED_UNIFORM_STRIDE,
-} from './unbounded-clip.js';
+import { UNBOUNDED_UNIFORM_FLOATS, UNBOUNDED_UNIFORM_STRIDE } from './unbounded-clip.js';
 import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import {
   createUnboundedPickPipelines,
   encodeUnboundedPickPass,
   mapFilteredRectIds,
+  resolvePointPickFromPlanes,
+  type ExternalPickPixelOccluder,
   type UnboundedPickPipelines,
 } from './unbounded-picker-pass.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
 
 const MAX_PICK_DIM = 2048;
 const PICK_READBACK_PLANE_BYTES = 5 * 256;
+
+export interface PreparedPickState {
+  readyTiles: readonly ResidentUnboundedTile[];
+  allowHlod: boolean;
+  hiddenIds: ReadonlySet<number> | null;
+  isolatedIds: ReadonlySet<number> | null;
+}
 
 export class UnboundedTilePicker {
   private readonly device: GPUDevice;
@@ -63,7 +67,7 @@ export class UnboundedTilePicker {
 
   getResidentGpuBytes(): number {
     let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size) + this.activeRectReadbackBytes;
-    if (this.targets) bytes += this.targets.width * this.targets.height * 12; // r32uint + r32float + depth32float
+    if (this.targets) bytes += this.targets.width * this.targets.height * 12;
     return bytes;
   }
 
@@ -71,6 +75,7 @@ export class UnboundedTilePicker {
     this.activeRectBufs.set(buf, bytes);
     this.activeRectReadbackBytes += bytes;
   }
+
   private releaseRectBuf(buf: GPUBuffer | null): void {
     const bytes = buf ? this.activeRectBufs.get(buf) : undefined;
     if (!buf || bytes === undefined) return;
@@ -79,11 +84,7 @@ export class UnboundedTilePicker {
     buf.destroy();
   }
 
-  private ensureTargets(
-    w: number,
-    h: number,
-    exactSize = false,
-  ): { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } {
+  private ensureTargets(w: number, h: number, exactSize = false) {
     const width = Math.max(1, exactSize ? Math.round(w) : Math.min(MAX_PICK_DIM, Math.round(w)));
     const height = Math.max(1, exactSize ? Math.round(h) : Math.min(MAX_PICK_DIM, Math.round(h)));
     if (this.targets && this.targets.width === width && this.targets.height === height) return this.targets;
@@ -92,25 +93,18 @@ export class UnboundedTilePicker {
     this.targets?.depth.destroy();
     this.targets = {
       color: this.device.createTexture({
-        label: 'unbounded-pick-id',
-        size: { width, height },
-        format: 'r32uint',
+        label: 'unbounded-pick-id', size: { width, height }, format: 'r32uint',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
       }),
       depthColor: this.device.createTexture({
-        label: 'unbounded-pick-z',
-        size: { width, height },
-        format: 'r32float',
+        label: 'unbounded-pick-z', size: { width, height }, format: 'r32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
       }),
       depth: this.device.createTexture({
-        label: 'unbounded-pick-depth',
-        size: { width, height },
-        format: 'depth32float',
+        label: 'unbounded-pick-depth', size: { width, height }, format: 'depth32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
       }),
-      width,
-      height,
+      width, height,
     };
     return this.targets;
   }
@@ -134,37 +128,36 @@ export class UnboundedTilePicker {
     viewportWidth: number,
     viewportHeight: number,
     snapshot: RelativeToEyeSnapshot,
-    tiles: readonly ResidentUnboundedTile[],
+    prepare: () => PreparedPickState | null,
     prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
     hlodBoxes: UnboundedHlodBoxes,
     getEpoch: () => number,
     clip?: ExternalTileClipState,
-    allowHlod = true,
-    hiddenIds: ReadonlySet<number> | null = null,
   ): Promise<PickResult | null> {
-    if (this.destroyed) return null;
-    if (x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight) return null;
+    if (this.destroyed || x < 0 || y < 0 || x >= viewportWidth || y >= viewportHeight) return null;
     const callEpoch = getEpoch();
     while (this.inFlight) {
       await this.inFlight;
       if (this.destroyed) return null;
     }
     if (getEpoch() !== callEpoch) return null;
-    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
-    if (tiles.length === 0 && !useHlod) return null;
+
     let releaseFlight!: () => void;
     this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
     try {
-      const startEpoch = callEpoch;
+      const prep = prepare();
+      if (!prep) return null;
+      const useHlod = prep.allowHlod && hlodBoxes.drawnPickBoxes > 0;
+      if (prep.readyTiles.length === 0 && !useHlod) return null;
+      const startEpoch = getEpoch();
       const targets = this.ensureTargets(viewportWidth, viewportHeight);
       const px = Math.max(0, Math.min(targets.width - 1, Math.floor((x / Math.max(1, viewportWidth)) * targets.width)));
       const py = Math.max(0, Math.min(targets.height - 1, Math.floor((y / Math.max(1, viewportHeight)) * targets.height)));
 
-      const uBuf = this.ensureUniformSlots(tiles.length + 1);
-      const vp = snapshot.getViewProjection().m;
+      const uBuf = this.ensureUniformSlots(prep.readyTiles.length + 1);
       const encoder = encodeUnboundedPickPass(
         { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
-        snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+        snapshot, prep.readyTiles, prototypes, hlodBoxes, useHlod, clip,
       );
       if (!encoder) return null;
 
@@ -185,25 +178,11 @@ export class UnboundedTilePicker {
       await this.readbackBuf.mapAsync(GPUMapMode.READ);
       try {
         if (this.destroyed || getEpoch() !== startEpoch) return null;
-        const rawBuf = this.readbackBuf.getMappedRange(0, PICK_READBACK_PLANE_BYTES * 2);
-        const mappedIds = new Uint32Array(rawBuf, 0, rh * 64);
-        const mappedDepths = new Float32Array(rawBuf, PICK_READBACK_PLANE_BYTES, rh * 64);
-        const cx = px - x0, cy = py - y0;
-        let bestId = 0, bestDist = Infinity, bestDepth = 0, bestPx = px, bestPy = py;
-        for (let dy = 0; dy < rh; dy++) {
-          for (let dx = 0; dx < rw; dx++) {
-            const raw = mappedIds[dy * 64 + dx]! >>> 0;
-            if (raw === 0 || (hiddenIds !== null && hiddenIds.has(raw))) continue;
-            const d = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
-            if (d < bestDist) {
-              bestDist = d; bestId = raw; bestDepth = mappedDepths[dy * 64 + dx]!;
-              bestPx = x0 + dx; bestPy = y0 + dy;
-            }
-          }
-        }
-        if (bestId === 0) return null;
-        const worldXYZ = restoreRtePickWorld(unprojectPickSample(vp, bestPx, bestPy, targets.width, targets.height, bestDepth), snapshot) ?? undefined;
-        return worldXYZ ? { expressId: bestId, modelIndex: 0, worldXYZ } : { expressId: bestId, modelIndex: 0 };
+        return resolvePointPickFromPlanes(
+          this.readbackBuf.getMappedRange(0, PICK_READBACK_PLANE_BYTES * 2),
+          PICK_READBACK_PLANE_BYTES, x0, y0, px, py, rw, rh, targets.width, targets.height,
+          snapshot, prep.hiddenIds, prep.isolatedIds,
+        );
       } finally {
         this.readbackBuf.unmap();
       }
@@ -225,13 +204,11 @@ export class UnboundedTilePicker {
     viewportWidth: number,
     viewportHeight: number,
     snapshot: RelativeToEyeSnapshot,
-    tiles: readonly ResidentUnboundedTile[],
+    prepare: () => PreparedPickState | null,
     prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
     hlodBoxes: UnboundedHlodBoxes,
     getEpoch: () => number,
     clip?: ExternalTileClipState,
-    allowHlod = true,
-    hiddenIds: ReadonlySet<number> | null = null,
   ): Promise<Set<number>> {
     if (this.destroyed || viewportWidth <= 0 || viewportHeight <= 0) return new Set();
     const callEpoch = getEpoch();
@@ -240,35 +217,32 @@ export class UnboundedTilePicker {
       if (this.destroyed) return new Set();
     }
     if (getEpoch() !== callEpoch) return new Set();
-    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
-    if (tiles.length === 0 && !useHlod) return new Set();
 
     let releaseFlight!: () => void;
     this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
     let rectBuf: GPUBuffer | null = null;
-    let rectBufBytes = 0;
     try {
+      const prep = prepare();
+      if (!prep) return new Set();
+      const useHlod = prep.allowHlod && hlodBoxes.drawnPickBoxes > 0;
+      if (prep.readyTiles.length === 0 && !useHlod) return new Set();
       const targets = this.ensureTargets(viewportWidth, viewportHeight);
-      const sx0 = (Math.min(x0, x1) / viewportWidth) * targets.width;
-      const sx1 = (Math.max(x0, x1) / viewportWidth) * targets.width;
-      const sy0 = (Math.min(y0, y1) / viewportHeight) * targets.height;
-      const sy1 = (Math.max(y0, y1) / viewportHeight) * targets.height;
-      const lx = Math.max(0, Math.floor(sx0));
-      const ly = Math.max(0, Math.floor(sy0));
-      const hx = Math.min(targets.width - 1, Math.floor(sx1));
-      const hy = Math.min(targets.height - 1, Math.floor(sy1));
+      const lx = Math.max(0, Math.floor((Math.min(x0, x1) / viewportWidth) * targets.width));
+      const ly = Math.max(0, Math.floor((Math.min(y0, y1) / viewportHeight) * targets.height));
+      const hx = Math.min(targets.width - 1, Math.floor((Math.max(x0, x1) / viewportWidth) * targets.width));
+      const hy = Math.min(targets.height - 1, Math.floor((Math.max(y0, y1) / viewportHeight) * targets.height));
       const rw = hx - lx + 1, rh = hy - ly + 1;
       if (rw <= 0 || rh <= 0) return new Set();
 
-      const uBuf = this.ensureUniformSlots(tiles.length + 1);
+      const uBuf = this.ensureUniformSlots(prep.readyTiles.length + 1);
       const encoder = encodeUnboundedPickPass(
         { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
-        snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+        snapshot, prep.readyTiles, prototypes, hlodBoxes, useHlod, clip,
       );
       if (!encoder) return new Set();
 
       const rowStride = Math.ceil((rw * 4) / 256) * 256;
-      rectBufBytes = rowStride * rh;
+      const rectBufBytes = rowStride * rh;
       rectBuf = this.device.createBuffer({
         label: 'unbounded-pick-rect-readback',
         size: rectBufBytes,
@@ -282,23 +256,21 @@ export class UnboundedTilePicker {
       );
       this.device.queue.submit([encoder.finish()]);
 
-      await rectBuf.mapAsync(GPUMapMode.READ);
-      try {
-        if (this.destroyed || getEpoch() !== callEpoch) return new Set();
-        const mapped = new Uint32Array(rectBuf.getMappedRange(0, rectBufBytes));
-        const stridePx = rowStride / 4;
-        const ids = new Set<number>();
-        for (let dy = 0; dy < rh; dy++) {
-          const row = dy * stridePx;
-          for (let dx = 0; dx < rw; dx++) {
-            const raw = mapped[row + dx]! >>> 0;
-            if (raw !== 0 && (hiddenIds === null || !hiddenIds.has(raw))) ids.add(raw);
-          }
+      const copy = await mapFilteredRectIds(
+        rectBuf, rectBufBytes, () => getEpoch() !== callEpoch, () => this.destroyed,
+        { hiddenIds: prep.hiddenIds, isolatedIds: prep.isolatedIds },
+      );
+      if (!copy) return new Set();
+      const stridePx = rowStride / 4;
+      const ids = new Set<number>();
+      for (let dy = 0; dy < rh; dy++) {
+        const row = dy * stridePx;
+        for (let dx = 0; dx < rw; dx++) {
+          const raw = copy[row + dx]! >>> 0;
+          if (raw !== 0) ids.add(raw);
         }
-        return ids;
-      } finally {
-        if (!this.destroyed) rectBuf.unmap();
       }
+      return ids;
     } catch (err) {
       if (this.destroyed) return new Set();
       throw err;
@@ -309,28 +281,26 @@ export class UnboundedTilePicker {
     }
   }
 
-  /** Prepare a shared-depth rectangle pick pass that writes into `Picker`'s depth target before native draws. */
+  /** Prepare a shared-depth rectangle pick pass; visibility is applied inside `encode` under the picker lock. */
   async preparePickRectPass(
     snapshot: RelativeToEyeSnapshot,
-    tiles: readonly ResidentUnboundedTile[],
+    prepare: () => PreparedPickState | null,
+    hasPotentialGeometry: () => boolean,
     prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
     hlodBoxes: UnboundedHlodBoxes,
     getEpoch: () => number,
     clip?: ExternalTileClipState,
-    allowHlod = true,
-    hiddenIds: ReadonlySet<number> | null = null,
   ): Promise<ExternalPickRectPrePass | null> {
     if (this.destroyed) return null;
+    if (!hasPotentialGeometry()) {
+      return { consumed: true, wroteDepth: false, encode: () => null, cleanup: () => {} };
+    }
     const callEpoch = getEpoch();
     while (this.inFlight) {
       await this.inFlight;
       if (this.destroyed) return null;
     }
     if (getEpoch() !== callEpoch) return null;
-    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
-    if (tiles.length === 0 && !useHlod) {
-      return { consumed: true, encode: () => null, cleanup: () => {} };
-    }
     let releaseFlight!: () => void;
     let released = false;
     this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
@@ -340,24 +310,34 @@ export class UnboundedTilePicker {
       rectBuf = null;
       if (!released) { released = true; this.inFlight = null; releaseFlight(); }
     };
-    const state = { consumed: false, stale: false };
+    const state = { consumed: false, wroteDepth: false, stale: false };
+    let occluder: ExternalPickPixelOccluder | null = null;
     return {
       get consumed() { return state.consumed; },
+      get wroteDepth() { return state.wroteDepth; },
       get stale() { return state.stale; },
+      setOccluder(fn) { occluder = fn; },
       encode: (encoder, depthView, width, height, rect): ExternalPickRectReadback | null => {
         state.consumed = true;
         if (getEpoch() !== callEpoch) { state.stale = true; return null; }
         if (this.destroyed || rect.width <= 0 || rect.height <= 0) return null;
+        const prep = prepare();
+        if (!prep) return null;
+        const useHlod = prep.allowHlod && hlodBoxes.drawnPickBoxes > 0;
+        if (prep.readyTiles.length === 0 && !useHlod) return null;
         const targets = this.ensureTargets(width, height, true);
-        const uBuf = this.ensureUniformSlots(tiles.length + 1);
+        const uBuf = this.ensureUniformSlots(prep.readyTiles.length + 1);
         const encoded = encodeUnboundedPickPass(
           { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
-          snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+          snapshot, prep.readyTiles, prototypes, hlodBoxes, useHlod, clip,
           { encoder, depthView, scissor: rect },
         );
         if (!encoded) return null;
+        state.wroteDepth = true;
         const rowStride = Math.ceil((rect.width * 4) / 256) * 256;
-        const rectBufBytes = rowStride * rect.height;
+        const planeBytes = rowStride * rect.height;
+        const needDepth = occluder !== null;
+        const rectBufBytes = needDepth ? planeBytes * 2 : planeBytes;
         rectBuf = this.device.createBuffer({
           label: 'unbounded-pick-rect-shared-readback',
           size: rectBufBytes,
@@ -369,11 +349,33 @@ export class UnboundedTilePicker {
           { buffer: rectBuf, offset: 0, bytesPerRow: rowStride, rowsPerImage: rect.height },
           { width: rect.width, height: rect.height, depthOrArrayLayers: 1 },
         );
+        if (needDepth) {
+          encoder.copyTextureToBuffer(
+            { texture: targets.depthColor, origin: { x: rect.x, y: rect.y, z: 0 } },
+            { buffer: rectBuf, offset: planeBytes, bytesPerRow: rowStride, rowsPerImage: rect.height },
+            { width: rect.width, height: rect.height, depthOrArrayLayers: 1 },
+          );
+        }
         const activeBuf = rectBuf;
+        const activeOccluder = occluder;
         return {
           rowStride,
           mapIds: async () => {
-            const ids = await mapFilteredRectIds(activeBuf, rectBufBytes, () => getEpoch() !== callEpoch, () => this.destroyed, hiddenIds);
+            const ids = await mapFilteredRectIds(
+              activeBuf, rectBufBytes, () => getEpoch() !== callEpoch, () => this.destroyed,
+              {
+                hiddenIds: prep.hiddenIds,
+                isolatedIds: prep.isolatedIds,
+                ...(needDepth ? {
+                  depthPlaneOffset: planeBytes,
+                  rect,
+                  targetSize: { width: targets.width, height: targets.height },
+                  rowStride,
+                  snapshot,
+                  occluder: activeOccluder,
+                } : {}),
+              },
+            );
             if (!ids) state.stale = true;
             return ids;
           },

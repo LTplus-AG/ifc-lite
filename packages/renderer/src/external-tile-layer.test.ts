@@ -149,5 +149,30 @@ describe('Renderer & Scene ExternalTileLayer integration', () => {
     const res = await recoverRendererDevice(host);
     assert.equal(res.ok, true);
     if (res.ok) assert.ok(res.omissions.includes('external-tile-layer'), 'recovery must report discarded external tile layer omission');
+
+    // Released-scene recovery path must ALSO record 'external-tile-layer' before teardown and keep it across failed attempts (#13178).
+    const { recoverReleasedScene } = await import('./released-scene-recovery.js');
+    const releasedScene = new Scene();
+    (releasedScene as unknown as { geometryReleased: boolean }).geometryReleased = true;
+    let releasedLayer: ExternalTileLayer | null = makeStubLayer(2048);
+    const releasedOmissions = new Set<'external-tile-layer'>();
+    const releasedHost = {
+      ...host,
+      scene: releasedScene,
+      getExternalTileLayer: () => releasedLayer,
+      recovery: { ...host.recovery, omissions: releasedOmissions },
+      teardown: () => { releasedLayer?.destroy(); releasedLayer = null; },
+      initOnce: async () => { releasedHost.pipeline = {} as never; releasedHost.device = { getDevice: () => ({}) } as never; },
+    };
+    const deps = { WebGPUDevice: class {} as never, ownsLifecycle: () => true };
+    const failedRes = await recoverReleasedScene(releasedHost as never, releasedHost.initGeneration, async () => false, deps);
+    assert.equal(failedRes.ok, false);
+    assert.equal(releasedLayer, null, 'teardown destroyed the external layer on failed attempt');
+    assert.ok(releasedOmissions.has('external-tile-layer'), 'omission survives failed recovery attempt');
+    const retryRes = await recoverReleasedScene(releasedHost as never, releasedHost.initGeneration, async () => true, deps);
+    assert.equal(retryRes.ok, true, `retry failed: ${JSON.stringify(retryRes)}`);
+    if (retryRes.ok) {
+      assert.ok(retryRes.omissions.includes('external-tile-layer'), 'successful retry still reports external-tile-layer omission');
+    }
   });
 });

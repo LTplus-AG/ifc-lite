@@ -70,9 +70,23 @@ export class UnboundedPrototypeRegistry {
    * registry. Returns `null` (releasing any partial reservations) on failure.
    */
   planRegisterBatch(payloads: readonly UnboundedPrototypePayload[]): PlannedPrototypeRegistration[] | null {
+    // Reject impossible batches (slice > slabCap or deduplicated batch > pool budget) before touching/evicting cached prototypes.
+    const preflightHashes = new Set<string>();
+    let batchNeeded = 0;
+    for (const payload of payloads) {
+      if (payload.vertices.byteLength === 0 || payload.indices.length === 0) return null;
+      const hKey = hashPairKey(payload.hashLo, payload.hashHi);
+      if (this.hashToKey.has(hKey) || preflightHashes.has(hKey)) continue;
+      const vbPages = pageRoundedBytes(payload.vertices.byteLength);
+      const ibPages = pageRoundedBytes(payload.indices.byteLength);
+      if (vbPages > this.pool.slabCapBytes || ibPages > this.pool.slabCapBytes) return null;
+      batchNeeded += vbPages + ibPages;
+      if (batchNeeded > this.pool.budgetBytes) return null;
+      preflightHashes.add(hKey);
+    }
+
     const plans: PlannedPrototypeRegistration[] = [];
     const batchHashes = new Set<string>();
-    let totalNeeded = 0;
     const rollback = () => {
       for (const p of plans) {
         if (p.vb) this.pool.releaseUnused(p.vb);
@@ -81,10 +95,6 @@ export class UnboundedPrototypeRegistry {
     };
 
     for (const payload of payloads) {
-      if (payload.vertices.byteLength === 0 || payload.indices.length === 0) {
-        rollback();
-        return null;
-      }
       const hKey = hashPairKey(payload.hashLo, payload.hashHi);
       const existingKey = this.hashToKey.get(hKey);
       if (existingKey !== undefined || batchHashes.has(hKey)) {
@@ -92,13 +102,12 @@ export class UnboundedPrototypeRegistry {
         continue;
       }
       const idxBytes = new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength);
-      totalNeeded += pageRoundedBytes(payload.vertices.byteLength) + pageRoundedBytes(idxBytes.byteLength);
       const vb = this.pool.allocate(payload.vertices.byteLength);
       const ib = vb ? this.pool.allocate(idxBytes.byteLength) : null;
       if (!vb || !ib) {
         if (vb) this.pool.releaseUnused(vb);
         rollback();
-        this.retireUnusedForBytes(totalNeeded);
+        this.retireUnusedForBytes(batchNeeded);
         return null;
       }
       batchHashes.add(hKey);
@@ -153,6 +162,11 @@ export class UnboundedPrototypeRegistry {
     if (!plan) return null;
     const [key] = this.commitPlannedBatch(plan, frameCounter, false);
     return key ?? null;
+  }
+
+  /** Release an uncommitted prototype slice on upload rollback. */
+  releaseUnusedSlice(slice: GpuPageSlice): void {
+    this.pool.releaseUnused(slice);
   }
 
   addRef(protoKey: number, frameCounter: number): void {

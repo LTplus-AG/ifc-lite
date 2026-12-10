@@ -13,13 +13,11 @@ import {
   packUnboundedClipUniforms,
   UNBOUNDED_UNIFORM_BYTES,
   UNBOUNDED_UNIFORM_STRIDE,
-  type VisibilityFilterState,
 } from './unbounded-clip.js';
 import type { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import type { UnboundedPipelines } from './unbounded-pipelines.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
-import { patchTileVisibilityGpu } from './unbounded-tile-upload.js';
 
 export interface UniformRingState {
   buf: GPUBuffer | null;
@@ -35,6 +33,7 @@ export function isTileUploadComplete(
   protoPool: UnboundedGpuPagePool,
   prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
 ): boolean {
+  if (tile.productBufferPending) return false;
   for (const p of tile.opaquePages) {
     if (tilePool.hasPendingUpload(p.vb) || tilePool.hasPendingUpload(p.ib)) return false;
   }
@@ -112,6 +111,22 @@ export function beginUnboundedRenderPass(input: ExternalTileEncodeInput): GPURen
   });
 }
 
+function tileCameraDepthKey(
+  tile: ResidentUnboundedTile,
+  eye: readonly [number, number, number],
+  vp: Float32Array,
+): { ndcZ: number; distSq: number } {
+  const cx = (tile.boundsMin[0] + tile.boundsMax[0]) * 0.5 - eye[0];
+  const cy = (tile.boundsMin[1] + tile.boundsMax[1]) * 0.5 - eye[1];
+  const cz = (tile.boundsMin[2] + tile.boundsMax[2]) * 0.5 - eye[2];
+  const distSq = cx * cx + cy * cy + cz * cz;
+  const zClip = vp[2]! * cx + vp[6]! * cy + vp[10]! * cz + vp[14]!;
+  const wClip = vp[3]! * cx + vp[7]! * cy + vp[11]! * cz + vp[15]!;
+  // Reverse-Z: smaller NDC z is farther from camera; sorting ascending draws back-to-front in both perspective & ortho.
+  const ndcZ = wClip > 1e-6 ? zClip / wClip : -distSq;
+  return { ndcZ, distSq };
+}
+
 export function recordUnboundedPassDraws(
   pass: GPURenderPassEncoder,
   pipes: UnboundedPipelines,
@@ -122,6 +137,8 @@ export function recordUnboundedPassDraws(
   uniformOnlyBg: GPUBindGroup | null,
   getTileFlatBg: (tile: ResidentUnboundedTile) => GPUBindGroup,
   stage: 'all' | 'opaque' | 'transparent' = 'all',
+  eye?: readonly [number, number, number],
+  vp?: Float32Array,
 ): { drawCalls: number; triangles: number } {
   let drawCalls = 0;
   let triangles = 0;
@@ -164,9 +181,14 @@ export function recordUnboundedPassDraws(
     }
   }
   if (stage !== 'opaque') {
+    const transTiles = drawableTiles
+      .filter(({ tile }) => Boolean(tile.productBuffer) && tile.transparentPages.length > 0)
+      .map((entry) => ({ ...entry, depth: eye && vp ? tileCameraDepthKey(entry.tile, eye, vp) : { ndcZ: 0, distSq: 0 } }));
+    if (eye && vp && transTiles.length > 1) {
+      transTiles.sort((a, b) => (a.depth.ndcZ - b.depth.ndcZ) || (b.depth.distSq - a.depth.distSq) || (a.tile.tileId - b.tile.tileId));
+    }
     pass.setPipeline(pipes.flatTransparent);
-    for (const { tile, slot } of drawableTiles) {
-      if (!tile.productBuffer || tile.transparentPages.length === 0) continue;
+    for (const { tile, slot } of transTiles) {
       pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
       for (const p of tile.transparentPages) {
         pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
@@ -185,13 +207,10 @@ export function encodeUnboundedTileFrame(opts: {
   input: ExternalTileEncodeInput;
   pipes: UnboundedPipelines;
   uniforms: UniformRingState;
-  tilePool: UnboundedGpuPagePool;
   prototypes: ReadonlyMap<number, SharedPrototypeGpu>;
   hlodBoxes: UnboundedHlodBoxes;
   hlodDrawn: number;
   readyTiles: readonly ResidentUnboundedTile[];
-  gpuVis: VisibilityFilterState;
-  gpuVisVersion: number;
   frameCounter: number;
   scratch: Float32Array;
   scratchU32: Uint32Array;
@@ -214,7 +233,6 @@ export function encodeUnboundedTileFrame(opts: {
   }
   const drawableTiles: Array<{ tile: ResidentUnboundedTile; slot: number }> = [];
   for (const tile of readyTiles) {
-    patchTileVisibilityGpu(device, opts.tilePool, tile, opts.gpuVis, opts.gpuVisVersion);
     scratch.fill(0);
     scratch.set(vp, 0);
     if (!tryPackRteDrawableDelta(tile.originYup, eye, scratch, 16)) continue;
@@ -230,7 +248,7 @@ export function encodeUnboundedTileFrame(opts: {
   const drawn = recordUnboundedPassDraws(
     pass, pipes, drawableTiles, opts.prototypes, opts.hlodBoxes, hlodValid,
     uniforms.uniformOnlyBg, (tile) => getOrCreateTileFlatBg(device, tile, uBuf, pipes.flatLayout, uniforms.epoch),
-    stage,
+    stage, eye, vp,
   );
   pass.end();
   return drawn;

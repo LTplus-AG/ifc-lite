@@ -3,20 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Atomic two-phase tile geometry/instance/product-buffer upload and O(tile)
- * visibility buffer patching helpers for `UnboundedTileLayer`.
+ * Atomic two-phase tile geometry/instance/product-buffer upload, WebGPU error-scope
+ * verification, resource release, and O(tile) visibility patching for `UnboundedTileLayer`.
  */
 
-import {
-  computeEntityVisFlags,
-  type VisibilityFilterState,
-} from './unbounded-clip.js';
+import { type VisibilityFilterState } from './unbounded-clip.js';
 import { pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import {
   UNBOUNDED_INSTANCE_STRIDE,
   UNBOUNDED_PRODUCT_ENTRY_BYTES,
 } from './unbounded-pipelines.js';
 import { hashPairKey, type UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
+import { buildInstanceFlags, buildProductTable } from './unbounded-tile-residency.js';
 import type {
   ResidentFlatPageGpu,
   ResidentInstancedGroupGpu,
@@ -26,52 +24,6 @@ import type {
 } from './unbounded-tile-types.js';
 
 export type { VisibilityFilterState };
-
-export function buildProductTable(
-  ids: Uint32Array,
-  colors: Uint32Array,
-  vis: VisibilityFilterState,
-): Uint32Array {
-  const out = new Uint32Array(ids.length * 4);
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i]! >>> 0;
-    const base = i * 4;
-    out[base] = id;
-    out[base + 1] = (colors[i] ?? 0xffffffff) >>> 0;
-    out[base + 2] = computeEntityVisFlags(id, vis.hiddenIds, vis.isolatedIds, vis.selectedIds, vis.sectionExcludedIds);
-  }
-  return out;
-}
-
-export function buildInstanceFlags(
-  ids: Uint32Array,
-  vis: VisibilityFilterState,
-): Uint32Array {
-  const out = new Uint32Array(ids.length);
-  for (let i = 0; i < ids.length; i++) {
-    out[i] = computeEntityVisFlags(ids[i]! >>> 0, vis.hiddenIds, vis.isolatedIds, vis.selectedIds, vis.sectionExcludedIds);
-  }
-  return out;
-}
-
-export function patchTileVisibilityGpu(
-  device: GPUDevice,
-  tilePool: UnboundedGpuPagePool,
-  tile: ResidentUnboundedTile,
-  vis: VisibilityFilterState,
-  version: number,
-): void {
-  if (tile.appliedVisVersion === version) return;
-  if (tile.productBuffer && tile.productCount > 0) {
-    const prodTable = buildProductTable(tile.productIds, tile.productColors, vis);
-    device.queue.writeBuffer(tile.productBuffer, 0, prodTable);
-  }
-  for (const grp of tile.instancedGroups) {
-    const flags = buildInstanceFlags(grp.expressIds, vis);
-    tilePool.upload(grp.instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
-  }
-  tile.appliedVisVersion = version;
-}
 
 export interface TileUploadContext {
   device: GPUDevice;
@@ -85,34 +37,60 @@ export interface TileUploadContext {
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
+export interface UploadedTileResult {
+  tile: ResidentUnboundedTile;
+  productBufferBytes: number;
+  /** Non-null when WebGPU error scopes are verifying the newly allocated product buffer asynchronously. */
+  productBufferVerify: Promise<boolean> | null;
+}
+
+type PreflightGroupTarget =
+  | { kind: 'existing'; key: number }
+  | { kind: 'incomingHash'; hashLo: number; hashHi: number };
+
+interface PreflightProtoResolution {
+  pinnedExisting: number[];
+  groupTargets: PreflightGroupTarget[];
+}
+
 /**
- * Pre-validate that every non-empty instance group can resolve against resident
- * or incoming prototypes, returning existing resident protoKeys that must stay
- * pinned across incoming prototype registration & high-water reclamation.
+ * Pre-validate that every active instance group resolves deterministically against
+ * resident or incoming prototypes, returning BOTH pinned resident keys AND the exact
+ * resolved identity for each active group so Phase 2 never re-runs raw-key fallback
+ * after `commitPlannedBatch` allocates new prototype keys.
  */
-function resolveReferencedExistingProtos(
+function resolvePreflightProtos(
   payload: UnboundedTilePayload,
+  activeGroups: ReadonlyArray<{ grp: UnboundedInstancedGroupPayload; count: number }>,
   protos: UnboundedPrototypeRegistry,
-): number[] | null {
-  const incomingByHash = new Set<string>();
-  const incomingRepHash = new Map<number, string | null>();
+): PreflightProtoResolution | null {
+  const incomingByHash = new Map<string, { hashLo: number; hashHi: number }>();
+  const incomingRepHash = new Map<number, { hashLo: number; hashHi: number } | null>();
   for (const p of payload.prototypes) {
     if (p.vertices.byteLength === 0 || p.indices.length === 0) return null;
     const hk = hashPairKey(p.hashLo, p.hashHi);
-    incomingByHash.add(hk);
+    const pair = { hashLo: p.hashLo >>> 0, hashHi: p.hashHi >>> 0 };
+    incomingByHash.set(hk, pair);
     const prev = incomingRepHash.get(p.repMapId);
-    if (prev === undefined) incomingRepHash.set(p.repMapId, hk);
-    else if (prev !== hk) incomingRepHash.set(p.repMapId, null);
+    if (prev === undefined) incomingRepHash.set(p.repMapId, pair);
+    else if (prev !== null && hashPairKey(prev.hashLo, prev.hashHi) !== hk) incomingRepHash.set(p.repMapId, null);
   }
   const pinnedExisting = new Set<number>();
-  for (const grp of payload.instancedGroups) {
-    if (grp.instances.byteLength === 0) continue;
+  const groupTargets: PreflightGroupTarget[] = [];
+  for (const { grp } of activeGroups) {
     if (grp.hashLo !== undefined && grp.hashHi !== undefined) {
       const existing = protos.getKeyByHash(grp.hashLo, grp.hashHi);
-      if (existing !== undefined) { pinnedExisting.add(existing); continue; }
-      if (!incomingByHash.has(hashPairKey(grp.hashLo, grp.hashHi))) return null;
+      if (existing !== undefined) {
+        pinnedExisting.add(existing);
+        groupTargets.push({ kind: 'existing', key: existing });
+      } else {
+        const inc = incomingByHash.get(hashPairKey(grp.hashLo, grp.hashHi));
+        if (!inc) return null;
+        groupTargets.push({ kind: 'incomingHash', hashLo: inc.hashLo, hashHi: inc.hashHi });
+      }
     } else if (protos.map.has(grp.protoKey)) {
       pinnedExisting.add(grp.protoKey);
+      groupTargets.push({ kind: 'existing', key: grp.protoKey });
     } else {
       const existingKey = protos.getUniqueKeyByRepMap(grp.repMapId);
       const existingAmbiguous = protos.hasRepMap(grp.repMapId) && existingKey === undefined;
@@ -121,22 +99,85 @@ function resolveReferencedExistingProtos(
       if (inc === null) return null;
       if (existingKey !== undefined && inc !== undefined) {
         const ep = protos.map.get(existingKey);
-        if (!ep || hashPairKey(ep.hashLo, ep.hashHi) !== inc) return null;
+        if (!ep || hashPairKey(ep.hashLo, ep.hashHi) !== hashPairKey(inc.hashLo, inc.hashHi)) return null;
         pinnedExisting.add(existingKey);
+        groupTargets.push({ kind: 'existing', key: existingKey });
       } else if (existingKey !== undefined) {
         pinnedExisting.add(existingKey);
-      } else if (inc === undefined) {
+        groupTargets.push({ kind: 'existing', key: existingKey });
+      } else if (inc !== undefined) {
+        groupTargets.push({ kind: 'incomingHash', hashLo: inc.hashLo, hashHi: inc.hashHi });
+      } else {
         return null;
       }
     }
   }
-  return Array.from(pinnedExisting);
+  return { pinnedExisting: Array.from(pinnedExisting), groupTargets };
+}
+
+function estimateTilePoolBytes(
+  payload: UnboundedTilePayload,
+  activeGroups: ReadonlyArray<{ grp: UnboundedInstancedGroupPayload; count: number }>,
+  slabCapBytes: number,
+  budgetBytes: number,
+): number | null {
+  let total = 0;
+  for (const pg of [...payload.opaquePages, ...payload.transparentPages]) {
+    if (pg.vertices.byteLength === 0) continue;
+    const vb = pageRoundedBytes(pg.vertices.byteLength);
+    const ib = pageRoundedBytes(pg.indices.byteLength);
+    if (vb > slabCapBytes || ib > slabCapBytes) return null;
+    total += vb + ib;
+  }
+  for (const { grp, count } of activeGroups) {
+    const ib = pageRoundedBytes(grp.instances.byteLength);
+    const fl = pageRoundedBytes(count * 4);
+    if (ib > slabCapBytes || fl > slabCapBytes) return null;
+    total += ib + fl;
+  }
+  return total <= budgetBytes ? total : null;
+}
+
+function createVerifiedProductBuffer(
+  device: GPUDevice,
+  tileId: number,
+  neededProdBytes: number,
+  prodTable: Uint32Array<ArrayBuffer>,
+): { buffer: GPUBuffer; verify: Promise<boolean> | null } | null {
+  const hasScopes = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
+  if (hasScopes) {
+    device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('validation');
+  }
+  let buffer: GPUBuffer | null = null;
+  let threw = false;
+  try {
+    buffer = device.createBuffer({
+      label: `unbounded-prod-${tileId}`,
+      size: neededProdBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buffer, 0, prodTable);
+  } catch {
+    threw = true;
+    buffer?.destroy();
+    buffer = null;
+  }
+  if (!hasScopes) return buffer ? { buffer, verify: null } : null;
+  const valErrP = device.popErrorScope().catch(() => ({ message: 'validation scope failed' }));
+  const oomErrP = device.popErrorScope().catch(() => ({ message: 'oom scope failed' }));
+  if (threw || !buffer) {
+    void Promise.all([valErrP, oomErrP]);
+    return null;
+  }
+  const verify = Promise.all([valErrP, oomErrP]).then(([valErr, oomErr]) => valErr === null && oomErr === null);
+  return { buffer, verify };
 }
 
 export function uploadTileToGpu(
   payload: UnboundedTilePayload,
   ctx: TileUploadContext,
-): { tile: ResidentUnboundedTile; productBufferBytes: number } | null {
+): UploadedTileResult | null {
   if (payload.productIds.length !== payload.productColors.length) {
     throw new RangeError(
       `uploadTile: productIds (${payload.productIds.length}) and productColors (${payload.productColors.length}) length mismatch`,
@@ -154,18 +195,23 @@ export function uploadTileToGpu(
     activeGroups.push({ grp, count: grp.instances.byteLength / UNBOUNDED_INSTANCE_STRIDE });
   }
 
-  // Phase 0b: Product storage residency budget (live + retiring) BEFORE any pool or prototype allocation.
+  // Phase 0b: Impossible-size rejection (no eviction) + residency budget check.
   const neededProdBytes = payload.productIds.length > 0
     ? Math.max(UNBOUNDED_PRODUCT_ENTRY_BYTES, payload.productIds.length * UNBOUNDED_PRODUCT_ENTRY_BYTES)
     : 0;
+  if (neededProdBytes > ctx.productBudgetBytes) return null;
+  const neededPoolBytes = estimateTilePoolBytes(
+    payload, activeGroups, ctx.tilePool.slabCapBytes, ctx.tilePool.budgetBytes,
+  );
+  if (neededPoolBytes === null) return null;
   if (neededProdBytes > 0 && ctx.currentProductBytes + neededProdBytes > ctx.productBudgetBytes) {
     ctx.requestEviction(0, neededProdBytes, payload.tileId);
     return null;
   }
 
-  // Phase 1a: Verify every instance group resolves against resident + incoming prototypes.
-  const referencedExisting = resolveReferencedExistingProtos(payload, ctx.protos);
-  if (!referencedExisting) return null;
+  // Phase 1a: Resolve exact prototype identities for every active instance group BEFORE committing.
+  const preflight = resolvePreflightProtos(payload, activeGroups, ctx.protos);
+  if (!preflight) return null;
 
   // Phase 1b: Reserve ALL tile GPU page slices atomically BEFORE any prototype registration or GPU writes.
   const claimed: GpuPageSlice[] = [];
@@ -174,24 +220,9 @@ export function uploadTileToGpu(
     if (slice) claimed.push(slice);
     return slice;
   };
-  const estimatePoolBytes = (): number => {
-    let total = 0;
-    for (const pg of [...payload.opaquePages, ...payload.transparentPages]) {
-      if (pg.vertices.byteLength > 0) {
-        total += pageRoundedBytes(pg.vertices.byteLength) + pageRoundedBytes(pg.indices.byteLength);
-      }
-    }
-    for (const { grp, count } of activeGroups) {
-      total += pageRoundedBytes(grp.instances.byteLength) + pageRoundedBytes(count * 4);
-    }
-    return total;
-  };
   const rollbackUnused = (requestTileEviction: boolean) => {
     for (const s of claimed) ctx.tilePool.releaseUnused(s);
-    if (requestTileEviction) {
-      const needed = estimatePoolBytes();
-      if (needed > 0) ctx.requestEviction(needed, 0, payload.tileId);
-    }
+    if (requestTileEviction && neededPoolBytes > 0) ctx.requestEviction(neededPoolBytes, 0, payload.tileId);
   };
 
   interface PlannedFlatPage { vertices: Uint8Array; idxBytes: Uint8Array; indexCount: number; vb: GpuPageSlice; ib: GpuPageSlice }
@@ -212,24 +243,50 @@ export function uploadTileToGpu(
   const plannedTransparent = plannedOpaque ? planPages(payload.transparentPages) : null;
   if (!plannedOpaque || !plannedTransparent) { rollbackUnused(true); return null; }
 
-  interface PlannedInstGroup { grp: UnboundedInstancedGroupPayload; count: number; ibSlice: GpuPageSlice; instFlagsSlice: GpuPageSlice }
+  interface PlannedInstGroup {
+    grp: UnboundedInstancedGroupPayload;
+    target: PreflightGroupTarget;
+    count: number;
+    ibSlice: GpuPageSlice;
+    instFlagsSlice: GpuPageSlice;
+  }
   const plannedInst: PlannedInstGroup[] = [];
-  for (const { grp, count } of activeGroups) {
+  for (let i = 0; i < activeGroups.length; i++) {
+    const { grp, count } = activeGroups[i]!;
     const ibSlice = alloc(grp.instances.byteLength);
     const instFlagsSlice = ibSlice ? alloc(count * 4) : null;
     if (!ibSlice || !instFlagsSlice) { rollbackUnused(true); return null; }
-    plannedInst.push({ grp, count, ibSlice, instFlagsSlice });
+    plannedInst.push({ grp, target: preflight.groupTargets[i]!, count, ibSlice, instFlagsSlice });
   }
 
-  // Phase 1c: Pin referenced resident prototypes so incoming registration / high-water
-  // reclamation cannot evict a prototype this tile depends on, then reserve protoPool slices.
-  for (const ek of referencedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
+  // Phase 1c: Pin referenced resident prototypes, then reserve protoPool slices.
+  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
   let pinnedProtoKeys: number[] = [];
   try {
     const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
     if (!plannedProtos) { rollbackUnused(false); return null; }
 
-    // Phase 2: Every budget & slice is reserved — commit prototypes, GPU writes, and product storage buffer.
+    // Allocate & initialize productBuffer BEFORE writing tile slices so synchronous createBuffer failure rolls back cleanly.
+    const productIds = new Uint32Array(payload.productIds);
+    const productColors = new Uint32Array(payload.productColors);
+    let productBuffer: GPUBuffer | null = null;
+    let productBufferVerify: Promise<boolean> | null = null;
+    if (productIds.length > 0) {
+      const prodTable = buildProductTable(productIds, productColors, ctx.vis) as Uint32Array<ArrayBuffer>;
+      const created = createVerifiedProductBuffer(ctx.device, payload.tileId, neededProdBytes, prodTable);
+      if (!created) {
+        for (const p of plannedProtos) {
+          if (p.vb) ctx.protos.releaseUnusedSlice(p.vb);
+          if (p.ib) ctx.protos.releaseUnusedSlice(p.ib);
+        }
+        rollbackUnused(false);
+        return null;
+      }
+      productBuffer = created.buffer;
+      productBufferVerify = created.verify;
+    }
+
+    // Phase 2: Commit prototypes, GPU writes, and bound instance groups.
     pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
     const commitPages = (planned: PlannedFlatPage[]): ResidentFlatPageGpu[] => planned.map((p) => {
       ctx.tilePool.upload(p.vb, p.vertices);
@@ -239,30 +296,15 @@ export function uploadTileToGpu(
     const opaquePages = commitPages(plannedOpaque);
     const transparentPages = commitPages(plannedTransparent);
 
-    const productIds = new Uint32Array(payload.productIds);
-    const productColors = new Uint32Array(payload.productColors);
-    let productBuffer: GPUBuffer | null = null;
-    if (productIds.length > 0) {
-      const prodTable = buildProductTable(productIds, productColors, ctx.vis);
-      productBuffer = ctx.device.createBuffer({
-        label: `unbounded-prod-${payload.tileId}`,
-        size: neededProdBytes,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
-      ctx.device.queue.writeBuffer(productBuffer, 0, prodTable);
-    }
-
     const instancedGroups: ResidentInstancedGroupGpu[] = [];
     let instTriangles = 0;
-    for (const { grp, count, ibSlice, instFlagsSlice } of plannedInst) {
-      const protoKey = grp.hashLo !== undefined && grp.hashHi !== undefined
-        ? ctx.protos.getKeyByHash(grp.hashLo, grp.hashHi)
-        : ctx.protos.map.has(grp.protoKey)
-          ? grp.protoKey
-          : ctx.protos.getUniqueKeyByRepMap(grp.repMapId);
+    for (const { grp, target, count, ibSlice, instFlagsSlice } of plannedInst) {
+      const protoKey = target.kind === 'existing'
+        ? target.key
+        : ctx.protos.getKeyByHash(target.hashLo, target.hashHi);
       const proto = protoKey !== undefined ? ctx.protos.map.get(protoKey) : undefined;
       if (!proto || protoKey === undefined) {
-        throw new Error(`uploadTile: pinned prototype missing for repMap ${grp.repMapId}`);
+        throw new Error(`uploadTile: preflight prototype missing for repMap ${grp.repMapId}`);
       }
       const expressIds = new Uint32Array(count);
       const dv = new DataView(grp.instances.buffer, grp.instances.byteOffset, grp.instances.byteLength);
@@ -271,9 +313,7 @@ export function uploadTileToGpu(
       ctx.tilePool.upload(ibSlice, grp.instances);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
       ctx.protos.addRef(protoKey, ctx.frameCounter);
-      instancedGroups.push({
-        protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count,
-      });
+      instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count });
       instTriangles += count * proto.triangles;
     }
 
@@ -282,6 +322,7 @@ export function uploadTileToGpu(
     for (const s of claimed) gpuBytes += s.byteLength;
     return {
       productBufferBytes,
+      productBufferVerify,
       tile: {
         tileId: payload.tileId,
         originYup: payload.originYup,
@@ -300,10 +341,11 @@ export function uploadTileToGpu(
         gpuBytes,
         lastUsedFrame: ctx.frameCounter,
         appliedVisVersion: ctx.visibilityVersion,
+        productBufferPending: productBufferVerify !== null,
       },
     };
   } finally {
     for (const pk of pinnedProtoKeys) ctx.protos.releaseRef(pk);
-    for (const ek of referencedExisting) ctx.protos.releaseRef(ek);
+    for (const ek of preflight.pinnedExisting) ctx.protos.releaseRef(ek);
   }
 }

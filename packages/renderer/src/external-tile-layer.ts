@@ -92,8 +92,12 @@ export interface ExternalPickRectReadback {
 
 export interface ExternalPickRectPrePass {
   readonly consumed: boolean;
+  /** True only when `encode()` actually rasterized external depth into the shared target. */
+  readonly wroteDepth?: boolean;
   /** Set when external tile state changed or was destroyed mid-readback so callers retry instead of merging a half-occluded frame. */
   readonly stale?: boolean;
+  /** Optional CPU occlusion filter used by the `!plan` bounding-box pick route when native depth was not rasterized. */
+  setOccluder?(fn: ((px: number, py: number, width: number, height: number, worldXYZ: { x: number; y: number; z: number }) => boolean) | null): void;
   encode(
     encoder: GPUCommandEncoder,
     depthView: GPUTextureView,
@@ -105,24 +109,13 @@ export interface ExternalPickRectPrePass {
 }
 
 export interface ExternalTileLayer {
-  /**
-   * Set to `true` when `encode()` honors `input.stage` (`'opaque'` vs `'transparent'`).
-   * Layers that omit this flag are invoked once per frame with `stage: 'all'` so layers
-   * that ignore `stage` are never double-drawn when native transparent geometry is present.
-   */
+  /** Set to `true` when `encode()` honors `input.stage` (`'opaque'` vs `'transparent'`). */
   readonly supportsStageSplit?: boolean;
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
-  /**
-   * Optional rectangle marquee pick returning globally unique federated IDs
-   * (`localId + idOffset`), matching `Renderer.pickRect` / `PickingManager.pickRect`.
-   */
+  /** Optional rectangle marquee pick returning globally unique federated IDs (`localId + idOffset`). */
   pickRect?(input: ExternalTilePickRectInput): Promise<Set<number>>;
-  /**
-   * Optional shared-depth rectangle pick hook that draws external tiles into
-   * the native `Picker`'s `depth32float` target before native draws so occluded
-   * tiles behind native geometry (and vice versa) are excluded per pixel.
-   */
+  /** Optional shared-depth rectangle pick hook drawing external tiles into `Picker`'s depth target. */
   preparePickRectPass?(
     input: Omit<ExternalTilePickRectInput, 'x0' | 'y0' | 'x1' | 'y1' | 'width' | 'height'>,
   ): Promise<ExternalPickRectPrePass | null>;
@@ -185,14 +178,14 @@ export function spliceExternalOpaqueBeforeTransparent(
     layer, device, encoder, colorView, undefined, pipeline,
     colorFormat, canvas, camera, frame, clip, options, 'opaque',
   ).drawCalls;
+  const hasStencil = pipeline.getDepthFormat().includes('stencil');
   const resumed = pipeline.visibility.resume(encoder, {
     colorAttachments: colorAttachments.map((att) => ({ ...att, loadOp: 'load' as const })),
     depthStencilAttachment: {
       view: pipeline.getDepthTextureView(),
       depthLoadOp: 'load',
       depthStoreOp: 'store',
-      stencilLoadOp: 'load',
-      stencilStoreOp: 'discard',
+      ...(hasStencil ? { stencilLoadOp: 'load' as const, stencilStoreOp: 'discard' as const } : {}),
     },
   });
   resumed.setPipeline(boundPipeline);
@@ -234,26 +227,30 @@ export function mergePickRectSamples(
   return ids;
 }
 
-function finiteDistanceSq(
+function finiteDepthMetric(
   point: { x: number; y: number; z: number } | undefined,
   eye: { x: number; y: number; z: number },
+  viewDir?: { x: number; y: number; z: number } | null,
 ): number | null {
   if (!point) return null;
   const dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
-  const d2 = dx * dx + dy * dy + dz * dz;
-  return Number.isFinite(d2) ? d2 : null;
+  const d = viewDir
+    ? dx * viewDir.x + dy * viewDir.y + dz * viewDir.z
+    : dx * dx + dy * dy + dz * dz;
+  return Number.isFinite(d) ? d : null;
 }
 
-/** Return whichever pick hit lies nearer to the camera eye position. */
+/** Return whichever pick hit lies nearer along the camera view direction (or radially if no direction is supplied). */
 export function chooseCloserPick(
   extHit: PickResult | null,
   nativeHit: PickResult | null,
   cameraPos: { x: number; y: number; z: number },
+  viewDir?: { x: number; y: number; z: number } | null,
 ): PickResult | null {
   if (!extHit) return nativeHit;
   if (!nativeHit) return extHit;
-  const dExt = finiteDistanceSq(extHit.worldXYZ, cameraPos);
-  const dNat = finiteDistanceSq(nativeHit.worldXYZ, cameraPos);
+  const dExt = finiteDepthMetric(extHit.worldXYZ, cameraPos, viewDir);
+  const dNat = finiteDepthMetric(nativeHit.worldXYZ, cameraPos, viewDir);
   if (dExt !== null && dNat !== null) return dNat < dExt ? nativeHit : extHit;
   if (dNat !== null) return nativeHit;
   return extHit;
@@ -304,11 +301,21 @@ export async function pickWithExternalTileLayer(
   if (options?.isStreaming) return null;
   const pos = camera.getPosition();
   const eye = { x: pos.x, y: pos.y, z: pos.z };
+  const target = camera.getTarget();
+  const vx = target.x - pos.x, vy = target.y - pos.y, vz = target.z - pos.z;
+  const vLen = Math.hypot(vx, vy, vz);
+  const viewDir = vLen > 1e-9 ? { x: vx / vLen, y: vy / vLen, z: vz / vLen } : null;
+  const invalidationEpoch = pointRteInvalidationEpoch(camera);
+  const snapshot = isPointRteFrameAvailable(camera) ? capturePointRteSnapshot(camera) : null;
   const [extHit, nativeHit] = await Promise.all([
     pickExternalTileLayer(layer, device, canvas, camera, x, y, clip, options, isLayerActive),
     pickNative(),
   ]);
-  return chooseCloserPick(extHit, nativeHit, eye);
+  if (snapshot && (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot))) {
+    return null;
+  }
+  const effectiveExt = !isLayerActive || isLayerActive() ? extHit : null;
+  return chooseCloserPick(effectiveExt, nativeHit, eye, viewDir);
 }
 
 /**

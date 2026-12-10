@@ -91,6 +91,7 @@ export class UnboundedGpuPagePool {
   get usedBytes(): number { return this.livePayloadBytes; }
   get retiringBytes(): number { return this.retiringPayloadBytes; }
   get budgetBytes(): number { return this.maxBytes; }
+  get slabCapBytes(): number { return this.slabMaxBytes; }
   get pendingUploadBytes(): number { return this.inFlightUploadBytes; }
   get queuedUploadBytes(): number { return this.deferredUploadBytes; }
   /** True while `slice` still has queued chunks not yet written via `queue.writeBuffer`. */
@@ -128,6 +129,12 @@ export class UnboundedGpuPagePool {
     this.slabs.push({ buffer, pages: slabPages, state: new Uint8Array(slabPages) });
     this.allocatedBytes += bytes;
     return this.claim(slabIndex, 0, pagesNeeded, aligned);
+  }
+
+  /** Cancel any stale queued writes for `slice` and upload a full replacement payload. */
+  replaceSliceUpload(slice: GpuPageSlice, data: Uint8Array): void {
+    this.cancelQueuedForSlice(slice);
+    this.upload(slice, data, 0);
   }
 
   /**

@@ -37,7 +37,7 @@ export async function columnsToParquet(
         const arrow = await import('apache-arrow');
 
         // Build Arrow vectors from column data
-        const vectors: Record<string, ReturnType<typeof arrow.vectorFromArray>> = {};
+        const vectors: Record<string, InstanceType<typeof arrow.Vector>> = {};
 
         for (const [name, data] of Object.entries(columns)) {
             if (data.length === 0) {

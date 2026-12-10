@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { colorTransferWgsl } from './shaders/color-transfer.wgsl.js';
+
 /**
  * Opt-in HDR resolve pass for the WebGPU raster viewer (#12435).
  *
  * Resolves the single-sample `rgba16float` scene colour target onto the SDR
- * canvas. Defaults to `'none'` at `0 EV` (exact passthrough of the existing
- * display-encoded shading pipeline from #12446), and supports opt-in exposure
- * and filmic tone mapping (`'aces'` / `'agx'`) for HDR scene lighting without
- * adding extra render targets or passes.
+ * canvas. The input is scene-linear. By default, the resolve applies the SDR
+ * highlight roll-off and sRGB encoding at 0 EV. ACES and AgX replace the
+ * highlight roll-off when explicitly selected.
  */
 
 export type RasterToneMapping = 'none' | 'aces' | 'agx';
@@ -18,6 +19,12 @@ export interface RasterResolveOptions {
   toneMapping?: RasterToneMapping;
   /** Exposure adjustment in photographic stops (`2^exposureEv`), clamped to [-8, 8]. */
   exposureEv?: number;
+}
+
+/** Convert the public display-encoded clear colour for the linear scene attachment. */
+function linearRasterClearColor(color: GPUColorDict): GPUColorDict {
+  const linear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  return { r: linear(color.r), g: linear(color.g), b: linear(color.b), a: color.a };
 }
 
 const TONE_MAP_MODE: Readonly<Record<RasterToneMapping, number>> = {
@@ -99,6 +106,7 @@ export function packRasterResolveUniforms(options: RasterResolveOptions = {}): F
 }
 
 export const RASTER_RESOLVE_SHADER = `
+  ${colorTransferWgsl}
   struct ResolveParams {
     mode: f32,
     exposure: f32,
@@ -146,20 +154,24 @@ export const RASTER_RESOLVE_SHADER = `
     let texel = textureLoad(scene, vec2i(pixel.xy), 0);
     let exposed = texel.rgb * params.exposure;
     if (params.mode < 0.5) {
-      return vec4f(exposed, texel.a);
+      return vec4f(linearToSrgb(clamp(neutralCompress(exposed), vec3f(0.0), vec3f(1.0))), texel.a);
     }
     if (params.mode < 1.5) {
-      return vec4f(aces(exposed), texel.a);
+      return vec4f(linearToSrgb(aces(exposed)), texel.a);
     }
-    return vec4f(agx(exposed), texel.a);
+    return vec4f(linearToSrgb(agx(exposed)), texel.a);
   }
 `;
 
 /**
  * Single-sample floating-point scene colour target and SDR resolve pass.
- * Defaults to exact passthrough (`toneMapping: 'none'`, `exposureEv: 0`).
+ * Defaults to SDR highlight roll-off at 0 EV, followed by sRGB encoding.
  */
 export class RasterResolve {
+  clearColor(color: GPUColorDict): GPUColorDict {
+    return linearRasterClearColor(color);
+  }
+
   private readonly pipeline: GPURenderPipeline;
   private readonly uniformBuffer: GPUBuffer;
   private target: { texture: GPUTexture; view: GPUTextureView; binding: GPUBindGroup } | null = null;

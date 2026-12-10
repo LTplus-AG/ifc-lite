@@ -6,7 +6,7 @@
   "description": "Session-bound hosted Dropbox and Microsoft read gateway",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "test": "vitest run",
     "start": "node dist/bin.js",
     "dev": "tsx src/bin.ts"

@@ -60,36 +60,11 @@ impl IfcAPI {
     /// Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
     /// records whose `expressId` appears in `wanted_ids` directly into the
     /// active `SparseSource` arena. Returns the actual newly installed record
-    /// count (0 if no sparse session is active).
+    /// count, or throws if no sparse session is active (`sparseBegin` not called).
     #[wasm_bindgen(js_name = sparseInstallFiltered)]
-    pub fn sparse_install_filtered(&self, chunk: &[u8], wanted_ids: &[u32]) -> u32 {
-        if wanted_ids.is_empty() || chunk.is_empty() {
-            return 0;
-        }
-        self.with_sparse(|session| {
-            let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
-                Cow::Borrowed(wanted_ids)
-            } else {
-                let mut copy = wanted_ids.to_vec();
-                copy.sort_unstable();
-                copy.dedup();
-                Cow::Owned(copy)
-            };
-            let mut triples: Vec<(u32, usize, usize)> = Vec::new();
-            let mut scanner = EntityScanner::new_at(chunk, 0);
-            while let Some((id, _kw, start, end)) = scanner.next_entity() {
-                if sorted.binary_search(&id).is_ok() {
-                    triples.push((id, start, end.saturating_sub(start)));
-                }
-            }
-            if triples.is_empty() {
-                return 0;
-            }
-            let before = session.source.stats().installed_records_total;
-            session.source.install(&triples, chunk);
-            (session.source.stats().installed_records_total - before) as u32
-        })
-        .unwrap_or(0)
+    pub fn sparse_install_filtered(&self, chunk: &[u8], wanted_ids: &[u32]) -> Result<u32, JsValue> {
+        self.sparse_install_filtered_raw(chunk, wanted_ids)
+            .map_err(JsValue::from_str)
     }
 
     /// Mesh one leaf tile (or sub-batch of `<= 256` products) from the active
@@ -119,6 +94,40 @@ impl IfcAPI {
 }
 
 impl IfcAPI {
+    pub(super) fn sparse_install_filtered_raw(
+        &self,
+        chunk: &[u8],
+        wanted_ids: &[u32],
+    ) -> Result<u32, &'static str> {
+        self.with_sparse(|session| {
+            if wanted_ids.is_empty() || chunk.is_empty() {
+                return 0;
+            }
+            let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
+                Cow::Borrowed(wanted_ids)
+            } else {
+                let mut copy = wanted_ids.to_vec();
+                copy.sort_unstable();
+                copy.dedup();
+                Cow::Owned(copy)
+            };
+            let mut triples: Vec<(u32, usize, usize)> = Vec::new();
+            let mut scanner = EntityScanner::new_at(chunk, 0);
+            while let Some((id, _kw, start, end)) = scanner.next_entity() {
+                if sorted.binary_search(&id).is_ok() {
+                    triples.push((id, start, end.saturating_sub(start)));
+                }
+            }
+            if triples.is_empty() {
+                return 0;
+            }
+            let before = session.source.stats().installed_records_total;
+            session.source.install(&triples, chunk);
+            (session.source.stats().installed_records_total - before) as u32
+        })
+        .ok_or("no active sparse session — call sparseBegin first")
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn mesh_unbounded_tile_sparse_raw(
         &self,

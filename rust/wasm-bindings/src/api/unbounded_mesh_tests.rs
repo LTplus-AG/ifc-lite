@@ -67,10 +67,13 @@ END-ISO-10303-21;
 fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     let api = IfcAPI::new();
     let bytes = STYLED_AND_INSTANCED_IFC.as_bytes();
-    // Without sparseBegin, installing must return 0 rather than reporting phantom installs.
-    assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0);
+    // Without sparseBegin, installing must error rather than looking like a successful 0-record install.
+    assert!(api.sparse_install_filtered_raw(bytes, &[18, 1]).is_err());
+    assert!(api.sparse_install_filtered_raw(&[], &[]).is_err());
 
     api.sparse_begin(Vec::new(), 65_536);
+    // Active session with no matching IDs returns Ok(0).
+    assert_eq!(api.sparse_install_filtered_raw(bytes, &[99999]).unwrap(), 0);
     // Requesting an uninstalled product immediately after sparseBegin must report it missing.
     let missing_res = api
         .mesh_unbounded_tile_sparse_raw(
@@ -81,14 +84,14 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     assert!(api.sparse_take_misses().contains(&18));
 
     // Unsorted duplicate list must install both #1 and #18, and re-installing them returns 0.
-    let installed = api.sparse_install_filtered(bytes, &[18, 1, 18, 99999]);
+    let installed = api.sparse_install_filtered_raw(bytes, &[18, 1, 18, 99999]).unwrap();
     assert_eq!(installed, 2);
-    assert_eq!(api.sparse_install_filtered(bytes, &[18, 1]), 0, "re-installing already-present IDs must return 0");
+    assert_eq!(api.sparse_install_filtered_raw(bytes, &[18, 1]).unwrap(), 0, "re-installing already-present IDs must return 0");
     api.sparse_end_tile();
 
     // Installed but undecodable product record must be reported in failed_product_ids, not silently skipped.
     let malformed = b"DATA;\n#18=IFCWALL(@@@);\nENDSEC;\n";
-    assert_eq!(api.sparse_install_filtered(malformed, &[18]), 1);
+    assert_eq!(api.sparse_install_filtered_raw(malformed, &[18]).unwrap(), 1);
     let fail_res = api
         .mesh_unbounded_tile_sparse_raw(
             &[18], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[],
@@ -106,7 +109,7 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     api.sparse_begin(Vec::new(), 128 * 1024);
 
     let all_ids: Vec<u32> = (1..=52).collect();
-    assert!(api.sparse_install_filtered(bytes, &all_ids) >= 35);
+    assert!(api.sparse_install_filtered_raw(bytes, &all_ids).unwrap() >= 35);
 
     let res = api
         .mesh_unbounded_tile_sparse_raw(
@@ -169,7 +172,7 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     // 5. File B reusing the same file-local repMapId #47 with DIFFERENT geometry must NOT be
     //    suppressed by File A's `built_proto_hashes`; it must emit B's prototype with its own hash.
     let file_b = STYLED_AND_INSTANCED_IFC.replace("0.5,0.5", "1.7,0.9");
-    assert!(api.sparse_install_filtered(file_b.as_bytes(), &all_ids) >= 35);
+    assert!(api.sparse_install_filtered_raw(file_b.as_bytes(), &all_ids).unwrap() >= 35);
     let res_b = api
         .mesh_unbounded_tile_sparse_raw(
             &[52],
@@ -258,6 +261,16 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
     let p_norm_a = pack_canonical_prototype(3, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
     let p_norm_b = pack_canonical_prototype(4, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0], &[0, 1, 2]);
     assert_ne!((p_norm_a.content_hash_lo, p_norm_a.content_hash_hi), (p_norm_b.content_hash_lo, p_norm_b.content_hash_hi), "prototypes with distinct normals must not hash-collide");
+
+    // Prototype content hash must distinguish sub-0.1 mm vertex differences (exact emitted-byte hash)
+    // while canonicalizing -0.0 and +0.0 to the same emitted bytes and hash.
+    let p_fine_a = pack_canonical_prototype(5, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    let p_fine_b = pack_canonical_prototype(6, &[0.00004, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    assert_ne!(p_fine_a.vertices, p_fine_b.vertices);
+    assert_ne!((p_fine_a.content_hash_lo, p_fine_a.content_hash_hi), (p_fine_b.content_hash_lo, p_fine_b.content_hash_hi), "0.00004 m vertex difference must not hash-collide");
+    let p_neg_zero = pack_canonical_prototype(7, &[-0.0, -0.0, -0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0], &[0, 1, 2]);
+    assert_eq!(p_fine_a.vertices, p_neg_zero.vertices);
+    assert_eq!((p_fine_a.content_hash_lo, p_fine_a.content_hash_hi), (p_neg_zero.content_hash_lo, p_neg_zero.content_hash_hi));
 
     // Non-finite prototype vertices must not produce NaN/Inf local bounds.
     let proto = pack_canonical_prototype(99, &[f32::NAN, f32::INFINITY, 0.0], &[], &[0, 0, 0]);

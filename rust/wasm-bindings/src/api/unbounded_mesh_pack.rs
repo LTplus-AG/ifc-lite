@@ -19,9 +19,10 @@
 //!   - `rgba8`: `u32` (4 B)
 //!   - `express_id`: `u32` (4 B, full untagged 32-bit IFC expressId)
 
+const FNV1A64_OFFSET: u64 = 0xcbf29ce484222325;
+
 #[inline]
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
+fn fnv1a64_update(mut h: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x00000100000001B3);
@@ -250,7 +251,7 @@ pub(super) struct PackedPrototype {
 }
 
 /// Pack a canonical local-space Z-up `Mesh` into a 16 B/vert Y-up prototype with
-/// a canonical quantized geometry content hash for cross-tile deduplication.
+/// an exact emitted-byte content hash for cross-tile deduplication.
 pub(super) fn pack_canonical_prototype(
     rep_map_id: u32,
     positions: &[f32],
@@ -263,12 +264,15 @@ pub(super) fn pack_canonical_prototype(
     let mut lmin = [f32::INFINITY; 3];
     let mut lmax = [f32::NEG_INFINITY; 3];
     let mut has_finite = false;
-    let mut hash_buf: Vec<u8> = Vec::with_capacity(vcount * 28 + indices.len() * 4);
 
     for v in 0..vcount {
-        let px = positions[v * 3];
-        let py = positions[v * 3 + 2];
-        let pz = -positions[v * 3 + 1];
+        // Canonicalize -0.0 to +0.0 before emitting and hashing so identical
+        // coordinates never split hashes while every distinct emitted vertex
+        // (even sub-0.1 mm) produces a distinct hash.
+        let canon = |c: f32| if c == 0.0 { 0.0f32 } else { c };
+        let px = canon(positions[v * 3]);
+        let py = canon(positions[v * 3 + 2]);
+        let pz = canon(-positions[v * 3 + 1]);
         if px.is_finite() && py.is_finite() && pz.is_finite() {
             has_finite = true;
             if px < lmin[0] { lmin[0] = px; }
@@ -287,21 +291,13 @@ pub(super) fn pack_canonical_prototype(
         vertices.extend_from_slice(&py.to_le_bytes());
         vertices.extend_from_slice(&pz.to_le_bytes());
         vertices.extend_from_slice(&oct.to_le_bytes());
-
-        // Quantize to 0.1 mm in i64 (avoiding i32 saturation past 214 km) and
-        // include packed octahedral normals for cross-tile prototype dedup.
-        let q = |c: f32| -> i64 {
-            if c.is_finite() { (f64::from(c) * 10_000.0).round() as i64 } else { i64::from(c.to_bits()) }
-        };
-        hash_buf.extend_from_slice(&q(px).to_le_bytes());
-        hash_buf.extend_from_slice(&q(py).to_le_bytes());
-        hash_buf.extend_from_slice(&q(pz).to_le_bytes());
-        hash_buf.extend_from_slice(&oct.to_le_bytes());
     }
+    let mut h = fnv1a64_update(FNV1A64_OFFSET, &(vertices.len() as u64).to_le_bytes());
+    h = fnv1a64_update(h, &vertices);
+    h = fnv1a64_update(h, &(indices.len() as u64).to_le_bytes());
     for &idx in indices {
-        hash_buf.extend_from_slice(&idx.to_le_bytes());
+        h = fnv1a64_update(h, &idx.to_le_bytes());
     }
-    let h = fnv1a64(&hash_buf);
     PackedPrototype {
         rep_map_id,
         content_hash_lo: h as u32,

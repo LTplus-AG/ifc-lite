@@ -62,7 +62,9 @@ describe('@ifc-lite/wasm meshUnboundedTileSparse', () => {
     const api = new mod.IfcAPI();
     try {
       const bytes = new TextEncoder().encode(SAMPLE_IFC);
+      assert.throws(() => api.sparseInstallFiltered(bytes, new Uint32Array([18])), /sparseBegin/);
       api.sparseBegin(new Uint8Array(0), 65_536);
+      assert.equal(api.sparseInstallFiltered(bytes, new Uint32Array([99999])), 0);
       const allIds = Uint32Array.from({ length: 52 }, (_, i) => i + 1);
       const installed = api.sparseInstallFiltered(bytes, allIds);
       assert.ok(installed >= 20, `expected >= 20 installed records, got ${installed}`);

@@ -1641,7 +1641,7 @@ export class IfcAPI {
      * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
      * records whose `expressId` appears in `wanted_ids` directly into the
      * active `SparseSource` arena. Returns the actual newly installed record
-     * count (0 if no sparse session is active).
+     * count, or throws if no sparse session is active (`sparseBegin` not called).
      */
     sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
     /**
@@ -3041,7 +3041,7 @@ export interface InitOutput {
     readonly ifcapi_sparseEndTile: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
     readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

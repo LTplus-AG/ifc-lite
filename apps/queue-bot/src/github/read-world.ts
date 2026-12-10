@@ -19,8 +19,8 @@
  *   3. REST: queue refs, Actions runs and jobs for each batch under test.
  *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH` and any open
  *      `grok-bot:halt` item.
- * Rare extras: write-permission checks for new `/queue` authors, run
- * approval for fork PRs, the REST file list when GraphQL truncated it.
+ * Rare extras: write-permission checks for new `/queue` authors, run approval
+ * for fork PRs, REST files or queue-label events when GraphQL truncated them.
  *
  * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
  * transient read error throws so the tick fails cleanly instead of flapping
@@ -44,7 +44,6 @@ import {
   isBotComment,
   isQueueCommand,
   toPrState,
-  admissionLabels,
   type RawComment,
   type RawContexts,
   type RawContextsBatchPage,
@@ -52,6 +51,7 @@ import {
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
+import { resolveAdmissionLabels } from './label-provenance.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
@@ -141,7 +141,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await completeAllContexts(client, repo, eligiblePrs);
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
-    state.labels = admissionLabels(raw, policy.labels.queue, policy.maintainers);
+    state.labels = await resolveAdmissionLabels(client, api, raw, policy); // REST only for a truncated label history
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);

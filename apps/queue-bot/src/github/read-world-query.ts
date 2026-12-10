@@ -58,6 +58,8 @@ fragment QueuePr on PullRequest {
   author { login }
   labels(first: 50) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+    totalCount
+    pageInfo { hasPreviousPage hasNextPage }
     nodes {
       __typename
       ... on LabeledEvent { label { name } actor { login } }
@@ -134,6 +136,12 @@ export interface RawContexts {
   nodes: Array<RawContext | Record<string, never>>;
 }
 
+export interface RawLabelEvent {
+  __typename: 'LabeledEvent' | 'UnlabeledEvent';
+  label: { name: string } | null;
+  actor?: { login: string } | null;
+}
+
 export interface RawPr {
   number: number;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -149,11 +157,12 @@ export interface RawPr {
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
-  timelineItems?: { nodes: Array<{
-    __typename: 'LabeledEvent' | 'UnlabeledEvent';
-    label: { name: string } | null;
-    actor?: { login: string } | null;
-  } | null> };
+  /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `totalCount`. */
+  timelineItems?: {
+    totalCount?: number;
+    pageInfo?: { hasPreviousPage: boolean; hasNextPage: boolean };
+    nodes: Array<RawLabelEvent | null>;
+  };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };

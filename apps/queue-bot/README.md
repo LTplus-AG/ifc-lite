@@ -246,9 +246,22 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 A queue label counts only if the latest GitHub label event for it was applied
 by a login in the policy's `maintainers` list. Agents operating through that
 account can label PRs on its behalf. A label applied by another writer, or one
-whose history cannot be verified in the latest 100 label events, does not
-admit the PR. A maintainer can remove and reapply the queue label to authorize
-it. Holds and the normal readiness gates still apply.
+whose history cannot be verified, does not admit the PR. A maintainer can
+remove and reapply the queue label to authorize it. Holds and the normal
+readiness gates still apply.
+
+The world query reads the label events with `timelineItems(last: 100)`, but
+GitHub can return fewer nodes than `totalCount` with both page flags false (on
+#12042 it returned the 47 oldest of 128 events and dropped the newest
+`queue`). `src/github/label-provenance.ts` trusts that slice only when it
+provably holds the whole history and an event for every applied queue label.
+Otherwise it ignores the slice and reads `GET /issues/{pr}/events`: page one
+(ETag-cached), then from the `last` page backwards along `prev`, at most 10
+pages, until each applied queue label's newest `labeled`/`unlabeled` event is
+found. A REST error or an exhausted page cap denies the unresolved labels; a
+rate limit or a spent request budget fails the tick. This runs for every read
+PR carrying a queue label (not only readiness-eligible ones), so a truncated
+history costs about two requests per PR per tick and a complete one none.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

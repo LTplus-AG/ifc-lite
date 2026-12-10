@@ -94,6 +94,11 @@ export class GitHubClient {
     }
   }
 
+  /** The API origin `Link` headers are validated against (`linkRel`). */
+  get baseUrl(): string {
+    return this.apiBase;
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }

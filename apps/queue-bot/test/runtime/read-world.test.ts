@@ -60,7 +60,7 @@ describe('readWorld', () => {
       actor: login === null ? null : { login },
     });
     const removed = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue' } };
-    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ nodes });
+    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ totalCount: nodes.length, nodes });
     scriptRepo(gh, { prs: [
       rawPr(1, { timelineItems: events(applied('LouisTrue')) }),
       rawPr(2, { timelineItems: events(applied('other-writer')) }),
@@ -78,8 +78,11 @@ describe('readWorld', () => {
         timelineItems: events(applied('louistrue', 'mergify-trial')),
       }),
     ] });
+    // PR 7's complete history has no `queue` event, so its provenance is read from REST (also empty).
+    gh.on('GET', `${API}/issues/7/events`, { status: 200, body: [] });
     const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([1, 4, 9]);
+    expect(gh.calls('GET', /\/issues\/\d+\/events$/).map((c) => c.path)).toEqual([`${API}/issues/7/events`]);
     expect(world.prs.find((pr) => pr.number === 8)?.labels).toEqual(['queue:hold']);
   });
 

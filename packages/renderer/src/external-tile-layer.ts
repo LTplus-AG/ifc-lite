@@ -126,13 +126,13 @@ export interface ExternalTileLayer {
   destroy(): void;
 }
 
-function toClipState(clip?: PickClipState): ExternalTileClipState | undefined {
+function toClipState(clip?: PickClipState, clearOmittedExclusions = false): ExternalTileClipState | undefined {
   if (!clip) return undefined;
   return {
     sectionPlane: clip.sectionPlane ?? null,
     extraPlanes: clip.extraPlanes ?? null,
     clipBox: clip.clipBox ?? null,
-    sectionExcludedIds: clip.sectionExcludedIds ?? null,
+    sectionExcludedIds: clearOmittedExclusions ? (clip.sectionExcludedIds ?? null) : clip.sectionExcludedIds,
   };
 }
 
@@ -152,7 +152,7 @@ export function encodeExternalTileLayer(
     selectedExpressId: options.selectedId ?? null,
     // Mirror the native pass: omitted RenderOptions sets mean cleared (null), not retained.
     selectedIds: options.selectedIds ?? null, hiddenIds: options.hiddenIds ?? null, isolatedIds: options.isolatedIds ?? null,
-    clip: toClipState(clip), stage,
+    clip: toClipState(clip, true), stage,
   });
   // Guarantee MSAA scene resolve even when an installed ExternalTileLayer draws nothing and opens no pass.
   if (resolveTarget && res.resolved !== true) {
@@ -276,7 +276,8 @@ export async function pickExternalTileLayer(
   if (!snapshot) return null;
   const hit = await layer.pick({
     device, x, y, width: rect.width, height: rect.height, snapshot, clip: toClipState(clip),
-    hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
+    // Leave omitted pick overrides `undefined` so the layer retains its persistent visibility state (#13178).
+    hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds,
   });
   if (!hit || (isLayerActive && !isLayerActive())) return null;
   if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
@@ -351,7 +352,7 @@ export async function pickRectWithExternalTileLayer(
       if (snapshot) {
         prePass = await layer.preparePickRectPass({
           device, snapshot, clip: toClipState(clip),
-          hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
+          hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds,
         });
         if (!active()) { prePass?.cleanup(); return pickNativeRect(); }
       }
@@ -380,7 +381,7 @@ export async function pickRectWithExternalTileLayer(
   const extIds = await layer.pickRect({
     device, x0, y0, x1, y1, width: rect.width, height: rect.height,
     snapshot: fbSnap, clip: toClipState(clip),
-    hiddenIds: options?.hiddenIds ?? null, isolatedIds: options?.isolatedIds ?? null,
+    hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds,
   });
   if (!active() || pointRteInvalidationEpoch(camera) !== fbEpoch || !isPointRteSnapshotCurrent(camera, fbSnap) || extIds.size === 0) {
     return nativeIds;

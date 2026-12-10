@@ -2193,4 +2193,67 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.ok(firstDrawnOffset > secondDrawnOffset, 'far transparent tile (2) must draw before near transparent tile (1) regardless of upload order');
     tLayer.destroy();
   });
+
+  it('preserves persistent layer visibility on pick and pickRect when PickOptions are omitted (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { mergePickRectSamples, pickRectWithExternalTileLayer, pickWithExternalTileLayer } = await import('./external-tile-layer.js');
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [42], flatVertices: makeFlatTriangleBytes(0, 0) })), true);
+
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    camera.setAspect(64 / 48);
+    const fakeCanvas = { getBoundingClientRect: () => ({ width: 64, height: 48 }) } as unknown as HTMLCanvasElement;
+    const sharedDepth = fake.device.createTexture({ label: 'vis-pick-depth', size: { width: 64, height: 48 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+    // Hide entity 42 persistently on the layer; omitting PickOptions must preserve hiddenIds rather than overriding with null.
+    layer.setVisibilityState(new Set([42]));
+
+    const hiddenPointHit = await pickWithExternalTileLayer(layer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined, async () => null);
+    assert.equal(hiddenPointHit, null, 'point pick without PickOptions must honor persistent hiddenIds');
+
+    const runSharedRect = (options: Parameters<typeof pickRectWithExternalTileLayer>[9]) => pickRectWithExternalTileLayer(
+      layer, fake.device, fakeCanvas, camera, 16, 12, 48, 36, {}, options,
+      async (prePass) => {
+        if (!prePass) return new Set();
+        const enc = fake.device.createCommandEncoder();
+        const rect = { x: 16, y: 12, width: 32, height: 24 };
+        const rb = prePass.encode(enc, sharedDepth.createView(), 64, 48, rect);
+        if (!rb) return new Set();
+        fake.device.queue.submit([enc.finish()]);
+        const extIds = await rb.mapIds();
+        const emptyNative = new Uint32Array((rb.rowStride / 4) * rect.height);
+        return mergePickRectSamples(emptyNative, rb.rowStride / 4, extIds, rb.rowStride / 4, rect.width, rect.height, () => null);
+      },
+    );
+    assert.deepEqual([...await runSharedRect(undefined)], [], 'shared-depth pickRect without PickOptions must honor persistent hiddenIds');
+
+    // Fallback layer.pickRect path (when preparePickRectPass is not provided) must also preserve persistent hiddenIds.
+    const fallbackOnlyLayer: ExternalTileLayer = {
+      encode: (i) => layer.encode(i),
+      pick: (i) => layer.pick(i),
+      pickRect: (i) => layer.pickRect(i),
+      getResidentGpuBytes: () => layer.getResidentGpuBytes(),
+      getTriangleCount: () => layer.getTriangleCount(),
+      destroy: () => layer.destroy(),
+    };
+    const hiddenFallbackRect = await pickRectWithExternalTileLayer(
+      fallbackOnlyLayer, fake.device, fakeCanvas, camera, 16, 12, 48, 36, {}, undefined, async () => new Set(),
+    );
+    assert.deepEqual([...hiddenFallbackRect], [], 'fallback pickRect without PickOptions must honor persistent hiddenIds');
+
+    // Explicit empty hiddenIds override still reveals entity 42 across point and rect picks.
+    const overridePointHit = await pickWithExternalTileLayer(layer, fake.device, fakeCanvas, camera, 32, 24, {}, { hiddenIds: new Set() }, async () => null);
+    assert.equal(overridePointHit?.expressId, 42);
+    assert.deepEqual([...await runSharedRect({ hiddenIds: new Set() })], [42]);
+
+    // Persistent isolatedIds (excluding 42) must likewise be honored when PickOptions are omitted.
+    layer.setVisibilityState(null, new Set([999]));
+    assert.equal(await pickWithExternalTileLayer(layer, fake.device, fakeCanvas, camera, 32, 24, {}, undefined, async () => null), null);
+    assert.deepEqual([...await runSharedRect(undefined)], []);
+
+    layer.destroy();
+  });
 });

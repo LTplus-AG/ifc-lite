@@ -12,8 +12,8 @@
 //! `u16`-indexed flat pages + 16 B/vertex canonical prototypes + 56 B instances.
 
 use super::unbounded_mesh_pack::{
-    append_flat_mesh_paged, append_instance_record, pack_canonical_prototype, pack_rgba8,
-    zup_world_to_yup_tile_rows, Bounds3, PackedPage, PackedPrototype,
+    append_instance_record, pack_canonical_prototype, pack_rgba8,
+    zup_world_to_yup_tile_rows, Bounds3, FlatTileBuffers, PackedPrototype,
 };
 use super::unbounded_mesh_wire::{tile_mesh_to_js, PackedInstancedGroup, PackedTileMesh};
 use super::IfcAPI;
@@ -33,8 +33,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
-
-const OPAQUE_ALPHA_CUTOFF: f32 = 0.99;
 
 struct TileStyleContext {
     ctx: Arc<ifc_lite_processing::element::OwnedMeshProductionContext>,
@@ -276,15 +274,10 @@ impl IfcAPI {
             self.build_tile_router(unit_scale, eff_rtc, known_rep_map_ids, style.split_guard_ids.as_ref());
         let opts = MeshProductionOptions::default();
 
-        let mut opaque_pages: Vec<PackedPage> = Vec::new();
-        let mut trans_pages: Vec<PackedPage> = Vec::new();
-        let mut product_ids: Vec<u32> = Vec::new();
-        let mut product_colors: Vec<u32> = Vec::new();
+        let mut flat = FlatTileBuffers::new();
         let mut failed_product_ids: Vec<u32> = Vec::new();
-        let mut product_slot_map: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         let mut bounds = Bounds3::empty();
         let mut raw_occurrences: Vec<RawInstanceOccurrence> = Vec::new();
-        let mut flat_triangles: u32 = 0;
 
         for &span in jobs {
             let Ok(entity) = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch) else {
@@ -313,23 +306,9 @@ impl IfcAPI {
             let (produced, _, _) = produced.into_parts();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
-                if mesh.positions.is_empty() || mesh.indices.is_empty() { continue; }
-                let rgba8 = pack_rgba8(mesh.color);
-                let prod_slot = *product_slot_map.entry((mesh.express_id, rgba8)).or_insert_with(|| {
-                    let idx = product_ids.len() as u32;
-                    product_ids.push(mesh.express_id);
-                    product_colors.push(rgba8);
-                    idx
-                });
-                let target_pages = if mesh.color[3] >= OPAQUE_ALPHA_CUTOFF {
-                    &mut opaque_pages
-                } else {
-                    &mut trans_pages
-                };
-                flat_triangles = flat_triangles.saturating_add((mesh.indices.len() / 3) as u32);
-                append_flat_mesh_paged(
-                    &mesh.positions, &mesh.normals, &mesh.indices, mesh.origin, prod_slot,
-                    tile_origin_yup, target_pages, &mut bounds,
+                flat.append_mesh(
+                    mesh.express_id, mesh.color, &mesh.positions, &mesh.normals,
+                    &mesh.indices, mesh.origin, tile_origin_yup, &mut bounds,
                 );
             }
         }
@@ -338,9 +317,10 @@ impl IfcAPI {
             &mapped_cache, &raw_occurrences, built_proto_hashes, eff_rtc, tile_origin_yup, &mut bounds,
         );
         PackedTileMesh {
-            opaque_pages, trans_pages, product_ids, product_colors,
+            opaque_pages: flat.opaque_pages, trans_pages: flat.trans_pages,
+            product_ids: flat.product_ids, product_colors: flat.product_colors,
             missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_groups,
-            bounds, flat_triangles, instance_count,
+            bounds, flat_triangles: flat.flat_triangles, instance_count,
         }
     }
 }

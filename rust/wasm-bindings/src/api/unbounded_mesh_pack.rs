@@ -146,6 +146,7 @@ impl PackedPage {
 }
 
 /// Append a Z-up mesh into `<= 65,535`-vertex `u16`-indexed pages (20 B/vertex).
+/// Returns the number of valid triangles actually emitted into `pages`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_flat_mesh_paged(
     positions: &[f32],
@@ -156,13 +157,18 @@ pub(super) fn append_flat_mesh_paged(
     tile_origin_yup: [f64; 3],
     pages: &mut Vec<PackedPage>,
     bounds: &mut Bounds3,
-) {
+) -> u32 {
     let vcount = positions.len() / 3;
-    if vcount == 0 || indices.len() < 3 { return; }
+    if vcount == 0 || indices.len() < 3 { return 0; }
     let has_normals = normals.len() >= vcount * 3;
+    let mut emitted: u32 = 0;
 
     // Fast path: whole mesh fits inside the active page.
     if vcount <= MAX_PAGE_VERTICES {
+        let has_valid = indices
+            .chunks_exact(3)
+            .any(|t| (t[0] as usize) < vcount && (t[1] as usize) < vcount && (t[2] as usize) < vcount);
+        if !has_valid { return 0; }
         let need_new = pages.last().is_none_or(|p| p.vertex_count + vcount > MAX_PAGE_VERTICES);
         if need_new { pages.push(PackedPage::new()); }
         let page = pages.last_mut().unwrap();
@@ -197,22 +203,19 @@ pub(super) fn append_flat_mesh_paged(
                 page.indices.push(base + a as u16);
                 page.indices.push(base + b as u16);
                 page.indices.push(base + c as u16);
+                emitted = emitted.saturating_add(1);
             }
         }
-        return;
+        return emitted;
     }
 
     // Oversized mesh (>65k vertices): split triangle-by-triangle across pages.
     for tri in indices.chunks_exact(3) {
+        if tri.iter().any(|&idx| (idx as usize) >= vcount) { continue; }
         let need_new = pages.last().is_none_or(|p| p.vertex_count + 3 > MAX_PAGE_VERTICES);
         if need_new { pages.push(PackedPage::new()); }
         let page = pages.last_mut().unwrap();
         let base = page.vertex_count as u16;
-        let mut ok = true;
-        for &idx in tri {
-            if (idx as usize) >= vcount { ok = false; break; }
-        }
-        if !ok { continue; }
         for (k, &idx) in tri.iter().enumerate() {
             let v = idx as usize;
             let [yx, yy, yz] = zup_to_yup(
@@ -237,6 +240,62 @@ pub(super) fn append_flat_mesh_paged(
             page.indices.push(base + k as u16);
         }
         page.vertex_count += 3;
+        emitted = emitted.saturating_add(1);
+    }
+    emitted
+}
+
+pub(super) struct FlatTileBuffers {
+    pub opaque_pages: Vec<PackedPage>,
+    pub trans_pages: Vec<PackedPage>,
+    pub product_ids: Vec<u32>,
+    pub product_colors: Vec<u32>,
+    pub flat_triangles: u32,
+    slot_map: rustc_hash::FxHashMap<(u32, u32), u32>,
+}
+
+impl FlatTileBuffers {
+    pub fn new() -> Self {
+        Self {
+            opaque_pages: Vec::new(),
+            trans_pages: Vec::new(),
+            product_ids: Vec::new(),
+            product_colors: Vec::new(),
+            flat_triangles: 0,
+            slot_map: rustc_hash::FxHashMap::default(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_mesh(
+        &mut self,
+        express_id: u32,
+        color: [f32; 4],
+        positions: &[f32],
+        normals: &[f32],
+        indices: &[u32],
+        origin: [f64; 3],
+        tile_origin_yup: [f64; 3],
+        bounds: &mut Bounds3,
+    ) -> u32 {
+        if positions.is_empty() || indices.is_empty() { return 0; }
+        let rgba8 = pack_rgba8(color);
+        let key = (express_id, rgba8);
+        let existing = self.slot_map.get(&key).copied();
+        let prod_slot = existing.unwrap_or(self.product_ids.len() as u32);
+        let target_pages = if color[3] >= 0.99 { &mut self.opaque_pages } else { &mut self.trans_pages };
+        let emitted = append_flat_mesh_paged(
+            positions, normals, indices, origin, prod_slot, tile_origin_yup, target_pages, bounds,
+        );
+        if emitted > 0 {
+            if existing.is_none() {
+                self.slot_map.insert(key, prod_slot);
+                self.product_ids.push(express_id);
+                self.product_colors.push(rgba8);
+            }
+            self.flat_triangles = self.flat_triangles.saturating_add(emitted);
+        }
+        emitted
     }
 }
 

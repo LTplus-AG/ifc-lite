@@ -5,7 +5,7 @@
 use super::{pack_tile_instances, IfcAPI};
 use crate::api::unbounded_mesh_pack::{
     append_flat_mesh_paged, encode_oct_normal, pack_canonical_prototype,
-    zup_to_yup, zup_world_to_yup_tile_rows, Bounds3, MAX_PAGE_VERTICES,
+    zup_to_yup, zup_world_to_yup_tile_rows, Bounds3, FlatTileBuffers, MAX_PAGE_VERTICES,
 };
 
 const STYLED_AND_INSTANCED_IFC: &str = "\
@@ -135,6 +135,8 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     let win_idx = res.product_ids.iter().position(|&id| id == 24).expect("window #24 meshed");
     assert_eq!(res.product_colors[win_idx], u32::from_le_bytes([51, 128, 230, 102]));
     assert!(!res.trans_pages.is_empty(), "translucent glass must populate trans_pages");
+    let page_tris: u32 = res.opaque_pages.iter().chain(&res.trans_pages).map(|p| (p.indices.len() / 3) as u32).sum();
+    assert_eq!(res.flat_triangles, page_tris, "flat_triangles must equal emitted page triangle count");
 
     // 3. Single-occurrence IfcRepresentationMap #47 under RTC shift must still instance (count == 1).
     assert_eq!(res.instance_count, 1);
@@ -276,6 +278,37 @@ fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
     let proto = pack_canonical_prototype(99, &[f32::NAN, f32::INFINITY, 0.0], &[], &[0, 0, 0]);
     assert_eq!(proto.local_min, [0.0; 3]);
     assert_eq!(proto.local_max, [0.0; 3]);
+
+    // Out-of-range triangle indices must not inflate flat_triangles or allocate empty pages (#13170).
+    let tri_pos = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let tri_norm = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+    let mut flat = FlatTileBuffers::new();
+    let mut oob_bounds = Bounds3::empty();
+    assert_eq!(
+        flat.append_mesh(18, [1.0, 0.0, 0.0, 1.0], &tri_pos, &tri_norm, &[0, 1, 3], [0.0; 3], [0.0; 3], &mut oob_bounds),
+        0
+    );
+    assert_eq!(flat.flat_triangles, 0, "rejected out-of-range triangle must report 0 flat_triangles");
+    assert!(flat.opaque_pages.is_empty() && flat.product_ids.is_empty() && !oob_bounds.valid);
+    assert_eq!(
+        flat.append_mesh(18, [1.0, 0.0, 0.0, 1.0], &tri_pos, &tri_norm, &[0, 1, 2, 0, 1, 3], [0.0; 3], [0.0; 3], &mut oob_bounds),
+        1
+    );
+    assert_eq!(flat.flat_triangles, 1);
+    assert_eq!(flat.opaque_pages.len(), 1);
+    assert_eq!(flat.opaque_pages[0].indices.len(), 3);
+    assert_eq!(flat.product_ids, vec![18]);
+
+    // Oversized mesh with only out-of-range indices must emit 0 triangles and allocate no pages.
+    let mut oob_over_pages = Vec::new();
+    let mut oob_over_bounds = Bounds3::empty();
+    let oob_idx = [0u32, 1, vcount as u32, 0, 1, 2];
+    let over_emitted = append_flat_mesh_paged(
+        &positions, &normals, &oob_idx, [0.0; 3], 0, [0.0; 3], &mut oob_over_pages, &mut oob_over_bounds,
+    );
+    assert_eq!(over_emitted, 1);
+    assert_eq!(oob_over_pages.len(), 1);
+    assert_eq!(oob_over_pages[0].indices.len(), 3);
 }
 
 #[test]

@@ -1,0 +1,14 @@
+diff --git a/apps/viewer/src/lib/clash/clash-interval-bounds.ts b/apps/viewer/src/lib/clash/clash-interval-bounds.ts
+--- a/apps/viewer/src/lib/clash/clash-interval-bounds.ts
++++ b/apps/viewer/src/lib/clash/clash-interval-bounds.ts
+@@ -122,8 +122,8 @@ export function writeInstancedOutwardBounds(
+       Math.max(Math.abs(p1a), Math.abs(p1b)) +
+       Math.max(Math.abs(p2a), Math.abs(p2b));
+     const err1 = 4 * Number.EPSILON * absSum;
+-    let lo = Math.min(p0a, p0b) + Math.min(p1a, p1b) + Math.min(p2a, p2b);
+-    let hi = Math.max(p0a, p0b) + Math.max(p1a, p1b) + Math.max(p2a, p2b);
++    let lo = nextDownF32(Math.min(p0a, p0b) + Math.min(p1a, p1b) + Math.min(p2a, p2b) - err1);
++    let hi = nextUpF32(Math.max(p0a, p0b) + Math.max(p1a, p1b) + Math.max(p2a, p2b) + err1);
+     if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+ 
+     if (applyOrigin) {

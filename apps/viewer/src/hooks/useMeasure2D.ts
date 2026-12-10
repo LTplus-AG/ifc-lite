@@ -8,9 +8,9 @@
  * and keyboard/global-mouseup effects from the 2D drawing view.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
+import type { DrawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { KEYBOARD_PRIORITY, registerKeyboardCommand, registerKeyboardKeyUp } from '@/lib/commands/dispatcher';
 import { useViewerStore } from '@/store';
 
@@ -18,11 +18,9 @@ import { useViewerStore } from '@/store';
 
 export interface UseMeasure2DParams {
   drawing: Drawing2D | null;
-  viewTransform: { x: number; y: number; scale: number };
+  /** Drawing metres to screen, sheet placement included: measurements are stored in drawing metres either way (#13212). */
+  mapping: DrawingViewMapping;
   setViewTransform: React.Dispatch<React.SetStateAction<{ x: number; y: number; scale: number }>>;
-  sectionAxis: 'down' | 'front' | 'side';
-  /** Drawing Sheet placement (`useSheetPlacement`); measurements are stored in drawing metres either way (#13212). */
-  sheet?: SheetPlacement | null;
   containerRef: React.RefObject<HTMLDivElement | null>;
   // Store state
   measure2DMode: boolean;
@@ -50,10 +48,8 @@ export interface UseMeasure2DResult {
 
 export function useMeasure2D({
   drawing,
-  viewTransform,
+  mapping,
   setViewTransform,
-  sectionAxis,
-  sheet,
   containerRef,
   measure2DMode,
   measure2DStart,
@@ -78,7 +74,6 @@ export function useMeasure2D({
   // ═══════════════════════════════════════════════════════════════════════
 
   // Screen to drawing coordinates, through the same mapping the canvas paints markup with
-  const mapping = useMemo(() => drawingViewMapping(viewTransform, sectionAxis, sheet), [viewTransform, sectionAxis, sheet]);
   const screenToDrawing = useCallback((x: number, y: number) => mapping.toDrawing({ x, y }), [mapping]);
 
   // Find nearest point on a line segment

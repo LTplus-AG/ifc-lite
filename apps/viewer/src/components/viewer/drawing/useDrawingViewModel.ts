@@ -156,26 +156,26 @@ export function useDrawingViewModel() {
     isPinned, cachedSheetTransformRef, referenceBounds,
   });
 
-  // One sheet placement for every markup hook and the text editor, as the canvas places the cut (#13212).
+  // One drawing-to-screen mapping for every markup hook and the text editor, placed on the sheet as the canvas places the cut (#13212).
   const sheetSource = sheetEnabled && activeSheet ? { sheet: activeSheet, isPinned, cached: cachedSheetTransformRef.current } : undefined;
   const sheetPlacement = useSheetPlacement(drawing, drawnPlane.axis, sheetSource);
   const markupMapping = useMemo(() => drawingViewMapping(viewTransform, drawnPlane.axis, sheetPlacement), [viewTransform, drawnPlane.axis, sheetPlacement]);
   const measureHandlers = useMeasure2D({
-    drawing, viewTransform, setViewTransform, sectionAxis: drawnPlane.axis, sheet: sheetPlacement, containerRef,
+    drawing, mapping: markupMapping, setViewTransform, containerRef,
     measure2DMode, measure2DStart, measure2DCurrent,
     measure2DShiftLocked, measure2DLockedAxis,
     setMeasure2DStart, setMeasure2DCurrent, setMeasure2DShiftLocked,
     setMeasure2DSnapPoint, cancelMeasure2D, completeMeasure2D,
   });
 
-  const elementTags = useElementTags(drawing, viewTransform, drawnPlane.axis, containerRef, sheetPlacement);
+  const elementTags = useElementTags(drawing, markupMapping, containerRef);
   const dimensionTool = useDimension2D({
     drawing, viewTransform, axis: drawnPlane.axis, containerRef, drawnPlane,
     displayScale: displayOptions.scale, showHiddenLines: displayOptions.showHiddenLines, unitDisplayOverrides,
     sheet: sheetSource,
   });
   const annotationHandlers = useAnnotation2D({
-    drawing, viewTransform, sectionAxis: drawnPlane.axis, sheet: sheetPlacement, containerRef,
+    drawing, mapping: markupMapping, containerRef,
     activeTool: annotation2DActiveTool, setActiveTool: setAnnotation2DActiveTool,
     polygonArea2DPoints, addPolygonArea2DPoint, completePolygonArea2D, cancelPolygonArea2D,
     textAnnotations2D, addTextAnnotation2D, setTextAnnotation2DEditing,

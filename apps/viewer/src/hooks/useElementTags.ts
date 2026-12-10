@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type React from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
+import type { DrawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { useViewerStore } from '@/store';
 import { hitTestAnnotations } from '@/hooks/annotation2DHitTest';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -22,8 +22,7 @@ function inside(point: Point2D, ring: readonly Point2D[]): boolean {
 }
 
 /** Kept inside the lazy Drawing panel; the eager store holds only tag records. */
-export function useElementTags(drawing: Drawing2D | null, transform: { x: number; y: number; scale: number },
-  axis: 'down' | 'front' | 'side', container: React.RefObject<HTMLElement | null>, sheet?: SheetPlacement | null) {
+export function useElementTags(drawing: Drawing2D | null, mapping: DrawingViewMapping, container: React.RefObject<HTMLElement | null>) {
   const tags = useViewerStore(s => s.tagAnnotations2D);
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const models = useViewerStore(s => s.models);
@@ -31,7 +30,6 @@ export function useElementTags(drawing: Drawing2D | null, transform: { x: number
   const dragging = useRef<{ id: string; start: Point2D; offset: Point2D } | null>(null);
   // Tags stay in drawing metres like every other markup; the canvas places them through the sheet (#13212).
   const texts = useMemo(() => drawing ? resolvedElementTags(drawing) : [], [drawing, tags, mutationVersion, models, views]);
-  const mapping = drawingViewMapping(transform, axis, sheet);
   const toDrawing = (e: React.MouseEvent): Point2D | null => {
     const rect = container.current?.getBoundingClientRect();
     return rect ? mapping.toDrawing({ x: e.clientX-rect.left, y: e.clientY-rect.top }) : null;

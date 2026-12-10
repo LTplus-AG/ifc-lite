@@ -20,16 +20,14 @@ import type {
 } from '@/store/slices/drawing2DSlice';
 import { computePolygonArea, computePolygonPerimeter } from '@/components/viewer/tools/computePolygonArea';
 import { nearestPointOnSegment, hitTestAnnotations as hitTestAnnotationsPure } from '@/hooks/annotation2DHitTest';
-import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
+import type { DrawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 
 // ─── Public interfaces ──────────────────────────────────────────────────────
 
 export interface UseAnnotation2DParams {
   drawing: Drawing2D | null;
-  viewTransform: { x: number; y: number; scale: number };
-  sectionAxis: 'down' | 'front' | 'side';
-  /** Drawing Sheet placement (`useSheetPlacement`); markup is stored in drawing metres either way (#13212). */
-  sheet?: SheetPlacement | null;
+  /** Drawing metres to screen, sheet placement included: markup is stored in drawing metres either way (#13212). */
+  mapping: DrawingViewMapping;
   containerRef: React.RefObject<HTMLDivElement | null>;
   activeTool: Annotation2DTool;
   setActiveTool: (tool: Annotation2DTool) => void;
@@ -80,9 +78,7 @@ const HIT_TEST_RADIUS_PX = 10;
 
 export function useAnnotation2D({
   drawing,
-  viewTransform,
-  sectionAxis,
-  sheet,
+  mapping,
   containerRef,
   activeTool,
   setActiveTool,
@@ -131,7 +127,6 @@ export function useAnnotation2D({
 
   // ── Coordinate conversion: the canvas's markup mapping, read through a ref so callbacks never go stale ─
 
-  const mapping = drawingViewMapping(viewTransform, sectionAxis, sheet);
   const mappingRef = useRef(mapping);
   mappingRef.current = mapping;
   const screenToDrawing = useCallback((x: number, y: number): Point2D => mappingRef.current.toDrawing({ x, y }), []);

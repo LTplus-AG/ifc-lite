@@ -20,7 +20,7 @@ import {
 } from '@ifc-lite/drawing-2d';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
 import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
-import type { SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
+import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import type { SectionAxis } from '@/hooks/pdfSectionLayout';
 import type { Annotation2DTool, Point2D, TextAnnotation2D } from '@/store/slices/drawing2DSlice';
 import { useAnnotation2D } from './useAnnotation2D.js';
@@ -64,6 +64,9 @@ function sheetScreen(p: Point2D, axis: SectionAxis, k: SheetPlacement): Point2D 
   return { x: (x * k.scaleFactor + k.translateX) * VIEW.scale + VIEW.x, y: (y * k.scaleFactor + k.translateY) * VIEW.scale + VIEW.y };
 }
 
+/** What the view model hands the hooks on a sheet. */
+const sheetMapping = (axis: SectionAxis) => drawingViewMapping(VIEW, axis, placementFor(axis));
+
 const mouse = (p: Point2D) => ({ button: 0, clientX: p.x, clientY: p.y }) as unknown as React.MouseEvent;
 const noop = () => {};
 
@@ -94,7 +97,7 @@ interface AnnotationProbeProps {
 function AnnotationProbe({ axis, tool, onText = noop, onPoint = noop, out }: AnnotationProbeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const handlers = useAnnotation2D({
-    drawing, viewTransform: VIEW, sectionAxis: axis, sheet: placementFor(axis), containerRef,
+    drawing, mapping: sheetMapping(axis), containerRef,
     activeTool: tool, setActiveTool: noop,
     polygonArea2DPoints: [], addPolygonArea2DPoint: onPoint, completePolygonArea2D: noop, cancelPolygonArea2D: noop,
     textAnnotations2D: [], addTextAnnotation2D: onText, setTextAnnotation2DEditing: noop,
@@ -111,7 +114,7 @@ function AnnotationProbe({ axis, tool, onText = noop, onPoint = noop, out }: Ann
 function MeasureProbe({ axis, onStart, out }: { axis: SectionAxis; onStart: (p: Point2D) => void; out: { down?: (e: React.MouseEvent) => void } }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const handlers = useMeasure2D({
-    drawing, viewTransform: VIEW, setViewTransform: noop, sectionAxis: axis, sheet: placementFor(axis), containerRef,
+    drawing, mapping: sheetMapping(axis), setViewTransform: noop, containerRef,
     measure2DMode: true, measure2DStart: null, measure2DCurrent: null, measure2DShiftLocked: false, measure2DLockedAxis: null,
     setMeasure2DStart: onStart, setMeasure2DCurrent: noop, setMeasure2DShiftLocked: noop,
     setMeasure2DSnapPoint: noop, cancelMeasure2D: noop, completeMeasure2D: noop,

@@ -17,6 +17,10 @@ import { resolve as t } from '@/i18n/registry';
 export interface NativeGlbSettings { visibleOnly: boolean; includeMetadata: boolean; lit: boolean; colorSource: 'rendering' | 'shading' }
 /** The native dialog's exact source-versus-mesh assembler. Released CPU geometry (#10264) is read back first. */
 export function produceNativeGlb(selectedModelId: string, selectedModel: { geometryResult: GeometryResult }, options: NativeGlbSettings, checkpoint = () => {}, onAssembler?: (fromSourceBytes: boolean) => void) {
+  const state = useViewerStore.getState();
+  if (state.models.get(selectedModelId)?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) {
+    return Promise.reject(new Error(t(UNBOUNDED_READ_ONLY_REASON)));
+  }
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
   return withReleasedExportGeometry(
     (context) => assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex),

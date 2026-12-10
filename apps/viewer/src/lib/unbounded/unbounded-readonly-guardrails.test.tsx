@@ -27,12 +27,15 @@ import { nativeExportBlockReason } from '@/lib/export/native-policy';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
 import { produceNativeGlb } from '@/lib/export/native-glb';
 import { produceNativeUsd } from '@/lib/export/native-scenes';
+import { retainReleasedMeshProvenance } from '@/lib/released-mesh-provenance';
 import { createClashDetection } from '@/lib/clash/clash-native-detection';
 import { resolveInstancedExportGate } from '@/utils/instancedExport';
 import { EXPORT_COMMANDS } from '@/components/viewer/toolbar/export-commands';
 import { paletteAvailability } from '@/components/viewer/palette-availability';
 import { paletteExportAvailability } from '@/components/viewer/palette-export-availability';
 import { surfaceCommand } from '@/components/viewer/surface-command-registry';
+import { ModelChangeReview } from '@/components/viewer/actions/ModelChangeReview';
+import { ModelAuthoringReview } from '@/components/viewer/actions/ModelAuthoringReview';
 import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
 import { en } from '@/i18n/en';
 import { pack29De } from '@/i18n/locales/de/pack-29';
@@ -162,25 +165,40 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       () => produceNativeEnergy({ id: model.id, name: model.name, schemaVersion: 'IFC4' }, 'hbjson'),
       /read-only streaming mode/i,
     );
-    const emptyGeometry = {
-      meshes: [],
-      totalTriangles: 0,
-      totalVertices: 0,
+    const releasedMesh = {
+      expressId: 10,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
+    };
+    retainReleasedMeshProvenance(releasedMesh);
+    releasedMesh.positions = new Float32Array(0);
+    releasedMesh.indices = new Uint32Array(0);
+    const releasedGeometry = {
+      meshes: [releasedMesh],
+      totalTriangles: 1,
+      totalVertices: 3,
       coordinateInfo: {
         originShift: { x: 0, y: 0, z: 0 },
-        originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
-        shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+        originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } },
+        shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } },
         hasLargeCoordinates: false,
       },
     };
+    useViewerStore.setState({
+      ...fixtureModels({ ...model, geometryResult: releasedGeometry }),
+      activeModelId: model.id,
+    });
     await assert.rejects(
-      () => produceNativeGlb(model.id, { geometryResult: emptyGeometry }, {
+      () => produceNativeGlb(model.id, { geometryResult: releasedGeometry }, {
         visibleOnly: false,
         includeMetadata: false,
         lit: true,
         colorSource: 'rendering',
       }),
       /read-only streaming mode/i,
+      '#13218 produceNativeGlb rejects streaming models before released-geometry readback',
     );
     await assert.rejects(
       () => produceNativeUsd({
@@ -204,6 +222,57 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     await runner.runAll();
     assert.match(useViewerStore.getState().clashError ?? '', /read-only streaming mode/i);
     assert.equal(useViewerStore.getState().clashErrorKind, 'unavailable');
+  });
+
+  it('#13218 shows read-only refusal instead of Turn on Edit mode in ModelChangeReview and ModelAuthoringReview', () => {
+    seedUnboundedModel();
+    const changeUi = render(
+      <ModelChangeReview
+        origin="test"
+        batch={{
+          version: 1,
+          kind: 'model.changes',
+          title: 'Rename wall',
+          changes: [{
+            op: 'attribute.set',
+            target: { globalId: '0000000000000000000001' },
+            name: 'Name',
+            expected: 'Wall',
+            value: 'New Wall',
+          }],
+        }}
+      />,
+    );
+    assert.match(changeUi.textContent ?? '', /read-only streaming mode and cannot be edited/i);
+    assert.equal(
+      [...changeUi.querySelectorAll('button')].some((b) => /Turn on Edit mode/i.test(b.textContent ?? '')),
+      false,
+      'ModelChangeReview must not render Turn on Edit mode for unbounded streaming models',
+    );
+    cleanup();
+
+    const authoringUi = render(
+      <ModelAuthoringReview
+        origin="test"
+        batch={{
+          version: 1,
+          kind: 'model.authoring',
+          title: 'Delete wall',
+          units: 'mm',
+          frame: 'storey-local',
+          operations: [{
+            op: 'element.delete',
+            target: { globalId: '0000000000000000000001', ifcClass: 'IfcWall', name: 'Wall' },
+          }],
+        }}
+      />,
+    );
+    assert.match(authoringUi.textContent ?? '', /read-only streaming mode and cannot be edited/i);
+    assert.equal(
+      [...authoringUi.querySelectorAll('button')].some((b) => /Turn on Edit mode/i.test(b.textContent ?? '')),
+      false,
+      'ModelAuthoringReview must not render Turn on Edit mode for unbounded streaming models',
+    );
   });
 
   it('renders UnboundedStreamingBanner only when an unbounded model is open and formats file sizes', async () => {
@@ -239,6 +308,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.ok(chip, 'streaming HUD chip renders for unbounded model');
     assert.match(chip.textContent ?? '', /4\.70 GiB/);
     assert.match(chip.textContent ?? '', /Read-only/);
+    assert.match(chip.getAttribute('aria-label') ?? '', /4\.70 GiB/);
     cleanup();
 
     seedUnboundedModel(0);
@@ -246,6 +316,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');
     assert.ok(unsizedChip, 'streaming HUD chip still renders when fileSize is absent');
     assert.equal(unsizedChip.textContent, 'Streaming · Read-only');
+    assert.equal(unsizedChip.getAttribute('aria-label'), 'Read-only large-file streaming mode');
 
     assert.equal(formatStreamingFileSize(106 * 1024 ** 3), '106.0 GiB');
     assert.equal(formatStreamingFileSize(512 * 1024 ** 2), '512 MiB');
@@ -264,6 +335,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.labelWithSize',
       'unboundedStreaming.chip.title',
       'unboundedStreaming.chip.aria',
+      'unboundedStreaming.chip.ariaWithSize',
     ] as const;
 
     const packs: readonly Record<string, unknown>[] = [en, pack29De, pack27Fr, pack33It, pack31Ru];
@@ -276,6 +348,9 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       const sized = pack['unboundedStreaming.chip.labelWithSize'];
       assert.equal(typeof sized, 'string');
       assert.match(String(sized), /\{size\}/);
+      const sizedAria = pack['unboundedStreaming.chip.ariaWithSize'];
+      assert.equal(typeof sizedAria, 'string');
+      assert.match(String(sizedAria), /\{size\}/);
     }
   });
 });

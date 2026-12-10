@@ -22,8 +22,9 @@ import { toast } from '@/components/ui/toast';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
 import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { activeModelName, downloadFile, modelExportFilename, normalizeExtension } from '@/lib/export/download';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { runningExtensionExport, setRunningExtensionExport, subscribeExtensionExport } from './extension-export-busy';
@@ -41,12 +42,15 @@ export interface ExtensionExporter {
   extension: string;
   /** This exporter is the one running. */
   running: boolean;
+  /** Non-transient reason this exporter is unavailable (e.g. read-only streaming). */
+  disabledReasonKey?: TranslationKey;
   checkAvailability?: () => PaletteAvailability;
 }
 
 export function useExtensionExporters(surface: ExportSurface) {
   const { t } = useTranslation();
   const host = useOptionalExtensionHost();
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
   const contributions = useSlotContributions<ExporterContribution>('exportMenu');
   const currentHost = useRef(host);
   currentHost.current = host;
@@ -66,7 +70,9 @@ export function useExtensionExporters(surface: ExportSurface) {
         name: c.payload.name,
         extension: normalizeExtension(c.payload.extension),
         running: runningKey === key,
+        disabledReasonKey: unboundedStreaming ? UNBOUNDED_READ_ONLY_REASON : undefined,
         checkAvailability: () => {
+          if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { status: 'disabled', reasonKey: UNBOUNDED_READ_ONLY_REASON };
           if (!host || currentHost.current !== host) return { status: 'disabled', reasonKey: 'commandPalette.availability.host' };
           if (!host.slotRegistry.getAll('exportMenu').includes(c)) return { status: 'disabled', reasonKey: 'commandPalette.availability.feature' };
           if (runningExtensionExport(host)) return { status: 'disabled', reasonKey: 'commandPalette.extension.busy' };
@@ -74,7 +80,7 @@ export function useExtensionExporters(surface: ExportSurface) {
         },
       };
     }),
-    [host, contributions, runningKey],
+    [host, contributions, runningKey, unboundedStreaming],
   );
 
   const runExtensionExporter = useCallback(async (key: string) => {

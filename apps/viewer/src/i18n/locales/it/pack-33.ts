@@ -70,6 +70,7 @@ export const pack33It = {
   "unboundedStreaming.chip.labelWithSize": "Streaming ({size}) · Sola lettura",
   "unboundedStreaming.chip.title": "Modalità streaming locale per file IFC di grandi dimensioni (RAM/VRAM limitata). Modifica, esportazione modello, rilevamento interferenze, aggancio misure e federazione sono disattivati.",
   "unboundedStreaming.chip.aria": "Modalità streaming di sola lettura per file di grandi dimensioni",
+  "unboundedStreaming.chip.ariaWithSize": "Modalità streaming di sola lettura per file di grandi dimensioni ({size})",
   "newIfc.title": "Revisiona nuovo file IFC",
   "newIfc.scope": "Crea solo un nuovo progetto, Site/Building nativi e i piani forniti. Unità e quote devono essere fornite; non vengono dedotte geometrie di elementi né requisiti di progetto.",
   "newIfc.noUndo": "Questa operazione crea un file separato. Scaricare un file e sostituire una sessione del visualizzatore non sono modifiche di creazione e non dispongono dell'annullamento delle modifiche al modello.",

@@ -312,4 +312,36 @@ describe('extension exporters are export-registry entries (#1907, #5838)', () =>
     assert.equal(anchorClicks.length, 1);
     assert.equal(anchorClicks[0].download, 'Haus.csv');
   });
+
+  it('#13218 disables extension exporters across ribbon, palette, and direct invocation during unbounded streaming', async () => {
+    const streamed = { ...fixtureModel('streamed-1'), name: 'Tower.ifc', isUnboundedStreaming: true };
+    useViewerStore.setState({
+      ...fixtureModels(streamed),
+      activeModelId: streamed.id,
+    });
+    const host = new StubExtensionHost();
+    const payload = exporterContribution({ name: 'Custom CSV' });
+    registerExporter(host, 'ext.alpha', payload);
+
+    renderRibbon(host);
+    const buttons = extensionControls() as HTMLButtonElement[];
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].disabled, true, 'ribbon extension export button is disabled for unbounded streaming');
+    await act(async () => {
+      buttons[0].click();
+    });
+    assert.equal(host.exporterRuns.length, 0);
+
+    mount(host, <PaletteRunnerHarness />);
+    assert.ok(paletteRunner);
+    const [row] = buildExportCommands(paletteRunner.runExport, paletteRunner.extensionExporters).filter((c) => c.id.startsWith('export:ext:'));
+    assert.ok(row);
+    assert.deepEqual(row.availability, { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' });
+    assert.deepEqual(row.checkAvailability?.(), { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' });
+    await act(async () => {
+      row.action();
+    });
+    assert.equal(host.exporterRuns.length, 0, 'direct palette invocation refuses without running exporter');
+    assert.equal(anchorClicks.length, 0, 'no file download starts for unbounded streaming');
+  });
 });

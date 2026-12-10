@@ -151,8 +151,8 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
               contentSource="extension"
               contentId={exporter.key}
               contentLabel={exporter.name}
-              tooltip={exporter.extension}
-              disabled={extensionExportRunning}
+              tooltip={exporter.disabledReasonKey ? t(exporter.disabledReasonKey) : exporter.extension}
+              disabled={extensionExportRunning || Boolean(exporter.disabledReasonKey)}
               data-export-extension={exporter.key}
               onClick={() => void runExtensionExporter(exporter.key)}
             />

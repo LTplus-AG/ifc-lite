@@ -11,4 +11,5 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.chip.labelWithSize': 'Streaming ({size}) · Read-only',
   'unboundedStreaming.chip.title': 'Large local IFC streaming mode (bounded RAM/VRAM). Editing, model export, clash detection, measurement snapping, and federation are disabled.',
   'unboundedStreaming.chip.aria': 'Read-only large-file streaming mode',
+  'unboundedStreaming.chip.ariaWithSize': 'Read-only large-file streaming mode ({size})',
 } as const;

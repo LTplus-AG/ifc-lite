@@ -29,6 +29,9 @@ export function UnboundedStreamingBanner() {
   const label = formattedSize
     ? t('unboundedStreaming.chip.labelWithSize', { size: formattedSize })
     : t('unboundedStreaming.chip.label');
+  const ariaLabel = formattedSize
+    ? t('unboundedStreaming.chip.ariaWithSize', { size: formattedSize })
+    : t('unboundedStreaming.chip.aria');
 
   // Order 5: after edit-mode (0), level (1), section (2), measurements (3) and retained-geometry (4).
   return (
@@ -36,7 +39,7 @@ export function UnboundedStreamingBanner() {
       <HudSurface className="flex max-w-xs items-center px-2 py-1 text-xs">
         <output
           title={t('unboundedStreaming.chip.title')}
-          aria-label={t('unboundedStreaming.chip.aria')}
+          aria-label={ariaLabel}
           data-unbounded-streaming-chip="true"
           className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
         >

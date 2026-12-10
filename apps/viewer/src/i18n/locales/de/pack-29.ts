@@ -72,6 +72,7 @@ export const pack29De = {
   'unboundedStreaming.chip.labelWithSize': 'Streaming ({size}) · Schreibgeschützt',
   'unboundedStreaming.chip.title': 'Streaming-Modus für große lokale IFC-Dateien (begrenzter RAM/VRAM). Bearbeitung, Modellexport, Kollisionsprüfung, Fangmessung und Föderation sind deaktiviert.',
   'unboundedStreaming.chip.aria': 'Schreibgeschützter Streaming-Modus für große Dateien',
+  'unboundedStreaming.chip.ariaWithSize': 'Schreibgeschützter Streaming-Modus für große Dateien ({size})',
   "newIfc.title": "Neue IFC-Datei prüfen",
   "newIfc.scope": "Erstellt nur ein neues Projekt, natives Grundstück/Gebäude und die angegebenen Geschosse. Einheiten und Höhen müssen angegeben werden; Bauteilgeometrie und Entwurfsanforderungen werden nicht abgeleitet.",
   "newIfc.noUndo": "Dies erstellt eine separate Datei. Dateidownload und Ersetzen einer Viewer-Sitzung sind keine Modellbearbeitungen und können nicht über die Modellbearbeitung rückgängig gemacht werden.",

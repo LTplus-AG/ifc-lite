@@ -169,6 +169,7 @@ impl IfcAPI {
         crate::api::content_lifetime::discard(&self.content.cached_mapped_item);
         crate::api::content_lifetime::discard(&self.content.cached_indexed_colour_maps);
         crate::api::content_lifetime::discard(&self.content.cached_texture_index);
+        crate::api::content_lifetime::discard(&self.content.cached_plane_angle_to_radians);
         self.with_sparse(|session| session.indexed_at_generation = None);
     }
 

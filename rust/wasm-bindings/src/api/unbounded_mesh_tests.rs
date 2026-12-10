@@ -467,4 +467,27 @@ fn omitted_plane_angle_resolves_from_model_units_and_opening_merge_dedupes() {
         assert!((deg_auto.bounds.min[axis] - rad_explicit.bounds.min[axis]).abs() < 1e-4);
         assert!((deg_auto.bounds.max[axis] - rad_explicit.bounds.max[axis]).abs() < 1e-4);
     }
+
+    // Empty-arena miss before installing a degree model must NOT poison the omitted plane-angle unit on retry (#13170).
+    let retry_api = IfcAPI::new();
+    retry_api.sparse_begin(Vec::new(), 64 * 1024);
+    let empty_miss = retry_api
+        .mesh_unbounded_tile_sparse_raw(&[21], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[])
+        .unwrap();
+    assert_eq!(empty_miss.missing_product_ids, vec![21]);
+    let ids: Vec<u32> = (1..=25).collect();
+    retry_api.sparse_install_filtered_raw(deg_ifc.as_bytes(), &ids).unwrap();
+    retry_api.sparse_invalidate_derived();
+    let deg_retry = retry_api
+        .mesh_unbounded_tile_sparse_raw(&[21], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[])
+        .unwrap();
+    assert!(deg_retry.flat_triangles > 0);
+    for axis in 0..3 {
+        assert!(
+            (deg_retry.bounds.min[axis] - rad_explicit.bounds.min[axis]).abs() < 1e-4
+                && (deg_retry.bounds.max[axis] - rad_explicit.bounds.max[axis]).abs() < 1e-4,
+            "retry after empty-arena miss must resolve degree angle unit, not cached 1.0 rad"
+        );
+    }
+    retry_api.sparse_end_tile();
 }

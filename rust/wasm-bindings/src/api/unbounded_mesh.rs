@@ -262,7 +262,7 @@ impl IfcAPI {
         known_rep_map_ids: &[u32], built_proto_hashes: &[u32],
     ) -> PackedTileMesh {
         let mut decoder = EntityDecoder::with_sparse_index(content, sparse_index).with_strict_reals();
-        let plane_angle = plane_angle_to_radians.unwrap_or_else(|| self.get_or_resolve_plane_angle(&mut decoder));
+        let plane_angle = plane_angle_to_radians.unwrap_or_else(|| decoder.plane_angle_to_radians());
         decoder.seed_unit_scales(unit_scale, plane_angle);
         decoder.reserve_cache(jobs.len() * 2);
 

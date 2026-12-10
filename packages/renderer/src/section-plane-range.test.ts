@@ -273,15 +273,16 @@ describe('projectedBoundsRange (#2447)', () => {
 });
 
 
-it('includes mesh, point-cloud and Gaussian bounds in the Render section range (#13025)', () => {
+it('includes mesh, point-cloud, Gaussian and external tile bounds in the Render section range (#13025)', () => {
     const bounds = (minY: number, maxY: number) => ({ min: [0, minY, 0], max: [10, maxY, 10] });
     const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
         scene: { getBatchedMeshes: () => [{ bounds: bounds(0, 10) }], getMeshes: () => [] },
         pointCloudRenderer: { getBounds: () => bounds(-20, 5) },
-        gaussianLayer: { getBounds: () => bounds(4, 30) },
+        gaussianLayer: { getBounds: () => ({ min: [-5, 4, 0], max: [10, 30, 10] }) },
+        externalTileLayer: { getBounds: () => bounds(5, 40) },
     });
     const range = renderer.getSectionRangeBounds({ sectionPlane: { axis: 'down', position: 50, enabled: true } });
-    assert.deepEqual(range, { min: { x: 0, y: -20, z: 0 }, max: { x: 10, y: 30, z: 10 } });
+    assert.deepEqual(range, { min: { x: -5, y: -20, z: 0 }, max: { x: 10, y: 40, z: 10 } });
 });
 
 

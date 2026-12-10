@@ -237,6 +237,7 @@ import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
+import { computeNativeTransparentSplitDepth, encodeExternalTileLayer, pickRectWithExternalTileLayer, pickWithExternalTileLayer, spliceExternalOpaqueBeforeTransparent, type ExternalTileLayer } from './external-tile-layer.js';
 
 /**
  * Main renderer class
@@ -484,7 +485,7 @@ export class Renderer {
     /** Snapshot of the last completed render() — see getFrameStats(). */
     private _lastFrameStats: FrameStats | null = null;
     /** Flat-batch draw stream (draw-stream.ts): takes the plain opaque batches once the batch set settles. */
-    private readonly drawStream = new RendererDrawStream();
+    private readonly drawStream = new RendererDrawStream(); private externalTileLayer: ExternalTileLayer | null = null;
     private _renderErrorCount: number = 0;
     private _lastRenderError: string = '';
     // Dirty flag: set by requestRender(), consumed by the animation loop.
@@ -1344,7 +1345,7 @@ export class Renderer {
             pointCloudBounds: this.sectionOverlayBounds(), logSectionBounds, spendLogLatch: () => { this._loggedSectionBounds = true; } });
     }
     private sectionOverlayBounds() {
-        return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds()].flatMap((bounds) => bounds ? [bounds] : []));
+        return unionBounds([this.pointCloudRenderer?.getBounds(), this.gaussianLayer.getBounds(), this.externalTileLayer?.getBounds?.()].flatMap((bounds) => bounds ? [bounds] : []));
     }
     setModelBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): void {
         this.modelBoundsTracker.set(bounds);
@@ -2107,7 +2108,7 @@ export class Renderer {
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
             const glass = splatFrame ? this.gaussianLayer.glassRecorder(this.pipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
-            const resolvesScene = useMSAA && !splatFrame;
+            const resolvesScene = useMSAA && !splatFrame && !this.externalTileLayer;
             const colorAttachments: GPURenderPassColorAttachment[] = [
                 { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
                 { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },
@@ -2179,8 +2180,8 @@ export class Renderer {
             pass.setPipeline(boundPipeline);
             const bindPipeline = (next: GPURenderPipeline): void => { if (next !== boundPipeline) { pass.setPipeline(next); boundPipeline = next; } };
             // #8564: a splat frame holds every draw from its first transparent one to the pass end for the nearest-glass split, in order.
-            let mainPass = pass, held = false;
-            const holdGlass = (transparent: boolean): void => { if (held || !glass) return; held = true; mainPass = pass; if (glass.begin(transparent)) { pass = glass.pass; pass.setPipeline(boundPipeline); } };
+            let mainPass = pass, held = false, extOpaqueDone = false, extSplitNdcZ: number | undefined;
+            const holdGlass = (transparent: boolean, splitDepth?: number): void => { if (this.externalTileLayer?.supportsStageSplit && transparent && !extOpaqueDone) { extOpaqueDone = true; extSplitNdcZ = splitDepth; const r = spliceExternalOpaqueBeforeTransparent(pass, this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, colorAttachments, boundPipeline, this.pipeline!, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options, splitDepth); pass = mainPass = r.pass; frameDrawCalls += r.drawCalls; } if (held || !glass) return; held = true; mainPass = pass; if (glass.begin(transparent)) { pass = glass.pass; pass.setPipeline(boundPipeline); } };
 
             // Bind the global lighting environment at group(1) AFTER any sky
             // draw. The sky pipeline's layout (its own group(0), no group(1))
@@ -2666,7 +2667,7 @@ export class Renderer {
                             renderBatch(subBatch, false); // one draw call for the whole subset
                         }
                     }
-                    if (transparentSubBatches.length > 0) holdGlass(true);
+                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? visibleInstanced : []));
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
                         renderBatch(subBatch, true);
@@ -2694,7 +2695,7 @@ export class Renderer {
                 // shader's opacity routing so only translucent occurrences draw here.
                 const instancedTransparentPipeline = this.pipeline.getInstancedTransparentPipeline();
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
-                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent);
+                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? visibleInstanced : []));
                 if (instancedTransparent) {
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
                     bindPipeline(instancedTransparentPipeline);
@@ -2779,7 +2780,7 @@ export class Renderer {
                 }
 
                 // Render transparent meshes with transparent pipeline (alpha blending)
-                holdGlass(transparentMeshes.length > 0);
+                holdGlass(transparentMeshes.length > 0, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentMeshes));
                 if (transparentMeshes.length > 0) {
                     pass.setPipeline(this.pipeline.getTransparentPipeline());
                     for (const mesh of transparentMeshes) {
@@ -2843,6 +2844,7 @@ export class Renderer {
 
             if (glass && pass !== mainPass) { pass = mainPass; glass.end(mainPass); }
             pass.end();
+            if (this.externalTileLayer) frameDrawCalls += encodeExternalTileLayer(this.externalTileLayer, device, encoder, useMSAA ? msaaView : sceneColorView, useMSAA && !splatFrame ? sceneColorView : undefined, this.pipeline, sceneFormat, this.canvas, this.camera, relativeToEyeFrame, this.activePickClip(), options, extOpaqueDone ? 'transparent' : 'all', extOpaqueDone && this.externalTileLayer.supportsTransparentDepthSplit && extSplitNdcZ !== undefined ? { minNdcZ: extSplitNdcZ } : undefined).drawCalls;
             if (splatFrame) this.gaussianLayer.encode({ encoder, colorView: useMSAA ? msaaView : sceneColorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox },
                 recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: this.pipeline.visibility, initialBindGroups: [[1, this.pipeline.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
 
@@ -2979,6 +2981,7 @@ export class Renderer {
      */
     async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
         if (!this.pickPathAlive()) return null;
+        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options, () => this.pickingManager.pick(x, y, options, this.activePickClip()), () => this.externalTileLayer === layer); }
         return this.pickingManager.pick(x, y, options, this.activePickClip());
     }
 
@@ -3036,6 +3039,7 @@ export class Renderer {
         options?: PickOptions,
     ): Promise<Set<number>> {
         if (!this.pickPathAlive()) return new Set();
+        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickRectWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x0, y0, x1, y1, this.activePickClip(), options, (prePass) => this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip(), prePass), () => this.externalTileLayer === layer); }
         return this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip());
     }
 
@@ -3182,11 +3186,9 @@ export class Renderer {
      * batch buffers at upload. A changed config drops the current stream,
      * which rebuilds on the next settled frame.
      */
-    setDrawStreamConfig(config: Readonly<DrawStreamConfig>): void {
-        this.drawStream.configure(config);
-        this.scene.setDrawStreamArena(config.arena);
-        this.requestRender();
-    }
+    setDrawStreamConfig(config: Readonly<DrawStreamConfig>): void { this.drawStream.configure(config); this.scene.setDrawStreamArena(config.arena); this.requestRender(); }
+    setExternalTileLayer(layer: ExternalTileLayer | null): void { if (this.externalTileLayer && this.externalTileLayer !== layer) this.externalTileLayer.destroy(); this.externalTileLayer = layer; this.scene.setExternalGpuBytesProvider(layer ? () => layer.getResidentGpuBytes() : null); this.requestRender(); }
+    getExternalTileLayer(): ExternalTileLayer | null { return this.externalTileLayer; }
 
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
@@ -3534,7 +3536,7 @@ export class Renderer {
         this.skyPass = null;
         this.shadowPass?.destroy();
         this.shadowPass = null;
-        this.drawStream.destroy(); // its records, arenas, bundles and proxies belong to the old device
+        this.drawStream.destroy(); this.externalTileLayer?.destroy(); this.externalTileLayer = null; this.scene.setExternalGpuBytesProvider(null); // its records, arenas, bundles and proxies belong to the old device
 
         // Section-plane gizmo, 2D section overlay and the symbolic annotation
         // pipelines — see RendererOverlays.destroy().

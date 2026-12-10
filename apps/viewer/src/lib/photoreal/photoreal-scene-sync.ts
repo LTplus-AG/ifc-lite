@@ -6,6 +6,7 @@ import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { photorealCollectVisibility } from './photoreal-clip.js';
+import { loadPhotorealOptics, lookupPhotorealOptics } from './photoreal-optics.js';
 import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
@@ -93,7 +94,9 @@ export class PhotorealSceneSync {
       const range = this.readSectionRange(frame);
       const rangeKey = sectionRangeKey(range);
       const key = photorealContentKey(frame, revision, overrides, rangeKey);
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType) };
+      const opticsReady = loadPhotorealOptics(this.host.signal);
+      if (opticsReady) await opticsReady;
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
       const scene = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
@@ -156,7 +159,9 @@ export class PhotorealSceneSync {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType) };
+      const opticsReady = loadPhotorealOptics(host.signal);
+      if (opticsReady) await opticsReady;
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
       const data = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),

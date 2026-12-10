@@ -68,6 +68,7 @@ export const OUTPUT_DIRS = [
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
   'packages/wasm/pkg-semantic',
+  'packages/wasm/pkg-render-optics',
   'packages/wasm/pkg-diff-decode-test',
 ];
 const MANIFEST_DIR = '.ci-wasm-cache';
@@ -79,6 +80,7 @@ const WASM_BUNDLES = [
   ['packages/wasm/pkg-rhino', 'ifc-lite-rhino'],
   ['packages/wasm/pkg-geoparquet', 'ifc-lite-geoparquet'],
   ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
+  ['packages/wasm/pkg-render-optics', 'ifc-lite-render-optics'],
 ];
 /** A record without these is not a build, whatever else it holds. */
 export const REQUIRED_OUTPUTS = [

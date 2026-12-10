@@ -21,6 +21,8 @@ use ifc_lite_processing::prepass::finish_to_wire;
 pub(super) struct ElementMeshOutput {
     pub(super) id: u32,
     pub(super) meshes: Vec<ifc_lite_processing::MeshData>,
+    /// Winning styled item per mesh. Zero means no source style.
+    pub(super) styles: Vec<u32>,
     /// #5984: `meshes[i]`'s finish at `[i]`; empty when none are installed.
     pub(super) finishes: Vec<Option<ifc_lite_processing::style::SpecularMaterial>>,
     pub(super) geometry_hash: Option<u64>,
@@ -56,7 +58,7 @@ pub(super) type BatchOutput = (
     Vec<ShardOccurrence>,
 );
 type Finish = Option<ifc_lite_processing::style::SpecularMaterial>;
-type FinishedMesh = (ifc_lite_processing::MeshData, Finish);
+pub(super) type FinishedMesh = (ifc_lite_processing::MeshData, Finish, u32);
 
 pub(super) fn rtc(wire: &BatchWire<'_>) -> [f64; 3] {
     if wire.needs_shift {
@@ -73,7 +75,7 @@ pub(super) fn flat((outputs, csg_diag, _): BatchOutput, wire: &BatchWire<'_>) ->
     for out in outputs {
         let fingerprint = out.fingerprint();
         for (i, mesh_data) in out.meshes.into_iter().enumerate() {
-            mesh_collection.add(mesh_js_with_finish(mesh_data, finish_at(&out.finishes, i)));
+            mesh_collection.add(mesh_js_with_finish(mesh_data, finish_at(&out.finishes, i), out.styles.get(i).copied().unwrap_or(0)));
         }
         if let Some(fp) = fingerprint {
             mesh_collection.push_geometry_hash(fp);
@@ -83,14 +85,15 @@ pub(super) fn flat((outputs, csg_diag, _): BatchOutput, wire: &BatchWire<'_>) ->
     mesh_collection
 }
 pub(super) fn instanced((outputs, _, _): BatchOutput, wire: &BatchWire<'_>) -> Vec<u8> {
-    let (meshes, wires): (Vec<ifc_lite_processing::MeshData>, Vec<[f32; 2]>) = outputs
+    let (meshes, appearance): (Vec<_>, Vec<_>) = outputs
         .into_iter()
         .flat_map(|o| {
             let finishes = o.finishes;
+            let styles = o.styles;
             o.meshes
                 .into_iter()
                 .enumerate()
-                .map(move |(i, m)| (m, finish_to_wire(finish_at(&finishes, i))))
+                .map(move |(i, m)| (m, (finish_to_wire(finish_at(&finishes, i)), styles.get(i).copied().unwrap_or(0))))
         })
         .filter(|(m, _)| m.geometry_class == 0)
         .unzip();
@@ -124,7 +127,8 @@ pub(super) fn instanced((outputs, _, _): BatchOutput, wire: &BatchWire<'_>) -> V
     // occurrence lands at 2× the georef offset and collapses GLB exports).
     let rtc = rtc(wire);
     let collated = ifc_lite_geometry::collate_refs(&refs, 2, rtc);
-    ifc_lite_geometry::encode_refs_with_finishes(&refs, &collated, &wires)
+    let (wires, styles): (Vec<_>, Vec<_>) = appearance.into_iter().unzip();
+    ifc_lite_geometry::encode_refs_with_styles(&refs, &collated, &wires, &styles)
 }
 pub(super) fn partitioned(
     (outputs, csg_diag, shard_occurrences): BatchOutput,
@@ -154,21 +158,22 @@ pub(super) fn partitioned(
     // type-product (class 1/2) and class-toggled (IfcSpace, IfcOpeningElement, …,
     // #5409) geometry are never instancing candidates — they must stay on the flat
     // pipelines for correct blending / texturing / view-mode / class-toggle gating.
-    let mut candidates: Vec<(ifc_lite_processing::MeshData, Finish)> = Vec::new();
+    let mut candidates: Vec<FinishedMesh> = Vec::new();
     let mut counts: rustc_hash::FxHashMap<u128, u32> = rustc_hash::FxHashMap::default();
     for out in outputs {
         let fingerprint = out.fingerprint();
         for (i, mesh_data) in out.meshes.into_iter().enumerate() {
             let finish = finish_at(&out.finishes, i);
+            let style = out.styles.get(i).copied().unwrap_or(0);
             if is_instancing_candidate(&mesh_data) {
                 // Count only instanceable metas, as collate_refs does: absent
                 // or non-instanceable metas cannot instance or inflate a tally.
                 if let Some(rep) = tallyable_rep(&mesh_data) {
                     *counts.entry(rep).or_insert(0) += 1;
                 }
-                candidates.push((mesh_data, finish));
+                candidates.push((mesh_data, finish, style));
             } else {
-                mesh_collection.add(mesh_js_with_finish(mesh_data, finish));
+                mesh_collection.add(mesh_js_with_finish(mesh_data, finish, style));
             }
         }
         if let Some(fp) = fingerprint {
@@ -184,12 +189,12 @@ pub(super) fn partitioned(
     for occ in &shard_occurrences {
         *counts.entry(occ.rep_identity).or_insert(0) += 1;
     }
-    let mut instanced: Vec<(ifc_lite_processing::MeshData, Finish)> = Vec::new();
-    for (mesh_data, finish) in candidates {
+    let mut instanced: Vec<FinishedMesh> = Vec::new();
+    for (mesh_data, finish, style) in candidates {
         if meets_instance_threshold(&mesh_data, &counts) {
-            instanced.push((mesh_data, finish));
+            instanced.push((mesh_data, finish, style));
         } else {
-            mesh_collection.add(mesh_js_with_finish(mesh_data, finish));
+            mesh_collection.add(mesh_js_with_finish(mesh_data, finish, style));
         }
     }
     encode_partition(
@@ -222,7 +227,7 @@ fn encode_partition(
         .collect();
     let mut refs: Vec<ifc_lite_geometry::InstanceMeshRef> = instanced
         .iter()
-        .map(|(m, _)| ifc_lite_geometry::InstanceMeshRef {
+        .map(|(m, _, _)| ifc_lite_geometry::InstanceMeshRef {
             positions: &m.positions,
             normals: &m.normals,
             indices: &m.indices,
@@ -247,12 +252,15 @@ fn encode_partition(
     }
     let wires: Vec<[f32; 2]> = instanced
         .iter()
-        .map(|(_, f)| *f)
+        .map(|(_, f, _)| *f)
         .chain(shard_occurrences.iter().map(|o| o.finish))
         .map(finish_to_wire)
         .collect();
+    let styles: Vec<_> = instanced.iter().map(|(_, _, style)| *style)
+        .chain(shard_occurrences.iter().map(|o| o.style.style().unwrap_or(0)))
+        .collect();
     let (shard, rejected, dropped) =
-        encode_shard_routing_refusals_back(&refs, &wires, instanced.len(), rtc);
+        encode_shard_routing_refusals_back(&refs, &wires, &styles, instanced.len(), rtc);
     drop(refs);
     let taken = take_back_rejected(instanced, &rejected, &mut mesh_collection);
     let instanced_occurrences = instanced_occurrences - dropped - taken;

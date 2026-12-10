@@ -16,6 +16,8 @@ import type { PhotorealClipPlane } from './photoreal-clip.js';
 import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { PHOTOREAL_PRESETS, type PhotorealPresetId } from './photoreal-material-presets.js';
 
+import type { SurfaceOptics } from './photoreal-materials.js';
+
 const PRESET_CODES = Object.keys(PHOTOREAL_PRESETS);
 
 const WORDS_PER_STEP = 65_536;
@@ -38,6 +40,21 @@ export function mixWord(hash: number, word: number): number {
 export function mixNumber(hash: number, n: number): number {
   numberScratch[0] = n;
   return mixWord(mixWord(hash, numberBits[0]), numberBits[1]);
+}
+
+/** Include the SELECT arm so an authored ratio and an RGB triple stay distinct. */
+function mixOpticalSelect(hash: number, value: SurfaceOptics['TransmissionColour']): number {
+  if (value === undefined) return mixWord(hash, 0);
+  if (typeof value === 'number') return mixNumber(mixWord(hash, 1), value);
+  return mixNumber(mixNumber(mixNumber(mixWord(hash, 3), value[0]), value[1]), value[2]);
+}
+
+export function mixSurfaceOptics(hash: number, optics: SurfaceOptics | undefined): number {
+  if (optics === undefined) return hash;
+  const surface = mixOpticalSelect(hash, optics.SurfaceColour);
+  const transmitted = mixOpticalSelect(surface, optics.TransmissionColour);
+  const reflected = mixOpticalSelect(transmitted, optics.ReflectionColour);
+  return mixOpticalSelect(reflected, optics.DiffuseTransmissionColour);
 }
 
 export class PhotorealSignature {
@@ -91,9 +108,10 @@ export class PhotorealSignature {
     return scene;
   }
 
-  private end(md: MeshData, scene: number): number {
+  private end(md: MeshData, scene: number, optics?: SurfaceOptics): number {
     this.mix(md.color[0]); this.mix(md.color[1]); this.mix(md.color[2]); this.mix(md.color[3]);
     this.mix(md.material?.metallic ?? -1); this.mix(md.material?.roughness ?? -1);
+    this.hash = mixSurfaceOptics(this.hash, optics);
     const piece = this.hash;
     this.hash = scene;
     this.mix(piece);
@@ -105,22 +123,22 @@ export class PhotorealSignature {
    * or undefined without folding anything when the piece is too large for one
    * step: then use {@link add}. Most IFC pieces fit, and this path allocates nothing.
    */
-  tryAdd(md: MeshData, preset?: PhotorealPresetId): number | undefined {
+  tryAdd(md: MeshData, preset?: PhotorealPresetId, optics?: SurfaceOptics): number | undefined {
     if (Math.max(md.positions.length, md.normals.length, md.indices.length) > WORDS_PER_STEP) return undefined;
     const scene = this.begin(md, preset);
     this.mixWords(md.positions, 0, md.positions.length);
     this.mixWords(md.normals, 0, md.normals.length);
     this.mixWords(md.indices, 0, md.indices.length);
-    return this.end(md, scene);
+    return this.end(md, scene, optics);
   }
 
   /** Fold any piece in slices; returns the piece's own hash. Equals {@link tryAdd} for small pieces. */
-  *add(md: MeshData, preset?: PhotorealPresetId): Generator<void, number> {
+  *add(md: MeshData, preset?: PhotorealPresetId, optics?: SurfaceOptics): Generator<void, number> {
     const scene = this.begin(md, preset);
     yield* this.mixLarge(md.positions);
     yield* this.mixLarge(md.normals);
     yield* this.mixLarge(md.indices);
-    return this.end(md, scene);
+    return this.end(md, scene, optics);
   }
 
   *addClipOwners(owners: Uint32Array): Generator<void> {
@@ -170,7 +188,7 @@ export class PhotorealSignature {
     this.hash = mixWord(this.hash, cached);
   }
 
-  *addInstanced(piece: SceneInstancedPiece, preset?: PhotorealPresetId): Generator<void, number> {
+  *addInstanced(piece: SceneInstancedPiece, preset?: PhotorealPresetId, optics?: SurfaceOptics): Generator<void, number> {
     this.pieces++;
     this.vertices += piece.positions.length;
     this.indices += piece.indices.length;
@@ -189,6 +207,7 @@ export class PhotorealSignature {
     yield* this.mixCachedBuffer(piece.indices);
     this.mix(piece.color[0]); this.mix(piece.color[1]); this.mix(piece.color[2]); this.mix(piece.color[3]);
     this.mix(-1); this.mix(-1);
+    this.hash = mixSurfaceOptics(this.hash, optics);
     const pieceHash = this.hash;
     this.hash = scene;
     this.mix(pieceHash);

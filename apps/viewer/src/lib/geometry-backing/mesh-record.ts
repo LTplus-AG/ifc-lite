@@ -34,7 +34,7 @@ type FieldKind = 'scalar' | 'array' | 'appearance' | 'texture' | 'bitmap' | 'uns
 const MESH_FIELDS = {
   expressId: 'scalar', ifcType: 'scalar', modelIndex: 'scalar', positions: 'array', normals: 'array',
   indices: 'array', appearanceSource: 'appearance', color: 'scalar', shadingColor: 'scalar',
-  entityIds: 'array', geometryItemId: 'scalar', materialId: 'scalar', material: 'scalar', uvs: 'array',
+  entityIds: 'array', geometryItemId: 'scalar', appearanceStyleId: 'scalar', materialId: 'scalar', material: 'scalar', uvs: 'array',
   texture: 'texture', textureRef: 'scalar', textureBitmap: 'bitmap', geometryHash: 'scalar',
   geometryAabb: 'scalar', geometryVolume: 'scalar', geometryClass: 'scalar', origin: 'scalar',
   occurrenceKey: 'scalar', localBounds: 'scalar', localToWorld: 'scalar',

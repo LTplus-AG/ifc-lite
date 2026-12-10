@@ -203,6 +203,7 @@ const appVersion = viewerPkg.version || rootPkg.version;
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
 export default defineConfig(({ mode }) => {
+  const assetsDir = deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED);
   const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
   // (production opt-in: only a choice and dynamic imports are eager) or off.
@@ -307,18 +308,14 @@ export default defineConfig(({ mode }) => {
   },
   build: {
     target: 'esnext',
-    assetsDir: deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED), // #4886
+    assetsDir, // #4886
+    manifest: true, // Browser tests use the emitted paths for lazy entries.
     chunkSizeWarningLimit: 6000,
-    // Opt-in production source maps for PostHog error tracking: without them every
-    // captured stack frame is minified soup ("Could not find sourcemap for source url").
-    //
-    // Gated on VITE_SOURCEMAP rather than always-on for two reasons: rollup's
-    // map generation for this bundle costs real build time and memory, and the
-    // Vercel builder is already tight enough that the WASM link has OOM'd it
-    // before. scripts/vercel-build.sh turns this on only when a PostHog CLI key
-    // is present - i.e. only when the maps will actually be uploaded and then
-    // deleted from the output. Declared in turbo.json's build `env` so toggling
-    // it busts the task cache instead of restoring a map-less dist.
+    // PostHog uses these maps to symbolicate production errors. Generating
+    // them costs build time and memory, which is tight during Vercel's WASM link.
+    // scripts/vercel-build.sh enables them only with a PostHog CLI key, uploads
+    // them and removes them from the dist. Turbo tracks VITE_SOURCEMAP so a
+    // cached build without maps cannot satisfy a build that requests them.
     sourcemap: process.env.VITE_SOURCEMAP === '1',
     rollupOptions: {
       // @ifc-lite/geometry's NativeBridge does a dynamic `import('@tauri-apps/api/event')`
@@ -335,6 +332,8 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
+        // Chunk paths recur throughout the entry's dynamic-import preload table.
+        chunkFileNames: `${assetsDir}/[hash].js`,
         // Package-wide groups pull optional payloads into the boot graph.
         codeSplitting: {
           groups: [

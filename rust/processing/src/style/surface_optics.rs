@@ -25,6 +25,15 @@ pub fn extract_surface_style_optics(
     surface_style_id: u32,
     decoder: &mut EntityDecoder,
 ) -> Option<SurfaceOptics> {
+    read_surface_style_optics(surface_style_id, decoder).map(|(_, optics)| optics)
+}
+
+/// Return the authored SurfaceColour alongside the SELECT terms. Factors
+/// are relative to SurfaceColour, which can differ from the displayed RGB.
+pub(crate) fn read_surface_style_optics(
+    surface_style_id: u32,
+    decoder: &mut EntityDecoder,
+) -> Option<([f32; 3], SurfaceOptics)> {
     let style = decoder.decode_by_id(surface_style_id).ok()?;
     if style.ifc_type != IfcType::IfcSurfaceStyle {
         return None;
@@ -33,15 +42,16 @@ pub fn extract_surface_style_optics(
         let Ok(rendering) = decoder.decode_by_id(element_id) else {
             continue;
         };
-        if rendering.ifc_type != IfcType::IfcSurfaceStyleRendering
-            || rendering
-                .ref_at(Rendering::SURFACE_COLOUR)
-                .and_then(|id| read_colour_rgb(id, decoder))
-                .is_none()
-        {
+        if rendering.ifc_type != IfcType::IfcSurfaceStyleRendering {
             continue;
         }
-        return Some(SurfaceOptics {
+        let Some([r, g, b, _]) = rendering
+            .ref_at(Rendering::SURFACE_COLOUR)
+            .and_then(|id| read_colour_rgb(id, decoder))
+        else {
+            continue;
+        };
+        let optics = SurfaceOptics {
             transmission_colour: read_colour_or_factor(&rendering, Rendering::TRANSMISSION_COLOUR.index(), decoder),
             diffuse_transmission_colour: read_colour_or_factor(
                 &rendering,
@@ -49,7 +59,8 @@ pub fn extract_surface_style_optics(
                 decoder,
             ),
             reflection_colour: read_colour_or_factor(&rendering, Rendering::REFLECTION_COLOUR.index(), decoder),
-        }).filter(|optics| *optics != SurfaceOptics::default());
+        };
+        return (optics != SurfaceOptics::default()).then_some(([r, g, b], optics));
     }
     None
 }

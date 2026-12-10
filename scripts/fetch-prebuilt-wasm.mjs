@@ -43,6 +43,7 @@ const payloads = [
   { exportKey: './rhino', dir: 'pkg-rhino', stem: 'ifc-lite-rhino' },
   { exportKey: './geoparquet', dir: 'pkg-geoparquet', stem: 'ifc-lite-geoparquet' },
   { exportKey: './semantic', dir: 'pkg-semantic', stem: 'ifc-lite-semantic' },
+  { exportKey: './render-optics', dir: 'pkg-render-optics', stem: 'ifc-lite-render-optics' },
 ].filter((payload) => Boolean(wasmPkgJson.exports?.[payload.exportKey])).map((payload) => {
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };

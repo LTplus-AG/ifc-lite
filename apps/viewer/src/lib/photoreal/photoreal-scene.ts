@@ -17,8 +17,8 @@ import { isPhotorealExcludedType, visibleMergedMeshes } from './photoreal-merged
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
-import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
-import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+import { mixWord, PhotorealSignature } from './photoreal-signature.js';
+import { MaterialTable, type PhotorealMaterialInput, type SurfaceOptics } from './photoreal-materials.js';
 import { clipGroupByPlanes, sectionExclusionKey, type PhotorealClipPlane } from './photoreal-clip.js';
 import { instancedAnchorSample } from './photoreal-instanced-copy.js';
 import { copyPhotorealGroup } from './photoreal-group-copy.js';
@@ -80,6 +80,7 @@ export interface PhotorealVisibility {
    * colour-merged batch: it has many owners and no single material.
    */
   materialPreset?: (md: Pick<MeshData, 'expressId' | 'materialId'>) => PhotorealPresetId | undefined;
+  surfaceOptics?: (expressId: number, appearanceStyleId: number) => SurfaceOptics | undefined;
 }
 
 type CollectedPiece = MeshData | SceneInstancedPiece;
@@ -102,42 +103,6 @@ interface PendingGroup {
  * most this much to vertex offsets: f32 spacing grows by under 0.1 mm.
  */
 const ANCHOR_REUSE_M = 1000;
-
-interface MaterialEntry {
-  r: number; g: number; b: number; a: number;
-  metallic: number | undefined;
-  roughness: number | undefined;
-  preset: PhotorealPresetId | undefined;
-  material: PhotorealMaterialInput;
-  key: string;
-}
-
-/**
- * One collect's Render materials by appearance. A key string per piece per
- * walk was GC pressure, and a memo kept per piece across walks held heap for
- * as long as the geometry lived (#12593): this allocates per distinct
- * material and is dropped with the collect.
- */
-class MaterialTable {
-  private readonly entries = new Map<number, MaterialEntry[]>();
-
-  get(md: CollectedPiece, preset?: PhotorealPresetId): MaterialEntry {
-    const color = md.color;
-    const r = color[0], g = color[1], b = color[2], a = color[3];
-    const metallic = 'linear' in md ? undefined : md.material?.metallic;
-    const roughness = 'linear' in md ? undefined : md.material?.roughness;
-    const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
-    let bucket = this.entries.get(hash);
-    if (bucket) for (const e of bucket) {
-      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness && e.preset === preset) return e;
-    }
-    const material: PhotorealMaterialInput = { color, metallic, roughness, preset };
-    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
-    if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
-    bucket.push(entry);
-    return entry;
-  }
-}
 
 /** The same filter the collector applies: what Render traces of this piece. */
 function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
@@ -241,6 +206,7 @@ function* collectSteps(
 ): Generator<string | void, PhotorealSceneData> {
   const pieces: CollectedPiece[] = [];
   const piecePresets: Array<PhotorealPresetId | undefined> = [];
+  const pieceOptics: Array<SurfaceOptics | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -257,6 +223,8 @@ function* collectSteps(
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
     let resolved: MeshData[];
     const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
+    const optics = !piece.entityIds?.length && piece.appearanceStyleId !== undefined
+      ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
     if (piece.entityIds?.length) {
       resolved = yield* visibleMergedMeshes(piece, visibility);
     } else {
@@ -266,8 +234,9 @@ function* collectSteps(
     for (const md of resolved) {
       if (visibility.clipPlanes?.length && visibility.sectionExcludedIds?.size && md.entityIds) yield* fingerprint.addClipOwners(md.entityIds);
       pieces.push(md);
+      pieceOptics.push(optics);
       piecePresets.push(preset);
-      pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
+      pieceHashes.push(fingerprint.tryAdd(md, preset, optics) ?? (yield* fingerprint.add(md, preset, optics)));
       const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
       minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
       minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
@@ -283,9 +252,12 @@ function* collectSteps(
       if (!isInstancedPieceVisible(piece, visibility)) continue;
       if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
       const preset = visibility.materialPreset?.(piece);
+      const optics = piece.appearanceStyleId !== undefined
+        ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
       pieces.push(piece);
+      pieceOptics.push(optics);
       piecePresets.push(preset);
-      pieceHashes.push(yield* fingerprint.addInstanced(piece, preset));
+      pieceHashes.push(yield* fingerprint.addInstanced(piece, preset, optics));
       const [wx, wy, wz] = instancedAnchorSample(piece);
       minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minY = Math.min(minY, wy); maxY = Math.max(maxY, wy); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
     }
@@ -303,7 +275,7 @@ function* collectSteps(
     const md = pieces[p];
     work += PIECE_WORK;
     if (work >= WORK_PER_STEP) { work = 0; yield; }
-    const { material, key } = materials.get(md, piecePresets[p]);
+    const { material, key } = materials.get(md, piecePresets[p], pieceOptics[p]);
     let chunks = pending.get(key);
     if (!chunks) { chunks = []; pending.set(key, chunks); }
     let chunk = chunks[chunks.length - 1];

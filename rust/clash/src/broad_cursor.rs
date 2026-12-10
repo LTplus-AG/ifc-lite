@@ -93,6 +93,7 @@ impl BroadPhaseCursor {
             Bvh::build(&items)
         };
 
+        let use_dedup = dedup_cross && group_b.is_some();
         Self {
             aabbs,
             object_ids: obj_ids,
@@ -106,7 +107,7 @@ impl BroadPhaseCursor {
             hit_pos: 0,
             emitted_total: 0,
             done: is_empty,
-            dedup_cross: if dedup_cross && group_b.is_some() { Some(HashSet::new()) } else { None },
+            dedup_cross: if use_dedup { Some(HashSet::new()) } else { None },
         }
     }
 

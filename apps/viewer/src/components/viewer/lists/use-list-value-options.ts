@@ -5,7 +5,7 @@
 /** Suggestions for List-value rules (#6190). Unlike the shared Rules editor,
  * which samples the active model, these come from every loaded model, as the
  * Lists editor always offered them: a federated list filters all of them. */
-import { createContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useMemo, useState } from 'react';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { DiscoveredColumns, ListDataProvider } from '@ifc-lite/lists';
 import type { FilterGroup } from '@ifc-lite/rules';
@@ -46,10 +46,9 @@ export function useListValueOptions(
     version: number; source: readonly StoreWithView[]; values: ListConditionValues;
   } | null>(null);
   const values = sampled?.version === mutationVersion && sampled.source === storeViews ? sampled.values : null;
-  useEffect(() => {
-    if (values || stores.length === 0 || !needsValues) return;
+  if (!values && stores.length > 0 && needsValues) {
     setSampled({ version: mutationVersion, source: storeViews, values: discoverConditionValues(storeViews) });
-  }, [values, stores, needsValues, mutationVersion, storeViews]);
+  }
 
   const storeyNames = useMemo(() => {
     const names = new Set<string>();

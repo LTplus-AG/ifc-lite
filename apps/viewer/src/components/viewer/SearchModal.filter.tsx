@@ -20,6 +20,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Play, AlertCircle, Download, ListPlus, Equal } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -34,7 +35,7 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { evaluateViewerFilter } from '@/lib/search/evaluate-viewer-filter';
+import { executeFilterEvaluation } from './search-filter-evaluation';
 import { totalRuleCount } from '@ifc-lite/rules';
 import { downloadResult } from '@/lib/search/result-export';
 import {
@@ -60,8 +61,6 @@ export function SearchModalFilter() {
     searchFilterRunning,
     searchFilterError,
     searchQuery,
-    searchIndexes,
-    setSearchFilterRunning,
     setSearchFilterResult,
     setSearchFilterError,
     models,
@@ -87,8 +86,6 @@ export function SearchModalFilter() {
       searchFilterRunning: s.searchFilterRunning,
       searchFilterError: s.searchFilterError,
       searchQuery: s.searchQuery,
-      searchIndexes: s.searchIndexes,
-      setSearchFilterRunning: s.setSearchFilterRunning,
       setSearchFilterResult: s.setSearchFilterResult,
       setSearchFilterError: s.setSearchFilterError,
       models: s.models,
@@ -117,8 +114,24 @@ export function SearchModalFilter() {
 
   // ── Run lifecycle: progress, cancel, limit-hit badge ──────────────────
   const runController = useRef<AbortController | null>(null);
-  const [progress, setProgress] = useState<{ scanned: number; total: number } | null>(null);
+  const willAutoRun = autoRunPending && filterRuleCount > 0 && !searchFilterRunning;
+  const [progress, setProgress] = useState<{ scanned: number; total: number } | null>(
+    () => (willAutoRun ? { scanned: 0, total: 0 } : null),
+  );
   const [limitHit, setLimitHit] = useState<number | null>(null);
+
+  if (useChanged([autoRunPending]) && willAutoRun) {
+    setLimitHit(null);
+    setProgress({ scanned: 0, total: 0 });
+  }
+
+  const handleFilterSettled = useCallback((controller: AbortController) => {
+    if (runController.current === controller) {
+      runController.current = null;
+      useViewerStore.getState().setSearchFilterRunning(false);
+      setProgress(null);
+    }
+  }, []);
 
   const runFilter = useCallback(async () => {
     if (searchFilterRunning) return;
@@ -131,37 +144,15 @@ export function SearchModalFilter() {
     const controller = new AbortController();
     runController.current = controller;
 
-    setSearchFilterRunning(true);
-    setSearchFilterError(null);
     setLimitHit(null);
     setProgress({ scanned: 0, total: 0 });
 
-    try {
-      const evaluated = await evaluateViewerFilter(useViewerStore.getState(), searchFilter, searchQuery, {
-        signal: controller.signal, onProgress: (scanned, total) => setProgress({ scanned, total }),
-      });
-      setSearchFilterResult(evaluated.result);
-      if (evaluated.limitHit !== null) setLimitHit(evaluated.limitHit);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setSearchFilterError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (runController.current === controller) {
-        runController.current = null;
-        setSearchFilterRunning(false);
-        setProgress(null);
-      }
-    }
-  }, [
-    models,
-    searchFilter,
-    searchFilterRunning,
-    searchIndexes,
-    searchQuery,
-    setSearchFilterError,
-    setSearchFilterResult,
-    setSearchFilterRunning,
-  ]);
+    await executeFilterEvaluation(controller, searchFilter, searchQuery, {
+      onProgress: (scanned, total) => setProgress({ scanned, total }),
+      onLimitHit: (limit) => setLimitHit(limit),
+      onSettled: handleFilterSettled,
+    });
+  }, [handleFilterSettled, searchFilter, searchFilterRunning, searchQuery, setSearchFilterError, t]);
 
   const cancelFilter = useCallback(() => {
     runController.current?.abort();
@@ -180,15 +171,23 @@ export function SearchModalFilter() {
       // run an empty filter (which the runner rejects anyway).
       setSearchFilterResult(null);
     } else if (!searchFilterRunning) {
-      void runFilter();
+      runController.current?.abort();
+      const controller = new AbortController();
+      runController.current = controller;
+      void executeFilterEvaluation(controller, searchFilter, searchQuery, {
+        onProgress: (scanned, total) => setProgress({ scanned, total }),
+        onLimitHit: (limit) => setLimitHit(limit),
+        onSettled: handleFilterSettled,
+      });
     }
   }, [
     autoRunPending,
-    searchFilter.groups,
+    handleFilterSettled,
+    searchFilter,
     searchFilterRunning,
+    searchQuery,
     setAutoRunPending,
     setSearchFilterResult,
-    runFilter,
   ]);
 
   // Cancel any in-flight run when the modal unmounts so background
@@ -560,7 +559,7 @@ export function SearchModalFilter() {
 
         {!searchFilterRunning && limitHit !== null && (
           <span
-            className="rounded bg-amber-100 px-1.5 py-0.5 text-2xs font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+            className="rounded bg-muted px-1.5 py-0.5 text-2xs font-semibold text-foreground"
             title={t('searchModal.filterRun.limitedToTitle')}
           >
             {t('searchModal.filterRun.limitedToBadge', { limit: limitHit.toLocaleString() })}

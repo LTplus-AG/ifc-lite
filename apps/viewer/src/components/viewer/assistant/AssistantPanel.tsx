@@ -5,7 +5,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import '@/i18n/catalogues/semantic-assist.register';
-import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
+import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Square, MessageSquare } from 'lucide-react';
 import { ConversationLibrary } from './ConversationLibrary';
 import { SourcePicker } from './SourcePicker';
 import { useDialogs } from '@/components/ui/confirm-dialog';
@@ -136,7 +136,7 @@ export function AssistantPanel() {
   };
   return <section className="h-full min-h-0 min-w-0 flex flex-col overflow-y-auto bg-background text-foreground" aria-label={t('assistant.title')}>
     <div className="shrink-0 flex items-center gap-1 border-b border-border px-3 py-2">
-      <Sparkles className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <MessageSquare className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       <h2 className="text-sm font-semibold">{t('assistant.title')}</h2>
       <AssistantReturnButton />
       <div className="ml-auto flex shrink-0 items-center">

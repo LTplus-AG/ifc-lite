@@ -11,7 +11,7 @@
 import { Suspense, useCallback, useLayoutEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
-import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { KEYBOARD_PRIORITY, registerKeyboardBinding, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { useViewerStore } from '@/store';
 import { loadBuiltinCommands } from '@/lib/commands/modeling/lazy-edit-commands';
@@ -33,10 +33,45 @@ const ModelToolRail = lazyChunk(() =>
   Promise.all([import('./model/ModelToolRail'), loadBuiltinCommands()]).then(([m]) => ({ default: m.ModelToolRail })),
 );
 
+function PendingEntityContextMenu() {
+  // This commits only while Suspense is showing its fallback. Radix takes
+  // over Escape as soon as the real menu commits.
+  useLayoutEffect(() => registerKeyboardBinding({
+    id: 'entityContextMenu.cancelPending',
+    when: 'overlay',
+    keys: [{ key: 'escape' }],
+    layer: 'popover',
+    ignoreModifiers: true,
+    allowInTextEntry: true,
+    active: () => useViewerStore.getState().contextMenu.isOpen,
+    run: () => { useViewerStore.getState().closeContextMenu(); },
+  }), []);
+  return null;
+}
+
 export function EntityContextMenuHost() {
-  const mounted = useLatch(useViewerStore((s) => s.contextMenu.isOpen));
+  const isOpen = useViewerStore((s) => s.contextMenu.isOpen);
+  const mounted = useLatch(isOpen);
+
+  // Scene motion invalidates the anchor even while the menu is downloading.
+  // Radix handles normal dismissal once mounted, including submenu scroll.
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const { closeContextMenu } = useViewerStore.getState();
+    const handleWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+      closeContextMenu();
+    };
+    window.addEventListener('resize', closeContextMenu);
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    return () => {
+      window.removeEventListener('resize', closeContextMenu);
+      window.removeEventListener('wheel', handleWheel);
+    };
+  }, [isOpen]);
+
   if (!mounted) return null;
-  return <Suspense fallback={null}><EntityContextMenu /></Suspense>;
+  return <Suspense fallback={<PendingEntityContextMenu />}><EntityContextMenu /></Suspense>;
 }
 
 export function AnonymizedExportDialogHost() {
@@ -61,12 +96,10 @@ export function SearchModalHost() {
   const [ready, setReady] = useState(false);
   const markReady = useCallback(() => setReady(true), []);
 
-  // Keep the global Ctrl/Cmd+Shift+F toggle active until SearchModal itself
-  // commits and registers its own global/modal bindings, avoiding a dead window
-  // while the SearchModal chunk is downloading.
+  // Own the toggle and dismissal until SearchModal and its Dialog commit.
   useLayoutEffect(() => {
     if (ready) return;
-    return registerKeyboardCommand('search.openAdvanced', () => {
+    const removeToggle = registerKeyboardCommand('search.openAdvanced', () => {
       const state = useViewerStore.getState();
       if (state.searchModalOpen) state.setSearchModalOpen(false);
       else {
@@ -74,6 +107,15 @@ export function SearchModalHost() {
         state.setSearchModalOpen(true);
       }
     }, { allowInTextEntry: true });
+    const removeEscape = registerKeyboardCommand('ui.closeOverlay', () => {
+      useViewerStore.getState().setSearchModalOpen(false);
+    }, {
+      active: () => useViewerStore.getState().searchModalOpen,
+      priority: KEYBOARD_PRIORITY.activeOverlay,
+      allowInTextEntry: true,
+      ignoreModifiers: true,
+    });
+    return () => { removeToggle(); removeEscape(); };
   }, [ready]);
 
   if (!mounted) return null;

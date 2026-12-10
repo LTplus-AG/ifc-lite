@@ -17,7 +17,7 @@
  * Spec: docs/architecture/ai-customization/03-ui-surface.md §3.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   parseWhen,
   evaluateWhen,
@@ -60,12 +60,9 @@ export function ExtensionDockHost({ slot, className }: ExtensionDockHostProps) {
   );
   const visible = useFiltered(contributions, whenContext);
   const [activeId, setActiveId] = useState<string | undefined>(visible[0] ? tabId(visible[0]) : undefined);
-
-  useEffect(() => {
-    if (!visible.find((v) => tabId(v) === activeId)) {
-      setActiveId(visible[0] ? tabId(visible[0]) : undefined);
-    }
-  }, [visible, activeId]);
+  const fallbackId = visible[0] ? tabId(visible[0]) : undefined;
+  const activeStillVisible = activeId !== undefined && visible.some((item) => tabId(item) === activeId);
+  if (!activeStillVisible && activeId !== fallbackId) setActiveId(fallbackId);
 
   if (visible.length === 0) return null;
 
@@ -81,7 +78,7 @@ export function ExtensionDockHost({ slot, className }: ExtensionDockHostProps) {
             <TabsTrigger
               key={tabId(c)}
               value={tabId(c)}
-              className="shrink-0 rounded-none px-3 py-1.5 text-xs font-medium border-b-2 border-transparent bg-transparent shadow-none transition-colors data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+              className="h-auto shrink-0 px-3 py-1.5"
               title={`${c.payload.title} — ${c.extensionId}`}
             >
               {c.payload.title}

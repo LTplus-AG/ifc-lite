@@ -9,7 +9,7 @@
  * as the light-paper canvas in Drawing2DCanvas.
  */
 
-import type { DrawingPolygon, ElementData, GraphicOverrideEngine } from '@ifc-lite/drawing-2d';
+import { resolveDrawingPen, type DrawingPolygon, type ElementData, type GraphicOverrideEngine } from '@ifc-lite/drawing-2d';
 import { rgbaToHex } from '@ifc-lite/lens';
 import { getFillColorForType } from './ifc-fill-colors';
 
@@ -34,17 +34,21 @@ export function resolveCutPolygonStyle(
   polygon: Pick<DrawingPolygon, 'entityId' | 'ifcType' | 'color'>,
   ctx: CutPolygonStyleContext,
 ): CutPolygonStyle {
+  const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
   const override = ctx.overridesEnabled
-    ? ctx.overrideEngine.applyOverrides({
-      expressId: polygon.entityId,
-      ifcType: polygon.ifcType,
-      properties: ctx.getElementProperties(polygon.entityId),
-    }).style
+    ? ctx.overrideEngine.applyOverrides(
+      {
+        expressId: polygon.entityId,
+        ifcType: polygon.ifcType,
+        properties: ctx.getElementProperties(polygon.entityId),
+      },
+      { strokeColor: pen.color, lineWeight: pen.widthMm },
+    ).style
     : null;
   const stroke = {
-    strokeColor: override?.strokeColor ?? '#000000',
+    strokeColor: override?.strokeColor ?? pen.color,
     // Negative weights clamp to 0 (no outline) so SVG and PDF agree.
-    lineWeight: override && Number.isFinite(override.lineWeight) ? Math.max(0, override.lineWeight) : 0.5,
+    lineWeight: override && Number.isFinite(override.lineWeight) ? Math.max(0, override.lineWeight) : pen.widthMm,
   };
 
   // IFC material colours win for fills, per layer first, as on screen

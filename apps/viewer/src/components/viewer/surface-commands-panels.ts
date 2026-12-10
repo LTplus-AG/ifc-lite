@@ -7,7 +7,7 @@ import {
   BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
-  Ruler, Scan, Sparkles, TreeDeciduous, Users, Workflow,
+  Ruler, Scan, TreeDeciduous, Users, Workflow,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
@@ -120,7 +120,7 @@ export const PANEL_SURFACE_COMMANDS = [
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',
     keywords: 'ai assistant script chat ask model API keys attachments apply code replace code run code repair script',
-    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: Sparkles,
+    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: MessageSquare,
     surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateBottomPanel) throw new Error('Cannot open chat without a panel host');

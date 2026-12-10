@@ -3,11 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The queue bot's data model. `World` is everything one tick knows; `plan`
- * turns it into `Action`s. Nothing in `src/core` performs I/O: the GitHub
- * module builds a `World`, the runtime applies the actions and records their
- * outcomes in `DoMemory` through the reducers in `memory.ts`. Shape follows
- * the build plan (WS-C); refinements: package README, "Data model changes".
+ * The queue bot's data model. `World` is everything one tick knows; `plan` turns it into `Action`s. Nothing in
+ * `src/core` performs I/O: the GitHub module builds a `World`, the runtime applies the actions and records their
+ * outcomes in `DoMemory` through the reducers in `memory.ts`. Shape follows the build plan (WS-C); refinements:
+ * package README, "Data model changes".
  */
 
 import type { JobLogFields } from './job-log.js';
@@ -21,9 +20,8 @@ export type Millis = number;
 export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'missing';
 
 /**
- * GitHub's `mergeable_state`, folded. `blocked` is what every PR reports while
- * the `main` ruleset lets only the queue App update `main`, so readiness
- * treats it like `clean`.
+ * GitHub's `mergeable_state`, folded. `blocked` is what every PR reports while the `main` ruleset lets only the
+ * queue App update `main`, so readiness treats it like `clean`.
  */
 export type Mergeable = 'clean' | 'dirty' | 'unknown' | 'blocked';
 
@@ -35,6 +33,8 @@ export interface PrState {
   headSha: string;
   /** Head branch name, e.g. `changeset-release/train-3` (release-train PRs). */
   headRef: string;
+  /** Target base branch name (e.g. `main`), when read from GitHub. */
+  baseRef?: string;
   headRepoIsFork: boolean;
   /** Fork PRs only: a maintainer approved the workflow runs for this head. */
   forkWorkflowsApproved: boolean;
@@ -46,23 +46,14 @@ export interface PrState {
   /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
   checksIncomplete?: boolean;
   unresolvedThreads: number;
+  /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
+  changesRequested?: boolean;
   reviewPostedAtHead: boolean;
   /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
   changesFiles: string[];
-  /**
-   * Latest `/queue approve-workflows` comment on this PR, filled by the GitHub
-   * layer; null when there is none. Readiness accepts it only when `by` is a
-   * policy maintainer, `grokRun` is null (no hidden `grok-bot-run` marker) and
-   * `atHeadSha` equals the current head, i.e. the comment came after that head
-   * was pushed. A later push therefore voids it.
-   */
+  /** Latest unmarked maintainer `/queue approve-workflows` and any verified successor head, or null. */
   workflowApproval: WorkflowApproval | null;
-  /**
-   * Recent commits on the PR branch that carry a `Grok-Bot-Run:` trailer,
-   * newest or oldest first (order does not matter), at least the last 24 h.
-   * Filled by the GitHub layer; budgets (`budgets.ts`, G-5) count them.
-   * Missing means "not read", which counts as none.
-   */
+  /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
 }
 
@@ -81,19 +72,15 @@ export interface WorkflowApproval {
   by: string;
   /** PR head sha when the comment was made. */
   atHeadSha: string;
+  commentId?: number | null;
+  /** A newer head verified to have the same workflow content. */
+  verifiedHeadSha?: string;
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
 }
 
 export type RunStatus = 'queued' | 'in_progress' | 'completed';
-export type JobConclusion =
-  | 'success'
-  | 'failure'
-  | 'cancelled'
-  | 'timed_out'
-  | 'skipped'
-  | 'neutral'
-  | null;
+export type JobConclusion = 'success' | 'failure' | 'cancelled' | 'timed_out' | 'skipped' | 'neutral' | null;
 
 export interface JobState extends JobLogFields {
   /** Check / job name, e.g. `Viewer tests (shard 0)`. */
@@ -185,6 +172,7 @@ export type Action =
   | { kind: 'rerunFailed'; runId: number }
   | { kind: 'eject'; pr: number; reason: EjectReason; evidence: string }
   | { kind: 'deleteRef'; name: string }
+  | { kind: 'cancelRuns'; batchId: string; ref: string; sha: string } // a discarded batch's unfinished runs on `ref` at `sha`; best-effort
   | { kind: 'queueCheck'; pr: number; headSha: string; status: QueueCheckStatus; title: string; summary: string }
   | {
       kind: 'requestDecision';
@@ -215,7 +203,7 @@ export type ActionKind = Action['kind'];
 export type MutatingAction = Extract<
   Action,
   {
-    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'pause' | 'resume' | 'startTrain' | 'label';
+    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'cancelRuns' | 'pause' | 'resume' | 'startTrain' | 'label';
   }
 >;
 
@@ -232,6 +220,10 @@ export interface BatchEntry {
   tree: string | null;
   /** Merged into `main` (set by `recordMerge` after the tree check passed). */
   merged: boolean;
+  /** Commit it landed as (`recordMerge`); a partly merged batch stays valid only while `main` is still there. */
+  mergeSha?: string;
+  /** Clean merge refusals so far (`recordMergeRefused`); plan-batches.ts retries, then drops the batch. */
+  mergeRefused?: { count: number; at: Millis; detail: string };
 }
 
 export interface BatchMemory {
@@ -243,9 +235,13 @@ export interface BatchMemory {
   entries: BatchEntry[];
   /** Tip commit of `ref` once built. */
   refSha: string | null;
+  /** Tree of `refSha`, the tree CI tests; the last entry's `tree` must equal it before anything merges. */
+  tipTree?: string | null;
   createdAt: Millis;
   /** When the tip was pushed and testing started. */
   testingSince: Millis | null;
+  /** When the most recent entry in a partly merged batch landed (`recordMerge`), to bound landing waits. */
+  lastMergedAt?: Millis;
   /** Contains a singleton (ceilings) PR: nothing runs beside it. */
   singleton: boolean;
   /** Set by `recordBuild` when an entry did not apply onto the batch base. */
@@ -256,14 +252,18 @@ export interface BatchMemory {
   reruns?: number[];
   /** Refused rerun requests per run id; a refusal does not use the rerun up (plan-failure.ts). */
   rerunRequests?: Record<string, { refused: number; at: Millis; detail: string }>;
+  /** Fail-fast jobs already read and settled non-ejecting per run attempt (`<runId>#<attempt>`), so later ticks spend log excerpts on unread ones. */
+  earlyChecked?: Record<string, string[]>;
 }
 
 /** What the failure policy did about one failed run attempt. `rerun`/`decide` keep the batch waiting. */
 export interface FailureRecord {
   class: 'pr' | 'flake-suspect' | 'infra' | 'unknown';
-  action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild';
+  action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild' | 'bisect';
   rule: string;
   decisionId?: string;
+  /** Sorted unique gated job names already covered by an early `decide` record (fail-fast). */
+  failedJobs?: string[];
 }
 
 export interface EntryMemory {
@@ -279,8 +279,10 @@ export interface EntryMemory {
   admitHook?: 'admit' | 'admit_high_risk';
   /** Head that was ejected for a CI failure or conflict; not re-admitted until the head changes. */
   ejectedHead: string | null;
+  /** Bisect group after a multi-PR batch failed for real (batching.ts): batched only with its group. */
+  group?: string;
+  speculativeConflict?: { baseSha: string; prefix: Array<{ pr: number; headSha: string }> };
 }
-
 export interface DecisionMemory {
   id: string;
   hook: Hook;
@@ -296,11 +298,9 @@ export interface DecisionMemory {
 
 /**
  * Why the queue is paused, which decides what still happens:
- * - `manual` (`/queue pause` or a Grok `pause_resume` decision): no new batch
- *   starts; running batches finish and merge in order when green.
- * - `safety` (tree mismatch after a merge, `main` moved outside the queue, the
- *   infra circuit breaker, a merge whose outcome is unknown): nothing merges
- *   and nothing starts until a human resumes the safety pause explicitly.
+ * - `manual` (`/queue pause` or a Grok `pause_resume` decision): no new batch starts; running batches finish and merge in order when green.
+ * - `safety` (tree mismatch after a merge, `main` moved outside the queue, the infra circuit breaker, a merge
+ *   whose outcome is unknown): nothing merges and nothing starts until a human resumes the safety pause explicitly.
  * Both can be set at once; safety wins.
  */
 export type PauseKind = 'manual' | 'safety';
@@ -327,9 +327,8 @@ export interface DoMemory {
   /** `main` as of the queue's last merge or adoption. Null until first tick. */
   baseSha: string | null;
   /**
-   * Queue tip whose tree `main` is known to equal after the queue's last merge
-   * (the squash commit differs from the tip, the tree does not). A batch
-   * stacked on that tip stays valid. Cleared when `main` is adopted afresh.
+   * Queue tip whose tree `main` is known to equal after the queue's last merge (the squash commit differs from
+   * the tip, the tree does not). A batch stacked on that tip stays valid. Cleared when `main` is adopted afresh.
    */
   baseEquivalent: string | null;
   /** Each kind is tracked separately so lifting one never lifts the other. */
@@ -345,6 +344,8 @@ export interface DoMemory {
   counters: { batchSeq: number; decisionSeq: number; consecutiveInfra: number };
   /** Grok budgets and retries (G-5, C-6). Optional so older stored memory still loads. */
   grok?: GrokMemory;
+  /** Last PR outcomes of queue testing, oldest first: the failure rate behind the batch size (batching.ts). */
+  recentOutcomes?: Array<'merged' | 'failed'>;
 }
 
 export interface GrokMemory {

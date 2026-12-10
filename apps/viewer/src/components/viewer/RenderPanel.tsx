@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Crosshair, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Crosshair, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import '@/i18n/catalogues/render-panel.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -22,6 +22,7 @@ import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
 import { RenderPanelIcon } from './render-panel-icon';
+import { RenderStillExportDialog } from './RenderStillExportDialog';
 import {
   photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
@@ -249,6 +250,12 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           )}
         </Section>
 
+        <RenderStillExportDialog surface="render_panel" trigger={
+          <Button type="button" variant="outline" size="sm" className="self-start gap-1.5" disabled={!available}>
+            <ImageDown className="h-3.5 w-3.5" />
+            {t('exportCommands.renderStill.menuLabel')}
+          </Button>
+        } />
         <Button type="button" variant="ghost" size="sm" className="self-start gap-1.5 text-muted-foreground" onClick={resetPhotorealSettings}>
           <RotateCcw className="h-3.5 w-3.5" />
           {t('renderPanel.resetAll')}

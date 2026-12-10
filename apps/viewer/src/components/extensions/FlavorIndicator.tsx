@@ -68,7 +68,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
       aria-label={
         flavor
           ? t('extensionsFlavors.flavorIndicator.activeAriaLabel', { name: name ?? flavor.name })
-          : t('extensionsFlavors.flavorIndicator.inactiveAriaLabel')
+          : `${label}. ${t('extensionsFlavors.flavorIndicator.inactiveAriaLabel')}`
       }
       title={
         flavor

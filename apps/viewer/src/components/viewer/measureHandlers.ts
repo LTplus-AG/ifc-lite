@@ -11,10 +11,8 @@ import type { SnapTarget } from '@ifc-lite/renderer';
 import type { MeasurePoint } from '@/store';
 import type { MeasurementConstraintEdge, OrthogonalAxis, Vec3 } from '@/store/types.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
-import { getEntityCenter } from '../../utils/viewportUtils.js';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
 import { reprojectMeasurementsForCamera } from './measureCameraState.js';
-import type { MeshData } from '@ifc-lite/geometry';
 import { alignCornerHighlight } from '@/lib/snap/corner-assist';
 import { measureSnapOptions, updateSnapViz } from './measurePick.js';
 import { pressPastClickSlop } from './pointerGesture.js';
@@ -74,20 +72,6 @@ export function projectOntoConstraintAxis(
   };
 
   return { projectedPos, activeAxis };
-}
-
-/**
- * Get approximate world position for an entity (for measurement tool fallback).
- */
-export function getApproximateWorldPosition(
-  geom: MeshData[] | null,
-  entityId: number,
-  _screenX: number,
-  _screenY: number,
-  _canvasWidth: number,
-  _canvasHeight: number,
-): { x: number; y: number; z: number } {
-  return getEntityCenter(geom, entityId) || { x: 0, y: 0, z: 0 };
 }
 
 /**

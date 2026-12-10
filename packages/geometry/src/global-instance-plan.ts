@@ -78,17 +78,34 @@ export function globalKeyPlanningField(applies: boolean): GlobalKeyPlanningField
   return applies ? { globalInstancing: true } : {};
 }
 
-/** Prepass-columns fields for the workers: the counts when the plan applies to this load and they match the plan. */
+/** Why the pre-pass ran a requested plan's load per batch, exactly as off, mapped-item counts included: `job-cap`,
+ *  more occurrence jobs than it plans content keys for (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass). A reason
+ *  a newer engine adds skips the plan too. */
+export type GlobalPlanSkip = 'job-cap' | (string & {});
+
+/** The `prepass-columns` event's {@link GlobalPlanSkip}, when the pre-pass skipped the requested plan. */
+export function globalPlanSkip(evt: Record<string, unknown>): GlobalPlanSkip | undefined {
+  const reason = evt.globalPlanSkipped;
+  return typeof reason === 'string' && reason !== '' ? reason : undefined;
+}
+
+/** Field for the `complete` event: why the pre-pass skipped the requested plan; absent when it did not. */
+export function globalPlanSkippedField(skip: GlobalPlanSkip | undefined): { globalPlanSkipped?: GlobalPlanSkip } {
+  return skip ? { globalPlanSkipped: skip } : {};
+}
+
+/** Prepass-columns fields for the workers: the counts when the plan applies to this load and the columns arm it ({@link globalPlanArmed}). */
 export function globalPlanColumns(evt: Record<string, unknown>, applies: boolean): GlobalPlanColumns {
-  if (!applies || !globalPlanCountsMatch(evt)) return {};
+  if (!applies || !globalPlanArmed(evt)) return {};
   return { globalInstancing: true, mappedInstanceCounts: (evt.mappedInstanceCounts as Uint32Array).slice() };
 }
 
-/** Whether a `prepass-columns` event carries the model-wide counts, one per plan entry: what arms the plan. */
-export function globalPlanCountsMatch(evt: Record<string, unknown>): boolean {
+/** Whether a `prepass-columns` event arms the plan: the pre-pass did not skip it ({@link globalPlanSkip}) and it carries
+ *  the model-wide counts, one per plan entry. */
+export function globalPlanArmed(evt: Record<string, unknown>): boolean {
   const plan = evt.mappedInstancePlan as Uint32Array | undefined;
   const counts = evt.mappedInstanceCounts as Uint32Array | undefined;
-  return !!plan && !!counts && counts.length === plan.length;
+  return !globalPlanSkip(evt) && !!plan && !!counts && counts.length === plan.length;
 }
 
 /** The planned (job, index) pairs of one `jobs` chunk, or null when it has none. */

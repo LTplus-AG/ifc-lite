@@ -14,7 +14,7 @@
 import { pointInPoly, polyArea, wX, wY, type Fit, type Pt } from '@/lib/rooms/plate-geometry';
 import type { Vec2 } from '@/lib/snap/types';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
-import type { PlanCutPolygon, PlanCutLine } from './usePlanCut';
+import type { PlanCutPolygon, PlanCutLine, PlanCutRun } from './usePlanCut';
 
 /** Below this many pixels per metre the 1 m grid is not drawn (it would be noise). */
 export const GRID_MIN_PX_PER_M = 8;
@@ -97,4 +97,9 @@ export function pickPlanEntity(polygons: readonly PlanCutPolygon[], p: Vec2): nu
     if (!best || area < best.area) best = { id: polygon.entityId, area };
   }
   return best?.id ?? null;
+}
+
+/** The runs a plan strokes for a cut polygon: its `outline`, else its rings, each closed (as drawing-2d's `cutOutlineRuns`). */
+export function planCutOutlineRuns(polygon: Pick<PlanCutPolygon, 'outer' | 'holes' | 'outline'>): readonly PlanCutRun[] {
+  return polygon.outline ?? [polygon.outer, ...polygon.holes].filter((ring) => ring.length > 0).map((points) => ({ points, closed: true }));
 }

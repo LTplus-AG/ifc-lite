@@ -38,6 +38,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
+import { AXIS_MAP_REVERSE } from './drawingSectionAxis.js';
 import { restoredCutPosition } from '@/lib/section/section-distance';
 import { rebaseDimensionHistory } from '@/store/slices/drawing2DDimensionHistory.js';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
@@ -65,9 +66,8 @@ export { notifyDrawing2DSectionConfig, saveGeneratedSectionConfig, consumeRestor
 
 /**
  * The key resolver and the legacy-key move (#7035) are imported on demand
- * (`drawingKey`): this hook is in the viewer's eager bundle and they need not
- * be. What they use from modules that ARE eager is handed over, so importing
- * them does not pull those modules into chunks of their own.
+ * (`drawingKey`): these run once a model source is ready. Pass in the
+ * dependencies shared with the viewer so the resolver can stay deferred.
  */
 const keyHost: DrawingKeyHost = { identifyLoadedPlacementSource, placementSourceIdentity, hasUnsavedSheetEdit, waitForPendingDxfUnderlaySave };
 
@@ -274,8 +274,6 @@ export function useDrawing2DPersistence(): void {
       });
   }, [activeModelId, activeSourceFile, activation]);
 }
-
-const AXIS_MAP_REVERSE: Record<'x' | 'y' | 'z', 'down' | 'front' | 'side'> = { y: 'down', z: 'front', x: 'side' };
 
 /**
  * Consume the one-shot restored `SectionConfig` from persistence and write the

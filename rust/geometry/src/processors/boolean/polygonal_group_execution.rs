@@ -14,8 +14,9 @@ use crate::{ClippingProcessor, Mesh, Point3};
 
 /// Outcome of one grouped-cut attempt.
 pub(crate) enum GroupExecution {
-    /// Batching is not provably safe; the sequential path resolves the chain.
-    Defer,
+    /// Batching is unsafe. A failed trial identifies a cutter whose rejection
+    /// also applies to shorter groups with the same base and cutter.
+    Defer { failed_cutter_idx: Option<usize> },
     /// The cutter union produced nothing usable. Carries the kernel failures
     /// the attempt alone saw, for the caller to keep after its rewind.
     UnionUnavailable(Vec<BoolFailure>),
@@ -34,6 +35,7 @@ impl BooleanClippingProcessor {
     /// **Measured contract (issue #3980):** `build_cutter_union` does NOT
     /// verify that its union is watertight or manifold; the checks above are
     /// what keep a non-closed union from producing a wrong subtraction.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn execute_polygonal_group(
         &self,
         base_mesh: &Mesh,
@@ -56,13 +58,13 @@ impl BooleanClippingProcessor {
         let mut tight_min = Point3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut tight_max = Point3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
         let mut removal_bound = polygonal_removal::RemovalBound::new(base_mesh);
-        for prism in prisms {
+        for (idx, prism) in prisms.iter().enumerate() {
             // `subtract_checked` folds in the #3919 accept-gate check: a
             // rejection hands back the base UN-CUT, which would wrongly widen
             // tight_min/tight_max, so it is treated like empty/errored/degenerate.
             let Some(trial) = Self::subtract_checked(&clipper, base_mesh, prism) else {
                 let _ = clipper.take_failures();
-                return GroupExecution::Defer;
+                return GroupExecution::Defer { failed_cutter_idx: Some(idx) };
             };
             if !clipper.take_failures().is_empty() {
                 // A diagnostic-only tear is not a default accept gate. It
@@ -97,7 +99,10 @@ impl BooleanClippingProcessor {
         // to feed a broken union into the subtract and have the CSG kernel
         // silently return the host UNCHANGED (issue #960 wall #2152: the gable-end
         // wall rendered at full 7000 mm extrusion height).
-        let combined = match self.build_cutter_union(&clipper, prisms) {
+        // Keep the full group in chain order. Removing a prism before union
+        // can change which snapped coordinates are used by the final subtract.
+        let refs: Vec<&Mesh> = prisms.iter().collect();
+        let combined = match self.build_cutter_union(&clipper, &refs) {
             Some(m) if !m.is_empty() => m,
             _ => {
                 // Unlike the trial-subtract probes above (whose failures the
@@ -122,7 +127,6 @@ impl BooleanClippingProcessor {
             // #3925: a rejected or diagnostically torn cut permits one moved
             // candidate. Publish it only if its actual subtraction is clean;
             // otherwise retain the original result and its failure records.
-            let refs: Vec<&Mesh> = prisms.iter().collect();
             let repaired = clipper.consolidate(crate::kernel::mesh_bridge::union_many(&refs));
             if !repaired.is_empty() {
                 let candidate = Self::subtract_checked(&clipper, base_mesh, &repaired);
@@ -136,7 +140,7 @@ impl BooleanClippingProcessor {
             }
         }
         let Some(clipped) = checked else {
-            return GroupExecution::Defer;
+            return GroupExecution::Defer { failed_cutter_idx: None };
         };
 
         // Reject a silently under-removing union: the result must fit inside the
@@ -156,7 +160,7 @@ impl BooleanClippingProcessor {
             || rmn.y < tight_min.y - tol
             || rmn.z < tight_min.z - tol;
         if under_removed {
-            return GroupExecution::Defer;
+            return GroupExecution::Defer { failed_cutter_idx: None };
         }
         GroupExecution::Clipped {
             mesh: clipped,

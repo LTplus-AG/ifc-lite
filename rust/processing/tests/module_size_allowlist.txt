@@ -104,7 +104,7 @@
 # growth. The AABB helper went to broadphase.rs next to `tri_aabb`; 633 -> 720.
      720 rust/geometry/src/kernel/arrangement/classify.rs
 # -39: implicit-point materialisation moved to kernel/fixed_materialize.rs (#8156).
-     527 rust/geometry/src/kernel/fixed.rs
+# fixed.rs row removed: repeated fixed-width ops collapsed into generic fixed_ops.rs (527 -> 300 <= 400).
 # NEW (#1655): register-resident FixedInt<K> newtype backing the exact predicate cascade; large because it is a drop-in for bnum's I512 and must carry the full num_traits + std::ops trait surface (16 impls) the fixed_impl! macro binds. Its differential fuzz is split into the sibling tests.rs, kept under budget.
      630 rust/geometry/src/kernel/fixed_int/mod.rs
      700 rust/geometry/src/kernel/predicates.rs
@@ -175,7 +175,10 @@
 # defaults move into router/config.rs (`RouterConfig`), and the `with_*`
 # constructors become `from_config` delegates. Current main: 724 -> 706 lines
 # (including formatting of changed hunks); allowance lowered from 727.
-     700 rust/geometry/src/router/mod.rs
+# +3 (#12540): the reference_openings flag (field, doc, default). It stays
+# off RouterConfig, whose pub fields make any addition a breaking change
+# for external struct literals; the setter lives in router/config.rs.
+     703 rust/geometry/src/router/mod.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
      619 rust/geometry/src/router/voids/aabb_clip.rs
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.

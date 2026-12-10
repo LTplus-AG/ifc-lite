@@ -15,7 +15,7 @@ import { sX, sY, type Fit } from '@/lib/rooms/plate-geometry';
 import type { SnapResult, Vec2 } from '@/lib/snap/types';
 import { SnapHudShapes } from '../tools/command/SnapHud';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
-import type { PlanGrid } from './plan-fit';
+import { planCutOutlineRuns, type PlanGrid } from './plan-fit';
 import type { PlanCutLine, PlanCutPolygon } from './usePlanCut';
 
 export const toScreen = (fit: Fit, p: Vec2): readonly [number, number] => [sX(fit, p[0]), sY(fit, p[1])];
@@ -29,6 +29,14 @@ function ringPath(fit: Fit, ring: readonly Vec2[]): string {
 /** One SVG path for a polygon with holes (drawn even-odd). */
 function polygonPath(fit: Fit, polygon: Pick<PlanCutPolygon, 'outer' | 'holes'>): string {
   return [polygon.outer, ...polygon.holes].map((ring) => ringPath(fit, ring)).join('');
+}
+
+/** One SVG path for the lines a cut polygon strokes: its rings, or only its joined region's outline (#13061). */
+function outlinePath(fit: Fit, polygon: Pick<PlanCutPolygon, 'outer' | 'holes' | 'outline'>): string {
+  return planCutOutlineRuns(polygon).map(({ points, closed }) => {
+    const d = ringPath(fit, points);
+    return closed ? d : d.slice(0, -1); // `ringPath` closes with a trailing `Z`
+  }).join('');
 }
 
 export function GridLayer({ grid, width, height }: { grid: PlanGrid | null; width: number; height: number }) {
@@ -52,9 +60,14 @@ interface CutLayerProps {
 export const CutLayer = memo(function CutLayer({ fit, polygons, lines, axes }: CutLayerProps) {
   return (
     <>
-      <g data-plan-layer="cut" className="fill-overlay-ink/12 stroke-overlay-ink" strokeWidth={1} fillRule="evenodd">
+      <g data-plan-layer="cut" className="fill-overlay-ink/12" stroke="none" fillRule="evenodd">
         {polygons.map((polygon, i) => (
           <path key={i} data-plan-entity={polygon.entityId} d={polygonPath(fit, polygon)} />
+        ))}
+      </g>
+      <g data-plan-layer="cut-outline" className="stroke-overlay-ink" strokeWidth={1} strokeLinecap="round" fill="none">
+        {polygons.map((polygon, i) => (
+          <path key={i} d={outlinePath(fit, polygon)} />
         ))}
       </g>
       <g data-plan-layer="projection" className="stroke-overlay-ink-muted" strokeWidth={0.75} fill="none">

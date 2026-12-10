@@ -339,12 +339,13 @@ export async function captureMultiAngleScreenshots(page, screenshotsDir) {
   return { ok: out.every((s) => s.ok), shots: out };
 }
 
-/** Evaluate warm-reopen acceptance: checks + screenshots + OPFS cache hit + < 1 s paint. */
+/** Evaluate warm-reopen acceptance: checks + screenshots + OPFS cache hit + valid [0, 1000) ms paint. */
 export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warmStats, timings }) {
-  const warmPaintMs = warmStats?.firstPaintMs
-    ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
+  const rawPaint = warmStats?.firstPaintMs
+    ?? (timings.firstFrameMs != null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
+  const warmPaintMs = typeof rawPaint === 'number' && Number.isFinite(rawPaint) && rawPaint >= 0 ? rawPaint : null;
   const warmHit = warmStats?.warmHit ?? null;
-  const warmUnder1s = Number.isFinite(warmPaintMs) && warmPaintMs < 1000;
+  const warmUnder1s = warmPaintMs !== null && warmPaintMs < 1000;
   const warmHitOk = hasUnboundedHook && warmHit === true;
   const ok = Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok) && warmHitOk && warmUnder1s;
   return { ok, warmPaintMs, warmHit, warmUnder1s };

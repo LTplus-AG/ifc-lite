@@ -809,12 +809,23 @@ describe('gigabyte-memory-probe helpers', () => {
       const noCamShots = await captureMultiAngleScreenshots(mockNoHookPage, join(dir, 'no-cam'));
       assert.equal(noCamShots.ok, false, 'multi-angle capture must fail when camera callbacks are unavailable');
 
-      // Warm reopen must fail on missing unbounded hook, cache miss, or >= 1000 ms paint.
+      // Warm reopen must fail on missing unbounded hook, cache miss, negative/NaN paint, or >= 1000 ms paint.
       const passChecks = { orbit: { ok: true }, pick: { ok: true }, properties: { ok: true } };
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: false, warmStats: null, timings: { firstFrameMs: 200, interactiveMs: 250 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: false, firstPaintMs: 250 }, timings: { firstFrameMs: 250, interactiveMs: 300 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 1200 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } }).ok, false);
+      const negWarm = evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: -1 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } });
+      assert.equal(negWarm.ok, false, 'negative firstPaintMs must fail warm reopen check');
+      assert.equal(negWarm.warmUnder1s, false);
+      assert.equal(negWarm.warmPaintMs, null);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);
+
+      // Frame pacing must reject identical timestamps (no positive interval / fps: null) and insufficient frames.
+      const { summarizeFramePacing } = await import(pathToFileURL(PAGE_PATH).href);
+      const dupTs = summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 10, cbMs: 0 }]);
+      assert.equal(dupTs.ok, false, 'duplicate frame timestamps with fps=null must fail pacing check');
+      assert.equal(dupTs.fps, null);
+      assert.equal(summarizeFramePacing([{ ts: 10, cbMs: 0 }, { ts: 26, cbMs: 4 }]).ok, true);
 
       // Pure smooth sky gradient spanning >6 quantized colors must fail non-blank geometry check, while faceted blocks over it must pass.
       const writeRgbPng = (filePath, w, h, paint) => {

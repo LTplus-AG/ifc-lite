@@ -238,9 +238,10 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
   };
 };
 
-function summarizeFramePacing(frames) {
+export function summarizeFramePacing(frames, minFrames = 2) {
   if (!Array.isArray(frames) || frames.length === 0) return { ok: false, reason: 'no frames returned' };
-  const cbTimes = frames.map((f) => f.cbMs).sort((a, b) => a - b);
+  const cbTimes = frames.map((f) => f.cbMs).filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (cbTimes.length !== frames.length) return { ok: false, reason: 'non-finite or negative frame callback duration' };
   const intervals = [];
   for (let i = 1; i < frames.length; i++) {
     const dt = frames[i].ts - frames[i - 1].ts;
@@ -254,8 +255,13 @@ function summarizeFramePacing(frames) {
   const maxCb = cbTimes[cbTimes.length - 1];
   const medInterval = pct(intervals, 0.5);
   const fps = medInterval > 0 ? +(1000 / medInterval).toFixed(1) : null;
+  const needsInterval = minFrames >= 2;
+  const ok = frames.length >= minFrames && (!needsInterval || (intervals.length > 0 && fps !== null));
+  const reason = !ok
+    ? (frames.length < minFrames ? `only ${frames.length}/${minFrames} frames observed` : 'no positive frame interval observed')
+    : undefined;
   return {
-    ok: true, frames: frames.length, medianCbMs: +medCb.toFixed(1), p95CbMs: +p95Cb.toFixed(1),
+    ok, ...(reason ? { reason } : {}), frames: frames.length, medianCbMs: +medCb.toFixed(1), p95CbMs: +p95Cb.toFixed(1),
     p99CbMs: +p99Cb.toFixed(1), maxCbMs: +maxCb.toFixed(1),
     medianFrameMs: medInterval > 0 ? +medInterval.toFixed(1) : null, fps,
   };
@@ -269,14 +275,14 @@ export async function runInteractivityChecks(page, {
   // 1. Orbit check
   try {
     const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'orbit', frames: orbitFrames }), 30_000, () => null);
-    checks.orbit = summarizeFramePacing(frames);
+    checks.orbit = summarizeFramePacing(frames, Math.min(2, orbitFrames));
   } catch (err) {
     checks.orbit = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }
   if (zoomFrames > 0) {
     try {
       const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'zoom', frames: zoomFrames }), 30_000, () => null);
-      checks.zoom = summarizeFramePacing(frames);
+      checks.zoom = summarizeFramePacing(frames, Math.min(2, zoomFrames));
     } catch (err) {
       checks.zoom = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
     }

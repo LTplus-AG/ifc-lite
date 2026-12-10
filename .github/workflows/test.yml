@@ -1073,7 +1073,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1125,6 +1125,7 @@ jobs:
             packages/*/pkg-diff
             packages/*/pkg-rhino
             packages/*/pkg-geoparquet
+            packages/*/pkg-ifcx-param
             packages/*/pkg-semantic
           retention-days: 1
           if-no-files-found: error

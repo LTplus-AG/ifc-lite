@@ -101,6 +101,21 @@ await init({ module_or_path: '/path/to/ifc-lite_bg.wasm' });
 const api = new IfcAPI();
 ```
 
+## IFCX parametric slice evaluation
+
+In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
+`evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
+ifcx-param 0.2.1. Pass stored input values as a JSON object with quantities in
+SI units. The profile is an array of representation names. The evaluator
+includes `Body` automatically.
+
+An `ok` result includes the source hash, evaluation records and baked children.
+Each child has a name, node path, output digest, flat `Float64Array` positions
+in the occurrence frame, and flat `Uint32Array` triangle indices. The two mesh
+buffers can be transferred to the host with `postMessage`. Other outcomes are
+`load-error`, `evaluation-error` and `pending`, with a diagnostic message and
+the upstream error code and field path when available.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.

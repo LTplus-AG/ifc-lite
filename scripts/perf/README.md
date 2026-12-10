@@ -8,6 +8,14 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## IFCX parameter slice WASM payload (#13035)
+
+Linking the slice evaluator into the default engine exceeded the raw WASM size
+ceiling. Twiggy attributed part of the increase to static data. Building the
+evaluator and adapter as an independent package entry point kept the default
+engine byte-identical. Load the evaluator payload when a worker needs to bake a
+definition. The native FZK-Haus probe retained its ordered mesh fingerprint.
+
 ## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
 
 **Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on

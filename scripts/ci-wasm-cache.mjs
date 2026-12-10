@@ -67,6 +67,7 @@ export const OUTPUT_DIRS = [
   'packages/wasm/pkg-diff',
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
+  'packages/wasm/pkg-ifcx-param',
   'packages/wasm/pkg-semantic',
   'packages/wasm/pkg-diff-decode-test',
 ];
@@ -78,6 +79,7 @@ const WASM_BUNDLES = [
   ['packages/wasm/pkg-diff', 'ifc-lite-diff'],
   ['packages/wasm/pkg-rhino', 'ifc-lite-rhino'],
   ['packages/wasm/pkg-geoparquet', 'ifc-lite-geoparquet'],
+  ['packages/wasm/pkg-ifcx-param', 'ifc-lite-ifcx-param'],
   ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
 ];
 /** A record without these is not a build, whatever else it holds. */

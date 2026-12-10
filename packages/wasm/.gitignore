@@ -19,5 +19,8 @@ pkg-rhino/
 # Generated GeoParquet runtime; same as pkg-diff.
 pkg-geoparquet/
 
+# Generated IFCX parameter evaluator runtime; same as pkg-diff.
+pkg-ifcx-param/
+
 # Generated semantic rule-engine runtime; same as pkg-diff.
 pkg-semantic/

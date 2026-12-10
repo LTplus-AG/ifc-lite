@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Cdt::build_from_with_progress_mode encloses all input points inside a wide super-triangle before incremental insertion.",
+  "key": "rust/geometry/src/cdt/build.rs",
+  "mutation": "tests/evidence/arch-w1-03a-cdt-build/super-triangle.oracle.patch",
+  "test": "rust/geometry/src/cdt_tests.rs"
+}

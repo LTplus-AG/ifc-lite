@@ -50,7 +50,7 @@ function makeTouch(type: string, canvas: HTMLCanvasElement, pts: Array<[number, 
   return e;
 }
 
-function mountControls(opts: { wallZ?: number; pixelRatio?: number; large?: boolean; streaming?: boolean; tool?: string } = {}) {
+function mountControls(opts: { wallZ?: number; pixelRatio?: number; large?: boolean; streaming?: boolean; tool?: string; firstProbeGate?: Promise<void> } = {}) {
   const dpr = opts.pixelRatio ?? 1;
   let wallZ: number | null = opts.wallZ ?? 14.8;
   const canvas = document.createElement('canvas');
@@ -73,7 +73,12 @@ function mountControls(opts: { wallZ?: number; pixelRatio?: number; large?: bool
     getCamera: () => camera, getCanvas: () => canvas, requestRender() {},
     getScene: () => ({ getMeshes: () => [], getBatchedMeshes: () => (opts.large ? [heavy] : []), getInstancedEntityCount: () => 0 }),
     raycastScene: (x: number, y: number) => { raycasts.push([x, y]); const p = intersectWall(x, y); return p ? { intersection: { point: p } } : null; },
-    probeSurface: async (x: number, y: number) => { probes.push([x, y]); return intersectWall(x, y); },
+    probeSurface: async (x: number, y: number) => {
+      const hit = intersectWall(x, y);
+      if (probes.length === 0 && opts.firstProbeGate) await opts.firstProbeGate;
+      probes.push([x, y]);
+      return hit;
+    },
   } as unknown as Renderer;
 
   const pickOptions = { isStreaming: opts.streaming ?? false, hiddenIds: new Set<number>(), isolatedIds: null as Set<number> | null };
@@ -222,5 +227,83 @@ describe('Viewer mouse, wheel/trackpad, and touch adaptive 1:1 surface panning',
     const s1 = h.camera.projectToScreen(pt, W, H)!;
     assert.equal(h.raycasts.length, 0);
     assert.ok(Math.hypot((s1.x - s0.x) - 80, (s1.y - s0.y) - (-40)) <= 0.5);
+  });
+
+  it('adopts an async GPU depth probe mid-drag after fast pre-probe mouse/touch pan moves, yet rejects orbit/zoom/end (#13195)', async () => {
+    // 1. Fast unprimed mouse drag: moves BEFORE the async GPU probe lands, then upgrades to 1:1 depth without jumping.
+    for (const opts of [{ large: true }, { streaming: true }] as const) {
+      cleanup();
+      const h = mountControls({ wallZ: 14.8, ...opts });
+      const startX = 100 + W * 0.5, startY = 50 + H * 0.5;
+      h.canvas.dispatchEvent(makePointer('pointerdown', { clientX: startX, clientY: startY, button: 1, buttons: 4 }));
+      h.canvas.dispatchEvent(makePointer('pointermove', { clientX: startX + 20, clientY: startY, button: 1, buttons: 4 }));
+      const posBeforeResolve = h.camera.getPosition();
+      assert.notEqual(posBeforeResolve.x, 0, 'pre-probe move must have panned laterally');
+      await frame(); await frame();
+      assert.deepEqual(h.camera.getPosition(), posBeforeResolve, 'adopting GPU probe mid-drag must not jump camera');
+      const pt = { x: posBeforeResolve.x, y: posBeforeResolve.y, z: 14.8 };
+      const sBefore = h.camera.projectToScreen(pt, W, H)!;
+      h.canvas.dispatchEvent(makePointer('pointermove', { clientX: startX + 100, clientY: startY - 40, button: 1, buttons: 4 }));
+      h.canvas.dispatchEvent(makePointer('pointerup', { clientX: startX + 100, clientY: startY - 40, button: 1, buttons: 0 }));
+      const sAfter = h.camera.projectToScreen(pt, W, H)!;
+      assert.equal(h.raycasts.length, 0);
+      assert.ok(Math.hypot((sAfter.x - sBefore.x) - 80, (sAfter.y - sBefore.y) - (-40)) <= 0.5, 'post-probe moves must track 1:1');
+    }
+
+    // 2. Fast unprimed touch 1-finger Pan-tool drag: moves before GPU probe lands, then upgrades to 1:1 depth.
+    cleanup();
+    const ht = mountControls({ wallZ: 14.8, large: true, tool: 'pan' });
+    const tx = 100 + W * 0.5, ty = 50 + H * 0.5;
+    ht.canvas.dispatchEvent(makeTouch('touchstart', ht.canvas, [[tx, ty]]));
+    ht.canvas.dispatchEvent(makeTouch('touchmove', ht.canvas, [[tx + 20, ty]]));
+    const tPosBefore = ht.camera.getPosition();
+    assert.notEqual(tPosBefore.x, 0, 'pre-probe touch move must have panned laterally');
+    await frame(); await frame();
+    assert.deepEqual(ht.camera.getPosition(), tPosBefore, 'adopting GPU probe mid-touch must not jump camera');
+    const tPt = { x: tPosBefore.x, y: tPosBefore.y, z: 14.8 };
+    const ts0 = ht.camera.projectToScreen(tPt, W, H)!;
+    ht.canvas.dispatchEvent(makeTouch('touchmove', ht.canvas, [[tx + 100, ty - 40]]));
+    ht.canvas.dispatchEvent(makeTouch('touchend', ht.canvas, []));
+    const ts1 = ht.camera.projectToScreen(tPt, W, H)!;
+    assert.equal(ht.raycasts.length, 0);
+    assert.ok(Math.hypot((ts1.x - ts0.x) - 80, (ts1.y - ts0.y) - (-40)) <= 0.5, 'post-probe touch moves must track 1:1');
+
+    // 3. Non-pan changes (orbit, zoom, pure fastZoom dolly, FOV change, gesture superseded) while probe is in flight must discard it.
+    const disruptors: Array<{ name: string; disrupt: (h: ReturnType<typeof mountControls>) => void }> = [
+      { name: 'orbit', disrupt: (h) => { h.camera.orbit(15, 0); h.setWallZ(h.camera.getPosition().z - 0.2); } },
+      { name: 'zoom', disrupt: (h) => { h.camera.zoom(100); h.setWallZ(h.camera.getPosition().z - 0.2); } },
+      { name: 'fastZoom dolly', disrupt: (h) => { h.camera.zoom(100, false, undefined, undefined, undefined, undefined, true); h.setWallZ(h.camera.getPosition().z - 0.2); } },
+      { name: 'fov change', disrupt: (h) => { h.camera.setFOV(Math.PI / 3); } },
+    ];
+    for (const d of disruptors) {
+      cleanup();
+      const h = mountControls({ wallZ: 14.8, large: true });
+      const sx = 100 + W * 0.5, sy = 50 + H * 0.5;
+      h.canvas.dispatchEvent(makePointer('pointerdown', { clientX: sx, clientY: sy, button: 1, buttons: 4 }));
+      d.disrupt(h);
+      await frame(); await frame();
+      const p0 = h.camera.getPosition();
+      h.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 80, clientY: sy, button: 1, buttons: 4 }));
+      const p1 = h.camera.getPosition();
+      const moved = Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+      assert.ok(moved > 0.5, `${d.name}: stale 0.2 m probe must be discarded (moved only ${moved.toFixed(4)} m)`);
+    }
+
+    // Gesture end / supersession: drag 1's in-flight probe resolves with a 0.2 m hit AFTER drag 2 begins over empty sky.
+    cleanup();
+    let releaseProbe1!: () => void;
+    const hSup = mountControls({ wallZ: 14.8, large: true, firstProbeGate: new Promise<void>((r) => { releaseProbe1 = r; }) });
+    const sx = 100 + W * 0.5, sy = 50 + H * 0.5;
+    hSup.canvas.dispatchEvent(makePointer('pointerdown', { clientX: sx, clientY: sy, button: 1, buttons: 4 }));
+    await frame(); // rAF starts drag 1's probeSurface while wallZ === 14.8
+    hSup.canvas.dispatchEvent(makePointer('pointerup', { clientX: sx, clientY: sy, button: 1, buttons: 0 }));
+    hSup.setWallZ(null);
+    hSup.canvas.dispatchEvent(makePointer('pointerdown', { clientX: sx + 30, clientY: sy, button: 1, buttons: 4 }));
+    releaseProbe1();
+    await frame(); await frame();
+    const p0 = hSup.camera.getPosition();
+    hSup.canvas.dispatchEvent(makePointer('pointermove', { clientX: sx + 110, clientY: sy, button: 1, buttons: 4 }));
+    const p1 = hSup.camera.getPosition();
+    assert.ok(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z) > 0.5, 'drag 2 over sky must not inherit ended drag 1 probe');
   });
 });

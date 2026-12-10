@@ -56,6 +56,82 @@ function canvasCoords(canvas: CanvasBox, clientX: number, clientY: number) {
   return { width: rect.width, height: rect.height, x, y, inside, validBox };
 }
 
+interface PanPlaneSnapshot {
+  p0: SurfacePoint;
+  f0: SurfacePoint;
+  dist0: number;
+  u0: SurfacePoint | null;
+  fov0: number | undefined;
+  aspect0: number | undefined;
+  ls0: { x: number; y: number } | undefined;
+  proj0: string | undefined;
+  ortho0: number | undefined;
+}
+
+function unitVec(v: SurfacePoint | undefined): SurfacePoint | null {
+  if (!v) return null;
+  const len = Math.hypot(v.x, v.y, v.z);
+  return Number.isFinite(len) && len > 1e-12 ? { x: v.x / len, y: v.y / len, z: v.z / len } : null;
+}
+
+/**
+ * Snapshot the view plane and projection parameters that stay invariant across
+ * pure lateral pan translations, so an in-flight GPU depth probe can still be
+ * adopted after pre-probe drag moves in the same gesture while rejecting orbit,
+ * zoom/dolly, or projection changes (#13195).
+ */
+function capturePanPlane(camera: PanSurfaceCamera): PanPlaneSnapshot | null {
+  const p0 = camera.getPosition(), t0 = camera.getTarget();
+  const vx = t0.x - p0.x, vy = t0.y - p0.y, vz = t0.z - p0.z;
+  const dist0 = Math.hypot(vx, vy, vz);
+  if (!(Number.isFinite(dist0) && dist0 > 1e-12)) return null;
+  const ls = camera.getLensShift?.();
+  return {
+    p0: { x: p0.x, y: p0.y, z: p0.z },
+    f0: { x: vx / dist0, y: vy / dist0, z: vz / dist0 },
+    dist0,
+    u0: unitVec(camera.getUp?.()),
+    fov0: camera.getFOV?.(),
+    aspect0: camera.getAspect?.(),
+    ls0: ls ? { x: ls.x, y: ls.y } : undefined,
+    proj0: camera.getProjectionMode?.(),
+    ortho0: camera.getOrthoSize?.(),
+  };
+}
+
+function isSamePanPlane(start: PanPlaneSnapshot, camera: PanSurfaceCamera): boolean {
+  const proj = camera.getProjectionMode?.();
+  if (proj === 'orthographic' || proj !== start.proj0) return false;
+  if (camera.getFOV?.() !== start.fov0 || camera.getAspect?.() !== start.aspect0 || camera.getOrthoSize?.() !== start.ortho0) return false;
+  const ls = camera.getLensShift?.();
+  if ((ls === undefined) !== (start.ls0 === undefined)) return false;
+  if (ls && start.ls0 && (ls.x !== start.ls0.x || ls.y !== start.ls0.y)) return false;
+
+  const p = camera.getPosition(), t = camera.getTarget();
+  const vx = t.x - p.x, vy = t.y - p.y, vz = t.z - p.z;
+  const dist = Math.hypot(vx, vy, vz);
+  if (!(Number.isFinite(dist) && dist > 1e-12)) return false;
+  const pMag = Math.hypot(start.p0.x, start.p0.y, start.p0.z);
+  const dx = p.x - start.p0.x, dy = p.y - start.p0.y, dz = p.z - start.p0.z;
+  const scale = Math.max(1, start.dist0, pMag, Math.hypot(dx, dy, dz));
+  if (Math.abs(dist - start.dist0) > 1e-9 * scale) return false;
+
+  const fDot = (vx * start.f0.x + vy * start.f0.y + vz * start.f0.z) / dist;
+  if (!(Number.isFinite(fDot) && fDot >= 1 - 1e-9)) return false;
+
+  const u = unitVec(camera.getUp?.());
+  if ((u === null) !== (start.u0 === null)) return false;
+  if (u && start.u0) {
+    const uDot = u.x * start.u0.x + u.y * start.u0.y + u.z * start.u0.z;
+    if (!(Number.isFinite(uDot) && uDot >= 1 - 1e-9)) return false;
+  }
+
+  // Pure pan translates eye parallel to the view plane (`dot(p - p0, f0) == 0`);
+  // reject forward/backward dolly (including fastZoom) that shifts the view plane.
+  const axial = Math.abs(dx * start.f0.x + dy * start.f0.y + dz * start.f0.z);
+  return Number.isFinite(axial) && axial <= 1e-9 * scale;
+}
+
 /** Per-drag pan surface anchor for mouse drag pan and 1-/2-finger touch pan. */
 export function createDragPanAnchor(
   camera: PanSurfaceCamera,
@@ -79,9 +155,12 @@ export function createDragPanAnchor(
         return;
       }
       if (!pickSurface.live?.()) return;
-      const pose = cameraPoseKey(camera);
+      const plane = capturePanPlane(camera);
+      if (!plane) return;
       void pickSurface.probed?.(pos.x, pos.y).then((probed) => {
-        if (probed && mine === gesture && cameraPoseKey(camera) === pose && isPointInFrontOfCamera(camera, probed)) anchorPoint = probed;
+        if (probed && mine === gesture && isSamePanPlane(plane, camera) && isPointInFrontOfCamera(camera, probed)) {
+          anchorPoint = probed;
+        }
       });
     },
 

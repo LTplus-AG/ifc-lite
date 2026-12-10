@@ -19,6 +19,7 @@ import {
   getGpuParametricCpuReplacedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
+  gpuParametricReplayEpoch,
   hasPendingGpuParametricBlobs,
   markGpuParametricInFlight,
   noteGpuParametricDrained,
@@ -144,6 +145,7 @@ export function subscribeGpuParametricDrain(
         const taken = takePendingGpuParametricBlobs();
         if (taken.length === 0) break;
         const genAtStart = gpuParametricGeneration();
+        const replayEpochAtStart = gpuParametricReplayEpoch();
         // Pre-mark every taken blob in-flight so earlier zero-entity blobs never prune retention for later taken blobs.
         for (const item of taken) markGpuParametricInFlight(item.modelId, 1, genAtStart, item.modelGeneration);
         const storeState = useViewerStore.getState();
@@ -153,12 +155,13 @@ export function subscribeGpuParametricDrain(
         let uploaded = 0;
 
         for (const item of taken) {
-          if (disposed || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
+          if (genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
             markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
             continue;
           }
-          if (activeRenderer.getGPUDevice() !== device) {
-            waiting.push(item); wakePending = true;
+          if (disposed || activeRenderer.getGPUDevice() !== device) {
+            waiting.push(item);
+            if (!disposed) wakePending = true;
             continue;
           }
           const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
@@ -235,12 +238,12 @@ export function subscribeGpuParametricDrain(
           } catch (err) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
           } finally {
-            const current = !disposed && ownerToken === activeDrainOwner
-              && genAtStart === gpuParametricGeneration()
-              && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
-            if (current && (deviceChanged || activeRenderer.getGPUDevice() !== device)) {
-              // Keep retained blobs intact and re-queue for the replacement/recovered device instead of marking drained.
-              waiting.push(item); wakePending = true;
+            const genLive = genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
+            const current = !disposed && ownerToken === activeDrainOwner && genLive;
+            if (genLive && (disposed || deviceChanged || activeRenderer.getGPUDevice() !== device)) {
+              // Keep retained blobs intact and hold for requeue unless a recovery replay took ownership.
+              waiting.push(item);
+              if (!disposed) wakePending = true;
             } else {
               markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
               if (current) {
@@ -255,9 +258,10 @@ export function subscribeGpuParametricDrain(
         }
 
         if (waiting.length > 0) {
-          // Fence requeue on live drain ownership so a stale drain never duplicates blobs owned by a recovery drain.
-          if (!disposed && ownerToken === activeDrainOwner && genAtStart === gpuParametricGeneration()) {
-            requeueGpuParametricBlobs(waiting);
+          // Preserve held blobs on unmount/remount at epoch 0 without duplicating blobs already replayed by a recovery drain.
+          if (replayEpochAtStart === gpuParametricReplayEpoch() && genAtStart === gpuParametricGeneration()) {
+            const liveWaiting = waiting.filter((item) => item.modelGeneration === gpuParametricModelGeneration(item.modelId));
+            requeueGpuParametricBlobs(liveWaiting, { notify: disposed });
           }
           for (const item of waiting) markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
         }

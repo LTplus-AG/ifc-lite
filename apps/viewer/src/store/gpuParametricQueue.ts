@@ -40,6 +40,11 @@ const modelRevisions = new Map<string, number>();
 const listeners = new Set<Listener>();
 let generation = 0;
 let globalRevision = 0;
+let replayEpoch = 0;
+
+export function gpuParametricReplayEpoch(): number {
+  return replayEpoch;
+}
 
 export function gpuParametricModelGeneration(modelId: string): number {
   return modelGenerations.get(modelId) ?? 0;
@@ -167,7 +172,13 @@ export function markGpuParametricCpuReplaced(modelId: string, entityIds: readonl
   if (entityIds.length === 0) return;
   let set = cpuReplacedByModel.get(modelId);
   if (!set) { set = new Set<number>(); cpuReplacedByModel.set(modelId, set); }
-  for (const id of entityIds) set.add(id);
+  const adopted = entityIdsByModel.get(modelId);
+  for (const id of entityIds) {
+    set.add(id);
+    adopted?.delete(id);
+  }
+  if (adopted && adopted.size === 0) entityIdsByModel.delete(modelId);
+  pruneRetainedIfFullyReplaced(modelId);
 }
 
 export function getGpuParametricCpuReplacedEntityIds(modelId: string): ReadonlySet<number> | undefined {
@@ -236,28 +247,54 @@ export function takePendingGpuParametricBlobs(): PendingGpuParametricBlob[] {
   return taken;
 }
 
-export function requeueGpuParametricBlobs(blobs: readonly PendingGpuParametricBlob[]): void {
-  if (blobs.length === 0) return;
-  const existing = new Set<ArrayBuffer>(pending.map((p) => p.bytes));
-  const fresh = blobs.filter((b) => !existing.has(b.bytes));
-  if (fresh.length === 0) return;
-  pending = [...fresh, ...pending];
+function queuedBuffersByModel(): Map<string, Set<ArrayBuffer>> {
+  const byModel = new Map<string, Set<ArrayBuffer>>();
+  for (const p of pending) {
+    let set = byModel.get(p.modelId);
+    if (!set) { set = new Set<ArrayBuffer>(); byModel.set(p.modelId, set); }
+    set.add(p.bytes);
+  }
+  return byModel;
 }
 
-/** Re-enqueue all retained blobs across live models (used on WebGPU device recovery), skipping any already queued. */
+export function requeueGpuParametricBlobs(
+  blobs: readonly PendingGpuParametricBlob[],
+  options?: { readonly notify?: boolean },
+): void {
+  if (blobs.length === 0) return;
+  const existing = queuedBuffersByModel();
+  const fresh: PendingGpuParametricBlob[] = [];
+  for (const b of blobs) {
+    let set = existing.get(b.modelId);
+    if (set?.has(b.bytes)) continue;
+    if (!set) { set = new Set<ArrayBuffer>(); existing.set(b.modelId, set); }
+    set.add(b.bytes);
+    fresh.push(b);
+  }
+  if (fresh.length === 0) return;
+  pending = [...fresh, ...pending];
+  if (options?.notify) emit({ kind: 'enqueued', modelId: '*' });
+}
+
+/** Re-enqueue all retained blobs across live models (used on WebGPU device recovery), skipping any already queued for that model. */
 export function replayRetainedGpuParametricBlobs(liveModelIds: ReadonlySet<string>): number {
-  const alreadyQueued = new Set<ArrayBuffer>(pending.map((p) => p.bytes));
+  replayEpoch++;
+  const queued = queuedBuffersByModel();
   let count = 0;
   for (const [modelId, blobs] of retainedByModel) {
     if (!liveModelIds.has(modelId) || blobs.length === 0) continue;
+    let modelQueued = queued.get(modelId);
+    if (!modelQueued) { modelQueued = new Set<ArrayBuffer>(); queued.set(modelId, modelQueued); }
     const modelGeneration = gpuParametricModelGeneration(modelId);
     for (const bytes of blobs) {
-      if (alreadyQueued.has(bytes)) continue;
+      if (modelQueued.has(bytes)) continue;
       pending.push({ modelId, bytes, modelGeneration });
-      alreadyQueued.add(bytes);
+      modelQueued.add(bytes);
       count++;
     }
-    if (blobs.every((bytes) => alreadyQueued.has(bytes))) {
+    if (blobs.every((bytes) => modelQueued.has(bytes))) {
+      // Scene GPU batches were cleared on device loss; re-populate adopted IDs only as recovery adopts them.
+      entityIdsByModel.delete(modelId);
       fullReplayActiveModels.add(modelId);
       replayAdoptedByModel.delete(modelId);
       replayFailedByModel.delete(modelId);

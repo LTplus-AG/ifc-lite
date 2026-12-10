@@ -193,9 +193,11 @@ export function createConflictDetector(
  * type as a list of keys/indices. Keys at intermediate levels are
  * always strings — we only nest Y.Maps under named keys.
  */
-function pathFromTop(type: Y.AbstractType<unknown>): string[] | null {
+type YChangedType = Y.Transaction['changed'] extends Map<infer K, unknown> ? K : never;
+
+function pathFromTop(type: YChangedType): string[] | null {
   const out: string[] = [];
-  let node: Y.AbstractType<unknown> | null = type;
+  let node: YChangedType | null = type;
   while (node) {
     const item: Y.Item | null = node._item;
     if (!item) break; // top-level
@@ -207,8 +209,8 @@ function pathFromTop(type: Y.AbstractType<unknown>): string[] | null {
   return out;
 }
 
-function topLevelKey(type: Y.AbstractType<unknown>): string | undefined {
-  let node: Y.AbstractType<unknown> | null = type;
+function topLevelKey(type: YChangedType): string | undefined {
+  let node: YChangedType | null = type;
   while (node) {
     const item: Y.Item | null = node._item;
     if (!item) {

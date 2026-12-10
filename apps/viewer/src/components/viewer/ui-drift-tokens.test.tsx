@@ -1,0 +1,179 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Behavioral coverage for the viewer UI-drift burn-down (W1-16b): verifies that
+ * migrated viewer components render semantic @theme token classes and standard
+ * Tailwind scale utilities instead of raw palette/bw classes and arbitrary
+ * widths, while preserving interactive and layout behavior.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyFilterGroup } from '@ifc-lite/rules';
+import { cleanup, click, render } from '@/test/render';
+import { setLocale } from '@/i18n';
+import type { IdsReportBlock } from '@/lib/document/types';
+import { AutoColorRow, RuleRow } from './LensLegendRows';
+import { IdsReportPreview } from './document/IdsReportPreview';
+
+const RAW_PALETTE_OR_BW_CLASS = /\b(?:bg|text|border|ring|hover:bg|hover:text|dark:text|dark:bg|dark:border|dark:hover:bg|dark:ring)-(?:zinc|neutral|emerald|rose|sky|amber|cyan|green|yellow|red|violet|white|black)(?:-\d{2,3})?(?:\/\d{1,3})?\b/;
+
+function collectClassNames(root: HTMLElement): string[] {
+  const classes: string[] = [];
+  for (const el of root.querySelectorAll('*')) {
+    const cls = el.getAttribute('class');
+    if (cls) classes.push(cls);
+  }
+  return classes;
+}
+
+beforeEach(() => {
+  setLocale('en');
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('viewer ui-drift semantic tokens & primitives (W1-16b)', () => {
+  it('LensLegendRows renders semantic surface, ring, and width tokens while keeping isolation clicks', () => {
+    let clicked = 0;
+    const ui = render(
+      <>
+        <RuleRow
+          rule={{
+            id: 'r1',
+            name: 'Exterior Walls',
+            enabled: true,
+            groups: [emptyFilterGroup()],
+            action: 'colorize',
+            color: '#2266aa',
+          }}
+          count={42}
+          isIsolated
+          onClick={() => { clicked += 1; }}
+        />
+        <RuleRow
+          rule={{
+            id: 'r2',
+            name: 'Empty Rule',
+            enabled: true,
+            groups: [emptyFilterGroup()],
+            action: 'colorize',
+            color: '#999999',
+          }}
+          count={0}
+          onClick={() => { clicked += 10; }}
+        />
+        <AutoColorRow
+          entry={{ id: '__absent__', name: 'Unclassified', color: '#888888', count: 5, isAbsent: true }}
+          onClick={() => {}}
+        />
+      </>,
+    );
+
+    const buttons = [...ui.querySelectorAll('button')];
+    assert.equal(buttons.length, 3);
+    assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(buttons[1].disabled, true, 'empty RuleRow remains non-interactive');
+    assert.ok(buttons[0].className.includes('bg-active-surface'), 'isolated RuleRow uses semantic bg-active-surface');
+    assert.ok(buttons[0].className.includes('hover:bg-muted/80'), 'clickable RuleRow uses semantic hover:bg-muted/80');
+
+    click(buttons[0]);
+    click(buttons[1]);
+    assert.equal(clicked, 1, 'clicking isolated RuleRow invokes onClick while empty RuleRow ignores clicks');
+
+    const joined = collectClassNames(ui).join(' ');
+    assert.ok(joined.includes('ring-foreground/15'), 'swatches use semantic ring-foreground/15');
+    assert.ok(joined.includes('min-w-5'), 'counts use standard Tailwind min-w-5 instead of min-w-[2ch]');
+    assert.ok(joined.includes('text-foreground'), 'labels use semantic text-foreground');
+    assert.ok(joined.includes('text-muted-foreground'), 'counts and absent rows use semantic text-muted-foreground');
+    assert.equal(RAW_PALETTE_OR_BW_CLASS.test(joined), false, `unexpected raw palette/bw class in LensLegendRows: ${joined}`);
+    assert.equal(joined.includes('min-w-[2ch]'), false, 'arbitrary min-w-[2ch] removed');
+  });
+
+  it('IdsReportPreview renders semantic status bands, warning surfaces, and muted document classes', () => {
+    const compactBlock: IdsReportBlock = {
+      kind: 'ids-report',
+      id: 'blk-compact',
+      variant: 'compact',
+      sourceKind: 'ids',
+      sourceName: 'Wall Requirements',
+      generatedAt: '2026-07-11T10:00:00.000Z',
+      summary: { checked: 15, passed: 9, failed: 6, passRate: 60, warnings: 1 },
+      checks: [
+        {
+          id: 'spec-ok',
+          shortDescription: 'LoadBearing set',
+          checked: 5,
+          passed: 5,
+          failed: 0,
+          passRate: 100,
+          rules: [],
+        },
+        {
+          id: 'spec-warn',
+          shortDescription: 'Thermal transmittance',
+          checked: 5,
+          passed: 3,
+          failed: 2,
+          passRate: 60,
+          rules: [],
+        },
+        {
+          id: 'spec-bad',
+          shortDescription: 'FireRating present',
+          severity: 'warning',
+          checked: 5,
+          passed: 0,
+          failed: 5,
+          passRate: 0,
+          cardinality: { actual: 0, min: 1, passed: false },
+          rules: [
+            {
+              id: 'rule-1',
+              shortDescription: 'Pset_WallCommon.FireRating',
+              checked: 5,
+              passed: 0,
+              failed: 5,
+              passRate: 0,
+            },
+          ],
+        },
+      ],
+    };
+
+    const emptyBlock: IdsReportBlock = {
+      kind: 'ids-report',
+      id: 'blk-empty',
+      variant: 'long',
+      sourceKind: 'ids',
+      sourceName: 'Empty Spec',
+      generatedAt: '2026-07-11T10:00:00.000Z',
+      summary: { checked: 0, passed: 0, failed: 0, passRate: 100 },
+      checks: [],
+    };
+
+    const ui = render(
+      <>
+        <IdsReportPreview block={compactBlock} />
+        <IdsReportPreview block={emptyBlock} />
+      </>,
+    );
+    const joined = collectClassNames(ui).join(' ');
+
+    assert.ok(joined.includes('bg-ok-solid'), '100% pass bar uses semantic bg-ok-solid');
+    assert.ok(joined.includes('bg-warn-solid'), '60% pass bar uses semantic bg-warn-solid');
+    assert.ok(joined.includes('bg-danger-solid'), '0% pass bar uses semantic bg-danger-solid');
+    assert.ok(joined.includes('bg-warn-surface'), 'warning badge uses semantic bg-warn-surface');
+    assert.ok(joined.includes('bg-border'), 'rate bar track uses semantic bg-border');
+    assert.ok(joined.includes('bg-muted'), 'summary box uses semantic bg-muted');
+    assert.ok(joined.includes('border-border'), 'summary box and nested rules use semantic border-border');
+    assert.ok(joined.includes('border-input'), 'empty report placeholder uses semantic border-input');
+    assert.ok(joined.includes('document-preview-muted'), 'secondary counters use DOCUMENT_PREVIEW_MUTED_TEXT_CLASS');
+    assert.equal(RAW_PALETTE_OR_BW_CLASS.test(joined), false, `unexpected raw palette/bw class in IdsReportPreview: ${joined}`);
+  });
+});

@@ -850,6 +850,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
 | GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
 | Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
+| IFCX parameter slice (`@ifc-lite/wasm/ifcx-param`) | `packages/wasm/pkg-ifcx-param/` | Always (`rust/wasm-bindings` with `--no-default-features --features ifcx-param-slice`) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with

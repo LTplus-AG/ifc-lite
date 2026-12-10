@@ -698,7 +698,8 @@ jobs:
           fi
           for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
             packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
-            packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js; do
+            packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
+            packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js; do
             test -s "$f"
           done
       - name: Resolve Playwright version

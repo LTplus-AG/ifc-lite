@@ -253,7 +253,7 @@ export function ScriptPanel() {
                     className="text-destructive"
                   >
                     <Trash2 className="h-3.5 w-3.5 mr-2" />
-                    {t('scriptPanel.header.deleteMenuItem')}
+                    {t('common.delete')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -323,7 +323,7 @@ export function ScriptPanel() {
                 {...tourAnchor(TOUR_ANCHORS.scriptRun)}
               >
                 <Play className="h-3.5 w-3.5" />
-                {t('scriptPanel.toolbar.runButton')}
+                {t('common.run')}
               </Button>
             </TooltipTrigger>
             <TooltipContent>{t('scriptPanel.toolbar.runTooltip', { keys: shortcutLabel('script.run') })}</TooltipContent>
@@ -358,7 +358,7 @@ export function ScriptPanel() {
           </Tooltip>
 
           <IconButton
-            label={t('scriptPanel.toolbar.undoAriaLabel')}
+            label={t('common.undo')}
             tooltip={t('scriptPanel.toolbar.undoTooltip', { keys: shortcutLabel('script.undo') })}
             size="icon-xs"
             onClick={undoScriptEditor}
@@ -429,7 +429,7 @@ export function ScriptPanel() {
           {executionState === 'error' && (
             <span className="text-xs text-destructive flex items-center gap-1">
               <AlertCircle className="h-3 w-3" />
-              {t('scriptPanel.status.error')}
+              {t('common.error')}
             </span>
           )}
         </div>
@@ -554,10 +554,10 @@ export function ScriptPanel() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeleteConfirmId(null)}>
-              {t('scriptPanel.deleteDialog.cancelButton')}
+              {t('common.cancel')}
             </Button>
             <Button variant="destructive" onClick={handleDeleteConfirm}>
-              {t('scriptPanel.deleteDialog.deleteButton')}
+              {t('common.delete')}
             </Button>
           </DialogFooter>
         </DialogContent>

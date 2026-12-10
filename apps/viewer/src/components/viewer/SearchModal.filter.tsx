@@ -625,7 +625,7 @@ export function SearchModalFilter() {
               onClick={cancelFilter}
               className="h-7 gap-1 text-xs"
             >
-              {t('searchModal.filterRun.cancel')}
+              {t('common.cancel')}
             </Button>
           ) : (
             <Button
@@ -637,7 +637,7 @@ export function SearchModalFilter() {
               title={t(canRun ? 'searchModal.filterRun.runTitleReady' : 'searchModal.filterRun.runTitleDisabled')}
             >
               <Play className="h-3 w-3" />
-              {t('searchModal.filterRun.run')}
+              {t('common.run')}
             </Button>
           )}
         </div>

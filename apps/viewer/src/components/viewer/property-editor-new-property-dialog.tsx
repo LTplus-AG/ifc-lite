@@ -97,7 +97,7 @@ export function NewPropertyDialog({ modelId, entityId, entityType, existingPsets
       customSetPlaceholder={t('propertyEditor.property.customSetPlaceholder')}
       selectSetPlaceholder={t('propertyEditor.property.selectSet')}
       standardGroupLabel={t('propertyEditor.property.standardGroup', { schema: schemaVersion || 'IFC4', entityType })}
-      memberLabel={t('propertyEditor.property.label')}
+      memberLabel={t('common.property')}
       selectMemberPlaceholder={t('propertyEditor.property.select')}
       customMemberPlaceholder={t('propertyEditor.property.customPlaceholder')}
       exampleMemberPlaceholder={t('propertyEditor.property.examplePlaceholder')}
@@ -145,13 +145,13 @@ export function NewPropertyDialog({ modelId, entityId, entityType, existingPsets
       renderValueField={({ value, setValue }) =>
         valueType === PropertyValueType.Boolean ? (
           <Field
-            label={t('propertyEditor.shared.value')}
+            label={t('common.value')}
             hint={value === 'true' ? t('propertyEditor.inline.true') : t('propertyEditor.inline.false')}
           >
             <Switch checked={value === 'true'} onCheckedChange={(checked) => setValue(checked ? 'true' : 'false')} />
           </Field>
         ) : (
-          <Field label={t('propertyEditor.shared.value')}>
+          <Field label={t('common.value')}>
             <Input
               value={value}
               onChange={(e) => setValue(e.target.value)}

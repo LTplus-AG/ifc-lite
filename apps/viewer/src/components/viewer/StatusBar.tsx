@@ -239,7 +239,7 @@ export function StatusBar() {
             className="inline-flex h-6 items-center px-2 rounded border border-destructive/40 text-destructive text-2xs uppercase tracking-wider hover:bg-destructive hover:text-destructive-foreground transition-colors"
             title={t('shellChrome.statusBar.cancelStreamTitle')}
           >
-            {t('shellChrome.statusBar.cancelButton')}
+            {t('common.cancel')}
           </button>
         )}
 

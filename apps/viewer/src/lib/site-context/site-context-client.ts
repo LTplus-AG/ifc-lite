@@ -17,6 +17,7 @@ import type {
   SiteContextWorkerStats,
 } from './site-context-job';
 import type { SiteContextProgress } from '@ifc-lite/site-context';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export interface SiteContextWorkerLike {
   onmessage: ((event: MessageEvent<SiteContextWorkerResponse>) => void) | null;
@@ -56,43 +57,24 @@ export function buildSiteContextInWorker(
   handlers: SiteContextBuildHandlers,
   signal?: AbortSignal,
 ): Promise<SiteContextWorkerStats> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Site context cancelled', 'AbortError'));
-      return;
-    }
-    let worker: SiteContextWorkerLike;
-    try {
-      worker = createWorker();
-    } catch (error) {
-      reject(new SiteContextBuildError(`Failed to start the site-context worker: ${error instanceof Error ? error.message : String(error)}`, false, null));
-      return;
-    }
-    const id = nextId++;
-    const onAbort = () => settle(() => reject(new DOMException('Site context cancelled', 'AbortError')));
-    function settle(fn: () => void): void {
-      signal?.removeEventListener('abort', onAbort);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.terminate();
-      fn();
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    worker.onmessage = (event) => {
-      const message = event.data;
+  const id = nextId++;
+  return oneShotWorkerRun<SiteContextWorkerLike, SiteContextWorkerResponse, SiteContextWorkerStats>({
+    createWorker,
+    signal,
+    createAbortError: () => new DOMException('Site context cancelled', 'AbortError'),
+    createStartError: (error) =>
+      new SiteContextBuildError(`Failed to start the site-context worker: ${error instanceof Error ? error.message : String(error)}`, false, null),
+    createCrashError: (event) =>
+      new SiteContextBuildError(event.message || 'The site-context worker crashed', false, null),
+    onMessage: (message, { resolve, reject }) => {
       if (!message || message.id !== id) return;
       switch (message.type) {
         case 'progress': handlers.onProgress?.(message.progress); return;
         case 'category': handlers.onCategory(message); return;
-        case 'complete': settle(() => resolve(message.stats)); return;
-        case 'error': settle(() => reject(new SiteContextBuildError(message.message, message.coverage, message.stats)));
+        case 'complete': resolve(message.stats); return;
+        case 'error': reject(new SiteContextBuildError(message.message, message.coverage, message.stats));
       }
-    };
-    worker.onerror = (event) => settle(() => reject(new SiteContextBuildError(event.message || 'The site-context worker crashed', false, null)));
-    try {
-      worker.postMessage({ type: 'build', id, request });
-    } catch (error) {
-      settle(() => reject(error instanceof Error ? error : new Error(String(error))));
-    }
+    },
+    post: (worker) => worker.postMessage({ type: 'build', id, request }),
   });
 }

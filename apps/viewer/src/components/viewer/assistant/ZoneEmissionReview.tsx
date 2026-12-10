@@ -1,32 +1,20 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { ZoneEmissionProposal } from '@/lib/actions/zone-emission-proposal';
 import { prepareZoneEmission, type ZoneEmissionReview as NativeReview } from '@/lib/actions/zone-emission-review';
-import type { ModelChangeReceipt } from '@/lib/actions/model-change-commit';
-import { modelChangeLibrary } from '@/lib/actions/receipts';
 import { ReceiptSummary } from '../actions/ModelChangeReview';
+import { useProposalReview } from './useProposalReview';
+
 export function ZoneEmissionReview({ proposal, origin }: { proposal: ZoneEmissionProposal; origin: string }) {
-  const { t } = useTranslation(), [review, setReview] = useState<NativeReview | null>(null), [problem, setProblem] = useState<string | null>(null), [stale, setStale] = useState(false), [receipt, setReceipt] = useState<ModelChangeReceipt | null>(null), [receiptProblem, setReceiptProblem] = useState(false);
-  const owner = useRef({ mounted: true, review: null as NativeReview | null, applying: false });
-  useEffect(() => {
-    const current = owner.current; current.mounted = true;
-    const unsubscribe = useViewerStore.subscribe(() => { if (!current.review || current.applying) return; try { current.review.validate(); } catch (error) { console.warn('[Assistant] Native evaluated zone review became stale', error); setStale(true); } });
-    return () => { current.mounted = false; current.review = null; unsubscribe(); };
-  }, [proposal]);
-  const prepare = () => { try { const next = prepareZoneEmission(useViewerStore, proposal); owner.current.review = next; setReview(next); setStale(false); setProblem(null); } catch (error) { console.warn('[Assistant] Native zone emission refused', error); owner.current.review = null; setReview(null); setProblem(error instanceof Error ? error.message : String(error)); } };
-  const apply = () => {
-    if (!owner.current.mounted || !review || owner.current.review !== review || stale || receipt) return;
-    try {
-      owner.current.applying = true; const result = review.commit(origin); owner.current.review = null; setReceipt(result); setProblem(null);
-      void modelChangeLibrary.put(result.id, result).then(saved => { if (owner.current.mounted) setReceiptProblem(!saved); }).catch(error => { console.warn('[Assistant] Zone emission receipt unavailable', error); if (owner.current.mounted) setReceiptProblem(true); });
-    } catch (error) { console.warn('[Assistant] Reviewed zone emission refused', error); setProblem(error instanceof Error ? error.message : String(error)); setStale(true); }
-    finally { owner.current.applying = false; }
-  };
+  const { t } = useTranslation();
+  const flow = useProposalReview<NativeReview>('Assistant ZoneEmission', proposal);
+  const { review, problem, stale, receipt, receiptProblem } = flow;
+  const prepare = () => flow.prepare(() => prepareZoneEmission(useViewerStore, proposal));
+  const apply = () => flow.apply((current) => current.commit(origin));
   return <section aria-label={t('zoneEmission.title')} className="mx-3 my-2 border border-border rounded p-3 text-xs space-y-2">
     <h3 className="font-medium">{proposal.title}</h3><p>{t('zoneEmission.hint')}</p><p>{t('zoneEmission.limit')}</p>
     {!receipt && <Button size="sm" variant="outline" onClick={prepare}>{t('zoneEmission.prepare')}</Button>}

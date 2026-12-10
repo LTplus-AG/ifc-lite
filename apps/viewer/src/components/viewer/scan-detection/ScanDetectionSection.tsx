@@ -81,7 +81,7 @@ export function ScanDetectionSection({ deps }: ScanDetectionSectionProps) {
         </Button>
         {running && (
           <Button size="sm" variant="outline" onClick={() => cancelScanDetection()}>
-            {t('scanToBim.cancel')}
+            {t('common.cancel')}
           </Button>
         )}
       </div>

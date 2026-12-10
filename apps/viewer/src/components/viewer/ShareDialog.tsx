@@ -318,7 +318,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
               </div>
               <Button type="button" onClick={handleCopy} disabled={waiting || !link} className="gap-1.5">
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-                {copied ? t('shareDialog.copied') : t('shareDialog.copy')}
+                {copied ? t('shareDialog.copied') : t('common.copy')}
               </Button>
             </div>
             {seedInFlight && seedLabel && (

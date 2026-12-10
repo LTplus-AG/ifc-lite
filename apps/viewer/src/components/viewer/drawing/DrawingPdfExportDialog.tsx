@@ -167,7 +167,7 @@ export function DrawingPdfExportDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('section2d.pdf.cancel')}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
           <Button onClick={handleExport}>{t('section2d.pdf.export')}</Button>
         </DialogFooter>
       </DialogContent>

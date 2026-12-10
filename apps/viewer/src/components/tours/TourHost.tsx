@@ -46,7 +46,7 @@ function PrereqCard({ tour }: { tour: TourDefinition }) {
       </p>
       <div className="mt-3 flex items-center justify-end gap-1.5">
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={cancelPrereq} disabled={demoLoading}>
-          {t('tours.tourHost.cancel')}
+          {t('common.cancel')}
         </Button>
         <Button size="sm" disabled={demoLoading} onClick={() => void confirmPrereqWithDemo()}>
           {demoLoading && <Spinner />}

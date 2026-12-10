@@ -27,15 +27,15 @@ export function viewportRenderOptions(
   const state = useViewerStore.getState();
   const held = isGeometryHeld(state);
   const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
+  const clashOn = (p.clashHighlightColorsRef.current?.size ?? 0) > 0;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
     // #13179. X-Ray and clash highlights own transparency while on: their focus stays solid.
-    transparencyOverrides: state.elementOpacity.size > 0 && p.ghostExceptEntitiesRef.current == null
-      && !(p.clashHighlightColorsRef.current?.size) ? state.elementOpacity : null,
+    transparencyOverrides: state.elementOpacity.size > 0 && p.ghostExceptEntitiesRef.current == null && !clashOn ? state.elementOpacity : null,
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
-    emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
+    emphasizeOverrides: clashOn,
     selectedModelIndex: p.selectedModelIndexRef.current,
     clearColor: p.clearColorRef.current,
     visualEnhancement: p.visualEnhancementRef.current,

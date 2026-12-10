@@ -7,19 +7,14 @@
  * visibility buffer patching helpers for `UnboundedTileLayer`.
  */
 
-import type { ExternalTileEncodeInput } from '../external-tile-layer.js';
 import {
   computeEntityVisFlags,
-  UNBOUNDED_UNIFORM_BYTES,
-  UNBOUNDED_UNIFORM_STRIDE,
   type VisibilityFilterState,
 } from './unbounded-clip.js';
 import { pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
-import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import {
   UNBOUNDED_INSTANCE_STRIDE,
   UNBOUNDED_PRODUCT_ENTRY_BYTES,
-  type UnboundedPipelines,
 } from './unbounded-pipelines.js';
 import type { UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
 import type {
@@ -247,137 +242,4 @@ export function uploadTileToGpu(
       appliedVisVersion: ctx.visibilityVersion,
     },
   };
-}
-
-export function recordUnboundedPassDraws(
-  pass: GPURenderPassEncoder,
-  pipes: UnboundedPipelines,
-  drawableTiles: readonly Array<{ tile: ResidentUnboundedTile; slot: number }>[number][],
-  prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
-  hlodBoxes: UnboundedHlodBoxes,
-  hlodValid: boolean,
-  uniformOnlyBg: GPUBindGroup | null,
-  getTileFlatBg: (tile: ResidentUnboundedTile) => GPUBindGroup,
-): { drawCalls: number; triangles: number } {
-  let drawCalls = 0;
-  let triangles = 0;
-  if (hlodValid && uniformOnlyBg) {
-    pass.setPipeline(pipes.hlod);
-    pass.setBindGroup(0, uniformOnlyBg, [0]);
-    triangles += hlodBoxes.encode(pass);
-    drawCalls++;
-  }
-  pass.setPipeline(pipes.flatOpaque);
-  for (const { tile, slot } of drawableTiles) {
-    if (!tile.productBuffer || tile.opaquePages.length === 0) continue;
-    pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
-    for (const p of tile.opaquePages) {
-      pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-      pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-      pass.drawIndexed(p.indexCount);
-      drawCalls++;
-      triangles += Math.floor(p.indexCount / 3);
-    }
-  }
-  if (uniformOnlyBg) {
-    pass.setPipeline(pipes.instanced);
-    for (const { tile, slot } of drawableTiles) {
-      if (tile.instancedGroups.length === 0) continue;
-      pass.setBindGroup(0, uniformOnlyBg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
-      for (const grp of tile.instancedGroups) {
-        const proto = prototypes.get(grp.protoKey);
-        if (!proto) continue;
-        pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
-        pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
-        pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
-        pass.setIndexBuffer(proto.ib.buffer, 'uint32', proto.ib.byteOffset, proto.ib.byteLength);
-        pass.drawIndexed(proto.indexCount, grp.instanceCount);
-        drawCalls++;
-        triangles += proto.triangles * grp.instanceCount;
-      }
-    }
-  }
-  pass.setPipeline(pipes.flatTransparent);
-  for (const { tile, slot } of drawableTiles) {
-    if (!tile.productBuffer || tile.transparentPages.length === 0) continue;
-    pass.setBindGroup(0, getTileFlatBg(tile), [slot * UNBOUNDED_UNIFORM_STRIDE]);
-    for (const p of tile.transparentPages) {
-      pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-      pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-      pass.drawIndexed(p.indexCount);
-      drawCalls++;
-      triangles += Math.floor(p.indexCount / 3);
-    }
-  }
-  return { drawCalls, triangles };
-}
-
-export interface UniformRingState {
-  buf: GPUBuffer | null;
-  slots: number;
-  epoch: number;
-  uniformOnlyBg: GPUBindGroup | null;
-}
-
-export function ensureTileUniformBuffer(
-  device: GPUDevice,
-  state: UniformRingState,
-  count: number,
-  layout: GPUBindGroupLayout,
-): GPUBuffer {
-  const need = Math.max(64, count);
-  if (state.buf && state.slots >= need && state.uniformOnlyBg) return state.buf;
-  if (!state.buf || state.slots < need) {
-    state.buf?.destroy();
-    state.slots = Math.ceil(need * 1.25);
-    state.buf = device.createBuffer({
-      label: 'unbounded-tile-uniforms',
-      size: state.slots * UNBOUNDED_UNIFORM_STRIDE,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    state.epoch++;
-  }
-  state.uniformOnlyBg = device.createBindGroup({
-    layout,
-    entries: [{ binding: 0, resource: { buffer: state.buf, offset: 0, size: UNBOUNDED_UNIFORM_BYTES } }],
-  });
-  return state.buf;
-}
-
-export function getOrCreateTileFlatBg(
-  device: GPUDevice,
-  tile: ResidentUnboundedTile,
-  uBuf: GPUBuffer,
-  layout: GPUBindGroupLayout,
-  uniformEpoch: number,
-): GPUBindGroup {
-  if (tile.flatBindGroup && tile.flatBindGroupEpoch === uniformEpoch) return tile.flatBindGroup;
-  const bg = device.createBindGroup({
-    layout,
-    entries: [
-      { binding: 0, resource: { buffer: uBuf, offset: 0, size: UNBOUNDED_UNIFORM_BYTES } },
-      { binding: 1, resource: { buffer: tile.productBuffer! } },
-    ],
-  });
-  tile.flatBindGroup = bg;
-  tile.flatBindGroupEpoch = uniformEpoch;
-  return bg;
-}
-
-export function beginUnboundedRenderPass(input: ExternalTileEncodeInput): GPURenderPassEncoder {
-  return input.encoder.beginRenderPass({
-    label: 'unbounded-tile-pass',
-    colorAttachments: [{
-      view: input.colorView,
-      ...(input.resolveTarget ? { resolveTarget: input.resolveTarget } : {}),
-      loadOp: 'load',
-      storeOp: input.resolveTarget ? 'discard' : 'store',
-    }],
-    depthStencilAttachment: {
-      view: input.depthView,
-      depthLoadOp: 'load',
-      depthStoreOp: 'store',
-      ...(input.depthFormat.includes('stencil') ? { stencilLoadOp: 'load', stencilStoreOp: 'store' } : {}),
-    },
-  });
 }

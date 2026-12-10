@@ -237,7 +237,7 @@ import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
-import { encodeExternalTileLayer, pickWithExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
+import { encodeExternalTileLayer, pickRectWithExternalTileLayer, pickWithExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
 
 /**
  * Main renderer class
@@ -3052,6 +3052,7 @@ export class Renderer {
         options?: PickOptions,
     ): Promise<Set<number>> {
         if (!this.pickPathAlive()) return new Set();
+        if (this.externalTileLayer) return pickRectWithExternalTileLayer(this.externalTileLayer, this.device.getDevice(), this.canvas, this.camera, x0, y0, x1, y1, this.activePickClip(), options, () => this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip()));
         return this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip());
     }
 

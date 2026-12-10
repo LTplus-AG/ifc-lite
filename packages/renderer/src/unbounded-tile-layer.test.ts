@@ -1004,4 +1004,132 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     onPick = () => { camera.setPosition(50, 20, 30); };
     assert.equal(await pickExternalTileLayer(layer, fakeDevice, fakeCanvas, camera, 100, 100), null);
   });
+
+  it('skips drawing and picking >32 MiB tiles until queued upload chunks drain onSubmittedWorkDone (#13178)', async () => {
+    const fake = createFakeGpuDevice({ deferredWorkDone: true });
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 64 * 1024 * 1024, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    layer.setHlodBoxes([{ tileId: 1, min: [-2, -2, 11], max: [2, 2, 13], rgba8: 0xff112233, sampleProductId: 9901 }], [0, 0, 0]);
+
+    // 36 MiB vertex buffer exceeds the 32 MiB immediate queue credit cap, so 4 MiB stays queued until onSubmittedWorkDone.
+    const bigVerts = new Uint8Array(36 * 1024 * 1024);
+    bigVerts.set(makeFlatTriangleBytes(0, 0), 0);
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 15], productIds: [555], flatVertices: bigVerts })), true);
+
+    const runEncode = () => {
+      fake.passes.length = 0;
+      return layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: { label: 'c' } as unknown as GPUTextureView,
+        depthView: { label: 'd' } as unknown as GPUTextureView,
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 64,
+        height: 48,
+        frame: makeCameraFrame([0, 0, 20]),
+        fovYRadians: 1,
+        ortho: false,
+        orthoHalfHeight: 10,
+        selectedExpressId: null,
+      });
+    };
+
+    // Before onSubmittedWorkDone drains the queued 4 MiB chunk: must NOT bind/draw the partially populated flat tile!
+    // Its HLOD proxy stays active instead so there is neither partial-buffer UB nor a visual hole.
+    const pendingRes = runEncode();
+    assert.equal(pendingRes.drawCalls, 1);
+    assert.deepEqual(fake.passes[0]!.draws, [{ indexCount: 36, instanceCount: 1 }], 'incomplete tile must draw HLOD proxy only');
+    const pendingPick = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: makeCameraFrame([0, 0, 20]) });
+    assert.equal(pendingPick?.expressId, 9901, 'incomplete tile must not be picked before queued chunks drain');
+
+    // Once onSubmittedWorkDone drains the remaining 4 MiB, the complete flat tile draws and replaces its HLOD proxy!
+    fake.flushWorkDone();
+    await Promise.resolve();
+    const readyRes = runEncode();
+    assert.equal(readyRes.drawCalls, 1);
+    assert.deepEqual(fake.passes[0]!.draws, [{ indexCount: 3, instanceCount: 1 }], 'completed tile must draw full flat geometry');
+    const readyPick = await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: makeCameraFrame([0, 0, 20]) });
+    assert.equal(readyPick?.expressId, 555, 'completed tile must be pickable once all chunks drain');
+    layer.destroy();
+  });
+
+  it('pickRect selects visible external flat/instanced entities and merges with native pickRect (#13178)', async () => {
+    const { Camera } = await import('./camera.js');
+    const { pickRectWithExternalTileLayer } = await import('./external-tile-layer.js');
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+
+    // Tile 1: flat triangle on left side of viewport (x = -1). Tile 2: instanced triangle on right side (x = +1).
+    const leftVerts = new Uint8Array(60);
+    const lDv = new DataView(leftVerts.buffer);
+    const lPts: Array<[number, number, number]> = [[-1.6, -1, 0], [-0.2, -1, 0], [-0.9, 1, 0]];
+    for (let i = 0; i < 3; i++) {
+      lDv.setFloat32(i * 20 + 0, lPts[i]![0], true);
+      lDv.setFloat32(i * 20 + 4, lPts[i]![1], true);
+      lDv.setFloat32(i * 20 + 8, lPts[i]![2], true);
+      lDv.setUint32(i * 20 + 16, 0, true);
+    }
+    const rightProto = new Uint8Array(48);
+    const rDv = new DataView(rightProto.buffer);
+    const rPts: Array<[number, number, number]> = [[0.2, -1, 0], [1.6, -1, 0], [0.9, 1, 0]];
+    for (let i = 0; i < 3; i++) {
+      rDv.setFloat32(i * 16 + 0, rPts[i]![0], true);
+      rDv.setFloat32(i * 16 + 4, rPts[i]![1], true);
+      rDv.setFloat32(i * 16 + 8, rPts[i]![2], true);
+    }
+
+    assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [0, 0, 12], productIds: [0x0100_0000], flatVertices: leftVerts })), true);
+    assert.equal(layer.uploadTile(makeTilePayload(2, {
+      originYup: [0, 0, 12], emptyFlat: true, productIds: [], instExpressIds: [0x8000_0000],
+      protoRepMapId: 55, protoHash: [0x77, 0x88], protoVertices: rightProto,
+    })), true);
+
+    // Full-viewport marquee catches both untagged 32-bit IDs; left-half marquee catches only the flat tile.
+    const both = await layer.pickRect({ device: fake.device, x0: 0, y0: 0, x1: 63, y1: 47, width: 64, height: 48, snapshot: snap });
+    assert.deepEqual([...both].sort((a, b) => a - b), [0x0100_0000, 0x8000_0000]);
+
+    const leftOnly = await layer.pickRect({ device: fake.device, x0: 0, y0: 0, x1: 30, y1: 47, width: 64, height: 48, snapshot: snap });
+    assert.deepEqual([...leftOnly], [0x0100_0000]);
+
+    const filtered = await layer.pickRect({
+      device: fake.device, x0: 0, y0: 0, x1: 63, y1: 47, width: 64, height: 48, snapshot: snap, hiddenIds: new Set([0x0100_0000]),
+    });
+    assert.deepEqual([...filtered], [0x8000_0000]);
+
+    // Renderer.pickRect bridge merges external hits with native hits and discards stale hits on camera move.
+    const camera = new Camera();
+    camera.setPosition(0, 0, 20);
+    camera.setTarget(0, 0, 0);
+    const fakeCanvas = { width: 64, height: 48, getBoundingClientRect: () => ({ width: 64, height: 48, left: 0, top: 0 }) } as unknown as HTMLCanvasElement;
+    let moveCamera = false;
+    const stubExt = {
+      encode: () => ({ drawCalls: 0, triangles: 0 }),
+      pick: async () => null,
+      pickRect: async () => {
+        if (moveCamera) camera.setPosition(99, 0, 20);
+        return new Set([0x0100_0000, 0x8000_0000]);
+      },
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 0,
+      destroy: () => {},
+    };
+    const merged = await pickRectWithExternalTileLayer(
+      stubExt, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined, async () => new Set([777]),
+    );
+    assert.deepEqual([...merged].sort((a, b) => a - b), [777, 0x0100_0000, 0x8000_0000]);
+
+    const extOnly = await pickRectWithExternalTileLayer(
+      stubExt, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined, async () => new Set(),
+    );
+    assert.deepEqual([...extOnly].sort((a, b) => a - b), [0x0100_0000, 0x8000_0000]);
+
+    moveCamera = true;
+    const stale = await pickRectWithExternalTileLayer(
+      stubExt, fake.device, fakeCanvas, camera, 0, 0, 63, 47, {}, undefined, async () => new Set([777]),
+    );
+    assert.deepEqual([...stale], [777], 'camera movement during external pickRect must discard stale external hits');
+    layer.destroy();
+  });
 });

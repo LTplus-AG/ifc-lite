@@ -67,9 +67,24 @@ export interface ExternalTilePickInput {
   isolatedIds?: ReadonlySet<number> | null;
 }
 
+export interface ExternalTilePickRectInput {
+  device: GPUDevice;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  width: number;
+  height: number;
+  snapshot: RelativeToEyeSnapshot;
+  clip?: ExternalTileClipState;
+  hiddenIds?: ReadonlySet<number> | null;
+  isolatedIds?: ReadonlySet<number> | null;
+}
+
 export interface ExternalTileLayer {
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
+  pickRect?(input: ExternalTilePickRectInput): Promise<Set<number>>;
   getResidentGpuBytes(): number;
   getTriangleCount(): number;
   /** World-space Y-up AABB of loaded tiles / HLOD boxes for percentage section-plane resolution. */
@@ -212,4 +227,50 @@ export async function pickWithExternalTileLayer(
     pickNative(),
   ]);
   return chooseCloserPick(extHit, nativeHit, eye);
+}
+
+/** Run external tile rectangle pick and native rectangle pick against the same camera frame and union the hits. */
+export async function pickRectWithExternalTileLayer(
+  layer: ExternalTileLayer,
+  device: GPUDevice,
+  canvas: HTMLCanvasElement,
+  camera: Camera,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  clip: PickClipState,
+  options: PickOptions | undefined,
+  pickNativeRect: () => Promise<Set<number>>,
+): Promise<Set<number>> {
+  const runExtRect = async (): Promise<Set<number>> => {
+    if (!layer.pickRect || !isPointRteFrameAvailable(camera)) return new Set();
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return new Set();
+    const invalidationEpoch = pointRteInvalidationEpoch(camera);
+    const snapshot = capturePointRteSnapshot(camera);
+    if (!snapshot) return new Set();
+    const ids = await layer.pickRect({
+      device,
+      x0,
+      y0,
+      x1,
+      y1,
+      width: rect.width,
+      height: rect.height,
+      snapshot,
+      clip: toClipState(clip),
+      hiddenIds: options?.hiddenIds ?? null,
+      isolatedIds: options?.isolatedIds ?? null,
+    });
+    if (pointRteInvalidationEpoch(camera) !== invalidationEpoch || !isPointRteSnapshotCurrent(camera, snapshot)) {
+      return new Set();
+    }
+    return ids;
+  };
+  const [extIds, nativeIds] = await Promise.all([runExtRect(), pickNativeRect()]);
+  if (extIds.size === 0) return nativeIds;
+  const merged = new Set(nativeIds);
+  for (const id of extIds) merged.add(id);
+  return merged;
 }

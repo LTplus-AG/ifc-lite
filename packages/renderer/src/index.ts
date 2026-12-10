@@ -35,4 +35,5 @@ export type {
   ExternalTileEncodeInput,
   ExternalTileLayer,
   ExternalTilePickInput,
+  ExternalTilePickRectInput,
 } from './external-tile-layer.js';

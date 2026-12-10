@@ -16,37 +16,30 @@
 import type { ExternalTileClipState } from '../external-tile-layer.js';
 import { restoreRtePickWorld, unprojectPickSample } from '../pick-world-position.js';
 import type { RelativeToEyeSnapshot } from '../relative-to-eye.js';
-import { tryPackRteDrawableDelta } from '../relative-to-eye.js';
 import type { PickResult } from '../types.js';
 import {
-  packUnboundedClipUniforms,
-  UNBOUNDED_UNIFORM_BYTES,
   UNBOUNDED_UNIFORM_FLOATS,
   UNBOUNDED_UNIFORM_STRIDE,
 } from './unbounded-clip.js';
 import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import {
-  UNBOUNDED_PICK_FLAT_WGSL,
-  UNBOUNDED_PICK_HLOD_WGSL,
-  UNBOUNDED_PICK_INSTANCED_WGSL,
-} from './unbounded-shaders.js';
+  createUnboundedPickPipelines,
+  encodeUnboundedPickPass,
+  type UnboundedPickPipelines,
+} from './unbounded-picker-pass.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
 
 const MAX_PICK_DIM = 2048;
 const PICK_READBACK_PLANE_BYTES = 5 * 256;
-const PICK_COLOR_TARGETS: GPUColorTargetState[] = [{ format: 'r32uint' }, { format: 'r32float' }];
 
 export class UnboundedTilePicker {
   private readonly device: GPUDevice;
-  private readonly flatPipeline: GPURenderPipeline;
-  private readonly instancedPipeline: GPURenderPipeline;
-  private readonly hlodPipeline: GPURenderPipeline;
-  private readonly flatLayout: GPUBindGroupLayout;
-  private readonly instancedLayout: GPUBindGroupLayout;
+  private readonly pipes: UnboundedPickPipelines;
   private uniformBuf: GPUBuffer | null = null;
   private uniformSlots = 0;
   private targets: { color: GPUTexture; depthColor: GPUTexture; depth: GPUTexture; width: number; height: number } | null = null;
   private readbackBuf: GPUBuffer;
+  private activeRectReadbackBytes = 0;
   private inFlight: Promise<void> | null = null;
   private destroyed = false;
   private readonly scratch = new Float32Array(UNBOUNDED_UNIFORM_FLOATS);
@@ -54,97 +47,7 @@ export class UnboundedTilePicker {
 
   constructor(device: GPUDevice) {
     this.device = device;
-    const uniformVis = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.flatLayout = device.createBindGroupLayout({
-      label: 'unbounded-pick-flat-bgl',
-      entries: [
-        { binding: 0, visibility: uniformVis, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: UNBOUNDED_UNIFORM_BYTES } },
-        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-      ],
-    });
-    this.instancedLayout = device.createBindGroupLayout({
-      label: 'unbounded-pick-inst-bgl',
-      entries: [
-        { binding: 0, visibility: uniformVis, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: UNBOUNDED_UNIFORM_BYTES } },
-      ],
-    });
-    const flatMod = device.createShaderModule({ label: 'unbounded-pick-flat', code: UNBOUNDED_PICK_FLAT_WGSL });
-    this.flatPipeline = device.createRenderPipeline({
-      label: 'unbounded-pick-flat-pipe',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.flatLayout] }),
-      vertex: {
-        module: flatMod,
-        entryPoint: 'vs_main',
-        buffers: [{
-          arrayStride: 20,
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: 'float32x3' },
-            { shaderLocation: 2, offset: 16, format: 'uint32' },
-          ],
-        }],
-      },
-      fragment: { module: flatMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
-    const instMod = device.createShaderModule({ label: 'unbounded-pick-inst', code: UNBOUNDED_PICK_INSTANCED_WGSL });
-    this.instancedPipeline = device.createRenderPipeline({
-      label: 'unbounded-pick-inst-pipe',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.instancedLayout] }),
-      vertex: {
-        module: instMod,
-        entryPoint: 'vs_main',
-        buffers: [
-          {
-            arrayStride: 16,
-            stepMode: 'vertex',
-            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }],
-          },
-          {
-            arrayStride: 56,
-            stepMode: 'instance',
-            attributes: [
-              { shaderLocation: 2, offset: 0, format: 'float32x4' },
-              { shaderLocation: 3, offset: 16, format: 'float32x4' },
-              { shaderLocation: 4, offset: 32, format: 'float32x4' },
-              { shaderLocation: 6, offset: 52, format: 'uint32' },
-            ],
-          },
-          {
-            arrayStride: 4,
-            stepMode: 'instance',
-            attributes: [{ shaderLocation: 7, offset: 0, format: 'uint32' }],
-          },
-        ],
-      },
-      fragment: { module: instMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
-    const hlodMod = device.createShaderModule({ label: 'unbounded-pick-hlod', code: UNBOUNDED_PICK_HLOD_WGSL });
-    this.hlodPipeline = device.createRenderPipeline({
-      label: 'unbounded-pick-hlod-pipe',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.instancedLayout] }),
-      vertex: {
-        module: hlodMod,
-        entryPoint: 'vs_main',
-        buffers: [
-          { arrayStride: 24, stepMode: 'vertex', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
-          {
-            arrayStride: 32,
-            stepMode: 'instance',
-            attributes: [
-              { shaderLocation: 2, offset: 0, format: 'float32x3' },
-              { shaderLocation: 3, offset: 12, format: 'float32x3' },
-              { shaderLocation: 5, offset: 28, format: 'uint32' },
-            ],
-          },
-        ],
-      },
-      fragment: { module: hlodMod, entryPoint: 'fs_main', targets: PICK_COLOR_TARGETS },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
+    this.pipes = createUnboundedPickPipelines(device);
     this.readbackBuf = device.createBuffer({
       label: 'unbounded-pick-readback',
       size: PICK_READBACK_PLANE_BYTES * 2,
@@ -153,7 +56,7 @@ export class UnboundedTilePicker {
   }
 
   getResidentGpuBytes(): number {
-    let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size);
+    let bytes = (this.uniformBuf?.size ?? 0) + (this.destroyed ? 0 : this.readbackBuf.size) + this.activeRectReadbackBytes;
     if (this.targets) bytes += this.targets.width * this.targets.height * 12; // r32uint + r32float + depth32float
     return bytes;
   }
@@ -237,86 +140,11 @@ export class UnboundedTilePicker {
 
       const uBuf = this.ensureUniformSlots(tiles.length + 1);
       const vp = snapshot.getViewProjection().m;
-      const cam = snapshot.getCameraWorld();
-      let hlodValid = false;
-      if (useHlod) {
-        this.scratch.fill(0);
-        this.scratch.set(vp, 0);
-        if (tryPackRteDrawableDelta(hlodBoxes.origin, cam, this.scratch, 16)) {
-          packUnboundedClipUniforms(clip, cam, this.scratch, this.scratchU32);
-          this.device.queue.writeBuffer(uBuf, 0, this.scratch);
-          hlodValid = true;
-        }
-      }
-      const drawableTiles: Array<{ tile: ResidentUnboundedTile; slot: number }> = [];
-      for (let i = 0; i < tiles.length; i++) {
-        const tile = tiles[i]!;
-        this.scratch.fill(0);
-        this.scratch.set(vp, 0);
-        if (!tryPackRteDrawableDelta(tile.originYup, cam, this.scratch, 16)) continue;
-        packUnboundedClipUniforms(clip, cam, this.scratch, this.scratchU32);
-        const slot = drawableTiles.length + 1;
-        this.device.queue.writeBuffer(uBuf, slot * UNBOUNDED_UNIFORM_STRIDE, this.scratch);
-        drawableTiles.push({ tile, slot });
-      }
-      if (drawableTiles.length === 0 && !hlodValid) return null;
-
-      const encoder = this.device.createCommandEncoder({ label: 'unbounded-pick-enc' });
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          { view: targets.color.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
-          { view: targets.depthColor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
-        ],
-        depthStencilAttachment: { view: targets.depth.createView(), depthClearValue: 0.0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
-      });
-
-      pass.setPipeline(this.flatPipeline);
-      for (const { tile, slot } of drawableTiles) {
-        if (!tile.productBuffer || (tile.opaquePages.length === 0 && tile.transparentPages.length === 0)) continue;
-        const bg = this.device.createBindGroup({
-          layout: this.flatLayout,
-          entries: [
-            { binding: 0, resource: { buffer: uBuf, offset: 0, size: UNBOUNDED_UNIFORM_BYTES } },
-            { binding: 1, resource: { buffer: tile.productBuffer } },
-          ],
-        });
-        pass.setBindGroup(0, bg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
-        for (const p of tile.opaquePages) {
-          pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-          pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-          pass.drawIndexed(p.indexCount);
-        }
-        for (const p of tile.transparentPages) {
-          pass.setVertexBuffer(0, p.vb.buffer, p.vb.byteOffset, p.vb.byteLength);
-          pass.setIndexBuffer(p.ib.buffer, 'uint16', p.ib.byteOffset, p.ib.byteLength);
-          pass.drawIndexed(p.indexCount);
-        }
-      }
-
-      const instBg = this.device.createBindGroup({
-        layout: this.instancedLayout,
-        entries: [{ binding: 0, resource: { buffer: uBuf, offset: 0, size: UNBOUNDED_UNIFORM_BYTES } }],
-      });
-      pass.setPipeline(this.instancedPipeline);
-      for (const { tile, slot } of drawableTiles) {
-        if (tile.instancedGroups.length === 0) continue;
-        pass.setBindGroup(0, instBg, [slot * UNBOUNDED_UNIFORM_STRIDE]);
-        for (const grp of tile.instancedGroups) {
-          const proto = prototypes.get(grp.protoKey);
-          if (!proto) continue;
-          pass.setVertexBuffer(0, proto.vb.buffer, proto.vb.byteOffset, proto.vb.byteLength);
-          pass.setVertexBuffer(1, grp.ibSlice.buffer, grp.ibSlice.byteOffset, grp.ibSlice.byteLength);
-          pass.setVertexBuffer(2, grp.instFlagsSlice.buffer, grp.instFlagsSlice.byteOffset, grp.instFlagsSlice.byteLength);
-          pass.setIndexBuffer(proto.ib.buffer, 'uint32', proto.ib.byteOffset, proto.ib.byteLength);
-          pass.drawIndexed(proto.indexCount, grp.instanceCount);
-        }
-      }
-      if (hlodValid) {
-        pass.setPipeline(this.hlodPipeline);
-        pass.setBindGroup(0, instBg, [0]);
-        hlodBoxes.encodePick(pass);
-      }
-      pass.end();
+      const encoder = encodeUnboundedPickPass(
+        { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
+        snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+      );
+      if (!encoder) return null;
 
       const x0 = Math.max(0, px - 2), y0 = Math.max(0, py - 2);
       const rw = Math.min(5, targets.width - x0), rh = Math.min(5, targets.height - y0);
@@ -361,6 +189,102 @@ export class UnboundedTilePicker {
       console.error('[unbounded] pick error:', err);
       return null;
     } finally {
+      this.inFlight = null;
+      releaseFlight();
+    }
+  }
+
+  /** Rectangle marquee pick returning all unique untagged 32-bit expressIds visible in `[x0,y0]..[x1,y1]`. */
+  async pickRect(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    viewportWidth: number,
+    viewportHeight: number,
+    snapshot: RelativeToEyeSnapshot,
+    tiles: readonly ResidentUnboundedTile[],
+    prototypes: ReadonlyMap<number, SharedPrototypeGpu>,
+    hlodBoxes: UnboundedHlodBoxes,
+    getEpoch: () => number,
+    clip?: ExternalTileClipState,
+    allowHlod = true,
+    hiddenIds: ReadonlySet<number> | null = null,
+  ): Promise<Set<number>> {
+    if (this.destroyed || viewportWidth <= 0 || viewportHeight <= 0) return new Set();
+    const callEpoch = getEpoch();
+    while (this.inFlight) {
+      await this.inFlight;
+      if (this.destroyed) return new Set();
+    }
+    if (getEpoch() !== callEpoch) return new Set();
+    const useHlod = allowHlod && hlodBoxes.drawnPickBoxes > 0;
+    if (tiles.length === 0 && !useHlod) return new Set();
+
+    let releaseFlight!: () => void;
+    this.inFlight = new Promise<void>((res) => { releaseFlight = res; });
+    let rectBuf: GPUBuffer | null = null;
+    let rectBufBytes = 0;
+    try {
+      const targets = this.ensureTargets(viewportWidth, viewportHeight);
+      const sx0 = (Math.min(x0, x1) / viewportWidth) * targets.width;
+      const sx1 = (Math.max(x0, x1) / viewportWidth) * targets.width;
+      const sy0 = (Math.min(y0, y1) / viewportHeight) * targets.height;
+      const sy1 = (Math.max(y0, y1) / viewportHeight) * targets.height;
+      const lx = Math.max(0, Math.floor(sx0));
+      const ly = Math.max(0, Math.floor(sy0));
+      const hx = Math.min(targets.width - 1, Math.floor(sx1));
+      const hy = Math.min(targets.height - 1, Math.floor(sy1));
+      const rw = hx - lx + 1, rh = hy - ly + 1;
+      if (rw <= 0 || rh <= 0) return new Set();
+
+      const uBuf = this.ensureUniformSlots(tiles.length + 1);
+      const encoder = encodeUnboundedPickPass(
+        { device: this.device, ...this.pipes, uBuf, targets, scratch: this.scratch, scratchU32: this.scratchU32 },
+        snapshot, tiles, prototypes, hlodBoxes, useHlod, clip,
+      );
+      if (!encoder) return new Set();
+
+      const rowStride = Math.ceil((rw * 4) / 256) * 256;
+      rectBufBytes = rowStride * rh;
+      rectBuf = this.device.createBuffer({
+        label: 'unbounded-pick-rect-readback',
+        size: rectBufBytes,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      this.activeRectReadbackBytes += rectBufBytes;
+      encoder.copyTextureToBuffer(
+        { texture: targets.color, origin: { x: lx, y: ly, z: 0 } },
+        { buffer: rectBuf, offset: 0, bytesPerRow: rowStride, rowsPerImage: rh },
+        { width: rw, height: rh, depthOrArrayLayers: 1 },
+      );
+      this.device.queue.submit([encoder.finish()]);
+
+      await rectBuf.mapAsync(GPUMapMode.READ);
+      try {
+        if (this.destroyed || getEpoch() !== callEpoch) return new Set();
+        const mapped = new Uint32Array(rectBuf.getMappedRange(0, rectBufBytes));
+        const stridePx = rowStride / 4;
+        const ids = new Set<number>();
+        for (let dy = 0; dy < rh; dy++) {
+          const row = dy * stridePx;
+          for (let dx = 0; dx < rw; dx++) {
+            const raw = mapped[row + dx]! >>> 0;
+            if (raw !== 0 && (hiddenIds === null || !hiddenIds.has(raw))) ids.add(raw);
+          }
+        }
+        return ids;
+      } finally {
+        rectBuf.unmap();
+      }
+    } catch (err) {
+      console.error('[unbounded] pickRect error:', err);
+      return new Set();
+    } finally {
+      if (rectBuf) {
+        this.activeRectReadbackBytes = Math.max(0, this.activeRectReadbackBytes - rectBufBytes);
+        rectBuf.destroy();
+      }
       this.inFlight = null;
       releaseFlight();
     }

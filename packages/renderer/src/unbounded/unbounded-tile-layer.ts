@@ -13,15 +13,18 @@
  * dedicated untagged 32-bit `UnboundedTilePicker`.
  */
 
-import type { ExternalTileEncodeInput, ExternalTileLayer, ExternalTilePickInput } from '../external-tile-layer.js';
-import { tryPackRteDrawableDelta } from '../relative-to-eye.js';
+import type {
+  ExternalTileClipState,
+  ExternalTileEncodeInput,
+  ExternalTileLayer,
+  ExternalTilePickInput,
+  ExternalTilePickRectInput,
+} from '../external-tile-layer.js';
 import type { PickResult } from '../types.js';
 import {
   cloneVisibilityState,
   emptyVisibilityState,
-  packUnboundedClipUniforms,
   UNBOUNDED_UNIFORM_FLOATS,
-  UNBOUNDED_UNIFORM_STRIDE,
   unionUnboundedBounds,
   visibilityStatesEqual,
   type VisibilityFilterState,
@@ -31,21 +34,19 @@ import { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import { UnboundedTilePicker } from './unbounded-picker.js';
 import { createUnboundedPipelines, type UnboundedPipelines } from './unbounded-pipelines.js';
 import { UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
+import {
+  beginUnboundedRenderPass,
+  encodeUnboundedTileFrame,
+  isTileUploadComplete,
+  type UniformRingState,
+} from './unbounded-tile-pass.js';
 import type {
   ResidentUnboundedTile,
   UnboundedHlodBoxRecord,
   UnboundedPrototypePayload,
   UnboundedTilePayload,
 } from './unbounded-tile-types.js';
-import {
-  beginUnboundedRenderPass,
-  ensureTileUniformBuffer,
-  getOrCreateTileFlatBg,
-  patchTileVisibilityGpu,
-  recordUnboundedPassDraws,
-  uploadTileToGpu,
-  type UniformRingState,
-} from './unbounded-tile-upload.js';
+import { patchTileVisibilityGpu, uploadTileToGpu } from './unbounded-tile-upload.js';
 
 const DEFAULT_TILE_POOL_BYTES = 384 * 1024 * 1024;
 const DEFAULT_PROTO_POOL_BYTES = 64 * 1024 * 1024;
@@ -72,7 +73,6 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   private readonly picker: UnboundedTilePicker;
   private readonly productBudgetBytes: number;
   private readonly tiles = new Map<number, ResidentUnboundedTile>();
-  private readonly residentTileIdSet = new Set<number>();
   private readonly retiringProductBuffers = new Set<GPUBuffer>();
   private pipelines: UnboundedPipelines | null = null;
   private readonly uniforms: UniformRingState = { buf: null, slots: 0, epoch: 0, uniformOnlyBg: null };
@@ -100,8 +100,9 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   ) {
     this.device = device;
     const poolUsage = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST;
-    this.tilePool = new UnboundedGpuPagePool(device, opts?.tilePoolBytes ?? DEFAULT_TILE_POOL_BYTES, poolUsage, 'unbounded-tiles');
-    this.protoPool = new UnboundedGpuPagePool(device, opts?.protoPoolBytes ?? DEFAULT_PROTO_POOL_BYTES, poolUsage, 'unbounded-protos');
+    const onDrained = () => { if (!this.destroyed) { this.hlodBoxes.markDirty(); this.tileEpoch++; } };
+    this.tilePool = new UnboundedGpuPagePool(device, opts?.tilePoolBytes ?? DEFAULT_TILE_POOL_BYTES, poolUsage, 'unbounded-tiles', onDrained);
+    this.protoPool = new UnboundedGpuPagePool(device, opts?.protoPoolBytes ?? DEFAULT_PROTO_POOL_BYTES, poolUsage, 'unbounded-protos', onDrained);
     this.protos = new UnboundedPrototypeRegistry(this.protoPool);
     this.productBudgetBytes = Math.max(1024, Math.min(opts?.productBudgetBytes ?? DEFAULT_PRODUCT_BUDGET_BYTES, 64 * 1024 * 1024));
     this.hlodBoxes = new UnboundedHlodBoxes(device);
@@ -192,7 +193,6 @@ export class UnboundedTileLayer implements ExternalTileLayer {
       this.liveProductBytes += uploaded.productBufferBytes;
       for (const g of uploaded.tile.instancedGroups) this.protos.addRef(g.protoKey, this.frameCounter);
       this.tiles.set(payload.tileId, uploaded.tile);
-      this.residentTileIdSet.add(payload.tileId);
       this.evictToHighWater(payload.tileId);
       this.hlodBoxes.markDirty();
       this.tileEpoch++;
@@ -231,7 +231,6 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     const tile = this.tiles.get(tileId);
     if (!tile) return;
     this.tiles.delete(tileId);
-    this.residentTileIdSet.delete(tileId);
     for (const p of tile.opaquePages) { this.tilePool.release(p.vb); this.tilePool.release(p.ib); }
     for (const p of tile.transparentPages) { this.tilePool.release(p.vb); this.tilePool.release(p.ib); }
     for (const g of tile.instancedGroups) {
@@ -278,6 +277,18 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     };
   }
 
+  private collectReadyTiles(): { readyTiles: ResidentUnboundedTile[]; readyIds: Set<number> } {
+    const readyTiles: ResidentUnboundedTile[] = [];
+    const readyIds = new Set<number>();
+    for (const tile of this.tiles.values()) {
+      if (isTileUploadComplete(tile, this.tilePool, this.protoPool, this.protos.map)) {
+        readyTiles.push(tile);
+        readyIds.add(tile.tileId);
+      }
+    }
+    return { readyTiles, readyIds };
+  }
+
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved: boolean } {
     const resolved = Boolean(input.resolveTarget);
     if (this.destroyed) {
@@ -295,9 +306,10 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     const eye = input.frame.getCameraWorld();
     this.onCameraFrame?.(eye, input.fovYRadians, input.height);
 
+    const { readyTiles, readyIds } = this.collectReadyTiles();
     const allowHlod = this.baseVis.isolatedIds === null;
-    const hlodDrawn = allowHlod ? this.hlodBoxes.sync(this.residentTileIdSet) : 0;
-    if (this.tiles.size === 0 && hlodDrawn === 0) {
+    const hlodDrawn = allowHlod ? this.hlodBoxes.sync(readyIds) : 0;
+    if (readyTiles.length === 0 && hlodDrawn === 0) {
       if (input.resolveTarget) beginUnboundedRenderPass(input).end();
       this.lastVisibleDraws = 0; this.lastVisibleTriangles = 0;
       return { drawCalls: 0, triangles: 0, resolved };
@@ -309,66 +321,60 @@ export class UnboundedTileLayer implements ExternalTileLayer {
       this.uniforms.uniformOnlyBg = null;
       this.uniforms.epoch++;
     }
-    const pipes = this.pipelines;
-    const vp = input.frame.getViewProjection().m;
-    const sel = (input.selectedExpressId ?? 0) >>> 0;
-    const uBuf = ensureTileUniformBuffer(this.device, this.uniforms, this.tiles.size + 1, pipes.uniformOnlyLayout);
-
-    let hlodValid = false;
-    if (hlodDrawn > 0) {
-      this.scratch.fill(0); this.scratch.set(vp, 0);
-      if (tryPackRteDrawableDelta(this.hlodBoxes.origin, eye, this.scratch, 16)) {
-        packUnboundedClipUniforms(input.clip, eye, this.scratch, this.scratchU32);
-        this.device.queue.writeBuffer(uBuf, 0, this.scratch);
-        hlodValid = true;
-      }
-    }
-    const drawableTiles: Array<{ tile: ResidentUnboundedTile; slot: number }> = [];
-    for (const tile of this.tiles.values()) {
-      patchTileVisibilityGpu(this.device, this.tilePool, tile, this.gpuVis, this.gpuVisVersion);
-      this.scratch.fill(0); this.scratch.set(vp, 0);
-      if (!tryPackRteDrawableDelta(tile.originYup, eye, this.scratch, 16)) continue;
-      this.scratchU32[25] = sel;
-      packUnboundedClipUniforms(input.clip, eye, this.scratch, this.scratchU32);
-      const slot = drawableTiles.length + 1;
-      this.device.queue.writeBuffer(uBuf, slot * UNBOUNDED_UNIFORM_STRIDE, this.scratch);
-      tile.lastUsedFrame = this.frameCounter;
-      drawableTiles.push({ tile, slot });
-    }
-
-    const pass = beginUnboundedRenderPass(input);
-    const drawn = recordUnboundedPassDraws(
-      pass, pipes, drawableTiles, this.protos.map, this.hlodBoxes, hlodValid,
-      this.uniforms.uniformOnlyBg, (tile) => getOrCreateTileFlatBg(this.device, tile, uBuf, pipes.flatLayout, this.uniforms.epoch),
-    );
-    pass.end();
+    const drawn = encodeUnboundedTileFrame({
+      device: this.device, input, pipes: this.pipelines, uniforms: this.uniforms,
+      tilePool: this.tilePool, prototypes: this.protos.map, hlodBoxes: this.hlodBoxes,
+      hlodDrawn, readyTiles, gpuVis: this.gpuVis, gpuVisVersion: this.gpuVisVersion,
+      frameCounter: this.frameCounter, scratch: this.scratch, scratchU32: this.scratchU32,
+    });
     this.lastVisibleDraws = drawn.drawCalls;
     this.lastVisibleTriangles = drawn.triangles;
     return { ...drawn, resolved };
   }
 
-  async pick(input: ExternalTilePickInput): Promise<PickResult | null> {
-    if (this.destroyed) return null;
-    // Scope per-call pick filters without mutating persistent `baseVis`.
+  private preparePickState(opts: {
+    hiddenIds?: ReadonlySet<number> | null;
+    isolatedIds?: ReadonlySet<number> | null;
+    clip?: ExternalTileClipState;
+  }): { readyTiles: ResidentUnboundedTile[]; allowHlod: boolean; hiddenIds: ReadonlySet<number> | null } | null {
     const effectiveVis: VisibilityFilterState = {
-      hiddenIds: input.hiddenIds !== undefined ? (input.hiddenIds && input.hiddenIds.size > 0 ? input.hiddenIds : null) : this.baseVis.hiddenIds,
-      isolatedIds: input.isolatedIds !== undefined ? input.isolatedIds : this.baseVis.isolatedIds,
+      hiddenIds: opts.hiddenIds !== undefined ? (opts.hiddenIds && opts.hiddenIds.size > 0 ? opts.hiddenIds : null) : this.baseVis.hiddenIds,
+      isolatedIds: opts.isolatedIds !== undefined ? opts.isolatedIds : this.baseVis.isolatedIds,
       selectedIds: this.baseVis.selectedIds,
-      sectionExcludedIds: input.clip?.sectionExcludedIds !== undefined
-        ? (input.clip.sectionExcludedIds && input.clip.sectionExcludedIds.size > 0 ? input.clip.sectionExcludedIds : null)
+      sectionExcludedIds: opts.clip?.sectionExcludedIds !== undefined
+        ? (opts.clip.sectionExcludedIds && opts.clip.sectionExcludedIds.size > 0 ? opts.clip.sectionExcludedIds : null)
         : this.baseVis.sectionExcludedIds,
     };
     this.syncGpuVisibility(effectiveVis);
-    for (const tile of this.tiles.values()) {
+    const { readyTiles, readyIds } = this.collectReadyTiles();
+    for (const tile of readyTiles) {
       patchTileVisibilityGpu(this.device, this.tilePool, tile, this.gpuVis, this.gpuVisVersion);
     }
     const allowHlod = effectiveVis.isolatedIds === null;
-    if (allowHlod) this.hlodBoxes.syncPick(this.residentTileIdSet, effectiveVis.hiddenIds);
-    if (this.tiles.size === 0 && (!allowHlod || this.hlodBoxes.drawnPickBoxes === 0)) return null;
+    if (allowHlod) this.hlodBoxes.syncPick(readyIds, effectiveVis.hiddenIds);
+    if (readyTiles.length === 0 && (!allowHlod || this.hlodBoxes.drawnPickBoxes === 0)) return null;
+    return { readyTiles, allowHlod, hiddenIds: effectiveVis.hiddenIds };
+  }
+
+  async pick(input: ExternalTilePickInput): Promise<PickResult | null> {
+    if (this.destroyed) return null;
+    const prep = this.preparePickState(input);
+    if (!prep) return null;
     return this.picker.pick(
       input.x, input.y, input.width, input.height, input.snapshot,
-      [...this.tiles.values()], this.protos.map, this.hlodBoxes,
-      () => this.tileEpoch, input.clip, allowHlod, effectiveVis.hiddenIds,
+      prep.readyTiles, this.protos.map, this.hlodBoxes,
+      () => this.tileEpoch, input.clip, prep.allowHlod, prep.hiddenIds,
+    );
+  }
+
+  async pickRect(input: ExternalTilePickRectInput): Promise<Set<number>> {
+    if (this.destroyed) return new Set();
+    const prep = this.preparePickState(input);
+    if (!prep) return new Set();
+    return this.picker.pickRect(
+      input.x0, input.y0, input.x1, input.y1, input.width, input.height, input.snapshot,
+      prep.readyTiles, this.protos.map, this.hlodBoxes,
+      () => this.tileEpoch, input.clip, prep.allowHlod, prep.hiddenIds,
     );
   }
 
@@ -380,7 +386,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     for (const buf of this.retiringProductBuffers) buf.destroy();
     this.retiringProductBuffers.clear();
     this.liveProductBytes = 0; this.retiringProductBytes = 0;
-    this.tiles.clear(); this.residentTileIdSet.clear(); this.protos.clear();
+    this.tiles.clear(); this.protos.clear();
     this.uniforms.buf?.destroy(); this.uniforms.buf = null; this.uniforms.uniformOnlyBg = null;
     this.tilePool.destroy(); this.protoPool.destroy(); this.hlodBoxes.destroy(); this.picker.destroy();
   }

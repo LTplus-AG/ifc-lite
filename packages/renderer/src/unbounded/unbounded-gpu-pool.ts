@@ -56,8 +56,10 @@ export class UnboundedGpuPagePool {
   private readonly slabMaxBytes: number;
   private readonly usage: GPUBufferUsageFlags;
   private readonly label: string;
+  private readonly onSliceDrained?: () => void;
   private readonly slabs: ArenaSlab[] = [];
   private readonly pendingChunks: QueuedChunk[] = [];
+  private readonly pendingSliceCounts = new Map<GpuPageSlice, number>();
   private allocatedBytes = 0;
   private livePayloadBytes = 0;
   private retiringPayloadBytes = 0;
@@ -70,8 +72,10 @@ export class UnboundedGpuPagePool {
     maxBytes: number,
     usage: GPUBufferUsageFlags,
     label = 'unbounded-gpu-pool',
+    onSliceDrained?: () => void,
   ) {
     this.device = device;
+    this.onSliceDrained = onSliceDrained;
     const deviceMax = device.limits?.maxBufferSize ?? 256 * 1024 * 1024;
     const clamped = Math.min(maxBytes, 512 * 1024 * 1024);
     this.maxBytes = Math.max(GPU_PAGE_BYTES, Math.floor(clamped / GPU_PAGE_BYTES) * GPU_PAGE_BYTES);
@@ -89,6 +93,8 @@ export class UnboundedGpuPagePool {
   get budgetBytes(): number { return this.maxBytes; }
   get pendingUploadBytes(): number { return this.inFlightUploadBytes; }
   get queuedUploadBytes(): number { return this.deferredUploadBytes; }
+  /** True while `slice` still has queued chunks not yet written via `queue.writeBuffer`. */
+  hasPendingUpload(slice: GpuPageSlice): boolean { return (this.pendingSliceCounts.get(slice) ?? 0) > 0; }
 
   /** True when remaining upload credit budget can submit `byteLength` immediately without queuing. */
   canAcceptUpload(byteLength: number): boolean {
@@ -163,6 +169,7 @@ export class UnboundedGpuPagePool {
         const owned = new Uint8Array(alignedLen);
         owned.set(sub);
         this.pendingChunks.push({ slice, byteOffset, data: owned });
+        this.pendingSliceCounts.set(slice, (this.pendingSliceCounts.get(slice) ?? 0) + 1);
         this.deferredUploadBytes += alignedLen;
       }
     }
@@ -190,11 +197,16 @@ export class UnboundedGpuPagePool {
       }
       this.pendingChunks.shift();
       this.deferredUploadBytes = Math.max(0, this.deferredUploadBytes - len);
+      const rem = (this.pendingSliceCounts.get(head.slice) ?? 1) - 1;
+      if (rem > 0) this.pendingSliceCounts.set(head.slice, rem);
+      else this.pendingSliceCounts.delete(head.slice);
       this.submitChunk(head.slice.buffer, head.byteOffset, head.data, len);
+      if (rem <= 0) this.onSliceDrained?.();
     }
   }
 
   private cancelQueuedForSlice(slice: GpuPageSlice): void {
+    this.pendingSliceCounts.delete(slice);
     if (this.pendingChunks.length === 0) return;
     let writeIdx = 0;
     for (let i = 0; i < this.pendingChunks.length; i++) {
@@ -261,6 +273,7 @@ export class UnboundedGpuPagePool {
     if (this.destroyed) return;
     this.destroyed = true;
     this.pendingChunks.length = 0;
+    this.pendingSliceCounts.clear();
     this.deferredUploadBytes = 0;
     for (const s of this.slabs) s.buffer.destroy();
     this.slabs.length = 0;

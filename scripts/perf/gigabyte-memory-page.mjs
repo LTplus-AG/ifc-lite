@@ -116,11 +116,6 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
   const m = models[0];
   const ds = m?.ifcDataStore ?? st?.ifcDataStore;
   if (!ds) return { ok: false, reason: 'no ifcDataStore' };
-  const hasAsyncLookup = typeof ds.getEntityAsync === 'function' || typeof ds.getPropertiesAsync === 'function'
-    || typeof ds.findByGlobalIdAsync === 'function';
-  if (!hasAsyncLookup && requestedIds.length === 0 && expectedEntities === null && !allowNoPsets) {
-    return VERIFY_PROPERTIES({ requestedGuids, selectedId });
-  }
 
   const t0 = performance.now();
   const entities = ds.entities;
@@ -181,6 +176,24 @@ export const VERIFY_PROPERTIES_ASYNC = async ({
     }
     if (rec.guid !== guid) {
       missingGuids.push(guid);
+    }
+  }
+
+  if (requestedGuids.length === 0 && requestedIds.length === 0 && limit > 0 && limit <= 20_000_000) {
+    const ownPropMap = Object.getOwnPropertyDescriptor(ds, 'onDemandPropertyMap')?.value;
+    for (let i = 0; i < limit && samples.length < 10; i++) {
+      const id = entities.expressId[i];
+      if (seenById.has(id)) continue;
+      const guid = entities.getGlobalId(id);
+      if (!guid) continue;
+      const type = entities.getTypeName(id);
+      if (!type || type.startsWith('IfcRel') || type.startsWith('IfcProperty')) continue;
+      const hasProps = ownPropMap ? ownPropMap.has(id) : (ds.getProperties?.(id)?.length ?? 0) > 0;
+      if (hasProps) {
+        const rec = await readOne(id);
+        samples.push(rec);
+        seenById.set(id, rec);
+      }
     }
   }
 
@@ -274,16 +287,27 @@ export async function runInteractivityChecks(page, {
   } catch (err) {
     checks.pick = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }
-  // 3. Properties check
+  // 3. Properties check (choose sync vs async verifier on the Node side; page.evaluate callbacks must stay self-contained)
   try {
-    checks.properties = await withTimeout(
-      page.evaluate(VERIFY_PROPERTIES_ASYNC, {
+    const useAsyncVerifier = sampleIds.length > 0 || expectedEntities !== null || allowNoPsets
+      || await page.evaluate(() => {
+        const st = globalThis.__ifc_lite_viewer_store__?.getState();
+        const ds = [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore ?? st?.ifcDataStore;
+        return Boolean(ds && (
+          typeof ds.getEntityAsync === 'function'
+          || typeof ds.getPropertiesAsync === 'function'
+          || typeof ds.findByGlobalIdAsync === 'function'
+        ));
+      }).catch(() => false);
+    const evalPromise = useAsyncVerifier
+      ? page.evaluate(VERIFY_PROPERTIES_ASYNC, {
         requestedGuids: guids, requestedIds: sampleIds,
         selectedId: checks.pick?.id ?? null, expectedEntities, allowNoPsets,
-      }),
-      30_000,
-      () => ({ ok: false, reason: 'timeout' }),
-    );
+      })
+      : page.evaluate(VERIFY_PROPERTIES, {
+        requestedGuids: guids, selectedId: checks.pick?.id ?? null,
+      });
+    checks.properties = await withTimeout(evalPromise, 30_000, () => ({ ok: false, reason: 'timeout' }));
   } catch (err) {
     checks.properties = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }

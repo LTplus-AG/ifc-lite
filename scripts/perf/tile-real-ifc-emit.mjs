@@ -13,6 +13,7 @@ import { BijectiveGuidAllocator } from './tile-real-ifc-bijective.mjs';
 import {
   attachRootPlacementParent,
   expandProjectAggregate,
+  extractFirstArgGuid,
   forEachDataRecord,
   parseEntityHeader,
   rewriteStepRecord,
@@ -210,10 +211,21 @@ export async function emitTiledStreamingFallback({
   const out = createWriteStream(tmpOutput, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
   const writer = createSafeWriter(out);
   const bijectiveAlloc = useBijectiveGuids ? new BijectiveGuidAllocator(info.guidTable) : null;
-  let totalLines = 0, totalEntities = 0;
+  let totalLines = 0, totalEntities = 0, bytesWritten = 0, nextMilestoneIdx = 0;
+  const samples = [];
+  const writeTracked = async (text) => {
+    await writer.write(text);
+    bytesWritten += text.length;
+  };
   try {
-    await writer.write(headerText);
+    await writeTracked(headerText);
     for (let tile = 0; tile < tiles; tile++) {
+      const tileStartByte = bytesWritten;
+      let captureSamples = tile === 0 || tile === tiles - 1;
+      while (nextMilestoneIdx < SAMPLE_BYTE_MILESTONES.length && tileStartByte >= SAMPLE_BYTE_MILESTONES[nextMilestoneIdx]) {
+        captureSamples = true;
+        nextMilestoneIdx++;
+      }
       const offset = tile * info.stride;
       const dx = (tile % gridCols) * tileSpacing, dy = Math.floor(tile / gridCols) * tileSpacing;
       const tileParentId = tile > 0 ? offset + info.maxId + 3 : null;
@@ -239,22 +251,31 @@ export async function emitTiledStreamingFallback({
             if (attached.matched) attachedRoots++;
           }
         }
+        if (captureSamples && origId >= 0 && info.probeMetaById?.has(origId)) {
+          const meta = info.probeMetaById.get(origId);
+          const openIdx = rewritten.indexOf('(');
+          samples.push({
+            tile, expressId: origId + offset, origId, type: meta.type,
+            byteOffset: bytesWritten + buf.length, propSetCount: meta.propSetCount,
+            guid: openIdx >= 0 ? extractFirstArgGuid(rewritten, openIdx) : null,
+          });
+        }
         buf += `${rewritten}\n`;
         totalLines += rawLineCount;
         if (hdr) totalEntities++;
-        if (buf.length >= 2 * 1024 * 1024) { const chunk = buf; buf = ''; await writer.write(chunk); }
+        if (buf.length >= 2 * 1024 * 1024) { const chunk = buf; buf = ''; await writeTracked(chunk); }
       });
       if (tile > 0 && attachedRoots !== info.rootPlacementCount) {
         throw new Error(`Tile ${tile} attached ${attachedRoots}/${info.rootPlacementCount} root IFCLOCALPLACEMENT($, ...) records`);
       }
-      if (buf.length > 0) await writer.write(buf);
+      if (buf.length > 0) await writeTracked(buf);
     }
-    await writer.write('ENDSEC;\nEND-ISO-10303-21;\n');
+    await writeTracked('ENDSEC;\nEND-ISO-10303-21;\n');
     await writer.finish();
   } catch (err) {
     out.destroy();
     if (!out.closed) await new Promise((r) => out.once('close', r));
     throw err;
   }
-  return { totalLines, totalEntities, samples: [] };
+  return { totalLines, totalEntities, samples };
 }

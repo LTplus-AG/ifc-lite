@@ -59,7 +59,7 @@ export async function startCdpTargetSampler({
   const peaks = {
     targetsUsedBytes: 0, targetsBackingBytes: 0, targetsUsedPlusBackingBytes: 0,
     gpuBytes: 0, rendererCpuBytes: 0, combinedUsedBackingPlusGpuBytes: 0,
-    osPrivateBytes: 0, osPssBytes: 0, osWorkingSetBytes: 0, hwVramUsedBytes: 0, hwVramDeltaBytes: 0,
+    osPrivateBytes: 0, osPssBytes: 0, osWorkingSetBytes: 0, hwVramUsedBytes: null, hwVramDeltaBytes: null,
     maxConcurrentTargets: 0, maxConcurrentWorkers: 0, peakTimestampMs: 0, peakBreakdown: null,
   };
   let lastSample = null;
@@ -273,8 +273,8 @@ export async function startCdpTargetSampler({
       peaks.osPrivateBytes = Math.max(peaks.osPrivateBytes, osMem.privateBytes);
       if (osMem.pssBytes != null) peaks.osPssBytes = Math.max(peaks.osPssBytes, osMem.pssBytes);
       peaks.osWorkingSetBytes = Math.max(peaks.osWorkingSetBytes, osMem.workingSetBytes);
-      peaks.hwVramUsedBytes = Math.max(peaks.hwVramUsedBytes, osMem.hwVramUsedBytes ?? 0);
-      peaks.hwVramDeltaBytes = Math.max(peaks.hwVramDeltaBytes, osMem.hwVramDeltaBytes ?? 0);
+      if (osMem.hwVramUsedBytes != null) peaks.hwVramUsedBytes = Math.max(peaks.hwVramUsedBytes ?? -Infinity, osMem.hwVramUsedBytes);
+      if (osMem.hwVramDeltaBytes != null) peaks.hwVramDeltaBytes = Math.max(peaks.hwVramDeltaBytes ?? -Infinity, osMem.hwVramDeltaBytes);
     }
     peaks.maxConcurrentTargets = Math.max(peaks.maxConcurrentTargets, targetSnapshots.length);
     peaks.maxConcurrentWorkers = Math.max(peaks.maxConcurrentWorkers, workerCount);
@@ -387,7 +387,7 @@ export async function startCdpTargetSampler({
         combinedUsedBackingPlusGpuMiB: toMiB(peaks.combinedUsedBackingPlusGpuBytes),
         osPrivateMiB: peaks.osPrivateBytes ? toMiB(peaks.osPrivateBytes) : null, osPssMiB: peaks.osPssBytes ? toMiB(peaks.osPssBytes) : null,
         osWorkingSetMiB: peaks.osWorkingSetBytes ? toMiB(peaks.osWorkingSetBytes) : null,
-        hwVramUsedMiB: peaks.hwVramUsedBytes ? toMiB(peaks.hwVramUsedBytes) : null, hwVramDeltaMiB: peaks.hwVramDeltaBytes ? toMiB(peaks.hwVramDeltaBytes) : null,
+        hwVramUsedMiB: peaks.hwVramUsedBytes != null ? toMiB(peaks.hwVramUsedBytes) : null, hwVramDeltaMiB: peaks.hwVramDeltaBytes != null ? toMiB(peaks.hwVramDeltaBytes) : null,
         maxConcurrentTargets: peaks.maxConcurrentTargets, maxConcurrentWorkers: peaks.maxConcurrentWorkers,
         peakTimestampMs: peaks.peakTimestampMs, peakBreakdown: peaks.peakBreakdown,
       },

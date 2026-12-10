@@ -494,15 +494,24 @@ describe('tile-real-ifc CLI', () => {
       guidTable.add('1agYHi$sn9YRZHYv5blz1H');
       guidTable.add('2QuYkH5Hn1oOlgk0OYiOp8');
       const sourceGuidCount = guidTable.size;
-      await emitTiledStreamingFallback({
+      const probeMetaById = new Map([[14, { type: 'IFCSITE', propSetCount: 0 }]]);
+      const fbEmitted = await emitTiledStreamingFallback({
         input: fbIn, tmpOutput: fbOut, headerText, tiles: 3, gridCols: 2, tileSpacing: 200,
-        info: { maxId: 15, stride: 1000, projectId: 1, projectAggIds: new Set([15]), guidTable, rootPlacementCount: 1 },
+        info: { maxId: 15, stride: 1000, projectId: 1, projectAggIds: new Set([15]), guidTable, rootPlacementCount: 1, probeMetaById },
         rootEntityTypes: rootTypes, useBijectiveGuids: true, formatStepReal: (v) => `${v}.0`,
       });
       assert.equal(guidTable.size, sourceGuidCount, 'streaming fallback must not mutate source guidTable when useBijectiveGuids is enabled');
-      const fbGraph = parseAndValidateStepGraph(readFileSync(fbOut, 'latin1'));
+      const fbRaw = readFileSync(fbOut);
+      const fbGraph = parseAndValidateStepGraph(fbRaw.toString('latin1'));
       const fbSiteGuids = [14, 1014, 2014].map((id) => extractRequiredGuid(fbGraph.byId, id));
       assert.equal(new Set(fbSiteGuids).size, 3, 'streaming fallback bijective GUIDs must be unique across tiles');
+      assert.ok(fbEmitted.samples.length >= 2, 'streaming fallback must capture tile 0 and last-tile manifest samples');
+      for (const s of fbEmitted.samples) {
+        const line = fbRaw.toString('latin1', s.byteOffset, Math.min(fbRaw.length, s.byteOffset + 256)).split('\n')[0];
+        const hdr = parseEntityHeader(line);
+        assert.equal(hdr?.id, s.expressId, `fallback sample offset ${s.byteOffset} must point to #${s.expressId}=`);
+        if (s.guid) assert.equal(extractFirstArgGuid(line, hdr.openIdx), s.guid);
+      }
     } finally {
       rmSync(fbDir, { recursive: true, force: true });
     }

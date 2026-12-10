@@ -554,6 +554,22 @@ describe('gigabyte-memory-probe helpers', () => {
       });
       assert.equal(dupRes.ok, false, 'mismatched second GUID mapped to same ID must fail verification');
       assert.deepEqual(dupRes.missingGuids, ['3QuYkH5Hn1oOlgk0OYiOp9']);
+
+      // Serialized VERIFY_PROPERTIES_ASYNC (as run inside page.evaluate without module imports) must work on a standard sync store.
+      const standaloneVerify = new Function(`return (${VERIFY_PROPERTIES_ASYNC.toString()});`)();
+      const syncDs = {
+        entityCount: 1,
+        entities: {
+          count: 1, expressId: new Uint32Array([42]),
+          getGlobalId: () => '30ZWCgJUDEBg2JHAwBEUZv', getTypeName: () => 'IfcWall', getName: () => 'W1',
+        },
+        getEntity: (id) => (id === 42 ? { id: 42 } : null),
+        getProperties: (id) => (id === 42 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: syncDs }]]) }) };
+      const syncRes = await standaloneVerify({ requestedGuids: [], requestedIds: [], selectedId: 42 });
+      assert.equal(syncRes.ok, true, 'standalone serialized VERIFY_PROPERTIES_ASYNC must not reference outer module bindings');
     } finally {
       if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
       else globalThis.__ifc_lite_viewer_store__ = prevStore;
@@ -563,6 +579,7 @@ describe('gigabyte-memory-probe helpers', () => {
       evaluateLateOffsetPick,
       evaluateWarmReopenResult,
       loadManifestSamples,
+      runLateOffsetPickCheck,
     } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
     const dir = mkdtempSync(join(tmpdir(), 'manifest-samples-'));
     try {
@@ -596,15 +613,19 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.deepEqual(m1.sampleIds, [22]);
       assert.throws(() => loadManifestSamples(mp2, join(dir, 'other.ifc')), /none matching fixture/);
 
-      // Late-offset pick validation rejects early-tile picks and unhydrated properties.
+      // Late-offset pick validation rejects early-tile picks, targetId with wrong byteOffset, and unhydrated properties.
       const targetByteOffset = 55 * 1024 ** 3;
       assert.equal(evaluateLateOffsetPick({ id: 10, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false);
+      assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1024, propSetCount: 2, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset }).ok, false, 'matching targetId must not bypass wrong early byteOffset');
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, false);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: false }).ok, true);
       assert.equal(evaluateLateOffsetPick({ id: 320000015, type: 'IfcWall', byteOffset: targetByteOffset - 1024, propSetCount: 0, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset, allowNoPsets: true }).ok, true);
+      const mockNoHookPage = { evaluate: async () => false };
+      assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'manifest late-offset pick check must fail when focusEntityForPick hook is absent');
 
-      // Warm reopen must fail on cache miss or >= 1000 ms paint.
+      // Warm reopen must fail on missing unbounded hook, cache miss, or >= 1000 ms paint.
       const passChecks = { orbit: { ok: true }, pick: { ok: true }, properties: { ok: true } };
+      assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: false, warmStats: null, timings: { firstFrameMs: 200, interactiveMs: 250 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: false, firstPaintMs: 250 }, timings: { firstFrameMs: 250, interactiveMs: 300 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 1200 }, timings: { firstFrameMs: 1200, interactiveMs: 1300 } }).ok, false);
       assert.equal(evaluateWarmReopenResult({ checks: passChecks, shots: null, hasUnboundedHook: true, warmStats: { warmHit: true, firstPaintMs: 320 }, timings: { firstFrameMs: 320, interactiveMs: 400 } }).ok, true);

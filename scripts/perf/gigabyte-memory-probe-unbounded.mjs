@@ -52,7 +52,10 @@ export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = nu
     : (idInTargetRange || (Number.isFinite(picked.byteOffset) && picked.byteOffset > 0 && picked.id >= Math.floor(targetId * 0.5)));
   const hasHydratedMeta = Boolean(picked.type);
   const hasHydratedProps = allowNoPsets || (picked.propSetCount ?? 0) > 0 || (picked.quantitySetCount ?? 0) > 0;
-  const ok = (picked.id === targetId || offsetMatchesLate) && hasHydratedMeta && hasHydratedProps;
+  const locationOk = targetByteOffset !== null
+    ? offsetMatchesLate
+    : (picked.id === targetId || offsetMatchesLate);
+  const ok = locationOk && hasHydratedMeta && hasHydratedProps;
   return { ok, offsetMatchesLate, hasHydratedMeta, hasHydratedProps, minLateByteOffset };
 }
 
@@ -66,7 +69,9 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
   targetSample = null, allowNoPsets = false, requireSamples = false,
 } = {}) {
   const hasFocus = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.focusEntityForPick === 'function').catch(() => false);
-  if (!hasFocus) return null;
+  if (!hasFocus) {
+    return requireSamples ? { ok: false, reason: 'unbounded focusEntityForPick hook unavailable for manifest late-offset pick check' } : null;
+  }
   if (!Array.isArray(sampleIds) || sampleIds.length === 0) {
     return requireSamples ? { ok: false, reason: 'manifest yielded no late-offset sample entities' } : null;
   }
@@ -312,7 +317,7 @@ export function evaluateWarmReopenResult({ checks, shots, hasUnboundedHook, warm
     ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
   const warmHit = warmStats?.warmHit ?? null;
   const warmUnder1s = Number.isFinite(warmPaintMs) && warmPaintMs < 1000;
-  const warmHitOk = hasUnboundedHook ? warmHit === true : true;
+  const warmHitOk = hasUnboundedHook && warmHit === true;
   const ok = Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok) && warmHitOk && warmUnder1s;
   return { ok, warmPaintMs, warmHit, warmUnder1s };
 }

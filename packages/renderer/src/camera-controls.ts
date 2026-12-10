@@ -23,9 +23,9 @@ import {
   zoomPerspective,
 } from './camera-zoom.js';
 import { computeOrbitStep } from './camera-orbit-frame.js';
+import { canAdmitPanTranslation, computePanOffset, type PanOptions } from './camera-pan.js';
 import { CAMERA_CONSTANTS as CC } from './constants.js';
 import type { CameraInternalState } from './camera-state.js';
-import { viewBasis } from './math.js';
 import {
   areFiniteNumbers,
   isUsableCursorAnchor,
@@ -135,24 +135,16 @@ export class CameraControls {
   /**
    * Pan camera (Y-up coordinate system).
    * Moves both position and target by the same offset (preserves orbit relationship).
+   * Scales 1:1 with visible surface depth (`d_pan`) in perspective and `orthoSize`
+   * in orthographic mode, bounded atomically by the `#7493` RTE envelope.
    */
-  pan(deltaX: number, deltaY: number): boolean {
-    if (!areFiniteNumbers(deltaX, deltaY)) return false;
+  pan(deltaX: number, deltaY: number, options?: PanOptions): boolean {
     if (this.interactionMode === 'orbit' || this.interactionMode === 'none') return false;
 
-    const dir = sub(this.state.camera.position, this.state.camera.target);
-    const dist = length(dir);
-    if (!isUsableDistance(dist, 0)) return false;
-
-    // Derive pan axes from the rendered camera basis so rolled, upright, and
-    // exact-pole views all track screen horizontal/vertical motion identically.
-    const basis = viewBasis(this.state.camera.position, this.state.camera.target, this.state.camera.up);
-    const speed = dist * CC.PAN_SPEED_MULTIPLIER;
-    const offset = {
-      x: (-basis.right.x * deltaX + basis.up.x * deltaY) * speed,
-      y: (-basis.right.y * deltaX + basis.up.y * deltaY) * speed,
-      z: (-basis.right.z * deltaX + basis.up.z * deltaY) * speed,
-    };
+    const offset = computePanOffset(this.state, deltaX, deltaY, options);
+    if (!offset || !canAdmitPanTranslation(this.state.camera, this.orbitCenter, offset)) {
+      return false;
+    }
 
     this.translateAll(offset);
     this.updateMatrices();

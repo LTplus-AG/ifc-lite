@@ -5,6 +5,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import { clipGroupByPlanes } from './photoreal-clip';
+import { visibleMergedMeshes } from './photoreal-merged-mesh';
+import { PhotorealSceneSync } from './photoreal-scene-sync';
+import { initialPhotorealStats } from './photoreal-types';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
 import { MaterialTable, photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
 import {
@@ -294,6 +299,189 @@ describe('collectPhotorealScene', () => {
     assert.equal(fresh(moved).length, moved.groups.length);
   });
 
+  it('clips triangles against section planes and clip boxes and updates bounds (#12386)', () => {
+    // Triangle from x=0 to x=2, y=0..2: cutting at x <= 1 clips off the x=2 corner (leaves a quad = 2 tris).
+    const tri = triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+    });
+    const clipped = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [1, 0, 0], distance: 1 }],
+    });
+    assert.equal(clipped.triangles, 2);
+    assert.ok(clipped.bounds);
+    const maxWorldX = clipped.anchor[0] + clipped.bounds.max[0];
+    assert.ok(Math.abs(maxWorldX - 1) < 1e-5, `expected clipped max X=1, got ${maxWorldX}`);
+
+    // Flipped plane keeps x >= 1 (1 smaller triangle with min X = 1, max X = 2).
+    const flipped = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [-1, 0, 0], distance: -1 }],
+    });
+    assert.equal(flipped.triangles, 1);
+    assert.ok(flipped.bounds);
+    assert.ok(Math.abs((flipped.anchor[0] + flipped.bounds.min[0]) - 1) < 1e-5);
+    assert.ok(Math.abs((flipped.anchor[0] + flipped.bounds.max[0]) - 2) < 1e-5);
+    assert.notEqual(clipped.signature, flipped.signature);
+
+    const uncut = collectPhotorealScene(sourceOf([tri]), {}, clipped);
+    assert.equal(uncut.triangles, 1, 'disabling clipping rebuilds the original triangle');
+    assert.ok(uncut.bounds);
+    assert.equal(uncut.anchor[0] + uncut.bounds.max[0], 2);
+
+
+    // Clip plane completely excluding the triangle yields an empty scene.
+    const empty = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [1, 0, 0], distance: -5 }],
+    });
+    assert.equal(empty.pieces, 0);
+    assert.equal(empty.triangles, 0);
+    assert.equal(empty.bounds, null);
+  });
+
+  it('rebuilds a percentage cut when section range expands without a mesh edit (#13025)', async (t) => {
+    const frame: RenderOptions = { sectionPlane: { axis: 'side', position: 50, enabled: true } };
+    const source = sourceOf([triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 3, 0, 0, 0, 2, 0]),
+    })]);
+    let maxX = 2;
+    const renderer = {
+      getScene: () => source,
+      getPickGeometryRevision: () => 7,
+      getSectionRangeBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: maxX, y: 2, z: 0 } }),
+    } as unknown as Renderer;
+    let hides = 0;
+    const sync = new PhotorealSceneSync({
+      options: { renderer, renderOptions: () => frame, settings: () => { throw new Error('unexpected settings read'); }, hdri: () => null },
+      signal: new AbortController().signal,
+      stats: initialPhotorealStats(),
+      disposed: () => false, worker: () => null, blocker: () => null,
+      hide: () => { hides++; }, checkInvalidated: () => false,
+      invalidate: (reason) => assert.fail(reason), fail: (error) => assert.fail(error.message), emit: () => undefined,
+    });
+    t.after(() => sync.dispose());
+    const first = await sync.collectInitial();
+    assert.ok(first?.bounds);
+    sync.check(frame);
+    assert.equal(hides, 0);
+    maxX = 4;
+    sync.check(frame);
+    assert.equal(hides, 1);
+    assert.equal(sync.rebuilding, true);
+    const next = await sync.collectInitial();
+    assert.ok(next?.bounds);
+    assert.notEqual(next.signature, first.signature);
+  });
+
+  it('keeps section-excluded owners and reports only surviving pieces (#13025)', () => {
+    const outside = triangle(42, [3, 0, 0], grey);
+    const inside = triangle(7, [-3, 0, 0], grey);
+    const plane = { normal: [1, 0, 0], distance: 0 } as const;
+    const source = sourceOf([inside, outside]);
+    const clipped = collectPhotorealScene(source, { clipPlanes: [plane] });
+    assert.equal(clipped.pieces, 1, 'the clipped-out piece shared the surviving material group');
+    const excluded = { clipPlanes: [plane], sectionExcludedIds: new Set([42]) };
+    const exempted = collectPhotorealScene(source, excluded, clipped);
+    assert.equal(exempted.pieces, 2);
+    assert.notEqual(exempted.signature, clipped.signature);
+    assert.equal(collectPhotorealScene(source, { ...excluded, clipPlanes: [{ ...plane, box: true }] }).pieces, 1);
+
+    const merged: MeshData = {
+      ...outside,
+      expressId: 7,
+      entityIds: new Uint32Array([42, 42, 42]),
+    };
+    const mergedScene = collectPhotorealScene(sourceOf([merged]), {
+      ...excluded,
+      isolatedIds: new Set([42]),
+      colorOverrides: new Map([[42, red]]),
+    });
+    assert.equal(mergedScene.triangles, 1, 'the merged triangle keeps its owner after visibility and colour splitting');
+  });
+
+  it('slices clipping, reuses fully kept indices and rejects fully kept degenerates (#13025)', () => {
+    const mesh = triangle(1, [0, 0, 0], grey);
+    const indices = Uint32Array.from({ length: 3078 }, (_, i) => i >= 3075 ? 0 : i % 3);
+    const input = { ...mesh, indices, id: 'shared', triangles: indices.length / 3, material: { color: grey }, bounds: null };
+    const steps = clipGroupByPlanes(input, [0, 0, 0], [{ normal: [1, 0, 0], distance: 2 }], [input]);
+    let step = steps.next();
+    assert.equal(step.done, false, 'a large group yields before it finishes');
+    while (!step.done) step = steps.next();
+    assert.ok(step.value);
+    assert.equal(step.value.group.triangles, 1025, 'the repeated-index triangle contributes no area');
+    assert.equal(step.value.group.positions.length, 9, 'all kept triangles share the original three vertices');
+  });
+
+  it('classifies large-origin triangles before narrowing anchor-relative positions (#13025)', () => {
+    const near = triangle(1, [0, 0, 0], grey);
+    const far = triangle(2, [1_000_000, 0, 0], grey, {
+      positions: new Float32Array([0.005, 0, 0, 0.005, 1, 0, 0.005, 0, 1]),
+    });
+    const scene = collectPhotorealScene(sourceOf([near, far]), { clipPlanes: [{ normal: [1, 0, 0], distance: 1_000_000.001 }] });
+    assert.equal(scene.triangles, 1, 'the far triangle lies entirely past the cut');
+    assert.equal(scene.pieces, 1);
+  });
+
+  it('slices colour bucket compaction and keeps independent local indices and owners (#13025)', () => {
+    const mesh = triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 2, 1, 0]),
+      normals: new Float32Array(18),
+      indices: Uint32Array.from({ length: 8196 }, (_, i) => i >= 8193 ? 3 + i % 3 : i % 3),
+      entityIds: new Uint32Array([1, 1, 1, 2, 2, 2]),
+    });
+    const steps = visibleMergedMeshes(mesh, { colorOverrides: new Map([[1, red]]) });
+    let step = steps.next();
+    let yields = 0;
+    while (!step.done) { yields++; step = steps.next(); }
+    assert.equal(yields, 3, 'one yield during compaction plus one per finished bucket');
+    assert.deepEqual(step.value.map((bucket) => [...bucket.entityIds!]), [[1, 1, 1], [2, 2, 2]]);
+    assert.deepEqual(step.value.map((bucket) => [...bucket.indices.slice(-3)]), [[0, 1, 2], [0, 1, 2]]);
+  });
+
+  it('drops a triangle clipped down to an edge (#13025)', () => {
+    const tri = triangle(1, [0, 0, 0], grey, { positions: new Float32Array([0, 0, 0, 0, 1, 0, 1, 0, 0]) });
+    const result = collectPhotorealScene(sourceOf([tri]), { clipPlanes: [{ normal: [1, 0, 0], distance: 0 }] });
+    assert.equal(result.triangles, 0);
+    assert.equal(result.pieces, 0, 'the session reports an empty view');
+    assert.deepEqual(result.groups, []);
+    assert.equal(result.bounds, null);
+  });
+
+  it('applies colour overrides to flat meshes and splits overridden entities out of merged batches (#12386)', () => {
+    const flat = triangle(1, [0, 0, 0], grey);
+    const merged: MeshData = {
+      expressId: 10,
+      color: grey,
+      positions: new Float32Array([
+        0, 0, 0, 1, 0, 0, 0, 1, 0,
+        5, 0, 0, 6, 0, 0, 5, 1, 0,
+      ]),
+      normals: new Float32Array([
+        0, 0, 1, 0, 0, 1, 0, 0, 1,
+        0, 0, 1, 0, 0, 1, 0, 0, 1,
+      ]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      entityIds: new Uint32Array([10, 10, 10, 11, 11, 11]),
+    };
+    const blue: [number, number, number, number] = [0.1, 0.2, 0.9, 1];
+    const overrides = new Map<number, readonly [number, number, number, number]>([
+      [1, red],
+      [11, blue],
+    ]);
+    const scene = collectPhotorealScene(sourceOf([flat, merged]), { colorOverrides: overrides });
+    assert.equal(scene.triangles, 3);
+    assert.equal(scene.groups.length, 3, 'entity 1 -> red, entity 10 -> grey, entity 11 -> blue');
+    const colors = fresh(scene).map((g) => g.material.color);
+    assert.ok(colors.some((c) => Math.abs(c[0] - red[0]) < 1e-4 && Math.abs(c[1] - red[1]) < 1e-4));
+    assert.ok(colors.some((c) => Math.abs(c[2] - blue[2]) < 1e-4));
+    assert.ok(colors.some((c) => Math.abs(c[0] - grey[0]) < 1e-4 && Math.abs(c[1] - grey[1]) < 1e-4));
+
+    const alphaOverrides = new Map<number, readonly [number, number, number, number]>([
+      [10, [0.1, 0.2, 0.9, 0.9498]],
+      [11, [0.1, 0.2, 0.9, 0.9502]],
+    ]);
+    const alphaScene = collectPhotorealScene(sourceOf([merged]), { colorOverrides: alphaOverrides });
+    assert.deepEqual(fresh(alphaScene).map((g) => g.material.color[3]).sort(), [0.9498, 0.9502]);
+  });
+
   it('consumes iterateFlatMeshData + iterateInstancedPieces without materializing via iterateMeshData (#12881)', async () => {
     const flat = triangle(1, [0, 0, 0], grey);
     const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
@@ -370,6 +558,21 @@ describe('collectPhotorealScene', () => {
     // Visibility filters apply to instanced pieces too.
     assert.equal(collectPhotorealScene(directSource, { hiddenIds: new Set([2]) }).pieces, 1);
     assert.equal(collectPhotorealScene(directSource, { isolatedIds: new Set([2]) }).pieces, 1);
+    const isolated = { isolatedIds: new Set([2]) };
+    const clippedInstance = collectPhotorealScene(directSource, {
+      ...isolated,
+      clipPlanes: [{ normal: [1, 0, 0], distance: 16 }],
+      colorOverrides: new Map([[2, grey]]),
+    });
+    assert.deepEqual(fresh(clippedInstance).map((group) => group.material.color), [grey]);
+    assert.equal(clippedInstance.triangles, 2);
+    assert.ok(clippedInstance.bounds);
+    assert.equal(clippedInstance.anchor[0] + clippedInstance.bounds.max[0], 16);
+    const restored = collectPhotorealScene(directSource, isolated, clippedInstance);
+    assert.equal(restored.triangles, 1);
+    assert.ok(restored.bounds);
+    assert.equal(restored.anchor[0] + restored.bounds.max[0], 17);
+
     assert.equal(collectPhotorealScene(directSource, { ownerType: (id) => (id === 2 ? 'IfcSpace' : undefined) }).pieces, 1);
   });
 });

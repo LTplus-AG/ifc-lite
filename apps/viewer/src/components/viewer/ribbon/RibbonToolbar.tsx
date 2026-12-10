@@ -14,7 +14,7 @@
  */
 
 import React, { Suspense } from 'react';
-import { ChevronDown, ChevronUp, HelpCircle, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronUp, Terminal } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -197,14 +197,6 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           />
           <IconButton
             size="icon-xs"
-            label={t('ribbon.infoAriaLabel')}
-            tooltip={t('ribbon.infoTooltip')}
-            onClick={() => onShowShortcuts?.()}
-          >
-            <HelpCircle className="h-4 w-4" />
-          </IconButton>
-          <IconButton
-            size="icon-xs"
             label={ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}
             aria-expanded={!ribbonCollapsed}
             onClick={() => setRibbonCollapsed(!ribbonCollapsed)}
@@ -222,7 +214,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           {activeTab === 'file' && (
             <ChunkErrorBoundary label="File tab" layout="inline">
               <Suspense fallback={<Spinner className="ml-3 self-center" />}>
-                <FileTab fileCommands={fileCommands} />
+                <FileTab fileCommands={fileCommands} onShowShortcuts={onShowShortcuts} />
               </Suspense>
             </ChunkErrorBoundary>
           )}

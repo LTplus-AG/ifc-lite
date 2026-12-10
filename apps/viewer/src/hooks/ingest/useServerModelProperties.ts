@@ -173,11 +173,11 @@ function start(modelId: string | null, isStale: (() => boolean) | undefined,
   } });
 }
 
-const properties = {
+export const serverModelProperties = {
   start,
   cancel: (modelId: string | null) => {
     if (modelId) useViewerStore.getState().setServerPropertiesRun(modelId, IDLE_RUN);
   },
 };
 /** Store-owned runs survive unmount/remount of every component using this facade. */
-export function useServerModelProperties() { return properties; }
+export function useServerModelProperties() { return serverModelProperties; }

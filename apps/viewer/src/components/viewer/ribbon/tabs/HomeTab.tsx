@@ -3,24 +3,38 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon · Home tab — the everyday loop: pick a tool, measure or cut,
- * and get the camera back home.
+ * Ribbon · Home tab — the everyday 80% BIM loop:
+ * Select & Walk (with Walk-from-point in its split menu), Measure / Section /
+ * Annotate, and everyday Scene framing (Home, Fit all, Show all).
  */
 
-import { Select, Walk, Annotate, Measure, Section, Home, Reposition } from '@/icons';
+import { Select, Walk, Annotate, Measure, Section, Home } from '@/icons';
+import { ChevronDown } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
 import { walkStartStore } from '../../walk/walkStart';
 import { tourAnchor, toolAnchor } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { surfaceCommand } from '../../surface-command-registry';
+import { runSurfaceCommand } from '../../surface-command-run';
+import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '../../surface-command-features';
 import {
+  RIBBON_ACTIVE_CLASS,
   RibbonGroup,
   RibbonGroupDivider,
 } from '../primitives';
 import { RibbonCommandLargeButton } from '../command-button';
-import { anyRibbonCommandAvailable } from '../../surface-command-features';
 
 /** The Measure & Mark group's commands; the group goes when a host switched all of them off. */
 const MEASURE_GROUP = ['tool:measure', 'tool:section', 'tool:annotate'] as const;
@@ -37,24 +51,69 @@ export function HomeTab() {
       ? t(RETAINED_SHAPE_ONLY_REASON)
       : undefined;
   const pickingWalkStart = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
+  const walkAvailable = isSurfaceCommandAvailable(surfaceCommand('tool:walk', 'ribbon'));
+  const walkFromPointCommand = surfaceCommand('tool:walkFromPoint', 'ribbon');
+  const walkFromPointAvailable = isSurfaceCommandAvailable(walkFromPointCommand);
+  const WalkFromPointIcon = walkFromPointCommand.icon;
 
   return (
     <>
       <RibbonGroup label={t('ribbon.home.toolsGroup')}>
-        <RibbonCommandLargeButton commandId="model:reposition" icon={Reposition} />
         <RibbonCommandLargeButton
           commandId="tool:select"
           icon={Select}
           active={activeTool === 'select'}
           {...tourAnchor(toolAnchor('select'))}
         />
-        <RibbonCommandLargeButton
-          commandId="tool:walk"
-          icon={Walk}
-          active={activeTool === 'walk'}
-          {...tourAnchor(toolAnchor('walk'))}
-        />
-        <RibbonCommandLargeButton commandId="tool:walkFromPoint" active={pickingWalkStart} />
+        {(walkAvailable || walkFromPointAvailable) && (
+          <div className="inline-flex h-11 items-center rounded-md">
+            <RibbonCommandLargeButton
+              commandId="tool:walk"
+              icon={Walk}
+              active={activeTool === 'walk' || pickingWalkStart}
+              className={walkFromPointAvailable ? 'min-w-10 rounded-r-none pr-1' : undefined}
+              {...tourAnchor(toolAnchor('walk'))}
+            />
+            {walkFromPointAvailable && (
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={t('ribbon.home.walkOptionsAriaLabel')}
+                        data-ribbon-content-source="registered"
+                        data-ribbon-content-id="tool:walk-menu"
+                        className={cn(
+                          walkAvailable
+                            ? 'h-11 w-6 shrink-0 rounded-l-none rounded-r-md border-l border-divider/60 px-0 text-muted-foreground hover:text-foreground'
+                            : 'h-11 w-6 shrink-0 rounded-md px-0 text-muted-foreground hover:text-foreground',
+                          pickingWalkStart && RIBBON_ACTIVE_CLASS,
+                        )}
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="pointer-events-none">
+                    {t('ribbon.home.walkOptionsAriaLabel')}
+                  </TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem
+                    data-command-id={walkFromPointCommand.id}
+                    onSelect={() => runSurfaceCommand(walkFromPointCommand, { surface: 'ribbon' })}
+                    className="gap-2 text-xs"
+                  >
+                    <WalkFromPointIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{t(walkFromPointCommand.ribbonLabelKey ?? walkFromPointCommand.labelKey)}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
       </RibbonGroup>
 
       {anyRibbonCommandAvailable(MEASURE_GROUP) && (
@@ -89,10 +148,9 @@ export function HomeTab() {
       <RibbonGroupDivider />
 
       <RibbonGroup label={t('ribbon.home.sceneGroup')}>
-        <RibbonCommandLargeButton
-          commandId="view:home"
-          icon={Home}
-        />
+        <RibbonCommandLargeButton commandId="view:home" icon={Home} />
+        <RibbonCommandLargeButton commandId="view:fit" />
+        <RibbonCommandLargeButton commandId="vis:show" />
       </RibbonGroup>
     </>
   );

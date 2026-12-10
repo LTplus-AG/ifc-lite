@@ -13,13 +13,15 @@
  * elements but only tens to hundreds of distinct appearances.
  */
 
-import { isPhotorealExcludedType, visibleMergedMesh } from './photoreal-merged-mesh.js';
+import { isPhotorealExcludedType, visibleMergedMeshes } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { MaterialTable, type PhotorealMaterialInput, type SurfaceOptics } from './photoreal-materials.js';
-import { copyInstancedPiece, instancedAnchorSample } from './photoreal-instanced-copy.js';
+import { clipGroupByPlanes, sectionExclusionKey, type PhotorealClipPlane } from './photoreal-clip.js';
+import { instancedAnchorSample } from './photoreal-instanced-copy.js';
+import { copyPhotorealGroup } from './photoreal-group-copy.js';
 import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
@@ -70,6 +72,9 @@ export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
+  colorOverrides?: ReadonlyMap<number, readonly [number, number, number, number]> | null;
+  sectionExcludedIds?: ReadonlySet<number>;
+  clipPlanes?: readonly PhotorealClipPlane[];
   /**
    * The name-based preset for one piece (#12436). Never asked about a
    * colour-merged batch: it has many owners and no single material.
@@ -216,24 +221,33 @@ function* collectSteps(
     if (work >= WORK_PER_STEP) { work = 0; yield; }
     if (!isPhotorealVisible(piece, visibility)) continue;
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
-    const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
-    if (!md) continue;
+    let resolved: MeshData[];
     const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
     const optics = !piece.entityIds?.length && piece.appearanceStyleId !== undefined
       ? visibility.surfaceOptics?.(piece.expressId, piece.appearanceStyleId) : undefined;
-    pieces.push(md);
-    pieceOptics.push(optics);
-    piecePresets.push(preset);
-    pieceHashes.push(fingerprint.tryAdd(md, preset, optics) ?? (yield* fingerprint.add(md, preset, optics)));
-    const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
-    // One vertex per piece is enough for the anchor: it only has to sit near the model.
-    minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
-    minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
-    minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+    if (piece.entityIds?.length) {
+      resolved = yield* visibleMergedMeshes(piece, visibility);
+    } else {
+      const ov = visibility.colorOverrides?.get(piece.expressId);
+      resolved = [ov ? { ...piece, color: [ov[0], ov[1], ov[2], ov[3]] } : piece];
+    }
+    for (const md of resolved) {
+      if (visibility.clipPlanes?.length && visibility.sectionExcludedIds?.size && md.entityIds) yield* fingerprint.addClipOwners(md.entityIds);
+      pieces.push(md);
+      pieceOptics.push(optics);
+      piecePresets.push(preset);
+      pieceHashes.push(fingerprint.tryAdd(md, preset, optics) ?? (yield* fingerprint.add(md, preset, optics)));
+      const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
+      minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
+      minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
+      minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+    }
   }
 
   if (useDirectInstancedWalk) {
-    for (const piece of source.iterateInstancedPieces!()) {
+    for (const occurrence of source.iterateInstancedPieces!()) {
+      const override = visibility.colorOverrides?.get(occurrence.expressId);
+      const piece = override ? { ...occurrence, color: override } : occurrence;
       yield;
       if (!isInstancedPieceVisible(piece, visibility)) continue;
       if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
@@ -249,8 +263,10 @@ function* collectSteps(
     }
   }
 
+  fingerprint.addClipPlanes(visibility.clipPlanes);
   // The walk is done: the caller may stop here when nothing changed.
-  const signature = fingerprint.value();
+  const hasClip = Boolean(visibility.clipPlanes?.length);
+  const signature = hasClip ? `${fingerprint.value()}|${sectionExclusionKey(visibility.sectionExcludedIds)}` : fingerprint.value();
   yield signature;
 
   const materials = new MaterialTable();
@@ -287,14 +303,18 @@ function* collectSteps(
   const ids = new Set<string>();
   // A repeated id would make retention depend on walk order: never retain one.
   const repeated = new Set<string>();
+  const clipSuffix = visibility.clipPlanes?.length
+    ? `|clip:${visibility.clipPlanes.map((p) => `${p.normal[0]},${p.normal[1]},${p.normal[2]},${p.distance}`).join(';')}`
+    : '';
   for (const chunks of pending.values()) {
     for (const chunk of chunks) {
-      chunk.id = `${chunk.key}|${chunk.pieces.length}:${chunk.vertices}:${chunk.indices}:${chunk.hash}`;
+      chunk.id = `${chunk.key}|${chunk.pieces.length}:${chunk.vertices}:${chunk.indices}:${chunk.hash}${clipSuffix}`;
       if (ids.has(chunk.id)) repeated.add(chunk.id);
       ids.add(chunk.id);
     }
   }
   let triangles = 0;
+  let survivingPieces = 0;
   let bx0 = Infinity, by0 = Infinity, bz0 = Infinity;
   let bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   const include = (bounds: Bounds | null) => {
@@ -307,66 +327,28 @@ function* collectSteps(
       let id = chunk.id;
       if (repeated.has(id)) for (let copy = 1; ids.has(id); copy++) id = `${chunk.id}#${copy}`;
       ids.add(id);
-      const kept = repeated.has(chunk.id) ? undefined : held.get(id);
+      const kept = hasClip || repeated.has(chunk.id) ? undefined : held.get(id);
       if (kept) {
         groups.push(kept);
         triangles += kept.triangles;
         include(kept.bounds);
         continue;
       }
-      let gx0 = Infinity, gy0 = Infinity, gz0 = Infinity;
-      let gx1 = -Infinity, gy1 = -Infinity, gz1 = -Infinity;
-      const vertexWords = chunk.vertices * 3;
-      const vertexBytes = vertexWords * Float32Array.BYTES_PER_ELEMENT;
-      // One backing allocation per group, transferred with all three views.
-      const buffer = new ArrayBuffer(2 * vertexBytes + chunk.indices * Uint32Array.BYTES_PER_ELEMENT);
-      const positions = new Float32Array(buffer, 0, vertexWords);
-      const normals = new Float32Array(buffer, vertexBytes, vertexWords);
-      const indices = new Uint32Array(buffer, 2 * vertexBytes, chunk.indices);
-      let v = 0;
-      let i = 0;
-      for (const md of chunk.pieces) {
-        // f64 subtraction before the f32 store: origin and anchor may be km-scale.
-        const dx = (md.origin?.[0] ?? 0) - anchor[0];
-        const dy = (md.origin?.[1] ?? 0) - anchor[1];
-        const dz = (md.origin?.[2] ?? 0) - anchor[2];
-        const src = md.positions;
-        if ('linear' in md) {
-          const b: [number, number, number, number, number, number] = [gx0, gy0, gz0, gx1, gy1, gz1];
-          yield* copyInstancedPiece(md, positions, normals, v * 3, dx, dy, dz, b, COPY_WORDS_PER_STEP);
-          [gx0, gy0, gz0, gx1, gy1, gz1] = b;
-        } else {
-          for (let start = 0; start < src.length; start += COPY_WORDS_PER_STEP) {
-            const end = Math.min(start + COPY_WORDS_PER_STEP, src.length);
-            for (let k = start; k < end; k += 3) {
-              const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
-              positions[v * 3 + k] = x; positions[v * 3 + k + 1] = y; positions[v * 3 + k + 2] = z;
-              if (x < gx0) gx0 = x; if (x > gx1) gx1 = x;
-              if (y < gy0) gy0 = y; if (y > gy1) gy1 = y;
-              if (z < gz0) gz0 = z; if (z > gz1) gz1 = z;
-            }
-            normals.set(md.normals.subarray(start, end), v * 3 + start);
-            if (end < src.length) yield;
-          }
-        }
-        const base = v;
-        const idx = md.indices;
-        for (let start = 0; start < idx.length; start += COPY_WORDS_PER_STEP) {
-          const end = Math.min(start + COPY_WORDS_PER_STEP, idx.length);
-          for (let k = start; k < end; k++) indices[i + k] = idx[k] + base;
-          if (end < idx.length) yield;
-        }
-        v += src.length / 3;
-        i += idx.length;
-        work += PIECE_WORK + src.length + idx.length;
-        if (work >= WORK_PER_STEP) { work = 0; yield; }
+      const rawGroup = yield* copyPhotorealGroup(chunk, id, anchor, COPY_WORDS_PER_STEP, WORK_PER_STEP, PIECE_WORK, hasClip);
+      if (hasClip) {
+        const clipped = yield* clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!, chunk.pieces, visibility.sectionExcludedIds);
+        if (!clipped) continue;
+        survivingPieces += clipped.pieces;
+        include(clipped.group.bounds);
+        triangles += clipped.group.triangles;
+        groups.push(clipped.group);
+      } else if (rawGroup.positions instanceof Float32Array) {
+        include(rawGroup.bounds);
+        triangles += rawGroup.triangles;
+        groups.push({ ...rawGroup, positions: rawGroup.positions });
       }
-      const bounds: Bounds | null = gx0 <= gx1 ? { min: [gx0, gy0, gz0], max: [gx1, gy1, gz1] } : null;
-      include(bounds);
-      triangles += indices.length / 3;
-      groups.push({ id, triangles: indices.length / 3, bounds, material: chunk.material, positions, normals, indices });
     }
   }
-  const bounds: Bounds | null = bx0 <= bx1 ? { min: [bx0, by0, bz0], max: [bx1, by1, bz1] } : null;
-  return { anchor, groups, signature, bounds, triangles, pieces: pieces.length, skippedPieces };
+  const bounds: Bounds | null = (hasClip ? groups.length > 0 : bx0 <= bx1) ? { min: [bx0, by0, bz0], max: [bx1, by1, bz1] } : null;
+  return { anchor, groups, signature, bounds, triangles, pieces: hasClip ? survivingPieces : pieces.length, skippedPieces };
 }

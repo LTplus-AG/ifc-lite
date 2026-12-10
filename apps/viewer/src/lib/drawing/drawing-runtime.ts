@@ -31,12 +31,44 @@ const NO_RUNTIME: DrawingRuntime = {
   isRegenerating: false,
 };
 
+type RuntimeWaiter = { resolve: () => void; reject: (error: Error) => void };
 let runtime: DrawingRuntime = NO_RUNTIME;
 const listeners = new Set<() => void>();
+let runtimeActivator: (() => Promise<void>) | null = null;
+const runtimeWaiters = new Set<RuntimeWaiter>();
+
+function rejectRuntimeWaiters(error: Error): void {
+  for (const waiter of runtimeWaiters) waiter.reject(error);
+  runtimeWaiters.clear();
+}
+
+export function failDrawingRuntimeWaiters(error: unknown): void {
+  rejectRuntimeWaiters(error instanceof Error ? error : new Error(String(error)));
+}
 
 export function publishDrawingRuntime(next: DrawingRuntime | null): void {
   runtime = next ?? NO_RUNTIME;
   listeners.forEach((listener) => listener());
+  if (runtime !== NO_RUNTIME) {
+    for (const waiter of runtimeWaiters) waiter.resolve();
+    runtimeWaiters.clear();
+  }
+}
+
+export function registerDrawingRuntimeActivator(activator: (() => Promise<void>) | null): () => void {
+  runtimeActivator = activator;
+  if (activator && runtime === NO_RUNTIME && runtimeWaiters.size > 0) {
+    void Promise.resolve().then(activator).catch(failDrawingRuntimeWaiters);
+  }
+  return () => {
+    if (runtimeActivator !== activator) return;
+    runtimeActivator = null;
+    queueMicrotask(() => {
+      if (runtimeActivator === null && runtime === NO_RUNTIME && runtimeWaiters.size > 0) {
+        rejectRuntimeWaiters(new Error('The native drawing runtime host is unavailable.'));
+      }
+    });
+  };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -54,6 +86,24 @@ export function currentDrawingRuntime(): DrawingRuntime | null { return runtime 
 export function requireDrawingRuntime(): DrawingRuntime {
   if (runtime === NO_RUNTIME) throw new Error('The native drawing runtime host is unavailable.');
   return runtime;
+}
+
+/** Wakes the lazy `DrawingRuntimeHost` engine if mounted and still dormant. */
+export async function ensureDrawingRuntime(): Promise<DrawingRuntime> {
+  if (runtime !== NO_RUNTIME) return runtime;
+  const activator = runtimeActivator;
+  if (!activator) return requireDrawingRuntime();
+  let waiter: RuntimeWaiter | null = null;
+  const ready = new Promise<void>((resolve, reject) => {
+    waiter = { resolve, reject };
+    runtimeWaiters.add(waiter);
+  });
+  try {
+    await Promise.all([Promise.resolve().then(activator), ready]);
+  } finally {
+    if (waiter) runtimeWaiters.delete(waiter);
+  }
+  return requireDrawingRuntime();
 }
 
 export function useDrawingRuntime(): DrawingRuntime {

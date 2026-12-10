@@ -16,14 +16,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { planInstancedGhosting, type InstancedGhostInputs } from './instanced-ghost-plan.js';
 
+/** `ids` faded at the default ghost alpha. */
+const faded = (ids: number[], alpha = 0.12) => new Map(ids.map((id) => [id, alpha] as const));
+
 function plan(over: Partial<InstancedGhostInputs> = {}) {
   return planInstancedGhosting({
     ghostExceptIds: new Set([1]),
     selectedIds: null,
     instancedIds: [1, 2, 3],
-    current: new Set<number>(),
+    current: new Map<number, number>(),
     ghostAlpha: 0.12,
-    lastGhostAlpha: 0.12,
     dirty: false,
     ...over,
   });
@@ -32,22 +34,22 @@ function plan(over: Partial<InstancedGhostInputs> = {}) {
 describe('planInstancedGhosting', () => {
   it('ghosts everything outside the except-set', () => {
     const p = plan();
-    assert.deepEqual([...p.next].sort(), [2, 3]);
+    assert.deepEqual([...p.next.keys()].sort(), [2, 3]);
     assert.deepEqual(p.toFade.sort(), [2, 3]);
     assert.deepEqual(p.toRestore, []);
   });
 
   it('treats null as no X-Ray and an empty set as ghost-everything', () => {
-    assert.deepEqual([...plan({ ghostExceptIds: null }).next], []);
-    assert.deepEqual([...plan({ ghostExceptIds: new Set() }).next].sort(), [1, 2, 3]);
+    assert.deepEqual([...plan({ ghostExceptIds: null }).next.keys()], []);
+    assert.deepEqual([...plan({ ghostExceptIds: new Set() }).next.keys()].sort(), [1, 2, 3]);
   });
 
   it('exempts the selection', () => {
-    assert.deepEqual([...plan({ selectedIds: new Set([2]) }).next], [3]);
+    assert.deepEqual([...plan({ selectedIds: new Set([2]) }).next.keys()], [3]);
   });
 
   it('reports no change when membership is stable', () => {
-    const p = plan({ current: new Set([2, 3]) });
+    const p = plan({ current: faded([2, 3]) });
     assert.equal(p.changed, false);
     assert.deepEqual(p.toFade, []);
     assert.deepEqual(p.toRestore, []);
@@ -56,13 +58,13 @@ describe('planInstancedGhosting', () => {
   it('re-fades everything still ghosted when the bytes went dirty', () => {
     // Not just the delta: an override drop or a new shard may have overwritten
     // occurrences the membership diff considers untouched.
-    const p = plan({ current: new Set([2, 3]), dirty: true });
+    const p = plan({ current: faded([2, 3]), dirty: true });
     assert.equal(p.changed, true);
     assert.deepEqual(p.toFade.sort(), [2, 3]);
   });
 
   it('re-fades everything still ghosted when the alpha changes', () => {
-    const p = plan({ current: new Set([2, 3]), ghostAlpha: 0.5 });
+    const p = plan({ current: faded([2, 3]), ghostAlpha: 0.5 });
     assert.deepEqual(p.toFade.sort(), [2, 3]);
   });
 
@@ -84,8 +86,31 @@ describe('planInstancedGhosting', () => {
   });
 
   it('restores ids that left the ghost set', () => {
-    const p = plan({ ghostExceptIds: new Set([1, 2]), current: new Set([2, 3]) });
+    const p = plan({ ghostExceptIds: new Set([1, 2]), current: faded([2, 3]) });
     assert.deepEqual(p.toRestore, [2]);
     assert.deepEqual(p.toFade, [], 'id 3 is already faded and nothing forced a rewrite');
+  });
+
+  describe('per-element alphas (#13179)', () => {
+    it('fades only the overridden ids, at their own alpha, with no X-Ray', () => {
+      const p = plan({ ghostExceptIds: null, overrides: new Map([[2, 0.3]]) });
+      assert.deepEqual([...p.next], [[2, 0.3]]);
+      assert.deepEqual(p.toFade, [2]);
+    });
+
+    it('lets an override win over the ghost alpha, and an opaque override keep an id solid', () => {
+      const p = plan({ ghostExceptIds: new Set([1]), overrides: new Map([[2, 0.5], [3, 1]]) });
+      assert.deepEqual([...p.next], [[2, 0.5]]);
+    });
+
+    it('exempts the selection from an override too', () => {
+      assert.equal(plan({ ghostExceptIds: null, overrides: new Map([[2, 0.3]]), selectedIds: new Set([2]) }).next.size, 0);
+    });
+
+    it('re-fades an id whose alpha changed and restores one whose override was dropped', () => {
+      const p = plan({ ghostExceptIds: null, overrides: new Map([[2, 0.5]]), current: new Map([[2, 0.3], [3, 0.3]]) });
+      assert.deepEqual(p.toFade, [2]);
+      assert.deepEqual(p.toRestore, [3]);
+    });
   });
 });

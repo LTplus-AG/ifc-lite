@@ -31,6 +31,7 @@ export function viewportRenderOptions(
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
+    transparencyOverrides: state.elementOpacity.size > 0 ? state.elementOpacity : null, // #13179
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
     emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,

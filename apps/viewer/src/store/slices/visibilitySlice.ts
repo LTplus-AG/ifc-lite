@@ -53,6 +53,9 @@ export interface VisibilitySlice {
    *  rest stays visible for context. `null` = no ghosting. Drives the renderer's
    *  `ghostExceptIds`. */
   ghostExceptEntities: Set<number> | null;
+  /** Viewer-only per-element opacity (#13179): global id -> alpha in (0, 1).
+   *  Drives the renderer's `transparencyOverrides`; never written to IFC. */
+  elementOpacity: Map<number, number>;
   visibilityRevision: number;
   /** Class-level filter (from Class tab type-group clicks) — independent of isolatedEntities */
   classFilter: { ids: Set<number>; label: string } | null;
@@ -105,6 +108,9 @@ export interface VisibilitySlice {
   setIsolatedEntities: (ids: Set<number> | null) => void;
   /** Ghost everything except these entities (X-Ray context). `null` clears it. */
   setGhostExceptEntities: (ids: Set<number> | null) => void;
+  /** Set these entities' opacity; `null` clears theirs. `clearElementOpacity` clears all. */
+  setElementOpacity: (ids: readonly number[], opacity: number | null) => void;
+  clearElementOpacity: () => void;
   /**
    * Put a previously CAPTURED view back, all three fields at once.
    *
@@ -160,6 +166,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
   hiddenEntities: new Set(),
   isolatedEntities: null,
   ghostExceptEntities: null, visibilityRevision: 0,
+  elementOpacity: new Map(),
   classFilter: null,
   // Read persisted toggles fresh so the user's choices survive reloads.
   typeVisibility: getPersistedTypeVisibility(),
@@ -309,6 +316,15 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     hiddenEntities: new Set(hidden),
   }),
 
+  setElementOpacity: (ids, opacity) => set((state) => {
+    const elementOpacity = new Map(state.elementOpacity);
+    for (const id of ids) {
+      if (opacity === null) elementOpacity.delete(id);
+      else elementOpacity.set(id, opacity);
+    }
+    return { elementOpacity };
+  }),
+  clearElementOpacity: () => set((state) => (state.elementOpacity.size === 0 ? {} : { elementOpacity: new Map() })),
   clearGhost: () => set((state) => ({
     ghostExceptEntities: null,
     isolatedEntities: state.isolatedEntities,

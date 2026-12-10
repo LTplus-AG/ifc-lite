@@ -26,7 +26,7 @@ import { useCopyGlobalId } from './properties/useCopyValue';
 import {
   ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import { CommandMenuItem, DuplicateItems, ExtensionContextItems } from './EntityContextMenuItems';
+import { CommandMenuItem, DuplicateItems, ExtensionContextItems, TransparencyItems } from './EntityContextMenuItems';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveContextType, sameEffectiveTypeIds } from './EntityContextMenu.effective-selection';
 import { sameEffectiveStoreyIds } from './EntityContextMenu.effective-storey';
@@ -312,6 +312,7 @@ export function EntityContextMenu() {
 
           {contextItem('view:frame', handleFrameSelection)}
           {contextItem('vis:hide', handleHide)}
+          <TransparencyItems entityId={contextMenu.entityId} onDone={closeContextMenu} />
 
           <ContextMenuSeparator />
 

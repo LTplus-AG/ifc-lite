@@ -1731,7 +1731,7 @@ export class Renderer {
         // stopped at the flat geometry: on a model whose facade is instanced,
         // the user asked to fade the building and got a solid facade standing
         // in front of a ghosted interior.
-        this.scene.setInstancedGhosting(options.ghostExceptIds ?? null, selectedExpressIds, ghostAlpha);
+        this.scene.setInstancedGhosting(options.ghostExceptIds ?? null, selectedExpressIds, ghostAlpha, options.transparencyOverrides);
         if (this._xrayAlpha === null || this._xrayAlphaEpoch !== this._partialBatchEpoch) {
             this._xrayAlpha = new XRayAlpha(options, selectedExpressIds);
             this._xrayAlphaEpoch = this._partialBatchEpoch;

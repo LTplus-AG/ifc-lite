@@ -30,6 +30,7 @@ import { sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import type { SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-command-types';
 import type { Command } from './commandPaletteSearch';
+import { ELEMENT_OPACITY_PERCENTS } from '@/store/elementOpacity';
 
 export type PaletteAvailability = { status: 'available' } | {
   status: 'disabled'; reasonKey: TranslationKey;
@@ -49,7 +50,8 @@ const cameraActions = {
   'view:top': 'setPresetView', 'view:bottom': 'setPresetView', 'view:front': 'setPresetView',
   'view:back': 'setPresetView', 'view:left': 'setPresetView', 'view:right': 'setPresetView',
 } as const;
-const selectionActions = new Set(['view:frame', 'vis:hide', 'vis:set-iso', 'vis:add-iso', 'vis:remove-iso', 'vis:isolate']);
+const selectionActions = new Set(['view:frame', 'vis:hide', 'vis:set-iso', 'vis:add-iso', 'vis:remove-iso', 'vis:isolate',
+  'vis:transparent', ...ELEMENT_OPACITY_PERCENTS.map((percent) => `vis:opacity-${percent}`)]);
 const selectedModelTools = new Set(['tool:split', 'tool:push-pull']);
 const planeFreeTools = new Set([...selectedModelTools, 'tool:space-envelope']);
 const modelTools = new Set(['tool:wall', 'tool:slab', 'tool:column', 'tool:beam', 'tool:room',

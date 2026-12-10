@@ -14,30 +14,37 @@
  * call rather than by another stateful subsystem.
  */
 
+import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
+
 export interface InstancedGhostInputs {
   /** Everything NOT in this set fades. `null`/`undefined` means no X-Ray. */
   ghostExceptIds: ReadonlySet<number> | null | undefined;
+  /**
+   * Per-entity alpha (`RenderOptions.transparencyOverrides`, #13179). An entry
+   * wins over the ghost alpha, as on the flat path (`XRayAlpha.forEntity`);
+   * one at or above `OPAQUE_ALPHA_CUTOFF` keeps the occurrence solid.
+   */
+  overrides?: ReadonlyMap<number, number> | null;
   /** Exempt from fading, matching the flat path. */
   selectedIds: ReadonlySet<number> | null | undefined;
   /** Every instanced express id currently in the scene. */
   instancedIds: Iterable<number>;
-  /** The ids faded right now. */
-  current: ReadonlySet<number>;
-  /** Requested alpha, and the alpha the current fade was written with. */
+  /** The ids faded right now, with the alpha each was written with. */
+  current: ReadonlyMap<number, number>;
+  /** Alpha for ids faded by the ghost set. */
   ghostAlpha: number;
-  lastGhostAlpha: number;
   /**
-   * Something other than the ghost set changed the instance colour bytes — a
-   * shard landing, an override applied or dropped. The membership diff cannot
-   * see those, so they force a full re-apply.
+   * Something other than the inputs above changed the instance colour bytes —
+   * a shard landing, an override applied or dropped. The diff cannot see
+   * those, so they force a full re-apply.
    */
   dirty: boolean;
 }
 
 export interface InstancedGhostPlan {
-  /** The ids that should be faded after this pass. */
-  next: Set<number>;
-  /** Ids to write the fade onto. */
+  /** The ids that should be faded after this pass, and their alpha. */
+  next: Map<number, number>;
+  /** Ids to write their `next` alpha onto. */
   toFade: number[];
   /** Ids to put back — to their override if one is active, else their own colour. */
   toRestore: number[];
@@ -46,39 +53,38 @@ export interface InstancedGhostPlan {
 }
 
 /**
- * Note the asymmetry in `toFade`: an unchanged membership with `dirty` or a new
- * alpha re-fades EVERYTHING still ghosted, not just newly ghosted ids, because
- * the bytes underneath may have been overwritten since they were last set.
+ * Note the asymmetry in `toFade`: an unchanged plan with `dirty` re-fades
+ * EVERYTHING still faded, not just ids whose alpha moved, because the bytes
+ * underneath may have been overwritten since they were last set.
  */
 export function planInstancedGhosting(input: InstancedGhostInputs): InstancedGhostPlan {
-  const { ghostExceptIds, selectedIds, instancedIds, current, ghostAlpha, lastGhostAlpha, dirty } = input;
+  const { ghostExceptIds, overrides, selectedIds, instancedIds, current, ghostAlpha, dirty } = input;
 
-  const next = new Set<number>();
-  if (ghostExceptIds != null) {
+  const next = new Map<number, number>();
+  if (ghostExceptIds != null || (overrides != null && overrides.size > 0)) {
     for (const eid of instancedIds) {
-      if (!ghostExceptIds.has(eid) && !selectedIds?.has(eid)) next.add(eid);
+      if (selectedIds?.has(eid)) continue;
+      const alpha = overrides?.get(eid) ?? (ghostExceptIds != null && !ghostExceptIds.has(eid) ? ghostAlpha : undefined);
+      if (alpha !== undefined && alpha < OPAQUE_ALPHA_CUTOFF) next.set(eid, alpha);
     }
   }
 
-  const alphaChanged = next.size > 0 && ghostAlpha !== lastGhostAlpha;
-  const forced = dirty || alphaChanged;
-
-  if (!forced && next.size === current.size) {
+  if (!dirty && next.size === current.size) {
     let same = true;
-    for (const eid of next) {
-      if (!current.has(eid)) { same = false; break; }
+    for (const [eid, alpha] of next) {
+      if (current.get(eid) !== alpha) { same = false; break; }
     }
     if (same) return { next, toFade: [], toRestore: [], changed: false };
   }
 
   const toRestore: number[] = [];
-  for (const eid of current) {
+  for (const eid of current.keys()) {
     if (!next.has(eid)) toRestore.push(eid);
   }
 
   const toFade: number[] = [];
-  for (const eid of next) {
-    if (forced || !current.has(eid)) toFade.push(eid);
+  for (const [eid, alpha] of next) {
+    if (dirty || current.get(eid) !== alpha) toFade.push(eid);
   }
 
   return { next, toFade, toRestore, changed: true };

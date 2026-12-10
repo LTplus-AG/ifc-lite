@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Selection, basket and IFC class visibility commands. */
-import { ArrowDownToLine, Box, Building2, Equal, Eye, EyeOff, Layout, Minus, Palette, Pencil, Plus, RotateCcw, Save, SquareX } from 'lucide-react';
+import { ArrowDownToLine, Blend, Box, Building2, Equal, Eye, EyeOff, Layout, Minus, Palette, Pencil, Plus, RotateCcw, Save, SquareX } from 'lucide-react';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
 import { panelTitleKey } from '@/lib/panels/registry';
 import { useViewerStore } from '@/store';
@@ -11,6 +11,9 @@ import { resetVisibilityReasons } from '@/lib/visibility/visibility-reasons';
 import { toggleStructuralGlyphs } from '@/lib/visibility/structural-view';
 import { showAllFromStore } from '@/store/homeView';
 import { hideSelectionFromStore } from '@/store/hideSelection';
+import {
+  ELEMENT_OPACITY_PERCENTS, resetElementOpacityFromStore, setElementOpacityFromStore, toggleElementTransparencyFromStore,
+} from '@/store/elementOpacity';
 import {
   executeBasketAdd, executeBasketClear, executeBasketRemove, executeBasketSaveView,
   executeBasketSet, executeBasketToggleVisibility,
@@ -32,6 +35,35 @@ export const VISIBILITY_SURFACE_COMMANDS = [
     mobileLabelKey: () => 'shellChrome.mobileToolbar.hideSelection',
     contextLabelKey: 'entityContextMenu.hide',
     run: (context: SurfaceCommandContext) => runContextOr(context, hideSelectionFromStore),
+  },
+  // Per-element transparency (#13179): viewer-only, see store/elementOpacity.ts.
+  {
+    id: 'vis:transparent', labelKey: 'commandPalette.vis.transparent.label',
+    ribbonLabelKey: 'ribbon.elements.transparent', ribbonTooltipKey: 'ribbon.elements.transparentTooltip',
+    keywords: 'transparent transparency opacity see through translucent selection',
+    category: 'Visibility', icon: Blend, surfaces: ['palette', 'context', 'ribbon'], enabled: alwaysEnabled,
+    contextLabelKey: 'entityContextMenu.transparent',
+    run: (context: SurfaceCommandContext) => runContextOr(context, () => { toggleElementTransparencyFromStore(); }),
+  },
+  // One command per preset, as the duplicate directions do, so each is a palette and menu row.
+  ...ELEMENT_OPACITY_PERCENTS.map((percent) => ({
+    id: `vis:opacity-${percent}` as const, labelKey: `commandPalette.vis.opacity.${percent}.label` as const,
+    contextLabelKey: 'entityContextMenu.opacityLevel' as const, contextLabelParams: () => ({ percent }),
+    keywords: `opacity ${percent} percent transparent transparency see through`,
+    category: 'Visibility' as const, icon: Blend, surfaces: ['palette', 'context', 'ribbon'] as const, enabled: alwaysEnabled,
+    run: (context: SurfaceCommandContext) => runContextOr(context, () => { setElementOpacityFromStore(percent / 100); }),
+  })),
+  {
+    // The ribbon's Opacity dropdown trigger; its items are the preset commands above.
+    id: 'vis:opacity-menu', labelKey: 'ribbon.elements.opacity', ribbonTooltipKey: 'ribbon.elements.opacityTooltip',
+    keywords: 'opacity transparency menu', category: 'Visibility', icon: Blend, surfaces: ['ribbon'], enabled: alwaysEnabled,
+    run: (context: SurfaceCommandContext) => { context.contextAction?.(); },
+  },
+  {
+    id: 'vis:reset-transparency', labelKey: 'commandPalette.vis.resetTransparency.label',
+    keywords: 'reset clear transparency opacity solid', category: 'Visibility', icon: RotateCcw,
+    surfaces: ['palette', 'context', 'ribbon'], enabled: alwaysEnabled,
+    run: (context: SurfaceCommandContext) => runContextOr(context, resetElementOpacityFromStore),
   },
   {
     id: 'vis:show', labelKey: ACTION_NAME_KEYS.showAll, ribbonTooltipKey: 'ribbon.elements.showAllTooltip',
@@ -174,6 +206,7 @@ export const VISIBILITY_SURFACE_COMMANDS = [
     keywords: 'clear color override', category: 'Visibility', icon: Palette,
     surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: ({ execute, resetColors }: SurfaceCommandContext) => {
+      resetElementOpacityFromStore(); // Reset Colors also makes transparent elements solid (#13179)
       if (resetColors) resetColors();
       else if (execute) execute('bim.viewer.resetColors()\nconsole.log("Colors reset")');
       else throw new Error('Reset Colors requires a viewer action');

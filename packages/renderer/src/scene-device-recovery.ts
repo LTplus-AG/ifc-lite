@@ -67,8 +67,7 @@ export interface SceneRecoveryHost {
   instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   instancedOverridden: Set<number>;
   instancedHasTransparent: boolean;
-  instancedGhosted: Set<number>;
-  lastGhostAlpha: number;
+  instancedGhosted: ReadonlyMap<number, number>;
   instancedDevice?: GPUDevice;
   cachedMaxBufferSize: number;
   lastDrawnFrame: Pick<BatchUseFrames, 'delete' | 'clear'>;
@@ -362,9 +361,10 @@ function restoreInstancedAppearance(host: SceneRecoveryHost, device: GPUDevice):
     host.writeInstanceFlags(device, eid);
     const override = host.instancedOverrideColors?.get(eid);
     if (override) {
-      host.writeInstanceColor(device, eid, composeInstancedOverrideColor(override, host.instancedGhosted.has(eid), host.lastGhostAlpha));
-    } else if (host.instancedGhosted.has(eid)) {
-      host.writeOriginalInstanceColors(device, eid, host.lastGhostAlpha);
+      host.writeInstanceColor(device, eid, composeInstancedOverrideColor(override, host.instancedGhosted.get(eid)));
+    } else {
+      const fade = host.instancedGhosted.get(eid);
+      if (fade !== undefined) host.writeOriginalInstanceColors(device, eid, fade);
     }
   }
 }

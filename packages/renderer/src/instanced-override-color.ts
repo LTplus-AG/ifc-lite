@@ -20,10 +20,9 @@
 
 export function composeInstancedOverrideColor(
   rgba: readonly [number, number, number, number],
-  ghosted: boolean,
-  ghostAlpha: number,
+  fadeAlpha: number | undefined,
 ): [number, number, number, number] {
-  return ghosted ? [rgba[0], rgba[1], rgba[2], ghostAlpha] : [rgba[0], rgba[1], rgba[2], rgba[3]];
+  return [rgba[0], rgba[1], rgba[2], fadeAlpha ?? rgba[3]];
 }
 
 /** An occurrence's original colour at `alpha` (X-Ray fade of an un-overridden occurrence). */

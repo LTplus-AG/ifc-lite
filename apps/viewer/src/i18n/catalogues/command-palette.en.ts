@@ -205,6 +205,13 @@ export const commandPaletteEn = {
   'commandPalette.vis.structuralView.label': 'Cycle analytical / physical / both models',
   'commandPalette.vis.structuralGlyphs.label': 'Supports & loads',
   'commandPalette.vis.resetColors.label': 'Reset Colors',
+  'commandPalette.vis.transparent.label': 'Toggle transparency of selection',
+  'commandPalette.vis.opacity.10.label': 'Set selection opacity to 10%',
+  'commandPalette.vis.opacity.30.label': 'Set selection opacity to 30%',
+  'commandPalette.vis.opacity.50.label': 'Set selection opacity to 50%',
+  'commandPalette.vis.opacity.70.label': 'Set selection opacity to 70%',
+  'commandPalette.vis.opacity.90.label': 'Set selection opacity to 90%',
+  'commandPalette.vis.resetTransparency.label': 'Reset transparency',
 
   // ── Panels ──
   'commandPalette.panel.chat.label': 'AI Chat',

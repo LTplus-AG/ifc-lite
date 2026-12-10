@@ -9,9 +9,12 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { IfcParser } from '@ifc-lite/parser';
+import { Ifc5Exporter } from '@ifc-lite/export';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { cleanup, render } from '@/test/render';
+import { advance, cleanup, click, render } from '@/test/render';
+import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { useViewerStore } from '@/store';
 import {
   dataMutationPermission,
@@ -27,6 +30,7 @@ import { exportNativeSceneOperations } from '@/lib/agent-tools/operations/export
 import { exportNativeViewOperations } from '@/lib/agent-tools/operations/export-native-view';
 import { modelExportOperations } from '@/lib/agent-tools/operations/model-exports';
 import { landXmlExportOperations } from '@/lib/agent-tools/operations/model-landxml';
+import { exportCheckpoint } from '@/lib/agent-tools/operations/exports-common';
 import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
 import type { ViewerOperationContext } from '@/lib/agent-tools/operations/contract';
 import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
@@ -47,7 +51,14 @@ import { surfaceCommand } from '@/components/viewer/surface-command-registry';
 import { ModelChangeReview } from '@/components/viewer/actions/ModelChangeReview';
 import { ModelAuthoringReview } from '@/components/viewer/actions/ModelAuthoringReview';
 import { EntityContextMenu } from '@/components/viewer/EntityContextMenu';
+import { HomeTab } from '@/components/viewer/ribbon/tabs/HomeTab';
+import { FileTab } from '@/components/viewer/ribbon/tabs/FileTab';
+import { AuthorTab } from '@/components/viewer/ribbon/tabs/AuthorTab';
+import { RibbonExportGroup } from '@/components/viewer/ribbon/tabs/RibbonExportGroup';
+import { RIBBON_EXPORT_ICONS } from '@/components/viewer/ribbon/tabs/ribbon-export-icons';
+import { PersistentToolHosts } from '@/components/viewer/PersistentToolHosts';
 import { AnonymizedExportDialog } from '@/components/viewer/anonymized-export/AnonymizedExportDialog';
+import { ExportDialog } from '@/components/viewer/ExportDialog';
 import { ExportDialogShell } from '@/components/viewer/ExportDialogShell';
 import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -100,6 +111,8 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
 
   afterEach(() => {
     cleanup();
+    clearDownloads();
+    mock.restoreAll();
     useViewerStore.setState(initialState);
   });
 
@@ -356,6 +369,129 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.throws(() => exportAdapter.csv(normalRef, { columns: ['Name'] }), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.json(normalRef, ['Name']), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.download('data', 'out.txt', 'text/plain'), /read-only streaming mode/i);
+  });
+
+  it('#13218 aborts ExportDialog download and exportCheckpoint when an unbounded model loads mid-export', async () => {
+    const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0Project0000000000000a',$,'Project',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;`;
+    const bytes = new TextEncoder().encode(source);
+    const parsedStore = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const normal = { ...fixtureModel('normal-toctou'), ifcDataStore: parsedStore, schemaVersion: 'IFC5' as const };
+    useViewerStore.setState({
+      ...initialState,
+      ...fixtureModels(normal),
+      activeModelId: normal.id,
+      dirtyModels: new Set(),
+      mutationVersion: 0,
+    });
+
+    const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+    const commit = <T,>(write: () => T) => write();
+    const opContext: ViewerOperationContext = {
+      host,
+      commit,
+      commitAsync: async <T,>(write: () => Promise<T>) => write(),
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+      artifacts: operationArtifacts(host, commit),
+      canEdit: () => false,
+    };
+    const nonScreenshotCheck = exportCheckpoint(opContext, [normal.id]);
+    const screenshotCheck = exportCheckpoint(opContext, [normal.id], true);
+    nonScreenshotCheck();
+
+    mock.method(Ifc5Exporter.prototype, 'export', () => {
+      const streamed = { ...fixtureModel('streamed-mid-export', { idOffset: 1000 }), isUnboundedStreaming: true };
+      useViewerStore.setState({ ...fixtureModels(normal, streamed), activeModelId: normal.id });
+      return { content: '{}', stats: { skippedCount: 0, propertyCollisions: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } } as never;
+    });
+
+    const ui = render(<ExportDialog surface="ribbon" />);
+    const trigger = [...ui.querySelectorAll('button')].find((b) => b.textContent?.includes('Export IFC'));
+    assert.ok(trigger);
+    click(trigger);
+    const run = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Export');
+    assert.ok(run);
+    click(run);
+    await advance(50);
+
+    assert.equal(downloadedNames().length, 0, 'ExportDialog must skip downloadFile if an unbounded model loads mid-export');
+    assert.match(document.body.textContent ?? '', /read-only streaming mode/i);
+    assert.throws(() => nonScreenshotCheck(), /read-only streaming mode/i, 'exportCheckpoint rejects mid-flight unbounded load');
+    assert.doesNotThrow(() => screenshotCheck(), 'screenshot checkpoint still allows unbounded streaming');
+  });
+
+  it('#13218 keeps ribbon streaming-disabled controls focusable via aria-disabled with preserved accessible names and refusal descriptions', () => {
+    seedUnboundedModel();
+    let addModelCalls = 0;
+    const noopFileCommands = {
+      fileInputs: null,
+      handleOpenClick: async () => {},
+      handleAddModelClick: async () => { addModelCalls++; },
+      handleRefresh: async () => {},
+      canRefresh: false,
+      hasModelsLoaded: true,
+      openShareDialog: () => {},
+    };
+    render(
+      <TooltipProvider>
+        <PersistentToolHosts>
+          <HomeTab />
+          <FileTab fileCommands={noopFileCommands} />
+          <AuthorTab />
+          <RibbonExportGroup icons={RIBBON_EXPORT_ICONS} />
+        </PersistentToolHosts>
+      </TooltipProvider>,
+    );
+
+    const readDescribedText = (btn: HTMLButtonElement): string => {
+      const id = btn.getAttribute('aria-describedby');
+      return id ? (document.getElementById(id)?.textContent ?? '') : '';
+    };
+
+    const measureBtn = document.querySelector<HTMLButtonElement>('[data-command-id="tool:measure"]');
+    assert.ok(measureBtn);
+    assert.equal(measureBtn.disabled, false, 'Measure stays focusable/hoverable via aria-disabled');
+    assert.equal(measureBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(measureBtn.getAttribute('aria-label'), 'Measure');
+    assert.match(readDescribedText(measureBtn), /read-only streaming mode/i);
+    click(measureBtn);
+    assert.equal(useViewerStore.getState().activeTool, 'select');
+
+    const addModelBtn = document.querySelector<HTMLButtonElement>('[data-command-id="file:add-model"]');
+    assert.ok(addModelBtn);
+    assert.equal(addModelBtn.disabled, false, 'Add model stays focusable/hoverable via aria-disabled');
+    assert.equal(addModelBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(addModelBtn.getAttribute('aria-label'), 'Add model');
+    assert.match(readDescribedText(addModelBtn), /federated models.*read-only streaming mode/i);
+    click(addModelBtn);
+    assert.equal(addModelCalls, 0);
+
+    for (const [id, expectedName] of [['ifc', 'IFC'], ['csv', 'CSV'], ['pdf', 'PDF']] as const) {
+      const exportBtn = document.querySelector<HTMLButtonElement>(`[data-export-command="${id}"]`);
+      assert.ok(exportBtn, `export ribbon button ${id} renders`);
+      assert.equal(exportBtn.disabled, false, `${id} stays focusable/hoverable via aria-disabled`);
+      assert.equal(exportBtn.getAttribute('aria-disabled'), 'true');
+      assert.equal(exportBtn.getAttribute('aria-label'), expectedName);
+      assert.match(readDescribedText(exportBtn), /read-only streaming mode/i);
+      click(exportBtn);
+      assert.equal(document.querySelector('[data-export-dialog-shell]'), null, `clicking aria-disabled ${id} must not open dialog`);
+    }
+    const screenshotBtn = document.querySelector<HTMLButtonElement>('[data-export-command="screenshot"]');
+    assert.ok(screenshotBtn);
+    assert.equal(screenshotBtn.disabled, false);
+    assert.equal(screenshotBtn.getAttribute('aria-disabled'), null, 'Screenshot stays enabled');
+
+    const bulkBtn = document.querySelector<HTMLButtonElement>('[data-command-id="author:bulk-properties"]');
+    const importBtn = document.querySelector<HTMLButtonElement>('[data-command-id="author:import-data"]');
+    assert.ok(bulkBtn && importBtn);
+    for (const [btn, label] of [[bulkBtn, 'Bulk property editor'], [importBtn, 'Import data (CSV)']] as const) {
+      assert.equal(btn.disabled, false);
+      assert.equal(btn.getAttribute('aria-disabled'), 'true');
+      assert.equal(btn.getAttribute('aria-label'), label);
+      assert.match(readDescribedText(btn), /read-only streaming mode/i);
+      click(btn);
+    }
+    assert.equal(document.querySelector('[role="dialog"]'), null, 'clicking aria-disabled AuthorTab tools must not open dialogs');
   });
 
   it('refuses clash detection on unbounded streaming models', async () => {

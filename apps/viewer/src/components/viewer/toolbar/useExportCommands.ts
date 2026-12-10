@@ -125,6 +125,7 @@ export function useExportCommands(surface: ExportSurface) {
         ]);
         const bytes = editedModelBytes(sourceStore, mutationView);
         const csv = await exportCsvFromBytes(bytes, type, { includeProperties: type === 'entities' });
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
         downloadFile(csv, filename, 'text/csv');
       });
       trackExportCompleted({ format: 'csv', surface });
@@ -133,7 +134,7 @@ export function useExportCommands(surface: ExportSurface) {
       console.error('CSV export failed:', err);
       toast.error(`CSV export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [surface]);
+  }, [surface, t]);
 
   const handleExportJSON = useCallback(async () => {
     const state = useViewerStore.getState();
@@ -145,6 +146,7 @@ export function useExportCommands(surface: ExportSurface) {
       const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
       // One row builder for both JSON exports; the model as edited (#5249).
       const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
       const entities = buildCommandPaletteJsonEntities(sourceStore, mutationView);
 
       const json = JSON.stringify({ entities }, null, 2);
@@ -155,7 +157,7 @@ export function useExportCommands(surface: ExportSurface) {
       console.error('JSON export failed:', err);
       toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [surface]);
+  }, [surface, t]);
 
   const handleScreenshot = useCallback(async () => {
     try {

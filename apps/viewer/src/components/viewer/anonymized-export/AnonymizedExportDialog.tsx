@@ -144,6 +144,9 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
     }
     try {
       const dataStore = await ensureModelExportReady(set.targetModelId);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       if (!dataStore) throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
       const result = await runAnonymizedExport({
         store: dataStore,

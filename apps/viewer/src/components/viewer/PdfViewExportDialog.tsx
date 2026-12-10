@@ -238,6 +238,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       const runExport = exportViewPdf ?? (async (pdfInput: ViewPdfExportInput) => {
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
         downloadBlob(blob, result.filename);
         return result;
       });

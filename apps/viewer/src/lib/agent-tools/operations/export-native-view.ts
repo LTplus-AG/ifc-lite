@@ -22,7 +22,7 @@ export const exportNativeViewOperations = [
   viewerOperation<{ scope: 'current-view' }>(exportMetadata('exports.screenshot', 'Await the native viewport-frame capture and return real PNG bytes for the current rendered federation. Requires the live native renderer; this is a current-view snapshot with the same effects as the toolbar screenshot action.'), {
     type: 'object', properties: { scope: { type: 'string', const: 'current-view' } }, required: ['scope'], additionalProperties: false,
   } satisfies JSONSchemaType<{ scope: 'current-view' }>, async (_, c) => {
-    const s = useViewerStore.getState(); const check = nativeExportGuard(c, [...s.models.keys()]); check();
+    const s = useViewerStore.getState(); const check = nativeExportGuard(c, [...s.models.keys()], true); check();
     const image = await captureNativeViewport(canvas => canvas.toDataURL('image/png'), c.signal); check(); if (!image?.startsWith('data:image/png;base64,')) throw internal('Native viewport did not produce a PNG.');
     const bytes = dataUrlToBytes(image); if (!bytes) throw internal('Native viewport did not produce a PNG.');
     return nativeArtifact(c, new Blob([bytes], { type: 'image/png' }), modelExportFilename(activeModelName(s), 'png', '_screenshot'), { scope: 'current-view' }, check);

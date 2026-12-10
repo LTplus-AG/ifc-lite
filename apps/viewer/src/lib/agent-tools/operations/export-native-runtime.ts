@@ -27,8 +27,8 @@ export function nativeStepTarget(id: string) {
   return { ...model, sourceFile: model.sourceFile };
 }
 /** Extend the common source guard with the current-view inputs these formats consume. */
-export function nativeExportGuard(c: ViewerOperationContext, modelIds: readonly string[]) {
-  const check = exportCheckpoint(c, modelIds); const s = useViewerStore.getState();
+export function nativeExportGuard(c: ViewerOperationContext, modelIds: readonly string[], allowUnboundedStreaming = false) {
+  const check = exportCheckpoint(c, modelIds, allowUnboundedStreaming); const s = useViewerStore.getState();
   return () => {
     c.signal?.throwIfAborted(); check(); const now = useViewerStore.getState();
     if (now.models.size !== s.models.size || now.collabRoomId !== s.collabRoomId

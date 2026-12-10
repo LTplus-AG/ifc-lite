@@ -146,6 +146,9 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
         return { success: false, message: t(ERROR_MESSAGE_KEY[result]) };
       }
 
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       const blob = new Blob([new Uint8Array(result)], { type: 'application/vnd.google-earth.kmz' });
       downloadBlob(blob, modelExportFilename(selectedModel.name, 'kmz'));
       const msg = t('geometryExport.kmz.exportedMessage', { sizeKb: (blob.size / 1024).toFixed(0) });

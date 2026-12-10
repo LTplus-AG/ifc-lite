@@ -111,6 +111,9 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       if (result.resources.exportResources().resources.size) {
         return { success: false, message: t('ionUpload.texturesUnsupported') };
       }
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       const response = await upload({
         token, name: exportedAssetName,
         fileName,

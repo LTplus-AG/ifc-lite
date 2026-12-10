@@ -348,6 +348,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         });
 
         setExportProgress(null);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
 
         // Named for the first model: `keep-first` makes its IfcProject the merged file's.
         downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
@@ -431,6 +432,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
           },
         });
 
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
         downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
@@ -474,6 +476,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         setExportProgress(null);
 
         const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);
 
         const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });

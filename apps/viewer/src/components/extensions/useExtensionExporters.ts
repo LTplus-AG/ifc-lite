@@ -100,6 +100,10 @@ export function useExtensionExporters(surface: ExportSurface) {
       await recordActivity({ kind: 'export', title: 'activityTray.job.extensionExport',
         subject: `${payload.name} · ${extensionId}` }, async () => {
         const output = await host.runExporter(payload.id, extensionId);
+        // Re-check after awaiting: an unbounded streaming model may have loaded while the exporter ran (#13218).
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+          throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+        }
         // Like every one-click export, the file is named for the active model.
         downloadFile(
           output.data,

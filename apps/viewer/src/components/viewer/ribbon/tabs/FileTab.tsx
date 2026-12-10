@@ -77,7 +77,8 @@ export function FileTab({
           <RibbonCommandSmallButton
             commandId="file:add-model"
             icon={AddFile}
-            disabled={loading || !hasModelsLoaded || unboundedStreaming}
+            disabled={loading || !hasModelsLoaded}
+            aria-disabled={unboundedStreaming || undefined}
             tooltip={unboundedStreaming ? t(UNBOUNDED_FEDERATION_REASON) : undefined}
             commandContext={{ addModel: () => { void handleAddModelClick(); } }}
           />

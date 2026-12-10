@@ -125,7 +125,7 @@ export function HomeTab() {
               commandId="tool:measure"
               icon={Measure}
               active={activeTool === 'measure'}
-              disabled={measureDisabled}
+              aria-disabled={measureDisabled || undefined}
               tooltip={measureDisabledTooltip}
               {...tourAnchor(toolAnchor('measure'))}
             />

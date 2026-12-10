@@ -346,4 +346,35 @@ describe('extension exporters are export-registry entries (#1907, #5838)', () =>
     assert.equal(host.exporterRuns.length, 0, 'direct palette invocation refuses without running exporter');
     assert.equal(anchorClicks.length, 0, 'no file download starts for unbounded streaming');
   });
+
+  it('#13218 aborts download when an unbounded streaming model loads while an extension export is in flight', async () => {
+    const host = new StubExtensionHost();
+    const payload = exporterContribution({ name: 'In-Flight CSV' });
+    registerExporter(host, 'ext.alpha', payload);
+    renderRibbon(host);
+    const [button] = extensionControls() as HTMLButtonElement[];
+    assert.ok(button);
+
+    await act(async () => {
+      button.click();
+    });
+    assert.deepEqual(host.exporterRuns, [{ exporterId: EXPORTER_ID, extensionId: 'ext.alpha' }]);
+
+    const streamed = { ...fixtureModel('streamed-late'), name: 'Huge.ifc', isUnboundedStreaming: true };
+    act(() => {
+      useViewerStore.setState({
+        ...fixtureModels(streamed),
+        activeModelId: streamed.id,
+      });
+    });
+
+    await act(async () => {
+      host.resolvePendingRun(payload, 'Name\nWall\n');
+    });
+
+    assert.equal(anchorClicks.length, 0, 'must not trigger downloadFile after an unbounded model loads mid-export');
+    assert.equal(createdBlobs.length, 0, 'must not allocate a download blob after an unbounded model loads mid-export');
+    assert.equal(downloadedKinds.length, 0, 'must not emit download event after an unbounded model loads mid-export');
+    assert.equal(button.disabled, false, 'clears busy state after refusing in-flight download');
+  });
 });

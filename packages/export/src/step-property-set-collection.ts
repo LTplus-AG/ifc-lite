@@ -129,7 +129,8 @@ export function collectPropertyAndQuantitySetMutations(
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const allPsets = mutationView.getForEntity(entityId,
       overlayBase?.properties.length ? () => overlayBase.properties : undefined);
-    const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name));
+    // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
+    const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
     const relDefinedPsetNames = new Set<string>();
     // The regenerated copy references the source member of every property
     // the session left alone, so it keeps its IFC class (#5794).

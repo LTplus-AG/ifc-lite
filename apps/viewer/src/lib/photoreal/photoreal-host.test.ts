@@ -25,6 +25,11 @@ describe('Render mode toggle state (#12386)', () => {
     assert.equal(photorealActive(), false);
   });
 
+  it('rejects a video without camera frames before starting Render (#12438)', async () => {
+    await assert.rejects(exportPhotorealVideo({ width: 800, height: 600 }, [], { fps: 30 }), /needs a camera per frame/);
+    assert.equal(photorealActive(), false);
+  });
+
   it('notifies subscribers on stop and stops notifying after unsubscribe', () => {
     let calls = 0;
     const unsubscribe = subscribePhotoreal(() => { calls++; });

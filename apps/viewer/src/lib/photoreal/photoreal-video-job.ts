@@ -21,7 +21,7 @@ export async function renderPhotorealVideo(
   signal: AbortSignal,
   onProgress: (progress: PhotorealExportProgress) => void,
 ): Promise<Blob> {
-  if (!animation) throw new Error('Render video export needs a camera per frame.');
+  if (!animation?.cameras.length) throw new Error('Render video export needs a camera per frame.');
   const { cameras, fps } = animation;
   const { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, getFirstEncodableVideoCodec } = await import('mediabunny');
   // The dialog refused on the main thread's answer; this worker encodes, so it picks the codec, before tracing a frame.

@@ -176,6 +176,7 @@ export const geometryExportDialogsFr = {
   "geometryExport.renderVideo.fpsLabel": "Fréquence d'images",
   "geometryExport.renderVideo.fps": "{fps} images par seconde",
   "geometryExport.renderVideo.sequence": "Vues enregistrées : {views}. Images : {frames}, {seconds} s.",
+  "geometryExport.renderVideo.tooLong": "La séquence dépasse {{max}} images. Raccourcissez-la ou réduisez la fréquence d’images.",
   "geometryExport.renderVideo.noViews": "Enregistrez d'abord des vues de présentation avec une caméra.",
   "geometryExport.renderVideo.progress": "Image {frame} sur {frames} : {status}",
   "geometryExport.renderVideo.exported": "Vidéo rendue enregistrée.",

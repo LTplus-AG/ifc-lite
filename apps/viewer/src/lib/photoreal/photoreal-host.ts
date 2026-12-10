@@ -255,6 +255,8 @@ export function exportPhotorealVideo(
   return exportPhotoreal(size, signal, (current) => {
     const cameras = photorealVideoCameras(frames, registration?.renderer.getCamera().getLensShift() ?? { x: 0, y: 0 });
     return current.exportStill(size, false, onProgress, signal, { ...video, cameras });
+  }, () => {
+    if (!frames.length) throw new Error('Render video export needs a camera per frame.');
   });
 }
 
@@ -262,11 +264,13 @@ async function exportPhotoreal(
   size: PhotorealExportSize,
   signal: AbortSignal | undefined,
   run: (session: PhotorealSession) => Promise<Blob>,
+  validate?: () => void,
 ): Promise<Blob> {
   signal?.throwIfAborted();
   // A size no device takes (a fraction, below the minimum) is refused before Render mode starts.
   const shape = photorealExportSizeProblem(size, PHOTOREAL_UNKNOWN_LIMITS);
   if (shape) throw new PhotorealExportSizeError(shape, PHOTOREAL_UNKNOWN_LIMITS);
+  validate?.();
   const ticket = generation; // a stop, then another start, must not revive this export
   // Stop works while Render mode starts; the start itself carries on.
   let detach = () => {};

@@ -48,7 +48,7 @@ import {
 import { getSmartBasketInputFromStore, isBasketIsolationActiveFromStore } from '@/store/basketVisibleSet';
 import { playNativePresentation, stopPresentationPlayback, usePresentationPlayback } from '@/lib/presentation/playback';
 import { selectHasModel } from '@/hooks/model-presence';
-import { RenderVideoExportCommand } from '../RenderStillExportCommand';
+import { RenderVideoExportCommand } from '../RenderVideoExportCommand';
 import { PresentationViewCard } from './PresentationViewCard';
 
 export function PresentationPanel() {

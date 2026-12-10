@@ -196,6 +196,8 @@ function collectPropertyChanges(
     for (const pset of basePsets) {
       if (snapshot.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
       if (snapshot.newPsets.get(entityId)?.has(pset.name)) continue;
+      // A predefined set takes no edit (the view refuses it), so a same-named ordinary set owns the key; reporting both would give one edit two rows.
+      if (pset.predefined) continue;
 
       for (const prop of pset.properties) {
         const key = propertyKey(entityId, pset.name, prop.name);

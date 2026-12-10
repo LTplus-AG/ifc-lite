@@ -273,7 +273,7 @@ export interface Drawing2D extends DrawingAnnotations {
   layerBaseCutPolygons?: DrawingPolygon[];
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /** Door and window symbols replace their bodies via `withoutSymbolizedBodies`. Stair arrows keep their bodies. */
+  /** Door and window symbols replace their bodies via `withoutSymbolizedBodies`. Stair arrows and elevation opening lines keep their bodies. */
   planSymbols?: PlanSymbol[];
   /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
   gridSymbols?: import('./grid-symbols.js').GridSymbol[];

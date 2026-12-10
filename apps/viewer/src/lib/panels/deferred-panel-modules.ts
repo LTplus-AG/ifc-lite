@@ -28,6 +28,14 @@ export const loadExtensionsPanel = cachedPanel(() =>
 );
 
 export const loadRenderPanel = cachedPanel(() => import('@/components/viewer/RenderPanel').then(module => ({ default: module.RenderPanel })));
+export const loadRoomPanel = cachedPanel(() => import('@/components/viewer/RoomPanel').then(module => ({ default: module.RoomPanel })));
+export const loadChangesPanel = cachedPanel(() => import('@/components/viewer/ChangesPanel').then(module => ({ default: module.ChangesPanel })));
+export const loadChangeSetPanel = cachedPanel(() => import('@/components/viewer/change-sets/ChangeSetPanel').then(module => ({ default: module.ChangeSetPanel })));
+export const loadPlacementPanel = cachedPanel(() => import('@/components/viewer/placement/PlacementPanel').then(module => ({ default: module.PlacementPanel })));
+export const loadModelInspectorPanel = cachedPanel(() => import('@/components/viewer/model-inspector/ModelInspectorPanel').then(module => ({ default: module.ModelInspectorPanel })));
+export const loadZonesPanel = cachedPanel(() => import('@/components/viewer/ZonesPanel').then(module => ({ default: module.ZonesPanel })));
+export const loadCostPanel = cachedPanel(() => import('@/components/viewer/CostPanel').then(module => ({ default: module.CostPanel })));
+export const loadMeasurementsPanel = cachedPanel(() => import('@/components/viewer/MeasurementsPanel').then(module => ({ default: module.MeasurementsPanel })));
 
 export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> {
   switch (id) {
@@ -38,5 +46,13 @@ export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> 
     case 'lists': await loadListPanel(); break;
     case 'render': await loadRenderPanel(); break;
     case 'extensions': await loadExtensionsPanel(); break;
+    case 'collab': await loadRoomPanel(); break;
+    case 'changes': await loadChangesPanel(); break;
+    case 'changeSets': await loadChangeSetPanel(); break;
+    case 'placement': await loadPlacementPanel(); break;
+    case 'model': await loadModelInspectorPanel(); break;
+    case 'zones': await loadZonesPanel(); break;
+    case 'cost': await loadCostPanel(); break;
+    case 'measurements': await loadMeasurementsPanel(); break;
   }
 }

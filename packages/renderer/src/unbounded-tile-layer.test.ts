@@ -2032,7 +2032,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     // 3. Deferred visibility flags when tilePool credits are exhausted: withhold tile + restore HLOD coverage immediately (#13178).
     const visFake = createFakeGpuDevice({ deferredWorkDone: true });
     const visLayer = new UnboundedTileLayer(visFake.device, { tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 4 * GPU_PAGE_BYTES });
-    visLayer.setHlodBoxes([{ tileId: 10, min: [-2, -2, 9], max: [2, 2, 11], rgba8: 0xff224466, sampleProductId: 5001 }], [0, 0, 0]);
+    visLayer.setHlodBoxes([{ tileId: 10, min: [-2, -2, 9], max: [2, 2, 11], rgba8: 0xff224466, sampleProductId: 5002 }], [0, 0, 0]);
     assert.equal(visLayer.uploadTile(makeTilePayload(10, {
       originYup: [0, 0, 10], emptyFlat: true, productIds: [], instExpressIds: [5001, 5002],
       protoRepMapId: 47, protoHash: [1, 2], protoVertices: makeProtoTriangleBytes(0),
@@ -2494,6 +2494,44 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       {} as GPURenderPipeline, fakePipeline, 'bgra8unorm', fakeCanvas, camera, snap, {}, {}, splitNdcZ,
     );
     assert.deepEqual(customStages, ['opaque'], 'layer without supportsTransparentDepthSplit must only receive opaque pre-splice');
+    layer.destroy();
+  });
+
+  it('keeps HLOD color and pick visibility in parity for hiddenIds and isolatedIds (#13178)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 4 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const snap = makeCameraFrame([0, 0, 20]);
+    layer.setHlodBoxes([
+      { tileId: 10, min: [-2, -2, 11], max: [2, 2, 13], rgba8: 0xff224466, sampleProductId: 901 },
+    ], [0, 0, 0]);
+    const runColor = (hiddenIds?: Set<number> | null, isolatedIds?: Set<number> | null) => layer.encode({
+      device: fake.device, encoder: fake.device.createCommandEncoder(),
+      colorView: { label: 'c' } as unknown as GPUTextureView,
+      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
+      sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
+      selectedExpressId: null,
+      ...(hiddenIds !== undefined ? { hiddenIds } : {}),
+      ...(isolatedIds !== undefined ? { isolatedIds } : {}),
+    });
+
+    // Baseline visible: color draws 12 triangles (1 box) and pick hits 901.
+    assert.equal(runColor(null, null).triangles, 12);
+    assert.equal((await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 901);
+
+    // One-off pick override hides 901 for that pick WITHOUT mutating color HLOD draw state.
+    assert.equal(await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap, hiddenIds: new Set([901]) }), null);
+    assert.equal(layer.getTriangleCount(), 12, 'temporary pick hiddenIds override must not clobber color HLOD buffer');
+
+    // Persistent hide of 901 suppresses BOTH color HLOD box and pick hit.
+    assert.equal(runColor(new Set([901]), null).triangles, 0, 'hiding sampleProductId must also hide the nonresident HLOD color box');
+    assert.equal(await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }), null);
+
+    // Clearing hiddenIds restores both color and pick; setting isolatedIds suppresses both color and pick.
+    assert.equal(runColor(null, null).triangles, 12);
+    assert.equal((await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }))?.expressId, 901);
+    assert.equal(runColor(null, new Set([999])).triangles, 0);
+    assert.equal(await layer.pick({ device: fake.device, x: 32, y: 24, width: 64, height: 48, snapshot: snap }), null);
     layer.destroy();
   });
 });

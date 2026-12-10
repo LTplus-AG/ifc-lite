@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { recoverChunkLoad } from '@/lib/chunk-version-skew';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { BimReactContext } from './bim-context.js';
 import type { BimContext, SdkRequest } from '@ifc-lite/sdk';
 import {
@@ -37,7 +38,8 @@ const EXTENSION_IDB_NAMES = new Set(['ifc-lite-extensions', 'ifc-lite-flavors'])
 type ViewerRuntimeBootComponent = (props: ViewerRuntimeBootProps) => null;
 export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRuntimeBootComponent }>;
 
-const loadDefaultRuntime: ViewerRuntimeLoader = () => import('./viewer-runtime-impl.js');
+const loadDefaultRuntime: ViewerRuntimeLoader = () =>
+  Promise.all([import('./viewer-runtime-impl.js'), ensureMutationAuthoringRuntime()]).then(([m]) => m);
 
 interface RuntimeWaiter {
   resolve: (bim: BimContext | null) => void;

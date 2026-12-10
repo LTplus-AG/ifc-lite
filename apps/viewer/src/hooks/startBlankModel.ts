@@ -4,13 +4,12 @@
 
 /** Canonical welcome/palette blank-model action (#8947, #6232). */
 import { useViewerStore, type ViewerState } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { selectHasModelsLoaded } from './model-presence';
 import { getWebGPUStatus } from './useWebGPU';
 import type { useIfcLoader } from './useIfcLoader';
 import type { TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
-import { createBlankIfcFile } from '@/utils/createBlankIfc';
-import { launchModelCommand } from '@/lib/commands/modeling/keys-workspace';
 
 export function blankModelUnavailable(s: ViewerState = useViewerStore.getState()): TranslationKey | null {
   if (!s.canCollabEdit()) return 'commandPalette.availability.editor';
@@ -26,6 +25,12 @@ export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>[
   if (!isCurrent()) throw new Error(resolve('commandPalette.availability.host'));
   const reason = blankModelUnavailable();
   if (reason) throw new Error(resolve(reason));
+  const [{ createBlankIfcFile }, { launchModelCommand }] = await Promise.all([
+    import('@/utils/createBlankIfc'),
+    import('@/lib/commands/modeling/keys-workspace'),
+    ensureMutationAuthoringRuntime(),
+  ]);
+  if (!isCurrent() || blankModelUnavailable()) return;
   const file = createBlankIfcFile();
   const modelId = crypto.randomUUID();
   // loadFile resets the workspace: enter only after this exact target completes.

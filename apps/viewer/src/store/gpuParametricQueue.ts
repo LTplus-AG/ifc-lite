@@ -82,11 +82,19 @@ export function enqueueGpuParametricBlobs(
     list.push(bytes);
     pending.push({ modelId, bytes, modelGeneration: currentModelGen });
   }
+  modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
   globalRevision++;
   emit({ kind: 'enqueued', modelId });
 }
 
-export function markGpuParametricInFlight(modelId: string, delta: number): void {
+export function markGpuParametricInFlight(
+  modelId: string,
+  delta: number,
+  expectedGeneration?: number,
+  expectedModelGeneration?: number,
+): void {
+  if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
+  if (expectedModelGeneration !== undefined && expectedModelGeneration !== gpuParametricModelGeneration(modelId)) return;
   const next = (inFlightByModel.get(modelId) ?? 0) + delta;
   if (next <= 0) inFlightByModel.delete(modelId);
   else inFlightByModel.set(modelId, next);

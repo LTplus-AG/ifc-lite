@@ -44,7 +44,15 @@ import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
-import { hasFailedGpuParametricEntities, hasPendingGpuParametricBlobs, hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
+import {
+  gpuParametricGeneration,
+  gpuParametricGlobalRevision,
+  gpuParametricModelGeneration,
+  gpuParametricRevision,
+  hasFailedGpuParametricEntities,
+  hasPendingGpuParametricBlobs,
+  hasRetainedGpuParametricBlobs,
+} from '@/store/gpuParametricQueue';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
@@ -317,42 +325,54 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     const scene = renderer?.getScene();
     const includeGpu = options?.includeGpuTessellated !== false;
     let gpuMeshes: MeshData[] | undefined;
-    if (includeGpu) {
-      const scopeHasRetainedGpu = scope
-        ? scope.some((id) => hasRetainedGpuParametricBlobs(id))
-        : hasRetainedGpuParametricBlobs();
-      const scopeHasFailedGpu = scope
-        ? scope.some((id) => hasFailedGpuParametricEntities(id))
-        : hasFailedGpuParametricEntities();
+    const assertGpuReady = () => {
+      if (scope ? scope.some((id) => hasPendingGpuParametricBlobs(id)) : hasPendingGpuParametricBlobs()) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is still draining and unavailable for export');
+      }
+      if (scope ? scope.some((id) => hasFailedGpuParametricEntities(id)) : hasFailedGpuParametricEntities()) {
+        throw new GeometryUnavailableError('GPU-tessellated geometry is incomplete for export (one or more elements failed GPU tessellation)');
+      }
+    };
+    const snapshotGpuState = () => {
       const indices = modelIndices(getViewerState().models);
       const scopeIndices = scope
         ? new Set(scope.map((id) => indices.get(id)).filter((idx): idx is number => idx !== undefined))
         : undefined;
-      const allBatches = scene?.getGpuTessellatedBatches?.() ?? [];
-      const scopeHasSceneBatches = scopeIndices
-        ? allBatches.some((b) => {
-            const idx = b.modelIndices?.[0];
-            return idx !== undefined && scopeIndices.has(idx);
-          })
-        : Boolean(scene?.hasGpuTessellatedBatches?.() && allBatches.length > 0);
-      const scopeHasPendingGpu = scope
-        ? scope.some((id) => hasPendingGpuParametricBlobs(id))
-        : hasPendingGpuParametricBlobs();
-      if (scopeHasPendingGpu) {
-        throw new GeometryUnavailableError('GPU-tessellated geometry is still draining and unavailable for export');
-      }
-      if (scopeHasFailedGpu) {
-        throw new GeometryUnavailableError('GPU-tessellated geometry is incomplete for export (one or more elements failed GPU tessellation)');
-      }
+      const allBatches = [...(scene?.getGpuTessellatedBatches?.() ?? [])];
+      const batches = scopeIndices
+        ? allBatches.filter((b) => { const idx = b.modelIndices?.[0]; return idx !== undefined && scopeIndices.has(idx); })
+        : allBatches;
+      const rev = scope
+        ? scope.map((id) => `${gpuParametricModelGeneration(id)}:${gpuParametricRevision(id)}`).join(',')
+        : String(gpuParametricGlobalRevision());
+      return { scopeIndices, allBatches, batches, gen: gpuParametricGeneration(), rev };
+    };
+    const assertGpuSnapshotCurrent = (snap: ReturnType<typeof snapshotGpuState>) => {
+      assertGpuReady();
+      const after = snapshotGpuState();
+      const changed = after.gen !== snap.gen || after.rev !== snap.rev
+        || after.batches.length !== snap.batches.length
+        || after.batches.some((b, i) => b !== snap.batches[i]);
+      if (changed) throw new GeometryUnavailableError('GPU-tessellated geometry changed during export readback');
+    };
+    let gpuSnap: ReturnType<typeof snapshotGpuState> | null = null;
+    if (includeGpu) {
+      assertGpuReady();
+      const snap = snapshotGpuState();
+      gpuSnap = snap;
+      const scopeHasRetainedGpu = scope ? scope.some((id) => hasRetainedGpuParametricBlobs(id)) : hasRetainedGpuParametricBlobs();
+      const scopeHasSceneBatches = snap.scopeIndices ? snap.batches.length > 0 : Boolean(scene?.hasGpuTessellatedBatches?.() && snap.allBatches.length > 0);
       if (scopeHasSceneBatches || scopeHasRetainedGpu) {
         const device = renderer?.getGPUDevice();
         if (!device || !scopeHasSceneBatches || !scene?.getGpuTessellatedBatches) {
           throw new GeometryUnavailableError('GPU-tessellated geometry is unavailable for readback (WebGPU device lost or recovering)');
         }
-        if (!scopeIndices || scopeIndices.size > 0) {
+        if (!snap.scopeIndices || snap.scopeIndices.size > 0) {
           const { readbackGpuBatchesAsMeshData } = await import('@ifc-lite/renderer/gpu-tessellation');
           if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-          gpuMeshes = await readbackGpuBatchesAsMeshData(device, allBatches, scopeIndices ? { modelIndices: scopeIndices } : {});
+          gpuMeshes = await readbackGpuBatchesAsMeshData(device, snap.allBatches, snap.scopeIndices ? { modelIndices: snap.scopeIndices } : {});
+          if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+          assertGpuSnapshotCurrent(snap);
         }
       }
     }
@@ -360,7 +380,10 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope, gpuMeshes });
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    return await run({ prepared: await prepareReleasedExport(getViewerState(), scene, scope), scope, gpuMeshes });
+    const prepared = await prepareReleasedExport(getViewerState(), scene, scope);
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+    if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
+    return await run({ prepared, scope, gpuMeshes });
   } finally {
     finish();
   }

@@ -114,22 +114,33 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
 ): void {
   const runSlice = (slice: readonly T[]): void => {
     if (slice.length === 0) return;
-    const packed = pack(slice);
+    let packed: P;
+    try {
+      packed = pack(slice);
+    } catch (err) {
+      console.warn(`[useGpuParametricDrain] ${kindLabel} GPU pack failed:`, err);
+      for (const item of slice) outFallbackIds.push(item.entityId);
+      return;
+    }
     if (packed.count > 0 && exceedsStorageLimit(packed, limits.maxStorageBytes) && slice.length > 1) {
       const mid = Math.ceil(slice.length / 2);
       runSlice(slice.slice(0, mid));
       runSlice(slice.slice(mid));
       return;
     }
-    const rejectedSet = packed.fallbackIndices.length > 0 ? new Set(packed.fallbackIndices) : null;
-    if (packed.fallbackIndices.length > 0) {
+    const recordRejected = () => {
+      if (packed.fallbackIndices.length === 0) return;
       console.warn(`[useGpuParametricDrain] ${packed.fallbackIndices.length} ${kindLabel} item(s) rejected by GPU packer`);
       for (const idx of packed.fallbackIndices) {
         const item = slice[idx];
         if (item) outFallbackIds.push(item.entityId);
       }
+    };
+    if (packed.count === 0) {
+      recordRejected();
+      return;
     }
-    if (packed.count === 0) return;
+    const rejectedSet = packed.fallbackIndices.length > 0 ? new Set(packed.fallbackIndices) : null;
     try {
       const submittedIds: number[] = [];
       for (let i = 0; i < slice.length; i++) {
@@ -137,6 +148,7 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
       }
       outHandles.push(dispatch(packed));
       outHandleEntityIds.push(submittedIds);
+      recordRejected();
     } catch (err) {
       if (slice.length > 1) {
         const mid = Math.ceil(slice.length / 2);
@@ -144,18 +156,15 @@ function dispatchKindWithSplit<T extends { readonly entityId: number }, P extend
         runSlice(slice.slice(mid));
         return;
       }
+      recordRejected();
       console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch threw:`, err);
-      const only = slice[0];
-      if (only) outFallbackIds.push(only.entityId);
+      for (let i = 0; i < slice.length; i++) {
+        if (!rejectedSet?.has(i)) outFallbackIds.push(slice[i]!.entityId);
+      }
     }
   };
   for (const chunk of chunkByByteBudget(items, estimateBytes, limits)) {
-    try {
-      runSlice(chunk);
-    } catch (err) {
-      console.warn(`[useGpuParametricDrain] ${kindLabel} GPU dispatch chunk failed:`, err);
-      for (const item of chunk) outFallbackIds.push(item.entityId);
-    }
+    runSlice(chunk);
   }
 }
 

@@ -134,4 +134,67 @@ describe('gpu-parametric-dispatch', () => {
     assert.deepEqual(result.handles, []);
     assert.deepEqual(result.fallbackEntityIds, [42], 'packer rejection surfaces entityId rather than reading as success');
   });
+
+  it('falls back only the failing half when a split chunk dispatches half 1 and half 2 throws in pack', () => {
+    const fakeHandle = (): GpuDispatchHandle => ({
+      result: {
+        vertexBuffer: { destroy() {} } as unknown as GPUBuffer,
+        indexBuffer: { destroy() {} } as unknown as GPUBuffer,
+        vertexCount: 3,
+        indexCount: 3,
+        spans: [],
+        fallbackIndices: [],
+        gpuTimeMs: null,
+        destroy() {},
+      },
+      fallbackBuffer: null,
+      ready: Promise.resolve(null),
+      gpuTimePromise: Promise.resolve(null),
+    });
+    const bucket: DecodedGpuParametricBucket = {
+      colorKey: '255_255_255_255',
+      color: [1, 1, 1, 1],
+      parametric: [1, 2, 3, 4].map((entityId) => ({
+        entityId,
+        kind: 0,
+        depth: 1,
+        params: [1, 1, 0, 0, 0, 0, 0, 0] as [number, number, number, number, number, number, number, number],
+        transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as [number, number, number, number, number, number, number, number, number, number, number, number],
+      })),
+      arbitrary: [],
+      sweptDisk: [],
+      revolved: [],
+      surfaceSweep: [],
+    };
+    const result = dispatchColorBucket(
+      bucket,
+      {
+        packParametricExtrusions: (slice) => {
+          if (slice.length === 4) {
+            return { count: 4, totalVertices: 4000, totalIndices: 4000, fallbackIndices: [] } as never;
+          }
+          if (slice[0]!.entityId === 3) {
+            throw new Error('simulated pack failure on second half');
+          }
+          return { count: slice.length, totalVertices: 10, totalIndices: 12, fallbackIndices: [] } as never;
+        },
+        packArbitraryExtrusions: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packSweptDisks: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packRevolvedSolids: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+        packSurfaceCurveSweeps: () => ({ count: 0, totalVertices: 0, totalIndices: 0, fallbackIndices: [] } as never),
+      },
+      {
+        dispatchParametricExtrusions: () => fakeHandle(),
+        dispatchArbitraryExtrusions: () => fakeHandle(),
+        dispatchSweptDisks: () => fakeHandle(),
+        dispatchRevolvedSolids: () => fakeHandle(),
+        dispatchSurfaceCurveSweeps: () => fakeHandle(),
+      },
+      { maxStorageBytes: 60_000, maxItems: 100 },
+    );
+
+    assert.equal(result.handles.length, 1, 'first split half stays dispatched on GPU');
+    assert.deepEqual(result.handleEntityIds, [[1, 2]]);
+    assert.deepEqual(result.fallbackEntityIds, [3, 4], 'already-dispatched first half must never be sent to CPU fallback');
+  });
 });

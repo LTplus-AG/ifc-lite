@@ -380,4 +380,168 @@ describe('gpuParametricQueue', () => {
     assert.ok(getGpuParametricFailedEntityIds('m1')?.has(88));
     dispose5();
   });
+
+  it('prevents stale CPU fallback completion from decrementing a replacement load with the same modelId', async (t) => {
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial, true));
+    discardGpuParametricBlobs();
+
+    // Unit-level generation fence on markGpuParametricInFlight.
+    const gen0 = gpuParametricGeneration();
+    const mGen0 = gpuParametricModelGeneration('reused');
+    markGpuParametricInFlight('reused', 1, gen0, mGen0);
+    discardGpuParametricBlobs('reused');
+    const mGen1 = gpuParametricModelGeneration('reused');
+    assert.ok(mGen1 > mGen0);
+    markGpuParametricInFlight('reused', 1, gen0, mGen1);
+    markGpuParametricInFlight('reused', -1, gen0, mGen0);
+    assert.equal(hasPendingGpuParametricBlobs('reused'), true, 'stale model-generation decrement must not consume replacement load in-flight count');
+    markGpuParametricInFlight('reused', -1, gen0, mGen1);
+    assert.equal(hasPendingGpuParametricBlobs('reused'), false);
+
+    // End-to-end: start a CPU fallback remesh waiting on `loading: true` (no ifcDataStore yet), remove & reuse `m1`, then finish waiting.
+    discardGpuParametricBlobs();
+    const loadingModel = { ...fixtureModel('m1'), ifcDataStore: undefined as never };
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(loadingModel), loading: true });
+    const realIfgp = new ArrayBuffer(12 + 124 + 40);
+    const dv = new DataView(realIfgp);
+    dv.setUint32(0, 0x5047_4649, true);
+    dv.setUint32(4, 1, true);
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12 + 4, 77, true);
+    dv.setUint32(12 + 120, 40, true);
+    enqueueGpuParametricBlobs('m1', [realIfgp], gpuParametricGeneration());
+    const fakeDevice = { limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 } };
+    const params: MutableRefObject<GpuParametricDrainParams> = {
+      current: {
+        rendererRef: {
+          current: {
+            getGPUDevice: () => fakeDevice,
+            getPipeline: () => ({}),
+            isGpuTessellationEnabled: () => true,
+            getGpuTessellator: () => Promise.resolve(null),
+            getScene: () => ({ getBounds: () => null }),
+            requestRender: () => {},
+          } as unknown as Renderer,
+        },
+        isInitialized: true,
+        gpuRecoveryEpoch: 0,
+        modelIdToIndex: new Map([['m1', 0]]),
+        modelIdToOffset: new Map([['m1', 0]]),
+        cameraFittedRef: { current: false },
+        cameraSnapshotRef: { current: null },
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } } },
+        lastFitPolicyKindRef: { current: null },
+      },
+    };
+    const sched: MutableRefObject<(() => void) | null> = { current: null };
+    const dispose = subscribeGpuParametricDrain(params, sched);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(hasPendingGpuParametricBlobs('m1'), true, 'old fallback remesh is waiting in flight');
+
+    // Remove old m1 and start replacement m1 with its own in-flight work.
+    discardGpuParametricBlobs('m1');
+    const replacementGen = gpuParametricGeneration();
+    const replacementModelGen = gpuParametricModelGeneration('m1');
+    markGpuParametricInFlight('m1', 1, replacementGen, replacementModelGen);
+
+    // Let the old waiting fallback remesh wake and exit its finally block.
+    useViewerStore.setState({ ...useViewerStore.getState(), loading: false });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(hasPendingGpuParametricBlobs('m1'), true, 'stale fallback finally must not clear replacement m1 in-flight count');
+    markGpuParametricInFlight('m1', -1, replacementGen, replacementModelGen);
+    assert.equal(hasPendingGpuParametricBlobs('m1'), false);
+    dispose();
+  });
+
+  it('fails closed in withReleasedExportGeometry when new GPU blobs arrive or drain mid-readback', async (t) => {
+    const initial = useViewerStore.getState();
+    const prevBufferUsage = (globalThis as Record<string, unknown>).GPUBufferUsage;
+    const prevMapMode = (globalThis as Record<string, unknown>).GPUMapMode;
+    (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 8, MAP_READ: 1 };
+    (globalThis as Record<string, unknown>).GPUMapMode = { READ: 1 };
+    t.after(() => {
+      useViewerStore.setState(initial, true);
+      setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
+      if (prevBufferUsage === undefined) delete (globalThis as Record<string, unknown>).GPUBufferUsage;
+      else (globalThis as Record<string, unknown>).GPUBufferUsage = prevBufferUsage;
+      if (prevMapMode === undefined) delete (globalThis as Record<string, unknown>).GPUMapMode;
+      else (globalThis as Record<string, unknown>).GPUMapMode = prevMapMode;
+    });
+
+    discardGpuParametricBlobs();
+    useViewerStore.setState(fixtureModels(fixtureModel('gpuA')));
+    const vertexData = new Float32Array(21); // 3 vertices * 7 words
+    vertexData[7] = 1; vertexData[15] = 1;
+    const indexData = new Uint32Array([0, 1, 2]);
+    const sceneBatches: Array<Record<string, unknown>> = [{
+      color: [1, 1, 1, 1],
+      expressIds: [1],
+      modelIndices: [0],
+      indexCount: 3,
+      vertexBuffer: { size: vertexData.byteLength },
+      indexBuffer: { size: indexData.byteLength },
+    }];
+    let onMapStart: (() => void) | null = null;
+    const fakeDevice = {
+      createBuffer: ({ size }: { size: number }) => {
+        const bytes = size === vertexData.byteLength ? vertexData.buffer : indexData.buffer;
+        return {
+          mapAsync: async () => {
+            if (onMapStart) {
+              const fn = onMapStart;
+              onMapStart = null;
+              fn();
+            }
+          },
+          getMappedRange: () => bytes,
+          unmap: () => {},
+          destroy: () => {},
+        };
+      },
+      createCommandEncoder: () => ({
+        copyBufferToBuffer: () => {},
+        finish: () => ({}),
+      }),
+      queue: { submit: () => {} },
+    };
+    const fakeScene = {
+      hasGpuTessellatedBatches: () => sceneBatches.length > 0,
+      getGpuTessellatedBatches: () => sceneBatches,
+    };
+    setGlobalRendererRef({
+      current: { getScene: () => fakeScene, getGPUDevice: () => fakeDevice } as unknown as Renderer,
+    } as RefObject<Renderer | null>);
+
+    // Case 1: a second IFGP blob arrives while async GPU readback is running (still pending at completion).
+    onMapStart = () => {
+      enqueueGpuParametricBlobs('gpuA', [new ArrayBuffer(12)], gpuParametricGeneration());
+    };
+    await assert.rejects(
+      () => withReleasedExportGeometry(() => 'stale-export', ['gpuA']),
+      GeometryUnavailableError,
+      'blob arriving during async GPU readback must fail closed',
+    );
+    discardGpuParametricBlobs('gpuA');
+
+    // Case 2: a second IFGP blob arrives AND drains a new scene batch during async GPU readback.
+    onMapStart = () => {
+      enqueueGpuParametricBlobs('gpuA', [new ArrayBuffer(12)], gpuParametricGeneration());
+      takePendingGpuParametricBlobs();
+      sceneBatches.push({
+        color: [1, 1, 1, 1],
+        expressIds: [2],
+        modelIndices: [0],
+        indexCount: 3,
+        vertexBuffer: { size: vertexData.byteLength },
+        indexBuffer: { size: indexData.byteLength },
+      });
+      noteGpuParametricDrained('gpuA', [2]);
+    };
+    await assert.rejects(
+      () => withReleasedExportGeometry(() => 'stale-partial-export', ['gpuA']),
+      GeometryUnavailableError,
+      'batch added during async GPU readback must fail closed instead of returning partial snapshot',
+    );
+  });
 });

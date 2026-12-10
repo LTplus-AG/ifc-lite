@@ -135,7 +135,7 @@ function triggerCpuFallbackRemesh(
       console.warn(`[useGpuParametricDrain] CPU fallback remesh for ${modelId} did not apply (${outcome.status})`);
     }
   };
-  markGpuParametricInFlight(modelId, 1);
+  markGpuParametricInFlight(modelId, 1, genAtStart, modelGenAtStart);
   const startOrWait = async () => {
     try {
       const state = useViewerStore.getState();
@@ -153,7 +153,7 @@ function triggerCpuFallbackRemesh(
     } catch (err) {
       console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
     } finally {
-      markGpuParametricInFlight(modelId, -1);
+      markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
       if (isStillCurrent()) noteGpuParametricDrained(modelId);
     }
   };
@@ -247,7 +247,7 @@ export function subscribeGpuParametricDrain(
             }
             continue;
           }
-          markGpuParametricInFlight(item.modelId, 1);
+          markGpuParametricInFlight(item.modelId, 1, genAtStart, item.modelGeneration);
           const adoptedIds: number[] = [];
           const failedIds: number[] = [];
           try {
@@ -317,7 +317,7 @@ export function subscribeGpuParametricDrain(
           } catch (err) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
           } finally {
-            markGpuParametricInFlight(item.modelId, -1);
+            markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
             if (!disposed && genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId)) {
               if (failedIds.length > 0) {
                 noteGpuParametricFailed(item.modelId, failedIds);

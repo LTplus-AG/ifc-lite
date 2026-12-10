@@ -9,10 +9,11 @@ use super::core::{
     UnboundedStreamScannerCore, MAX_PLACEMENT_HOPS, MAX_SHARED_PLACEMENTS, PROD_STRIDE,
 };
 use super::parse::{
-    parse_opt_ref_at, parse_vec3_body, trim_step_trivia, unquoted_attr_slice, RefAttr,
-    IDENTITY_AFFINE,
+    parse_opt_ref, parse_opt_ref_at, parse_vec3_body, top_level_attr, trim_step_trivia,
+    unquoted_attr_slice, RefAttr, IDENTITY_AFFINE,
 };
 use super::wire::*;
+use ifc_lite_core::IfcType;
 use ifc_lite_geometry::placement::Axis2Placement;
 
 const AXIS_FLAG_PLANAR: u32 = 1;
@@ -45,25 +46,58 @@ fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
 
 /// Body representation tier matching `Select::Meshed`:
 /// `0` = non-body, `1` = primary direct `Body`, `2` = primary `Body` `MappedRepresentation`,
-/// `3` = `Body-FallBack` or unnamed legacy body representation.
+/// `3` = `Body-FallBack` or legacy body representation.
 #[inline(never)]
 pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
-    if let Some(raw) = unquoted_attr_slice(body, 1) {
-        let t = trim_step_trivia(raw);
-        if !t.is_empty() {
-            if eq_ascii_lower(t, b"body") {
-                if let Some(rt) = unquoted_attr_slice(body, 2) {
-                    if trim_step_trivia(rt) == b"MappedRepresentation" { return 2; }
-                }
-                return 1;
-            }
-            return if eq_ascii_lower(t, b"body-fallback") { 3 } else { 0 };
-        }
+    let id = unquoted_attr_slice(body, 1).map(trim_step_trivia).unwrap_or(b"");
+    let raw_ty = unquoted_attr_slice(body, 2).map(trim_step_trivia).unwrap_or(b"");
+    let eff_ty = if !raw_ty.is_empty() {
+        raw_ty
+    } else if eq_ascii_lower(id, b"body") || eq_ascii_lower(id, b"body-fallback") {
+        b"Body"
+    } else if eq_ascii_lower(id, b"surface") {
+        b"Surface"
+    } else {
+        id
+    };
+    if eff_ty.is_empty() || !in_pipe_list(BODY_REP_PIPE, eff_ty) { return 0; }
+    if eq_ascii_lower(id, b"body") {
+        return if eff_ty == b"MappedRepresentation" { 2 } else { 1 };
     }
-    match unquoted_attr_slice(body, 2).map(trim_step_trivia) {
-        Some(t) if !t.is_empty() => if in_pipe_list(BODY_REP_PIPE, t) { 3 } else { 0 },
-        _ => 3,
+    if eq_ascii_lower(id, b"body-fallback") { return 3; }
+    if eq_ascii_lower(id, b"clearance") || eq_ascii_lower(id, b"box") || eq_ascii_lower(id, b"reference") {
+        return 0;
     }
+    if eq_ascii_lower(id, b"axis") || eq_ascii_lower(id, b"footprint") || eq_ascii_lower(id, b"lighting")
+        || eq_ascii_lower(id, b"annotation") || eq_ascii_lower(id, b"profile") || eq_ascii_lower(id, b"cog")
+    {
+        return if !raw_ty.is_empty() && raw_ty != b"MappedRepresentation" && in_pipe_list(BODY_REP_PIPE, raw_ty) { 3 } else { 0 };
+    }
+    3
+}
+
+/// Whether `ty` is drawable under `tiers::Tiers::predict` (`IfcMappedItem`, builtin processor, or member face).
+#[inline(never)]
+pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
+    matches!(
+        ty,
+        IfcType::IfcMappedItem
+            | IfcType::IfcExtrudedAreaSolid | IfcType::IfcExtrudedAreaSolidTapered
+            | IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork
+            | IfcType::IfcPolygonalFaceSet | IfcType::IfcFacetedBrep | IfcType::IfcFacetedBrepWithVoids
+            | IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult
+            | IfcType::IfcSweptDiskSolid | IfcType::IfcRevolvedAreaSolid
+            | IfcType::IfcSurfaceCurveSweptAreaSolid | IfcType::IfcFixedReferenceSweptAreaSolid
+            | IfcType::IfcSectionedSolidHorizontal | IfcType::IfcAdvancedBrep | IfcType::IfcAdvancedBrepWithVoids
+            | IfcType::IfcBSplineSurfaceWithKnots | IfcType::IfcRationalBSplineSurfaceWithKnots
+            | IfcType::IfcShellBasedSurfaceModel | IfcType::IfcFaceBasedSurfaceModel
+            | IfcType::IfcBlock | IfcType::IfcSphere | IfcType::IfcCsgSolid
+            | IfcType::IfcAlignment | IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge
+            | IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcSurfaceOfLinearExtrusion
+            | IfcType::IfcCurveBoundedPlane | IfcType::IfcRectangularTrimmedSurface | IfcType::IfcCurveBoundedSurface
+            | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
+            | IfcType::IfcClosedShell | IfcType::IfcOpenShell
+    )
 }
 
 /// Build an orthonormal 3x4 affine matrix via the canonical [`Axis2Placement::matrix`] frame.
@@ -158,10 +192,13 @@ impl UnboundedStreamScannerCore {
             RefAttr::Valid(p) => p,
             _ => { self.put_axis(id, 0, 0, 0, flags | AXIS_FLAG_REFUSED); return; }
         };
-        let mut opt_dir = |slot| match parse_opt_ref_at(body, slot) {
-            RefAttr::Valid(r) => r,
-            RefAttr::Absent => 0,
-            RefAttr::Refused => { flags |= AXIS_FLAG_REFUSED; 0 }
+        let mut opt_dir = |slot| match top_level_attr(body, slot) {
+            Some(tok) => match parse_opt_ref(tok) {
+                RefAttr::Valid(r) => r,
+                RefAttr::Absent => 0,
+                RefAttr::Refused => { flags |= AXIS_FLAG_REFUSED; 0 }
+            },
+            None => { flags |= AXIS_FLAG_REFUSED; 0 }
         };
         let (ax, rd) = if planar { (0, opt_dir(1)) } else { (opt_dir(1), opt_dir(2)) };
         self.put_axis(id, pt, ax, rd, flags);
@@ -169,14 +206,17 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    pub(super) fn push_pending_spatial_place(&mut self, pid: u32) {
-        if self.v(V_SPATIAL_PLACE_IDS).len() < 16_384 {
-            self.v_push(V_SPATIAL_PLACE_IDS, pid);
+    pub(super) fn push_pending_spatial_place(&mut self, pid: u32, out: &mut ChunkOutput) {
+        if self.is_shared_settled(pid) || self.m_get(M_PENDING_PLACE, pid).is_some() { return; }
+        if self.m(M_PENDING_PLACE).len() < 16_384 {
+            self.m_put(M_PENDING_PLACE, pid, 1);
+        } else if self.record_omitted_shared_placement(pid) {
+            out.truncated_record_count += 1;
         }
     }
 
     #[inline(never)]
-    pub(super) fn capture_local_placement(&mut self, id: u32) {
+    pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput) {
         let body = self.rec_body.as_slice();
         let parent = match parse_opt_ref_at(body, 0) {
             RefAttr::Valid(p) => p,
@@ -189,7 +229,7 @@ impl UnboundedStreamScannerCore {
         };
         self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, parent, rel);
         if parent == 0 {
-            if self.m_get(M_SHARED_PLACE, id).is_none() { self.push_pending_spatial_place(id); }
+            self.push_pending_spatial_place(id, out);
             self.place_dirty = true;
         } else if self.has_unresolved_promote || self.m_get(M_SHARED_PLACE, parent).is_none() {
             self.place_dirty = true;
@@ -229,6 +269,14 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
+    fn is_known_non_drawable(&self, id: u32) -> bool {
+        self.m_get(M_POINT_SPANS, id).is_some()
+            || self.m_get(M_DIR_SPANS, id).is_some()
+            || self.m_get(M_AXES, id).is_some()
+            || self.m_get(M_NON_DRAWABLE, id).is_some()
+    }
+
+    #[inline(never)]
     fn resolve_rep_map_id(&self, prod_rep_id: u32) -> u32 {
         let Some((rs, re)) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id) else { return 0; };
         let Some(reps) = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize) else { return 0; };
@@ -237,13 +285,14 @@ impl UnboundedStreamScannerCore {
             let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else { continue; };
             let tier = raw_s >> REP_TIER_SHIFT;
             if tier == 0 || tier > best_tier { continue; }
+            let is = (raw_s & REP_OFFSET_MASK) as usize;
+            let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize) else { continue; };
+            if items.is_empty() { continue; }
+            if items.len() <= 16 && items.iter().all(|&item| self.is_known_non_drawable(item)) { continue; }
             if tier < best_tier { best_tier = tier; best_map = 0; }
             if best_map != 0 { continue; }
-            let is = (raw_s & REP_OFFSET_MASK) as usize;
-            if let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize) {
-                for &item in items {
-                    if let Some(rm) = self.m_get(M_MAPPED_ITEMS, item) { best_map = rm; break; }
-                }
+            for &item in items {
+                if let Some(rm) = self.m_get(M_MAPPED_ITEMS, item) { best_map = rm; break; }
             }
         }
         best_map
@@ -258,7 +307,7 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn is_shared_settled(&self, pid: u32) -> bool {
+    pub(super) fn is_shared_settled(&self, pid: u32) -> bool {
         self.m_get(M_SHARED_PLACE, pid).is_some() || self.m_get(M_OMITTED_SHARED, pid).is_some()
     }
 
@@ -275,8 +324,8 @@ impl UnboundedStreamScannerCore {
         }
         let mut promote = std::mem::take(self.vm(V_SCRATCH_REFS));
         promote.clear();
-        extend_u32(&mut promote, self.v(V_SPATIAL_PLACE_IDS));
-        self.v_clear(V_SPATIAL_PLACE_IDS);
+        map_keys_ge(self.m(M_PENDING_PLACE), 1, &mut promote);
+        self.m_clear(M_PENDING_PLACE);
         map_keys_ge(self.m(M_CONTAIN), 2, &mut promote);
         self.m_clear(M_CONTAIN);
         sort_u32(&mut promote);
@@ -287,11 +336,11 @@ impl UnboundedStreamScannerCore {
             prev_pid = pid;
             if self.is_shared_settled(pid) { continue; }
             let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) else {
-                self.push_pending_spatial_place(pid);
+                self.push_pending_spatial_place(pid, out);
                 continue;
             };
             if !self.local_affine_for_axis(axis_id, &mut mat) {
-                self.push_pending_spatial_place(pid);
+                self.push_pending_spatial_place(pid, out);
                 continue;
             }
             let res = self.insert_shared_placement(pid, parent, &mat);
@@ -304,7 +353,7 @@ impl UnboundedStreamScannerCore {
         }
         promote.clear();
         *self.vm(V_SCRATCH_REFS) = promote;
-        self.has_unresolved_promote = !self.v(V_SPATIAL_PLACE_IDS).is_empty();
+        self.has_unresolved_promote = !self.m(M_PENDING_PLACE).is_empty();
     }
 
     #[inline(never)]

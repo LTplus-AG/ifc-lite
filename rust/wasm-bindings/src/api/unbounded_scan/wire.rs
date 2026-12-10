@@ -52,24 +52,25 @@ pub const M_SHAPE_REPS: usize = 6;
 pub const M_MAPPED_ITEMS: usize = 7;
 pub const M_CONTAIN: usize = 8;
 pub const M_OMITTED_SHARED: usize = 9;
-pub const MAP_COUNT: usize = 10;
+pub const M_PENDING_PLACE: usize = 10;
+pub const M_NON_DRAWABLE: usize = 11;
+pub const MAP_COUNT: usize = 12;
 
 pub const V_SHARED_PARENTS: usize = 0;
 pub const V_POINT_PAIRS: usize = 1;
 pub const V_DIR_PAIRS: usize = 2;
 pub const V_AXIS_QUADS: usize = 3;
 pub const V_PLACE_PAIRS: usize = 4;
-pub const V_SPATIAL_PLACE_IDS: usize = 5;
-pub const V_PROD_SHAPE_REPS: usize = 6;
-pub const V_PROD_SHAPE_PAIRS: usize = 7;
-pub const V_SHAPE_REP_ITEMS: usize = 8;
-pub const V_SHAPE_REP_PAIRS: usize = 9;
-pub const V_PRODUCTS: usize = 10;
-pub const V_SCRATCH_REFS: usize = 11;
-pub const V_REL_TARGETS: usize = 12;
-pub const V_REL_RELATING: usize = 13;
-pub const V_CONTAIN_IDS: usize = 14;
-pub const VEC_COUNT: usize = 15;
+pub const V_PROD_SHAPE_REPS: usize = 5;
+pub const V_PROD_SHAPE_PAIRS: usize = 6;
+pub const V_SHAPE_REP_ITEMS: usize = 7;
+pub const V_SHAPE_REP_PAIRS: usize = 8;
+pub const V_PRODUCTS: usize = 9;
+pub const V_SCRATCH_REFS: usize = 10;
+pub const V_REL_TARGETS: usize = 11;
+pub const V_REL_RELATING: usize = 12;
+pub const V_CONTAIN_IDS: usize = 13;
+pub const VEC_COUNT: usize = 14;
 
 pub const COL_BLOCK_MIN_IDS: usize = 0;
 #[cfg(test)]

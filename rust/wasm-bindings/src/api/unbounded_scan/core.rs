@@ -382,10 +382,11 @@ impl UnboundedStreamScannerCore {
         }
         for (m, v1, v2) in [
             (M_AXES, V_AXIS_QUADS, usize::MAX),
-            (M_PLACEMENTS, V_PLACE_PAIRS, V_SPATIAL_PLACE_IDS),
+            (M_PLACEMENTS, V_PLACE_PAIRS, usize::MAX),
             (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
             (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
             (M_MAPPED_ITEMS, usize::MAX, usize::MAX),
+            (M_NON_DRAWABLE, usize::MAX, usize::MAX),
         ] {
             self.maybe_clear_table(m, v1, v2);
         }

@@ -760,3 +760,126 @@ fn handles_forward_placements_canonical_ids_body_tiers_and_chunk_rel_caps() {
     assert_eq!(o_t.col(COL_PROP_KEYS).len(), 1_048_576);
     assert_eq!(o_t.truncated_record_count, 1, "single record exceeding both span and edge cap must count once, not twice");
 }
+
+#[test]
+fn guards_pending_place_caps_eviction_surrogates_facility_part_body_eligibility_and_truncated_axes() {
+    // 23. (#13169) 16,385 distinct root placements in one chunk fill the 16,384 pending queue cap
+    //     and report the dropped 16,385th placement via truncated_record_count (while duplicates do not charge the cap).
+    let mut roots_ifc = String::from("DATA;\n#1=IFCCARTESIANPOINT((1.,2.,3.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n");
+    for i in 10..16_395u32 {
+        roots_ifc.push_str(&format!("#{i}=IFCLOCALPLACEMENT($,#2);\n"));
+    }
+    // Duplicate storey references to an already-queued placement must not consume queue capacity.
+    roots_ifc.push_str("#90000=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'Dup',$,$,#10,$,$,.ELEMENT.,0.);\n");
+    roots_ifc.push_str("ENDSEC;\n");
+    let mut s_roots = UnboundedStreamScanner::new(false);
+    let o_roots = s_roots.process_chunk_internal(roots_ifc.as_bytes(), 0, true);
+    assert_eq!(o_roots.col(COL_SHARED_PLACE_IDS).len(), 16_384);
+    assert_eq!(o_roots.truncated_record_count, 1, "16,385th distinct pending root placement must report truncation");
+
+    // 24. (#13169) Pending spatial placement IDs survive unrelated M_PLACEMENTS eviction across chunks.
+    let mut s_evict = UnboundedStreamScanner::new(true);
+    let id_mat = [1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    s_evict.seed_shared_placements(&[1], &[0], &id_mat);
+    let mut ch1 = String::from(
+        "#2=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #3=IFCAXIS2PLACEMENT3D(#2,$,$);\n\
+         #50=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'L1',$,$,#90000,$,$,.ELEMENT.,0.);\n",
+    );
+    for i in 1000..17_390u32 {
+        ch1.push_str(&format!("#{i}=IFCLOCALPLACEMENT(#1,#3);\n"));
+    }
+    let o_ev1 = s_evict.process_chunk_internal(ch1.as_bytes(), 0, false);
+    assert!(o_ev1.col(COL_SHARED_PLACE_IDS).is_empty(), "#90000 not yet defined in chunk 1");
+    let ch2 = "#89998=IFCCARTESIANPOINT((5.,0.,0.));\n#89999=IFCAXIS2PLACEMENT3D(#89998,$,$);\n#90000=IFCLOCALPLACEMENT(#1,#89999);\n";
+    let o_ev2 = s_evict.process_chunk_internal(ch2.as_bytes(), ch1.len() as u64, true);
+    assert_eq!(o_ev2.col(COL_SHARED_PLACE_IDS), &[90_000], "pending storey placement #90000 must survive unrelated placement-table eviction");
+
+    // 25. (#13169) Truncated \X2\ surrogate pairs must never keep a lone high surrogate (no U+FFFD).
+    let mut s_sur = UnboundedStreamScanner::new(true);
+    let mut cut_lone = String::from("\\PA\\").repeat(510); // 2,040 bytes
+    cut_lone.push_str("\\X2\\D83DDE00\\X0\\"); // cap hits at 2,048 right after D83D
+    let rec_lone = format!(
+        "#6=IFCBUILDINGSTOREY('0123456789abcdefghijkl',$,'{cut_lone}',$,$,$,$,$,.ELEMENT.,1.0);\n"
+    );
+    let mut cut_second = String::from("\\PA\\").repeat(508); // 2,032 bytes
+    cut_second.push_str("\\X2\\D83DDE00D83DDE00\\X0\\"); // first pair fits (2044), second high surrogate at 2048
+    let rec_second = format!(
+        "#7=IFCBUILDINGSTOREY('0123456789abcdefghijk2',$,'{cut_second}',$,$,$,$,$,.ELEMENT.,2.0);\n"
+    );
+    let o_sur = s_sur.process_chunk_internal(format!("{rec_lone}{rec_second}").as_bytes(), 0, true);
+    assert_eq!(o_sur.spatial_node_names, vec!["", "\u{1F600}"], "lone high surrogate must be dropped without emitting U+FFFD, while complete pair is retained");
+    assert_eq!(o_sur.spatial_node_elevations, vec![1.0, 2.0]);
+
+    // 26. (#13169) IfcFacilityPartCommon must be emitted as a spatial summary node (K_SPATIAL_LAST).
+    let fac_ifc = "DATA;\n\
+        #51=IFCFACILITYPARTCOMMON('0123456789abcdefghijkl',$,'DeckCommon',$,$,$,$,$,.ELEMENT.,.NOTDEFINED.);\n\
+        ENDSEC;\n";
+    let mut s_fac = UnboundedStreamScanner::new(false);
+    let o_fac = s_fac.process_chunk_internal(fac_ifc.as_bytes(), 0, true);
+    assert_eq!(o_fac.col(COL_SPATIAL_NODE_IDS), &[51]);
+    assert_eq!(o_fac.spatial_node_kinds, vec![6]);
+    assert_eq!(o_fac.spatial_node_names, vec!["DeckCommon"]);
+
+    // 27. (#13169) Non-drawable direct Body (IfcCartesianPoint, IfcPolyline, or non-body RepType 'Point')
+    //     must not suppress Body-FallBack's mapped item, while an eligible direct Body preserves 0.
+    let elig_ifc = "DATA;\n\
+        #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT($,#2);\n\
+        #10=IFCPOLYLINE((#1,#1));\n\
+        #11=IFCEXTRUDEDAREASOLID(#12,#2,#13,3.0);\n\
+        #500=IFCREPRESENTATIONMAP(#2,#501);\n\
+        #40=IFCMAPPEDITEM(#500,#2);\n\
+        #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\n\
+        #101=IFCSHAPEREPRESENTATION($,'Body','Body',(#1));\n\
+        #102=IFCSHAPEREPRESENTATION($,'Body','Body',(#10));\n\
+        #103=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));\n\
+        #104=IFCSHAPEREPRESENTATION($,'Body','Point',(#11));\n\
+        #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));\n\
+        #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#102,#100));\n\
+        #203=IFCPRODUCTDEFINITIONSHAPE($,$,(#103,#100));\n\
+        #204=IFCPRODUCTDEFINITIONSHAPE($,$,(#104,#100));\n\
+        #301=IFCWALL('0123456789abcdefghijk1',$,'PointBody',$,$,#3,#201,$);\n\
+        #302=IFCWALL('0123456789abcdefghijk2',$,'PolyBody',$,$,#3,#202,$);\n\
+        #303=IFCWALL('0123456789abcdefghijk3',$,'SolidBody',$,$,#3,#203,$);\n\
+        #304=IFCWALL('0123456789abcdefghijk4',$,'PointTypeBody',$,$,#3,#204,$);\n\
+        ENDSEC;\n";
+    let mut s_elig = UnboundedStreamScanner::new(false);
+    let o_elig = s_elig.process_chunk_internal(elig_ifc.as_bytes(), 0, true);
+    assert_eq!(o_elig.col(COL_PROD_IDS), &[301, 302, 303, 304]);
+    assert_eq!(
+        o_elig.col(COL_PROD_REP_MAP_IDS),
+        &[500, 500, 0, 500],
+        "non-drawable Body (#301/#302/#304) must fall back to #500; eligible solid Body (#303) must keep 0"
+    );
+
+    // 28. (#13169) Truncated IFCAXIS2PLACEMENT3D/2D (past 16 KiB body cap) must be refused rather than
+    //     defaulting uncaptured RefDirection, while explicit $ in a complete axis still uses default direction.
+    let pad = " ".repeat(16_384);
+    let trunc_axis_ifc = format!(
+        "DATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCDIRECTION((0.,1.,0.));\n\
+         #3=IFCAXIS2PLACEMENT3D(#1,$,{pad}#2);\n\
+         #4=IFCLOCALPLACEMENT($,#3);\n\
+         #5=IFCCARTESIANPOINT((2.,0.,0.));\n\
+         #6=IFCAXIS2PLACEMENT3D(#5,$,$);\n\
+         #7=IFCLOCALPLACEMENT(#4,#6);\n\
+         #8=IFCWALL('0123456789abcdefghijk1',$,'UnderTrunc3D',$,$,#7,#99,$);\n\
+         #13=IFCAXIS2PLACEMENT2D(#1,{pad}#2);\n\
+         #14=IFCLOCALPLACEMENT($,#13);\n\
+         #15=IFCWALL('0123456789abcdefghijk2',$,'UnderTrunc2D',$,$,#14,#99,$);\n\
+         #23=IFCAXIS2PLACEMENT3D(#5,$,$);\n\
+         #24=IFCLOCALPLACEMENT($,#23);\n\
+         #25=IFCWALL('0123456789abcdefghijk3',$,'CompleteDefault',$,$,#24,#99,$);\n\
+         ENDSEC;\n"
+    );
+    let mut s_tax = UnboundedStreamScanner::new(false);
+    let o_tax = s_tax.process_chunk_internal(trunc_axis_ifc.as_bytes(), 0, true);
+    assert_eq!(o_tax.truncated_record_count, 2, "both truncated axes must report truncation");
+    assert_eq!(o_tax.col(COL_PROD_IDS), &[8, 15, 25]);
+    assert_eq!(o_tax.col(COL_PROD_UNRESOLVED_PARENT), &[4, 14, 0], "truncated 3D/2D axes must be refused while complete $ axis resolves");
+    assert_eq!(o_tax.col(COL_SHARED_PLACE_IDS), &[24], "truncated root placements #4 and #14 must not publish default-direction shared matrices");
+    assert_eq!(&o_tax.prod_world_xyz[6..9], &[2.0, 0.0, 0.0]);
+}

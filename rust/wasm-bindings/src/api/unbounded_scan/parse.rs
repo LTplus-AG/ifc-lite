@@ -119,9 +119,7 @@ pub(super) fn top_level_attr(body: &[u8], slot: usize) -> Option<&[u8]> {
         if b == b'\'' { i = skip_step_quote(body, i); continue; }
         if b == b'(' { depth += 1; }
         else if b == b')' {
-            if depth == 0 {
-                return (cur_slot == slot).then(|| trim_step_trivia(body.get(seg_start..i).unwrap_or(&[])));
-            }
+            if depth == 0 { return (cur_slot == slot).then(|| trim_step_trivia(body.get(seg_start..i).unwrap_or(&[]))); }
             depth -= 1;
         } else if b == b',' && depth == 0 {
             if cur_slot == slot { return Some(trim_step_trivia(body.get(seg_start..i).unwrap_or(&[]))); }
@@ -178,15 +176,12 @@ pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
     while let Some(next) = skip_trivia(slice, i) {
         i = next;
         let Some(&b) = slice.get(i) else { break; };
-        if b == b'\'' {
-            i = skip_step_quote(slice, i);
-        } else if b == b'#' {
+        if b == b'\'' { i = skip_step_quote(slice, i); }
+        else if b == b'#' {
             let (id, next_i) = parse_hash_digits(slice, i + 1);
             if let Some(v) = id { super::wire::push_u32(out, v); }
             i = next_i;
-        } else {
-            i += 1;
-        }
+        } else { i += 1; }
     }
 }
 
@@ -203,26 +198,44 @@ pub(super) fn unquoted_attr_slice(body: &[u8], slot: usize) -> Option<&[u8]> {
     tok.strip_prefix(b"'")?.strip_suffix(b"'")
 }
 
+fn hex_nibble(b: u8) -> Option<u32> {
+    match b {
+        b'0'..=b'9' => Some(u32::from(b - b'0')),
+        b'a'..=b'f' | b'A'..=b'F' => Some(u32::from((b | 0x20) - b'a') + 10),
+        _ => None,
+    }
+}
+
 /// Trim any STEP escape sequence cut mid-token when string capture hit `MAX_REC_STRING_BYTES`,
-/// closing any active `\X2\` / `\X4\` run with `\X0\` so `decode_ifc_string` decodes a valid prefix.
+/// closing any active `\X2\` / `\X4\` run with `\X0\` only on complete Unicode character boundaries
+/// (never keeping a lone UTF-16 high surrogate or an empty escape run).
 #[inline(never)]
 pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) {
     if str_start >= body.len() { return; }
-    let (mut i, mut safe_end, mut hex_unit, mut hex_count) = (str_start, str_start, 0usize, 0usize);
+    let (mut i, mut safe_end, mut hex_unit, mut hex_nibbles, mut hex_val, mut hex_has_char) =
+        (str_start, str_start, 0usize, 0usize, 0u32, false);
     let len = body.len();
     while let Some(&b) = body.get(i) {
-        let b1 = body.get(i + 1).copied().unwrap_or(0);
-        let b2 = body.get(i + 2).copied().unwrap_or(0);
-        let b3 = body.get(i + 3).copied().unwrap_or(0);
+        let (b1, b2, b3) = (
+            body.get(i + 1).copied().unwrap_or(0),
+            body.get(i + 2).copied().unwrap_or(0),
+            body.get(i + 3).copied().unwrap_or(0),
+        );
         if hex_unit != 0 {
             if b == b'\\' && b1 == b'X' && b2 == b'0' && b3 == b'\\' {
-                hex_unit = 0; i += 4; safe_end = i; continue;
+                hex_unit = 0; hex_has_char = false; i += 4; safe_end = i; continue;
             }
             if b == b'\\' { break; }
             i += 1;
-            if b.is_ascii_hexdigit() {
-                hex_count += 1;
-                if hex_count % hex_unit == 0 { safe_end = i; }
+            if let Some(d) = hex_nibble(b) {
+                hex_val = (hex_val << 4) | d;
+                hex_nibbles += 1;
+                if hex_nibbles == hex_unit {
+                    let u = hex_val; hex_val = 0; hex_nibbles = 0;
+                    if !(hex_unit == 4 && (0xD800..=0xDBFF).contains(&u)) {
+                        hex_has_char = true; safe_end = i;
+                    }
+                }
             }
             continue;
         }
@@ -235,8 +248,8 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
                 b'P' if b3 == b'\\' => { i += 4; safe_end = i; }
                 b'X' if b2 == b'\\' && i + 4 < len => { i += 5; safe_end = i; }
                 b'X' if b3 == b'\\' && matches!(b2, b'2' | b'4' | b'0') => {
-                    if b2 != b'0' { hex_unit = if b2 == b'2' { 4 } else { 8 }; hex_count = 0; }
-                    i += 4; safe_end = i;
+                    if b2 == b'0' { i += 4; safe_end = i; }
+                    else { hex_unit = if b2 == b'2' { 4 } else { 8 }; hex_nibbles = 0; hex_val = 0; hex_has_char = false; i += 4; }
                 }
                 _ => break,
             },
@@ -244,7 +257,7 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
         }
     }
     body.truncate(safe_end);
-    if hex_unit != 0 { body.extend_from_slice(b"\\X0\\"); }
+    if hex_unit != 0 && hex_has_char { body.extend_from_slice(b"\\X0\\"); }
 }
 
 /// Extract, apostrophe-unescape, and STEP-decode a single-quoted string at `slot`
@@ -343,10 +356,6 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
         IfcType::IfcSite => K_SPATIAL_FIRST + 1,
         IfcType::IfcBuilding => K_SPATIAL_FIRST + 2,
         IfcType::IfcBuildingStorey => K_SPATIAL_FIRST + 3,
-        IfcType::IfcFacility | IfcType::IfcBridge | IfcType::IfcRoad
-        | IfcType::IfcRailway | IfcType::IfcMarineFacility => K_SPATIAL_FIRST + 4,
-        IfcType::IfcFacilityPart | IfcType::IfcBridgePart | IfcType::IfcRoadPart
-        | IfcType::IfcRailwayPart | IfcType::IfcMarinePart => K_SPATIAL_LAST,
         IfcType::IfcCartesianPointList3D | IfcType::IfcCartesianPointList2D
         | IfcType::IfcTriangulatedFaceSet | IfcType::IfcPolygonalFaceSet | IfcType::IfcPolyLoop
         | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
@@ -365,6 +374,8 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
         IfcType::IfcProductDefinitionShape => K_PROD_SHAPE,
         IfcType::IfcUnitAssignment => K_UNIT_ASSIGN,
         IfcType::IfcOpeningElement => K_OPENING,
+        _ if ty.is_subtype_of(IfcType::IfcFacilityPart) => K_SPATIAL_LAST,
+        _ if ty.is_subtype_of(IfcType::IfcFacility) => K_SPATIAL_FIRST + 4,
         _ => 0,
     }
 }
@@ -382,9 +393,6 @@ pub(super) fn body_cap_for_kind(k: u8) -> usize {
 #[inline(never)]
 pub(super) fn default_rgba8_for_type(ty: IfcType) -> u32 {
     let [rf, gf, bf, af] = default_color_for_type(ty).0;
-    let r = (rf.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (gf.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (bf.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let a = (af.clamp(0.0, 1.0) * 255.0).round() as u32;
-    r | (g << 8) | (b << 16) | (a << 24)
+    let c = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u32;
+    c(rf) | (c(gf) << 8) | (c(bf) << 16) | (c(af) << 24)
 }

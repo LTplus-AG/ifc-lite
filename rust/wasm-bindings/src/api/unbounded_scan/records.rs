@@ -17,7 +17,7 @@ use super::parse::{
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
 };
-use super::placement::{body_shape_rep_tier, REP_TIER_SHIFT};
+use super::placement::{body_shape_rep_tier, is_drawable_rep_item, REP_TIER_SHIFT};
 use super::wire::*;
 use ifc_lite_core::{is_geometry_job, IfcType};
 
@@ -162,7 +162,7 @@ impl UnboundedStreamScannerCore {
             K_DIR => { self.capture_slab(true, id); return; }
             K_AXIS3D => { self.capture_axis(id, false); return; }
             K_AXIS2D => { self.capture_axis(id, true); return; }
-            K_LOCAL_PLACE => { self.capture_local_placement(id); return; }
+            K_LOCAL_PLACE => { self.capture_local_placement(id, out); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
             K_SHAPE_REP => {
@@ -190,7 +190,15 @@ impl UnboundedStreamScannerCore {
                 if sk == SPATIAL_PROJECT { return; }
             }
             K_OPENING => return,
-            _ => {}
+            _ => {
+                if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem)
+                    && !is_drawable_rep_item(&self.rec_ifc_type)
+                    && self.m(M_NON_DRAWABLE).len() < 16_384
+                {
+                    self.m_put(M_NON_DRAWABLE, id, 1);
+                    return;
+                }
+            }
         }
         let body = self.rec_body.as_slice();
         if is_geometry_job(self.rec_type_str(), body) {
@@ -228,8 +236,8 @@ impl UnboundedStreamScannerCore {
     fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) {
         if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
         else if let Some(place_id) = parse_ref_at(&self.rec_body, 5) {
-            if self.m_get(M_SHARED_PLACE, place_id).is_none() {
-                self.push_pending_spatial_place(place_id);
+            if !self.is_shared_settled(place_id) {
+                self.push_pending_spatial_place(place_id, out);
                 self.place_dirty = true;
             }
         }

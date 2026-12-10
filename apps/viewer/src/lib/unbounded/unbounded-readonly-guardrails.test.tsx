@@ -101,8 +101,8 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.match(mutationDenialMessage('unbounded-read-only'), /read-only streaming/i);
 
     const refusal = mutationRefusal('unbounded-read-only', model.id);
-    assert.equal(refusal.details?.reason, 'wrong-target');
-    assert.equal(refusal.details?.model_id, model.id);
+    assert.equal(refusal.code, 'PERMISSION_DENIED');
+    assert.deepEqual(refusal.details, { denial: 'unbounded-read-only', reason: 'disabled' });
 
     assert.equal(resolveModelId(state, model.id), null);
     assert.equal(modelWorkspaceTarget(state), null);
@@ -145,6 +145,9 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     const forcedEditState = { ...state, editEnabled: true };
     assert.deepEqual(dataMutationPermission(forcedEditState, normal.id), { allowed: false, reason: 'unbounded-read-only' });
     assert.deepEqual(mutationPermission(forcedEditState, normal.id), { allowed: false, reason: 'unbounded-read-only' });
+    const mixedRefusal = mutationRefusal('unbounded-read-only', normal.id);
+    assert.equal(mixedRefusal.code, 'PERMISSION_DENIED');
+    assert.deepEqual(mixedRefusal.details, { denial: 'unbounded-read-only', reason: 'disabled' });
     assert.equal(resolveModelId(forcedEditState, normal.id), null);
     assert.equal(modelWorkspaceTarget(forcedEditState, { modelId: normal.id }), null);
     assert.equal(resolveInstancedExportGate(normal.id, forcedEditState.models).canExport, false);

@@ -326,7 +326,8 @@ describe('extension exporters are export-registry entries (#1907, #5838)', () =>
     renderRibbon(host);
     const buttons = extensionControls() as HTMLButtonElement[];
     assert.equal(buttons.length, 1);
-    assert.equal(buttons[0].disabled, true, 'ribbon extension export button is disabled for unbounded streaming');
+    assert.equal(buttons[0].disabled, false, 'keeps ribbon button focusable/hoverable so its disabled reason tooltip stays reachable');
+    assert.equal(buttons[0].getAttribute('aria-disabled'), 'true', 'ribbon extension export button is aria-disabled for unbounded streaming');
     await act(async () => {
       buttons[0].click();
     });

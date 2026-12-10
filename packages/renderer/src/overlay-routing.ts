@@ -54,7 +54,7 @@ export const DEFAULT_GHOST_ALPHA = 0.12;
  * IDS pass/fail) and gets promoted; ghost-tier overlays are left in the
  * native transparent path (where they remain invisible, same as today).
  */
-const OVERRIDE_PROMOTION_MIN_ALPHA = 0.2;
+export const OVERRIDE_PROMOTION_MIN_ALPHA = 0.2;
 
 /**
  * Decide whether a mesh should render through the transparent pipeline.
@@ -79,7 +79,7 @@ export function shouldRouteMeshTransparent(
   // The user asked to see through it (#13179): never promote it back to opaque.
   if (userFaded?.(expressId)) return true;
   // Lens / Pset override above the ghost threshold → promote to opaque,
-  // the only draws the colour table paints (#6076).
+  // where the colour table paints it (#6076).
   if (colorOverrides != null) {
     const override = colorOverrides.get(expressId);
     if (override != null && override[3] >= OVERRIDE_PROMOTION_MIN_ALPHA) return false;

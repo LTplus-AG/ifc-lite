@@ -14,6 +14,26 @@ import { isGeometryHeld } from '@/lib/pick-gating';
 import { isSceneSettled } from '@/lib/scene-settled';
 import { viewportSelection } from './heldSelection.js';
 
+let solidClash: { opacity: Map<number, number>; clash: ReadonlyMap<number, unknown>; kept: Map<number, number> | null } | null = null;
+
+/**
+ * The user's per-element opacity for this frame (#13179). X-Ray owns
+ * transparency while on (its focus stays solid, its context ghosts), and a
+ * clash highlight keeps its own pair solid. Memoized so a frame allocates nothing.
+ */
+function userTransparency(
+  opacity: Map<number, number>, ghostExcept: ReadonlySet<number> | null | undefined, clash: ReadonlyMap<number, unknown> | null | undefined,
+): Map<number, number> | null {
+  if (opacity.size === 0 || ghostExcept != null) return null;
+  if (!clash?.size) return opacity;
+  if (solidClash?.opacity !== opacity || solidClash.clash !== clash) {
+    const kept = new Map(opacity);
+    for (const id of clash.keys()) kept.delete(id);
+    solidClash = { opacity, clash, kept: kept.size > 0 ? kept : null };
+  }
+  return solidClash.kept;
+}
+
 /** One option builder for ordinary frames and owned captures (#6709). */
 export function viewportRenderOptions(
   renderer: Renderer, p: UseAnimationLoopParams, continuous: boolean,
@@ -27,15 +47,13 @@ export function viewportRenderOptions(
   const state = useViewerStore.getState();
   const held = isGeometryHeld(state);
   const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
-  const clashOn = (p.clashHighlightColorsRef.current?.size ?? 0) > 0;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
-    // #13179. X-Ray and clash highlights own transparency while on: their focus stays solid.
-    transparencyOverrides: state.elementOpacity.size > 0 && p.ghostExceptEntitiesRef.current == null && !clashOn ? state.elementOpacity : null,
+    transparencyOverrides: userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, p.clashHighlightColorsRef.current),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
-    emphasizeOverrides: clashOn,
+    emphasizeOverrides: (p.clashHighlightColorsRef.current?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,
     clearColor: p.clearColorRef.current,
     visualEnhancement: p.visualEnhancementRef.current,

@@ -153,7 +153,7 @@ it('renders report captures without the user\'s per-element transparency (#13179
   }
 });
 
-it('leaves transparency to X-Ray while X-Ray is on (#13179)', async () => {
+it('leaves transparency to X-Ray and clash highlights while on (#13179)', async () => {
   const h = await captureLifecycle(2);
   try {
     useViewerStore.setState({ elementOpacity: new Map([[7, 0.9]]) });
@@ -163,9 +163,10 @@ it('leaves transparency to X-Ray while X-Ray is on (#13179)', async () => {
     h.params.ghostExceptEntitiesRef.current = null;
     h.renderer.requestRender(); h.step();
     assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.9]]), 'back once X-Ray is off');
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9], [8, 0.5]]) });
     h.params.clashHighlightColorsRef.current = new Map([[7, [1, 0, 0, 1]]]);
     h.renderer.requestRender(); h.step();
-    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'a clash highlight stays solid and emphasized');
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[8, 0.5]]), 'the clash pair stays solid, other fades stay');
     h.params.clashHighlightColorsRef.current = null;
   } finally {
     useViewerStore.setState({ elementOpacity: new Map() });

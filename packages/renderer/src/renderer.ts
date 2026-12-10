@@ -1741,8 +1741,8 @@ export class Renderer {
         const alphaForBatch = (batch: AlphaBatchLike, fallback: number): number => xray.forBatch(batch, fallback);
 
         // Lens / Pset color overrides: when an entity has an override, force
-        // its base draw through the opaque pipeline — the only draws the
-        // entity colour table paints (#6076) — or an entity whose default
+        // its base draw through the opaque pipeline (unless the user faded it,
+        // #13179), where the colour table paints it (#6076), or an entity whose default
         // pipeline is transparent (IfcSpace, IfcOpeningElement, glass, …)
         // would never show it. See issue #677. Pure routing decision lives in
         // overlay-routing.ts and is unit-tested there.
@@ -2401,7 +2401,7 @@ export class Renderer {
                 // Helper function to render a batch — patches color into the shared template.
                 // Opaque draws shade colour overrides from the entity colour table (#6076).
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                // A transparent draw is painted, keeping its alpha, only when the user faded every id in it (#13179).
+                // A transparent draw holding a user-faded id is painted, keeping its alpha (#13179).
                 const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
                     if (!batch.bindGroup || !batch.uniformSlot) return;
 
@@ -2434,7 +2434,7 @@ export class Renderer {
 
                     const fades = xray.fades;
                     const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).every(fades)));
+                        && (!transparent || (fades !== undefined && batchEntities(drawnPart(batch)).some(fades)));
                     packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
                     this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
                     stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit

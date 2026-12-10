@@ -13,8 +13,8 @@
  * #10264 S2). Two properties do split, and they compose:
  *
  * - **Colour-override promotion** (#677): an entity carrying a deliberate lens/
- *   Pset override must draw through the OPAQUE pipeline, the only draws the
- *   entity colour table paints (#6076). Promoting the whole
+ *   Pset override must draw through the OPAQUE pipeline, where the entity colour
+ *   table paints it (#6076), unless the user faded it (#13179). Promoting the whole
  *   batch would drag non-overridden batchmates opaque, so a mixed batch splits
  *   into `:promoted` and `:remaining`.
  * - **X-Ray alpha** (#4129): `transparencyOverrides` / `ghostExceptIds` name

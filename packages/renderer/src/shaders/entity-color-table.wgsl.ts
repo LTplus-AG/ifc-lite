@@ -14,6 +14,7 @@
  */
 import { ENTITY_COLOR_EMPTY_KEY, ENTITY_COLOR_HEADER_WORDS, OVERRIDE_PARAM_EMPHASIZE, OVERRIDE_PARAM_KEEP_ALPHA, OVERRIDE_PARAM_PAINT } from '../entity-color-table.js';
 import { PAINTED_DEPTH_NUDGE_BIT } from './depth-nudge.wgsl.js';
+import { OVERRIDE_PROMOTION_MIN_ALPHA } from '../overlay-routing.js';
 
 export const entityColorTableWgsl = `
         @binding(5) @group(1) var<storage, read> entityColorTable: array<u32>;
@@ -22,6 +23,7 @@ export const entityColorTableWgsl = `
         const OVERRIDE_PAINT: u32 = ${OVERRIDE_PARAM_PAINT}u;
         const OVERRIDE_EMPHASIZE: u32 = ${OVERRIDE_PARAM_EMPHASIZE}u;
         const OVERRIDE_KEEP_ALPHA: u32 = ${OVERRIDE_PARAM_KEEP_ALPHA}u;
+        const OVERRIDE_PROMOTION_MIN_ALPHA: f32 = ${OVERRIDE_PROMOTION_MIN_ALPHA};
         // Declared here, not beside nudgedClipZ: the unbiased depth prepass replaces that block.
         const PAINTED_DEPTH_NUDGE_BIT: u32 = ${PAINTED_DEPTH_NUDGE_BIT}u;
 
@@ -45,7 +47,12 @@ export const entityColorTableWgsl = `
           if ((uniforms.overrideParams.y & OVERRIDE_PAINT) == 0u) {
             return vec4<f32>(0.0, 0.0, 0.0, -1.0);
           }
-          return entityOverrideById(resolveLaneEntityId(uniforms.overrideParams.x, lane));
+          let ov = entityOverrideById(resolveLaneEntityId(uniforms.overrideParams.x, lane));
+          // A user-faded transparent draw (#13179) paints deliberate colours only, never a ghost tier.
+          if ((uniforms.overrideParams.y & OVERRIDE_KEEP_ALPHA) != 0u && ov.a < OVERRIDE_PROMOTION_MIN_ALPHA) {
+            return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+          }
+          return ov;
         }
 
         // PAINTED_DEPTH_NUDGE_BIT when the scene id is in the table, whatever the draw: the
@@ -127,8 +134,8 @@ export const entityColorTableWgsl = `
             a = 1.0;
           }
           let encoded = linearToSrgb(clamp(neutralCompress(lit), vec3<f32>(0.0), vec3<f32>(1.0)));
-          // A transparent draw the user faded (#13179) keeps its fade under the colour.
-          let keep = (uniforms.overrideParams.y & OVERRIDE_KEEP_ALPHA) != 0u;
+          // A transparent draw the user faded (#13179) keeps its fade under the colour; emphasis stays opaque.
+          let keep = (uniforms.overrideParams.y & (OVERRIDE_KEEP_ALPHA | OVERRIDE_EMPHASIZE)) == OVERRIDE_KEEP_ALPHA;
           return vec4<f32>(mix(base.rgb, encoded, a), select(a + (1.0 - a) * base.a, base.a, keep));
         }
 `;

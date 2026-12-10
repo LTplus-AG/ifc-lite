@@ -29,6 +29,8 @@ export class PhotorealWorkerClient {
   private nextExportId = 1;
   private readyTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectReady: ((error: Error) => void) | null = null;
+  private nextCaptureId = 1;
+  private readonly pendingCaptures = new Map<number, { resolve: (blob: Blob | null) => void; reject: (error: Error) => void }>();
 
   constructor(
     overlay: HTMLCanvasElement,
@@ -44,6 +46,7 @@ export class PhotorealWorkerClient {
       this.rejectReady = reject;
       const fail = (error: Error) => {
         clearTimeout(this.readyTimer);
+        this.rejectCaptures(error);
         this.failExports(error);
         if (this.rejectReady) {
           this.rejectReady(error);
@@ -60,6 +63,13 @@ export class PhotorealWorkerClient {
           resolve();
         } else if (data.type === 'error') {
           fail(new Error(data.message));
+        } else if (data.type === 'captured') {
+          const pending = this.pendingCaptures.get(data.requestId);
+          if (pending) {
+            this.pendingCaptures.delete(data.requestId);
+            if (data.error !== undefined) pending.reject(new Error(data.error || 'Render PNG encoding failed.'));
+            else pending.resolve(data.blob);
+          }
         } else if (data.type === 'export-progress' || data.type === 'export-done' || data.type === 'export-error') {
           this.onExport(data);
         } else {
@@ -98,6 +108,23 @@ export class PhotorealWorkerClient {
   setDisplay(settings: PhotorealSettings): void { this.post({ type: 'display', settings }); }
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }
   pause(): void { this.post({ type: 'pause' }); }
+
+  capturePng(): Promise<Blob | null> {
+    const requestId = this.nextCaptureId++;
+    return new Promise<Blob | null>((resolve, reject) => {
+      this.pendingCaptures.set(requestId, { resolve, reject });
+      this.post({ type: 'capture', requestId });
+    });
+  }
+
+  abortCaptures(): void {
+    this.rejectCaptures(new DOMException('Render stopped', 'AbortError'));
+  }
+
+  private rejectCaptures(error: Error): void {
+    for (const pending of this.pendingCaptures.values()) pending.reject(error);
+    this.pendingCaptures.clear();
+  }
 
   /** Render one still; aborting `signal` cancels it in the worker. */
   exportStill(
@@ -148,6 +175,7 @@ export class PhotorealWorkerClient {
     // upload. The canvas and dedicated GPU device live in the worker realm.
     clearTimeout(this.readyTimer);
     this.worker.terminate();
+    this.rejectCaptures(new DOMException('Render stopped', 'AbortError'));
     this.failExports(new DOMException('Render mode stopped', 'AbortError'));
     this.rejectReady?.(new DOMException('Render start cancelled', 'AbortError'));
     this.rejectReady = null;

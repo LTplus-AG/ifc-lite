@@ -24,7 +24,8 @@ import { createMeasurementSlice, type MeasurementSlice } from './slices/measurem
 import { createDataSlice, type DataSlice } from './slices/dataSlice.js';
 import { createModelSlice, type ModelSlice } from './slices/modelSlice.js';
 import { createServerPropertiesSlice, type ServerPropertiesSlice } from './slices/serverPropertiesSlice.js';
-import { createMutationSlice, type MutationSlice } from './slices/mutationSlice.js';
+import { createMutationSlice } from '@/store/slices/mutationSlice.entry';
+import type { MutationSlice } from './slices/mutationSlice.js';
 import { createDrawing2DSlice, type Drawing2DSlice } from './slices/drawing2DSlice.js';
 import { createSheetSlice, type SheetSlice } from './slices/sheetSlice.js';
 import { createBcfSlice, type BCFSlice } from './slices/bcfSlice.js';

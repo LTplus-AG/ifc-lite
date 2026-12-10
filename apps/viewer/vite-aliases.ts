@@ -7,6 +7,10 @@ import path from 'node:path';
 // Specific subpaths must precede package prefixes in Vite's alias resolution.
 // WASM uses package exports so geometry and the independent diff subpath resolve separately.
 export const viewerAliases = {
+      '@/store/slices/mutationSlice.entry': path.resolve(__dirname, './src/store/slices/mutationSlice.lazy.ts'),
+      '@/lib/validation/definition-library.entry': path.resolve(__dirname, './src/lib/validation/definition-library.lazy.ts'),
+      '@/lib/commands/modeling/transaction-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/transaction-runner.lazy.ts'),
+      '@/lib/commands/modeling/copy-clipboard-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/copy-clipboard-runner.lazy.ts'),
       '@': path.resolve(__dirname, './src'),
       '@ifc-lite/parser/browser': path.resolve(__dirname, '../../packages/parser/src/browser.ts'),
       '@ifc-lite/parser/structural-glyphs': path.resolve(__dirname, '../../packages/parser/src/structural-glyphs.ts'),

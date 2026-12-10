@@ -30,6 +30,7 @@ import { mutationsSince, newMutationBatchId, undoStackLengths } from '@/store/sl
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import type { RemeshCause } from '@/lib/remesh/affected-set';
 import { applyAuthoredDefaults } from './authored-defaults.js';
+import { registerTransactionRunner } from './transaction-runner.js';
 import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';
 import type { LayerFollow } from '@/lib/authoring/material-layers';
 import type { AuthoringTransaction, CommandContext, CommitResult, ModelingCommand } from './types.js';
@@ -160,3 +161,5 @@ function applySelection(get: () => ViewerState, modelId: string, select: readonl
   if (globalIds.length === 1) state.setSelectedEntityId(globalIds[0]);
   else state.setSelectedEntityIds(globalIds);
 }
+
+registerTransactionRunner(runTransaction);

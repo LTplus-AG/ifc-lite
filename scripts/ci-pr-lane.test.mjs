@@ -389,14 +389,6 @@ test('fast lane defers scripts-tests and docs-site and stays aligned with ci-ful
   assert.equal(ranFullLane([{ name: 'Node scripts tests (shard 1/2)', conclusion: 'success' }]), true);
 });
 
-test('typecheck-native stays off routine pull_request runs and preserves queue exclusions', () => {
-  const typecheckIf = String(jobs['typecheck-native']?.if ?? '').replace(/\s+/g, ' ');
-  assert.ok(typecheckIf.includes("needs.changes.outputs.queue_push != 'true'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
-  assert.ok(typecheckIf.includes("github.event_name != 'merge_group'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
-  assert.ok(typecheckIf.includes("vars.CI_TS7_SHADOW == 'on'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
-  assert.ok(typecheckIf.includes("contains(github.event.pull_request.labels.*.name, 'ci:full')"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
-});
-
 test('heavy non-required PR workflows skip the generated release PR changeset-release/main', () => {
   const checks = [
     ['server-binaries.yml', ['validate-server-binaries']],

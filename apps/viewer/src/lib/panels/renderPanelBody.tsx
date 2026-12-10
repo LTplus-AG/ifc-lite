@@ -28,7 +28,10 @@ import { PropertiesPanelHost } from '@/components/viewer/PropertiesPanelHost';
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
-const ClashPanel = lazyChunk(() => import('@/components/viewer/ClashPanel').then(module => ({ default: module.ClashPanel })));
+const ClashPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/ClashPanel'),
+  ensureMutationAuthoringRuntime(),
+]).then(([module]) => ({ default: module.ClashPanel })));
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
@@ -37,6 +40,7 @@ import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { loadIdsStudioRuntime } from '@/lib/ids-studio/runtime-loader';
 import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { useViewerStore } from '@/store';
 // Lazy: the Layers panel pulls in @ifc-lite/merge (engine + blake3); a
 // dynamic chunk keeps it out of the initial bundle until first opened.
@@ -51,7 +55,10 @@ const SourcesPanel = lazyChunk(() =>
 
 // Lazy: the Point Clouds panel carries scan-to-BIM detection, review and creation (#6894);
 // it stays out of the first-paint bundle until first opened.
-const PointCloudPanel = lazyChunk(() => import('@/components/viewer/PointCloudPanel').then((m) => ({ default: m.PointCloudPanel })));
+const PointCloudPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/PointCloudPanel'),
+  ensureMutationAuthoringRuntime(),
+]).then(([m]) => ({ default: m.PointCloudPanel })));
 // Lazy: the Charts panel pulls in ECharts; it stays out of the first-paint bundle.
 const ChartsPanel = lazyChunk(() => import('@/components/viewer/charts/ChartsPanel').then((m) => ({ default: m.ChartsPanel })));
 const DocumentPanel = lazyChunk(() => import('@/components/viewer/document/DocumentPanel').then((m) => ({ default: m.DocumentPanel })));
@@ -61,7 +68,10 @@ const FlowPanel = lazyViewerRuntimeChunk(async () => ({
 }));
 // Lazy: the drawing view pulls in its canvas, export and underlay code; its runtime
 // (generation, persistence) is DrawingRuntimeHost, mounted eagerly in ViewportContainer.
-const DrawingPanel = lazyChunk(() => import('@/components/viewer/drawing/DrawingPanel').then((m) => ({ default: m.DrawingPanel })));
+const DrawingPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/drawing/DrawingPanel'),
+  ensureMutationAuthoringRuntime(),
+]).then(([m]) => ({ default: m.DrawingPanel })));
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
@@ -73,7 +83,10 @@ const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
   default: (await import('@/components/viewer/assistant/AssistantPanel')).AssistantPanel,
 }));
 
-const SemanticPanel = lazyChunk(() => import('@/components/viewer/SemanticPanel').then(m => ({ default: m.SemanticPanel })));
+const SemanticPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/SemanticPanel'),
+  ensureMutationAuthoringRuntime(),
+]).then(([m]) => ({ default: m.SemanticPanel })));
 function SemanticPanelBody() {
   return <ChunkErrorBoundary label="Linked records panel"><Suspense fallback={null}><SemanticPanel /></Suspense></ChunkErrorBoundary>;
 }
@@ -94,7 +107,10 @@ function IdsStudioPanelBody() {
   return <ChunkErrorBoundary label="IDS Studio panel"><Suspense fallback={null}><IdsStudioPanel /></Suspense></ChunkErrorBoundary>;
 }
 
-const AppearancePanel = lazyChunk(() => import('@/components/viewer/appearance/AppearancePanel').then(m => ({ default: m.AppearancePanel })));
+const AppearancePanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/appearance/AppearancePanel'),
+  ensureMutationAuthoringRuntime(),
+]).then(([m]) => ({ default: m.AppearancePanel })));
 
 // Each lazy panel needs its own stable host identity. Reusing the boundary
 // itself as the body can retain another panel's failed-chunk state on a switch.

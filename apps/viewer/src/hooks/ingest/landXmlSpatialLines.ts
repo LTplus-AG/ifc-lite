@@ -156,9 +156,8 @@ export async function buildLandXmlRenderedLineUpdates(
   let targetProjectedUnit = 1;
   let proj4Fn: typeof proj4 | null = null;
   if (source.horizontal.id !== target.horizontal.id) {
-    const [{ resolveProjectionId }, { projectedUnitToMetres }, { default: proj4 }] = await Promise.all([
+    const [{ resolveProjectionId, projectedUnitToMetres }, { default: proj4 }] = await Promise.all([
       import('../../lib/geo/reproject.js'),
-      import('@ifc-lite/geo/proj4'),
       import('proj4'),
     ]);
     sourceProjection = await resolveProjectionId(source.horizontal.id);

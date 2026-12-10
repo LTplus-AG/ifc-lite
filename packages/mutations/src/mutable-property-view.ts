@@ -203,7 +203,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * duplicate inherits its source's psets without paying the cost of
    * eagerly cloning them into the overlay.
    */
-  private getBasePropertiesForEntity(entityId: number): PropertySet[] {
+  getBasePropertiesForEntity(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
     // Prefer on-demand extraction if available (client-side WASM parsing)
     if (this.onDemandExtractor) {
@@ -373,6 +373,8 @@ export class MutablePropertyView extends MutableOverlayState {
 
     // Get old value for undo
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
+    const prior = this.propertyMutations.get(key);
+    const oldDataType = prior?.dataType;
 
     // Check if this pset exists in base
     const basePsets = this.getBasePropertiesForEntity(entityId);
@@ -404,7 +406,7 @@ export class MutablePropertyView extends MutableOverlayState {
     // the user had deleted.
     const maskedInSession =
       this.deletedPsets.has(`${entityId}:${psetName}`) ||
-      this.propertyMutations.get(key)?.operation === 'DELETE';
+      prior?.operation === 'DELETE';
 
     const propExistedBefore =
       oldValue !== null ||
@@ -414,6 +416,7 @@ export class MutablePropertyView extends MutableOverlayState {
         )) ||
       !!this.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
 
+    const newProp = { name: propName, type: valueType, value, unit, dataType };
     // If pset doesn't exist anywhere, create it in newPsets
     if (!psetExistsInBase && !psetExistsInNew) {
       let entityPsets = this.newPsets.get(entityId);
@@ -421,38 +424,13 @@ export class MutablePropertyView extends MutableOverlayState {
         entityPsets = new Map();
         this.newPsets.set(entityId, entityPsets);
       }
-      // Create new property set with this single property
-      const pset: PropertySet = {
-        name: psetName,
-        globalId: `new_${generateMutationId()}`,
-        properties: [{
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        }],
-      };
-      entityPsets.set(psetName, pset);
+      entityPsets.set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
     } else if (psetExistsInNew) {
       // If pset exists in newPsets, add/update the property there
-      const entityPsets = this.newPsets.get(entityId)!;
-      const pset = entityPsets.get(psetName)!;
+      const pset = this.newPsets.get(entityId)!.get(psetName)!;
       const existingPropIndex = pset.properties.findIndex(p => p.name === propName);
-      if (existingPropIndex >= 0) {
-        pset.properties[existingPropIndex] = {
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        };
-      } else {
-        pset.properties.push({
-          name: propName,
-          type: valueType,
-          value: value,
-          unit, dataType,
-        });
-      }
+      if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
+      else pset.properties.push(newProp);
     }
 
     // Always store in propertyMutations for tracking
@@ -475,6 +453,8 @@ export class MutablePropertyView extends MutableOverlayState {
       oldValue,
       newValue: value,
       valueType,
+      ...(dataType !== undefined ? { dataType } : {}),
+      ...(oldDataType !== undefined ? { oldDataType } : {}),
     };
 
     if (!skipHistory) {
@@ -567,7 +547,7 @@ export class MutablePropertyView extends MutableOverlayState {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>
   ): Mutation {
     this.refusePredefinedSet(entityId, psetName, 'replace');
     const before = this.captureSetOverlay('property', entityId, psetName);
@@ -585,6 +565,7 @@ export class MutablePropertyView extends MutableOverlayState {
         type: p.type ?? PropertyValueType.String,
         value: p.value,
         unit: p.unit,
+        ...(p.dataType !== undefined ? { dataType: p.dataType } : {}),
       })),
     };
 
@@ -598,6 +579,7 @@ export class MutablePropertyView extends MutableOverlayState {
         value: prop.value,
         valueType: prop.type ?? PropertyValueType.String,
         unit: prop.unit,
+        ...(prop.dataType !== undefined ? { dataType: prop.dataType } : {}),
       }, [psetName, prop.name]);
     }
 

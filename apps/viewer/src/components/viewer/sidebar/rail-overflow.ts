@@ -30,6 +30,14 @@ export interface RailFit<Id extends string> {
   overflow: Id[];
 }
 
+export interface RailLayout<Id extends string> extends RailFit<Id> {
+  /** Currently open/rendered panels or tour anchor outside `curated`, shown in
+   *  a stable slot below a divider so pinned icons never jump vertically. */
+  activeSlot: Id[];
+  /** Panels waiting in the directory until a model is loaded. */
+  waiting: Id[];
+}
+
 /** Height a run of entries takes, dividers between groups included. */
 export function railHeight<Id extends string>(entries: readonly RailEntry<Id>[]): number {
   let height = RAIL_PADDING_PX;
@@ -147,15 +155,39 @@ export function foldModelPanels<Id extends string>(
 export function layoutRail<Id extends string>(
   entries: readonly RailEntry<Id>[],
   availablePx: number,
-  { anchors = [], rendered = new Set<Id>(), waits = null }: {
+  { anchors = [], rendered = new Set<Id>(), waits = null, curated = null }: {
     anchors?: readonly (Id | null | undefined)[];
     rendered?: ReadonlySet<Id>;
     waits?: ((id: Id) => boolean) | null;
+    curated?: ReadonlySet<Id> | null;
   } = {},
-): RailFit<Id> & { waiting: Id[] } {
+): RailLayout<Id> {
   const pinned = [...new Set([...anchors.filter((id): id is Id => !!id), ...entries.map((e) => e.id).filter((id) => rendered.has(id))])];
   const { rail, waiting } = waits ? foldModelPanels(entries, waits, pinned) : { rail: [...entries], waiting: [] as Id[] };
+
+  if (curated && availablePx > 0) {
+    const pinnedSet = new Set(pinned);
+    const staticEntries = rail.filter((entry) => curated.has(entry.id));
+    // Synthetic group id ensures `railHeight` budgets the divider between the
+    // curated everyday pins and the active-panel dock slot below them.
+    const activeEntries = rail
+      .filter((entry) => !curated.has(entry.id) && pinnedSet.has(entry.id))
+      .map((entry) => ({ ...entry, group: '__active_slot__' }));
+    const candidates = [...staticEntries, ...activeEntries];
+    const directoryCount = rail.length - candidates.length;
+    const fit = fitRail(candidates, availablePx, pinned, { moreRequired: directoryCount > 0 || waiting.length > 0 });
+    const visible = fit.visible.filter((id) => curated.has(id));
+    const activeSlot = fit.visible.filter((id) => !curated.has(id));
+    const shown = new Set<Id>([...visible, ...activeSlot]);
+    return {
+      visible,
+      activeSlot,
+      overflow: entries.map((e) => e.id).filter((id) => !shown.has(id)),
+      waiting,
+    };
+  }
+
   const fit = fitRail(rail, availablePx, pinned, { moreRequired: waiting.length > 0 });
   const over = new Set([...fit.overflow, ...waiting]);
-  return { visible: fit.visible, overflow: entries.map((e) => e.id).filter((id) => over.has(id)), waiting };
+  return { visible: fit.visible, activeSlot: [], overflow: entries.map((e) => e.id).filter((id) => over.has(id)), waiting };
 }

@@ -106,13 +106,16 @@ export function createZoomSurfacePicker(
     if (!isSurfaceRaycastGated(renderer, camera, options.isStreaming)) {
       const hit = renderer.raycastScene(x, y, options)?.intersection;
       if (!hit) return null;
+      const expressId = hit.expressId ?? hit.point.expressId;
+      const modelIndex = hit.modelIndex ?? hit.point.modelIndex;
+      const normal = hit.normal ?? hit.point.normal;
       return {
         x: hit.point.x,
         y: hit.point.y,
         z: hit.point.z,
-        ...(hit.expressId !== undefined ? { expressId: hit.expressId } : {}),
-        ...(hit.modelIndex !== undefined ? { modelIndex: hit.modelIndex } : {}),
-        ...(hit.normal !== undefined ? { normal: hit.normal } : {}),
+        ...(expressId !== undefined ? { expressId } : {}),
+        ...(modelIndex !== undefined ? { modelIndex } : {}),
+        ...(normal !== undefined ? { normal } : {}),
       };
     }
     if (!probe) return null;

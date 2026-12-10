@@ -16,7 +16,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Camera } from '@ifc-lite/renderer';
-import { createCentreSurfaceZoom, SURFACE_PICK_IDLE_MS } from './zoomSurface.js';
+import { createCentreSurfaceZoom, createZoomSurfacePicker, SURFACE_PICK_IDLE_MS } from './zoomSurface.js';
 
 const WALL_Z = 2;
 /** The toolbar zoom-in's step. */
@@ -135,5 +135,38 @@ describe('toolbar zoom-in stops short of the surface at the viewport centre (#59
       assert.equal(r.raycasts.length, 0, label);
       assert.ok(zs[zs.length - 1] < 10, `${label}: still zooms (plain)`);
     }
+  });
+
+  it('preserves expressId/normal on intersection.point across a 35 cm double-sided wall exit (#13193)', () => {
+    const camera = new Camera();
+    camera.setAspect(800 / 600);
+    camera.setSceneBounds({ min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 10, z: 10 } });
+    camera.setPosition(0, 0, 2.06);
+    camera.setTarget(0, 0, 0);
+    const outerZ = 2.0, innerZ = 1.65;
+    const renderer = {
+      getScene: () => ({ getMeshes: () => [], getBatchedMeshes: () => [], getInstancedEntityCount: () => 10 }),
+      raycastScene: () => {
+        const z = camera.getPosition().z;
+        if (z > outerZ) return { intersection: { point: { x: 0, y: 0, z: outerZ, expressId: 7, modelIndex: 2, normal: { x: 0, y: 0, z: 1 } } } };
+        if (z > innerZ) return { intersection: { point: { x: 0, y: 0, z: innerZ, expressId: 7, modelIndex: 2, normal: { x: 0, y: 0, z: -1 } } } };
+        return null;
+      },
+    };
+    const opts = () => ({ isStreaming: false, hiddenIds: new Set<number>(), isolatedIds: null });
+    const picked = createZoomSurfacePicker(renderer, camera, opts)(400, 300);
+    assert.equal(picked?.expressId, 7);
+    assert.equal(picked?.modelIndex, 2);
+    assert.deepEqual(picked?.normal, { x: 0, y: 0, z: 1 });
+
+    const canvas = { getBoundingClientRect: () => ({ width: 800, height: 600 }) as DOMRect };
+    const zoom = createCentreSurfaceZoom(renderer, camera, canvas, opts);
+    // Load 0.30 detent pressure + break outer face with small excess, landing inside the 35 cm wall.
+    for (let i = 0; i < 3; i++) zoom(-100);
+    zoom(-80);
+    assert.ok(camera.getPosition().z < outerZ && camera.getPosition().z > innerZ, `expected eye inside wall (z=${camera.getPosition().z})`);
+    // Next inward step re-picks the exit face (metadata on intersection.point) and glides through without a second detent.
+    zoom(-100);
+    assert.ok(camera.getPosition().z < innerZ, `exit face lost wall identity/normal and triggered a second detent (z=${camera.getPosition().z})`);
   });
 });

@@ -14,7 +14,7 @@
 import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
 import { buildModelOrigins, normalizeRecordForContentKey, type ContentUnitFactors } from './merged-content-normalize.js';
-import { ownedPlacements, shapeSlots, slotsAgree, type ShapeModel, type ShapeSlots } from './merged-content-shape.js';
+import { adoptShapeSlots, ownedPlacements, shapeSlots, slotsAgree, type ShapeModel, type ShapeSlots } from './merged-content-shape.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
@@ -108,6 +108,17 @@ function downgradeSourceKey(record: RecordOrigin): string | null {
     record.sourceKey = contentKeyOf({ ...record.origin, targetSchema: undefined }, record.span);
   }
   return record.sourceKey;
+}
+
+/**
+ * Record an adopted repeat's representation (and placement, when `adoptPlacement`
+ * is true) onto `kept`'s cached shape slots so later copies compare against
+ * what the kept product now writes (#13132). Rust twin: `SourceRecord::adopt_shape`.
+ */
+export function adoptRecordShape(kept: RecordOrigin, later: RecordOrigin, adoptPlacement = true): void {
+  const earlierShape = cachedShape(kept), laterShape = cachedShape(later);
+  if (earlierShape === null || laterShape === null) return;
+  kept.shape = adoptShapeSlots(earlierShape, laterShape, adoptPlacement);
 }
 
 /**

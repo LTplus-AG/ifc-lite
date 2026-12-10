@@ -42,7 +42,7 @@ export function useFlavorImportReview(host: ExtensionHostService, open: boolean)
         setPreview(previewRef.current);
         adopted = true;
       } catch (error) {
-        if (isCurrent()) toast.error(flavorFailure(t, t('extensionsFlavors.flavorDialog.operation.preview'), error));
+        if (isCurrent()) toast.error(flavorFailure(t, t('common.preview'), error));
       } finally {
         if (bytes && !adopted) bytes.fill(0);
       }

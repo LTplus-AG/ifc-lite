@@ -165,12 +165,60 @@ rustup toolchain install "$CHANNEL" \
 # turbo's noisy output 30 lines later.
 rustup run "$CHANNEL" rustc --version
 
-if ! command -v wasm-pack >/dev/null 2>&1; then
-  echo "📦 Installing wasm-pack (pre-built binary)..."
-  # Use the upstream installer — pulls the latest pre-built binary in a
-  # few seconds. `cargo install wasm-pack` would compile from source and
-  # add ~3 min to the cold build.
-  curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+# Match setup-wasm-build. Vercel can ship an older wasm-pack in /rust/bin.
+# vercel-build.sh puts this directory first again in the separate build phase.
+wasm_pack_version=0.15.0
+wasm_pack_bin="$HOME/.cargo/bin/wasm-pack"
+if [ "$("$wasm_pack_bin" --version 2>/dev/null || true)" != "wasm-pack $wasm_pack_version" ]; then
+  host="$(uname -s):$(uname -m)"
+  case "$host" in
+    Linux:x86_64|Linux:amd64)
+      target=x86_64-unknown-linux-musl
+      digest=c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+      ;;
+    Linux:aarch64|Linux:arm64)
+      target=aarch64-unknown-linux-musl
+      digest=e17ef0806381c3a0acb9c9ddad643a49facaa5a2ecf657a421d4d8f3357a24b7
+      ;;
+    Darwin:x86_64)
+      target=x86_64-apple-darwin
+      digest=d3f1a4a33e95f8f0d7801b024e08624c479999ac96aa150908b2394015cd0363
+      ;;
+    Darwin:arm64)
+      target=aarch64-apple-darwin
+      digest=0abff4a03d670b6c00ea31d0e1608a72407e355f3d3765e9c30eb45cd5b7e318
+      ;;
+    *)
+      echo "No pinned wasm-pack archive for $host" >&2
+      exit 1
+      ;;
+  esac
+  checksum=(sha256sum --check)
+  if [[ "$host" == Darwin:* ]]; then
+    checksum=(shasum -a 256 --check)
+  fi
+  echo "📦 Installing wasm-pack ${wasm_pack_version}..."
+  (
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cd "$tmp"
+    archive="wasm-pack-v${wasm_pack_version}-${target}"
+    curl --fail --silent --show-error --location --retry 3 \
+      --output "$archive.tar.gz" \
+      "https://github.com/wasm-bindgen/wasm-pack/releases/download/v${wasm_pack_version}/$archive.tar.gz"
+    printf '%s  %s\n' "$digest" "$archive.tar.gz" | "${checksum[@]}"
+    tar -xzf "$archive.tar.gz" "$archive/wasm-pack"
+    if [ "$("./$archive/wasm-pack" --version)" != "wasm-pack $wasm_pack_version" ]; then
+      echo "Downloaded wasm-pack $wasm_pack_version cannot run on $host" >&2
+      exit 1
+    fi
+    mkdir -p "$(dirname "$wasm_pack_bin")"
+    install -m 0755 "$archive/wasm-pack" "$wasm_pack_bin"
+  )
+fi
+if [ "$("$wasm_pack_bin" --version)" != "wasm-pack $wasm_pack_version" ]; then
+  echo "Expected wasm-pack $wasm_pack_version at $wasm_pack_bin" >&2
+  exit 1
 fi
 
 echo "📦 Running pnpm install --frozen-lockfile..."

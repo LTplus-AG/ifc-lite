@@ -37,6 +37,11 @@ import { exportNativeDrawing } from '@/lib/drawing/export-native-drawing';
 import { emptyPlacementState } from '@/lib/model-placement/state';
 import { createDefaultSheet } from '@/store/slices/sheetSlice';
 import { georefCheckFixture, seedGeorefModel } from '@/test/georef-check-fixture';
+import { loadDrawing2DHeavy } from '../lib/drawing/load-drawing-2d-heavy.js';
+
+// The hook loads the generator on first use. These harnesses expect a cut to
+// settle inside one act(), so load it now, as an earlier drawing would have.
+await loadDrawing2DHeavy();
 
 // ─── Fixture ─────────────────────────────────────────────────────────────
 

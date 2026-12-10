@@ -97,7 +97,7 @@ export function AnalysisPanel({
             },
           ]}
           onClose={embedded ? undefined : onClose}
-          closeLabel={t('analysisPanel.close')}
+          closeLabel={t('common.close')}
         />
       )}
       {error && <AnalysisError message={error} onDismiss={onDismissError} />}

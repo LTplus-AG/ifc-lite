@@ -543,7 +543,8 @@ export class Renderer {
     constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
         this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
-        this.device = new WebGPUDevice(); this.camera = new Camera(); this.scene = new Scene(() => this.requestRender());
+        this.device = new WebGPUDevice(); this.camera = new Camera();
+        this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true);
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
@@ -989,6 +990,17 @@ export class Renderer {
             } catch (e) {
                 console.error('[Renderer] onPersistentRenderDegradation listener threw:', e);
             }
+        }
+    }
+
+    /** Prepare the lazy GPU picker before committing a GPU-only scene snapshot. */
+    async prepareDirectSnapshotPicking(withInstanced: boolean): Promise<boolean> {
+        try {
+            const picker = this.ensurePicker();
+            return picker !== null && await picker.waitLanesReady(withInstanced) && picker === this.picker;
+        } catch (error) {
+            console.warn('[Renderer] GPU snapshot picking unavailable:', error);
+            return false;
         }
     }
 

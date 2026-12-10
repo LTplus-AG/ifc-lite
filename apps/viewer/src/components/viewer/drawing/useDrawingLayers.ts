@@ -20,6 +20,8 @@ import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
 import { useScanSectionLayer } from '@/hooks/useScanSectionLayer';
 import { publishDrawingExportFrame } from '@/lib/drawing/export-view-frame';
 import { useDrawingExport } from '@/hooks/useDrawingExport';
+import { withAnnotationTexts } from '@/lib/drawing/annotation-texts';
+import { withAnnotationFills } from '@/lib/drawing/annotation-fills';
 import type { DrawingViewModel } from './useDrawingViewModel';
 
 export function useDrawingLayers(vm: DrawingViewModel) {
@@ -43,6 +45,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   const ifcAnnotationData = useSymbolicAnnotationsForDrawing({
     enabled: symbolicAnnotationsOverlayEnabled(displayOptions.showIfcAnnotations, status, typeVisibility.ifcAnnotations),
     axis: drawnPlane.axis,
+    isCustomPlane: drawnPlane.custom !== undefined,
     sectionPosWorld: ifcAnnotationsForDrawing.sectionPosWorld,
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,
@@ -95,10 +98,17 @@ export function useDrawingLayers(vm: DrawingViewModel) {
 
   useEffect(() => { publishDrawingExportFrame({ drawing: vm.sourceDrawing, isPinned: vm.isPinned, cachedSheetTransformRef: vm.cachedSheetTransformRef }); }, [vm.sourceDrawing, vm.isPinned, vm.cachedSheetTransformRef]);
 
+  // Export authored text and fills separately from the drawing's grid symbols (#12776).
+  const exportDrawing = useMemo(
+    () => withAnnotationFills(withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.exportTexts), ifcAnnotationData.exportFills),
+    [vm.exportableDrawing, ifcAnnotationData.exportTexts, ifcAnnotationData.exportFills],
+  );
+
   const { handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics } = useDrawingExport({
     // Only the drawing on screen exports: a dialog left open while the cut
     // fails must not write the drawing the error now hides.
-    drawing: vm.exportableDrawing, sourceDrawing: vm.sourceDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
+    drawing: exportDrawing, sourceDrawing: vm.sourceDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
+    placementDrawing: vm.exportableDrawing,
     entityColorMap: vm.entityColorMap, overridesEnabled: vm.overridesEnabled, overrideEngine: vm.overrideEngine,
     measure2DResults: vm.measure2DResults, polygonArea2DResults: vm.polygonArea2DResults,
     textAnnotations2D: vm.textAnnotations2D, cloudAnnotations2D: vm.cloudAnnotations2D,

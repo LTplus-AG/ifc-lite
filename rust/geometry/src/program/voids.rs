@@ -258,6 +258,8 @@ impl<'a> VoidControl<'a> {
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
                 let outcome = execute(mesh, &context, id, router.tessellation_quality());
+                #[cfg(not(target_arch = "wasm32"))]
+                router.observe_cut_part(id, || outcome.complete_cut());
                 let mut cut = match outcome.publish(router) {
                     Ok(cut) => cut,
                     Err(error) => break Phase::Complete(Err(error)),

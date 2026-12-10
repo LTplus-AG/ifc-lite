@@ -21,17 +21,59 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, SectionConfig } from './types.js';
+import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, SectionConfig, SectionPlaneConfig } from './types.js';
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, outlineToProjectionLines } from './projection-bands.js';
+import { getViewDirectionForPlane } from './projection-depth.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
 import { obliqueCreaseLines } from './oblique-creases.js';
 import { addOwnOccluders } from './smooth-silhouette.js';
 import { isRoofType, orientRoofMesh, roofBands, roofCreaseLines } from './roof-plan.js';
+
+const BAND_PREFILTER_EPSILON = 1e-5;
+
+/** True when `mesh` overlaps `[ -bands.below, bands.above ]` along the signed depth axis (inclusive, with epsilon). */
+function meshOverlapsBands(mesh: MeshData, plane: SectionPlaneConfig, bands: ProjectionBandDepths): boolean {
+  const { positions, indices, origin } = mesh;
+  if (positions.length < 3 || indices.length < 3) return false;
+  const lo = -bands.below - BAND_PREFILTER_EPSILON;
+  const hi = bands.above + BAND_PREFILTER_EPSILON;
+  const sign = plane.flipped ? -1 : 1;
+  const ox = origin ? origin[0] : 0;
+  const oy = origin ? origin[1] : 0;
+  const oz = origin ? origin[2] : 0;
+  let minD = Infinity;
+  let maxD = -Infinity;
+  const custom = plane.customPlane;
+  if (!custom) {
+    const axisOffset = plane.axis === 'x' ? 0 : plane.axis === 'y' ? 1 : 2;
+    const originOffset = axisOffset === 0 ? ox : axisOffset === 1 ? oy : oz;
+    for (let i = axisOffset; i < positions.length; i += 3) {
+      const d = sign * (positions[i]! + originOffset - plane.position);
+      if (!Number.isFinite(d)) return true;
+      if (d < minD) minD = d;
+      if (d > maxD) maxD = d;
+      if (maxD >= lo && minD <= hi) return true;
+    }
+  } else {
+    const { normal, distance } = custom;
+    const nx = normal.x;
+    const ny = normal.y;
+    const nz = normal.z;
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+      const d = sign * ((positions[i]! + ox) * nx + (positions[i + 1]! + oy) * ny + (positions[i + 2]! + oz) * nz - distance);
+      if (!Number.isFinite(d)) return true;
+      if (d < minD) minD = d;
+      if (d > maxD) maxD = d;
+      if (maxD >= lo && minD <= hi) return true;
+    }
+  }
+  return maxD >= lo && minD <= hi;
+}
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -93,6 +135,7 @@ export class ProjectionCollector {
     for (const source of meshes) {
       const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
       if (isFeatureElementType(source.ifcType)) continue;
+      if (!meshOverlapsBands(source, config.plane, this.bands)) continue;
       const profileLines = this.profileLinesByEntity.get(entity);
       if (profileLines) {
         // The swept profile can omit reveals cut into the extruded mesh.

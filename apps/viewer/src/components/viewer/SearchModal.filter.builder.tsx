@@ -239,7 +239,7 @@ export function SearchModalFilterBuilder() {
               className="h-7 gap-1 text-2xs"
               title={t('searchModal.filterBuilder.savePresetTitle')}
             >
-              <Save className="h-3 w-3" /> {t('searchModal.filterBuilder.save')}
+              <Save className="h-3 w-3" /> {t('common.save')}
             </Button>
             {activeRules.length > 0 && (
               <Button
@@ -249,7 +249,7 @@ export function SearchModalFilterBuilder() {
                 onClick={clearFilterRules}
                 className="h-7 gap-1 text-2xs text-muted-foreground"
               >
-                <X className="h-3 w-3" /> {t('searchModal.filterBuilder.reset')}
+                <X className="h-3 w-3" /> {t('common.reset')}
               </Button>
             )}
           </div>

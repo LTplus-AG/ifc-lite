@@ -12,6 +12,7 @@
  */
 
 import { QuantityType } from '@ifc-lite/data';
+import { createIfcTypeNormalizer } from './ifc4-pset-definitions';
 
 export interface QtoQuantityDef {
   name: string;
@@ -27,289 +28,135 @@ export interface QtoDefinition {
   quantities: QtoQuantityDef[];
 }
 
-// ============================================================================
-// IFC4 Standard Quantity Set Definitions
-// ============================================================================
+const QUANTITY_UNITS: Record<QuantityType, string> = {
+  [QuantityType.Length]: 'm',
+  [QuantityType.Area]: 'm²',
+  [QuantityType.Volume]: 'm³',
+  [QuantityType.Weight]: 'kg',
+  [QuantityType.Count]: '',
+  [QuantityType.Time]: 's',
+  [QuantityType.Number]: '',
+};
+
+const { Length: Len, Area, Volume: Vol, Weight: Wt } = QuantityType;
+const qty = (name: string, type: QuantityType, description: string): QtoQuantityDef => ({
+  name, type, description, unit: QUANTITY_UNITS[type] ?? '',
+});
+const qto = (name: string, description: string, applicableTypes: string[], quantities: QtoQuantityDef[]): QtoDefinition => ({
+  name, description, applicableTypes, quantities,
+});
+
+const Q = {
+  grossArea: qty('GrossArea', Area, 'Gross area'),
+  netArea: qty('NetArea', Area, 'Net area'),
+  grossAreaIncl: qty('GrossArea', Area, 'Gross area including openings'),
+  netAreaExcl: qty('NetArea', Area, 'Net area excluding openings'),
+  grossVol: qty('GrossVolume', Vol, 'Gross volume'),
+  netVol: qty('NetVolume', Vol, 'Net volume'),
+  grossVolIncl: qty('GrossVolume', Vol, 'Gross volume including openings'),
+  netVolExcl: qty('NetVolume', Vol, 'Net volume excluding openings'),
+  grossWt: qty('GrossWeight', Wt, 'Gross weight'),
+  netWt: qty('NetWeight', Wt, 'Net weight'),
+  grossFloorArea: qty('GrossFloorArea', Area, 'Gross floor area'),
+  netFloorArea: qty('NetFloorArea', Area, 'Net floor area'),
+  overallWidth: qty('Width', Len, 'Overall width'),
+  overallHeight: qty('Height', Len, 'Overall height'),
+  crossSection: qty('CrossSectionArea', Area, 'Cross section area'),
+  outerSurface: qty('OuterSurfaceArea', Area, 'Outer surface area'),
+};
 
 const QTO_DEFINITIONS: QtoDefinition[] = [
-  // ---------------------------------------------------------------------------
-  // Wall Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_WallBaseQuantities',
-    description: 'Base quantities for walls',
-    applicableTypes: ['IfcWall', 'IfcWallStandardCase', 'IfcCurtainWall'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Length along the wall path', unit: 'm' },
-      { name: 'Width', type: QuantityType.Length, description: 'Wall thickness', unit: 'm' },
-      { name: 'Height', type: QuantityType.Length, description: 'Wall height', unit: 'm' },
-      { name: 'GrossFootprintArea', type: QuantityType.Area, description: 'Gross footprint area including openings', unit: 'm²' },
-      { name: 'NetFootprintArea', type: QuantityType.Area, description: 'Net footprint area excluding openings', unit: 'm²' },
-      { name: 'GrossSideArea', type: QuantityType.Area, description: 'Gross side area including openings', unit: 'm²' },
-      { name: 'NetSideArea', type: QuantityType.Area, description: 'Net side area excluding openings', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume including openings', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume excluding openings', unit: 'm³' },
-      { name: 'GrossWeight', type: QuantityType.Weight, description: 'Gross weight', unit: 'kg' },
-      { name: 'NetWeight', type: QuantityType.Weight, description: 'Net weight', unit: 'kg' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Slab Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_SlabBaseQuantities',
-    description: 'Base quantities for slabs',
-    applicableTypes: ['IfcSlab'],
-    quantities: [
-      { name: 'Width', type: QuantityType.Length, description: 'Slab thickness', unit: 'm' },
-      { name: 'Perimeter', type: QuantityType.Length, description: 'Slab perimeter', unit: 'm' },
-      { name: 'GrossArea', type: QuantityType.Area, description: 'Gross area including openings', unit: 'm²' },
-      { name: 'NetArea', type: QuantityType.Area, description: 'Net area excluding openings', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume including openings', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume excluding openings', unit: 'm³' },
-      { name: 'GrossWeight', type: QuantityType.Weight, description: 'Gross weight', unit: 'kg' },
-      { name: 'NetWeight', type: QuantityType.Weight, description: 'Net weight', unit: 'kg' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Door Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_DoorBaseQuantities',
-    description: 'Base quantities for doors',
-    applicableTypes: ['IfcDoor'],
-    quantities: [
-      { name: 'Width', type: QuantityType.Length, description: 'Overall width', unit: 'm' },
-      { name: 'Height', type: QuantityType.Length, description: 'Overall height', unit: 'm' },
-      { name: 'Perimeter', type: QuantityType.Length, description: 'Perimeter of door opening', unit: 'm' },
-      { name: 'Area', type: QuantityType.Area, description: 'Total area of door opening', unit: 'm²' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Window Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_WindowBaseQuantities',
-    description: 'Base quantities for windows',
-    applicableTypes: ['IfcWindow'],
-    quantities: [
-      { name: 'Width', type: QuantityType.Length, description: 'Overall width', unit: 'm' },
-      { name: 'Height', type: QuantityType.Length, description: 'Overall height', unit: 'm' },
-      { name: 'Perimeter', type: QuantityType.Length, description: 'Perimeter of window opening', unit: 'm' },
-      { name: 'Area', type: QuantityType.Area, description: 'Total area of window opening', unit: 'm²' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Column Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_ColumnBaseQuantities',
-    description: 'Base quantities for columns',
-    applicableTypes: ['IfcColumn'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Column length (typically height)', unit: 'm' },
-      { name: 'CrossSectionArea', type: QuantityType.Area, description: 'Cross section area', unit: 'm²' },
-      { name: 'OuterSurfaceArea', type: QuantityType.Area, description: 'Outer surface area', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-      { name: 'GrossWeight', type: QuantityType.Weight, description: 'Gross weight', unit: 'kg' },
-      { name: 'NetWeight', type: QuantityType.Weight, description: 'Net weight', unit: 'kg' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Beam Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_BeamBaseQuantities',
-    description: 'Base quantities for beams',
-    applicableTypes: ['IfcBeam'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Beam length', unit: 'm' },
-      { name: 'CrossSectionArea', type: QuantityType.Area, description: 'Cross section area', unit: 'm²' },
-      { name: 'OuterSurfaceArea', type: QuantityType.Area, description: 'Outer surface area', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-      { name: 'GrossWeight', type: QuantityType.Weight, description: 'Gross weight', unit: 'kg' },
-      { name: 'NetWeight', type: QuantityType.Weight, description: 'Net weight', unit: 'kg' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Stair Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_StairFlightBaseQuantities',
-    description: 'Base quantities for stair flights',
-    applicableTypes: ['IfcStair'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Stair flight length', unit: 'm' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Ramp Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_RampFlightBaseQuantities',
-    description: 'Base quantities for ramp flights',
-    applicableTypes: ['IfcRamp'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Ramp flight length', unit: 'm' },
-      { name: 'Width', type: QuantityType.Length, description: 'Ramp width', unit: 'm' },
-      { name: 'GrossArea', type: QuantityType.Area, description: 'Gross area', unit: 'm²' },
-      { name: 'NetArea', type: QuantityType.Area, description: 'Net area', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Roof Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_RoofBaseQuantities',
-    description: 'Base quantities for roofs',
-    applicableTypes: ['IfcRoof'],
-    quantities: [
-      { name: 'GrossArea', type: QuantityType.Area, description: 'Total gross area of the roof', unit: 'm²' },
-      { name: 'NetArea', type: QuantityType.Area, description: 'Net area excluding openings', unit: 'm²' },
-      { name: 'ProjectedArea', type: QuantityType.Area, description: 'Projected horizontal area', unit: 'm²' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Covering Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_CoveringBaseQuantities',
-    description: 'Base quantities for coverings',
-    applicableTypes: ['IfcCovering'],
-    quantities: [
-      { name: 'Width', type: QuantityType.Length, description: 'Covering thickness', unit: 'm' },
-      { name: 'GrossArea', type: QuantityType.Area, description: 'Gross area', unit: 'm²' },
-      { name: 'NetArea', type: QuantityType.Area, description: 'Net area', unit: 'm²' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Space Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_SpaceBaseQuantities',
-    description: 'Base quantities for spaces',
-    applicableTypes: ['IfcSpace'],
-    quantities: [
-      { name: 'Height', type: QuantityType.Length, description: 'Net height of the space', unit: 'm' },
-      { name: 'FinishCeilingHeight', type: QuantityType.Length, description: 'Height from floor to ceiling finish', unit: 'm' },
-      { name: 'FinishFloorHeight', type: QuantityType.Length, description: 'Floor finish height', unit: 'm' },
-      { name: 'GrossPerimeter', type: QuantityType.Length, description: 'Gross floor perimeter', unit: 'm' },
-      { name: 'NetPerimeter', type: QuantityType.Length, description: 'Net floor perimeter', unit: 'm' },
-      { name: 'GrossFloorArea', type: QuantityType.Area, description: 'Gross floor area', unit: 'm²' },
-      { name: 'NetFloorArea', type: QuantityType.Area, description: 'Net floor area', unit: 'm²' },
-      { name: 'GrossWallArea', type: QuantityType.Area, description: 'Gross wall area', unit: 'm²' },
-      { name: 'NetWallArea', type: QuantityType.Area, description: 'Net wall area', unit: 'm²' },
-      { name: 'GrossCeilingArea', type: QuantityType.Area, description: 'Gross ceiling area', unit: 'm²' },
-      { name: 'NetCeilingArea', type: QuantityType.Area, description: 'Net ceiling area', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Building Storey Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_BuildingStoreyBaseQuantities',
-    description: 'Base quantities for building storeys',
-    applicableTypes: ['IfcBuildingStorey'],
-    quantities: [
-      { name: 'GrossHeight', type: QuantityType.Length, description: 'Gross height (floor-to-floor)', unit: 'm' },
-      { name: 'NetHeight', type: QuantityType.Length, description: 'Net height (floor-to-ceiling)', unit: 'm' },
-      { name: 'GrossFloorArea', type: QuantityType.Area, description: 'Gross floor area', unit: 'm²' },
-      { name: 'NetFloorArea', type: QuantityType.Area, description: 'Net floor area', unit: 'm²' },
-      { name: 'GrossVolume', type: QuantityType.Volume, description: 'Gross volume', unit: 'm³' },
-      { name: 'NetVolume', type: QuantityType.Volume, description: 'Net volume', unit: 'm³' },
-    ],
-  },
-
-  // ---------------------------------------------------------------------------
-  // Railing Base Quantities
-  // ---------------------------------------------------------------------------
-  {
-    name: 'Qto_RailingBaseQuantities',
-    description: 'Base quantities for railings',
-    applicableTypes: ['IfcRailing'],
-    quantities: [
-      { name: 'Length', type: QuantityType.Length, description: 'Railing length', unit: 'm' },
-    ],
-  },
+  qto('Qto_WallBaseQuantities', 'Base quantities for walls', ['IfcWall', 'IfcWallStandardCase', 'IfcCurtainWall'], [
+    qty('Length', Len, 'Length along the wall path'),
+    qty('Width', Len, 'Wall thickness'),
+    qty('Height', Len, 'Wall height'),
+    qty('GrossFootprintArea', Area, 'Gross footprint area including openings'),
+    qty('NetFootprintArea', Area, 'Net footprint area excluding openings'),
+    qty('GrossSideArea', Area, 'Gross side area including openings'),
+    qty('NetSideArea', Area, 'Net side area excluding openings'),
+    Q.grossVolIncl, Q.netVolExcl, Q.grossWt, Q.netWt,
+  ]),
+  qto('Qto_SlabBaseQuantities', 'Base quantities for slabs', ['IfcSlab'], [
+    qty('Width', Len, 'Slab thickness'),
+    qty('Perimeter', Len, 'Slab perimeter'),
+    Q.grossAreaIncl, Q.netAreaExcl, Q.grossVolIncl, Q.netVolExcl, Q.grossWt, Q.netWt,
+  ]),
+  qto('Qto_DoorBaseQuantities', 'Base quantities for doors', ['IfcDoor'], [
+    Q.overallWidth, Q.overallHeight,
+    qty('Perimeter', Len, 'Perimeter of door opening'),
+    qty('Area', Area, 'Total area of door opening'),
+  ]),
+  qto('Qto_WindowBaseQuantities', 'Base quantities for windows', ['IfcWindow'], [
+    Q.overallWidth, Q.overallHeight,
+    qty('Perimeter', Len, 'Perimeter of window opening'),
+    qty('Area', Area, 'Total area of window opening'),
+  ]),
+  qto('Qto_ColumnBaseQuantities', 'Base quantities for columns', ['IfcColumn'], [
+    qty('Length', Len, 'Column length (typically height)'),
+    Q.crossSection, Q.outerSurface, Q.grossVol, Q.netVol, Q.grossWt, Q.netWt,
+  ]),
+  qto('Qto_BeamBaseQuantities', 'Base quantities for beams', ['IfcBeam'], [
+    qty('Length', Len, 'Beam length'),
+    Q.crossSection, Q.outerSurface, Q.grossVol, Q.netVol, Q.grossWt, Q.netWt,
+  ]),
+  qto('Qto_StairFlightBaseQuantities', 'Base quantities for stair flights', ['IfcStair'], [
+    qty('Length', Len, 'Stair flight length'), Q.grossVol, Q.netVol,
+  ]),
+  qto('Qto_RampFlightBaseQuantities', 'Base quantities for ramp flights', ['IfcRamp'], [
+    qty('Length', Len, 'Ramp flight length'),
+    qty('Width', Len, 'Ramp width'),
+    Q.grossArea, Q.netArea, Q.grossVol, Q.netVol,
+  ]),
+  qto('Qto_RoofBaseQuantities', 'Base quantities for roofs', ['IfcRoof'], [
+    qty('GrossArea', Area, 'Total gross area of the roof'),
+    Q.netAreaExcl,
+    qty('ProjectedArea', Area, 'Projected horizontal area'),
+  ]),
+  qto('Qto_CoveringBaseQuantities', 'Base quantities for coverings', ['IfcCovering'], [
+    qty('Width', Len, 'Covering thickness'), Q.grossArea, Q.netArea,
+  ]),
+  qto('Qto_SpaceBaseQuantities', 'Base quantities for spaces', ['IfcSpace'], [
+    qty('Height', Len, 'Net height of the space'),
+    qty('FinishCeilingHeight', Len, 'Height from floor to ceiling finish'),
+    qty('FinishFloorHeight', Len, 'Floor finish height'),
+    qty('GrossPerimeter', Len, 'Gross floor perimeter'),
+    qty('NetPerimeter', Len, 'Net floor perimeter'),
+    Q.grossFloorArea, Q.netFloorArea,
+    qty('GrossWallArea', Area, 'Gross wall area'),
+    qty('NetWallArea', Area, 'Net wall area'),
+    qty('GrossCeilingArea', Area, 'Gross ceiling area'),
+    qty('NetCeilingArea', Area, 'Net ceiling area'),
+    Q.grossVol, Q.netVol,
+  ]),
+  qto('Qto_BuildingStoreyBaseQuantities', 'Base quantities for building storeys', ['IfcBuildingStorey'], [
+    qty('GrossHeight', Len, 'Gross height (floor-to-floor)'),
+    qty('NetHeight', Len, 'Net height (floor-to-ceiling)'),
+    Q.grossFloorArea, Q.netFloorArea, Q.grossVol, Q.netVol,
+  ]),
+  qto('Qto_RailingBaseQuantities', 'Base quantities for railings', ['IfcRailing'], [
+    qty('Length', Len, 'Railing length'),
+  ]),
 ];
 
-// ============================================================================
-// Lookup Functions
-// ============================================================================
+const normalizeTypeName = createIfcTypeNormalizer(QTO_DEFINITIONS);
 
-// Pre-computed uppercase -> PascalCase lookup map for all known types
-const KNOWN_TYPE_MAP = new Map<string, string>();
-for (const qto of QTO_DEFINITIONS) {
-  for (const t of qto.applicableTypes) {
-    KNOWN_TYPE_MAP.set(t.toUpperCase(), t);
-  }
-}
-
-function normalizeTypeName(type: string): string {
-  if (type.startsWith('Ifc')) return type;
-  const upper = type.toUpperCase();
-  if (!upper.startsWith('IFC')) return type;
-  const known = KNOWN_TYPE_MAP.get(upper);
-  if (known) return known;
-  const rest = type.slice(3).toLowerCase();
-  return 'Ifc' + rest.charAt(0).toUpperCase() + rest.slice(1);
-}
-
-/**
- * Get all valid quantity set definitions for a given IFC entity type.
- */
+/** Get all valid quantity set definitions for a given IFC entity type. */
 export function getQtoDefinitionsForType(entityType: string): QtoDefinition[] {
   const normalized = normalizeTypeName(entityType);
-  return QTO_DEFINITIONS.filter(qto =>
-    qto.applicableTypes.some(t => t === normalized)
-  );
+  return QTO_DEFINITIONS.filter(def => def.applicableTypes.includes(normalized));
 }
 
-/**
- * Get a specific quantity set definition by name.
- */
+/** Get a specific quantity set definition by name. */
 export function getQtoDefinition(qtoName: string): QtoDefinition | undefined {
-  return QTO_DEFINITIONS.find(q => q.name === qtoName);
+  return QTO_DEFINITIONS.find(def => def.name === qtoName);
 }
 
-/**
- * Get the quantity definitions for a specific quantity set.
- */
+/** Get the quantity definitions for a specific quantity set. */
 export function getQuantitiesForQto(qtoName: string): QtoQuantityDef[] {
-  const qto = QTO_DEFINITIONS.find(q => q.name === qtoName);
-  return qto ? qto.quantities : [];
+  return getQtoDefinition(qtoName)?.quantities ?? [];
 }
 
-/**
- * Get the display unit suffix for a quantity type.
- */
+/** Get the display unit suffix for a quantity type. */
 export function getQuantityUnit(type: QuantityType): string {
-  switch (type) {
-    case QuantityType.Length: return 'm';
-    case QuantityType.Area: return 'm²';
-    case QuantityType.Volume: return 'm³';
-    case QuantityType.Weight: return 'kg';
-    case QuantityType.Count: return '';
-    case QuantityType.Time: return 's';
-    default: return '';
-  }
+  return QUANTITY_UNITS[type] ?? '';
 }

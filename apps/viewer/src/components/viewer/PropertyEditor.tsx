@@ -424,7 +424,7 @@ export function UndoRedoButtons({ modelId }: UndoRedoButtonsProps) {
   return (
     <div className="flex items-center gap-1">
       <IconButton
-        label={t('propertyEditor.history.undo')}
+        label={t('common.undo')}
         className="h-7 w-7"
         onClick={handleUndo}
         disabled={!canUndo(normalizedModelId)}
@@ -497,7 +497,7 @@ function formatDisplayValue(value: unknown, t: (key: TranslationKey) => string):
   const upper = strVal.toUpperCase();
   if (upper === '.T.') return t('propertyEditor.inline.true');
   if (upper === '.F.') return t('propertyEditor.inline.false');
-  if (upper === '.U.') return t('propertyEditor.inline.unknown');
+  if (upper === '.U.') return t('common.unknown');
   return strVal;
 }
 

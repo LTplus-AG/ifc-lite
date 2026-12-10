@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
@@ -74,7 +75,11 @@ export function useFaceMasks(modelId: string | null) {
   const current = useRef(masks);
   const surfaces = useRef(new Map<number, Surface>());
   const commit = useCallback((next: FaceMasks) => { if (next !== current.current) { current.current = next; setMasks(next); } }, []);
-  useEffect(() => { commit(new Map()); setDiagnostics([]); setConversions(null); setEditing(null); surfaces.current.clear(); }, [modelKey, commit]);
+  if (useChanged([modelKey])) {
+    setMasks(new Map()); setDiagnostics([]); setConversions(null); setEditing(null);
+  }
+  useLayoutEffect(() => { current.current = masks; }, [masks]);
+  useLayoutEffect(() => { surfaces.current.clear(); }, [modelKey]);
 
   const requests = useCallback((productIds: readonly number[]) => faceMaskRequests(current.current, productIds), []);
   /** Adopt the planner's verdicts: drop stale masks with a diagnostic, remember the converted surfaces for editing. */

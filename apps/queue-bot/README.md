@@ -241,6 +241,15 @@ node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, a
 
 Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 
+### Queue admission
+
+A queue label counts only if the latest GitHub label event for it was applied
+by a login in the policy's `maintainers` list. Agents operating through that
+account can label PRs on its behalf. A label applied by another writer, or one
+whose history cannot be verified in the latest 100 label events, does not
+admit the PR. A maintainer can remove and reapply the queue label to authorize
+it. Holds and the normal readiness gates still apply.
+
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 
 `World.commands` holds the unprocessed `/queue` comments; `step` applies them first, oldest first, before the state machine runs. Every command that is not ignored gets exactly one `comment` action in reply.

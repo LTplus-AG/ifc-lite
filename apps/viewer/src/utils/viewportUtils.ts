@@ -36,41 +36,6 @@ export interface BoundingBox3D {
   max: Point3D;
 }
 
-/**
- * Section plane configuration
- */
-export interface SectionPlaneConfig {
-  enabled: boolean;
-  height: number;
-  min?: number;
-  max?: number;
-}
-
-/**
- * Render options for the WebGPU renderer
- */
-export interface RenderOptions {
-  hiddenIds?: Set<number>;
-  isolatedIds?: Set<number> | null;
-  selectedId?: number | null;
-  selectedIds?: Set<number>;
-  clearColor?: [number, number, number, number];
-  sectionPlane?: SectionPlaneConfig;
-}
-
-/**
- * Refs containing current visibility/selection state
- */
-export interface ViewportStateRefs {
-  hiddenEntities: Set<number>;
-  isolatedEntities: Set<number> | null;
-  selectedEntityId: number | null;
-  clearColor: [number, number, number, number];
-  activeTool: string;
-  sectionPlane: { enabled: boolean; height: number };
-  sectionRange: { min: number; max: number } | null;
-}
-
 // ============================================================================
 // Entity Utilities
 // ============================================================================
@@ -367,51 +332,6 @@ export function accumulateBoundsExcludingTypes(
 }
 
 // ============================================================================
-// Render Options Builder
-// ============================================================================
-
-/**
- * Build render options from viewport state refs
- * Reduces code duplication - this object is constructed ~15+ times in Viewport.tsx
- *
- * @param refs - Object containing current state values from refs
- * @returns Render options for the WebGPU renderer
- */
-export function buildRenderOptions(refs: ViewportStateRefs): RenderOptions {
-  const options: RenderOptions = {
-    hiddenIds: refs.hiddenEntities,
-    isolatedIds: refs.isolatedEntities,
-    selectedId: refs.selectedEntityId,
-    clearColor: refs.clearColor,
-  };
-
-  // Add section plane if enabled
-  if (refs.activeTool === 'section') {
-    options.sectionPlane = {
-      ...refs.sectionPlane,
-      min: refs.sectionRange?.min,
-      max: refs.sectionRange?.max,
-    };
-  }
-
-  return options;
-}
-
-/**
- * Build render options with additional selectedIds for multi-selection
- */
-export function buildRenderOptionsWithSelection(
-  refs: ViewportStateRefs,
-  selectedIds?: Set<number>
-): RenderOptions {
-  const options = buildRenderOptions(refs);
-  if (selectedIds) {
-    options.selectedIds = selectedIds;
-  }
-  return options;
-}
-
-// ============================================================================
 // Theme Utilities
 // ============================================================================
 
@@ -439,28 +359,6 @@ function hexToClearColor(hex: string): [number, number, number, number] {
  */
 export function getThemeClearColor(theme: 'light' | 'dark'): [number, number, number, number] {
   return hexToClearColor(VIEWPORT_CANVAS_HEX[theme]);
-}
-
-// ============================================================================
-// Scale Calculation
-// ============================================================================
-
-/**
- * Calculate world-space size for a scale bar
- *
- * @param viewportHeight - Canvas height in pixels
- * @param cameraDistance - Camera distance from target
- * @param fov - Field of view in radians
- * @param scaleBarPixels - Scale bar width in pixels (default 96px = 6rem)
- * @returns World-space size represented by the scale bar
- */
-export function calculateScaleBarSize(
-  viewportHeight: number,
-  cameraDistance: number,
-  fov: number,
-  scaleBarPixels: number = 96
-): number {
-  return (scaleBarPixels / viewportHeight) * (cameraDistance * Math.tan(fov / 2) * 2);
 }
 
 /**

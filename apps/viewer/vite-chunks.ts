@@ -156,22 +156,49 @@ export const stepExportChunkGroup = {
 };
 
 /**
- * Claim lazy 2D section/elevation generators, level markers, and SVG/DXF
- * exporters before the recursive `drawing-2d` group (shared by eager startup
- * DXF underlay, XML escaping and paper/scale helpers), keeping them off the
- * startup eager path.
+ * Eager: the light half of `@ifc-lite/drawing-2d` that startup code imports
+ * (section config, plane math, sheet presets, PDF scale, raster sizing, DXF
+ * placement). Claimed before the `drawing-2d` group below, which keeps the
+ * generator, exporters and DXF reader in a lazy chunk that viewer code reaches
+ * only through `loadDrawing2DHeavy()`. A member that statically imports
+ * another drawing-2d module turns that whole chunk eager again;
+ * `audit-viewer-eager.mjs --expect-lazy` fails the build if it does.
  */
-export const drawing2dLevelMarkersChunkGroup = {
-  name: 'drawing-2d-export',
-  priority: 50,
+export const drawing2dCoreModules = [
+  'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'storey-bands', 'xml-escape', 'pdf-scale',
+  'color-raster', 'raster-core', 'cut-join-style', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
+  'sheet/title-block-types', 'sheet/scale-bar-types', 'sheet/scale-stamp',
+  'graphic-overrides/presets', 'graphic-overrides/rule-engine', 'graphic-overrides/ifc-type-hierarchy',
+] as const;
+export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing2dCoreModules, '/packages/drawing-2d/src/', 50);
+
+/**
+ * Lazy, apart from the generator: small helpers that report, PDF and appearance
+ * code imports statically (pens, level markers, DXF text encoding, half-space
+ * clipping). Without this group they would share the generator's chunk and
+ * load it on those routes. Members import only core or each other.
+ */
+export const drawing2dLightModules = [
+  'drawing-pen', 'level-markers', 'grid-symbols', 'svg-level-markers', 'svg-transform', 'dxf/encoding', 'half-space-clip',
+] as const;
+export const drawing2dLightChunkGroup = allowlistGroup('drawing-2d-light', drawing2dLightModules, '/packages/drawing-2d/src/', 48);
+
+/**
+ * Lazy: the rest of `@ifc-lite/drawing-2d`. Not recursive: the generator
+ * imports `@ifc-lite/geometry` modules that startup code shares, and a
+ * recursive group would pull them in and make this chunk eager.
+ */
+export const drawing2dChunkGroup = {
+  name: 'drawing-2d',
+  priority: 45,
   includeDependenciesRecursively: false,
-  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:level-markers|svg-level-markers|dxf-level-markers|svg-exporter|dxf-exporter|drawing-generator|drawing-session)\.(?:ts|js)$/,
+  test: /\/packages\/drawing-2d\//,
 };
 
-/** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */
-function allowlistGroup(name: string, modules: readonly string[]) {
+/** A non-recursive group that claims exactly these modules under `root` (`.ts`, no query). */
+function allowlistGroup(name: string, modules: readonly string[], root = '/apps/viewer/src/', priority = 40) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
-  return { name, priority: 40, includeDependenciesRecursively: false, test: new RegExp(`/apps/viewer/src/(?:${escaped.join('|')})\\.ts$`) };
+  return { name, priority, includeDependenciesRecursively: false, test: new RegExp(`${root}(?:${escaped.join('|')})\\.ts$`) };
 }
 
 /**
@@ -189,17 +216,15 @@ function allowlistGroup(name: string, modules: readonly string[]) {
 export const drawingSharedModules = [
   // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.
   'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
-  'services/coordination-loader', 'lib/renderer/line-overlay-rte',
+  'services/coordination-loader', 'lib/renderer/line-overlay-rte', 'lib/drawing/drawing-runtime',
 ] as const;
 export const drawingSharedChunkGroup = allowlistGroup('drawing-shared', drawingSharedModules);
 
 /** Lazy: small drawing, DXF, georef and appearance modules the Drawing panel and operations share. */
 export const drawingLeavesModules = [
   'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
-  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
-  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
-  'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
-  'lib/appearance/references/drawing',
+  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags',
+  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/useAnchorGeoreference',
 ] as const;
 export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
 
@@ -222,8 +247,8 @@ export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflow
 /**
  * Pure tiny boot leaves shared between store slices and lazy feature packages.
  * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
- * modules in the same workspace package (`proj4`, `DXFParser`/`SVGExporter`,
- * `@ifc-lite/rules` evaluator, `@ifc-lite/parser` STEP parser).
+ * modules in the same workspace package (`proj4`, the
+ * `@ifc-lite/rules` evaluator, and the `@ifc-lite/parser` STEP parser).
  */
 export const bootPackageLeavesChunkGroups = [
   {
@@ -237,12 +262,6 @@ export const bootPackageLeavesChunkGroups = [
     priority: 50,
     includeDependenciesRecursively: false,
     test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
-  },
-  {
-    name: 'drawing-boot-presets',
-    priority: 50,
-    includeDependenciesRecursively: false,
-    test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:dxf\/types|styles|graphic-overrides\/(?:presets|rule-engine|ifc-type-hierarchy)|sheet\/(?:paper-sizes|frame-types|title-block-types|scale-bar-types|sheet-types))\.(?:ts|js)$/,
   },
   {
     name: 'parser-schedule-leaves',

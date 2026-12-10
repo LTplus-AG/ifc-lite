@@ -27,7 +27,7 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
     : (props.faceMasks?.targets ?? []).map(target => ({ productId: target.productId, name: target.label }));
   return <section className="space-y-2" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`} className="text-xs font-medium">{t('appearance.scopeFields.heading')}</h3>
-    <label className="block space-y-1 text-2xs text-muted-foreground"><span>{t('appearance.scopeFields.modelLabel')}</span>
+    <label className="block space-y-1 text-2xs text-muted-foreground"><span>{t('common.model')}</span>
       <select aria-label={t('appearance.scopeFields.modelAriaLabel')} className={appearanceSelectClass} value={props.modelId ?? ''} disabled={props.disabled || !props.models.length} onChange={event => props.onModelChange(event.target.value)}>
         {!props.modelId && <option value="">{props.models.length ? t('appearance.scopeFields.chooseModel') : t('appearance.scopeFields.loadIfcModel')}</option>}
         {props.models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}

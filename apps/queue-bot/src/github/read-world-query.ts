@@ -57,6 +57,13 @@ fragment QueuePr on PullRequest {
   reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
+  timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+    nodes {
+      __typename
+      ... on LabeledEvent { label { name } actor { login } }
+      ... on UnlabeledEvent { label { name } }
+    }
+  }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
   reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
   commits(last: 50) { nodes { commit { oid message committedDate } } }
@@ -142,6 +149,11 @@ export interface RawPr {
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
+  timelineItems?: { nodes: Array<{
+    __typename: 'LabeledEvent' | 'UnlabeledEvent';
+    label: { name: string } | null;
+    actor?: { login: string } | null;
+  } | null> };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
@@ -243,6 +255,20 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
 export function unresolvedThreads(pr: RawPr): number {
   const n = pr.reviewThreads.nodes.filter((t) => !t.isResolved).length;
   return n === 0 && pr.reviewThreads.pageInfo.hasNextPage ? 1 : n;
+}
+
+/** Only the latest event for a currently applied queue label can authorize it. */
+export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maintainers: readonly string[]): string[] {
+  const latest = new Map<string, string | null>();
+  for (const event of pr.timelineItems?.nodes ?? []) {
+    const name = event?.label?.name;
+    if (!name || !queueLabels.includes(name)) continue;
+    latest.set(name, event?.__typename === 'LabeledEvent' ? event.actor?.login.toLowerCase() ?? null : null);
+  }
+  const authorized = new Set(maintainers.map((login) => login.toLowerCase()));
+  return pr.labels.nodes.map(({ name }) => name).filter(
+    (name) => !queueLabels.includes(name) || authorized.has(latest.get(name) ?? ''),
+  );
 }
 
 /**

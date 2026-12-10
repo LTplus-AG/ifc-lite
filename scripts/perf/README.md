@@ -8513,6 +8513,36 @@ WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
 
+## One boolean cut per group of identical voided hosts (#11865)
+
+**Default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated voided
+elements (perforated plates, windowed wall panels) used to run the same
+boolean once per copy. A native pre-pass groups at least three hosts whose
+bodies and ordered openings are structurally identical, with every opening
+placed directly relative to its host. The lowest id in each group supplies
+the cut after its own job completes. Copies reuse a successful cut under a
+rigid move. After a partial result or fallback, copies cut afresh and preserve each
+host's diagnostics. A successful cut that consumes the host can be reused.
+
+The cache has no worker-to-worker wait. Within a geometry chunk, the
+representative runs before that group's copies. Independent jobs and groups
+can run concurrently, and the output retains the scheduler's delivery order.
+A copy that arrives in a chunk before its representative takes the fresh
+path. The grouping key preserves the openings' cut order, because it can
+affect the resulting mesh. FZK-Haus and ISSUE_129 have no groups of three
+or more and retain byte-identical output with the cache on and off. Holter
+has reusable groups and retains its topology and counts, with rounding
+differences in a subset of copies. The native default-worker comparison
+reduced geometry time for synthetic plates in both one-group and
+multi-group models. Mesh and triangle counts matched, representatives were
+byte-identical, and triangulation and floating-point positions could
+differ for copies.
+
+Structural members get no key, because their body reads the member's
+`Thickness` and `Axis`. A copy whose output reaches one entity through two
+occurrence chains is not moved, because one id pairing cannot tell its two
+look-alike entities apart.
+
 ## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
 
 The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a record table of all of it before knowing whether any placement or styled item needed adapting, then copied the held bytes into the writer. For an output the pass does not change, that roughly doubled peak memory.

@@ -89,7 +89,9 @@ test('placement is unavailable with no model loaded', () => {
   assert.equal(snapshot.totalRows, 0);
 });
 
-test('the Placement panel header discusses the placement source', () => {
+test('the Placement panel header discusses the placement source', async () => {
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('placement');
   useViewerStore.setState(fixtureModels(fixtureModel('m')));
   const ui = render(renderPanelBody('placement', () => undefined));
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');

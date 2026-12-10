@@ -2398,8 +2398,9 @@ export class SymbolicCircle {
  * rings (holes). Both rings are stored flat in `points` so the JS side can
  * view the buffer as one Float32Array. The optional `hatch_*` fields encode
  * IfcFillAreaStyleHatching (line spacing, primary/secondary angles, line
- * width) when the IfcStyledItem chain resolves to a hatching style; absent
- * styles render as a solid fill.
+ * width) when the IfcStyledItem chain resolves to a hatching style.
+ * `has_solid` marks an authored flat colour; a fill with neither flag has no
+ * style (outline only for a drawing; the overlay paints the default colour).
  *
  * `holes_offsets` is an inclusive-prefix array describing where each hole
  * begins. The outer ring is implicitly at `points[0..holes_offsets[0]]`
@@ -2410,13 +2411,28 @@ export class SymbolicFillArea {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    readonly backgroundA: number;
+    readonly backgroundB: number;
+    readonly backgroundG: number;
+    readonly backgroundR: number;
     readonly expressId: number;
     readonly fillA: number;
     readonly fillB: number;
     readonly fillG: number;
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
+    /**
+     * True when a hatched fill also carries a background colour, painted
+     * under the lines (`backgroundR..backgroundA`).
+     */
+    readonly hasBackground: boolean;
     readonly hasHatching: boolean;
+    /**
+     * True when `fillR..fillA` is an authored solid colour; false for a
+     * hatched fill (the colour is then the line colour) and for an unstyled
+     * one (the colour is only a default).
+     */
+    readonly hasSolid: boolean;
     readonly hatchAngleSecondary: number;
     readonly hatchAngle: number;
     readonly hatchLineWidth: number;
@@ -3147,13 +3163,19 @@ export interface InitOutput {
     readonly symboliccircle_repIdentifier: (a: number, b: number) => void;
     readonly symboliccircle_startAngle: (a: number) => number;
     readonly symboliccircle_worldY: (a: number) => number;
+    readonly symbolicfillarea_backgroundA: (a: number) => number;
+    readonly symbolicfillarea_backgroundB: (a: number) => number;
+    readonly symbolicfillarea_backgroundG: (a: number) => number;
+    readonly symbolicfillarea_backgroundR: (a: number) => number;
     readonly symbolicfillarea_expressId: (a: number) => number;
     readonly symbolicfillarea_fillA: (a: number) => number;
     readonly symbolicfillarea_fillB: (a: number) => number;
     readonly symbolicfillarea_fillG: (a: number) => number;
     readonly symbolicfillarea_fillR: (a: number) => number;
     readonly symbolicfillarea_geometryItemId: (a: number) => number;
+    readonly symbolicfillarea_hasBackground: (a: number) => number;
     readonly symbolicfillarea_hasHatching: (a: number) => number;
+    readonly symbolicfillarea_hasSolid: (a: number) => number;
     readonly symbolicfillarea_hatchAngle: (a: number) => number;
     readonly symbolicfillarea_hatchAngleSecondary: (a: number) => number;
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;

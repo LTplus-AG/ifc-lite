@@ -629,4 +629,22 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     assert_eq!(out_c1.truncated_record_count, 1, "root placement with two children must count once, not twice");
     let out_fin = s_dedup.process_chunk_internal(b"", root_with_children.len() as u64, true);
     assert_eq!(out_fin.truncated_record_count, 0, "empty finish() must not recount an already-reported omitted placement");
+
+    // 16. (#13169) parse_ref_list_at must ignore #id tokens inside STEP /* ... */ comments and '...' strings.
+    let comment_ref_ifc = "DATA;\n\
+        #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+        #3=IFCLOCALPLACEMENT($,#2);\n\
+        #500=IFCREPRESENTATIONMAP(#2,#501);\n\
+        #600=IFCREPRESENTATIONMAP(#2,#601);\n\
+        #42=IFCMAPPEDITEM(#500,#2);\n\
+        #22=IFCMAPPEDITEM(#600,#2);\n\
+        #300=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(/* #42 */ '#42', #22));\n\
+        #301=IFCPRODUCTDEFINITIONSHAPE($,$,(/* #999 */ #300));\n\
+        #400=IFCWALL('0123456789abcdefghijkl',$,'MappedWall',$,$,#3,#301,$);\n\
+        ENDSEC;\n";
+    let mut s_cm = UnboundedStreamScanner::new(false);
+    let out_cm = s_cm.process_chunk_internal(comment_ref_ifc.as_bytes(), 0, true);
+    assert_eq!(out_cm.col(COL_PROD_IDS), &[400]);
+    assert_eq!(out_cm.col(COL_PROD_REP_MAP_IDS), &[600], "commented/quoted #42 must not shadow real mapped item #22 (#600)");
 }

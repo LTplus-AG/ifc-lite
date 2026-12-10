@@ -173,20 +173,39 @@ pub(super) fn parse_ref_at(body: &[u8], slot: usize) -> Option<u32> {
     }
 }
 
-/// Extract all valid `u32` `#id` references from a list attribute `(#1, #2, ...)` or single `#1`.
+/// Extract all valid `u32` `#id` references from a list attribute `(#1, #2, ...)` or single `#1`,
+/// skipping STEP `/* ... */` comments and `'...'` string literals.
 #[inline(never)]
 pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
     let (mut i, len) = (0usize, slice.len());
     while i < len {
-        let Some(rel) = find_byte(&slice[i..], b'#') else { break };
-        i += rel + 1;
-        let (mut val, mut digits) = (0u64, 0usize);
-        while i < len && slice[i].is_ascii_digit() {
-            if digits < 12 { val = val.saturating_mul(10).saturating_add(u64::from(slice[i] - b'0')); }
-            digits += 1; i += 1;
-        }
-        if digits > 0 && digits <= 10 && val > 0 {
-            if let Ok(id) = u32::try_from(val) { out.push(id); }
+        let Some(next) = skip_step_trivia(slice, i) else { break };
+        i = next;
+        if i >= len { break; }
+        match slice[i] {
+            b'\'' => {
+                i += 1;
+                while i < len {
+                    if slice[i] == b'\'' {
+                        i += 1;
+                        if slice.get(i) == Some(&b'\'') { i += 1; continue; }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'#' => {
+                i += 1;
+                let (mut val, mut digits) = (0u64, 0usize);
+                while i < len && slice[i].is_ascii_digit() {
+                    if digits < 12 { val = val.saturating_mul(10).saturating_add(u64::from(slice[i] - b'0')); }
+                    digits += 1; i += 1;
+                }
+                if digits > 0 && digits <= 10 && val > 0 {
+                    if let Ok(id) = u32::try_from(val) { out.push(id); }
+                }
+            }
+            _ => { i += 1; }
         }
     }
 }

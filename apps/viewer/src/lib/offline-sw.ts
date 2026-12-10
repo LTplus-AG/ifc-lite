@@ -49,7 +49,8 @@ export function registerOfflineServiceWorker(): void {
 
   const start = () => {
     if (!isSceneSettled()) {
-      afterSceneSettled(settled => { if (settled) schedule(); });
+      // A timed-out wait still needs another idle turn to recheck the live scene.
+      afterSceneSettled(schedule);
       return;
     }
     void navigator.serviceWorker.register(SW_URL, { scope: '/' }).catch((err: unknown) => {

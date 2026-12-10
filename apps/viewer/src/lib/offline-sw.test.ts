@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { buildServiceWorkerSource, collectPrecacheUrls, computePrecacheDigest, offlineServiceWorker } from '../../vite-plugins/offline-sw.js';
 import { registerOfflineServiceWorker } from './offline-sw.js';
+import { useViewerStore } from '@/store';
 
 class FakeResponse {
   readonly status: number;
@@ -300,6 +301,45 @@ describe('offlineServiceWorker Vite plugin', () => {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
     }
+  });
+
+  it('#12980 registers after a foreground load outlasts the scene-settle deadline', (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    const originalLoading = useViewerStore.getState().loading;
+    const idle: Array<() => void> = [];
+    const registrations: Array<{ url: string; scope: string }> = [];
+    const browser = {
+      window: { location: { protocol: 'https:', search: '?sw=1' } },
+      document: { readyState: 'complete' },
+      navigator: { serviceWorker: { async register(url: string, { scope }: { scope: string }) {
+        registrations.push({ url, scope });
+      } } },
+      requestIdleCallback: (callback: () => void) => idle.push(callback),
+    };
+    for (const [key, value] of Object.entries(browser)) {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+      t.after(() => {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      });
+    }
+    t.after(() => useViewerStore.setState({ loading: originalLoading }));
+
+    useViewerStore.setState({ loading: true });
+    registerOfflineServiceWorker();
+    idle.shift()!();
+    t.mock.timers.tick(120_000);
+    assert.equal(idle.length, 1, 'the expired wait schedules another idle scene check');
+    idle.shift()!();
+    assert.deepEqual(registrations, [], 'the scene is still loading after the deadline');
+
+    useViewerStore.setState({ loading: false });
+    t.mock.timers.tick(100);
+    t.mock.timers.tick(1_000);
+    assert.equal(idle.length, 1);
+    idle.shift()!();
+    assert.deepEqual(registrations, [{ url: '/sw.js', scope: '/' }]);
   });
 
   it('registers offlineServiceWorker with enforce: post so generateBundle runs after vite:build-html emits index.html', () => {

@@ -202,6 +202,36 @@ test.describe('optional snapshot chunks', () => {
   }
 });
 
+test('#12980 a missing offline boot chunk preserves the open viewer', async ({ page }) => {
+  test.skip(!existsSync(WARM_UP_FIXTURE), `${WARM_UP_FIXTURE} missing — run \`pnpm fixtures\``);
+  let failImport!: () => void;
+  const held = new Promise<void>(resolve => { failImport = resolve; });
+  await page.route('**/assets/offline-opfs-boot-*.js', async route => {
+    await held;
+    await route.fulfill({ status: 404 });
+  });
+
+  try {
+    await page.goto('/?perfTrace=1&sw=0', { waitUntil: 'domcontentloaded' });
+    await openFixture(page, WARM_UP_FIXTURE);
+    const originalDocument = await page.evaluate(() => performance.timeOrigin);
+    const skipped = page.waitForEvent('console', { predicate: msg => msg.text().startsWith('[offline-opfs-boot] skipped:') });
+    failImport();
+    await skipped;
+    const current = await page.evaluate(async () => {
+      // Give the preload recovery listener its deferred task, if it ran.
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      return {
+        document: performance.timeOrigin,
+        reloadAttempt: sessionStorage.getItem('ifclite:chunk-skew-reload-ts'),
+      };
+    });
+    expect(current).toEqual({ document: originalDocument, reloadAttempt: null });
+  } finally {
+    failImport();
+  }
+});
+
 test('#12980 viewport prewarming leaves welcome-screen arrow keys available', async ({ page }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
   await page.goto('/?perfTrace=1&perf.opfsCache=0');

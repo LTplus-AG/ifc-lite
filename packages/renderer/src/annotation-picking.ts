@@ -40,6 +40,7 @@ function sameCandidates(previous: readonly Candidate[], next: readonly Candidate
     const current = next[i];
     const { x, y, z } = current.result.worldXYZ;
     return depth === current.depth && result.expressId === current.result.expressId
+      && result.modelIndex === current.result.modelIndex
       && result.worldXYZ.x === x && result.worldXYZ.y === y && result.worldXYZ.z === z;
   });
 }

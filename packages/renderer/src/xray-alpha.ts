@@ -278,6 +278,9 @@ export class XRayEpochTracker {
   private ghostAlpha = DEFAULT_GHOST_ALPHA;
   private selected: Set<number> = new Set();
   private selectionVersion: number | undefined;
+  /** Selected ids that carry an override: the only part of the selection an
+   *  override-only state (no ghost set) depends on. */
+  private selectedOverridden: Set<number> | null = null;
 
   /**
    * @param selectedExpressIds Selection exempts an entity from fading, so it
@@ -285,6 +288,9 @@ export class XRayEpochTracker {
    * X-Ray is active: outside that it changes no subset, and bumping on every
    * click would rebuild the hide/isolate sub-batches for nothing. The snapshot
    * is still refreshed, so activating X-Ray later compares against the truth.
+   * With overrides but no ghost set, only selected ids that carry an override
+   * matter, so a click elsewhere bumps nothing (#13179: an override can stay on
+   * for a whole session).
    * @param selectionVersion A number that changes exactly when the content of
    * `selectedExpressIds` does (`SelectionSnapshot.getVersion`). Given, it stands
    * in for the content comparison, which costs a lookup per selected id on
@@ -295,17 +301,24 @@ export class XRayEpochTracker {
     const live = src != null && src.size > 0 ? src : null;
     const ghost = options.ghostExceptIds ?? null;
     const alpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
-    const active = live != null || ghost != null;
     const selectionChanged = selectionVersion !== undefined
       ? selectionVersion !== this.selectionVersion
       : !setContentEquals(selectedExpressIds, this.selected);
+    let selectedOverridden: Set<number> | null = null;
+    if (live != null) {
+      for (const id of live.keys()) {
+        if (selectedExpressIds.has(id)) (selectedOverridden ??= new Set()).add(id);
+      }
+    }
     const changed =
       !alphaMapEquals(live, this.overrides) ||
       !setContentEquals(ghost, this.ghostExcept) ||
       alpha !== this.ghostAlpha ||
-      (active && selectionChanged);
+      (ghost != null && selectionChanged) ||
+      !setContentEquals(selectedOverridden, this.selectedOverridden);
     if (selectionVersion !== undefined) this.selectionVersion = selectionVersion;
     else if (selectionChanged) this.selected = new Set(selectedExpressIds);
+    this.selectedOverridden = selectedOverridden;
     if (changed) {
       this.version++;
       this.overrides = live ? new Map(live) : null;

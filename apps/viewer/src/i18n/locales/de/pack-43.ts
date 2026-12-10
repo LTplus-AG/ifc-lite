@@ -190,4 +190,5 @@ export const pack43De = {
   'entityContextMenu.transparent': 'Transparent / deckend',
   'entityContextMenu.opacity': 'Deckkraft',
   'entityContextMenu.opacityLevel': '{percent} % Deckkraft',
+  'commandPalette.availability.noTransparency': 'Kein Element ist transparent.',
 } satisfies Catalogue;

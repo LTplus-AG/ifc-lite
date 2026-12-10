@@ -70,4 +70,5 @@ export const pack41Fr = {
   'entityContextMenu.transparent': 'Transparent / opaque',
   'entityContextMenu.opacity': 'Opacité',
   'entityContextMenu.opacityLevel': 'Opacité {percent} %',
+  'commandPalette.availability.noTransparency': 'Aucun élément n’est transparent.',
 } satisfies Catalogue;

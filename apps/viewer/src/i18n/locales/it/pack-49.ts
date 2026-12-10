@@ -70,4 +70,5 @@ export const pack49It = {
   "entityContextMenu.transparent": "Trasparente / opaco",
   "entityContextMenu.opacity": "Opacità",
   "entityContextMenu.opacityLevel": "Opacità {percent}%",
+  "commandPalette.availability.noTransparency": "Nessun elemento è trasparente.",
 } satisfies Catalogue;

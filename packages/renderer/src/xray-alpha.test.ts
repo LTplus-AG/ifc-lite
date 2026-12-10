@@ -211,6 +211,16 @@ describe('XRayEpochTracker invalidates the sub-batch cache by CONTENT', () => {
         assert.notStrictEqual(t.update({ transparencyOverrides: overrides() }, new Set()), v);
     });
 
+    it('with overrides only, bumps for a selection change that touches an overridden id and no other (#13179)', () => {
+        // A per-element opacity can stay on all session; a click on an untouched
+        // element must not rebuild every partial sub-batch.
+        const t = tracker();
+        const overrides = () => new Map([[1, 0.3]]);
+        const v = t.update({ transparencyOverrides: overrides() }, new Set([5]), 1);
+        assert.strictEqual(t.update({ transparencyOverrides: overrides() }, new Set([6]), 2), v);
+        assert.notStrictEqual(t.update({ transparencyOverrides: overrides() }, new Set([1]), 3), v);
+    });
+
     it('does NOT bump when selection changes while X-Ray is off', () => {
         // Without X-Ray, selection changes no subset — bumping here would rebuild
         // every hide/isolate sub-batch on each click, for nothing.

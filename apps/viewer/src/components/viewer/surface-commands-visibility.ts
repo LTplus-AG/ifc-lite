@@ -62,7 +62,7 @@ export const VISIBILITY_SURFACE_COMMANDS = [
   {
     id: 'vis:reset-transparency', labelKey: 'commandPalette.vis.resetTransparency.label',
     keywords: 'reset clear transparency opacity solid', category: 'Visibility', icon: RotateCcw,
-    surfaces: ['palette', 'context', 'ribbon'], enabled: alwaysEnabled,
+    surfaces: ['palette', 'context', 'ribbon'], enabled: () => useViewerStore.getState().elementOpacity.size > 0,
     run: (context: SurfaceCommandContext) => runContextOr(context, resetElementOpacityFromStore),
   },
   {

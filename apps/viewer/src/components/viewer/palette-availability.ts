@@ -67,6 +67,7 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
   if (!canEditInSession && !command.enabled(state) && command.enabled({ ...state, canEditInSession: true })) {
     return blocked('commandPalette.availability.editor');
   }
+  if (command.id === 'vis:reset-transparency' && s.elementOpacity.size === 0) return blocked('commandPalette.availability.noTransparency');
   if (!command.enabled(state)) return blocked('commandPalette.availability.feature');
   const id = command.id;
   if (id === 'model:copy-to-storeys') {

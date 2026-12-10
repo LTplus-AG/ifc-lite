@@ -134,6 +134,7 @@ export const commandPaletteEn = {
   'commandPalette.availability.reopen': 'Reopen the file from disk; the cached copy is no longer available',
   'commandPalette.availability.editor': 'Requires editor access',
   'commandPalette.availability.feature': 'Unavailable in this configuration',
+  'commandPalette.availability.noTransparency': 'No element is transparent.',
   'commandPalette.availability.selection': 'Select elements in the viewer first',
   'commandPalette.availability.entity': 'Select an IFC entity first',
   'commandPalette.availability.ifc': 'Load a model with IFC data first',

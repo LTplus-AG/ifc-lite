@@ -17,7 +17,7 @@ import {
   type CompactSnapshotSource,
   type SceneSnapshot,
   type SceneSnapshotCompactPage,
-} from '@ifc-lite/renderer';
+} from '@ifc-lite/renderer/core';
 import {
   GPU_MAGIC,
   OPFS_SNAPSHOT_FORMAT_VERSION,

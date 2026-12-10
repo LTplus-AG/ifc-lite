@@ -225,14 +225,14 @@ pub(crate) struct ConversionChecks {
     pub(crate) indexed_curves: crate::schema_indexed_curves::IndexedCurves,
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
+    /// Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565).
+    pub(crate) tessellation: crate::schema_tessellation::Tessellation,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
     pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
-    /// Non-`$` source values the converted record has no slot for (#7683):
-    /// a trimmed tail, an alignment proxy's attributes past IfcProduct's, and
-    /// by-name remap sources with no same-named target attribute.
+    /// Non-`$` source values the converted record has no slot for (#7683): a trimmed tail, an alignment proxy's attributes past IfcProduct's, by-name remap sources with no same-named target attribute, and tessellation's Normals and TagLists (#12565).
     pub(crate) attribute_values_dropped: usize,
     upgrade_omissions: Vec<String>,
 }
@@ -251,6 +251,7 @@ impl ConversionChecks {
             forms: Default::default(),
             materials,
             boundaries: Default::default(),
+            tessellation: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
             georef: Default::default(),
@@ -286,6 +287,7 @@ impl ConversionChecks {
     ) -> std::io::Result<(isize, usize)> {
         use std::io::Write as _;
         let mut added = self.structural.added();
+        added.extend(self.tessellation.added());
         added.extend(self.structural.values.added());
         added.extend(self.indexed_curves.added());
         added.extend(self.structural.axes.added());
@@ -344,6 +346,7 @@ impl ConversionChecks {
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out = self.ifc4_slots.warnings();
         out.extend(self.enums.warnings());
+        out.extend(self.tessellation.warnings());
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());

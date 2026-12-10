@@ -3,6 +3,7 @@
 //! The GlobalId half of the drop plan's claim pass (#5937); see [`PlannerGuids`].
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use ifc_lite_core::{guid::deterministic, IfcType};
 
@@ -16,7 +17,7 @@ use super::is_container_type;
 /// whether the writer is a container, and its source (#12648). `None`: not
 /// knowable before emission.
 type Record<'c> = Option<Known<'c>>;
-type Known<'c> = (u32, f64, bool, SourceRecord<'c>);
+type Known<'c> = (u32, f64, bool, Rc<SourceRecord<'c>>);
 
 /// One model as [`PlannerGuids::plan`] sees it, in merge order.
 pub(super) struct GuidModel<'a, 'c> {
@@ -125,15 +126,16 @@ impl<'c> PlannerGuids<'c> {
                     let later = source(*id);
                     let copies = std::iter::once(prior).chain(self.copies.get(g).into_iter().flatten())
                         .filter(|(_, scale, ..)| units_compatible(*scale, self.primary_scale))
-                        .map(|copy| (copy, &copy.3));
+                        .map(|copy| (copy, copy.3.as_ref()));
                     match match_copy(copies, ty, &later) {
-                        Match::Onto(&(final_id, _, container, _)) if first_local && container == is_container_type(ty) => {
+                        Match::Onto(&(final_id, _, container, ref target)) if first_local && container == is_container_type(ty) => {
+                            target.adopt_shape(ty, &later);
                             unified.insert(*id, final_id);
                         }
                         Match::Apart if !type_sets.contains(id) && m.schemas.0 == m.schemas.1
                             && can_unify_by_global_id(ty, None) => {
                             copy_by_id.insert(*id, copies_made.len());
-                            copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), later)));
+                            copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), Rc::new(later))));
                         }
                         _ => {}
                     }
@@ -142,7 +144,7 @@ impl<'c> PlannerGuids<'c> {
                 None if repeated => written.push((g.clone(), None)),
                 None => {
                     let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) && !type_sets.contains(id);
-                    written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id)))));
+                    written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), Rc::new(source(*id))))));
                 }
             }
         }
@@ -173,13 +175,14 @@ impl<'c> PlannerGuids<'c> {
                 || self.uncertain_emitted.contains(g)
                 || uncertain_guids.contains(g.as_str())
                 || skipped_uncertain;
-            if copy_by_id.contains_key(id)
-                && !self.has_cross_schema
-                && m.schemas.0 == m.schemas.1
-                && !mint_uncertain
-                && !self.records.contains_key(&emitted_guid)
-            {
-                minted_records.push((emitted_guid.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id))));
+            if let Some(&idx) = copy_by_id.get(id) {
+                if !self.has_cross_schema
+                    && m.schemas.0 == m.schemas.1
+                    && !mint_uncertain
+                    && !self.records.contains_key(&emitted_guid)
+                {
+                    minted_records.push((emitted_guid.clone(), copies_made[idx].1.clone()));
+                }
             }
             if mint_uncertain { self.uncertain_emitted.insert(emitted_guid.clone()); }
             self.emitted.insert(emitted_guid);

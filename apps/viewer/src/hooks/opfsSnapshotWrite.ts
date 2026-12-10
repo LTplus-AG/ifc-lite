@@ -16,7 +16,7 @@
  * Cold-open time is unaffected because nothing runs before settle.
  */
 
-import { encodeSceneSnapshotInSlices, sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
+import { encodeSceneSnapshotInSlices, sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer/core';
 import { yieldToTask } from '@ifc-lite/data';
 import {
   compressSourceInPlace,

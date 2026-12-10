@@ -44,9 +44,9 @@ import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
 import { contentUnitFactors, usableContentUnitFactors } from './merged-content-normalize.js';
-import { buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
+import { adoptRecordShape, buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
+  canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType, isSharedContainerType,
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, reservedGuids,
 } from './merged-guid.js';
 import {
@@ -513,7 +513,7 @@ export class MergedExporter {
       const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema, visibility, modelIndex);
+      const plan = this.planModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, visibility, modelIndex);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
       this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
@@ -664,7 +664,7 @@ export class MergedExporter {
       const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema, visibility, modelIndex);
+      const plan = this.planModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, visibility, modelIndex);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
       this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
@@ -763,22 +763,29 @@ export class MergedExporter {
     if (!options.dropEmptyContainers) return null;
     const claims = new InverseClaims(options.schema || 'IFC4', isStructureRelation);
     const guids = new PlannerGuids(scale => unitScalesEqual(scale, setup.primaryScale), isSpatialContainerType);
+    const sharedShapes = new SharedProductShapes(models);
+    const primaryContext = { ...setup.firstModelContext };
     const views: EmptyContainerModelView[] = models.map((model, index) => {
       const source = model.dataStore.source;
       if (!source || source.length === 0) return EMPTY_MODEL_VIEW;
       const entities = getCompleteEntityIndex(model.dataStore);
       const mode = this.resolveModelMode(model, index === 0, setup);
       const sharedRemap = new Map<number, number>();
+      const infraRemap = new Map<number, number>();
       if (index > 0 && mode.compatible) {
+        const offset = setup.modelOffsets.get(model.id)!;
+        planInfrastructureUnify(model.dataStore, this.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap, primaryContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : this.resolveUnitScale(model), infraRemap, new Set(), offset);
         this.unifySpatialEntities(model.dataStore, setup.spatialLookup, setup.firstModelOffset, mode.lengthFactor, sharedRemap, new Set(), setup);
       }
       const visibility = this.computeIncludedEntityIds(model, options, entities, source);
+      const metres = mode.lengthFactor * mode.effectiveScale;
       const claimParents = () => {
         const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
         const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
         const unified = guids.plan({ guids: readLocalGuids(inSourceOrder(entities), source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
-          effectiveScale: mode.effectiveScale, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
-          unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT') });
+          effectiveScale: mode.effectiveScale, metres, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
+          unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT'),
+          adopt: (localId, prior) => sharedShapes.noteAdoption(model, localId, infraRemap, metres, prior) });
         const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
         this.claimParents(model, withheld, visibility, entities, index > 0 && mode.compatible, setup, claims);
         return withheld;
@@ -981,11 +988,11 @@ export class MergedExporter {
     model: MergeModelInput,
     completeIndex: CompleteEntityIndex,
     isFirstModel: boolean,
-    compatible: boolean,
-    lengthFactor: number,
+    mode: ModelMode,
     setup: MergeSetup,
-    guidToFinalId: MergedGuids, targetSchema: IfcSchemaVersion, visibility?: TypeSetVisibility | null, modelIndex = 0,
+    guidToFinalId: MergedGuids, sharedShapes: SharedProductShapes, targetSchema: IfcSchemaVersion, visibility?: TypeSetVisibility | null, modelIndex = 0,
   ): ModelMergePlan {
+    const { compatible, lengthFactor } = mode;
     const source = model.dataStore.source!;
     const sharedRemap = new Map<number, number>();
     const skipEntityIds = new Set<number>();
@@ -1019,6 +1026,7 @@ export class MergedExporter {
     if (!isFirstModel) {
       // GlobalId reconciliation against earlier models; only the first local copy of a GlobalId unifies (matches Rust).
       const seenLocal = new Set<string>();
+      const metres = mode.lengthFactor * mode.effectiveScale;
       for (const [id, guid] of localGuids) {
         if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue; // already unified/deduped or hidden
         const firstLocal = !seenLocal.has(guid);
@@ -1027,9 +1035,14 @@ export class MergedExporter {
         const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
         if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
         // Onto the first matching copy; non-matching or later local duplicates are re-stamped by renderEntity (#12648).
-        const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
+        const later = recordOrigin(origin, id);
+        const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
         if (prior === 'apart') keptApart.add(id);
         if (prior === undefined || prior === 'apart' || !firstLocal) continue;
+        if (!isSharedContainerType(type)) {
+          const adoption = sharedShapes.wouldAdopt(model, id, sharedRemap, metres, prior);
+          if (adoption !== null) adoptRecordShape(prior, later, adoption.placement);
+        }
         sharedRemap.set(id, prior.finalId); skipEntityIds.add(id); verifiedTypes.add(id);
       }
       for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)

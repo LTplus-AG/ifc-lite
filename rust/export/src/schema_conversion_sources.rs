@@ -36,10 +36,16 @@ impl ConversionChecks {
             }
             _ => {}
         }
-        checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, allocate, opts.property_mutations.is_empty()); // #12564
-        // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
-        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
+        checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, &mut *allocate, opts.property_mutations.is_empty()); // #12564
+        // #12611 before #12565, so shared 3D point lists omit once all consumers convert. Tessellation also waits for no property edit to write (#12565); one baked into `content` is no edit here.
+        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, &mut *allocate);
         checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
+        checks.tessellation = if opts.property_mutations.is_empty() {
+            crate::schema_tessellation::Tessellation::scan(content, from, to, kept, allocate, checks.indexed_curves.list_claims())
+        } else {
+            Default::default()
+        };
+        checks.attribute_values_dropped += checks.tessellation.values_dropped();
         checks
     }
 }

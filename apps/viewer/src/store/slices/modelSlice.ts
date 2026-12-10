@@ -11,7 +11,7 @@ import { refreshModelOverlayCapacity } from '../overlay-capacity.js';
 
 import type { StateCreator } from 'zustand';
 import type { FederatedModel } from '../types.js';
-import { federationRegistry, type GlobalIdLookup } from '@ifc-lite/renderer';
+import { federationRegistry, type GlobalIdLookup } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '../index.js';
 import { localIdInParseRange, localIdInOverlay } from '../globalId.js';
 import { viewerTeardown } from '../teardown-registry.js';

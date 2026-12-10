@@ -17,6 +17,7 @@ export const miscPanelsBIt = {
   'federationSetupControls.result.failedSlot': '{name} ({reason})',
   'pointCloudPanel.title': 'Nuvola di punti',
   'pointCloudPanel.close': 'Chiudi il pannello della nuvola di punti',
+  'pointCloudPanel.inlineRenderFailed': 'Impossibile visualizzare la nuvola di punti incorporata nel file IFCx.',
   'pointCloudPanel.assetCount': { one: '{count} risorsa', many: '{count} risorse', other: '{count} risorse' },
   'pointCloudPanel.colourSectionLabel': 'Colore',
   'pointCloudPanel.colorMode.rgb.label': 'RGB',

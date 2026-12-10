@@ -17,7 +17,7 @@
 
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { type GeometryResult } from '@ifc-lite/geometry';
-import { sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
+import { sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer/core';
 import { detectFormat, extractGeoreferencingOnDemand, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { offersCesium } from '../lib/geo/effective-georef.js';

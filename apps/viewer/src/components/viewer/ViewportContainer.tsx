@@ -26,6 +26,9 @@ import { GeometryModeBanner } from './GeometryModeBanner';
 import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
+import { HudChip } from '@/components/viewport-ui/hud/HudChip';
+import { HudItem } from '@/components/viewport-ui/hud/HudItem';
+import { Spinner } from '@/components/ui/spinner';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
 import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
@@ -36,8 +39,6 @@ import { BasepointOverlay } from './BasepointOverlay';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
-import { BCFOverlay } from './bcf/BCFOverlay';
-import { CesiumOverlay } from './CesiumOverlay';
 import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
 import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
@@ -91,6 +92,9 @@ const ScanDetectionOverlay = lazyChunk(() => import('./useScanDetectionOverlay')
     console.warn('[scan-to-bim] the detection overlay could not load', error);
     return { default: () => null };
   }));
+
+const BCFOverlay = lazyChunk(() => import('./bcf/BCFOverlay').then(({ BCFOverlay }) => ({ default: BCFOverlay })));
+const CesiumOverlay = lazyChunk(() => import('./CesiumOverlay').then(({ CesiumOverlay }) => ({ default: CesiumOverlay })));
 
 /** The viewport takes an edit's geometry in the edit's own task, so it reads live state (#10535). */
 export function ViewportContainer() {
@@ -607,16 +611,24 @@ function ViewportContainerLive() {
     >
       {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
       {!showEmptyState && cesiumEnabled && georef && (
-        <CesiumOverlay
-          mapConversion={georef.mapConversion}
-          cameraMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          geometryResult={cesiumGeometryResult}
-          computedIsolatedIds={computedIsolatedIds}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
+        <Suspense fallback={
+          <HudItem region="top-left" order={2}>
+            <HudChip icon={<Spinner size="sm" className="text-muted-foreground" />}>
+              <output>{t('cesiumGeo.overlay.loadingLabel')}</output>
+            </HudChip>
+          </HudItem>
+        }>
+          <CesiumOverlay
+            mapConversion={georef.mapConversion}
+            cameraMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            geometryResult={cesiumGeometryResult}
+            computedIsolatedIds={computedIsolatedIds}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        </Suspense>
       )}
       {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
         <CesiumPlacementGizmo
@@ -786,7 +798,7 @@ function ViewportContainerLive() {
       <SceneOverlayRoot>
         <AnnotationLayer />
         <CollabPresenceLayer />
-        {bcfOverlayVisible && <BCFOverlay />}
+        {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
         <BasepointOverlay />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
         <ZoneOverlay />

@@ -32,10 +32,12 @@ import {
   type PropertySetContext,
   entityLineText,
   getPropertyIdsInSet,
+  getSourcePropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
 /**
@@ -131,7 +133,14 @@ export class SharedSetDetachments {
     const survives = (id: number): boolean => !isOmittedFromPassOutput(pass, id);
     const withhold = (setId: number): void => {
       pass.skipPropertySetIds.add(setId);
-      for (const memberId of getPropertyIdsInSet(ctx, setId)) pass.skipPropertySetIds.add(memberId);
+      let memberIds: number[];
+      try {
+        memberIds = getPropertyIdsInSet(ctx, setId);
+      } catch {
+        // swallow-ok: deleted/hidden sets with an unwritable HasProperties edit still withhold their source member atoms (#12585)
+        memberIds = getSourcePropertyIdsInSet(ctx, setId);
+      }
+      for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
     const keptByRelation = new Set<number>();
@@ -176,31 +185,34 @@ export class SharedSetDetachments {
 }
 
 /**
- * Source member ids by property name, in the same order as the base property
- * rows. Keep every untouched occurrence when a file repeats a name.
+ * Source member ids by property name, for every live member whose property
+ * the session left unedited, in set order, preserving row alignment (`null`
+ * at non-reusable positions) so created/source name collisions keep exact rows.
  */
 export function unmodifiedSourceMembers(
-  ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
-  setId: number,
-): Map<string, number[]> {
-  const members = new Map<string, number[]>();
-  const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    const name = extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    const ids = members.get(name);
-    if (ids) ids.push(memberId);
-    else members.set(name, [memberId]);
+  members: readonly LiveMember[],
+): Map<string, Array<number | null>> {
+  const found = new Map<string, Array<number | null>>();
+  if (typeof view.getPropertyMutation !== 'function') return found;
+  for (const { id, name, reusable } of members) {
+    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const entry = reusable === false ? null : id;
+    const ids = found.get(name);
+    if (ids) ids.push(entry);
+    else found.set(name, [entry]);
   }
-  return members;
+  for (const [name, ids] of found) if (ids.every((id) => id === null)) found.delete(name);
+  return found;
+}
+
+/** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
+export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
+  // Probed: callers pass partial, duck-typed views.
+  const positional = view.getPositionalMutationsForEntity?.(id);
+  return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
 /**
@@ -282,42 +294,37 @@ function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set
 }
 
 /**
- * The `Unit` reference of each source member the session EDITED without
- * naming a unit of its own, by property name. An edit changes the value, not
+ * The `Unit` reference of each live member the session EDITED without
+ * naming a unit of its own, by property name, as its record carries it. An edit changes the value, not
  * the unit it is measured in, and the regenerated member can only name a
  * length unit from the symbol the overlay carries, so a mass, angle or
  * derived unit would otherwise come back as `$`. Members the session did not
  * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
- * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later.
+ * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later. A
+ * repeated name lists every live occurrence in set order, `null` where that
+ * occurrence carries no unit to keep, as the rows list them.
  */
 export function editedSourceMemberUnits(
-  ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
-  setId: number,
-): Map<string, number> {
-  const units = new Map<string, number>();
-  const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
-  const seen = new Set<string>();
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    const entity = extractor.extractEntity(ref);
-    const name = entity?.attributes[0];
-    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
-    seen.add(name);
+  members: readonly LiveMember[],
+): Map<string, Array<number | null>> {
+  const units = new Map<string, Array<number | null>>();
+  if (typeof view.getPropertyMutation !== 'function') return units;
+  for (const { name, record, reusable } of members) {
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || mutation.unit !== undefined) continue;
-    const type = entity.type.toUpperCase();
+    const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = slot >= 0 ? entity.attributes[slot] : undefined;
-    if (typeof unitRef === 'number') units.set(name, unitRef);
+    const unitRef = reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
+    const unit = typeof unitRef === 'number' ? unitRef : null;
+    const list = units.get(name);
+    if (list) list.push(unit);
+    else units.set(name, [unit]);
   }
+  for (const [name, list] of units) if (list.every((unit) => unit === null)) units.delete(name);
   return units;
 }
 
@@ -330,7 +337,7 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
       for (const ids of members.values()) {
-        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+        for (const memberId of ids) if (memberId !== null) pass.skipPropertySetIds.delete(memberId);
       }
     }
   }

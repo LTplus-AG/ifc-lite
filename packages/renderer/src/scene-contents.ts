@@ -138,6 +138,7 @@ export interface SceneContents {
   getGpuTessellatedBatches?(): readonly BatchedMesh[];
   getGpuTessellatedEntityIds?(): number[];
   getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
+  translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
   removeGpuTessellatedModel?(modelIndex: number): boolean;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**

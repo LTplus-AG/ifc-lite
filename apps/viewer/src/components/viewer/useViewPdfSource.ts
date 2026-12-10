@@ -13,9 +13,10 @@
  * open dialog that could not read back retries on its own, without reopening).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { readViewPdfSource } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { geometryReleased, withReleasedExportGeometry } from '@/utils/instancedExport';
@@ -27,18 +28,19 @@ export type ViewPdfSourceStatus = 'none' | 'ready' | 'loading' | 'unavailable';
 /** `triggers` are invalidation keys only; the values are read from the store. */
 export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): { source: ViewPdfSource | null; status: ViewPdfSourceStatus } {
   const revision = useReleasedGeometryRevision();
+  const gpuRevision = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
   const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
   const needsAsyncReadback = geometryReleased() || hasGpuBatches;
   const resident = useMemo(
     () => (open && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().
-    [open, revision, needsAsyncReadback, ...triggers],
+    [open, revision, gpuRevision, needsAsyncReadback, ...triggers],
   );
   // A token per request, minted during render: a source read for an older request (a previous
   // visibility, backing or view revision) is never returned, not even for the render before its
   // effect runs. Until the current request's source arrives the dialog sees `loading`.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- same invalidation triggers as the resident source.
-  const request = useMemo(() => ({}), [open, revision, needsAsyncReadback, ...triggers]);
+  const request = useMemo(() => ({}), [open, revision, gpuRevision, needsAsyncReadback, ...triggers]);
   const [released, setReleased] = useState<{ request: object; source: ViewPdfSource | null; status: ViewPdfSourceStatus }>();
   const shouldRead = open && needsAsyncReadback;
   // Drop the previous mesh buffers as soon as the dialog closes or the view changes.

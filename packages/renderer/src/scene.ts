@@ -435,6 +435,7 @@ export class Scene {
   getGpuTessellatedBatches(): readonly BatchedMesh[] { return this.gpuBatches.getBatches(); }
   getGpuTessellatedEntityIds(): number[] { return this.gpuBatches.getEntityIds(); }
   getGpuTessellatedEntityBounds(expressId: number, modelIndex?: number): BoundingBox | null { return this.gpuBatches.getEntityBoundsForModel(expressId, modelIndex); }
+  translateGpuTessellatedBatchEntity(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean { return this.gpuBatches.translateBatchEntity(batch, expressId, delta, this.modelTranslations); }
   removeGpuTessellatedModel(modelIndex: number): boolean { if (!this.gpuBatches.removeModel(modelIndex)) return false; this.bumpPickGeometryRevision(); return true; }
   getGpuEntityModelMatches(expressId: number, matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean): (number | undefined)[] { return this.gpuBatches.matchingModelIndices(expressId, matchBox); }
   private removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }
@@ -1435,9 +1436,9 @@ export class Scene {
     // instanced pass runs last and rebuilds that AABB from the moved occurrence
     // matrices, so a mixed flat+instanced entity never ends up with stranded
     // (null) instanced bounds.
-    const flatMoved = this.translateFlatMeshesForEntity(expressId, delta, beforeWrite);
-    const instancedMoved = this.translateInstancedEntity(expressId, delta);
-    const gpuMoved = this.gpuBatches.translateEntity(expressId, delta);
+    const flatMoved = this.translateFlatMeshesForEntity(expressId, delta, beforeWrite), instancedMoved = this.translateInstancedEntity(expressId, delta);
+    const gpuMoved = this.gpuBatches.translateEntity(expressId, delta, this.modelTranslations);
+    if (gpuMoved && !flatMoved && !instancedMoved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) this.bumpPickGeometryRevision();
     return flatMoved || instancedMoved || gpuMoved;
   }
 

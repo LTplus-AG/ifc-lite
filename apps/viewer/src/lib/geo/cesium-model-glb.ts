@@ -7,6 +7,7 @@ import { isEntityVisible, DEFAULT_GHOST_ALPHA, DEFAULT_MIN_CAST_ALPHA } from '@i
 import { getGlobalRenderer } from '../../hooks/useBCF.js';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '../../utils/instancedExport.js';
 import { useViewerStore } from '@/store';
+import { hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { modelIndices } from '../model-placement/model-indices';
 import { buildMergedGLB } from './cesium-glb.js';
 import { bakeGlobeTiles } from './globe-glb.js';
@@ -173,7 +174,7 @@ export function cesiumModelScope(geometryResult: GeometryResult,
     if (owner === undefined) return undefined;
     scope.add(owner);
   }
-  for (const [id, model] of models) if (!model.geometryResult?.meshes.length) scope.add(id);
+  for (const [id, model] of models) if (!model.geometryResult?.meshes.length || hasRetainedGpuParametricBlobs(id)) scope.add(id);
   return [...scope];
 }
 

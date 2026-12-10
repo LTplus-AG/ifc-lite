@@ -1140,14 +1140,19 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       indexCount: 3, expressIds: [eid], modelIndices: [modelIndex],
       bindGroup: {} as GPUBindGroup, bounds: { min: [minX, 0, 0] as [number, number, number], max: [minX + 1, 1, 1] as [number, number, number] },
     });
-    scene.addGpuTessellatedBatch(mkBatch(10, 0, 0));
-    scene.addGpuTessellatedBatch(mkBatch(10, 1, 50));
+    const b10a = mkBatch(10, 0, 0);
+    const b10b = mkBatch(10, 1, 50);
+    scene.addGpuTessellatedBatch(b10a);
+    scene.addGpuTessellatedBatch(b10b);
     scene.addGpuTessellatedBatch(mkBatch(20, 1, 60));
     scene.clearFlatGeometry();
     assert.equal(scene.hasGpuTessellatedBatches(), true, 'flat reshape must preserve surviving GPU-tessellated batches');
     assert.equal(destroyed, 0);
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.x, 0);
     assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.x, 50);
+    assert.equal(scene.translateGpuTessellatedBatchEntity(b10b, 10, [0, 3, 0]), true, 'per-batch lift moves only the newly adopted batch');
+    assert.equal(scene.getGpuTessellatedEntityBounds(10, 0)?.min.y, 0, 'earlier batch must not be double-lifted');
+    assert.equal(scene.getGpuTessellatedEntityBounds(10, 1)?.min.y, 3);
     assert.equal(scene.translateMeshesForEntity(20, [0, 5, 0]), true, 'exploded/gizmo move must translate GPU-tessellated entity');
     assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.min.y, 5);
     assert.equal(scene.getGpuTessellatedEntityBounds(20, 1)?.max.y, 6);
@@ -1167,13 +1172,14 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = { COPY_DST: 8, MAP_READ: 1 };
     (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
     try {
-      // 3 vertices (each 7 f32 words: px,py,pz,nx,ny,nz,id) + 1 valid tri + 1 degenerate tri
+      // 1 unreferenced dead vertex (index 0) + 3 live vertices (indices 1..3; each 7 f32 words: px,py,pz,nx,ny,nz,id) + 1 valid tri + 1 degenerate tri
       const vData = new Float32Array([
+        99, 99, 99, 1, 0, 0, 10,
         0, 0, 0, 0, 1, 0, 10,
         1, 0, 0, 0, 1, 0, 10,
         0, 0, 1, 0, 1, 0, 10,
       ]);
-      const iData = new Uint32Array([0, 1, 2, 0, 0, 0]);
+      const iData = new Uint32Array([1, 2, 3, 1, 1, 1]);
       const bufData = new WeakMap<GPUBuffer, Uint8Array>();
       const vGpu = { size: vData.byteLength, destroy() {} } as unknown as GPUBuffer;
       const iGpu = { size: iData.byteLength, destroy() {} } as unknown as GPUBuffer;
@@ -1213,7 +1219,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.equal(meshes.length, 1);
       assert.equal(meshes[0]!.expressId, 10);
       assert.equal(meshes[0]!.modelIndex, 2);
-      assert.deepEqual(Array.from(meshes[0]!.indices), [0, 1, 2], 'degenerate triangle stripped');
+      assert.deepEqual(Array.from(meshes[0]!.indices), [0, 1, 2], 'dead vertex compacted and degenerate triangle stripped');
+      assert.deepEqual(Array.from(meshes[0]!.positions), [0, 0, 0, 1, 0, 0, 0, 0, 1], 'live vertex positions copied in compacted order');
+      assert.deepEqual(Array.from(meshes[0]!.normals), [0, 1, 0, 0, 1, 0, 0, 1, 0], 'live vertex normals copied in compacted order');
       assert.deepEqual(meshes[0]!.origin, [5, 6, 7]);
       assert.deepEqual(await gpuTess.readbackGpuBatchesAsMeshData(mockDev, [rbBatch], { modelIndices: new Set([99]) }), []);
     } finally {

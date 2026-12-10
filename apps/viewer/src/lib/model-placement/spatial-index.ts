@@ -166,10 +166,12 @@ export function createPlacementIndexSync() {
     gpuParametricBlobs(event: GpuParametricQueueEvent, state: ViewerState) {
       if (event.kind === 'enqueued') {
         if (event.modelId === '*') {
+          indexed.clear();
           for (const model of state.models.values()) {
             if (model.ifcDataStore) invalidateSpatialIndex(model.ifcDataStore);
           }
         } else {
+          indexed.delete(event.modelId);
           const store = state.models.get(event.modelId)?.ifcDataStore;
           if (store) invalidateSpatialIndex(store);
         }

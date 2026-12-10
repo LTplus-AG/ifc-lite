@@ -15,7 +15,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { type FederatedModel, useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
-import { enqueueGpuParametricBlobs, gpuParametricGeneration, resetGpuParametricForPrimaryLoad } from '@/store/gpuParametricQueue';
+import { enqueueGpuParametricBlobs, gpuParametricGeneration, gpuParametricModelGeneration, resetGpuParametricForPrimaryLoad } from '@/store/gpuParametricQueue';
 import { isGpuTessellationEnabled } from '../utils/gpuTessellationConfig.js';
 import { resolveLoadTessellationTier, isMeshOnlyCacheEnabled } from '../store/constants.js';
 import { createModelLoadActivity, handOffToRetry, installModelLoadCanceller, LOAD_COMPLETE, settleOwnedLoadUi, watchLoadSupersession } from './modelLoadCanceller.js';
@@ -432,7 +432,7 @@ export function useIfcLoader() {
       let loadedBufferByteLength = fileSize;
       let modelSourceIdentity = '';
       let placementIdentity: Promise<string | undefined> = Promise.resolve(undefined); // #7022: one hash for publication/cache.
-      let shardGeneration = instancedShardSupplyToken(modelId); let gpuParamGen = gpuParametricGeneration();
+      let shardGeneration = instancedShardSupplyToken(modelId); let gpuParamGen = gpuParametricGeneration(); let gpuParamModelGen = gpuParametricModelGeneration(modelId);
       const commitPrimarySession = () => {
         if (target.kind !== 'primary' || primaryCommitted) return;
         options?.beforePrimaryReset?.();
@@ -456,7 +456,7 @@ export function useIfcLoader() {
           if (useViewerStore.getState().layerStack.length > 0) useViewerStore.getState().clearLayerStack();
         }
         primarySession?.settle(true);
-        shardGeneration = instancedShardSupplyToken(modelId); gpuParamGen = gpuParametricGeneration();
+        shardGeneration = instancedShardSupplyToken(modelId); gpuParamGen = gpuParametricGeneration(); gpuParamModelGen = gpuParametricModelGeneration(modelId);
 
         // Reset memory accounting so per-load summaries don't accumulate across files.
         memoryAccounting.reset();
@@ -641,7 +641,7 @@ export function useIfcLoader() {
           // AFTER addModel: the drain runs in a later task, once React committed it,
           // so Viewport.tsx's `modelIdToIndex` / `modelIdToOffset` see this model.
           if (instancedShards.length > 0) enqueueInstancedShards(modelId, instancedShards, shardGeneration);
-          if (gpuParametricBlobs.length > 0) enqueueGpuParametricBlobs(modelId, gpuParametricBlobs, gpuParamGen);
+          if (gpuParametricBlobs.length > 0) enqueueGpuParametricBlobs(modelId, gpuParametricBlobs, gpuParamGen, gpuParamModelGen);
           completeInstancedShardSupply(modelId, instancedShards.length, shardGeneration); // the whole set, zero included
           return;
         }
@@ -1717,7 +1717,7 @@ export function useIfcLoader() {
 
               if (target.kind === 'primary') {
                 if (event.instancedShards?.length) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
-                if (event.gpuParametricBlobs?.length) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueGpuParametricBlobs(modelId, event.gpuParametricBlobs, gpuParamGen); }
+                if (event.gpuParametricBlobs?.length) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueGpuParametricBlobs(modelId, event.gpuParametricBlobs, gpuParamGen, gpuParamModelGen); }
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 

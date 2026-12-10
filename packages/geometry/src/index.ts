@@ -757,7 +757,7 @@ export class GeometryProcessor {
       stallPhaseHandle, trace, outOfCore: this.outOfCore, onOutOfCoreDecision: this.onOutOfCoreDecision,
       // Every pool worker meshes with this processor's settings (#540, #924, #976, #1286; meshing-settings.ts).
       ...this.meshingSettings(),
-      compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision, gpuParametric: this.gpuParametric,
+      compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision,
       wasmUrls, workerCountOverride,
     });
   }
@@ -898,6 +898,7 @@ export class GeometryProcessor {
       skipSmallCuts: this.skipSmallCuts,
       skipVoids: this.skipVoids,
       geometryHashTolerance: this.bridge?.getComputeGeometryHashes() ?? null,
+      gpuParametric: this.gpuParametric === true,
     };
   }
 

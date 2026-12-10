@@ -8,6 +8,7 @@
  * edit-card translations without CPU readback or re-tessellation).
  */
 
+import type { ModelTranslations } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { unionOfBoxes } from './scene-geometry.js';
 import type { BatchedMesh } from './types.js';
@@ -197,13 +198,14 @@ export function translateGpuVertexSpans(
   }
 }
 
-/** Translate one entity inside a single GPU-tessellated batch (GPU vertex buffer + analytical bounds). */
+/** Translate one entity inside a single GPU-tessellated batch (GPU vertex buffer + analytical bounds + drawable bounds). */
 export function translateEntityInGpuBatch(
   batch: BatchedMesh,
   expressId: number,
   delta: readonly [number, number, number],
   batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>>,
   cachedRaycastLayers: WeakMap<BatchedMesh, Map<number, BoundingBox>[]>,
+  translations?: ModelTranslations,
 ): boolean {
   if (!batch.expressIds.includes(expressId)) return false;
   const [dx, dy, dz] = delta;
@@ -212,6 +214,14 @@ export function translateEntityInGpuBatch(
   const spans = meta?.spans.get(expressId);
   if (meta && spans && spans.length > 0) {
     translateGpuVertexSpans(meta.device, batch.vertexBuffer, spans, delta);
+  } else if (batch.expressIds.length === 1) {
+    // Single-entity batch with no registered span metadata: shift its drawable origin so GPU rendering stays in sync with bounds.
+    batch.origin = batch.origin
+      ? [batch.origin[0] + dx, batch.origin[1] + dy, batch.origin[2] + dz]
+      : [dx, dy, dz];
+  } else {
+    // Multi-entity batch without span metadata cannot move one entity's GPU vertices; refuse without mutating bounds.
+    return false;
   }
   const bBoxes = batchEntityBoxes.get(batch);
   const list = bBoxes?.get(expressId);
@@ -232,6 +242,7 @@ export function translateEntityInGpuBatch(
       max: [batch.bounds.max[0] + dx, batch.bounds.max[1] + dy, batch.bounds.max[2] + dz],
     };
   }
+  translations?.registerDrawable(batch, batch.modelIndices?.[0] ?? 0);
   return true;
 }
 
@@ -258,4 +269,21 @@ export function translateModelBoxesInGpuBatches(
     moved = true;
   }
   return moved;
+}
+
+/** Merge analytical bounds for `expressId` across batches belonging to `modelIndex`. */
+export function getEntityBoundsForModelInGpuBatches(
+  batches: readonly BatchedMesh[],
+  expressId: number,
+  modelIndex: number,
+  batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>>,
+): BoundingBox | null {
+  let acc: BoundingBox | null = null;
+  for (const b of batches) {
+    if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
+    const list = batchEntityBoxes.get(b)?.get(expressId);
+    if (!list) continue;
+    for (const box of list) acc = acc ? mergeBox(acc, box) : cloneBox(box);
+  }
+  return acc;
 }

@@ -100,5 +100,16 @@ describe('gpuParametricQueue', () => {
     assert.equal(hasRetainedGpuParametricBlobs('m1'), false);
     assert.equal(hasRetainedGpuParametricBlobs('m2'), true);
     assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1', 'm2'])), 1);
+
+    // Late enqueue carrying the pre-removal model generation is fenced out.
+    enqueueGpuParametricBlobs('m1', [b1], gen, m1GenBefore);
+    assert.equal(hasRetainedGpuParametricBlobs('m1'), false);
+    assert.equal(hasPendingGpuParametricBlobs('m1'), false);
+    // Re-enqueuing with the current model generation captures it on PendingGpuParametricBlob.
+    const currentM1Gen = gpuParametricModelGeneration('m1');
+    enqueueGpuParametricBlobs('m1', [b1], gen, currentM1Gen);
+    const fresh = takePendingGpuParametricBlobs().filter((b) => b.modelId === 'm1');
+    assert.equal(fresh.length, 1);
+    assert.equal(fresh[0]!.modelGeneration, currentM1Gen);
   });
 });

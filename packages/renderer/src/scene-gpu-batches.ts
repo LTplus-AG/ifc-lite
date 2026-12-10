@@ -9,7 +9,7 @@ import { destroyGpuResources, unionOfBoxes } from './scene-geometry.js';
 import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 
 import {
-  cloneBox, deleteGpuBatchSpanMeta, getGpuBatchSpanMeta, mergeBox,
+  cloneBox, deleteGpuBatchSpanMeta, getEntityBoundsForModelInGpuBatches, getGpuBatchSpanMeta, mergeBox,
   registerGpuBatchSpanMeta, sameBox, translateEntityInGpuBatch,
   translateModelBoxesInGpuBatches, zeroIndexSpan,
 } from './scene-gpu-translate.js';
@@ -105,17 +105,25 @@ export class SceneGpuBatches {
   }
 
   /** Translate one entity's GPU-tessellated spans in place (exploded levels, gizmo moves, edit cards). */
-  translateEntity(expressId: number, delta: readonly [number, number, number]): boolean {
+  translateEntity(expressId: number, delta: readonly [number, number, number], translations?: ModelTranslations): boolean {
     if (this.batches.length === 0) return false;
     let moved = false;
     for (const b of this.batches) {
-      if (translateEntityInGpuBatch(b, expressId, delta, this.batchEntityBoxes, this.cachedRaycastLayers)) {
+      if (translateEntityInGpuBatch(b, expressId, delta, this.batchEntityBoxes, this.cachedRaycastLayers, translations)) {
         moved = true;
       }
     }
     if (moved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) {
       this.cachedUnionBounds = null;
     }
+    return moved;
+  }
+
+  /** Translate one entity inside a single newly adopted batch (never re-lifts earlier pieces of the same entity). */
+  translateBatchEntity(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number], translations?: ModelTranslations): boolean {
+    if (!this.batchSet.has(batch)) return false;
+    const moved = translateEntityInGpuBatch(batch, expressId, delta, this.batchEntityBoxes, this.cachedRaycastLayers, translations);
+    if (moved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) this.cachedUnionBounds = null;
     return moved;
   }
 
@@ -350,14 +358,7 @@ export class SceneGpuBatches {
 
   getEntityBoundsForModel(expressId: number, modelIndex?: number): BoundingBox | null {
     if (modelIndex === undefined) return this.mergeEntityBounds(expressId, null);
-    let acc: BoundingBox | null = null;
-    for (const b of this.batches) {
-      if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
-      const list = this.batchEntityBoxes.get(b)?.get(expressId);
-      if (!list) continue;
-      for (const box of list) acc = acc ? mergeBox(acc, box) : cloneBox(box);
-    }
-    return acc;
+    return getEntityBoundsForModelInGpuBatches(this.batches, expressId, modelIndex, this.batchEntityBoxes);
   }
 
   removeModel(modelIndex: number): boolean {

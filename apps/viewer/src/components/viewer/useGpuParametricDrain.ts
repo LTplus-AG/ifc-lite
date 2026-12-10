@@ -71,6 +71,15 @@ function destroyHandle(h: import('@ifc-lite/renderer/gpu-tessellation').GpuDispa
   if (h.fallbackBuffer) { h.fallbackBuffer.destroy(); h.fallbackBuffer = null; }
 }
 
+/** Terminal drop of pending blobs when the GPU tessellation pipeline cannot initialize, so `isSceneSettled` never stalls. */
+function dropPendingTerminal(reason: string): void {
+  const dropped = takePendingGpuParametricBlobs();
+  if (dropped.length === 0) return;
+  console.warn(`[useGpuParametricDrain] dropping ${dropped.length} pending blob(s): ${reason}`);
+  const models = new Set(dropped.map((b) => b.modelId));
+  for (const modelId of models) noteGpuParametricDrained(modelId);
+}
+
 function subscribeDrain(
   latest: MutableRefObject<GpuParametricDrainParams>,
   schedule: MutableRefObject<(() => void) | null>,
@@ -93,19 +102,28 @@ function subscribeDrain(
     const pipeline = renderer?.getPipeline();
     if (!renderer || !device || !pipeline) {
       // Renderer initialized asynchronously after enqueue; retry briefly so queued blobs never stall,
-      // but stop polling if no WebGPU device ever becomes available.
+      // then settle terminally if no WebGPU device ever becomes available.
       if (p.isInitialized && readinessRetries < MAX_READINESS_RETRIES) {
         readinessRetries++;
         later(50);
+      } else {
+        dropPendingTerminal('WebGPU device/pipeline unavailable');
       }
       return;
     }
     readinessRetries = 0;
-    if (!renderer.isGpuTessellationEnabled()) return;
+    if (!renderer.isGpuTessellationEnabled()) {
+      dropPendingTerminal('GPU tessellation disabled on renderer');
+      return;
+    }
     running = true;
     try {
       const tessellator = await renderer.getGpuTessellator();
-      if (disposed || !tessellator) return;
+      if (disposed) return;
+      if (!tessellator) {
+        dropPendingTerminal('GpuTessellator unavailable');
+        return;
+      }
       const mod = await import('@ifc-lite/renderer/gpu-tessellation');
       if (disposed) return;
 
@@ -126,28 +144,38 @@ function subscribeDrain(
         let uploaded = 0;
 
         for (const item of taken) {
+          // Validate the blob's own captured model generation so mid-drain removal invalidates already-taken items.
+          if (genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
+            continue;
+          }
           const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
           const idOffset = cur.modelIdToOffset ? cur.modelIdToOffset.get(item.modelId) : 0;
           if (modelIndex === undefined || idOffset === undefined) {
             if (liveModels.has(item.modelId)) waiting.push(item);
             continue;
           }
-          const modelGenAtStart = gpuParametricModelGeneration(item.modelId);
           markGpuParametricInFlight(item.modelId, 1);
           const adoptedIds: number[] = [];
           try {
             // Do not inject exploded-view levelY prior to packing so far-world f32 bounds match Rust validation 1:1.
-            // Any active exploded lift is applied post-adoption via GPU-side `translateMeshesForEntity`.
+            // Any active exploded lift is applied post-adoption per newly adopted batch via `translateGpuTessellatedBatchEntity`.
             const buckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
             for (const bucket of buckets) {
               const handles = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
               if (handles.length === 0) continue;
 
-              // Await all dispatched compute passes for this bucket together to avoid GPU pipeline stalls.
-              const errors = await Promise.all(handles.map((h) => (h.ready ? h.ready : Promise.resolve(null))));
+              // Await all dispatched compute passes for this bucket together to avoid GPU pipeline stalls;
+              // capture rejected promises per handle so one failure never aborts subsequent blobs in `taken`.
+              const errors = await Promise.all(
+                handles.map((h) =>
+                  h.ready
+                    ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))))
+                    : Promise.resolve(null),
+                ),
+              );
               const stale = disposed
                 || genAtStart !== gpuParametricGeneration()
-                || modelGenAtStart !== gpuParametricModelGeneration(item.modelId)
+                || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)
                 || activeRenderer.getGPUDevice() !== device;
               const levelY = latest.current.currentLevelY;
               for (let hi = 0; hi < handles.length; hi++) {
@@ -168,15 +196,16 @@ function subscribeDrain(
                     dispatchHandle: handle,
                   });
                   scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
-                  const lifts = levelY && levelY.size > 0 ? new Map<number, [number, number, number]>() : null;
+                  // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.
+                  const lifted = levelY && levelY.size > 0 ? new Set<number>() : null;
                   for (const id of batch.expressIds) {
                     adoptedIds.push(id);
-                    if (lifts && !lifts.has(id)) {
+                    if (lifted && !lifted.has(id)) {
+                      lifted.add(id);
                       const dy = levelY!.get(id);
-                      if (dy !== undefined && dy !== 0) lifts.set(id, [0, dy, 0]);
+                      if (dy !== undefined && dy !== 0) scene.translateGpuTessellatedBatchEntity?.(batch, id, [0, dy, 0]);
                     }
                   }
-                  if (lifts && lifts.size > 0) scene.translateMeshesForEntities(lifts);
                   uploaded++;
                 } catch (err) {
                   console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
@@ -184,9 +213,11 @@ function subscribeDrain(
                 }
               }
             }
+          } catch (err) {
+            console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
           } finally {
             markGpuParametricInFlight(item.modelId, -1);
-            if (!disposed && genAtStart === gpuParametricGeneration() && modelGenAtStart === gpuParametricModelGeneration(item.modelId)) {
+            if (!disposed && genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId)) {
               noteGpuParametricDrained(item.modelId, adoptedIds);
             }
           }
@@ -200,16 +231,21 @@ function subscribeDrain(
           if (bounds) {
             const camera = activeRenderer.getCamera();
             camera.setSceneBounds(unionBounds(camera.getSceneBounds(), bounds));
+            const canvas = activeRenderer.getCanvas();
+            const short = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
+            const fitOpts = { viewportShortPx: short > 0 ? short : undefined };
             if (!cur.cameraFittedRef.current && !useViewerStore.getState().session) {
-              const canvas = activeRenderer.getCanvas();
-              const short = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
-              const policy = camera.fitBoundsAdaptive(bounds, { viewportShortPx: short > 0 ? short : undefined });
+              const policy = camera.fitBoundsAdaptive(bounds, fitOpts);
               cur.lastFitPolicyKindRef.current = policy.kind;
               cur.cameraSnapshotRef.current = captureCameraFit(camera);
               cur.geometryBoundsRef.current = bounds;
               cur.cameraFittedRef.current = true;
             } else if (cur.cameraSnapshotRef.current && !userMovedCamera(activeRenderer, cur.cameraSnapshotRef.current)) {
-              cur.geometryBoundsRef.current = unionBounds(cur.geometryBoundsRef.current, bounds);
+              const merged = unionBounds(cur.geometryBoundsRef.current, bounds);
+              const policy = camera.fitBoundsAdaptive(merged, fitOpts);
+              cur.lastFitPolicyKindRef.current = policy.kind;
+              cur.cameraSnapshotRef.current = captureCameraFit(camera);
+              cur.geometryBoundsRef.current = merged;
             }
           }
           activeRenderer.requestRender();
@@ -218,6 +254,7 @@ function subscribeDrain(
       }
     } catch (err) {
       console.warn('[useGpuParametricDrain] drain failed:', err);
+      dropPendingTerminal('drain initialization threw');
     } finally {
       running = false;
     }

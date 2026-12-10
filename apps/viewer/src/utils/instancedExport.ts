@@ -44,6 +44,7 @@ import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
+import { hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
@@ -315,9 +316,16 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     const scene = renderer?.getScene();
     const includeGpu = options?.includeGpuTessellated !== false;
     let gpuMeshes: MeshData[] | undefined;
-    if (includeGpu && scene?.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedBatches) {
-      const device = renderer?.getGPUDevice();
-      if (device) {
+    if (includeGpu) {
+      const scopeHasRetainedGpu = scope
+        ? scope.some((id) => hasRetainedGpuParametricBlobs(id))
+        : hasRetainedGpuParametricBlobs();
+      const hasSceneBatches = Boolean(scene?.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedBatches);
+      if (hasSceneBatches || scopeHasRetainedGpu) {
+        const device = renderer?.getGPUDevice();
+        if (!device || !hasSceneBatches || !scene?.getGpuTessellatedBatches) {
+          throw new GeometryUnavailableError('GPU-tessellated geometry is unavailable for readback (WebGPU device lost or recovering)');
+        }
         const indices = modelIndices(getViewerState().models);
         const scopeIndices = scope
           ? new Set(scope.map((id) => indices.get(id)).filter((idx): idx is number => idx !== undefined))

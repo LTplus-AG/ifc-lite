@@ -312,6 +312,24 @@ export class OpfsStorageController {
     return Uint32Array.from(this.requireReadySession().tileProducts.lookupOne(tileId));
   }
 
+  /**
+   * Resolve the exact tile ID owning `productId` via `tile_products.sst`.
+   * Checks `hintTileId` in O(1) first when provided, falling back to an
+   * O(1)-RAM streaming scan over finalized `tile_products.sst` pages.
+   */
+  findTileForProduct(productId: number, hintTileId?: number): number | null {
+    const s = this.requireReadySession();
+    if (!Number.isInteger(productId) || productId < 0 || productId > 0xffffffff) return null;
+    const uid = productId >>> 0;
+    if (hintTileId !== undefined && Number.isInteger(hintTileId) && hintTileId >= 0 && hintTileId <= 0xffffffff) {
+      const candidates = s.tileProducts.lookupOne(hintTileId >>> 0);
+      for (let i = 0; i < candidates.length; i++) {
+        if ((candidates[i]! >>> 0) === uid) return hintTileId >>> 0;
+      }
+    }
+    return s.tileProducts.findFirstKeyForValue(uid);
+  }
+
   lookupTileSideData(sortedIds: Uint32Array): {
     voidKeys: Uint32Array; voidVals: Uint32Array;
     styleKeys: Uint32Array; styleVals: Uint32Array;

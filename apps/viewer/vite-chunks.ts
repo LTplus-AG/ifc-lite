@@ -287,6 +287,8 @@ type ModuleGraph = {
   getModuleInfo(id: string): { importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null;
 };
 
+type BundleChunk = { name?: string; isEntry?: boolean; moduleIds?: string[]; imports?: string[]; dynamicImports?: string[] };
+
 /** `roots` and every module their static imports reach, barrels' unused re-exports included. */
 function staticClosure(graph: ModuleGraph, roots: readonly string[]): Set<string> {
   const seen = new Set<string>();
@@ -300,8 +302,10 @@ function staticClosure(graph: ModuleGraph, roots: readonly string[]): Set<string
   return seen;
 }
 
-/** The viewer's module, which the hosted build adds as a build input (viewer-host-config.ts). */
+/** The viewer's module, which the hosted build adds as a build input named HOSTED_VIEWER_NAME (viewer-host-config.ts). */
 export const HOSTED_VIEWER_INPUT = 'src/bootstrap.tsx';
+export const HOSTED_VIEWER_NAME = 'viewer';
+const HOSTED_ENTRY = '/apps/viewer/src/main-hosted.tsx';
 
 /**
  * The viewer's `codeSplitting.groups`, led by a boot group that puts every
@@ -326,12 +330,32 @@ export function viewerCodeSplitting() {
     name: 'ifc-lite-boot-chunk',
     apply: 'build' as const,
     buildEnd(this: ModuleGraph) {
-      const entry = [...this.getModuleIds()].filter((id) => id.endsWith('/apps/viewer/src/main-hosted.tsx'));
+      const entry = [...this.getModuleIds()].filter((id) => id.endsWith(HOSTED_ENTRY));
       hostedEntry = staticClosure(this, entry);
       // The error screen's translator, which the entry imports on demand next to the viewer.
       const loads = entry.flatMap((id) => this.getModuleInfo(id)?.dynamicallyImportedIds ?? [])
         .filter((id) => !id.endsWith(`/apps/viewer/${HOSTED_VIEWER_INPUT}`));
       hostedLoads = new Set([...staticClosure(this, loads)].filter((id) => !hostedEntry.has(id)));
+    },
+    // The hosted entry, and what it loads on demand other than the viewer, must not reach the boot
+    // chunk, or the configuration request waits for it or a failed one loads all startup code.
+    // Strict on purpose: any lazy load outside the viewer counts, even one the error screen never makes.
+    generateBundle(_options: unknown, bundle: Record<string, BundleChunk>) {
+      const viewer = Object.keys(bundle).find((file) => bundle[file].isEntry && bundle[file].name === HOSTED_VIEWER_NAME);
+      if (!viewer) return;
+      // index.html is the entry chunk's facade, so look for the module inside it.
+      const entry = Object.keys(bundle).find((file) => bundle[file].moduleIds?.some((id) => id.endsWith(HOSTED_ENTRY)));
+      if (!entry || entry === viewer) throw new Error(`No chunk of its own holds ${HOSTED_ENTRY}; update the boot chunk guard in vite-chunks.ts.`);
+      const queue = [entry];
+      const seen = new Set<string>([viewer]);
+      while (queue.length) {
+        const file = queue.pop()!;
+        if (seen.has(file)) continue;
+        seen.add(file);
+        const chunk = bundle[file];
+        if (chunk?.name === boot.name) throw new Error(`The hosted entry reaches the boot chunk (${file}) other than through the viewer; see hostedTranslator in vite-chunks.ts.`);
+        queue.push(...(chunk?.imports ?? []), ...(chunk?.dynamicImports ?? []));
+      }
     },
   };
   /** Left to its entry, a vendor chunk or a lazy group, so not gathered for startup. */
@@ -350,8 +374,8 @@ export function viewerCodeSplitting() {
   /**
    * Hosted build: the startup modules the error screen's translator also needs,
    * in one chunk, so a failed configuration request does not load and run the
-   * boot chunk. Its imports stay inside the hosted entry's graph, so it never
-   * imports the boot chunk back.
+   * boot chunk. Modules a lazy group claims stay in that group; generateBundle
+   * fails the build if that ever makes this path reach the boot chunk.
    */
   const hostedTranslator = {
     name: 'hosted-translator',

@@ -241,7 +241,7 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
   assert.equal(claims('apps/viewer/src/main-hosted.tsx'), false);
   assert.equal(groups[1], translator);
-  for (const other of groups.slice(2)) assert.ok(translator.priority > other.priority, `the translator group outranks ${String(other.name)}`);
+  for (const other of groups.slice(2)) assert.ok(translator.priority > other.priority, `the translator group outranks ${typeof other.name === 'function' ? 'vendor' : other.name}`);
   for (const id of ['apps/viewer/src/i18n/registry.ts', 'apps/viewer/src/i18n/en.ts', 'apps/viewer/src/i18n/locales.boot.ts']) {
     assert.equal(claims(id), false, `${id}: the error screen must not run the boot chunk`);
     assert.ok(translator.test(`/repo/${id}`), id);
@@ -249,4 +249,22 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   assert.equal(translator.test('/repo/apps/viewer/src/store/index.ts'), false);
   assert.equal(translator.test('/repo/packages/export/src/step-exporter.ts'), false, 'a lazy group keeps its modules');
   assert.ok(claims('apps/viewer/src/store/index.ts'));
+});
+
+test('the build fails when the hosted entry reaches the boot chunk other than through the viewer (#13220)', () => {
+  const { plugin } = chunks.viewerCodeSplitting();
+  const bundle = (translatorImports: string[], hosted = true) => ({
+    ...(hosted ? { 'main.js': { name: 'main', isEntry: true, moduleIds: ['/repo/apps/viewer/index.html', '/repo/apps/viewer/src/main-hosted.tsx'], imports: [], dynamicImports: ['viewer.js', 'registry.js'] } } : {}),
+    'viewer.js': { name: chunks.HOSTED_VIEWER_NAME, isEntry: true, imports: ['boot.js'] },
+    'registry.js': { name: 'registry', imports: ['translator.js'], dynamicImports: ['de.js'] },
+    'translator.js': { name: 'hosted-translator', imports: [] },
+    'de.js': { name: 'de', imports: translatorImports },
+    'boot.js': { name: 'boot', imports: [] },
+  });
+  plugin.generateBundle(undefined, bundle([]));
+  assert.throws(() => plugin.generateBundle(undefined, bundle(['boot.js'])), /reaches the boot chunk \(boot\.js\)/, 'a locale the error screen loads');
+  assert.throws(() => plugin.generateBundle(undefined, bundle([], false)), /No chunk of its own holds \/apps\/viewer\/src\/main-hosted\.tsx/);
+  assert.throws(() => plugin.generateBundle(undefined, { ...bundle([]), 'main.js': { ...bundle([])['main.js']!, name: 'boot' } }), /reaches the boot chunk \(main\.js\)/, 'the entry itself');
+  // A stock build has no viewer input, so nothing to check.
+  plugin.generateBundle(undefined, { 'boot.js': { name: 'boot', imports: [] } });
 });

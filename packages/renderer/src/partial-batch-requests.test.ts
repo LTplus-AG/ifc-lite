@@ -30,7 +30,7 @@ function collector(
   xray = new XRayAlpha({}, new Set()),
 ) {
   const gate = { calls: 0 };
-  const requests = new PartialBatchRequests(overrides, xray, () => { gate.calls++; return partitionable; });
+  const requests = new PartialBatchRequests(overrides, xray, () => { gate.calls++; return partitionable; }, xray.fades);
   const slots = () => requests.items.map((i) => i.sourceBatchKey);
   const idsOf = (slot: string) => [...requests.items.find((i) => i.sourceBatchKey === slot)!.visibleIds].sort();
   return { requests, gate, slots, idsOf };

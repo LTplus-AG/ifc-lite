@@ -5,6 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import { PhotorealSceneSync } from './photoreal-scene-sync';
+import { initialPhotorealStats } from './photoreal-types';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
 import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
 import {
@@ -293,6 +296,40 @@ describe('collectPhotorealScene', () => {
     assert.equal(empty.pieces, 0);
     assert.equal(empty.triangles, 0);
     assert.equal(empty.bounds, null);
+  });
+
+  it('rebuilds a percentage cut when section range expands without a mesh edit (#13025)', async (t) => {
+    const frame: RenderOptions = { sectionPlane: { axis: 'side', position: 50, enabled: true } };
+    const source = sourceOf([triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 3, 0, 0, 0, 2, 0]),
+    })]);
+    let maxX = 2;
+    const renderer = {
+      getScene: () => source,
+      getPickGeometryRevision: () => 7,
+      getSectionRangeBounds: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: maxX, y: 2, z: 0 } }),
+    } as unknown as Renderer;
+    let hides = 0;
+    const sync = new PhotorealSceneSync({
+      options: { renderer, renderOptions: () => frame, settings: () => { throw new Error('unexpected settings read'); }, hdri: () => null },
+      signal: new AbortController().signal,
+      stats: initialPhotorealStats(),
+      disposed: () => false, worker: () => null, blocker: () => null,
+      hide: () => { hides++; }, checkInvalidated: () => false,
+      invalidate: (reason) => assert.fail(reason), fail: (error) => assert.fail(error.message), emit: () => undefined,
+    });
+    t.after(() => sync.dispose());
+    const first = await sync.collectInitial();
+    assert.ok(first?.bounds);
+    sync.check(frame);
+    assert.equal(hides, 0);
+    maxX = 4;
+    sync.check(frame);
+    assert.equal(hides, 1);
+    assert.equal(sync.rebuilding, true);
+    const next = await sync.collectInitial();
+    assert.ok(next?.bounds);
+    assert.notEqual(next.signature, first.signature);
   });
 
   it('keeps section-excluded owners and reports only surviving pieces (#13025)', () => {

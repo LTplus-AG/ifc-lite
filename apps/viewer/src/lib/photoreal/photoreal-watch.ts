@@ -90,8 +90,8 @@ function overrideKey(overrides: ColorOverrides): number {
 }
 
 /** Geometry revisions include paging events that the collector may filter out. */
-export function photorealContentKey(frame: WatchedOptions, geometryRevision: number, colorOverrides?: ColorOverrides): string {
-  return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}|c${photorealClipKey(frame)}|o${overrideKey(colorOverrides)}`;
+export function photorealContentKey(frame: WatchedOptions, geometryRevision: number, colorOverrides?: ColorOverrides, sectionRangeKey = ''): string {
+  return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}|c${photorealClipKey(frame)}${sectionRangeKey}|o${overrideKey(colorOverrides)}`;
 }
 
 /** Check indexed geometry without expanding instances or extracting merged batches. */
@@ -150,11 +150,11 @@ export class PhotorealContentWatch {
   private colorOverrideKey = 0;
 
   /** Record a content change and return whether the old image can still be shown. */
-  update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean, colorOverrides?: ColorOverrides): boolean {
+  update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean, colorOverrides?: ColorOverrides, sectionRangeKey = ''): boolean {
     const previous = this.previous;
     const hiddenKey = visibilityKey(frame.hiddenIds);
     const isolatedKey = visibilityKey(frame.isolatedIds);
-    const clipKey = photorealClipKey(frame);
+    const clipKey = photorealClipKey(frame) + sectionRangeKey;
     const colorOverrideKey = overrideKey(colorOverrides);
     const fresh = previous !== undefined && revision === this.revision
       && clipKey === this.clipKey && colorOverrideKey === this.colorOverrideKey
@@ -162,7 +162,7 @@ export class PhotorealContentWatch {
       && (previous.hiddenIds !== frame.hiddenIds || this.hiddenKey === hiddenKey)
       && (previous.isolatedIds !== frame.isolatedIds || this.isolatedKey === isolatedKey)
       && !visibilityMayChange(previous, frame, hasEntity);
-    this.key = photorealContentKey(frame, revision, colorOverrides);
+    this.key = photorealContentKey(frame, revision, colorOverrides, sectionRangeKey);
     this.previous = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     this.revision = revision;
     this.hiddenKey = hiddenKey;

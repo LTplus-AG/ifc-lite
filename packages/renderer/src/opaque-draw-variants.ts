@@ -88,6 +88,7 @@ export class OpaqueDrawVariants {
   private readonly built = new Map<string, GPURenderPipeline>();
   private readonly requested = new Set<string>();
   private fastModule: GPUShaderModule | null = null;
+  private building = false;
   private destroyed = false;
 
   constructor(
@@ -96,30 +97,40 @@ export class OpaqueDrawVariants {
     private readonly bases: Readonly<Record<OpaqueDrawKind, GPURenderPipelineDescriptor>>,
   ) {}
 
-  /** The ready twin for `mode`, or null (draw with the base pipeline) while it compiles, failed, or `mode` is the base. */
-  get(kind: OpaqueDrawKind, mode: OpaqueDrawMode): GPURenderPipeline | null {
+  /** The ready twin for `mode`, or null (draw with the base pipeline) while it compiles, failed, `allowBuild` is false, or `mode` is the base. */
+  get(kind: OpaqueDrawKind, mode: OpaqueDrawMode, allowBuild = true): GPURenderPipeline | null {
     if (this.destroyed || (!mode.discardFree && mode.objectId)) return null;
     const key = `${kind}:${mode.discardFree ? 1 : 0}${mode.objectId ? 1 : 0}`;
     const ready = this.built.get(key);
     if (ready) return ready;
-    if (!this.requested.has(key)) {
+    if (allowBuild && !this.building && !this.requested.has(key)) {
       this.requested.add(key);
+      this.building = true;
       this.build(key, kind, mode);
     }
     return null;
   }
 
   private build(key: string, kind: OpaqueDrawKind, mode: OpaqueDrawMode): void {
-    const descriptor = opaqueVariantDescriptor(this.bases[kind], mode, () =>
-      (this.fastModule ??= this.device.createShaderModule({ label: 'main-opaque-discard-free', code: this.fastSource })));
-    this.device.createRenderPipelineAsync(descriptor).then(
-      (pipeline) => { if (!this.destroyed) this.built.set(key, pipeline); },
-      (err) => console.warn(`[Pipeline] ${descriptor.label} unavailable; drawing with the base pipeline:`, err),
+    let descriptor: GPURenderPipelineDescriptor;
+    let pending: Promise<GPURenderPipeline>;
+    try {
+      descriptor = opaqueVariantDescriptor(this.bases[kind], mode, () =>
+        (this.fastModule ??= this.device.createShaderModule({ label: 'main-opaque-discard-free', code: this.fastSource })));
+      pending = this.device.createRenderPipelineAsync(descriptor);
+    } catch (err) {
+      this.building = false;
+      throw err;
+    }
+    pending.then(
+      (pipeline) => { this.building = false; if (!this.destroyed) this.built.set(key, pipeline); },
+      (err) => { this.building = false; console.warn(`[Pipeline] ${descriptor.label} unavailable; drawing with the base pipeline:`, err); },
     );
   }
 
   destroy(): void {
     this.destroyed = true;
+    this.building = false;
     this.built.clear();
   }
 }

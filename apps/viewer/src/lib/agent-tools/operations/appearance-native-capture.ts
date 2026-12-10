@@ -3,11 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { viewerOperation, operation, emptySchema } from './contract';
+import { viewerOperation, operation, emptySchema, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
 import { resolveRef } from '../refs';
 import type { ToolHost } from '../types';
-import { evictOldest, retainCandidate } from './host-handles';
+import { createHostState, evictOldest, retainCandidate } from './host-handles';
 import { nativeCapturedSurfaces } from '@/lib/appearance/appearance-native-capture';
 import { coordinationModelAdder } from '@/services/coordination-loader';
 import { createBlankIfcFile } from '@/utils/createBlankIfc';
@@ -16,23 +16,8 @@ import { appearanceRevision } from '@/lib/appearance/command';
 import { createIfcFromCapturedMesh, type CapturedMeshSource } from '@/lib/appearance/create-captured-mesh';
 import { selectCreatedAppearanceObject } from '@/components/viewer/appearance/select-created-object';
 import { invalidInput, stale, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
-const meta = (id: string, description: string, model = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: model ? (['model', 'view'] as const) : (['read'] as const),
-  capability: model ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-  policy: model ? { model: 'native-reviewed' as const } : undefined,
-});
+const meta = (id: string, description: string, model = false) =>
+  nativeJsonMeta('appearance', id, description, model ? ['model', 'view'] : ['read'], model ? { policy: { model: 'native-reviewed' } } : undefined);
 interface Candidate {
   capture: CapturedMeshSource;
   modelId: string;
@@ -42,17 +27,8 @@ interface Candidate {
   result?: unknown;
   creating?: boolean;
 }
-const hosts = new WeakMap<ToolHost, Map<string, Candidate>>();
-function owned(c: { host: ToolHost }) {
-  let map = hosts.get(c.host);
-  if (!map) {
-    map = new Map();
-    hosts.set(c.host, map);
-    const values = map;
-    c.host.lifetimeSignal?.addEventListener('abort', () => values.clear(), { once: true });
-  }
-  return map;
-}
+const hostCandidates = createHostState(() => new Map<string, Candidate>(), (values) => values.clear());
+const owned = (c: { host: ToolHost }) => hostCandidates(c.host);
 export const appearanceCaptureOperations = [
   viewerOperation(
     meta(

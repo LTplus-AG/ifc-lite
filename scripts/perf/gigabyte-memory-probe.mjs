@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Multi-target raw-CDP memory, GPU, latency and interactivity probe for huge
+ * (340 MB - 1 GB+) IFC loads in the browser viewer.
+ *
+ * Samples every target (page + every worker) over raw CDP (`Target.getTargets`,
+ * `Target.attachToTarget { flatten: true }`, `Runtime.getHeapUsage` usedSize +
+ * backingStorageSize) paired by timestamp with renderer GPU stats
+ * (`__ifc_lite_render_stats__`), then verifies orbit, pick, property lookup
+ * for sampled GUIDs, entity count and screenshot.
+ *
+ * Gate a peak-memory budget on `peakOsPss` (the Chrome process tree's PSS, which
+ * counts shared memory the renderer and GPU process map). The CDP sums are
+ * diagnostics, not a gate: a busy thread answers late, so samples at the spike
+ * can be stale; shared memory is counted once per isolate; and `gpu` is the
+ * viewer's own buffer accounting.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { isMainEntry } from '../lib/is-main-entry.mjs';
+import { fetchBrowserVersion } from './raw-cdp-client.mjs';
+import { startCdpTargetSampler } from './cdp-target-sampler.mjs';
+import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
+import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
+import {
+  classifyProbeFailure,
+  deviceLossLine,
+  findFreePort,
+  parseStrictNumber,
+  startStrictViewerServer,
+  summarizeCpuProfile,
+  validateProbeOptions,
+} from './gigabyte-memory-probe-lib.mjs';
+import { DIALOG_BUTTONS, MEMORY_WARNING, runCleanup, withTimeout } from './oom-load-probe-lib.mjs';
+import { DIALOG_MARKS, NOTICES, PAGE_PROBE } from './oom-load-probe-page.mjs';
+import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
+
+const CONSOLE_TAIL_MAX = 3000;
+
+function loadPlaywright() {
+  return createRequire(new URL('../../package.json', import.meta.url))('@playwright/test');
+}
+
+/** Decide whether fixture paths sent over CDP must be converted to Windows paths (WSL -> Windows Chrome). */
+export function resolveWindowsPathsMode({ cdpUrl, browserUserAgent = '', windowsPaths = null, isWsl = Boolean(process.env.WSL_DISTRO_NAME) }) {
+  if (!cdpUrl) return false;
+  if (typeof windowsPaths === 'boolean') return windowsPaths;
+  return isWsl && /\bWindows\b/i.test(String(browserUserAgent ?? ''));
+}
+
+export async function runGigabyteProbe(opts) {
+  validateProbeOptions(opts);
+  const fixturePath = resolve(opts.fixture);
+  const fixtureStat = statSync(fixturePath);
+  if (!fixtureStat.isFile()) throw new Error(`--fixture is not a regular file: ${fixturePath}`);
+  const fixtureBytes = fixtureStat.size;
+  if (!existsSync(join(resolve(opts.dist), 'index.html'))) {
+    throw new Error(`--dist is missing index.html (build the viewer first): ${resolve(opts.dist)}`);
+  }
+
+  const outDir = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'gigabyte-probe-'));
+  mkdirSync(outDir, { recursive: true });
+  const ndjsonPath = join(outDir, 'samples.ndjson');
+  const resultPath = join(outDir, 'result.json');
+  rmSync(resultPath, { force: true });
+  writeFileSync(ndjsonPath, '');
+
+  const { chromium } = loadPlaywright();
+  const { server, port: actualPort, baseUrl } = await startStrictViewerServer(opts.dist, opts.port);
+
+  const cleanups = [{
+    name: 'http-server',
+    fn: () => new Promise((res) => { server.closeAllConnections?.(); server.close(() => res()); }),
+  }];
+  let browser = null;
+  let context = null;
+  let profileDir = null;
+  let sampler = null;
+  let pwCdp = null;
+  let cpuProfileStarted = false;
+  let fatalError = null;
+  const events = { console: [], pageErrors: [], crashed: false, closed: false, deviceLost: null };
+  const cleanQuery = String(opts.query ?? '').replace(/^\?+/, '');
+
+  const result = {
+    tool: 'gigabyte-memory-probe', fixture: basename(fixturePath), fixtureBytes,
+    fixtureMiB: +(fixtureBytes / (2 ** 20)).toFixed(1), deviceMemoryGB: opts.deviceMemory,
+    cores: opts.cores, query: cleanQuery, gl: opts.cdpUrl ? 'cdp-external' : opts.gl,
+    port: actualPort, ok: false,
+  };
+
+  try {
+    let cdpHttpUrl = opts.cdpUrl;
+    let windowsPaths = false;
+    if (opts.cdpUrl) {
+      const versionInfo = await fetchBrowserVersion(opts.cdpUrl).catch(() => /* swallow-ok: unreachable /json/version surfaces on connectOverCDP */ null);
+      windowsPaths = resolveWindowsPathsMode({
+        cdpUrl: opts.cdpUrl, browserUserAgent: versionInfo?.['User-Agent'] ?? '', windowsPaths: opts.windowsPaths ?? null,
+      });
+      browser = await chromium.connectOverCDP(opts.cdpUrl);
+      cleanups.push({ name: 'cdp-browser', fn: () => withTimeout(browser.close(), 5_000, () => { throw new Error('browser.close timed out'); }) });
+      context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
+    } else {
+      const cdpPort = await findFreePort();
+      cdpHttpUrl = `http://127.0.0.1:${cdpPort}`;
+      profileDir = mkdtempSync(join(tmpdir(), 'gigabyte-probe-profile-'));
+      cleanups.push({ name: 'profile-dir', fn: () => rmSync(profileDir, { recursive: true, force: true }) });
+      const glArgs = opts.gl === 'vulkan'
+        ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan', '--use-angle=vulkan']
+        : ['--enable-unsafe-webgpu', '--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader'];
+      context = await chromium.launchPersistentContext(profileDir, {
+        headless: true, viewport: { width: 1600, height: 900 }, timeout: 60_000,
+        args: [...glArgs, `--remote-debugging-port=${cdpPort}`, '--no-first-run', '--enable-precise-memory-info'],
+      });
+      cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
+    }
+
+    await context.addInitScript(({ dm, hc }) => {
+      if (dm !== null) Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => dm, configurable: true });
+      if (hc !== null) Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => hc, configurable: true });
+    }, { dm: opts.deviceMemory, hc: opts.cores });
+    for (const script of [COUNT_FRAMES, DIALOG_MARKS, HARNESS_INIT]) await context.addInitScript(script);
+
+    const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
+    const page = await openViewerPage(context, url);
+    page.on('console', (m) => {
+      const entry = `[${m.type()}] ${m.text().slice(0, 500)}`;
+      events.deviceLost ??= deviceLossLine([entry]);
+      if (events.console.length >= CONSOLE_TAIL_MAX) events.console.shift();
+      events.console.push(entry);
+    });
+    page.on('pageerror', (e) => events.pageErrors.push(String(e).slice(0, 1000)));
+    page.on('crash', () => { events.crashed = true; });
+    page.on('close', () => { events.closed = true; });
+
+    result.chromeVersion = (browser ?? context.browser())?.version() ?? null;
+    result.navigator = await page.evaluate(() => ({
+      deviceMemory: navigator.deviceMemory ?? null,
+      cores: navigator.hardwareConcurrency,
+      crossOriginIsolated: globalThis.crossOriginIsolated ?? false,
+    }));
+
+    sampler = await startCdpTargetSampler({
+      cdpHttpUrl, originPrefix: baseUrl, profileDir, intervalMs: opts.sampleMs, ndjsonPath,
+    });
+    cleanups.push({ name: 'cdp-sampler', fn: async () => { result.memory = await sampler.stop(); } });
+    await sampler.sampleNow();
+    sampler.resetClock();
+
+    if (windowsPaths || opts.cpuProfile) {
+      pwCdp = await context.newCDPSession(page);
+      cleanups.push({
+        name: 'pw-cdp',
+        fn: async () => {
+          if (cpuProfileStarted) {
+            cpuProfileStarted = false;
+            await withTimeout(pwCdp.send('Profiler.stop'), 3_000, () => null).catch((err) => {
+              console.warn(`[gigabyte-probe] Profiler.stop during cleanup failed: ${err?.message ?? err}`);
+            });
+          }
+          await withTimeout(pwCdp.detach(), 3_000, () => null);
+        },
+      });
+    }
+    let targetPage = page;
+    if (windowsPaths && pwCdp) {
+      const winFile = execFileSync('wslpath', ['-w', fixturePath], { encoding: 'utf8' }).trim();
+      targetPage = {
+        evaluate: page.evaluate.bind(page),
+        waitForFunction: page.waitForFunction.bind(page),
+        locator: (sel) => ({
+          setInputFiles: async () => {
+            const { result: obj } = await pwCdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
+            if (!obj.objectId) throw new Error('Viewer file input is unavailable');
+            await pwCdp.send('DOM.setFileInputFiles', { files: [winFile], objectId: obj.objectId });
+          },
+        }),
+      };
+    }
+    if (opts.cpuProfile && pwCdp) {
+      await pwCdp.send('Profiler.enable');
+      await pwCdp.send('Profiler.setSamplingInterval', { interval: 2000 });
+      await pwCdp.send('Profiler.start');
+      cpuProfileStarted = true;
+    }
+
+    const startedAt = Date.now();
+    let settled = false, memoryDialogShown = false, memoryDialogContinued = false, lastSnap = null;
+    const timeoutMs = opts.timeoutSec * 1000;
+
+    const loadPromise = openAndWaitInteractive(targetPage, [fixturePath], { timeoutMs })
+      .then((timings) => { settled = true; return { ok: true, timings }; })
+      .catch((err) => { settled = true; return { ok: false, error: err }; });
+
+    const watchdog = (async () => {
+      while (!settled) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (settled) return null;
+        if (events.crashed || events.closed) return { ok: false, crashed: true };
+        const snap = await withTimeout(
+          page.evaluate(PAGE_PROBE).catch(() => /* swallow-ok: page busy or closed during watchdog poll */ null),
+          4000, () => null,
+        );
+        if (snap) lastSnap = snap;
+        if (snap?.error) return { ok: false, storeError: snap.error };
+        const dialog = page.locator('[role=dialog],[role=alertdialog]').filter({ hasText: MEMORY_WARNING });
+        const dialogCount = await withTimeout(
+          dialog.count().catch(() => /* swallow-ok: dialog locator race during navigation/close */ 0),
+          2000, () => 0,
+        );
+        if (!memoryDialogContinued && dialogCount > 0) {
+          memoryDialogShown = true;
+          if (opts.onMemoryDialog === 'fail') return { ok: false, storeError: 'memory warning dialog shown' };
+          try {
+            await withTimeout(
+              dialog.first().locator('button').filter({ hasText: DIALOG_BUTTONS.continue }).first().click({ timeout: 5000 }),
+              6000, () => { throw new Error('continue button click timed out'); },
+            );
+            memoryDialogContinued = true;
+          } catch (err) {
+            console.warn(`[gigabyte-probe] memory dialog click failed (will retry): ${err?.message ?? err}`);
+          }
+        }
+        if (Date.now() - startedAt > timeoutMs) {
+          return { ok: false, timedOut: `not interactive after ${opts.timeoutSec}s (open spans: ${(lastSnap?.openSpans ?? []).join(', ')})` };
+        }
+      }
+      return null;
+    })();
+
+    const outcome = await Promise.race([loadPromise, watchdog.then((w) => w ?? loadPromise)]);
+    result.wallMs = Date.now() - startedAt;
+    result.memoryDialogShown = memoryDialogShown;
+    result.memoryDialogContinued = memoryDialogContinued;
+
+    if (outcome.ok) {
+      if (cpuProfileStarted && pwCdp) {
+        cpuProfileStarted = false;
+        const { profile } = await pwCdp.send('Profiler.stop');
+        writeFileSync(join(outDir, 'page.cpuprofile'), JSON.stringify(profile));
+        result.cpuProfileTop = summarizeCpuProfile(profile);
+      }
+      result.loaded = true;
+      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]/.test(l)).slice(-60);
+      const t = outcome.timings;
+      result.timings = {
+        firstFrameMs: t.firstFrameMs !== null ? Math.round(t.firstFrameMs) : null,
+        geometryMs: Math.round(t.geometryMs), propsMs: Math.round(t.propsMs),
+        interactiveMs: Math.round(t.interactiveMs), loadPaths: t.loadPaths,
+        topSpans: (t.spans?.[0] ?? []).sort((a, b) => b.ms - a.ms).slice(0, 35),
+      };
+      await new Promise((r) => setTimeout(r, 1500));
+      await sampler.sampleNow();
+      result.scene = await page.evaluate(SCENE_STATS).catch((err) => {
+        console.warn(`[gigabyte-probe] SCENE_STATS evaluation failed: ${err?.message ?? err}`);
+        return null;
+      });
+      if (opts.screenshot) {
+        try {
+          const shotPath = resolve(opts.screenshot);
+          await page.locator('canvas').first().screenshot({ path: shotPath, timeout: 15_000 });
+          result.screenshot = shotPath;
+        } catch (error) { result.screenshotError = error.message; }
+      }
+      result.checks = await runInteractivityChecks(page, { orbitFrames: opts.orbitFrames, guids: opts.guids });
+      const lost = events.deviceLost ?? deviceLossLine(events.console);
+      if (lost) result.deviceLost = lost;
+      result.ok = !events.crashed && !events.closed && !lost && !result.screenshotError
+        && Object.values(result.checks).every((check) => check?.ok);
+      result.pageErrors = events.pageErrors;
+    } else {
+      const notices = await withTimeout(
+        page.evaluate(NOTICES).catch(() => /* swallow-ok: crashed/closed page has no DOM notices */ []),
+        5000, () => [],
+      );
+      const loadError = outcome.error ? String(outcome.error.message ?? outcome.error).slice(0, 500) : null;
+      result.failure = classifyProbeFailure({
+        crashed: Boolean(outcome.crashed || events.crashed || events.closed),
+        deviceLost: events.deviceLost ?? deviceLossLine(events.console),
+        storeError: outcome.storeError ?? null,
+        pageErrors: events.pageErrors,
+        timedOut: outcome.timedOut ?? (/timeout/i.test(loadError ?? '') ? loadError : null),
+        loadError, console: events.console,
+      });
+      result.notices = notices;
+      result.lastSnap = lastSnap;
+      result.consoleTail = events.console.slice(-25);
+    }
+  } catch (err) {
+    fatalError = err;
+    result.ok = false;
+    result.failure = { kind: 'setup-error', detail: String(err?.message ?? err).slice(0, 600) };
+  } finally {
+    const cleanupWarnings = await runCleanup(cleanups);
+    if (cleanupWarnings.length > 0) {
+      result.cleanupWarnings = cleanupWarnings;
+      for (const w of cleanupWarnings) console.warn(`[gigabyte-probe] cleanup warning: ${w}`);
+    }
+    const telemetryFailures = [];
+    if (result.memory?.disconnectedError) telemetryFailures.push(result.memory.disconnectedError);
+    if (!(result.memory?.sampleCount > 0)) telemetryFailures.push('no CDP memory samples recorded');
+    if (!(result.memory?.pageHeapSampleCount > 0)) telemetryFailures.push('no viewer-page heap readings recorded');
+    if (result.loaded) {
+      if (!(result.memory?.peaks?.maxConcurrentWorkers > 0)) telemetryFailures.push('no worker targets observed');
+      if (!(result.memory?.peaks?.gpuMiB > 0)) telemetryFailures.push('no GPU memory stats observed');
+      if (!(result.memory?.peaks?.osPrivateMiB > 0)) telemetryFailures.push('no OS process-tree memory samples observed');
+    }
+    if (telemetryFailures.length > 0) {
+      result.telemetryFailures = telemetryFailures;
+      result.ok = false;
+    }
+    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+  }
+  if (fatalError) throw fatalError;
+  return { result, outDir };
+}
+
+function cli() {
+  const { values: v } = parseArgs({
+    options: {
+      dist: { type: 'string' }, fixture: { type: 'string' }, port: { type: 'string' },
+      'device-memory': { type: 'string' }, cores: { type: 'string' }, query: { type: 'string' },
+      gl: { type: 'string' }, 'cdp-url': { type: 'string' }, 'windows-paths': { type: 'boolean' },
+      'linux-paths': { type: 'boolean' }, 'timeout-sec': { type: 'string' },
+      'sample-ms': { type: 'string' }, 'on-memory-dialog': { type: 'string' },
+      'orbit-frames': { type: 'string' }, guids: { type: 'string' }, screenshot: { type: 'string' },
+      'cpu-profile': { type: 'boolean' }, out: { type: 'string' },
+    },
+  });
+  if (!v.dist || !v.fixture) {
+    console.error('Usage: node scripts/perf/gigabyte-memory-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--port 5408] [--device-memory 8] [--cores 8] [--query perfTrace=1] [--gl swiftshader|vulkan] [--cdp-url URL] [--windows-paths|--linux-paths] [--timeout-sec 180] [--out DIR]');
+    process.exit(2);
+  }
+  if (v['windows-paths'] && v['linux-paths']) {
+    console.error('--windows-paths and --linux-paths cannot both be set');
+    process.exit(2);
+  }
+  const rawPort = v.port !== undefined ? v.port : (process.env.PLAYWRIGHT_PORT ?? '5408');
+  const opts = {
+    dist: resolve(v.dist), fixture: resolve(v.fixture),
+    port: parseStrictNumber(rawPort),
+    deviceMemory: v['device-memory'] === 'auto' ? null : parseStrictNumber(v['device-memory'] ?? '8'),
+    cores: v.cores === 'auto' ? null : parseStrictNumber(v.cores ?? '8'),
+    query: v.query ?? 'perfTrace=1', gl: v.gl ?? 'swiftshader',
+    cdpUrl: v['cdp-url'] ?? (process.env.IFC_GPU_CDP_URL || null),
+    windowsPaths: v['windows-paths'] ? true : (v['linux-paths'] ? false : null),
+    timeoutSec: parseStrictNumber(v['timeout-sec'] ?? '180'),
+    sampleMs: parseStrictNumber(v['sample-ms'] ?? '250'),
+    onMemoryDialog: v['on-memory-dialog'] ?? 'continue',
+    orbitFrames: parseStrictNumber(v['orbit-frames'] ?? '12'),
+    guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
+    screenshot: v.screenshot ?? null, cpuProfile: Boolean(v['cpu-profile']), out: v.out ?? null,
+  };
+  try { validateProbeOptions(opts); } catch (err) { console.error(err.message); process.exit(2); }
+  runGigabyteProbe(opts).then(({ result, outDir }) => {
+    const m = result.memory?.peaks;
+    const line = [
+      `ok=${result.ok}`, `file=${result.fixture}(${result.fixtureMiB}MiB)`,
+      `interactive=${result.timings?.interactiveMs ?? 'FAIL'}ms`,
+      `geom=${result.timings?.geometryMs ?? '-'}ms`, `props=${result.timings?.propsMs ?? '-'}ms`,
+      `peakTargets=${m?.targetsUsedPlusBackingMiB ?? '-'}MiB(used=${m?.targetsUsedMiB ?? '-'},backing=${m?.targetsBackingMiB ?? '-'})`,
+      `peakGpu=${m?.gpuMiB ?? '-'}MiB`, `peakCombined=${m?.combinedUsedBackingPlusGpuMiB ?? '-'}MiB`,
+      ...(m?.osPrivateMiB != null ? [`peakOsPss=${m.osPssMiB ?? '-'}MiB`, `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
+      `workers=${m?.maxConcurrentWorkers ?? '-'}`, `dialog=${result.memoryDialogShown}`,
+      ...(result.failure ? [`failure=${result.failure.kind}:${result.failure.detail.slice(0, 120)}`] : []),
+      ...(result.telemetryFailures ? [`telemetryFailures=${result.telemetryFailures.join(';')}`] : []),
+      `[${outDir}/result.json]`,
+    ].join(' ');
+    console.log(line);
+    process.exit(result.ok ? 0 : 1);
+  }, (err) => { console.error(err); process.exit(2); });
+}
+
+if (isMainEntry(import.meta.url)) cli();

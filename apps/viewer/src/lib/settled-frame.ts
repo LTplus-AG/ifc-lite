@@ -28,7 +28,7 @@
  *   work for good.
  */
 
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { liveFrameCount } from './live-frame-count';
 
 export const SETTLED_FRAME_BACKSTOP_MS = 1_000;

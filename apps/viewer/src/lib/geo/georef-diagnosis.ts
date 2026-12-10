@@ -204,6 +204,16 @@ const SEVERITY_ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2
 /** File facts per store: the file does not change under the panel, only the edits laid over it. */
 const factsByStore = new WeakMap<IfcDataStore, GeorefFacts | null>();
 
+/** Read or compute the file's cached georeference facts (used off-path when writing OPFS snapshots). */
+export function getOrCollectGeorefFacts(store: IfcDataStore): GeorefFacts | null {
+  return factsOf(store);
+}
+
+/** Seed precomputed file georeference facts on an OPFS-reopened store (avoids re-scanning compressed STEP). */
+export function seedCachedGeorefFacts(store: IfcDataStore, facts: GeorefFacts | null): void {
+  factsByStore.set(store, facts);
+}
+
 function factsOf(store: IfcDataStore): GeorefFacts | null {
   let facts = factsByStore.get(store);
   if (facts === undefined) {

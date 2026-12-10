@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import {
-  notifyPhotorealFrame, photorealStats, registerPhotorealHost, startPhotoreal, stopPhotoreal,
+  exportPhotorealStill, notifyPhotorealFrame, photorealExportLimits, photorealStats, registerPhotorealHost, startPhotoreal, stopPhotoreal,
 } from './photoreal-host.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-worker-protocol.js';
 import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
@@ -98,7 +98,7 @@ it('Render follows the camera live, keeps its image through light edits and neve
   const worker = await workerCreated;
   const initiallyHidden = [2, ...Array.from({ length: 626 }, (_, index) => index + 100)];
   frame = { hiddenIds: new Set(initiallyHidden) } as RenderOptions;
-  worker.reply({ type: 'ready' });
+  worker.reply({ type: 'ready', limits: { maxDimension: 8192, maxPixels: 8_388_608 } });
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
   assert.equal(scene?.type, 'scene');
@@ -222,15 +222,55 @@ it('Render follows the camera live, keeps its image through light edits and neve
   assert.deepEqual(replacement[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
+
+  // A still (#12437): sized, over the viewer colour, with progress and cancel.
+  assert.deepEqual(photorealExportLimits(), { maxDimension: 8192, maxPixels: 8_388_608 });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  frame = { ...frame, clearColor: [1, 1, 1, 1] } as RenderOptions;
+  cameraX = 3;
+  const progress: number[] = [];
+  const exported = exportPhotorealStill({ width: 1920, height: 1080 }, false, ({ samples }) => progress.push(samples));
+  await flush();
+  const exportCommand = commands.at(-1);
+  assert.equal(exportCommand?.type, 'export');
+  const { id, view, backdrop } = exportCommand.request;
+  assert.deepEqual([view.width, view.height, view.camera.p.x], [1920, 1080, 3]);
+  assert.equal(backdrop, 'rgba(255,255,255,1)');
+  worker.reply({ type: 'export-progress', id, progress: { stage: 'final', samples: 8, targetSamples: 256 } });
+  const png = new Blob(['png']);
+  worker.reply({ type: 'export-done', id, blob: png });
+  assert.equal(await exported, png);
+  assert.deepEqual(progress, [8]);
+
+  const abort = new AbortController();
+  const cancelled = exportPhotorealStill({ width: 64, height: 64 }, true, undefined, abort.signal);
+  await flush();
+  const cancelledCommand = commands.at(-1);
+  assert.equal(cancelledCommand?.type, 'export');
+  assert.equal(cancelledCommand.request.backdrop, null, 'alpha keeps the traced transparency');
+  abort.abort();
+  assert.deepEqual(commands.at(-1), { type: 'export-cancel', id: cancelledCommand.request.id });
+  // Stop settles without waiting for the worker, which may be stuck in GPU work.
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  worker.reply({ type: 'export-error', id: cancelledCommand.request.id, message: 'aborted', aborted: true });
+  assert.equal(overlay.style.opacity, '1', 'a still leaves the viewport image alone');
+  cameraX = 0;
+
   const wall3 = { ...mesh, expressId: 3, positions: Float32Array.of(0, 0, 0, 2, 0, 0, 0, 4, 0) };
   pieces.splice(1, 1, wall3);
   geometryChanged?.();
   animation?.(1052);
   assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
   assert.equal(raster.style.opacity, '');
+  // A still waits for the pending rebuild, and must not wait forever once Render stops.
+  const waiting = exportPhotorealStill({ width: 64, height: 64 }, false);
+  await flush();
+  assert.notEqual(commands.at(-1)?.type, 'export');
 
   // Stop keeps the session warm: the worker, its device and the scene stay.
   stopPhotoreal();
+  t.mock.timers.tick(50); // the idle poll
+  await assert.rejects(waiting, { name: 'AbortError' });
   assert.equal(terminated, false, 'a stopped session is parked, not disposed');
   assert.equal(overlay.style.opacity, '0');
   assert.equal(raster.style.opacity, '');
@@ -258,9 +298,19 @@ it('Render follows the camera live, keeps its image through light edits and neve
   worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
 
+  // Turning Render off cancels a dispatched still and keeps the worker warm (#12437).
+  const parkedExport = exportPhotorealStill({ width: 64, height: 64 }, false);
+  await flush();
+  const dispatched = commands.at(-1);
+  assert.equal(dispatched?.type, 'export');
+  const parkedRejection = assert.rejects(parkedExport, { name: 'AbortError' });
+  stopPhotoreal();
+  await parkedRejection;
+  assert.ok(commands.some((command) => command.type === 'export-cancel' && command.id === dispatched.request.id));
+  assert.equal(terminated, false, 'cancelling a still does not dispose the parked worker');
+
   // Everything hidden while parked: Render starts fresh and rejects the
   // empty scene before it turns on, as a first start does.
-  stopPhotoreal();
   frame = { ...frame, hiddenIds: new Set([1, 3]) };
   await assert.rejects(startPhotoreal(), (error: Error & { blocker?: string }) => error.name === 'PhotorealBlockedError' && error.blocker === 'empty');
   assert.equal(workersCreated, 2, 'a changed scene is not resumed');
@@ -306,7 +356,7 @@ it('a parked session is disposed when its renderer unregisters (#12386)', async 
   });
   const unregister = registerPhotorealHost(renderer, () => ({}) as RenderOptions);
   const started = startPhotoreal();
-  (await workerCreated).reply({ type: 'ready' });
+  (await workerCreated).reply({ type: 'ready', limits: { maxDimension: 8192, maxPixels: 8_388_608 } });
   await started;
   stopPhotoreal();
   assert.equal(terminated, 0, 'parked');

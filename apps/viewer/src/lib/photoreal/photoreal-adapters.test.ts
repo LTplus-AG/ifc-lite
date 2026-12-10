@@ -323,5 +323,12 @@ describe('collectPhotorealScene', () => {
     assert.ok(colors.some((c) => Math.abs(c[0] - red[0]) < 1e-4 && Math.abs(c[1] - red[1]) < 1e-4));
     assert.ok(colors.some((c) => Math.abs(c[2] - blue[2]) < 1e-4));
     assert.ok(colors.some((c) => Math.abs(c[0] - grey[0]) < 1e-4 && Math.abs(c[1] - grey[1]) < 1e-4));
+
+    const alphaOverrides = new Map<number, readonly [number, number, number, number]>([
+      [10, [0.1, 0.2, 0.9, 0.9498]],
+      [11, [0.1, 0.2, 0.9, 0.9502]],
+    ]);
+    const alphaScene = collectPhotorealScene(sourceOf([merged]), { colorOverrides: alphaOverrides });
+    assert.deepEqual(fresh(alphaScene).map((g) => g.material.color[3]).sort(), [0.9498, 0.9502]);
   });
 });

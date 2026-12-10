@@ -15,12 +15,14 @@ pub(super) struct Walk {
     /// Nodes above `current`, outermost first.
     pub spine: Vec<DecodedEntity>,
     pub seen: HashSet<u32>,
+    /// Shorter groups that still contain a cutter whose trial rejected this base.
+    pub skip_batch_steps: usize,
     pub depth: u32,
 }
 
 impl Walk {
     pub fn new(current: DecodedEntity, depth: u32) -> Self {
-        Self { current, depth, spine: Vec::new(), seen: HashSet::new() }
+        Self { current, depth, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
     }
 
     /// Start applying the spine to `(mesh, empty_recorded)`. `batched` is true

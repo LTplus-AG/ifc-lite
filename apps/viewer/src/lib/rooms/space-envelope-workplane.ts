@@ -5,7 +5,7 @@
 import type { CommandContext, Vec3, Workplane } from '@/lib/commands/modeling/types';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { mergedSectionBounds, sectionAxisRange } from '@/lib/section/section-distance';
 import { sectionRenderClip } from '@/lib/section/section-render-clip';
 import { resolveSectionPlaneFrame } from '../../../../../packages/renderer/src/render-section-plane';

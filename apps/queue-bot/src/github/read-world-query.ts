@@ -57,6 +57,13 @@ fragment QueuePr on PullRequest {
   reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
+  timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+    nodes {
+      __typename
+      ... on LabeledEvent { label { name } actor { login } }
+      ... on UnlabeledEvent { label { name } }
+    }
+  }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
   reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
   commits(last: 50) { nodes { commit { oid message committedDate } } }
@@ -142,6 +149,11 @@ export interface RawPr {
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
+  timelineItems?: { nodes: Array<{
+    __typename: 'LabeledEvent' | 'UnlabeledEvent';
+    label: { name: string } | null;
+    actor?: { login: string } | null;
+  } | null> };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
@@ -245,6 +257,20 @@ export function unresolvedThreads(pr: RawPr): number {
   return n === 0 && pr.reviewThreads.pageInfo.hasNextPage ? 1 : n;
 }
 
+/** Only the latest event for a currently applied queue label can authorize it. */
+export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maintainers: readonly string[]): string[] {
+  const latest = new Map<string, string | null>();
+  for (const event of pr.timelineItems?.nodes ?? []) {
+    const name = event?.label?.name;
+    if (!name || !queueLabels.includes(name)) continue;
+    latest.set(name, event?.__typename === 'LabeledEvent' ? event.actor?.login.toLowerCase() ?? null : null);
+  }
+  const authorized = new Set(maintainers.map((login) => login.toLowerCase()));
+  return pr.labels.nodes.map(({ name }) => name).filter(
+    (name) => !queueLabels.includes(name) || authorized.has(latest.get(name) ?? ''),
+  );
+}
+
 /**
  * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
  * filled in by the reader. `headSeenAt` is when the reader first saw the
@@ -342,5 +368,5 @@ export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApprova
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
   }
   if (!latest) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body) };
+  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
 }

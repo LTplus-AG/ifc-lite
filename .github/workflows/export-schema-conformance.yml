@@ -136,7 +136,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -241,7 +241,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -252,7 +252,44 @@ jobs:
       - name: Install ifcopenshell + pytest
         run: pip install -r tools/ifcopenshell_reference/requirements.lock
 
+      # The wasm for this commit, from the build cache main writes
+      # (wasm-build-cache.yml, same key and steps as test.yml). A cache key is
+      # a digest of every wasm build input, so a hit is this change's planner,
+      # not the last release's. A miss, or CI_WASM_CACHE not `on`, builds from
+      # source as before.
+      # PR runs only: a scheduled or manual run on main would plan a save this
+      # job never makes, and build the WASM twice.
+      - name: Plan the WASM build cache
+        id: wasmplan
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          # No PR_BATCH: test.yml's batch run is the one that rebuilds and compares.
+          CI_WASM_CACHE: ${{ vars.CI_WASM_CACHE }}
+        run: node scripts/ci-wasm-cache.mjs plan
+
+      - name: Restore the WASM build cache
+        id: wasmrestore
+        if: steps.wasmplan.outputs.active == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wasmplan.outputs.paths }}
+          key: ${{ steps.wasmplan.outputs.key }}
+
+      - name: Resolve the WASM build
+        id: wasm
+        if: steps.wasmplan.outputs.active == 'true'
+        continue-on-error: true
+        env:
+          WASM_CACHE_MODE: ${{ steps.wasmplan.outputs.mode }}
+          WASM_CACHE_VERIFY: ${{ steps.wasmplan.outputs.verify }}
+          WASM_CACHE_STORE: ${{ steps.wasmplan.outputs.store }}
+          WASM_CACHE_KEY: ${{ steps.wasmplan.outputs.key }}
+          WASM_CACHE_HIT: ${{ steps.wasmrestore.outputs.cache-hit }}
+        run: node scripts/ci-wasm-cache.mjs resolve
+
       - name: Setup WASM build toolchain
+        if: steps.wasm.outputs.build != 'false'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: export-conformance
@@ -261,8 +298,16 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # The viewer's workspace closure, the wasm included (its build script
-      # runs scripts/build-wasm.sh, which needs the toolchain above).
+      # Never runs here (it needs a save, and only PR runs plan), but Plan turns
+      # the cache off for a workflow without this exact step (no `env:`, nothing
+      # else in `run:`). A miss builds once, in turbo.
+      - name: Build WASM (cache active)
+        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.save == 'true'
+        run: bash scripts/ci-wasm-build.sh
+
+      # The viewer's workspace closure, the wasm included. Its build script
+      # runs scripts/build-wasm.sh, which builds with the toolchain above, or,
+      # on a cache hit (no wasm-pack installed), keeps the restored runtime.
       - name: Build the viewer's workspace dependencies
         run: pnpm exec turbo run build --filter='@ifc-lite/viewer^...'
 

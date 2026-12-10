@@ -62,6 +62,8 @@ pub(crate) enum Applied {
 pub(crate) struct IndexedCurves {
     written: HashMap<u32, String>,
     omitted: HashSet<u32>,
+    /// Per point list, how many converted curves reference it (for shared-list omission with tessellation).
+    list_claims: HashMap<u32, usize>,
     /// A curve with an arc segment, and its point list, by the curve's id.
     refused: HashMap<u32, u32>,
     added: Vec<String>,
@@ -263,13 +265,19 @@ impl IndexedCurves {
                 }
             }
         }
-        for (list, n) in naming {
+        for (&list, &n) in &naming {
             if uses.get(&list) == Some(&n) {
                 out.omitted.insert(list);
                 out.dropped_tags += usize::from(read(list).is_some_and(|s| populated(s.get(TAG_LIST))));
             }
         }
+        out.list_claims = naming;
         out
+    }
+
+    /// Per point list, how many converted curves reference it.
+    pub(crate) fn list_claims(&self) -> &HashMap<u32, usize> {
+        &self.list_claims
     }
 
     /// The conversion of source record `id`, `None` for a record it leaves to the generic path.

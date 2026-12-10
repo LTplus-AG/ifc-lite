@@ -13,7 +13,7 @@ import { BimReactContext } from '@/sdk/BimProvider';
 import { setLocale } from '@/i18n';
 import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
-import { cleanup, click, press, render, type as typeInto } from '@/test/render';
+import { cleanup, click, press, render, type as typeInto, waitFor } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { MODEL_ID, ROTATED_BEAM, seedModelingSession } from '@/test/modeling-session-fixture';
 import { fixtureModel } from '@/test/store-fixture';
@@ -94,7 +94,7 @@ test('Push/Pull refuses property-only selection before entering an empty command
   assert.equal(row('tool:push-pull').getAttribute('aria-disabled'), null, 'the actual command target enables the row');
 });
 
-test('held export frame cannot combine one parsed model with another model identity (#8947)', async () => {
+test('held export frame cannot combine one parsed model with another model identity (#8947)', async t => {
   await seedModelingSession();
   const a = useViewerStore.getState().models.get(MODEL_ID)!;
   assert.ok(a.ifcDataStore);
@@ -104,6 +104,12 @@ test('held export frame cannot combine one parsed model with another model ident
   useViewerStore.setState({ models: new Map([[MODEL_ID, a], [b.id, b]]), ifcDataStore: a.ifcDataStore });
   mount('Export JSON');
   assert.equal(row('export:json').getAttribute('aria-disabled'), null);
+  const blobs: Blob[] = [];
+  t.mock.method(URL, 'createObjectURL', (value: Blob | MediaSource) => {
+    assert.ok(value instanceof Blob);
+    blobs.push(value);
+    return 'blob:command-palette-json';
+  });
   const originalFrame = globalThis.requestAnimationFrame;
   const frames: FrameRequestCallback[] = [];
   globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
@@ -116,9 +122,17 @@ test('held export frame cannot combine one parsed model with another model ident
     assert.deepEqual(downloadedNames(), [], 'stale export refuses at the real download boundary');
     assert.equal(localStorage.getItem(RECENT_KEY), null);
     assert.deepEqual(executions, []);
+
     click(row('export:json'));
     flush();
-    assert.equal(downloadedNames().length, 1, 'a fresh action on the new model still exports');
+    assert.deepEqual(downloadedNames(), [], 'the JSON export is still loading its module');
+    act(() => useViewerStore.getState().setActiveModel(MODEL_ID));
+    assert.equal(useViewerStore.getState().ifcDataStore, a.ifcDataStore);
+    await waitFor(() => downloadedNames().length > 0, 'the fresh JSON export completes');
+    assert.deepEqual(downloadedNames(), ['b_data.json'], 'the filename identifies the model that started the export');
+    assert.equal(blobs.length, 1);
+    const json: { entities: unknown[] } = JSON.parse(await blobs[0].text());
+    assert.equal(json.entities.length, b.ifcDataStore.entities.count, 'the payload comes from the same model');
     assert.equal(JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')[0], 'export:json');
     assert.equal(executions.length, 1);
   } finally {

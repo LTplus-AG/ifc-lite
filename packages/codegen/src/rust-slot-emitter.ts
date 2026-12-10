@@ -62,6 +62,8 @@ export interface SlotAttribute {
 
 export interface SlotEntity {
   readonly name: string;
+  /** Bitmask over SLOT_SCHEMAS (bit i = entity declared in SLOT_SCHEMAS[i]). Defaults to all schemas when omitted. */
+  readonly declaredMask?: number;
   readonly attributes: readonly SlotAttribute[];
 }
 
@@ -252,7 +254,11 @@ export function classifySlots(
         bySchema: moving ? bySchema : null,
       });
     }
-    out.push({ name: entity, attributes });
+    let declaredMask = 0;
+    for (const schema of declaring) {
+      declaredMask |= 1 << SLOT_SCHEMAS.indexOf(schema.version);
+    }
+    out.push({ name: entity, declaredMask, attributes });
   }
   for (const key of omitted) {
     if (!omitUsed.has(key)) throw new Error(`attribute-renames.json: omit row ${key} matches no older-release attribute`);
@@ -299,9 +305,9 @@ use crate::slot::{SchemaSlot, Slot, ABSENT};
         .map((a) =>
           a.bySchema === null
             ? `    pub const ${a.constName}: Slot<${a.kind}> = Slot::new(${a.index}, ${owner});`
-            : `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::new([${a.bySchema
+            : `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::with_declared_mask([${a.bySchema
                 .map((v) => (v === ABSENT ? 'ABSENT' : String(v)))
-                .join(', ')}], ${owner});`,
+                .join(', ')}], ${entity.declaredMask ?? 0b1_1111}, ${owner});`,
         )
         .join('\n');
       return `/// \`${entity.name}\` attribute slots.

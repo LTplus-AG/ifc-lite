@@ -1,0 +1,12 @@
+diff --git a/rust/ifcx-kernel/src/lib.rs b/rust/ifcx-kernel/src/lib.rs
+--- a/rust/ifcx-kernel/src/lib.rs
++++ b/rust/ifcx-kernel/src/lib.rs
+@@ -22,7 +22,7 @@ pub struct IfcLiteKernel;
+ 
+ impl Kernel for IfcLiteKernel {
+     fn extrude(&mut self, outline: &Outline, levels: [f64; 2]) -> Result<Mesh, KernelFailure> {
+-        let solid = extrude_profile(&profile(outline)?, 1.0, None)
++        let solid = extrude_profile(&profile(outline)?, levels[1] - levels[0], None)
+             .map_err(|e| KernelFailure::Rejected(format!("ifc-lite extrusion: {e}")))?;
+         if solid.indices.is_empty() {
+             return Err(KernelFailure::Rejected(

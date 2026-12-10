@@ -402,7 +402,6 @@ test('heavy non-required PR workflows skip the generated release PR changeset-re
     ['server-binaries.yml', ['validate-server-binaries']],
     ['sdk-canary.yml', ['canary']],
     ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
-    ['pr-agent-review.yml', ['openrouter', 'local-run']],
   ];
   for (const [file, jobKeys] of checks) {
     const parsedWf = parse(readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8'));

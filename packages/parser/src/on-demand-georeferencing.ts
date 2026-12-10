@@ -10,6 +10,8 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
+import { CompactEntityIndex } from './compact-entity-index.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import {
     extractIfc4Georeferencing,
@@ -207,21 +209,55 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const { extractor, entities: entityMap, typeMap } = loaded;
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
-    const georefPsetIds: number[] = [];
+    const matchedGeoref: Array<{ order: number; id: number }> = [];
     const names = new Set<GeorefPsetKey>();
     const childIds = new Set<number>();
-    for (const id of psetIds) {
-        const ref = byId.get(id);
-        if (!ref) continue;
-        if (source.isResident && !mayContainGeorefName(source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength))) continue;
-        const entity = extractor.extractEntity(ref);
+    const compactById = byId instanceof CompactEntityIndex ? byId : null;
+    // An out-of-core load (lazy type index over a block-compressed source) byte-filters
+    // every pset too; every other load, compacted sources included, scans as before.
+    const outOfCore = !source.isResident && byType instanceof LazyByTypeMap;
+    // Order out-of-core scans by byte offset when expressIds are out of file order
+    // so BlockStore walks each 64 KiB block once; retain original psetIds index so
+    // first-wins precedence stays identical.
+    const scanOrder = (() => {
+        if (!outOfCore || psetIds.length <= 64) return null;
+        let monotonic = true;
+        let prev = -1;
+        const offsets = new Uint32Array(psetIds.length);
+        for (let i = 0; i < psetIds.length; i++) {
+            const range = compactById ? compactById.getByteRange(psetIds[i]) : byId.get(psetIds[i]);
+            const off = range ? range.byteOffset : 0;
+            offsets[i] = off;
+            if (off < prev) monotonic = false;
+            prev = off;
+        }
+        if (monotonic) return null;
+        const order = new Int32Array(psetIds.length);
+        for (let i = 0; i < psetIds.length; i++) order[i] = i;
+        order.sort((a, b) => offsets[a] - offsets[b]);
+        return order;
+    })();
+    for (let step = 0; step < psetIds.length; step++) {
+        const origIdx = scanOrder ? scanOrder[step] : step;
+        const id = psetIds[origIdx];
+        // Every other load does main's one lookup; out of core, only the byte range comes first (most psets fail the filter).
+        const ref = outOfCore ? undefined : byId.get(id);
+        const range = ref ?? (outOfCore && compactById ? compactById.getByteRange(id) : byId.get(id));
+        if (!range) continue;
+        // On non-matching psets (99.99%+ of models) the pre-filter skips decodeUtf8 and
+        // full STEP parsing; out of core, matching psets hit BlockStore's hot block.
+        const byteFilter = source.isResident || outOfCore;
+        if (byteFilter && !mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
+        const entityRef = ref ?? byId.get(id);
+        if (!entityRef) continue;
+        const entity = extractor.extractEntity(entityRef);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
         const key = georefPsetKey(getString(entity.attributes[2]));
         if (key === undefined) continue;
         names.add(key);
         entityMap.set(id, entity);
-        georefPsetIds.push(id);
+        matchedGeoref.push({ order: origIdx, id });
         const props = entity.attributes[4];
         if (Array.isArray(props)) {
             for (const propRef of props) {
@@ -239,8 +275,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
             }
         }
     }
-    if (georefPsetIds.length) {
-        typeMap.set('IfcPropertySet', georefPsetIds);
+    if (matchedGeoref.length) {
+        if (scanOrder && matchedGeoref.length > 1) matchedGeoref.sort((a, b) => a.order - b.order);
+        typeMap.set('IfcPropertySet', matchedGeoref.map((entry) => entry.id));
     }
     // A plane-angle ePSet_RigidOperation may be in the project's unit.
     if (names.has('rigidOperation') && names.has('geographicCRS')) {
@@ -253,7 +290,8 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
  * escape may encode part of that prefix, so a backslash always keeps the full
  * decoder. Matches anywhere (including comments/other attributes) also keep it;
  * only the canonical decoder decides whether Name actually identifies an ePSet.
- * Compressed sources bypass this filter to avoid an extra inflation/read.
+ * Runs on resident sources and out-of-core block-compressed ones, so non-matching
+ * property sets skip UTF-8 decoding and full STEP parsing.
  */
 function mayContainGeorefName(bytes: Uint8Array): boolean {
     for (let i = 0; i < bytes.length; i++) {

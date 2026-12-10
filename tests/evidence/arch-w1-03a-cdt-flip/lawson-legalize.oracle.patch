@@ -1,0 +1,11 @@
+--- a/rust/geometry/src/cdt/flip.rs
++++ b/rust/geometry/src/cdt/flip.rs
+@@ -47,7 +47,7 @@ impl Cdt {
+                 self.points[tv[1]],
+                 self.points[tv[2]],
+                 self.points[q],
+-            ) <= 2
++            ) <= 0
+             {
+                 continue;
+             }

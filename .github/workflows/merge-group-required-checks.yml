@@ -7,7 +7,12 @@ name: Merge-group required checks
 # For GitHub's native merge queue, if it is ever turned on (today merges go
 # through Mergify, which runs on pull_request). A merge-queue group has no PR
 # to inspect; the PR-level runs already gated entry. These report the required
-# 'PR review signal' and 'Issue queue' checks so a group can complete.
+# 'PR review signal', 'Issue queue' and 'CLA' checks so a group can complete.
+#
+# CLA: cla.yml reports a PR-level commit status, so nothing exists for it on a
+# merge_group ref and the group would wait for the context until it times out.
+# Safe to stub: the CLA status was already required on the PR before it could be
+# queued. A check-run named 'CLA' from Actions satisfies the required context.
 #
 # ITS OWN FILE, NOT merge_group-only JOBS INSIDE pr-review-signal.yml AND
 # issue-queue.yml. There, skipped by `if: merge_group`, each published a
@@ -37,3 +42,10 @@ jobs:
     timeout-minutes: 2
     steps:
       - run: echo 'Issue queue - satisfied at PR level; nothing to check on a merge-queue group'
+
+  cla:
+    name: CLA
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo 'CLA - satisfied at PR level; nothing to check on a merge-queue group'

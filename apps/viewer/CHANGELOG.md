@@ -1,5 +1,149 @@
 # @ifc-lite/viewer
 
+## 7.7.0
+
+### Minor Changes
+
+- [#12605](https://github.com/LTplus-AG/ifc-lite/pull/12605) [`e6286ee`](https://github.com/LTplus-AG/ifc-lite/commit/e6286eedcc5e05f954f1ee5f349523851fb5ba0c) Thanks [@louistrue](https://github.com/louistrue)! - A host can hand the viewer its own clash rules in the configuration (`clash`), such as a coordination round's clash matrix. The clash panel lists them as project rules, selected as the host set them, and runs them with each rule's own tolerance and severity, between the federation slots each rule names. `features.json` now carries German labels and descriptions (`translations.de`) and marks the features that concern the deployment (`audience: "deployment"`).
+
+### Patch Changes
+
+- [#12762](https://github.com/LTplus-AG/ifc-lite/pull/12762) [`8bc9992`](https://github.com/LTplus-AG/ifc-lite/commit/8bc99921a461b1a24027dc3ad731b876169e5272) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Paint the second and later lines of a multi-line `IfcAnnotation` text below the first on the 2D drawing canvas; they were stacked upward.
+
+- [#12887](https://github.com/LTplus-AG/ifc-lite/pull/12887) [`98913c4`](https://github.com/LTplus-AG/ifc-lite/commit/98913c474dbfeebbcb54397c0e7eb8219efc539f) Thanks [@louistrue](https://github.com/louistrue)! - A warm-reopen cache entry that fails to decode no longer forces a reparse when another entry for the same file can serve. The lookup still chooses before any decode, so with the compact code loaded it serves the compact entry (`-cg`). If that entry's payload is corrupt, the loader deletes it as before and then looks up again, serving the f32 entry beside it. Only when no servable entry is left does the load parse. Each entry is tried at most once.
+
+- [#12759](https://github.com/LTplus-AG/ifc-lite/pull/12759) [`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded) Thanks [@louistrue](https://github.com/louistrue)! - Compact-geometry loads now write the warm-reopen cache. They write the scene snapshot under the rules every snapshot follows, such as an untextured scene with a zero model translation. One of those rules, that the stream put meshes into buckets, is one a compact load can fail: an all-paged load puts none there. One rule is new: the compact pages must have settled by the finalize. A reopen draws the meshes the cold load kept on compact pages from compact pages again, without decoding them to f32; meshes the cold load moved into buckets come back in the snapshot's bucket batches, as before.
+  
+  - `@ifc-lite/cache` format v29: a geometry chunk that holds a compact mesh carries the new `GeometryChunkFlags.CompactRows` and stores each compact mesh as its GPU records (12-byte quantized vertices and u16 indices), read back as a compact mesh. Every other chunk is laid out as in v28. The viewer's cache key carries the format version, so it never opens an older entry and caches a fresh v29 one; this release does not make `BinaryCacheReader` refuse older formats.
+  - `@ifc-lite/renderer`: a finished-scene snapshot can now be captured from a scene that draws compact pages. Beyond the existing capture conditions, which include bucket pieces from the stream, nothing may still be queued for or leaving the pages at the finalize. It holds the bucket batches only. A hydrating reopen queues its compact meshes for pages again, keeping the verdicts the cold load reached.
+  - `@ifc-lite/renderer` (breaking): `SceneSnapshot` has a new required `paged` field and `SceneSnapshotBatch` a new required `pieceIndexCounts` field, and the snapshot format moves to revision 4. Hydration now matches the reopen's meshes to the snapshot by structure, not just by count: compact meshes by their sorted `[expressId, vertexCount, indexCount]`, and bucket pieces by entity at each position plus each piece's index count. It refuses on any mismatch. Contents are not compared, so a caller must hydrate a snapshot only with the meshes it was captured from. The viewer does: it attaches a snapshot only to the cache write it was captured with (compare-and-set on that write's `createdAt` and `fullSourceHash`), and a reopen decodes its meshes from that same record. Older snapshots are refused, and a reopen of one falls back to the mesh cache.
+    Migration: code that builds a `SceneSnapshot` itself adds `paged` (sorted `[expressId, vertexCount, indexCount]` triples of the compact meshes left on pages; `new Uint32Array(0)` when there are none) and, per batch, `pieceIndexCounts` (each piece's index count, parallel to `expressIds`). Snapshots captured by `Scene` already carry both.
+  - `@ifc-lite/viewer`: a compact load is cacheable and keyed apart (`-cg`), so a load with compact geometry off never reads its entry.
+  - `@ifc-lite/viewer`: after a scene-snapshot reopen, Home frames the box the original load framed (type-hidden elements left out) instead of the full scene box, so it matches a fresh load.
+  - `@ifc-lite/geometry/compact`: `compactDecodedArrays(mesh)` reports the f32 arrays a compact shell has decoded and keeps, without decoding it, so a memory budget can count them.
+
+- [#12701](https://github.com/LTplus-AG/ifc-lite/pull/12701) [`9d35a65`](https://github.com/LTplus-AG/ifc-lite/commit/9d35a6581806fa3067217f1e0629a45f4210f605) Thanks [@louistrue](https://github.com/louistrue)! - Compact GPU records are no longer optional: every primary load whose source is past the small-file tier (10 MiB of the bytes the geometry pool meshes) asks its workers for compact records, with no flag. The `compactGeom` perf flag is gone, with its `perf-compact-geom` PostHog binding, the `?compactGeom` URL param and the `compactGeom` telemetry arm. `ifc_model_loaded` now carries `compact_records` (true or false) for IFC loads that parse through WASM (`load_path: 'wasm'`); GLB and IFCX loads on that path and cache hits do not carry it. It is read from the meshes the workers returned, so a large load that fell back to f32 meshes (compact code unavailable, no worker pool, or every mesh refused by the encoder) reports false. The ramp was at 100%, so sessions that got its value already loaded this way. Sessions that got no value from PostHog (analytics opted out, flags not yet loaded when the load started, or a build without a PostHog key) loaded f32 meshes and now get compact records too. A file they cached before as f32 keeps serving that entry on reopen, as f32 meshes, until the entry stops serving (the file changes or fails its source check, the entry fails to decode, the cache format moves, or site data is cleared); the parse after that writes the compact entry. There is no runtime switch back: `?compactGeom=0` is ignored, and a rollback is a revert.
+  
+  Unchanged: a small-file-tier source, a federated model, a load with no geometry worker pool (no shared memory, workers or second core) and a load whose compact code fails to fetch (or stalls past 10 s) still load exact f32 meshes, and the renderer still moves the meshes it refuses or demotes off their pages onto its f32 buckets.
+  
+  Warm-reopen cache, for a load that is cached at all (a file from 10 MiB up to the cache tiers' ceiling; any other file is never cached and parses on every open):
+  - a lookup serves the compact entry (`-cg`, cache v29) only for a primary load past the tier with a worker pool, once the compact code has loaded; otherwise it serves the f32 entry if there is one, and otherwise parses. An entry the load cannot read is never picked, so a compact entry kept from an earlier load does not block the f32 one when the compact code now fails. An entry that is served but fails to decode (a corrupt payload) is deleted and the lookup serves the next one it can, so a corrupt compact entry falls to the f32 entry beside it; with none left, the load parses;
+  - only a parse writes, under the key of the records it returned: `-cg` only if it made compact records, f32 otherwise (no pool, compact code failed or stalled, or encoder refused every mesh). A reopen is served when an entry it can serve exists, by the rule above: a `-cg` entry alone does not serve a reopen whose compact code then fails, so that reopen parses again (and writes f32). An f32 entry is never upgraded in place;
+  - a load waits for the compact code at most once (10 s), and asks for it at lookup only when a compact entry exists; a load with no worker pool never fetches it.
+
+- [#12703](https://github.com/LTplus-AG/ifc-lite/pull/12703) [`ef1d480`](https://github.com/LTplus-AG/ifc-lite/commit/ef1d4803cd54ab3fc7fb7d60aba66fb59a696cc9) Thanks [@louistrue](https://github.com/louistrue)! - The drawing panel's DXF export now writes the markups its SVG export draws: polygon areas (outline and area label) on `MARKUP-AREA`, text boxes (border and lines) on `MARKUP-TEXT`, and revision clouds (scalloped border and label) on `MARKUP-CLOUD`. Text heights match the SVG at the drawing scale, and the points go through the same transform as the cut. The DXF export no longer warns that these markups are left out. Box backgrounds and area tints are not written, and the area outline uses the standard DASHED linetype rather than the SVG's paper-sized dashes.
+  
+  `exportToDXF` gains `DXFText.color` and `DXFPolylineLayer.colors` for per-entity colours, and `DXFPolylineLayer.dashed`. The new `dxfPaperAxes(plane, coordinateTransform)` gives paper right and down in drawing space, and the output scale along each, for laying out paper-relative content in a DXF.
+
+- [#12685](https://github.com/LTplus-AG/ifc-lite/pull/12685) [`ab6bd97`](https://github.com/LTplus-AG/ifc-lite/commit/ab6bd975cac061728a5dd06846fa303d23d5be82) Thanks [@louistrue](https://github.com/louistrue)! - Keep a wall's section in the 2D drawing when "Use symbolic representations" is on. A product's `Axis` centre line no longer counts as a plan symbol, so it stops replacing the wall's cut outline and hatch. Grid axes keep their `Axis` lines.
+
+- [#12884](https://github.com/LTplus-AG/ifc-lite/pull/12884) [`764383f`](https://github.com/LTplus-AG/ifc-lite/commit/764383fc3fc25f90b061fb7099e000b6b8d03329) Thanks [@louistrue](https://github.com/louistrue)! - Render starts with one press. The View ribbon's Render button, its command palette entry and opening the Render panel from the rail now open the panel and start tracing; pressing Render again stops it and hands the right pane back to Properties (when Render sits in the lower half of a split pane, that half closes instead). Render traces while its panel is shown: closing the panel, or switching the pane away from it, stops rendering. Opening the panel before a model has finished loading, or with everything hidden, starts rendering once there is something to trace. The panel's header button reads Render or Stop instead of a "Render mode" toggle.
+  
+  Navigation stays path-traced. While the camera moves, Render shows MuTracer's denoised preview at an adaptive, reduced resolution instead of dropping back to the raster view; the full-resolution image refines as soon as the camera stops, with batched sampling and denoised intermediate images. Changing light, sun, HDRI or quality keeps the current image on screen while the new one traces; only geometry and viewport-size changes hide it. The ground can show sparse shadow specks in the moving preview; they clear in the final image.
+
+- [#12774](https://github.com/LTplus-AG/ifc-lite/pull/12774) [`99c2023`](https://github.com/LTplus-AG/ifc-lite/commit/99c2023b4d0ce38d07cfe36c570b4b26cf6dca6d) Thanks [@louistrue](https://github.com/louistrue)! - Sun shadows no longer change when the camera orbits or zooms. The shadow map keeps one stable fit: anchored on the model, limited to a few fixed zoom levels, snapped to whole texels, and used both while moving and at rest. Its camera window is now clipped against the model conservatively, so visible receivers no longer fall outside the map and render lit. Shadowed frames draw full detail instead of simplified LOD geometry, which had shaded ragged acne and spikes against the full-detail shadow map. Receiver bias now follows the texel size, faces turned away from the sun no longer sample through thin slabs, and the edge filter no longer crawls with the screen.
+  
+  Simplified (LOD1) geometry no longer shades roofs and slabs dark from above. Clustering moves a face's corners onto vertices of other faces, so its vertex normals could point the wrong way; LOD1 draws now orient faces toward the eye. The manual time-of-day sun (models without a site) now crosses the south at noon, matching the georeferenced study, instead of the north.
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`08508c9`](https://github.com/LTplus-AG/ifc-lite/commit/08508c981a3bcb5085a52b93ef8824f510cc3d05), [`ae898f2`](https://github.com/LTplus-AG/ifc-lite/commit/ae898f2fb996365d5ab48f54f5823382a1b04419), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`7907707`](https://github.com/LTplus-AG/ifc-lite/commit/7907707561836392277b05be4853c9fb63f1adbb), [`7907707`](https://github.com/LTplus-AG/ifc-lite/commit/7907707561836392277b05be4853c9fb63f1adbb), [`ef1d480`](https://github.com/LTplus-AG/ifc-lite/commit/ef1d4803cd54ab3fc7fb7d60aba66fb59a696cc9), [`ebf1d30`](https://github.com/LTplus-AG/ifc-lite/commit/ebf1d30c9d40ca8697c92623ca11713d8d2d867f), [`5fa3a12`](https://github.com/LTplus-AG/ifc-lite/commit/5fa3a12262f5d0ef15a6de5465d7bdce3ad1e7f0), [`dbad45b`](https://github.com/LTplus-AG/ifc-lite/commit/dbad45bbd8fdbb873722ddfc760528a5655ebc32), [`94d4861`](https://github.com/LTplus-AG/ifc-lite/commit/94d48617f9f29998f77c783cba8f48d812dbb603), [`14b59ed`](https://github.com/LTplus-AG/ifc-lite/commit/14b59ed48d274cf0bffa54f4e56fe3ef909d10ad), [`f061e3b`](https://github.com/LTplus-AG/ifc-lite/commit/f061e3b428c597c19e5f6a08ad5e59dc18700ca9), [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`ddb092c`](https://github.com/LTplus-AG/ifc-lite/commit/ddb092c3522ea7186f8e64d0b35df4dd8c9ef668), [`769504d`](https://github.com/LTplus-AG/ifc-lite/commit/769504d3a3157f4ebb1bb45b24efe1a4de5a9e5f), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`99c2023`](https://github.com/LTplus-AG/ifc-lite/commit/99c2023b4d0ce38d07cfe36c570b4b26cf6dca6d), [`ba0128f`](https://github.com/LTplus-AG/ifc-lite/commit/ba0128f6c577d73799f52b69349f8f1543c54f13), [`08a5b50`](https://github.com/LTplus-AG/ifc-lite/commit/08a5b50f6e4c7651c55c5ac9891029e1f6b426e3), [`2ae7138`](https://github.com/LTplus-AG/ifc-lite/commit/2ae71385c834ecd399d72a5e1fad4ffc5b1618c6)]:
+  - @ifc-lite/cache@3.9.0
+  - @ifc-lite/geometry@10.1.0
+  - @ifc-lite/renderer@9.0.0
+  - @ifc-lite/parser@11.4.3
+  - @ifc-lite/sdk@11.2.0
+  - @ifc-lite/wasm@16.0.0
+  - @ifc-lite/mcp@0.38.0
+  - @ifc-lite/drawing-2d@6.0.0
+  - @ifc-lite/ifcx@4.8.1
+  - @ifc-lite/export@7.2.0
+  - @ifc-lite/mutations@4.2.3
+  - @ifc-lite/ids@4.0.10
+  - @ifc-lite/ids-authoring@0.3.18
+  - @ifc-lite/rules@0.8.14
+  - @ifc-lite/clash@3.2.4
+  - @ifc-lite/diff@0.13.12
+  - @ifc-lite/ids-agent@0.3.13
+  - @ifc-lite/lists@3.3.13
+
+## 7.6.3
+
+### Patch Changes
+
+- [#12597](https://github.com/LTplus-AG/ifc-lite/pull/12597) [`681e969`](https://github.com/LTplus-AG/ifc-lite/commit/681e9691513fdd57d943a9f740ac9ef0a32775ec) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Space tags on the 2D plan now show the room name (`LongName`) after the number, for example `4 Schlafzimmer`, instead of the bare `Name`. A space whose `LongName` equals its `Name`, or has none, is unchanged.
+
+## 7.6.2
+
+### Patch Changes
+
+- [#12586](https://github.com/LTplus-AG/ifc-lite/pull/12586) [`a5d0e3d`](https://github.com/LTplus-AG/ifc-lite/commit/a5d0e3d91fa8c70543b6a5574725951dd7ed85b6) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Show an unknown IfcLogical property value as "Unknown" instead of the empty dash.
+
+- [#12590](https://github.com/LTplus-AG/ifc-lite/pull/12590) [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Room areas now show for IFC2X3 files: a `Qto_SpaceBaseQuantities.NetFloorArea` (or any `Qto_<X>BaseQuantities`) lookup falls back to the legacy `BaseQuantities` set when no `Qto_` set carries the quantity, so the space schedule, export columns and 2D space tags are no longer blank.
+
+- [#12404](https://github.com/LTplus-AG/ifc-lite/pull/12404) [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2) Thanks [@louistrue](https://github.com/louistrue)! - New `readProvenance` returns a `StoredProvenance`: the stored manifest as
+  it can actually be read. A layer from another tool or older history could
+  lack an author, store a principal that is not a string, or omit `created`
+  or `intent`, and every reader crashed with `Cannot read properties of
+  undefined`. With `readProvenance`, `author` is always present with `kind`
+  and `principal` set to `undefined` when unreadable, `created` and `intent`
+  are optional, and a `null` or non-object manifest reads as no manifest.
+  Fields that gate merges read fail-closed: an unreadable check reads as
+  failing, a declared base never reads as baseless (an id with no readable
+  kind is kept as a layer base, an unreadable id matches nothing), an
+  unreadable scope claim is kept as text that matches nothing, and a merge
+  record naming its candidate stays a merge record. `readProvenance` returns
+  the fields the v1 schema declares, and only those: a valid manifest's
+  declared fields read back unchanged, and a key the schema does not declare
+  (such as an extra author key) is not returned. `getProvenance` is unchanged
+  and now deprecated: it returns the stored value unchecked, including any
+  undeclared key. Stored files are not rewritten. No existing exported type
+  changes shape, so this is a minor bump.
+  
+  Readers moved to `readProvenance`:
+  - CLI `layer log` keeps its output from [#12390](https://github.com/LTplus-AG/ifc-lite/issues/12390) and reads through
+    `readProvenance`. `layer rebase` authors the rebased layer as the rebaser
+    when the stored principal names nobody, and as `agent` when the stored kind
+    is unreadable, so the approval gate still applies. When rebase keeps the
+    stored principal, it copies the raw author record, including undeclared keys.
+  - `@ifc-lite/merge`: a candidate with no readable author kind or with a
+    missing, empty, or whitespace-only author principal needs approval on a
+    `requireHumanApproval` ref, like a manifest-less one.
+  - MCP `add_review_feedback` and `respond_to_review` work on such a layer.
+  - Collab server: an authenticated push of a manifest with no author is
+    refused with 403, and review approval and merge of a stored author-less
+    layer answer 200 / 403 instead of 500. The push gate still validates the
+    manifest as pushed. At the protected-ref merge gate and the self-approval
+    check, a blank or whitespace principal counts as no author, so such a
+    layer is refused at merge like an author-less one (before, it merged).
+  - Viewer provenance panel shows such a layer with an unknown author instead
+    of a "malformed manifest" notice.
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02), [`f14a399`](https://github.com/LTplus-AG/ifc-lite/commit/f14a3996597def47398118fdef20ba749a8ab162), [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d), [`5944243`](https://github.com/LTplus-AG/ifc-lite/commit/5944243d8e416e524aa12a58d8502471824e8ed5), [`01dbe3e`](https://github.com/LTplus-AG/ifc-lite/commit/01dbe3ee74725692a129913ae30be62013ed31ea), [`69ff56a`](https://github.com/LTplus-AG/ifc-lite/commit/69ff56a752561400395e9c5a1734511b6ba3df4f), [`676905f`](https://github.com/LTplus-AG/ifc-lite/commit/676905fd9a217a1490781674d21820ac946caca0), [`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`c49ed65`](https://github.com/LTplus-AG/ifc-lite/commit/c49ed65ce055038f6af92dd4f7333965bdb83a0d), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`3872aa8`](https://github.com/LTplus-AG/ifc-lite/commit/3872aa824d54837cc19c20181ccbb5203aa67074), [`ca9ba3a`](https://github.com/LTplus-AG/ifc-lite/commit/ca9ba3ad41aeafb7b2e0a94e2de9f8b91d4d5ffc), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c), [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543), [`55b2b1a`](https://github.com/LTplus-AG/ifc-lite/commit/55b2b1ae180aaaa55e5675deacf3291c351841c9), [`42990b9`](https://github.com/LTplus-AG/ifc-lite/commit/42990b9d626dac88a31e50422190f04358681b17), [`63b0cef`](https://github.com/LTplus-AG/ifc-lite/commit/63b0cef669d38ea692e49db9d21bd16734caa2c3), [`dedf490`](https://github.com/LTplus-AG/ifc-lite/commit/dedf4905b4f52a63271c25e7f821363cd00e8f95), [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747), [`be72065`](https://github.com/LTplus-AG/ifc-lite/commit/be72065182ad4e5845a0ab421a92a3ece0a89986), [`391fa4c`](https://github.com/LTplus-AG/ifc-lite/commit/391fa4ca0a835e069a31873c7895ce98a7a6279a), [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2), [`e6cc118`](https://github.com/LTplus-AG/ifc-lite/commit/e6cc11838c97d853929ff8ef6e2fd445efb03da7), [`1c7b954`](https://github.com/LTplus-AG/ifc-lite/commit/1c7b95444303cbab253d893201c8d0420d9effa0), [`a7c1c79`](https://github.com/LTplus-AG/ifc-lite/commit/a7c1c79ee59a957da38b45bc53e8269a6ee46f69), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`12ede56`](https://github.com/LTplus-AG/ifc-lite/commit/12ede56f30911bc6400fa1d4e74416b2217f04be), [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515), [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/sandbox@4.1.0
+  - @ifc-lite/sdk@11.1.0
+  - @ifc-lite/export@7.1.2
+  - @ifc-lite/wasm@15.0.0
+  - @ifc-lite/server-client@6.2.2
+  - @ifc-lite/create@6.3.0
+  - @ifc-lite/mcp@0.37.0
+  - @ifc-lite/drawing-2d@5.4.0
+  - @ifc-lite/renderer@8.1.0
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/lists@3.3.11
+  - @ifc-lite/query@2.5.8
+  - @ifc-lite/ifcx@4.8.0
+  - @ifc-lite/merge@0.5.2
+  - @ifc-lite/mutations@4.2.2
+  - @ifc-lite/flow-nodes@0.14.2
+  - @ifc-lite/semantic@0.2.6
+  - @ifc-lite/ids-agent@0.3.11
+  - @ifc-lite/ids-authoring@0.3.16
+  - @ifc-lite/rules@0.8.12
+  - @ifc-lite/clash@3.2.3
+  - @ifc-lite/diff@0.13.11
+  - @ifc-lite/cache@3.8.4
+  - @ifc-lite/spatial@1.16.2
+
 ## 7.6.1
 
 ### Patch Changes

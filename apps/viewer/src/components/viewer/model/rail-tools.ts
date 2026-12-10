@@ -42,7 +42,7 @@ const drawingSlab = commandActive('slab.place');
 
 export const RAIL_TOOLS: readonly RailTool[] = [
   {
-    id: 'select', group: 'select', labelKey: 'modelWorkspace.tool.select', Icon: MousePointer2,
+    id: 'select', group: 'select', labelKey: 'common.select', Icon: MousePointer2,
     shortcut: 'tool.select', drawsOnWorkplane: false,
     isActive: (s) => s.activeTool === 'select',
     run: () => useViewerStore.getState().setActiveTool('select'),

@@ -21,6 +21,7 @@
  */
 
 import { markModelLoadEnded } from './modelLoadEnd.js';
+import { clearDirectScoutOnCancel } from './ingest/earlyScoutSlot.js';
 import { getViewerStoreApi } from '@/store';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
@@ -236,6 +237,7 @@ export function installModelLoadCanceller(
       // The same reset a primary load starts with (useIfcLoader.loadFile).
       state.resetViewerState();
       state.clearAllModels();
+      clearDirectScoutOnCancel();
       state.clearLayerStack();
     } else {
       // A federated add has not registered its model yet. Clear only load UI

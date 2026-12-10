@@ -66,7 +66,7 @@ describe('complete CoordinateInfo cache transport (#7239)', () => {
       meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: capturedInfo,
     }, source);
     const reader = new BinaryCacheReader();
-    expect(reader.readHeader(cache).version).toBe(28);
+    expect(reader.readHeader(cache).version).toBe(29);
     expect(reader.validate(cache, source)).toBe(true);
     const restored = await reader.read(cache);
     expect(restored.geometry?.coordinateInfo).toEqual(capturedInfo);

@@ -67,7 +67,7 @@ export function ListModelTagScopeEditor({ value, onChange }: ListModelTagScopeEd
   return (
     <div className="mt-3 space-y-1.5" data-list-model-tag-scope>
       <label className="flex items-center gap-2 text-2xs text-muted-foreground">
-        <span className="shrink-0">{t('lists.modelTagScope.models')}</span>
+        <span className="shrink-0">{t('common.models')}</span>
         <select
           aria-label={t('lists.modelTagScope.selectAriaLabel')}
           value={value?.op ?? 'all'}
@@ -104,7 +104,7 @@ export function ListModelTagScopeEditor({ value, onChange }: ListModelTagScopeEd
         </p>
       )}
       {unresolved.length > 0 && (
-        <p role="alert" className="text-2xs text-amber-700 dark:text-amber-400">
+        <p role="alert" className="text-2xs text-foreground">
           {t('lists.modelTagScope.unresolvedTagsWarning', { count: unresolved.length })}
         </p>
       )}

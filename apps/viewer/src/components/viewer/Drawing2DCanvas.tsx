@@ -2,62 +2,46 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { drawDxfUnderlaysScreenSpace } from './drawing-underlays';
+import { drawAnnotationTexts, drawDxfUnderlaysScreenSpace } from './drawing-underlays';
 import { drawReferenceImages } from './drawing-reference-images';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock, usePrintedSheetState } from '@/lib/drawing/sheet-title-block';
 import React, { useRef, useState, useEffect } from 'react';
 import {
   GraphicOverrideEngine,
   type Drawing2D,
   type ElementData,
+  type PlanSymbol,
   isPolygonCutLine,
+  cutOutlineRuns,
+  resolveDrawingPen,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
 import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';
-import { drawCloudOnCanvas } from './tools/cloudPathGenerator';
+import { cloudArcRadius, drawCloudOnCanvas } from './tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D, Annotation2DTool, Point2D, SelectedAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
+import { drawGridSymbols } from './drawing/gridSymbolsCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
+import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
+import { paintAnnotationFills } from './drawing/annotation-fill-canvas';
+import { overrideLineWeight } from '@/lib/drawing/override-line-weight';
+import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
-
-/** Linear sRGB straight-alpha [0..1] tuple → CSS `rgba(...)`. */
-function rgbaToCss(c: readonly [number, number, number, number]): string {
-  const r = Math.round(Math.max(0, Math.min(1, c[0])) * 255);
-  const g = Math.round(Math.max(0, Math.min(1, c[1])) * 255);
-  const b = Math.round(Math.max(0, Math.min(1, c[2])) * 255);
-  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, c[3]))})`;
-}
-
-/**
- * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline`. Mirrors
- * the renderer's `parseBoxAlignment` semantics so the 2D overlay anchors
- * text the same way the 3D pipeline does. Unknown / empty strings default
- * to bottom-left (IFC4 IfcTextLiteralWithExtent default).
- */
-function alignmentToCanvas(s: string): { align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const norm = (s ?? '').toLowerCase().trim();
-  let align: CanvasTextAlign = 'left';
-  let baseline: CanvasTextBaseline = 'alphabetic';
-  if (norm.includes('right')) align = 'right';
-  else if (norm.includes('center')) align = 'center';
-  if (norm.includes('top')) baseline = 'top';
-  else if (norm.includes('middle') || (norm.includes('center') && !norm.includes('center-'))) baseline = 'middle';
-  return { align, baseline };
-}
 
 /**
  * Render IFC annotation fills, lines, and text into the canvas, in screen
@@ -85,38 +69,7 @@ function drawIfcAnnotationsScreenSpace(
   worldHeightToScreenPx: (worldHeight: number) => number,
 ): void {
   // Fills first so lines/text composite cleanly on top.
-  if (fills && fills.length > 0) {
-    for (const fill of fills) {
-      const pts = fill.points;
-      if (pts.length < 6) continue;
-      const holes = fill.holesOffsets;
-
-      ctx.fillStyle = rgbaToCss(fill.color);
-      ctx.beginPath();
-
-      // Outer ring runs from index 0 up to the first hole offset (or end of
-      // points if no holes). Each hole offset is a vertex index where the
-      // next ring starts. Path subpaths use moveTo + lineTo + closePath; the
-      // even-odd fill rule handles the holes.
-      const ringStarts: number[] = [0];
-      for (let i = 0; i < holes.length; i++) ringStarts.push(holes[i]);
-      ringStarts.push(pts.length / 2); // sentinel end
-
-      for (let ri = 0; ri < ringStarts.length - 1; ri++) {
-        const start = ringStarts[ri];
-        const end = ringStarts[ri + 1];
-        if (end - start < 3) continue;
-        const first = modelToScreen(pts[start * 2], pts[start * 2 + 1]);
-        ctx.moveTo(first.x, first.y);
-        for (let i = start + 1; i < end; i++) {
-          const p = modelToScreen(pts[i * 2], pts[i * 2 + 1]);
-          ctx.lineTo(p.x, p.y);
-        }
-        ctx.closePath();
-      }
-      ctx.fill('evenodd');
-    }
-  }
+  if (fills && fills.length > 0) paintAnnotationFills(ctx, fills, modelToScreen, mmLineToScreen(0.2));
 
   if (lines && lines.length > 0) {
     // Slightly heavier than the drawing-2d 'annotation' category (0.13 mm)
@@ -136,36 +89,7 @@ function drawIfcAnnotationsScreenSpace(
     ctx.stroke();
   }
 
-  if (texts && texts.length > 0) {
-    for (const t of texts) {
-      if (!t.content) continue;
-      const anchor = modelToScreen(t.x, t.y);
-      // Recover baseline direction in SCREEN space. modelToScreen may flip
-      // axes (e.g. direct-mode flips Y), so atan2(dirY, dirX) on raw model
-      // dirs would draw the text mirrored on those axes.
-      const baselineEnd = modelToScreen(t.x + t.dirX, t.y + t.dirY);
-      const sx = baselineEnd.x - anchor.x;
-      const sy = baselineEnd.y - anchor.y;
-      const angle = Math.abs(sx) + Math.abs(sy) > 1e-6 ? Math.atan2(sy, sx) : 0;
-
-      const fontPx = t.targetPx && t.targetPx > 0 ? t.targetPx : worldHeightToScreenPx(t.height);
-      const { align, baseline } = alignmentToCanvas(t.alignment);
-      // Multi-line literals stack downward in world Y in 3D. In 2D screen
-      // space the equivalent is `+ fontPx` per line below the anchor along
-      // the baseline-perpendicular (handled by the canvas rotate below).
-      const lineOffsetPx = (t.lineYOffset ?? 0) * (fontPx / Math.max(1e-6, t.height));
-
-      ctx.save();
-      ctx.fillStyle = t.color ? rgbaToCss(t.color) : '#000000';
-      ctx.font = `${fontPx}px system-ui, sans-serif`;
-      ctx.textAlign = align;
-      ctx.textBaseline = baseline;
-      ctx.translate(anchor.x, anchor.y);
-      ctx.rotate(angle);
-      ctx.fillText(t.content, 0, lineOffsetPx);
-      ctx.restore();
-    }
-  }
+  drawAnnotationTexts(ctx, texts, modelToScreen, worldHeightToScreenPx);
 }
 
 const CANVAS_STYLE = { imageRendering: 'crisp-edges' as const };
@@ -285,6 +209,7 @@ export function Drawing2DCanvas({
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   // Resolved once per (model set, polygon set) change, never per draw frame.
   const getElementProperties = useDrawingElementPropertiesLookup(drawing, overrideEngine, overridesEnabled);
+  const printedSheet = usePrintedSheetState(sheetEnabled && activeSheet !== null); // what the sheet's north arrow and title block read
   useEffect(() => canvasRef.current ? registerActiveDrawingCanvas(canvasRef.current, snapshotSourceDrawing) : undefined, [snapshotSourceDrawing]);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -326,6 +251,21 @@ export function Drawing2DCanvas({
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
 
+    const planSymbolWeight = 0.25;
+    const planSymbolStyle = (
+      fallback: string,
+      widthForWeight: (weight: number) => number,
+    ): string | ((symbol: PlanSymbol) => { color: string; lineWidth: number }) =>
+      overridesEnabled
+        ? (symbol) => {
+            const { style } = overrideEngine.applyOverrides(
+              { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
+              { strokeColor: fallback, lineWeight: planSymbolWeight },
+            );
+            return { color: style.strokeColor, lineWidth: widthForWeight(overrideLineWeight(style.lineWeight, planSymbolWeight)) };
+          }
+        : fallback;
+
     // ═══════════════════════════════════════════════════════════════════════
     // SHEET MODE: Render paper, frame, title block, then drawing in viewport
     // ═══════════════════════════════════════════════════════════════════════
@@ -335,13 +275,8 @@ export function Drawing2DCanvas({
       const frame = activeSheet.frame;
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
-      const northArrow = activeSheet.northArrow;
-      const drawingBounds = {
-        minX: drawing.bounds.min.x,
-        minY: drawing.bounds.min.y,
-        maxX: drawing.bounds.max.x,
-        maxY: drawing.bounds.max.y,
-      };
+      const northArrow = sheetNorthArrow(snapshotSourceDrawing, activeSheet.northArrow, { axis: sectionAxis }, printedSheet); // same resolver as the SVG export
+      const drawingBounds = sheetBoundsForDrawing(drawing);
 
       // Flips, cache read and the axis-corrected transform all come from the
       // ONE resolver the print/export path also calls (`resolveSheetTransform`)
@@ -361,6 +296,7 @@ export function Drawing2DCanvas({
         axis: sectionAxis,
         isPinned: Boolean(isPinned),
         cached: cachedSheetTransformRef?.current,
+        levelMarkers: drawing.levelMarkers,
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
@@ -371,9 +307,8 @@ export function Drawing2DCanvas({
         cachedSheetTransformRef.current = { ...drawingTransform, key: resolved.key };
       }
       // The title block states the placed scale, as the export prints it (#11581).
-      const titleBlock = titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor);
+      const titleBlock = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor, { axis: sectionAxis }, printedSheet); // the export's resolver (#12572)
 
-      // Helper: convert sheet mm to screen pixels
       const mmToScreen = (mm: number) => mm * transform.scale;
       const mmToScreenX = (x: number) => x * transform.scale + transform.x;
       const mmToScreenY = (y: number) => y * transform.scale + transform.y;
@@ -651,7 +586,7 @@ export function Drawing2DCanvas({
             const sheetY = y * drawingTransform.scaleFactor + drawingTransform.translateY;
             return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
           },
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => worldHeight * drawingTransform.scaleFactor * transform.scale,
         );
 
@@ -711,48 +646,39 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines
+        // Stroke polygon outlines using the shared cut pen (#12697). Round caps close the
+        // corners where a joined outline's open runs meet (`cutOutlineRuns`).
+        const screenLineCap = ctx.lineCap;
+        ctx.lineCap = 'round';
         for (const polygon of drawing.cutPolygons) {
-          let strokeColor = '#000000';
-          let lineWeight = 0.5;
+          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
+          let strokeColor = pen.color;
+          let lineWeight = pen.widthMm;
 
           if (overridesEnabled) {
             const elementData: ElementData = {
               expressId: polygon.entityId,
               ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
             };
-            const result = overrideEngine.applyOverrides(elementData);
+            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = result.style.lineWeight;
+            lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
           }
 
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight) * 0.3);
+          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
           ctx.beginPath();
-
-          if (polygon.polygon.outer.length > 0) {
-            const first = modelToScreen(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-            ctx.moveTo(first.x, first.y);
-            for (let i = 1; i < polygon.polygon.outer.length; i++) {
-              const pt = modelToScreen(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-              ctx.lineTo(pt.x, pt.y);
-            }
-            ctx.closePath();
-
-            for (const hole of polygon.polygon.holes) {
-              if (hole.length > 0) {
-                const holeFirst = modelToScreen(hole[0].x, hole[0].y);
-                ctx.moveTo(holeFirst.x, holeFirst.y);
-                for (let i = 1; i < hole.length; i++) {
-                  const pt = modelToScreen(hole[i].x, hole[i].y);
-                  ctx.lineTo(pt.x, pt.y);
-                }
-                ctx.closePath();
-              }
-            }
+          // Joined with a like cut, a polygon strokes only the joined region's outline (`cutOutlineRuns`).
+          for (const { points, closed } of cutOutlineRuns(polygon)) {
+            points.forEach((p, i) => {
+              const pt = modelToScreen(p.x, p.y);
+              if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+            });
+            if (closed) ctx.closePath();
           }
           ctx.stroke();
         }
+        ctx.lineCap = screenLineCap;
 
         // Draw lines (projection, silhouette, etc.)
         const lineBox = lineCullBox(drawing.bounds);
@@ -765,29 +691,12 @@ export function Drawing2DCanvas({
           if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) continue;
           if (!lineInCullBox(lineBox, start, end)) continue;
 
-          let strokeColor = '#000000';
-          let lineWidth = 0.25;
-          let dashPattern: number[] = [];
-
-          switch (line.category) {
-            case 'cut': lineWidth = 0.5; break;
-            case 'projection': lineWidth = 0.25; break;
-            case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashPattern = [4, 2]; break;
-            case 'silhouette': lineWidth = 0.35; break;
-            case 'crease': lineWidth = 0.18; break;
-            case 'boundary': lineWidth = 0.25; break;
-            case 'annotation': lineWidth = 0.13; break;
-          }
-
-          if (line.visibility === 'hidden') {
-            strokeColor = '#888888';
-            dashPattern = [4, 2];
-            lineWidth *= 0.7;
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth) * 0.3);
-          ctx.setLineDash(dashPattern);
+          // Pen from the shared drawing-2d table (#12697); the dash is print mm,
+          // converted to screen px so it scales with the sheet like the export.
+          const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+          ctx.strokeStyle = pen.color;
+          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
+          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
 
           const screenStart = modelToScreen(start.x, start.y);
           const screenEnd = modelToScreen(end.x, end.y);
@@ -798,6 +707,12 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
+        drawPlanSymbols2D(
+          ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
+          planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
+        );
+
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
 
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
@@ -806,14 +721,15 @@ export function Drawing2DCanvas({
           ifcAnnotationTexts,
           ifcAnnotationFills,
           modelToScreen,
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
-
-        // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
+        // Point-cloud scan overlay (issue #1805) — on top of the
         // cut geometry. `scanPoints` are already in the same drawing space
         // as `cutPolygons`/`lines`, so the same `modelToScreen` applies.
         drawScanSectionScreenSpace(ctx, scanPoints, modelToScreen, scanOpacity, scanOutline);
+        // Level markers over the scan, as the sheet SVG layers them.
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm)), undefined, mmToScreen); // default black ink: sheets stay on white paper
       };
 
       drawModelContent();
@@ -1073,43 +989,35 @@ export function Drawing2DCanvas({
       // ═══════════════════════════════════════════════════════════════════════
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
+      // Round caps close the corners where a joined outline's open runs meet (`cutOutlineRuns`).
+      const sheetLineCap = ctx.lineCap;
+      ctx.lineCap = 'round';
       for (const polygon of drawing.cutPolygons) {
+        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
-        let lineWeight = 0.5;
+        let lineWeight = pen.widthMm;
 
         if (overridesEnabled) {
           const elementData: ElementData = {
             expressId: polygon.entityId,
             ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
           };
-          const result = overrideEngine.applyOverrides(elementData);
+          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = result.style.lineWeight;
+          lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
         }
 
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineWeight / transform.scale;
         ctx.beginPath();
-        if (polygon.polygon.outer.length > 0) {
-          ctx.moveTo(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-          for (let i = 1; i < polygon.polygon.outer.length; i++) {
-            ctx.lineTo(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-          }
-          ctx.closePath();
-
-          // Stroke holes too
-          for (const hole of polygon.polygon.holes) {
-            if (hole.length > 0) {
-              ctx.moveTo(hole[0].x, hole[0].y);
-              for (let i = 1; i < hole.length; i++) {
-                ctx.lineTo(hole[i].x, hole[i].y);
-              }
-              ctx.closePath();
-            }
-          }
+        // Rings and holes, or only the joined region's outline for a polygon joined with a like cut.
+        for (const { points, closed } of cutOutlineRuns(polygon)) {
+          points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          if (closed) ctx.closePath();
         }
         ctx.stroke();
       }
+      ctx.lineCap = sheetLineCap;
 
       // ═══════════════════════════════════════════════════════════════════════
       // 3. DRAW PROJECTION/SILHOUETTE LINES (skip 'cut' - already in polygons)
@@ -1133,49 +1041,10 @@ export function Drawing2DCanvas({
 
         // Set line style based on category. Ink follows the paper (#5496):
         // direct mode only, sheet mode above stays black-on-white.
-        let strokeColor = paperTheme.ink;
-        let lineWidth = 0.25;
-        let dashPattern: number[] = [];
-
-        switch (line.category) {
-          case 'cut': lineWidth = 0.5; break;
-          case 'projection':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'hidden':
-            lineWidth = 0.18;
-            strokeColor = '#666666';
-            dashPattern = [2, 1];
-            break;
-          case 'silhouette':
-            lineWidth = 0.35;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'crease':
-            lineWidth = 0.18;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'boundary':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'annotation':
-            lineWidth = 0.13;
-            strokeColor = paperTheme.ink;
-            break;
-        }
-
-        // Hidden visibility overrides
-        if (line.visibility === 'hidden') {
-          strokeColor = '#888888';
-          dashPattern = [2, 1];
-          lineWidth *= 0.7;
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWidth / transform.scale;
-        ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
+        const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
+        ctx.lineWidth = pen.widthMm / transform.scale;
+        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
 
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);
@@ -1184,6 +1053,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolStyle(paperTheme.ink, (w) => w / transform.scale));
 
       ctx.restore();
 
@@ -1192,6 +1062,7 @@ export function Drawing2DCanvas({
       // ctx.scale applied above (which would inverse-scale everything).
       const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
       const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
+      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, () => 1); // design grid (#12776): constant on screen like the lines above, at a 1 px floor so the chain dots stay legible
       drawIfcAnnotationsScreenSpace(
         ctx,
         ifcAnnotationLines,
@@ -1207,7 +1078,6 @@ export function Drawing2DCanvas({
         // 8 px floor so labels stay legible when zoomed way out.
         (worldHeight) => Math.max(8, worldHeight * transform.scale),
       );
-
       // Point-cloud scan overlay (issue #1805) — same drawing-space content
       // as `cutPolygons`/`lines`, so it uses the identical direct scale/
       // translate the main content used before `ctx.restore()`.
@@ -1218,6 +1088,8 @@ export function Drawing2DCanvas({
         scanOpacity,
         scanOutline,
       );
+      // Level markers over the scan, as the SVG export layers them.
+      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1407,10 +1279,7 @@ export function Drawing2DCanvas({
       const p1 = cloud.points[0];
       const p2 = cloud.points[1];
 
-      // Determine arc radius based on rectangle size (in drawing coords)
-      const rectW = Math.abs(p2.x - p1.x);
-      const rectH = Math.abs(p2.y - p1.y);
-      const arcRadius = Math.min(rectW, rectH) * 0.15 || 0.2;
+      const arcRadius = cloudArcRadius(p1, p2);
 
       // Draw cloud fill
       ctx.globalAlpha = 0.05;
@@ -1468,7 +1337,7 @@ export function Drawing2DCanvas({
       ctx.setLineDash([]);
     }
 
-    if (dimensionScene) drawDimensions2D(ctx, dimensionScene, sheetViewportClip);
+    if (dimensionScene) drawDimensions2D(ctx, dimensionScene, sheetViewportClip, sheetEnabled && activeSheet ? '#000000' : paperTheme.ink); // a sheet stays white
     // 8. RENDER SELECTION HIGHLIGHT
     // ═══════════════════════════════════════════════════════════════════════
     if (selectedAnnotation) {
@@ -1565,7 +1434,7 @@ export function Drawing2DCanvas({
       }
     }
     markActiveDrawingCanvasRendered(canvas, snapshotSourceDrawing, textAnnotationEditing === null);
-  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, sectionAxis, isPinned, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
+  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, printedSheet, sectionAxis, isPinned, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
 
   return (
     <canvas

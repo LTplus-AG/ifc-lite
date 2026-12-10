@@ -251,7 +251,9 @@ export function cacheKeyingFiles({ root, readText, githubFiles, symlinks }) {
           // `cache:` under a step's `with:`; its step is the one whose `with` this is.
           const step = steps.find((s) => s && s.with === parent);
           if (step && /^actions\/setup-/i.test(String(step.uses))) {
-            const defaults = CACHE_DEFAULTS[value.trim().toLowerCase()];
+            // A ref guard may select a known manager or disable its cache.
+            const guarded = /^\$\{\{ github\.ref == 'refs\/heads\/main' && '([a-z]+)' \|\| '' \}\}$/.exec(value.trim());
+            const defaults = CACHE_DEFAULTS[guarded?.[1] ?? value.trim().toLowerCase()];
             if (defaults) for (const p of defaults) need(p, file);
             else if (!/^(?:false|)$/i.test(value.trim())) errors.push(`${file}: ${step.uses} cache: ${value} has no known default lockfile`);
           }

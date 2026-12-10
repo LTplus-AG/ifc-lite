@@ -88,7 +88,7 @@ export function RhinoExportFields({ settings, onChange, disabled }: {
         labelOf={(v) => t(`rhinoExport.units.${v}`)} onChange={(units) => onChange({ units })} disabled={disabled} />
       <SelectRow label={t('rhinoExport.layerSchemeLabel')} value={settings.layerScheme} options={RHINO_LAYER_SCHEMES}
         labelOf={(v) => t(`rhinoExport.layerScheme.${v}`)} onChange={(layerScheme) => onChange({ layerScheme })} disabled={disabled} />
-      <SelectRow label={t('rhinoExport.propertiesLabel')} value={settings.properties} options={RHINO_PROPERTIES}
+      <SelectRow label={t('common.properties')} value={settings.properties} options={RHINO_PROPERTIES}
         labelOf={(v) => t(`rhinoExport.properties.${v}`)} onChange={(properties) => onChange({ properties })} disabled={disabled} />
       <SelectRow label={t('rhinoExport.coordinatesLabel')} value={settings.coordinates} options={RHINO_COORDINATES}
         labelOf={(v) => t(`rhinoExport.coordinates.${v}`)} onChange={(coordinates) => onChange({ coordinates })} disabled={disabled}

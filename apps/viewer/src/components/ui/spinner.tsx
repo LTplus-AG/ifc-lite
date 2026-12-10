@@ -28,19 +28,3 @@ export function Spinner({ size = 'md', label, className, ...props }: SpinnerProp
     ? <output>{icon}<span className="sr-only">{label}</span></output>
     : icon;
 }
-
-export interface LoadingStateProps {
-  label: string;
-  size?: SpinnerSize;
-  className?: string;
-}
-
-/** A labelled loading block for panels and results. */
-export function LoadingState({ label, size = 'lg', className }: LoadingStateProps) {
-  return (
-    <output className={cn('flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground', className)}>
-      <Spinner size={size} />
-      <span>{label}</span>
-    </output>
-  );
-}

@@ -150,6 +150,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: ci-rust-census-heavy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # libtest exits 0 when a filter selects NOTHING. Without this step the
       # census below would go green forever, measuring nothing, if `#[ignore]`
@@ -165,6 +166,7 @@ jobs:
       # own "N passed" line: the census step's exit code then stays the gate,
       # with no pipeline in front of it to mask it.
       #
+
       # Placed before the fixture download: it needs no fixture, and a broken
       # filter should not cost 223 MiB first.
       - name: Assert the filter still selects both heavy lanes
@@ -188,13 +190,13 @@ jobs:
       # Node only, for the fixture fetch script — it has no npm dependencies,
       # so there is nothing here for pnpm to install.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
       - name: Cache the two heavy fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           # `-heavy` keeps this two-file tree out of the full-corpus jobs' cache

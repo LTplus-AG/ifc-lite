@@ -14,7 +14,7 @@
  * single-model state when the `models` Map is empty.
  */
 
-import { mutationViewBaseStore } from '@/utils/configureMutationView';
+import { mutationViewBaseStore } from '@/utils/mutation-view-hooks';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { SchemaVersion } from '@ifc-lite/sdk';

@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Archive, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,7 +39,7 @@ function ReportRow({ report, confirming, onConfirm, onCancel, onDeleted, onDocum
   const [name, setName] = useState(report.name);
   const target = useLibraryFocus(state => state.target);
   const requested = target?.kind === 'clash-report' && target.id === report.id;
-  useEffect(() => { setName(report.name); }, [report.name]);
+  if (useChanged([report.name])) setName(report.name);
   const persisted = (ok: boolean): void => { if (!ok) toast.error(t('clashTools.savedReports.storageFailed')); };
   const badges = clashReportLimitBadges(report, clashReportRevision(report, [...models.values()], mutationVersion), t);
   const state = useViewerStore.getState;
@@ -62,8 +63,8 @@ function ReportRow({ report, confirming, onConfirm, onCancel, onDeleted, onDocum
         <input className="min-w-32 flex-1 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs" value={name}
           maxLength={CLASH_REPORT_LIMITS.name} onChange={(event) => setName(event.target.value)} aria-label={t('clashTools.savedReports.renameLabel', { name: report.name })} />
         <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={!name.trim() || name.trim() === report.name}
-          onClick={() => void state().renameSavedClashReport(report.id, name).then(persisted)}>{t('clashTools.savedReports.renameButton')}</Button>
-        {!confirming && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onConfirm(report)}>{t('clashTools.savedReports.deleteButton')}</Button>}
+          onClick={() => void state().renameSavedClashReport(report.id, name).then(persisted)}>{t('common.rename')}</Button>
+        {!confirming && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => onConfirm(report)}>{t('common.delete')}</Button>}
       </div>
       <div className="text-xs text-muted-foreground">
         {t('clashTools.savedReports.entrySummary', { clashes: t('clashTools.revisionCompare.clashCount', { count: report.clashes.length }), when: new Date(report.savedAt).toLocaleString(), models: report.models.map((model) => model.name).join(', ') })}
@@ -93,11 +94,9 @@ export function ClashSavedReportsDialogContent({ open, onOpenChange }: { open: b
   const stale = useAnalysisStaleness(analysisStampOf(rawResult ?? result));
   const [name, setName] = useState('');
   const [confirming, setConfirming] = useState<SavedClashReport | null>(null);
-  useEffect(() => {
-    if (confirming && !reports.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
-      setConfirming(null);
-    }
-  }, [confirming, reports, storage.items]);
+  if (confirming && !reports.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
+    setConfirming(null);
+  }
   // Keep the approval owner mounted while its own tombstone hides the row.
   const visibleReports = confirming && !reports.some(report => report.id === confirming.id)
     ? [...reports, confirming] : reports;

@@ -5,7 +5,7 @@
     "IFC-Lite Contributors"
   ],
   "description": "WebAssembly bindings for IFC-Lite",
-  "version": "14.3.0",
+  "version": "16.0.0",
   "scripts": {
     "build": "node ../../scripts/run-build-wasm.mjs",
     "test": "node --experimental-strip-types --test test/*.test.mjs"
@@ -40,6 +40,10 @@
     "pkg-geoparquet/ifc-lite-geoparquet_bg.wasm",
     "pkg-geoparquet/ifc-lite-geoparquet.d.ts",
     "pkg-geoparquet/snippets/**",
+    "pkg-semantic/ifc-lite-semantic.js",
+    "pkg-semantic/ifc-lite-semantic_bg.wasm",
+    "pkg-semantic/ifc-lite-semantic.d.ts",
+    "pkg-semantic/snippets/**",
     "THIRD_PARTY_NOTICES.txt"
   ],
   "main": "./pkg/ifc-lite.js",
@@ -79,7 +83,13 @@
       "import": "./pkg-geoparquet/ifc-lite-geoparquet.js",
       "default": "./pkg-geoparquet/ifc-lite-geoparquet.js"
     },
-    "./geoparquet_bg.wasm": "./pkg-geoparquet/ifc-lite-geoparquet_bg.wasm"
+    "./geoparquet_bg.wasm": "./pkg-geoparquet/ifc-lite-geoparquet_bg.wasm",
+    "./semantic": {
+      "types": "./pkg-semantic/ifc-lite-semantic.d.ts",
+      "import": "./pkg-semantic/ifc-lite-semantic.js",
+      "default": "./pkg-semantic/ifc-lite-semantic.js"
+    },
+    "./semantic_bg.wasm": "./pkg-semantic/ifc-lite-semantic_bg.wasm"
   },
   "sideEffects": false,
   "keywords": [

@@ -31,11 +31,13 @@ describe('drawing export omissions (#5850)', () => {
     assert.deepEqual(await omissions(empty, 'dxf'), []);
   });
 
-  it('reports every markup kind for the PDF and DXF writers', async () => {
+  it('reports every markup kind for the PDF writer; DXF writes areas, texts and clouds (#12678)', async () => {
     for (const kind of ['measurements', 'areas', 'texts', 'clouds'] as const) {
       const content = { ...empty, markupCounts: { ...empty.markupCounts, [kind]: 1 } };
       assert.deepEqual(await omissions(content, 'pdf'), ['markups'], kind);
-      assert.deepEqual(await omissions(content, 'dxf'), ['markups'], kind);
+      const dxf = kind === 'measurements' ? ['markups'] : [];
+      assert.deepEqual(await omissions(content, 'dxf'), dxf, kind);
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), dxf, `${kind} sheet`);
     }
   });
 
@@ -48,7 +50,7 @@ describe('drawing export omissions (#5850)', () => {
       assert.deepEqual(await omissions({ ...empty, otherCutDimensionCount: 2 }, format), ['otherCutDimensions'], format);
       assert.deepEqual(await omissions({
         ...empty, otherCutDimensionCount: 1, markupCounts: { ...empty.markupCounts, clouds: 1 },
-      }, format), ['markups', 'otherCutDimensions'], format);
+      }, format), format === 'pdf' ? ['markups', 'otherCutDimensions'] : ['otherCutDimensions'], format);
       assert.deepEqual(await omissions({ ...empty, otherCutDimensionCount: 1, sheetScale: 50 }, format), ['otherCutDimensions'], `${format} sheet`);
     }
   });

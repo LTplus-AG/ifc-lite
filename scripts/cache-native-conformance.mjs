@@ -51,7 +51,7 @@
  * those are printed as limitations on every run.
  *
  * Needs cargo and built `@ifc-lite/cache`, `@ifc-lite/data` and
- * `@ifc-lite/parser` (`pnpm build`). Runs in the Build job of
+ * `@ifc-lite/parser` (`pnpm build`). Runs in the `build-checks` job of
  * `.github/workflows/test.yml`, where the catalogued fixtures are fetched and
  * `IFC_LITE_REQUIRE_FIXTURES=1` makes an absent one a failure.
  */

@@ -2,9 +2,10 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Queue-bot policy (apps/queue-bot). Inert: nothing reads this file on main
-# yet; Mergify (.mergify.yml) still runs the queue. The parser is strict:
-# an unknown key or a wrong type fails apps/queue-bot's tests.
+# Queue-bot policy (apps/queue-bot), read by the Worker from main at each tick.
+# Queue-bot is the active merge queue when QUEUE_ENABLED is on; unset runs in
+# report-only (shadow) mode. The parser is strict: an unknown key or a wrong
+# type fails apps/queue-bot's tests.
 version: 1
 base: main
 labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
@@ -28,13 +29,69 @@ queue_ref:
   prefix: "queue/main/"
   required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
   batch_timeout_min: 90
-batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
-singletons: { paths: ["tests/perf-ratchets/**"] }
+  # Fail fast. "Build + WASM + Rust + Node" (test.yml job `test`) reports only after
+  # every job it `needs` has finished, and fails if any of them failed. These are
+  # those jobs, as Actions names them (`*` = a matrix value or a called workflow's
+  # job), minus the two its gate excuses (native-adapter-reuse, native-adapter-verdict).
+  # One ending failure/timed_out on the bottom batch's tip is acted on at once
+  # instead of waiting for the slowest lane (core/plan-fail-fast.ts). Never list an
+  # advisory or continue-on-error job: test/fail-fast-jobs.test.ts derives this list
+  # from test.yml's `needs:` and requires it to equal FAIL_FAST_JOBS.
+  fail_fast_jobs:
+    - "Detect changes"
+    - "Build packages + WASM"
+    - "Build checks (conformance, ratchets, bundle)"
+    - "Changed tests observe production"
+    - "Typecheck"
+    - "Lint"
+    - "Node guards"
+    - "Node scripts tests (shard */2)"
+    - "Node tests (shard */4)"
+    - "Provenance tests"
+    - "Viewer tests (shard *)"
+    - "Viewer E2E smoke (*/8)"
+    - "Rust tests"
+    - "Rust tests (retained *)"
+    - "Rust tests (*)"
+    - "Rust crate semver"
+    - "Geometry watertightness census"
+    - "CSG accept gates (*)"
+    - "Plato clash-math freshness"
+    - "Docs checks (docs-only PRs)"
+    - "Docs site build (mkdocs --strict)"
+    - "AGENTS.md ratchet"
+    - "MPL license headers"
+    - "Silent revert guard"
+    - "Native instruction counts"
+    - "Perf ratchet ceilings"
+    - "Release PR checks"
+    - "Native adapter (merge-queue batch) / na-native"
+    - "Native adapter (merge-queue batch) / na-emscripten"
+    - "Native adapter (merge-queue batch) / na-wasm"
+    - "Native adapter (merge-queue batch) / na-viewer"
+    - "Native adapter (merge-queue batch) / na-browser"
+    - "Native adapter (merge-queue batch) / na-cli-parity"
+    - "Native adapter (merge-queue batch) / native-adapter"
+# parallel: queue runs testing at once, each stacked on the one ahead. A run is
+# about 70 GitHub-hosted jobs while vars.SELF_HOSTED_CI is false (queue refs are
+# `push` events: SELF_HOSTED_CI would move them, SELF_HOSTED_QUEUE never does).
+# As of 2026-12-08 the org's Enterprise plan allows about 500 concurrent jobs. A real
+# failure rebuilds every run stacked above the failed one. Parallel 3 starved
+# under the old Team plan's 60-job cap (#12946); if runs again wait for runners
+# and pass batch_timeout_min, check the plan and PR CI load before lowering this.
+# max_size: PRs per run (apps/queue-bot/src/core/batching.ts). A run takes up to
+# max_size consecutive PRs while fewer than adaptive_below_failure_rate of the
+# last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
+# Each PR still lands as its own squash commit; only the last one's tree is the
+# tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
+batching: { max_size: 5, min_size: 3, adaptive_below_failure_rate: 0.95, parallel: 4 }
+# Perf-ratchet ceiling changes batch normally. The bot isolates changes to this policy file.
+singletons: { paths: [] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
-# the failed step's log excerpt. Order of decision: infra signature, setup step,
+# the job log excerpt. Order of decision: infra signature, setup step,
 # flake signature, then "a named step failed" = pr. The evidence for every entry
-# below is the hand-labelled set in apps/queue-bot/test/classify/fixtures (90 failed
-# jobs of real queue runs, 2026-11-24..2026-12-01).
+# below is the hand-labelled set in apps/queue-bot/test/classify/fixtures (94 failed
+# jobs of real queue runs, 2026-11-24..2026-12-08).
 failure:
   rerun_flake_once: true
   # Off: a failure no signature explains ejects at once. The sandbox turns it on
@@ -47,6 +104,7 @@ failure:
     - "The runner has received a shutdown signal"   # the runner was reclaimed mid-job
     - "HTTP 5\\d\\d"                                 # a registry or service answered with a server error
     - "403 Forbidden.*registry"                     # the package registry refused the install
+    - 'npm error 404 Not Found - GET https://registry\.npmjs\.org/\S+/-/\S+\.tgz - Not found'  # a newly published npm tarball had not propagated (job 147305301972)
     - "Unable to (download artifact|make request: E[A-Z]+)"   # the Actions service was unreachable (real: ETIMEDOUT listing the build artifact)
     - "REGISTRY_LOOKUP_FAILED|returned 429 for https?://"      # a registry rate-limited the lookup (real: crates.io 429 in the semver gate)
     - "Not retried: the first attempt left no \\.last-run\\.json"  # the shard-retry wrapper saw no report at all: the test process was killed, not failed
@@ -56,6 +114,11 @@ failure:
     - "Test timed out in \\d+ms"                    # vitest test timeout on a loaded runner (real: 5000 ms test took 18 s)
     - "expected \\d+(\\.\\d+)? to be less than \\d+"   # a wall-clock budget assertion (real: 7 runs on 7 PRs missed 1 s by 1-23 %)
     - "ENOENT: no such file or directory, open '/tmp/"   # a test's own temp file vanished: a race, not the PR
+    - 'Command failed: git status --porcelain\b'      # load-sensitive modelling-parity scripts test (batch b-0146, job 147371083255)
+    - "not published: SkippedConcurrentWriter"          # result_cache lock-contention timing race on a loaded Rust runner (#12422, job 146410898553)
+    # The E2E shard's 13 min cap (timeout --signal=INT) stopped Playwright mid-wait (#13081, job 147181598795). Not when the
+    # excerpt also holds an assertion error or a test timeout: those are the PR's. A PR that hangs a wait costs one rerun, then ejects.
+    - "^(?![\\s\\S]*(?:Error: expect\\(|Test timeout of \\d+ms exceeded))[\\s\\S]*Test was interrupted\\.\\s+Error: [\\w.]+: Test ended\\."
 hooks:   # deadline_s, default
   admit: [120, admit]
   admit_high_risk: [null, hold]

@@ -29,7 +29,9 @@ import { referencesAnyExpressId } from './step-ref-scan.js';
 import { productProxy } from './schema-converter-product-proxy.js';
 import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
+import { paddedSlots } from './schema-converter-padded-enums.js';
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
+import { indexedCurveRecord } from './schema-converter-indexed-curves.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
 export { computeWithheldRefIds } from './schema-untranslatable.js';
@@ -42,7 +44,6 @@ const IFC2X3_TO_IFC4: Map<string, string> = new Map([
   ['IFCRELCONNECTSSTRUCTURALELEMENT', 'IFCRELASSIGNSTOPRODUCT'],
 ]);
 const IFC2X3_UP = new Map([...IFC2X3_TO_IFC4, ...DELETED_SUBTYPES]); // + the subtypes IFC4 deleted, not for IFC5 (#10902)
-
 // ─── IFC4 → IFC2X3 type renames (reverse) ──────────────────────────────────
 const IFC4_TO_IFC2X3: Map<string, string> = new Map([
   ['IFCBURNERTYPE', 'IFCGASTERMINALTYPE'],
@@ -287,8 +288,11 @@ export function convertStepLine(
   maxReferenceId?: number,
 ): string | null {
   if (fromSchema === toSchema) return line;
-  if ((enums?.boundaries ?? new SpaceBoundaryElements()).apply(line, fromSchema, toSchema) === null) return null; // an IfcRelSpaceBoundary IFC4 cannot take without its element
+  if (enums?.georef.omits(line) || (enums?.boundaries ?? new SpaceBoundaryElements()).apply(line, fromSchema, toSchema) === null) return null; // a georeference record written as property sets instead (#12564); an IfcRelSpaceBoundary IFC4 cannot take without its element
+  const tess = enums?.tessellation.record(line); if (tess?.done) return tess.line === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(tess.line, maxReferenceId); line = tess?.line ?? line; // #12565: a face set, a resource it consumed, or the representation naming it
   const kept = (enums?.materials ?? new MaterialReferents()).apply(line, fromSchema, toSchema); // #10763: null when Material names no one IfcMaterial
+  const polyline = enums?.curves.armed ? indexedCurveRecord(enums.curves, line) : undefined; // #12611: an indexed poly curve written as a polyline, or its point list omitted
+  if (polyline !== undefined) return polyline === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(polyline, maxReferenceId);
   let converted = kept === null ? null : retypeInPlace(convertRecord(kept, fromSchema, toSchema, random, withheldRefIds, fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId), fromSchema, toSchema);
   converted = carryUserDefinedLabel(line, converted, fromSchema, toSchema, maxReferenceId); // #10824
   if (converted === null) return null;
@@ -411,7 +415,7 @@ function convertRecord(
     } else if (isStrictAttrPrefix(srcAttrs, tgtAttrs, entityType)) {
       const currentCount = args.length;
       if (currentCount > 0 && currentCount < tgtAttrs.length) {
-        finalAttrs = `${finalAttrs}${',$'.repeat(tgtAttrs.length - currentCount)}`;
+        finalAttrs = `${finalAttrs}${paddedSlots(toSchema, newType, currentCount, tgtAttrs.length)}`;
       }
     } else if (isGridPlacementInSourceLayout(entityType, args.length, tgtAttrs.length) || (entityType !== newType
       && (newType === 'IFCBUILDINGSTOREY' || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && MEP_IFC2X3_TYPES.has(entityType))))) {

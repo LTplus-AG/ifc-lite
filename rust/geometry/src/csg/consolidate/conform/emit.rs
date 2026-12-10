@@ -64,15 +64,15 @@ pub(in crate::csg::consolidate) fn emit_plans(
             // consolidate, and re-running it on untouched regions is what made the
             // second emit a +61% geometry regression on ISSUE_129.
             if !conformed {
-                if let Some((pts, idx)) = &region.cached {
-                    emit_region(&mut output, basis, pts, idx);
+                if let Some(cached) = &region.cached {
+                    emit_region(&mut output, basis, &cached.0, &cached.1);
                     continue;
                 }
             }
             if conformed && !region.changed {
                 match &region.cached {
-                    Some((pts, idx)) => {
-                        emit_region(&mut output, basis, pts, idx);
+                    Some(cached) => {
+                        emit_region(&mut output, basis, &cached.0, &cached.1);
                         continue;
                     }
                     None => {
@@ -97,9 +97,9 @@ pub(in crate::csg::consolidate) fn emit_plans(
                 }
             };
             if !conformed {
-                region.cached = Some((all_2d, indices));
-                let (pts, idx) = region.cached.as_ref().expect("just stored");
-                emit_region(&mut output, basis, pts, idx);
+                region.cached = Some(std::rc::Rc::new((all_2d, indices)));
+                let cached = region.cached.as_ref().expect("just stored");
+                emit_region(&mut output, basis, &cached.0, &cached.1);
                 continue;
             }
             emit_region(&mut output, basis, &all_2d, &indices);
@@ -110,6 +110,7 @@ pub(in crate::csg::consolidate) fn emit_plans(
 
 /// Lift one region's 2D CDT back to 3D and append it. Shared by the fresh and the
 /// cached paths so both emit byte-identically.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_region(
     output: &mut Mesh,
     basis: (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>),

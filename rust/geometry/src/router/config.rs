@@ -93,8 +93,9 @@ impl GeometryRouter {
         router
     }
 
-    /// The effective configuration, including later `set_*` changes. This is
-    /// not a full router snapshot: length-unit refusal is deliberately not
+    /// The effective configuration, including later `set_*` changes except
+    /// [`Self::set_reference_openings`], which is not part of it. This is not
+    /// a full router snapshot: length-unit refusal is deliberately not
     /// serialized, and a refused unit reads back as `unit_scale == 1.0`.
     /// Rebuilding with `from_config(router.config().clone())` does not preserve
     /// refusal. Callers must pass the raw invalid scale or call
@@ -102,6 +103,21 @@ impl GeometryRouter {
     #[inline]
     pub fn config(&self) -> &RouterConfig {
         &self.config
+    }
+
+    /// Mesh a Reference-only `IfcOpeningElement` from its `Reference` shape
+    /// (#12540). Such an opening names a hole its host body already has, so
+    /// rendering leaves it out (`false`, the default); door topology reads the
+    /// aperture from it. Every call advances the execution generation.
+    pub fn set_reference_openings(&mut self, on: bool) {
+        self.execution_owner.changed();
+        self.reference_openings = on;
+    }
+
+    /// Whether Reference-only openings are meshed (see the setter).
+    #[inline]
+    pub fn reference_openings(&self) -> bool {
+        self.reference_openings
     }
 }
 

@@ -1,5 +1,35 @@
 # @ifc-lite/create
 
+## 6.3.0
+
+### Minor Changes
+
+- [#12528](https://github.com/LTplus-AG/ifc-lite/pull/12528) [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Deleting a wall, door or other product no longer leaves records that only it
+  used, each invalid in the exported file. Its shape, its placement, an opening
+  that voided it (with that opening's own shape and placement) and a material
+  layer set usage that only it was associated with are removed with it. A door
+  or window that filled the removed opening stays and only loses its fill
+  relationship. Undo of the delete restores every one of those records and redo
+  removes them again. `bim.store.removeEntity`, the MCP `entity_delete` tool, the
+  CLI and the viewer delete all go through the new `removeProductInStore`.
+
+### Patch Changes
+
+- [#12522](https://github.com/LTplus-AG/ifc-lite/pull/12522) [`676905f`](https://github.com/LTplus-AG/ifc-lite/commit/676905fd9a217a1490781674d21820ac946caca0) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Duplicating or copying an element in an IFC2X3 model now exports a valid file.
+  The copy gets its own shape and shape representations instead of sharing the
+  source's, and joins the source's existing property relationship instead of
+  adding a second one for the same property set, as IFC2X3 allows only one of
+  each. IFC4 and later models are unchanged.
+
+- [#12511](https://github.com/LTplus-AG/ifc-lite/pull/12511) [`ca9ba3a`](https://github.com/LTplus-AG/ifc-lite/commit/ca9ba3ad41aeafb7b2e0a94e2de9f8b91d4d5ffc) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Replacing an element's material (`bim.store.assignMaterial`, the inspector's material picker) no longer leaves the old `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSetUsage` in the model. A usage is the per-occurrence record, and once its association is replaced nothing points at it, so the export failed `ifcopenshell.validate` ("AssociatedTo: SET [1:?] ... ()"). The usage goes with the association it belonged to; a usage another element still uses, and a shared material or layer set, stay.
+
+- [#12638](https://github.com/LTplus-AG/ifc-lite/pull/12638) [`e6cc118`](https://github.com/LTplus-AG/ifc-lite/commit/e6cc11838c97d853929ff8ef6e2fd445efb03da7) Thanks [@louistrue](https://github.com/louistrue)! - Moving an element to another storey, when its containment relationship also lists other elements, now exports the split-off `IfcRelContainedInSpatialStructure` with its OwnerHistory as an entity reference (`[#12](https://github.com/LTplus-AG/ifc-lite/issues/12)`). It was written as the integer `12`, which IfcOpenShell rejects as not an `IfcOwnerHistory`. Relationships that move whole were not affected.
+- Updated dependencies [[`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02), [`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515), [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee)]:
+  - @ifc-lite/export@7.1.2
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/mutations@4.2.2
+
 ## 6.2.0
 
 ### Minor Changes

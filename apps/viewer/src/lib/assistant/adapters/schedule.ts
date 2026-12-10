@@ -12,6 +12,7 @@ import type { ScheduleExtraction, ScheduleTaskInfo } from '@ifc-lite/parser';
 import { taskProductExpressIds, taskProductGlobalIds } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { taskFinishIso, taskStartIso } from '@/store/slices/schedule-task-dates';
+import { epochToIsoInRange } from '@/lib/schedule/date-range';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 
 const PRODUCT_SAMPLE = 10;
@@ -45,6 +46,9 @@ function taskRow(s: ViewerState, task: ScheduleTaskInfo) {
 
 function summarize(s: ViewerState, data: ScheduleExtraction) {
   const range = s.scheduleRange;
+  const start = range && !range.synthetic ? epochToIsoInRange(range.start) : null;
+  const end = range && !range.synthetic ? epochToIsoInRange(range.end) : null;
+  const dateRange = start && end ? { start, end } : null;
   let milestones = 0, withoutDates = 0, inFile = 0;
   for (const task of data.tasks) {
     if (task.isMilestone) milestones++;
@@ -60,9 +64,10 @@ function summarize(s: ViewerState, data: ScheduleExtraction) {
     activeWorkScheduleFilter: s.activeWorkScheduleId || null,
     taskCount: data.tasks.length, milestoneCount: milestones, tasksWithoutDates: withoutDates,
     sequenceCount: data.sequences.length, calendarCount: data.workCalendars?.length ?? 0,
-    dateRange: range && !range.synthetic ? { start: new Date(range.start).toISOString(), end: new Date(range.end).toISOString() } : null,
+    dateRange,
     dateRangeNote: !range ? 'No tasks, so no date range.'
-      : range.synthetic ? 'No task carries a date; the Gantt shows a synthetic window, which is not reported.' : null,
+      : range.synthetic ? 'No task carries a date; the Gantt shows a synthetic window, which is not reported.'
+        : dateRange ? null : 'The schedule runs outside years 0000-9999, so no date range is reported.',
     units: { dates: 'ISO 8601 as written in the IFC task time; a finish derived from start plus duration is UTC.' },
     provenance: {
       tasksFromIfcFile: inFile, tasksAuthoredInSession: authored,
@@ -70,7 +75,8 @@ function summarize(s: ViewerState, data: ScheduleExtraction) {
       editedSinceLoad: s.scheduleIsEdited, sourceModelId: s.scheduleSourceModelId,
     },
     limitations: 'Rows cover every task, not only the Gantt\'s active work-schedule filter. '
-      + 'Dates are planned or actual values, falling back to early (CPM) dates only when a task has neither; a null date was not recorded. '
+      + 'Dates are planned or actual values, falling back to early (CPM) dates only when a task has neither; a null date was not recorded, '
+      + 'or is a finish derived from start plus duration that falls outside years 0000-9999. '
       + 'Product lists are sampled to the first 10 GlobalIds; productCount is the full number. '
       + 'The schedule is what the Gantt panel last extracted for the active model; tasks of other loaded models are not included.',
   };

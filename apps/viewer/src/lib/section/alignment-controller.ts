@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { create } from 'zustand';
 import { contiguousSourceBytes } from '@ifc-lite/parser';
-import { nearestCardinalAxis } from '@ifc-lite/renderer';
+import { nearestCardinalAxis } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
 import { resolveExportModel } from '@/components/viewer/export-model-selection';
 import { getWholeSourceForWorker } from '@/lib/overlay-parse/source-handoff';

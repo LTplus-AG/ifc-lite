@@ -50,7 +50,7 @@ export { geometryAabbAt, geometryVolumeAt } from './geometry-fingerprints.js';
 export { BufferBuilder } from './buffer-builder.js';
 export { CoordinateHandler, NORMAL_COORD_THRESHOLD_M } from './coordinate-handler.js';
 export type { RtcFrame } from './rtc-frame.js';
-export { computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
+export { canRunWorkerPool, computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
 export { getGeometryStreamWatchdogMs, type WatchdogInputs } from './watchdog.js';
 export { DEFAULT_HUNG_JOB_TIMEOUT_MS, type SkippedHungElements } from './hung-job-recovery.js';
 // #4902: which pre-worker pipeline phase a consumer's own stream watchdog
@@ -208,9 +208,9 @@ export type StreamingGeometryEvent =
       diagnostics?: import('./diagnostics.js').GeometryDiagnostics;
       /** Elements skipped because their geometry never finished (#4884); omitted when none. */
       skippedHungElements?: import('./hung-job-recovery.js').SkippedHungElements;
-      /** Distinct type records whose type geometry the prepass left out because they could not
-       *  be decoded (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
+      /** Distinct type records whose type geometry the prepass left out as undecodable (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
       omittedTypeRecords?: number;
+      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans); absent otherwise. */ globalPlanSkipped?: import('./global-instance-plan.js').GlobalPlanSkip;
     };
 
 // QueuedNativeStreamingEvent and the native stream constants
@@ -244,7 +244,7 @@ export class GeometryProcessor {
   private enableInstancing: boolean;
   private tessellationQuality: TessellationQuality | null;
   private skipSmallCuts: boolean;
-  private skipVoids: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
+  private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
   globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; // the plan's flag as the host decided it (unset = explicit global/URL) and whether it ran per pool load (`ProcessParallelOptions`)
 
@@ -257,6 +257,7 @@ export class GeometryProcessor {
     this.tessellationQuality = options.tessellationQuality ?? null;
     this.skipSmallCuts = options.skipSmallCuts === true;
     this.skipVoids = options.skipVoids === true;
+    this.deferMainThreadInit = options.deferMainThreadInit === true;
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
     }
@@ -759,11 +760,8 @@ export class GeometryProcessor {
     /** See `ProcessParallelOptions.stallPhaseHandle` (#4902). */
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
   ): AsyncGenerator<StreamingGeometryEvent> {
-    // Initialize if needed
-    if (!this.bridge?.isInitialized()) {
-      await this.init();
-    }
-
+    // Initialize main-thread bridge unless caller explicitly opted into deferring it.
+    if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
     yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
@@ -778,9 +776,7 @@ export class GeometryProcessor {
   }
 
   /**
-   * Adaptive processing: Choose sync or streaming based on file size
-   * Small files (< threshold): Load all at once for instant display
-   * Large files (>= threshold): Stream for fast first frame
+   * Adaptive processing: load small files in one batch and stream larger files for a fast first frame.
    * @param buffer IFC file buffer
    * @param options Configuration options
    * @param options.sizeThreshold File size threshold in bytes (default: 2MB)
@@ -829,18 +825,17 @@ export class GeometryProcessor {
       hungJobTimeoutMs?: number;
       /** See `ProcessParallelOptions.stallPhaseHandle` (#4902); parallel path only. */
       stallPhaseHandle?: StallPhaseHandle;
-      trace?: ProcessParallelOptions['trace']; // load trace, parallel path only (#6956)
+      trace?: ProcessParallelOptions['trace']; // parallel spans (#6956) and adaptive route markers
     } = {}
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
     const batchConfig = options.batchSize ?? 25;
+    const useParallel = buffer.length >= sizeThreshold && canRunWorkerPool();
 
-    // Initialize if needed
+    // Initialize main-thread bridge unless delegating straight to workers with deferMainThreadInit.
     if (this.isNative) {
-      if (!this.platformBridge) {
-        await this.init();
-      }
-    } else if (!this.bridge?.isInitialized()) {
+      if (!this.platformBridge) await this.init();
+    } else if (!(useParallel && this.deferMainThreadInit) && !this.bridge?.isInitialized()) {
       await this.init();
     }
 
@@ -849,6 +844,7 @@ export class GeometryProcessor {
 
     // Small files: Load all at once (sync)
     if (buffer.length < sizeThreshold) {
+      options.trace?.milestone('geometry.noWorkerPool');
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       yield { type: 'model-open', modelID: 0 };
@@ -886,8 +882,7 @@ export class GeometryProcessor {
       yield { type: 'complete', totalMeshes: allMeshes.length, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
     } else {
       // Large files: parallel or streaming
-      const useParallel = canRunWorkerPool();
-
+      if (!useParallel) options.trace?.milestone('geometry.noWorkerPool');
       if (useParallel) {
         yield* this.processParallel(
           buffer,
@@ -1134,15 +1129,15 @@ export class GeometryProcessor {
     return this.bridge.exportGlb(buffer, includeMetadata, hidden, isolated, hiddenTypesCsv, lit, emissive, nameByGlobalId);
   }
 
-  /**
-   * Run geometry extraction on `buffer` and return its typed CSG / opening
-   * diagnostics (the `GeometryDiagnostics` contract), or `undefined` when nothing
-   * diagnostic-worthy happened or the bridge is not initialized. The meshes are
-   * discarded - this is the diagnostics-only surface for the CLI / SDK.
-   */
   diagnoseGeometry(buffer: Uint8Array): import('./diagnostics.js').GeometryDiagnostics | undefined {
-    if (!this.bridge?.isInitialized()) return undefined;
-    return this.bridge.diagnoseGeometry(buffer);
+    return this.bridge?.isInitialized() ? this.bridge.diagnoseGeometry(buffer) : undefined;
+  }
+
+  /** Read the hosted door graph or a route in its known connections as JSON. Requires the WASM bridge. */
+  doorTopology(buffer: Uint8Array, from?: number, to?: number, spatial = false): string {
+    if (this.isNative) throw new Error('Door topology requires the WASM bridge.');
+    if (!this.bridge?.isInitialized()) throw new Error('IFC-Lite not initialized. Call init() first.');
+    return this.bridge.doorTopology(buffer, from, to, spatial);
   }
 
   exportCsv(

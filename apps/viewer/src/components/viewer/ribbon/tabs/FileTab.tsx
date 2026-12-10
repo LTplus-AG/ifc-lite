@@ -56,7 +56,7 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
 
   return (
     <>
-      <RibbonGroup label={t('ribbon.file.modelGroup')}>
+      <RibbonGroup label={t('common.model')}>
         <RibbonCommandLargeButton
           commandId="file:open"
           icon={loading ? Loading : OpenFile}

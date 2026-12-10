@@ -226,7 +226,7 @@ export function RenderErrorBanner({ node, ctx }: { node: ErrorBannerNode; ctx: W
         <div className="text-destructive">{node.message}</div>
         {node.retryCommand && (
           <Button size="sm" variant="ghost" className="mt-1 h-7 px-2" onClick={() => ctx.invokeCommand?.(node.retryCommand!)}>
-            {t('extensionsPanels.widgetRenderer.retryButton')}
+            {t('common.retry')}
           </Button>
         )}
       </div>

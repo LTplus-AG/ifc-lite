@@ -42,7 +42,7 @@ function fnv(meshes) {
 }
 
 /**
- * The IFC item each mesh names. A `?compactGeom` mesh has no corner provenance and is re-meshed for
+ * The IFC item each mesh names. A compact mesh has no corner provenance and is re-meshed for
  * appearance work (viewer `exact-source-geometry.ts`), which binds the plan by item: a re-mesh must
  * name the load's items, and stamp provenance on them (checked in `remeshDiffs`).
  */

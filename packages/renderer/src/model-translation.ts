@@ -7,12 +7,12 @@ import type { Mesh } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { BoundingBox } from './scene-raycaster.js';
-import { MeshPlacementCache } from './mesh-placement-cache.js';
+import { followSourceGeometry, MeshPlacementCache } from './mesh-placement-cache.js';
 import { worldAabbFromPieces } from './scene-geometry.js'; import { unionBox } from './released-entity-bounds.js';
 
 type Offset = readonly [number, number, number];
-type Drawable = { origin?: [number, number, number]; bounds?: Bounds };
 type Bounds = { min: [number, number, number]; max: [number, number, number] };
+type Drawable = { origin?: [number, number, number]; bounds?: Bounds; lodParts?: readonly { bounds: Bounds }[] };
 const ZERO: Offset = [0, 0, 0];
 
 /** A model's whole-model yaw (#4890): `angle` radians about the renderer
@@ -40,23 +40,14 @@ export function assertModelYaw(yaw: ModelYaw | null): void {
   if (yaw && !(Number.isFinite(yaw.angle) && f32Finite(yaw.px) && f32Finite(yaw.pz))) throw new Error('Model rotation requires a finite angle and pivot.');
 }
 
-function sum(a: Offset, b: Offset): [number, number, number] {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
-
-function difference(a: Offset, b: Offset): [number, number, number] {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
+const sum = (a: Offset, b: Offset): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const difference = (a: Offset, b: Offset): [number, number, number] => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 function moveBounds(bounds: Bounds, delta: Offset): Bounds {
   return { min: sum(bounds.min, delta), max: sum(bounds.max, delta) };
 }
 
-interface BatchPlacement {
-  modelIndex: number;
-  origin: Offset;
-  bounds: Bounds | undefined;
-}
+interface BatchPlacement { modelIndex: number; origin: Offset; bounds: Bounds | undefined; partBounds?: Bounds[] }
 
 /** Scene-owned translations in renderer Y-up metres. Mesh vertices remain shared
  * and immutable: only double-precision local origins and batch draw origins move.
@@ -123,7 +114,7 @@ export class ModelTranslations {
     if (!entry) {
       entry = { source, placed: copyMeshShell(source) }; // a spread would decode a compact shell
       this.meshes.set(entry);
-    }
+    } else if (entry.source === source) followSourceGeometry(entry.placed, source); // a held copy passed back keeps its arrays (#11368)
     const delta = this.get(entry.source.modelIndex);
     entry.placed.origin = sum(entry.source.origin ?? ZERO, delta);
     if (entry.source.localToWorld) {
@@ -248,13 +239,18 @@ export class ModelTranslations {
     return base ? sum(base, this.get(modelIndex)) : undefined;
   }
 
-  registerDrawable<T extends Drawable>(batch: T, modelIndex: number): T {
-    const delta = this.get(modelIndex);
-    this.batches.set(batch, { modelIndex,
-      origin: difference(batch.origin ?? ZERO, delta),
-      bounds: batch.bounds ? moveBounds(batch.bounds, [-delta[0], -delta[1], -delta[2]]) : undefined,
-    });
+  registerDrawable<T extends Drawable>(batch: T, modelIndex: number, alreadyPlaced = true): T {
+    const delta = alreadyPlaced ? this.get(modelIndex) : ZERO, neg: Offset = [-delta[0], -delta[1], -delta[2]];
+    this.batches.set(batch, { modelIndex, origin: difference(batch.origin ?? ZERO, delta), bounds: batch.bounds ? moveBounds(batch.bounds, neg) : undefined, partBounds: batch.lodParts?.map((p) => moveBounds(p.bounds, neg)) });
+    if (!alreadyPlaced) this.moveDrawable(batch);
     return batch;
+  }
+
+  reassignDrawable(batch: Drawable, modelIndex: number): void {
+    const base = this.batches.get(batch);
+    if (!base) { this.registerDrawable(batch, modelIndex, false); return; }
+    base.modelIndex = modelIndex;
+    this.moveDrawable(batch);
   }
 
   moveDrawable(batch: Drawable): void {
@@ -263,6 +259,9 @@ export class ModelTranslations {
     const delta = this.get(base.modelIndex);
     batch.origin = sum(base.origin, delta);
     if (base.bounds) batch.bounds = moveBounds(base.bounds, delta);
+    if (base.partBounds && batch.lodParts?.length === base.partBounds.length) {
+      batch.lodParts = batch.lodParts.map((p, i) => ({ ...p, bounds: moveBounds(base.partBounds![i]!, delta) }));
+    }
   }
 
   /** Only occurrence transforms change; template vertex/index buffers never do.

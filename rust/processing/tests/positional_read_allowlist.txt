@@ -16,7 +16,7 @@
 1 rust/export/src/schema_owner_history.rs
 2 rust/export/src/schema_style_flatten.rs
 1 rust/export/src/source_header.rs
-10 rust/export/src/step_log/base.rs
+9 rust/export/src/step_log/base.rs
 3 rust/export/src/step_log/base_complex.rs
 2 rust/export/src/step_log/collect.rs
 1 rust/export/src/step_log/extract.rs

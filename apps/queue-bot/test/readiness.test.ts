@@ -14,6 +14,7 @@ const STRICT_REVIEW = policy((p) => {
 });
 
 const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: string; pending: boolean }[] = [
+  { name: 'wrong base branch', pr: { baseRef: 'feature/x' }, rule: 'base-branch', reason: 'targets feature/x, not main', pending: false },
   { name: 'draft', pr: { draft: true }, rule: 'draft', reason: 'PR is a draft', pending: false },
   {
     name: 'fork with unapproved workflows',
@@ -45,6 +46,7 @@ const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: 
     reason: 'PR review signal has not reported',
     pending: true,
   },
+  { name: 'changes requested', pr: { changesRequested: true }, rule: 'changes-requested', reason: 'changes requested by a reviewer with write access', pending: false },
   { name: 'one unresolved thread', pr: { unresolvedThreads: 1 }, rule: 'unresolved-threads', reason: '1 unresolved review thread', pending: false },
   {
     name: 'viewer selection failing',
@@ -73,11 +75,33 @@ describe('readiness: one fixture per rule', () => {
 
   it('a green PR is ready, with mergeable clean or blocked (ruleset)', () => {
     expect(readiness(pr(1), POLICY)).toEqual({ ready: true });
-    expect(readiness(pr(1, { mergeable: 'clean' }), POLICY)).toEqual({ ready: true });
+    expect(readiness(pr(1, { baseRef: 'main', mergeable: 'clean' }), POLICY)).toEqual({ ready: true });
   });
 
   it('an approved fork PR is ready', () => {
     expect(readiness(pr(1, { headRepoIsFork: true, forkWorkflowsApproved: true }), POLICY)).toEqual({ ready: true });
+    expect(readiness(pr(1, { changesRequested: false }), POLICY)).toEqual({ ready: true });
+  });
+
+  it('changesRequested beats pending checks and checksIncomplete without delaying clean pending waits', () => {
+    expect(readiness(pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: true, checksIncomplete: true }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: false, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'required-check',
+      reason: 'PR review signal pending',
+      pending: true,
+    });
   });
 
   it('viewer selection skipped or missing does not block', () => {
@@ -86,6 +110,8 @@ describe('readiness: one fixture per rule', () => {
   });
 
   it('combined: the first blocking rule in order wins', () => {
+    const r0 = readiness(pr(1, { baseRef: 'feature/x', draft: true }), POLICY);
+    expect(r0).toMatchObject({ rule: 'base-branch' });
     const r = readiness(
       pr(1, { draft: true, labels: ['queue', 'queue:hold'], unresolvedThreads: 3, mergeable: 'dirty', reviewPostedAtHead: false }),
       POLICY,

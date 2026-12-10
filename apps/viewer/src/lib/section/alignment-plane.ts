@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { ifcToViewerAxes, viewerToIfcAxes, totalYupOffset } from '@/lib/geo/coordinate-frame';
-import { planeBasis } from '@ifc-lite/renderer';
+import { planeBasis } from '@ifc-lite/renderer/core';
 import type { CustomSectionPlane } from '@/store/types';
 import { toRenderTranslation, type Translation } from '@/lib/model-placement/translation';
 import { modelPointToWorkspacePoint, rotateWorkspacePoint, ZERO_ROTATION, type ModelRotation } from '@/lib/model-placement/rotation';

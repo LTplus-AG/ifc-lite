@@ -6,10 +6,11 @@
  * Mutation slice - manages property/quantity mutations for IFC export
  */
 
+import '@/lib/placement-edit.boot';
 import { registerOverlayView } from './register-overlay-view.js';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { createRoofIn } from './mutation-roof-create.js';
-import { modelEditTarget, readModelEditTarget } from './mutation-modelling-records.js';
+import { modelEditTarget, readModelEditTarget, removeProductWithHistory } from './mutation-modelling-records.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { type StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
@@ -422,7 +423,7 @@ export interface MutationSlice extends CostUndoMethods {
    * already applied: prune the mesh, stash the overlay record for undo, push
    * the undo entry. Collab mirroring stays with that writer.
    */
-  recordEntityRemoval: (modelId: string, expressId: number, overlayRecord: NewEntity | null | undefined) => void;
+  recordEntityRemoval: (modelId: string, expressId: number, overlayRecord: NewEntity | null | undefined, historyRecorded?: boolean) => void;
   /**
    * Translate an IfcProduct by a storey-local delta (IFC Z-up) in METRES,
    * whatever the file's length unit (#6233). Walks
@@ -958,8 +959,11 @@ function recordEntityRemovalIn(
   modelId: string,
   expressId: number,
   overlayRecord: NewEntity | null | undefined,
+  historyRecorded = false,
 ): void {
   completeEntityRemoval(get, set, modelId, expressId, overlayRecord);
+  // A product removal books its own compound history, the retired records included (#12372).
+  if (historyRecorded) return;
 
   set((state) => {
     const newRemoved = new Map(state.removedNewEntities);
@@ -1075,6 +1079,8 @@ export const createMutationSlice: StateCreator<
     set((initial) => {
       const mutationViews = new Map(initial.mutationViews), storeEditors = new Map(initial.storeEditors);
       const dirtyModels = new Set(initial.dirtyModels);
+      const retainGeoref = options?.keepGeoref === true;
+      const georefMutations = retainGeoref ? initial.georefMutations : new Map(initial.georefMutations);
       let removedNewEntities = initial.removedNewEntities, removedMeshes = initial.removedMeshes;
       let history = { undoStacks: initial.undoStacks, redoStacks: initial.redoStacks,
         mutationBatchTags: initial.mutationBatchTags, mutationMeshTranslations: initial.mutationMeshTranslations };
@@ -1085,12 +1091,13 @@ export const createMutationSlice: StateCreator<
           ? LEGACY_MUTATION_MODEL_IDS.filter(id => isLegacySourceRef(initial, id)) : [modelId]));
       for (const modelId of clearedIds) {
         const undo = history.undoStacks.get(modelId) ?? [], redo = history.redoStacks.get(modelId) ?? [];
-        const keepGeoref = options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation);
+        const keepGeoref = retainGeoref && [...undo, ...redo].some(isGeorefMutation);
         // What still makes the model unsaved without its view: a pending georeference
         // value, or the schedule it owns (generated tasks or edits).
         const stillUnsaved = hasPendingScheduleEdits(initial, modelId)
-          || (options?.keepGeoref === true && initial.georefMutations.has(modelId));
+          || (retainGeoref && initial.georefMutations.has(modelId));
         mutationViews.delete(modelId);
+        if (!retainGeoref) georefMutations.delete(modelId);
         storeEditors.delete(modelId);
         if (!stillUnsaved) dirtyModels.delete(modelId);
         removedNewEntities = pruneStashByModel(removedNewEntities, modelId);
@@ -1106,7 +1113,7 @@ export const createMutationSlice: StateCreator<
             history.mutationBatchTags, history.mutationMeshTranslations);
         }
       }
-      return { mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
+      return { mutationViews, storeEditors, dirtyModels, georefMutations, removedNewEntities, removedMeshes, ...history,
         ...dropFromChangeSets(initial, discarded) };
     });
   },
@@ -1657,10 +1664,12 @@ export const createMutationSlice: StateCreator<
     // undo can re-add the exact same NewEntity. For source-buffer entities
     // there's nothing to stash — undo just removes the tombstone.
     const overlayRecord = view.getNewEntity(expressId);
-    const removed = editor.removeEntity(expressId);
+    const target = modelEditTarget(get(), modelId);
+    if (!target) return false;
+    const removed = removeProductWithHistory({ getState: get, setState: set, subscribe: api.subscribe }, target, expressId, opts?.mirror !== false);
     if (!removed) return false;
 
-    recordEntityRemovalIn(get, set, modelId, expressId, overlayRecord);
+    recordEntityRemovalIn(get, set, modelId, expressId, overlayRecord, true);
 
     // Mirror the tombstone to peers (no-op outside a collab session). Callers
     // whose create+delete pair isn't synced yet pass `{ mirror: false }` so
@@ -1670,8 +1679,8 @@ export const createMutationSlice: StateCreator<
     return true;
   },
 
-  recordEntityRemoval: (modelId, expressId, overlayRecord) => {
-    recordEntityRemovalIn(get, set, modelId, expressId, overlayRecord);
+  recordEntityRemoval: (modelId, expressId, overlayRecord, historyRecorded) => {
+    recordEntityRemovalIn(get, set, modelId, expressId, overlayRecord, historyRecorded);
   },
 
   addColumn: (modelId, storeyExpressId, params) => runInStoreElementBuilder(

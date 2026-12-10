@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 import { registerAgentCommandHost } from '@/lib/agent-bridge/command-host';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
 import { useInlineSearchHost } from './inline-search-focus';
@@ -15,6 +16,7 @@ import { usePersistentToolHosts } from './PersistentToolHosts';
  *  halves (#4918 slice 3) — this file is search/keyboard/rendering only. */
 
 import { useContext, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
@@ -24,6 +26,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
 import { canRunPaletteCommand, palettePrerequisites } from './palette-availability';
 import { useMountedFileHost, getMountedFileHost } from './toolbar/mounted-file-host';
+import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useWebGPU } from '@/hooks/useWebGPU';
 import type { SurfaceCommandContext } from './surface-command-types';
 import { useViewerStore } from '@/store';
@@ -100,8 +103,8 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   const [query, setQuery] = useState(initialQuery);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const listId = useId();
-  const [recentIds, setRecentIds] = useState<string[]>([]);
-  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>([]);
+  const [recentIds, setRecentIds] = useState<string[]>(() => open ? getRecentIds() : []);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => open ? getRecentFiles() : []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigatedByKeyboard = useRef(false);
@@ -128,20 +131,29 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     return () => { currentExtensionHost.current = null; };
   }, [currentExtensionHost, extensionHost]);
 
+  const resettingQuery = useChanged([open, initialQuery]) && open;
+  if (resettingQuery) {
+    setRecentIds(getRecentIds());
+    setRecentFiles(getRecentFiles());
+    setQuery(initialQuery);
+    setSelectedOptionId(null);
+  }
   useEffect(() => {
-    if (open) {
-      setRecentIds(getRecentIds());
-      setRecentFiles(getRecentFiles());
-      void getCachedFileNames().then((names) => { cachedNamesRef.current = new Set(names); });
-      setQuery(initialQuery);
-      setSelectedOptionId(null);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (!open) return;
+    let live = true;
+    void getCachedFileNames().then((names) => { if (live) cachedNamesRef.current = new Set(names); });
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => { live = false; cancelAnimationFrame(frame); };
   }, [open, initialQuery]);
 
   // Retain export ownership while closed without following invisible command prerequisites.
+  // A start on its way reads as on: pressing it then stops.
+  const renderStatus = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
-  const prerequisites = useViewerStore(useShallow(s => open || agentActive ? palettePrerequisites(s) : null));
+  const historyDenial = useTransientMutationDenialReason();
+  const prerequisites = useViewerStore(useShallow(s =>
+    open || agentActive ? { ...palettePrerequisites(s), historyDenial } : null,
+  ));
   const collabRole = prerequisites?.role ?? null;
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
   // Cesium only has something to show once a model carries georeferencing.
@@ -169,11 +181,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     extensionHostIsCurrent: () => currentExtensionHost.current === extensionHost,
     canEditInSession,
     cesiumAvailable,
+    renderActive: renderStatus,
     activateRightPanel,
     activateBottomPanel,
     runExport,
     extensionExporters,
-  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
+  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
   useLayoutEffect(() => {
     if (!agentActive) return;
     return registerAgentCommandHost(() => commands);
@@ -216,7 +229,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   // Reconcile in this render: a passive effect can overwrite the open effect's
   // reset using the old list, leaving Open File selected beneath new recents.
   // Persist the resolved identity before any later live insertion can steal it.
-  if (selectedOptionId !== (activeOptionId ?? null)) {
+  if (!resettingQuery && selectedOptionId !== (activeOptionId ?? null)) {
     setSelectedOptionId(activeOptionId ?? null);
   }
 
@@ -307,7 +320,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
               spellCheck={false}
             />
             <DialogClose className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={t('viewerShell.dialog.close')}>
+              aria-label={t('common.close')}>
               <X className="h-4 w-4" />
             </DialogClose>
           </div>

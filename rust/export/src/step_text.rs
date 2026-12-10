@@ -278,3 +278,32 @@ pub(crate) fn substitute_ref_in_attr(attr: &str, from: u32, to: u32) -> Option<S
     out.push_str(&attr[copied..]);
     Some(out)
 }
+
+/// The scanner a DATA section with no HEADER, or a chunk of one, is read with:
+/// from its first byte. The caller knows where its records start, so the
+/// scanner does not look for a header.
+pub(crate) fn data_scanner<T: AsRef<[u8]> + ?Sized>(section: &T) -> ifc_lite_core::EntityScanner<'_> {
+    ifc_lite_core::EntityScanner::new_at(section, 0)
+}
+
+/// Make `text`, a whole file whose records start at `data`, its header followed
+/// by `section`, the rewritten DATA section. `section` grows by exactly the
+/// header, takes it in front and replaces `text`, whose buffer is let go of.
+pub(crate) fn put_data_section(text: &mut String, data: usize, mut section: String) {
+    section.reserve_exact(data);
+    section.insert_str(0, &text[..data]);
+    *text = section;
+}
+
+/// An [`EntityDecoder`](ifc_lite_core::EntityDecoder) over text with no HEADER,
+/// indexed from its first byte as [`data_scanner`] reads it; `visit` sees each
+/// record's id and type in the one pass that builds the index.
+pub(crate) fn data_decoder<'a>(section: &'a str, mut visit: impl FnMut(u32, &str)) -> ifc_lite_core::EntityDecoder<'a> {
+    let mut index = ifc_lite_core::EntityIndex::default();
+    let mut scanner = data_scanner(section);
+    while let Some((id, ty, start, end)) = scanner.next_entity() {
+        visit(id, ty);
+        index.insert(id, (start, end));
+    }
+    ifc_lite_core::EntityDecoder::with_index(section, index)
+}

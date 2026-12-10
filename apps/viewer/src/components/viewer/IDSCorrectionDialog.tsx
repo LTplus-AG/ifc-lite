@@ -357,7 +357,7 @@ export function IDSCorrectionDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('idsPanel.correction.close')}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common.close')}</Button>
           <Button onClick={handleReview} disabled={!activeRequirement || !dataStore || applying || rawValue.trim().length === 0 || effectiveSelection.size === 0}>
             <ListChecks className="h-4 w-4 mr-2" />{t('tableChanges.reviewButton')}
           </Button>

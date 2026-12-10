@@ -12,7 +12,7 @@ import {
   DIMENSION_TEXT_MIN_PX, dimensionScreenLayout, drawDimensions2D, drawSnapGlyph, hitTestDimensions, type DimensionLayoutContext,
 } from './drawDimensions2D';
 
-interface Call { op: string; args: unknown[]; state: { font: string; alpha: number; dash: number[] } }
+interface Call { op: string; args: unknown[]; state: { font: string; alpha: number; dash: number[]; fill: string } }
 
 /** A 2D context that records every call with the state it was made in. */
 function recordingContext() {
@@ -26,7 +26,7 @@ function recordingContext() {
         if (key === 'save') stack.push({ ...state, dash: [...state.dash] });
         if (key === 'restore') Object.assign(state, stack.pop());
         if (key === 'setLineDash') state.dash = [...(args[0] as number[])];
-        calls.push({ op: key, args, state: { font: state.font, alpha: state.globalAlpha, dash: [...state.dash] } });
+        calls.push({ op: key, args, state: { font: state.font, alpha: state.globalAlpha, dash: [...state.dash], fill: state.fillStyle } });
       };
     },
     set(_t, key: string, value) {
@@ -73,6 +73,21 @@ describe('drawDimensions2D', () => {
     const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args[0]);
     // #10076 review: distinct lengths, so a label taken from the wrong dimension fails.
     assert.deepEqual(texts, ['4000', '6000']);
+  });
+
+  it('draws an IfcAnnotation DIMENSION label as text only, where the exports put it (#13078)', () => {
+    const { ctx, calls } = recordingContext();
+    const label: Dimension2D = { id: 'ifc', a: { x: 0, y: 0 }, b: { x: 4.2624, y: 0 }, offset: 0, orientation: 'aligned', text: '4262' };
+    drawDimensions2D(ctx, { dimensions: [], labels: [label], currentPlane: null, selectedId: null, layout: layout(200) }, null, '#c0caf5');
+    const texts = calls.filter((c) => c.op === 'fillText');
+    assert.deepEqual(texts.map((c) => c.args[0]), ['4262']);
+    assert.equal(texts[0].state.fill, '#c0caf5', 'in the paper ink, so it shows on dark paper');
+    assert.equal(calls.filter((c) => c.op === 'stroke').length, 0, 'the line is the annotation\'s own, not redrawn');
+    // Same placement as the SVG and DXF: the shared layout of an offset-0 aligned dimension.
+    const at = dimensionScreenLayout(label, layout(200)).text.at;
+    const [x, y] = calls.find((c) => c.op === 'translate')!.args as number[];
+    assert.deepEqual({ x, y }, at);
+    assert.ok(Math.abs(x - 4.2624 / 2 * 200) < 1e-9, 'centred on the line');
   });
 
   it('draws one distinct glyph per snap mode', () => {

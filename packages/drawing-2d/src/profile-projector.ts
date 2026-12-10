@@ -29,14 +29,8 @@
  */
 
 import type { ProfileEntry, SectionPlaneConfig, DrawingLine, LineCategory, Vec3 } from './types.js';
-import {
-  type ProjectionBand,
-  type ProjectionBandDepths,
-  classifyDepthRange,
-  bandVisibility,
-  projectPointForPlane,
-  signedDepth,
-} from './projection-bands.js';
+import { type ProjectionBand, type ProjectionBandDepths, classifyDepthRange, bandVisibility } from './projection-bands.js';
+import { projectPointForPlane, signedDepth } from './projection-depth.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PUBLIC API
@@ -169,6 +163,7 @@ function pushContourLines(
       modelIndex: profile.modelIndex,
       depth: nearestViewDepth(w0),
       depthEnd: nearestViewDepth(w1),
+      nearestExtent: true,
     });
   }
 }

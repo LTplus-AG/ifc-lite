@@ -13,7 +13,7 @@
  *   changes, never while the user scrolls.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useState, type ForwardedRef } from 'react';
+import { useCallback, useState, useSyncExternalStore, type ForwardedRef } from 'react';
 
 export type ScrollFade = 'start' | 'end' | 'both' | undefined;
 
@@ -53,7 +53,6 @@ export function useScrollStrip<T extends HTMLElement>(
 ): { setStrip: (node: T | null) => void; fade: ScrollFade } {
   // State, not a ref: a dialog portals its content a render after it opens.
   const [node, setNode] = useState<T | null>(null);
-  const [fade, setFade] = useState<ScrollFade>();
   // A plain tab list only forwards its ref: no state, no extra render.
   const setStrip = useCallback((next: T | null) => {
     if (enabled) setNode(next);
@@ -61,20 +60,15 @@ export function useScrollStrip<T extends HTMLElement>(
   }, [enabled, forwardedRef]);
   const strip = enabled ? node : null;
 
-  // Labels can change width without the strip's own box changing (a language
-  // switch), so the fade is recomputed after every render of the strip.
-  useLayoutEffect(() => {
-    if (strip) setFade(fadeOf(strip));
-  });
-
-  useEffect(() => {
-    if (!strip) return;
-    const update = () => setFade(fadeOf(strip));
+  const subscribe = useCallback((update: () => void) => {
+    if (!strip) return () => {};
     const reveal = () => {
       revealSelected(strip);
       update();
     };
-    reveal();
+    // Scroll the selected tab into place before React reads the fade. Notifying
+    // here would update the store while subscribe is still running.
+    revealSelected(strip);
     strip.addEventListener('scroll', update, { passive: true });
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
     resize?.observe(strip);
@@ -88,5 +82,8 @@ export function useScrollStrip<T extends HTMLElement>(
     };
   }, [strip]);
 
-  return { setStrip, fade: strip ? fade : undefined };
+  // Recheck after commits too: translated labels can change the scroll width
+  // without changing the strip's own box.
+  const fade = useSyncExternalStore(subscribe, () => strip ? fadeOf(strip) : undefined, () => undefined);
+  return { setStrip, fade };
 }

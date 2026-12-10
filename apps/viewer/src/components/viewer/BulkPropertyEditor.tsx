@@ -14,6 +14,7 @@ import { useToolDialog, type ToolDialogProps } from './useToolDialog';
  */
 
 import { useState, useCallback, useMemo, useEffect, useRef, useId } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Play, Eye, Filter, Tag, ListChecks } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/spinner';
@@ -43,7 +44,8 @@ import {
 } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
 import { useViewerStore } from '@/store';
-import { canMutateData, mutationDenialKey, dataMutationPermissionForModels } from '@/store/mutation-permission';
+import { canMutateData, mutationDenialKey } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { PropertyValueType, yieldForPaint } from '@ifc-lite/data';
 import {
   BulkQueryEngine,
@@ -82,24 +84,21 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const { t, locale, revision } = useTranslation();
   const models = useViewerStore(s => s.models);
   const mutationViews = useViewerStore((s) => s.mutationViews);
-  // The engine writes directly to a mutation view, so its live callback and
-  // the Execute affordance both consult the same viewer permission policy.
-  const collabEditRole = useViewerStore((s) => s.collabRole);
   // Also get legacy single-model state for backward compatibility
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
 
   const { trigger } = props;
   const [open, setOpen] = useToolDialog(props);
+  const activeModelId = useViewerStore(s => s.activeModelId);
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [targetSource, setTargetSource] = useBulkTargetSource(open);
   const targetGroups = useBulkTargets(open, targetSource, models);
-  const editDenialReason = useMemo(() => {
-    const ids = targetSource === 'query' ? [selectedModelId] : targetGroups.keys();
-    const result = dataMutationPermissionForModels(useViewerStore.getState(), ids);
-    return result.allowed ? undefined : result.reason;
-  }, [collabEditRole, models, legacyIfcDataStore, selectedModelId, targetSource, targetGroups]);
-  const canEditInSession = editDenialReason === undefined;
+  // The engine writes directly to a mutation view, so its live callback and the Execute affordance
+  // both consult the same viewer permission policy. Read reactively: a transient gate (a layer
+  // publish, #12340) clears without another change to the model.
+  const editDenialReason = useMutationDenialReason(targetSource === 'query' ? [selectedModelId] : [...targetGroups.keys()], 'data');
+  const canEditInSession = editDenialReason === null;
   const denialId = useId();
 
   const [queryFilterState, setQueryFilterState] = useState<FilterGroupEditorState>({
@@ -151,11 +150,10 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   }, [open, models, legacyIfcDataStore, t, locale, revision]);
 
   // Default to the active model: Undo replays the active model's history (#5958).
-  useEffect(() => {
-    if (open && !modelList.some(model => model.id === selectedModelId)) {
-      setSelectedModelId(defaultAuthoringModelId(modelList, useViewerStore.getState().activeModelId));
-    }
-  }, [open, modelList, selectedModelId]);
+  if (open && !modelList.some(model => model.id === selectedModelId)) {
+    const fallbackId = defaultAuthoringModelId(modelList, activeModelId);
+    if (fallbackId !== selectedModelId) setSelectedModelId(fallbackId);
+  }
 
   // Get selected model's data - supports both federated and legacy mode
   const selectedModel = useMemo(() => {
@@ -175,10 +173,13 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   }, [open, models, selectedModelId, legacyIfcDataStore, legacyGeometryResult, t, locale, revision]);
 
   const isCurrent = useDialogOperation(open, targetSource === 'query' ? `query:${selectedModelId}` : targetSource);
-  useEffect(() => {
-    setIsExecuting(false); setExecuteProgress(null); setExecuteResult(null); setRuntimeFailures([]);
-    return () => { executeAbortRef.current?.abort(); executeAbortRef.current = null; };
-  }, [isCurrent]);
+  if (useChanged([isCurrent])) {
+    setIsExecuting(false);
+    setExecuteProgress(null);
+    setExecuteResult(null);
+    setRuntimeFailures([]);
+  }
+  useEffect(() => () => { executeAbortRef.current?.abort(); executeAbortRef.current = null; }, [isCurrent]);
 
   // Ensure mutation view exists for selected model — only when dialog is open
   useEffect(() => {
@@ -438,7 +439,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
           </div>
 
           {/* Model selector */}
-          {targetSource === 'query' && <Field label={t('bulkPropertyEditor.model')}>
+          {targetSource === 'query' && <Field label={t('common.model')}>
             <Select value={selectedModelId} onValueChange={setSelectedModelId}>
               <SelectTrigger>
                 <SelectValue placeholder={t('bulkPropertyEditor.selectModel')} />
@@ -536,16 +537,16 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
           {editDenialReason && <output id={denialId} className="mr-auto text-xs text-muted-foreground">{t(mutationDenialKey(editDenialReason))}</output>}
           {isExecuting ? (
             <Button variant="destructive" onClick={() => { executeCancelRef.current = true; executeAbortRef.current?.abort(); }}>
-              {t('bulkPropertyEditor.cancel')}
+              {t('common.cancel')}
             </Button>
           ) : (
             <>
               <Button variant="outline" onClick={handleReset}>
-                {t('bulkPropertyEditor.reset')}
+                {t('common.reset')}
               </Button>
               <Button variant="secondary" onClick={handlePreview} disabled={!targetsReady}>
                 <Eye className="h-4 w-4 mr-2" />
-                {t('bulkPropertyEditor.preview')}
+                {t('common.preview')}
               </Button>
               <Button disabled={!targetsReady || liveMatchCount === 0 || !targetProp || (actionType !== 'SET_ATTRIBUTE' && !targetPset)}
                 onClick={() => void handleReview()}>

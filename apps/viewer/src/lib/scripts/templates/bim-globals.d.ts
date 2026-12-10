@@ -737,6 +737,664 @@ declare namespace BimCreate {
     | 'tooLarge';
 }
 
+// ── IDS validation report types ───────────────────────────────────────
+//
+// Extracted by the generator from the sources below — these declarations are
+// the engine's own text, not a copy maintained in the generator:
+//   packages/ids/src/types.ts
+//   packages/ids/src/report-types.ts
+//   packages/ids/src/constraint-types.ts
+//   packages/ids/src/preview/types.ts
+
+declare namespace BimIds {
+  /**
+   * Complete IDS validation report — the `source.kind === 'ids'` narrowing of
+   * {@link ValidationReport}. `specificationResults` is narrowed too (not just
+   * `source`): every IDS consumer below needs `requirement.facet` and
+   * `specification.applicability`, which the general `SpecificationResult`
+   * shape doesn't carry. `IDSSpecificationResult` is itself a narrowing of
+   * `SpecificationResult` (see above), so this stays a proper subtype of
+   * `ValidationReport` — assignable wherever the general shape is expected
+   * (e.g. `idsSlice`'s `idsValidationReport: ValidationReport | null`).
+   */
+  export type IDSValidationReport = Omit<ValidationReport, 'source' | 'specificationResults'> & {
+    source: { kind: 'ids'; document: IDSDocument };
+    specificationResults: IDSSpecificationResult[];
+  };
+
+  /**
+   * IDS 1.1 PREVIEW: `instructions` on an APPLICABILITY facet, as proposed for
+   * 1.1 in #154 ("add instructions to all facets"). Requirement instructions
+   * stay on `IDSRequirement.instructions` (IDS 1.0); the writer refuses this
+   * field on a requirement facet so there is one home per context.
+   */
+  export interface IDS11FacetInstructions {
+    /** IDS 1.1 PREVIEW. Only set by `parseIDS(xml, { preview: { ids11: true } })`. */
+    instructions?: string;
+  }
+
+  /**
+   * IDS 1.1 PREVIEW: `uri` on a property, classification or material facet.
+   * IDS 1.0 allows it in requirements only; the 1.1 branch also allows it in
+   * applicability (#188, #251, merged upstream as PR #382). It identifies
+   * the concept (for example a bSDD URI) and is never checked against a model.
+   */
+  export interface IDS11FacetUri {
+    /**
+     * On a requirement facet this is IDS 1.0 and `parseIDS` always reads it.
+     * On an applicability or nested facet it is IDS 1.1 PREVIEW, only set by
+     * `parseIDS(xml, { preview: { ids11: true } })`.
+     */
+    uri?: string;
+  }
+
+  /** Complete validation report, generalised over its source. */
+  export interface ValidationReport {
+    /** Present when a host deliberately restricted the candidate population.
+     * A subset pass is not a whole-model compliance claim (#10371). */
+    targetScope?: { kind: 'subset'; entityCount: number };
+    /** What produced this report */
+    source: ValidationSource;
+    /** Information about every validated model */
+    modelInfo: ValidationModelInfo[];
+    /** When validation was performed */
+    timestamp: Date;
+    /** Summary statistics */
+    summary: IDSValidationSummary;
+    /** Results per specification */
+    specificationResults: SpecificationResult[];
+  }
+
+  /** IDS Document - root container for the specification */
+  export interface IDSDocument {
+    /** Document metadata */
+    info: IDSInfo;
+    /** List of specifications */
+    specifications: IDSSpecification[];
+    /**
+     * Raw `xsi:schemaLocation` attribute on the root element, if present.
+     * The audit module checks that this points at an IDS XSD URL —
+     * upstream IDS-Audit-tool flags references to other XSDs (Report 107).
+     */
+    schemaLocation?: string;
+  }
+
+  /** Result for a single specification against an IDS document. */
+  export type IDSSpecificationResult = Omit<SpecificationResult, 'specification' | 'entityResults'> & {
+    specification: IDSSpecification;
+    entityResults: IDSEntityResult[];
+  };
+
+  /** Where a validation report came from. */
+  export type ValidationSource =
+    | { kind: 'ids'; document: IDSDocument }
+    | { kind: 'rules'; ruleSet: { name: string; description?: string; fileName?: string } };
+
+  /** Information about a validated model. */
+  export interface ValidationModelInfo {
+    /** Model identifier/filename */
+    modelId: string;
+    /** IFC schema version */
+    schemaVersion: string;
+    /** Total entity count */
+    entityCount: number;
+  }
+
+  /** Summary statistics for the entire validation */
+  export interface IDSValidationSummary {
+    /** Total specifications checked */
+    totalSpecifications: number;
+    /** Specifications that passed */
+    passedSpecifications: number;
+    /** Specifications that failed */
+    failedSpecifications: number;
+    /** Total entities checked across all specifications */
+    totalEntitiesChecked: number;
+    /** Entities that passed all requirements */
+    totalEntitiesPassed: number;
+    /** Entities that failed one or more requirements */
+    totalEntitiesFailed: number;
+    /** Overall pass rate (0-100) */
+    overallPassRate: number;
+  }
+
+  /** Result for a single specification, generalised over its source. */
+  export interface SpecificationResult {
+    /** Reference to the specification */
+    specification: SpecificationSummary;
+    /** Overall pass/fail status */
+    status: 'pass' | 'fail' | 'not_applicable';
+    /** Number of entities that matched applicability */
+    applicableCount: number;
+    /** Number of applicable entities that passed */
+    passedCount: number;
+    /** Number of applicable entities that failed */
+    failedCount: number;
+    /** Pass rate (0-100) */
+    passRate: number;
+    /** Per-entity results */
+    entityResults: EntityResult[];
+    /** Cardinality result (if minOccurs/maxOccurs specified) */
+    cardinalityResult?: IDSCardinalityResult;
+    /** Set when unevaluable (e.g. a ReDoS-rejected pattern) — `status` is `'fail'` */
+    error?: string;
+    /** Set-level (uniqueness/aggregate) check results (PR 3 onward; never set by IDS) */
+    setResults?: SetResult[];
+    /** True when `setResults` was capped before every set was evaluated */
+    setResultsTruncated?: boolean;
+  }
+
+  /** IDS Document metadata */
+  export interface IDSInfo {
+    /** Document title */
+    title: string;
+    /** Copyright notice */
+    copyright?: string;
+    /** Version string */
+    version?: string;
+    /** Author name */
+    author?: string;
+    /** Creation/modification date */
+    date?: string;
+    /** Purpose description */
+    purpose?: string;
+    /** Milestone (e.g., "Design", "Construction", "Handover") */
+    milestone?: string;
+    /** Description */
+    description?: string;
+  }
+
+  /** Single specification within an IDS document */
+  export interface IDSSpecification {
+    /** Unique identifier for this specification */
+    id: string;
+    /** Human-readable name */
+    name: string;
+    /** Optional description */
+    description?: string;
+    /** Instructions for compliance */
+    instructions?: string;
+    /** IFC schema versions this applies to */
+    ifcVersions: IFCVersion[];
+    /**
+     * The raw `@ifcVersion` attribute string, before tokenisation and
+     * normalisation. The audit module uses this to flag tokens that were
+     * silently dropped because they didn't map to a recognised version.
+     */
+    ifcVersionRaw?: string;
+    /** Identifier (optional external reference) */
+    identifier?: string;
+    /** Applicability - which entities this specification applies to */
+    applicability: IDSApplicability;
+    /** Requirements - what applicable entities must satisfy */
+    requirements: IDSRequirement[];
+    /** Minimum occurrences (default: 0 = no minimum) */
+    minOccurs?: number;
+    /** Maximum occurrences ("unbounded" or number, default: unbounded) */
+    maxOccurs?: number | 'unbounded';
+  }
+
+  /** Result for a single entity against an IDS specification. */
+  export type IDSEntityResult = Omit<EntityResult, 'requirementResults'> & {
+    requirementResults: IDSRequirementResult[];
+  };
+
+  /** Reduced specification shape shared by every validation source. */
+  export interface SpecificationSummary {
+    id: string;
+    name: string;
+    description?: string;
+    ifcVersions?: string[];
+    /**
+     * How much a failure of this specification matters (#6372): a `'warning'`
+     * failure is reported apart from failures and never fails a delivery
+     * verdict. Absent means `'error'`. IDS has no severity and never sets it;
+     * the rule engine copies each rule's `severity` here.
+     */
+    severity?: 'error' | 'warning';
+  }
+
+  /** Result for a single entity, generalised over its source. */
+  export interface EntityResult {
+    /** Express ID of the entity */
+    expressId: number;
+    /** Model ID (for multi-model support) */
+    modelId: string;
+    /** Entity type (e.g., "IfcWall") */
+    entityType: string;
+    /** Entity name (if available) */
+    entityName?: string;
+    /** IFC GlobalId (if available) */
+    globalId?: string;
+    /** Overall pass/fail status */
+    passed: boolean;
+    /** Results for each requirement */
+    requirementResults: RequirementResult[];
+  }
+
+  /** Cardinality check result */
+  export interface IDSCardinalityResult {
+    /** Whether cardinality constraint was satisfied */
+    passed: boolean;
+    /** Actual count of applicable entities */
+    actualCount: number;
+    /** Expected minimum */
+    minExpected?: number;
+    /** Expected maximum */
+    maxExpected?: number | 'unbounded';
+    /** Human-readable message */
+    message: string;
+  }
+
+  /**
+   * A set-level check result (uniqueness / aggregate), distinct from a
+   * per-entity `RequirementResult` because it describes a GROUP of entities,
+   * not one. Populated starting PR 3 (rule engine); the field exists on
+   * `SpecificationResult` now so IDS consumers compile against the final
+   * report shape without behaviour change (IDS never populates it).
+   */
+  export interface SetResult {
+    kind: 'duplicate' | 'aggregate';
+    /** unique: the shared value; aggregate: fn + subject, e.g. `sum(Qto_….NetFloorArea)` */
+    label: string;
+    /** rendered groupBy key (parent name, storey name…) */
+    groupKey?: string;
+    /** `Level 1 (3×)` / `287.4 m²` */
+    actual: string;
+    /** `unique` / `> 300` */
+    expected: string;
+    passed: boolean;
+    failureReason?: FailureReasonCode;
+    /** aggregate: non-numeric members excluded */
+    skipped?: number;
+    members: { modelId: string; expressId: number }[];
+  }
+
+  export type IFCVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3_ADD2' | 'IFC4X3';
+
+  /** Applicability definition - all facets must match (AND logic) */
+  export interface IDSApplicability {
+    /** All facets must match for entity to be applicable */
+    facets: IDSFacet[];
+    /**
+     * Raw `@cardinality` attribute string from the XML. The IDS 1.0 spec
+     * does not allow `cardinality` on `<applicability>` (it is meaningless
+     * there); upstream IDS-Audit-tool flags it as an authoring mistake.
+     * Preserved here so the auditor can do the same check.
+     */
+    cardinality?: string;
+  }
+
+  /** Requirement definition */
+  export interface IDSRequirement {
+    /** Unique identifier */
+    id: string;
+    /** The facet that defines what must be satisfied */
+    facet: IDSFacet;
+    /** Optionality of this requirement */
+    optionality: RequirementOptionality;
+    /**
+     * The raw `@cardinality` attribute string from the XML, when present
+     * but not equal to one of the canonical XSD enum values
+     * (`required` / `optional` / `prohibited`). Preserved so the auditor
+     * can flag values like `"Required"` or `"Invalid"` that the parser
+     * silently mapped to the default. `undefined` when the attribute was
+     * absent or already canonical.
+     */
+    cardinalityRaw?: string;
+    /** Human-readable description */
+    description?: string;
+    /** Instructions for achieving compliance */
+    instructions?: string;
+  }
+
+  /**
+   * Result for a single requirement check against an IDS specification — the
+   * `IDSRequirement`-typed narrowing of {@link RequirementResult}. `requirement`
+   * carries the real parsed requirement (facet, cardinalityRaw, …), enriched
+   * with the `label` the general shape requires (see the note above
+   * {@link ValidationSource}).
+   */
+  export type IDSRequirementResult = Omit<RequirementResult, 'requirement' | 'facetType'> & {
+    requirement: IDSRequirement & Pick<RequirementSummary, 'label'>;
+    facetType: FacetType;
+  };
+
+  /** Result for a single requirement check, generalised over its source. */
+  export interface RequirementResult {
+    /** Reference to the requirement */
+    requirement: RequirementSummary;
+    /** Pass/fail status */
+    status: 'pass' | 'fail' | 'not_applicable';
+    /** The kind of check that was performed */
+    facetType: CheckKind;
+    /** Human-readable description of what was checked (translated) */
+    checkedDescription: string;
+    /** Human-readable failure reason (translated IDS text, or a `FailureReasonCode`) */
+    failureReason?: string;
+    /** Actual value found */
+    actualValue?: string;
+    /** Expected value/constraint description */
+    expectedValue?: string;
+    /** Detailed failure information (IDS only) */
+    failure?: IDSFailureDetail;
+  }
+
+  /** Closed set of failure reasons for the generalised report (PR 3 onward emits the set-check kinds). */
+  export type FailureReasonCode =
+    | 'absent'
+    | 'mismatch'
+    | 'notNumeric'
+    | 'cardinality'
+    | 'duplicate'
+    | 'aggregate'
+    | 'notDate';
+
+  /** Union of all facet types */
+  export type IDSFacet =
+    | IDSEntityFacet
+    | IDSAttributeFacet
+    | IDSPropertyFacet
+    | IDSClassificationFacet
+    | IDSMaterialFacet
+    | IDSPartOfFacet;
+
+  export type RequirementOptionality = 'required' | 'optional' | 'prohibited';
+
+  /** Reduced requirement shape shared by every validation source. */
+  export interface RequirementSummary {
+    id: string;
+    label: string;
+    optionality: RequirementOptionality;
+  }
+
+  export type FacetType = IDSFacet['type'];
+
+  /** The kind of check a requirement result represents. */
+  export type CheckKind = FacetType | 'quantity' | 'spatial' | 'model' | 'unique' | 'aggregate' | 'compare';
+
+  /** Detailed failure information */
+  export interface IDSFailureDetail {
+    /** Failure type */
+    type: FailureType;
+    /**
+     * Field that failed, as a bare name (e.g., "Name", "Pset_WallCommon.FireRating").
+     * When a missing-name facet names a pattern or enumeration rather than one
+     * value, this is the constraint's description and equals `expected`.
+     */
+    field?: string;
+    /** Actual value found */
+    actual?: string;
+    /** Expected value or constraint description */
+    expected?: string;
+    /** Additional context */
+    context?: Record<string, string>;
+  }
+
+  /** Entity facet - match by IFC entity type */
+  export interface IDSEntityFacet extends IDS11FacetInstructions {
+    type: 'entity';
+    /** Entity type name constraint (e.g., "IFCWALL") */
+    name: IDSConstraint;
+    /** Optional predefined type constraint */
+    predefinedType?: IDSConstraint;
+  }
+
+  /** Attribute facet - match by IFC attribute value */
+  export interface IDSAttributeFacet extends IDS11FacetInstructions {
+    type: 'attribute';
+    /** Attribute name constraint (e.g., "Name", "Description") */
+    name: IDSConstraint;
+    /** Optional value constraint */
+    value?: IDSConstraint;
+  }
+
+  /** Property facet - match by property set and property value */
+  export interface IDSPropertyFacet extends IDS11FacetInstructions, IDS11FacetUri {
+    type: 'property';
+    /** Property set name constraint */
+    propertySet: IDSConstraint;
+    /** Property name constraint */
+    baseName: IDSConstraint;
+    /** Optional data type constraint (e.g., "IFCLABEL", "IFCREAL") */
+    dataType?: IDSConstraint;
+    /** Optional value constraint */
+    value?: IDSConstraint;
+  }
+
+  /** Classification facet - match by classification reference */
+  export interface IDSClassificationFacet extends IDS11FacetInstructions, IDS11FacetUri {
+    type: 'classification';
+    /** Optional classification system name constraint */
+    system?: IDSConstraint;
+    /** Optional classification value/code constraint */
+    value?: IDSConstraint;
+  }
+
+  /** Material facet - match by material assignment */
+  export interface IDSMaterialFacet extends IDS11FacetInstructions, IDS11FacetUri {
+    type: 'material';
+    /** Optional material value/name constraint */
+    value?: IDSConstraint;
+  }
+
+  /** PartOf facet - match by spatial/compositional relationship */
+  export interface IDSPartOfFacet extends IDS11FacetInstructions {
+    type: 'partOf';
+    /** Relationship type (normalised; defaults to `IfcRelContainedInSpatialStructure` when unrecognised). */
+    relation: PartOfRelation;
+    /** The XML relation string when it is not a recognised {@link PartOfRelation}; the auditor flags it. */
+    rawRelation?: string;
+    /** No `relation` in the XML: any part-of relation counts, recursively (IDS 1.0, #7401); `relation` then holds the containment default. */
+    anyRelation?: boolean;
+    /** Optional entity constraint for the related parent */
+    entity?: IDSEntityFacet;
+    /** IDS 1.1 PREVIEW (#379, draft PR #380): further facets the related parent must satisfy. */
+    facets?: Array<IDSAttributeFacet | IDSPropertyFacet | IDSClassificationFacet | IDSMaterialFacet>;
+  }
+
+  /** Types of validation failures */
+  export type FailureType =
+    // Entity failures
+    | 'ENTITY_TYPE_MISMATCH'
+    | 'PREDEFINED_TYPE_MISMATCH'
+    | 'PREDEFINED_TYPE_MISSING'
+    // Attribute failures
+    | 'ATTRIBUTE_MISSING'
+    | 'ATTRIBUTE_VALUE_MISMATCH'
+    | 'ATTRIBUTE_PATTERN_MISMATCH'
+    // Property failures
+    | 'PSET_MISSING'
+    | 'PROPERTY_MISSING' | 'PROPERTY_EMPTY' // empty: null/''/UNKNOWN, not "wrong" (#6117)
+    | 'PROPERTY_VALUE_MISMATCH'
+    | 'PROPERTY_DATATYPE_MISMATCH'
+    | 'PROPERTY_DATATYPE_UNKNOWN' // property found, its dataType is not known here (#5224)
+    | 'PROPERTY_OUT_OF_BOUNDS'
+    // Classification failures
+    | 'CLASSIFICATION_MISSING'
+    | 'CLASSIFICATION_SYSTEM_MISMATCH'
+    | 'CLASSIFICATION_VALUE_MISMATCH'
+    | 'CLASSIFICATION_UNRESOLVED' // classified, but attributes unreadable here (#3948)
+    // Material failures
+    | 'MATERIAL_MISSING'
+    | 'MATERIAL_VALUE_MISMATCH'
+    | 'MATERIAL_UNRESOLVED' // materially associated, but attributes unreadable here (#5227)
+    // PartOf failures
+    | 'PARTOF_RELATION_MISSING'
+    | 'PARTOF_ENTITY_MISMATCH'
+    | 'PARTOF_PREDEFINED_TYPE_MISMATCH'
+    | 'PARTOF_PREDEFINED_TYPE_MISSING'
+    // Prohibited failures
+    | 'PROHIBITED_ATTRIBUTE_EXISTS'
+    | 'PROHIBITED_PROPERTY_EXISTS'
+    | 'PROHIBITED_CLASSIFICATION_EXISTS'
+    | 'PROHIBITED_MATERIAL_EXISTS';
+
+  export type IDSConstraint =
+    | IDSSimpleValue
+    | IDSPatternConstraint
+    | IDSEnumerationConstraint
+    | IDSBoundsConstraint;
+
+  export type PartOfRelation =
+    | 'IfcRelAggregates'
+    | 'IfcRelAssignsToGroup'
+    | 'IfcRelContainedInSpatialStructure'
+    | 'IfcRelNests'
+    | 'IfcRelVoidsElement'
+    | 'IfcRelFillsElement'
+    // The IDS XSD enumerates voids+fills as a SINGLE space-separated token
+    // (`IFCRELVOIDSELEMENT IFCRELFILLSELEMENT`). It models the chained
+    // relationship that links an element to its host building element
+    // *through an opening* — e.g. a window fills an opening that voids a
+    // wall. See https://github.com/buildingSMART/IDS/issues/278.
+    | 'IfcRelVoidsElement IfcRelFillsElement';
+
+  /** Simple value - exact match */
+  export interface IDSSimpleValue {
+    type: 'simpleValue';
+    /** The exact value to match */
+    value: string;
+    /** IDS 1.1 PREVIEW (#418): numeric tolerance rule; unset means IDS 1.0. */
+    toleranceRule?: IDS11ToleranceRule;
+  }
+
+  /** Pattern constraint - regex match */
+  export interface IDSPatternConstraint {
+    type: 'pattern';
+    /** XSD regex pattern */
+    pattern: string;
+    /**
+     * The originating `xs:restriction @base` (e.g. `xs:string`, `xs:integer`).
+     * Set when the constraint came from an `<xs:restriction>` element; the
+     * auditor uses it to determine compatibility with an IFC dataType
+     * without inferring the base from the constraint shape.
+     */
+    base?: string;
+    /**
+     * Facets of the SAME `<xs:restriction>` beyond this one. XSD facets in
+     * a single restriction are conjunctive — a value must satisfy every
+     * one — but one `IDSConstraint` expresses only one family, so
+     * `parseRestriction` keeps the first here and hangs the rest off this
+     * list for `matchConstraint` to require as well. Unset for the
+     * overwhelmingly common single-family restriction. Matching
+     * (`matchConstraint`) and the two description paths
+     * (`formatConstraint`, `TranslationService.describeConstraint`)
+     * account for it, and so do the IDS-document auditors under `audit/`
+     * (coherence and predefined-type checks visit every sibling, IDS-010).
+     */
+    and?: readonly IDSConstraint[];
+  }
+
+  /** Enumeration constraint - one of a list of values */
+  export interface IDSEnumerationConstraint {
+    type: 'enumeration';
+    /** List of allowed values */
+    values: string[];
+    /** IDS 1.1 PREVIEW (#418): numeric tolerance rule; unset means IDS 1.0. */
+    toleranceRule?: IDS11ToleranceRule;
+    /**
+     * The originating `xs:restriction @base` (e.g. `xs:string`,
+     * `xs:integer`). Set when the constraint came from an
+     * `<xs:restriction>`; numeric/boolean enumerations carry their base
+     * here so the auditor doesn't false-positive a string-base mismatch.
+     */
+    base?: string;
+    /**
+     * Facets of the SAME `<xs:restriction>` beyond this one. XSD facets in
+     * a single restriction are conjunctive — a value must satisfy every
+     * one — but one `IDSConstraint` expresses only one family, so
+     * `parseRestriction` keeps the first here and hangs the rest off this
+     * list for `matchConstraint` to require as well. Unset for the
+     * overwhelmingly common single-family restriction. Matching
+     * (`matchConstraint`) and the two description paths
+     * (`formatConstraint`, `TranslationService.describeConstraint`)
+     * account for it, and so do the IDS-document auditors under `audit/`
+     * (coherence and predefined-type checks visit every sibling, IDS-010).
+     */
+    and?: readonly IDSConstraint[];
+  }
+
+  /** Bounds constraint - numeric range or string length */
+  export interface IDSBoundsConstraint {
+    type: 'bounds';
+    /** Minimum inclusive value */
+    minInclusive?: number;
+    /** Maximum inclusive value */
+    maxInclusive?: number;
+    /** Minimum exclusive value */
+    minExclusive?: number;
+    /** Maximum exclusive value */
+    maxExclusive?: number;
+    /** xs:length — exact string length */
+    length?: number;
+    /** xs:minLength — minimum string length */
+    minLength?: number;
+    /** xs:maxLength — maximum string length */
+    maxLength?: number;
+    /** xs:totalDigits — maximum number of significant decimal digits */
+    totalDigits?: number;
+    /** xs:fractionDigits — maximum number of digits after the decimal point */
+    fractionDigits?: number;
+    /**
+     * The originating `xs:restriction @base` (e.g. `xs:double`,
+     * `xs:integer`). Set when the constraint came from an
+     * `<xs:restriction>` so the auditor can compare against the IFC
+     * dataType's backing type directly.
+     */
+    base?: string;
+    /**
+     * Facets of the SAME `<xs:restriction>` beyond this one. XSD facets in
+     * a single restriction are conjunctive — a value must satisfy every
+     * one — but one `IDSConstraint` expresses only one family, so
+     * `parseRestriction` keeps the first here and hangs the rest off this
+     * list for `matchConstraint` to require as well. Unset for the
+     * overwhelmingly common single-family restriction. Matching
+     * (`matchConstraint`) and the two description paths
+     * (`formatConstraint`, `TranslationService.describeConstraint`)
+     * account for it, and so do the IDS-document auditors under `audit/`
+     * (coherence and predefined-type checks visit every sibling, IDS-010).
+     */
+    and?: readonly IDSConstraint[];
+    /**
+     * The bound facets of an `xs:date` / `xs:dateTime` / `xs:time` /
+     * `xs:duration` restriction, as their validated lexical text. Those
+     * value spaces are not numbers, so the numeric `min*` / `max*` fields
+     * above stay unset for them and the bounds live here instead, compared
+     * in the base's own order (#7399).
+     */
+    temporalBounds?: {
+      minInclusive?: string;
+      maxInclusive?: string;
+      minExclusive?: string;
+      maxExclusive?: string;
+    };
+    /**
+     * Facets whose `<xs:*Inclusive|Exclusive|Length|Digits>` element was
+     * PRESENT in the source `<xs:restriction>` but whose `@value` is not in
+     * the lexical space the facet requires: for a min/max bound, the
+     * restriction `@base`'s (#7399); for a length or digit-count facet, a
+     * non-negative integer — e.g. a typo'd `"6O"` (letter O), the European
+     * decimal `"6,5"`, or `"2024-13-01"` under `xs:date`. Distinct from a facet that was
+     * never present at all: the corresponding numeric field above is
+     * `undefined` in BOTH cases, but only this list distinguishes "no
+     * such constraint" from "the author tried to constrain this and
+     * failed." `matchBounds` fails closed (rejects every value) when this
+     * is non-empty, rather than silently treating a botched restriction
+     * as unbounded.
+     */
+    unparseableFacets?: readonly { readonly facet: string; readonly rawValue: string }[];
+  }
+
+  /**
+   * IDS 1.1 PREVIEW: the tolerance rule a simple value or enumeration is
+   * compared with. `'ids11-418'` is the #418 candidate: bounds
+   * `v ∓ (|v|·1e-6 + 1e-6)`, each rounded to 15 decimal places (half to even),
+   * compared inclusively. Set on value constraints by the preview parser.
+   */
+  export type IDS11ToleranceRule = 'ids11-418';
+}
+
 // ── Clash engine types ────────────────────────────────────────────────
 //
 // Extracted by the generator from the sources below — these declarations are
@@ -1288,6 +1946,124 @@ declare namespace BimSdk {
     }>;
   }
 }
+
+// ── Bounded semantic rule evaluation types ────────────────────────────
+//
+// Extracted by the generator from the sources below — these declarations are
+// the engine's own text, not a copy maintained in the generator:
+//   packages/sandbox/src/semantic-rules.ts
+
+declare namespace BimSemantic {
+  export interface SemanticRuleRequest {
+    /** Initial RDF inputs loaded in order into a disposable private graph. */
+    inputs: SemanticRdfInput[];
+    /** Ordered SPARQL CONSTRUCT rule operations. */
+    operations?: SemanticRuleOperation[];
+    /** Optional SHACL shapes document validated against the final graph. */
+    shapes?: string;
+    /** Format of `shapes` (default: `'turtle'`). */
+    shapesFormat?: SemanticRdfFormat;
+    /** Optional read-only SPARQL SELECT queries executed against the final graph. */
+    queries?: SemanticSelectQuery[];
+    /** Canonicalize `xsd:decimal` and `xsd:integer` lexical forms on load and construct. */
+    canonicalizeNumbers?: boolean;
+    /** Optional per-job resource caps (always clamped to host ceilings). */
+    limits?: SemanticRuleLimits;
+  }
+
+  export interface SemanticRuleResult {
+    inputTriples: number;
+    graphTriples: number;
+    operations: SemanticRuleStepResult[];
+    findings: SemanticShaclFinding[];
+    queries: SemanticQueryResult[];
+    metrics: SemanticRuleMetrics;
+  }
+
+  export interface SemanticRdfInput {
+    /** RDF document text (Turtle or N-Triples). */
+    content: string;
+    /** Serialization format (default: `'turtle'`). */
+    format?: SemanticRdfFormat;
+    /** Optional prefix used to skolemize blank nodes as `urn:skolem:<prefix>:<id>`. */
+    skolemPrefix?: string;
+  }
+
+  export interface SemanticRuleOperation {
+    /** Caller-defined operation identifier echoed in the result. */
+    id: string;
+    /** Read-only SPARQL CONSTRUCT query. */
+    query: string;
+    /** Optional skolemization prefix for constructed blank nodes (`urn:skolem:<prefix>:b<k>`). */
+    skolemPrefix?: string;
+    /** Insert newly constructed triples into the private graph (default: `true`). */
+    accumulate?: boolean;
+    /** Include N-Triples output in the step result (default: `'none'`). */
+    returnTriples?: 'none' | 'added' | 'constructed';
+  }
+
+  export type SemanticRdfFormat = 'turtle' | 'ntriples';
+
+  export interface SemanticSelectQuery {
+    /** Caller-defined query identifier echoed in the result. */
+    id: string;
+    /** Read-only SPARQL SELECT query executed against the final private graph. */
+    query: string;
+  }
+
+  export interface SemanticRuleLimits {
+    /** Maximum total triples in the private graph (default 20 000, ceiling 50 000). */
+    maxGraphTriples?: number;
+    /** Maximum constructed triples per CONSTRUCT operation (default 1 000, ceiling 5 000). */
+    maxOutputTriples?: number;
+    /** Maximum serialized bytes per operation or SELECT result (default 262 144, ceiling 524 288). */
+    maxOutputBytes?: number;
+    /** Maximum rows returned per SELECT query (default 1 000, ceiling 5 000). */
+    maxRows?: number;
+    /** Maximum SHACL validation findings (default 500, ceiling 1 000). */
+    maxFindings?: number;
+    /** WebAssembly instruction and bulk-op fuel budget (default 1 000 000 000, ceiling 2 000 000 000). */
+    fuelLimit?: number;
+  }
+
+  export interface SemanticRuleStepResult {
+    id: string;
+    constructed: number;
+    added: number;
+    durationMs: number;
+    triples?: string;
+  }
+
+  export interface SemanticShaclFinding {
+    focusNode: string;
+    path?: string;
+    value?: string;
+    severity: 'Violation' | 'Warning' | 'Info';
+    message?: string;
+    sourceShape?: string;
+    sourceConstraintComponent?: string;
+  }
+
+  export interface SemanticQueryResult {
+    id: string;
+    columns: string[];
+    rows: Record<string, SemanticTerm>[];
+    durationMs: number;
+  }
+
+  export interface SemanticRuleMetrics {
+    durationMs: number;
+    remainingFuel: number;
+    wasmMemoryBytes: number;
+  }
+
+  export interface SemanticTerm {
+    type: 'uri' | 'literal' | 'bnode';
+    value: string;
+    datatype?: string;
+    'xml:lang'?: string;
+  }
+}
 interface BimStructuralLoad {
   ExpressId: number; Type: string; Name?: string;
   Components: Record<string, number>;
@@ -1325,6 +2101,8 @@ declare const bim: {
     active(): BimModelInfo | null;
     /** Get active model ID */
     activeId(): string | null;
+    /** Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable. */
+    bounds(entity: BimEntity | BimEntity["ref"]): Promise<{ min: [number, number, number]; max: [number, number, number] } | null>;
     /** Load IFC content into the 3D viewer for preview */
     loadIfc(content: string, filename: string): void;
   };
@@ -1715,6 +2493,11 @@ declare const bim: {
     /** Get the standard discipline matrix as runnable clash rules. mode picks the detection mode ("hard" | "clearance"). */
     disciplineRules(mode?: "hard" | "clearance"): BimClash.ClashRule[];
   };
+  /** Validate IDS XML against the active model */
+  ids: {
+    /** Check IDS XML against the active model, including pending edits. Returns counts and failing entity details. */
+    validate(idsXml: string): Promise<Omit<BimIds.IDSValidationReport, 'timestamp'> & { timestamp: string }>;
+  };
   /** Data export */
   export: {
     /** Export entities to CSV string */
@@ -1751,5 +2534,10 @@ declare const bim: {
   network: {
     /** Fetch an https: URL. `options.method` is GET (default) or POST; `options.headers`/`body` are optional. Throws if the host is not granted or the response exceeds the byte cap. */
     fetch(url: string, options?: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: string; truncated: boolean }>;
+  };
+  /** Host-side bounded SPARQL and SHACL rule evaluation over extension-supplied RDF datasets. Requires the semantic.evaluate capability. */
+  semantic: {
+    /** Load RDF inputs (Turtle or N-Triples) into a disposable metered private graph, run ordered SPARQL CONSTRUCT operations, validate compiled bounded SHACL shapes, and execute read-only SELECT queries. */
+    evaluate(request: BimSemantic.SemanticRuleRequest): Promise<BimSemantic.SemanticRuleResult>;
   };
 };

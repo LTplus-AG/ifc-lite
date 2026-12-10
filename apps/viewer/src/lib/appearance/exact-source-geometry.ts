@@ -7,7 +7,7 @@
  *
  * An appearance plan binds to a product's meshes through `appearanceSource`:
  * which canonical source corner each drawn corner is (`expandAppearanceCorners`).
- * A compact mesh (`?compactGeom`) has none. Its records decode re-welded on a
+ * A compact mesh (a primary load past the small-file tier) has none. Its records decode re-welded on a
  * lattice, with triangles that collapse on it dropped, so a decode no longer
  * maps to source corners and the edit used to be refused.
  *
@@ -16,7 +16,8 @@
  * (`requestRemesh`): the same mesher the load used, so the meshes that come
  * back are the exact f32 meshes with the provenance a load without compact
  * records gives them. Only those products leave their pages. A plan with no
- * compact product (every load without `?compactGeom`) runs exactly as before:
+ * compact product (a small-file-tier or federated model, a load with no worker
+ * pool, or one whose compact code failed to fetch) runs exactly as before:
  * a non-compact mesh without provenance is left to the binding to refuse.
  *
  * A scan transfer is not covered: its session pins the target model's
@@ -96,7 +97,7 @@ export async function ensureExactSourceGeometry(modelId: string, productIds: rea
   if (productIds.length === 0) return;
   const byGlobalId = new Map(productIds.map((id) => [state.toGlobalId(modelId, id), id]));
   // Only products drawn from compact records (in the store, or still in the scene after an earlier, aborted
-  // run re-meshed the store) are prepared. Without `?compactGeom` there are none, and the edit runs as before.
+  // run re-meshed the store) are prepared. A small-file-tier or federated model (or a load with no worker pool, or whose compact code failed to fetch) has none, and the edit runs as before.
   const scene = getGlobalRenderer()?.getScene();
   const drawnCompact = [...byGlobalId.keys()].filter((id) => (scene?.getMeshDataPieces(id) ?? []).some(isCompact));
   const missing = missingProducts(meshes, byGlobalId, isCompact);

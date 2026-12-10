@@ -5,7 +5,11 @@
 /**
  * The streamed generator (#10264). `drawing-stream.golden.json` was recorded
  * by the PRE-streaming array generator (base 173774d1a2) over the same scenes:
- * #9705 updates four digests for the refined hidden-line transition points.
+ * #9705 updates four digests for the refined hidden-line transition points; leaving out the parts of lines inside a cut face
+ * updates three more (section-front, plan-bands, custom), and filtering before merging as well as after moves the same three
+ * (line order, float rounding, and in custom a merged line's depth taken from its own source where it meets a cut face).
+ * The oblique-reveal fix updates plan-bands and custom by keeping edges on a wall's own glancing faces whole
+ * where the depth raster previously split them into hidden and visible pieces.
  * The array API and the push session must match those drawings. A streamed
  * source in any batching must draw the same while holding one batch at a time
  * and keeping none of it.

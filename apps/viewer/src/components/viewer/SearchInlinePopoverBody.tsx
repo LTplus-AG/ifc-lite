@@ -79,7 +79,7 @@ export function RecentsPopoverBody({ recents, onPick, onClear }: RecentsPopoverP
           onMouseDown={(e) => e.preventDefault()}
           onClick={onClear}
         >
-          {t('searchModal.inline.clearRecents')}
+          {t('common.clear')}
         </button>
       </div>
       {recents.map((q) => (

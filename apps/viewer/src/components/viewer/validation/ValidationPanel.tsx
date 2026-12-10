@@ -38,7 +38,6 @@ import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ACTIVE_TAB_CLASS } from '@/components/ui/active-state';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { IDSPanel } from '@/components/viewer/IDSPanel';
 import { IDSPanelResults } from '@/components/viewer/IDSPanelResults';
@@ -262,7 +261,7 @@ function SourceToggle() {
         <TabsTrigger
           key={source}
           value={source}
-          className={`rounded px-2 py-1 text-xs transition-colors ${ACTIVE_TAB_CLASS}`}
+          className="px-2 py-1"
         >
           {t(labelKey)}
         </TabsTrigger>
@@ -289,7 +288,7 @@ function AuthoringState({ info, models }: AuthoringStateProps) {
       {info.idsSummary && <IdsSummary summary={info.idsSummary} onDismiss={info.dismissIdsSummary} />}
       <div className="flex items-center gap-2 p-3 border-t">
         <Button type="button" size="sm" variant="outline" className="h-8" onClick={info.save}>
-          {t('validationPanel.save')}
+          {t('common.save')}
         </Button>
         <Button
           type="button"
@@ -303,7 +302,7 @@ function AuthoringState({ info, models }: AuthoringStateProps) {
         </Button>
         <div className="flex-1" />
         <Button type="button" size="sm" className="h-8" onClick={() => { void info.run(); }} disabled={info.file.rules.length === 0}>
-          {t('validationPanel.run')}
+          {t('common.run')}
         </Button>
       </div>
     </div>
@@ -334,7 +333,7 @@ export function RunningState({ progress, totalRules, onCancel }: RunningStatePro
       </div>
       <Progress value={percent} className="h-2" />
       <Button type="button" size="sm" variant="outline" className="h-8 w-fit" onClick={onCancel}>
-        {t('validationPanel.cancel')}
+        {t('common.cancel')}
       </Button>
     </div>
   );

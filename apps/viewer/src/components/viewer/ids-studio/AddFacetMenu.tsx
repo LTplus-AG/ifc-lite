@@ -23,7 +23,7 @@ import { NamePicker } from './NamePicker';
 
 export const FACET_TYPES: readonly FacetType[] = ['entity', 'attribute', 'property', 'classification', 'material', 'partOf'];
 export const FACET_LABEL: Record<FacetType, TranslationKey> = {
-  entity: 'idsStudio.facet.entity', attribute: 'idsStudio.facet.attribute', property: 'idsStudio.facet.property',
+  entity: 'idsStudio.facet.entity', attribute: 'common.attribute', property: 'common.property',
   classification: 'idsStudio.facet.classification', material: 'idsStudio.facet.material', partOf: 'idsStudio.facet.partOf',
 };
 
@@ -91,19 +91,19 @@ export function AddFacetMenu({ specId, section }: { specId: Uuid; section: Secti
         {(['IfcRelAggregates', 'IfcRelAssignsToGroup', 'IfcRelContainedInSpatialStructure', 'IfcRelNests', 'IfcRelVoidsElement', 'IfcRelFillsElement'] as const)
           .map((r) => <option key={r} value={r}>{r}</option>)}
       </select>}
-      {state.type === 'attribute' && <NamePicker label={t('idsStudio.field.attribute')} value={state.name} emptyText={t('idsStudio.picker.empty')}
+      {state.type === 'attribute' && <NamePicker label={t('common.attribute')} value={state.name} emptyText={t('idsStudio.picker.empty')}
         options={attributeOptions(gate, versions, entities).map((value) => ({ value }))} onPick={(name) => setState({ ...state, name })} />}
       {state.type === 'property' && <>
         <NamePicker label={t('idsStudio.field.propertySet')} value={state.pset} emptyText={t('idsStudio.picker.empty')}
           options={psetOptions(gate, versions, entities, entities.length === 0).map((p) => ({ value: p.name }))}
           onPick={(pset) => setState({ ...state, pset, property: '', dataType: undefined })} />
-        <NamePicker label={t('idsStudio.field.property')} value={state.property} emptyText={t('idsStudio.picker.empty')}
+        <NamePicker label={t('common.property')} value={state.property} emptyText={t('idsStudio.picker.empty')}
           options={propertyOptions(gate, versions, state.pset).map((p) => ({ value: p.name, ...(p.dataType ? { detail: p.dataType } : {}) }))}
           onPick={(property) => setState({ ...state, property, dataType: propertyOptions(gate, versions, state.pset).find((p) => p.name === property)?.dataType })} />
       </>}
       <div className="flex gap-1">
-        <Button type="submit" size="sm" className="h-7" disabled={!toDraft(state)}>{t('idsStudio.spec.addFacet')}</Button>
-        <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setState(null)}>{t('idsStudio.spec.cancel')}</Button>
+        <Button type="submit" size="sm" className="h-7" disabled={!toDraft(state)}>{t('common.add')}</Button>
+        <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setState(null)}>{t('common.cancel')}</Button>
       </div>
     </form>}
   </div>;

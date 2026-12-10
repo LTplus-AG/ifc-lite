@@ -48,7 +48,6 @@ test('every workflow that names the Mergify prefix names the queue/ prefix on th
   const expected = {
     'claude-review.yml': 1,
     'issue-queue.yml': 1,
-    'pr-agent-review.yml': 2,
     'pr-review-signal.yml': 1,
     'pr-risk-label.yml': 1,
     'pr-unresolved-threads.yml': 1,
@@ -161,7 +160,7 @@ test('QUEUE_REF_CI on: a queue/** push is a batch, cancels only its own ref, and
   // eslint-disable-next-line no-template-curly-in-string
   assert.equal(wf.concurrency.group, "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/queue/') && github.sha || 'pull_request' }}");
   // eslint-disable-next-line no-template-curly-in-string
-  assert.equal(wf.concurrency['cancel-in-progress'], "${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}");
+  assert.equal(wf.concurrency['cancel-in-progress'], "${{ (github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.pull_request.user.login != 'mergify[bot]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}");
   // Every place `changes` reads the lane step's batch signal falls back on a queue push too.
   const batchLines = text.split('\n').filter((l) => l.includes('steps.lane.outputs.batch'));
   assert.ok(batchLines.length >= 6, String(batchLines.length));

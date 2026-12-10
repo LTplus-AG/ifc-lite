@@ -19,6 +19,7 @@ import type {
   ZoneSplitWorkerResponse,
 } from '@/workers/zoneSplit.worker.js';
 import type { Zone } from './types.js';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export type { ZoneSplitJob, ZoneSplitOutcome };
 
@@ -53,49 +54,30 @@ function ownedJob(job: ZoneSplitJob): ZoneSplitJob {
   return { ...job, pieces: job.pieces.map((piece) => ({ ...piece, positions: piece.positions.slice(), indices: piece.indices.slice() })) };
 }
 
-export const splitZonesInWorker: ZoneSplitBatchFn = (request, onProgress) =>
-  new Promise((resolve, reject) => {
-    let worker: Worker;
-    try {
-      worker = new Worker(new URL('../../workers/zoneSplit.worker.ts', import.meta.url), { type: 'module' });
-    } catch (error) {
-      reject(new Error(`Failed to spawn the zone split worker: ${error instanceof Error ? error.message : String(error)}`));
-      return;
-    }
-
-    const id = 1;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const settle = (fn: () => void) => {
-      if (timer !== null) clearTimeout(timer);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      worker.terminate();
-      fn();
-    };
-    timer = setTimeout(
-      () => settle(() => reject(new Error('The zone split worker stopped responding'))),
-      ZONE_SPLIT_TIMEOUT_MS,
-    );
-
-    worker.onmessage = (event: MessageEvent<ZoneSplitWorkerResponse>) => {
-      const message = event.data;
+export const splitZonesInWorker: ZoneSplitBatchFn = (request, onProgress) => {
+  const id = 1;
+  return oneShotWorkerRun<Worker, ZoneSplitWorkerResponse, ZoneSplitOutcome[]>({
+    createWorker: () => new Worker(new URL('../../workers/zoneSplit.worker.ts', import.meta.url), { type: 'module' }),
+    timeoutMs: ZONE_SPLIT_TIMEOUT_MS,
+    createStartError: (error) =>
+      new Error(`Failed to spawn the zone split worker: ${error instanceof Error ? error.message : String(error)}`),
+    createTimeoutError: () => new Error('The zone split worker stopped responding'),
+    createCrashError: (event) => new Error(event.message || 'the zone split worker crashed'),
+    createMessageError: () => new Error('the zone split worker sent an unreadable message'),
+    onMessage: (message, { resolve, reject }) => {
       if (!message || message.id !== id) return;
       switch (message.type) {
         case 'progress':
           onProgress?.(message.done, message.total);
           return;
         case 'complete':
-          settle(() => resolve(message.outcomes));
+          resolve(message.outcomes);
           return;
         case 'error':
-          settle(() => reject(new Error(message.message)));
+          reject(new Error(message.message));
       }
-    };
-    worker.onerror = (event) => settle(() => reject(new Error(event.message || 'the zone split worker crashed')));
-    worker.onmessageerror = () => settle(() => reject(new Error('the zone split worker sent an unreadable message')));
-
-    try {
+    },
+    post: (worker) => {
       const payload: ZoneSplitWorkerRequest = {
         type: 'split',
         id,
@@ -104,19 +86,9 @@ export const splitZonesInWorker: ZoneSplitBatchFn = (request, onProgress) =>
         jobs: request.jobs.map(ownedJob),
         tolerance: request.tolerance,
       };
-      // No transfer of the scene's arrays, on purpose: the positions and indices
-      // belong to the renderer's live scene, and transferring them would detach the
-      // buffers the model is drawn from. Each piece is sent as its own copy: a
-      // structured clone of a view copies its WHOLE buffer, and a cache hit's mesh
-      // arrays share ~1 MiB arena blocks (ArrayArena), so cloning the views would
-      // copy every block a job touches.
+      // No transfer of the scene's arrays, on purpose: positions/indices belong
+      // to the live scene; each piece is sent as its own copy.
       worker.postMessage(payload);
-    } catch (error) {
-      // Copying the pieces (a detached array) or postMessage itself (structured
-      // clone rejecting an unsupported value) can throw. Thrown after the worker
-      // and its timeout timer are already live, so without this catch the Promise
-      // executor's synchronous throw auto-rejects the returned promise while
-      // nothing calls settle(): the worker thread AND the 600s timer both leak.
-      settle(() => reject(error instanceof Error ? error : new Error(String(error))));
-    }
+    },
   });
+};

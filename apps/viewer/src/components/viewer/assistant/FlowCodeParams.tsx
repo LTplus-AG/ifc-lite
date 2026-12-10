@@ -13,7 +13,7 @@ export function FlowCodeParams({ code }: { code: readonly FlowCodeParam[] }) {
     <p className="font-semibold">{t('flowAssistant.codeTitle')}</p>
     <p className="text-muted-foreground">{t('flowAssistant.codeHint')}</p>
     {code.map(entry => <div key={`${entry.nodeId}:${entry.param}`} className="space-y-0.5">
-      <p className="font-mono break-words">{t('flowAssistant.codeParam', { node: entry.nodeId, param: entry.param, language: entry.language ?? t('assistant.none') })}</p>
+      <p className="font-mono break-words">{t('flowAssistant.codeParam', { node: entry.nodeId, param: entry.param, language: entry.language ?? t('common.none') })}</p>
       <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs">{entry.code}</pre>
     </div>)}
   </section>;

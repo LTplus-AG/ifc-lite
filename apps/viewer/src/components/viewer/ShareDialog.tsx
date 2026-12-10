@@ -27,6 +27,7 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { AlertTriangle, Check, Copy, Link2, Users } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -156,40 +157,38 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
   const sharedModelCount = collabRoomId ? collabRoomModels.size : scope === 'all' ? seedableCount : 1;
   const title = scopeIsChoice && sharedModelCount > 1 ? t('shareDialog.titleMulti', { count: sharedModelCount }) : t('shareDialog.titleSingle', { model: modelName });
 
-  useEffect(() => {
+  if (useChanged([open])) {
     setNotice(null);
     if (!open) setScopeConfirmed(false);
-  }, [open]);
+  }
 
   const resetLink = useCallback(() => { setLink(''); setCopied(false); }, []);
   const withdrawConsent = useCallback(() => setScopeConfirmed(false), []);
   const creating = useShareRoomCreation({ open, hasModel, collabRoomId, awaitingConsent, scope, setNotice, resetLink, withdrawConsent });
 
-  // 2. Mint the invite — re-minted when the dialog opens or the role changes,
-  // and only once the seed has settled (`seedInFlight` false). Until then the
-  // progress row below stands in for the link.
-  useEffect(() => {
-    setMinting(false);
-    if (!open || !hasModel || !collabRoomId) return;
-    setCopied(false);
-    // A joined non-admin can't mint: don't fire a doomed request, reuse the
-    // invite we hold and say so.
-    if (isJoiner) {
-      const fallback = fallbackShareLink(collabRoomId);
-      if (fallback) {
-        setLink(fallback.url);
-        if (fallback.role) setRole(fallback.role);
-        setNotice(t('shareDialog.joinedViaInvite'));
-      } else {
-        setLink('');
-        setNotice(t('shareDialog.onlyAdminCanCreate'));
+  const mintRequest = useMemo(() => ({ open, hasModel, collabRoomId, isJoiner, seedInFlight, role }),
+    [open, hasModel, collabRoomId, isJoiner, seedInFlight, role]);
+  const [seenMintRequest, setSeenMintRequest] = useState<typeof mintRequest>();
+  const canMint = open && hasModel && !!collabRoomId && !isJoiner && !seedInFlight;
+  if (seenMintRequest !== mintRequest) {
+    setSeenMintRequest(mintRequest);
+    setMinting(canMint);
+    if (open && hasModel && collabRoomId) {
+      setCopied(false);
+      if (isJoiner) {
+        const fallback = fallbackShareLink(collabRoomId);
+        setLink(fallback?.url ?? '');
+        if (fallback?.role) setRole(fallback.role);
+        setNotice(t(fallback ? 'shareDialog.joinedViaInvite' : 'shareDialog.onlyAdminCanCreate'));
+      } else if (canMint) {
+        setNotice(null);
       }
-      return;
     }
-    if (seedInFlight) return;
+  }
+  // Mint for the committed room and role, after the seed has settled.
+  useEffect(() => {
+    if (!canMint || !collabRoomId) return;
     let cancelled = false;
-    setMinting(true);
-    setNotice(null);
     (async () => {
       const roomId = collabRoomId;
       try {
@@ -221,7 +220,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
     return () => {
       cancelled = true;
     };
-  }, [open, hasModel, collabRoomId, isJoiner, seedInFlight, role, fallbackShareLink]);
+  }, [canMint, collabRoomId, role, fallbackShareLink, t]);
 
   useEffect(() => {
     if (open && seedFailure) toast.error(seedFailure);
@@ -319,7 +318,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
               </div>
               <Button type="button" onClick={handleCopy} disabled={waiting || !link} className="gap-1.5">
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-                {copied ? t('shareDialog.copied') : t('shareDialog.copy')}
+                {copied ? t('shareDialog.copied') : t('common.copy')}
               </Button>
             </div>
             {seedInFlight && seedLabel && (

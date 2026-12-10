@@ -13,6 +13,7 @@
  */
 
 import type { ScheduleExtraction, ScheduleTaskInfo } from '@ifc-lite/parser';
+import { epochToIsoInRange } from '@/lib/schedule/date-range';
 
 // ═════════════════════════════════════════════════════════════════════
 // ISO-8601 date/time helpers
@@ -97,37 +98,67 @@ export function addIsoDurationToEpoch(start: number, iso: string): number | unde
   return date.getTime() + total;
 }
 
-/** Epoch ms → ISO-8601 UTC (no milliseconds), matching the extractor. */
-export function toIsoUtc(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  return (
-    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T` +
-    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
-  );
+/** Compare fixed-length durations without equating calendar months or years to days. */
+export function sameTaskDuration(previous: string | undefined, next: string | undefined): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || /^[^T]*[YM]/.test(previous) || /^[^T]*[YM]/.test(next)) return false;
+  const previousMs = addIsoDurationToEpoch(0, previous);
+  return Number.isFinite(previousMs) && previousMs === addIsoDurationToEpoch(0, next);
+}
+
+/**
+ * Epoch ms → ISO-8601 UTC (no milliseconds), matching the extractor, or
+ * undefined when `ms` is not a time in years 0000-9999 (#13128): writing it
+ * anyway gave `NaN-NaN-…` or an unparseable `10239-…`.
+ */
+export function toIsoUtc(ms: number): string | undefined {
+  return epochToIsoInRange(ms)?.slice(0, 19);
+}
+
+/**
+ * A supplied start or finish that cannot be stored as a 4-digit IfcDateTime
+ * (#13128): it does not parse (a typed `10239-…`), has an expanded
+ * `+010000-…` / `-000001-…` year, or its UTC instant falls outside years
+ * 0000-9999. An empty value clears the date and is allowed.
+ */
+export function isUnwritableTaskDate(iso: string | undefined): boolean {
+  if (!iso) return false;
+  const ms = parseIsoDate(iso);
+  return ms === undefined || !/^\d{4}-/.test(iso) || toIsoUtc(ms) === undefined;
 }
 
 /** Today at 08:00 UTC, ISO-8601 no milliseconds — a friendly default. */
 export function isoNowAt8(): string {
   const d = new Date();
   d.setUTCHours(8, 0, 0, 0);
-  return toIsoUtc(d.getTime());
+  return d.toISOString().slice(0, 19);
 }
 
 /**
  * Reconcile scheduleStart / scheduleFinish / scheduleDuration so any
  * two-of-three the caller supplies produce a consistent third.
- *   • If start + finish supplied → derive duration from their delta.
+ *   • If start + finish supplied → derive duration from their delta, unless
+ *     the edit supplies a duration and leaves the finish to be derived.
  *   • If start + duration → derive finish.
  *   • If finish + duration (no start) → leave as-is; no start to anchor.
  *   • Otherwise return patched merge as-is.
- * Returns null when finish < start (invalid, caller should reject).
+ * Returns null for a reversed window, or for a derived finish that is invalid
+ * or outside years 0000-9999.
  */
 export function reconcileTaskTime(
   merged: { scheduleStart?: string; scheduleFinish?: string; scheduleDuration?: string }
     & Record<string, unknown>,
+  preferDuration = false,
 ): typeof merged | null {
   const start = parseIsoDate(merged.scheduleStart as string | undefined);
+  if (preferDuration && start !== undefined && merged.scheduleDuration !== undefined) {
+    const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
+    if (finishMs === undefined || finishMs < start) return null;
+    const finish = epochToIsoInRange(finishMs);
+    if (finish === null) return null;
+    merged.scheduleFinish = finish.replace(/(?:\.000)?Z$/, '');
+    return merged;
+  }
   const finish = parseIsoDate(merged.scheduleFinish as string | undefined);
   if (start !== undefined && finish !== undefined && finish < start) return null;
 
@@ -135,7 +166,11 @@ export function reconcileTaskTime(
     merged.scheduleDuration = msToIsoDuration(finish - start);
   } else if (start !== undefined && merged.scheduleDuration) {
     const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
-    if (finishMs !== undefined) merged.scheduleFinish = toIsoUtc(finishMs);
+    if (finishMs !== undefined) {
+      const finish = toIsoUtc(finishMs);
+      if (finish === undefined) return null;
+      merged.scheduleFinish = finish;
+    }
   }
   return merged;
 }

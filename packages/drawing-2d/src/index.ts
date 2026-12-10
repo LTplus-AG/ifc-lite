@@ -48,7 +48,7 @@ export type {
   SectionCutResult,
 
   // Complete output
-  Drawing2D,
+  Drawing2D, AnnotationText, LevelMarker,
 
   // Edge data
   EdgeData,
@@ -63,20 +63,21 @@ export type {
   EntityKey,
 } from './types.js';
 
-export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey } from './types.js';
+export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey, type AnnotationFill, type AnnotationFillStyle } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION CUTTING
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { SectionCutter, cutMeshesStreaming } from './section-cutter.js';
-export type { StreamingSectionCutterOptions } from './section-cutter.js';
+export { SectionCutter, cutMeshesStreaming, type StreamingSectionCutterOptions } from './section-cutter.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // POLYGON BUILDING
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { PolygonBuilder, simplifyPolygon, polygonBounds } from './polygon-builder.js';
+export { joinLikeCuts, type LikeCutKey, type OutlineRun } from './cut-join.js';
+export { sameMaterialCutKey, cutOutlineRuns } from './cut-join-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGING
@@ -104,13 +105,10 @@ export { projectProfiles } from './profile-projector.js';
 export {
   classifyDepthRange,
   classifySegmentBand,
-  signedDepth,
-  signedAxisDepth,
   bandVisibility,
-  projectPointForPlane,
-  getViewDirectionForPlane,
   outlineToProjectionLines,
 } from './projection-bands.js';
+export { signedDepth, signedAxisDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-depth.js';
 export type { ProjectionBand, ProjectionBandDepths } from './projection-bands.js';
 
 // Current-floor scoping + feature-element exclusion (issue #979 follow-up)
@@ -132,22 +130,16 @@ export type { VisibilitySegment, VisibilityResult, HiddenLineOptions } from './h
 // ═══════════════════════════════════════════════════════════════════════════
 
 export {
-  // Hatch patterns
   HATCH_PATTERNS,
   getHatchPattern,
-
-  // Line styles
   LINE_STYLES,
   TYPE_LINE_WEIGHTS,
   getLineStyle,
-
-  // Scales
   COMMON_SCALES,
   getRecommendedScale,
-
-  // Paper sizes
   PAPER_SIZES,
 } from './styles.js';
+export { resolveDrawingPen } from './drawing-pen.js';
 
 export type {
   HatchPatternType,
@@ -169,8 +161,8 @@ export type { HatchLine, HatchResult, CustomHatchSettings } from './hatch-genera
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
-export { SVGExporter, exportToSVG } from './svg-exporter.js';
-export type { SVGExportOptions } from './svg-exporter.js';
+export { SVGExporter, exportToSVG, type SVGExportOptions } from './svg-exporter.js';
+export { createAnnotationTextLayer } from './svg-annotation-text.js';
 
 // Scaled PDF export (issue #2042): pure scale/extent arithmetic only; the
 // viewer assembles the PDF with jsPDF, which is not a dependency of this package.
@@ -225,7 +217,7 @@ export type { ColorRaster, ColorRasterOptions, RasterFit } from './color-raster.
 // Only the exporter facade is public. The low-level writer internals
 // (DxfWriter, sanitizeDxfLayerName, cssToAci, linetype/justification types)
 // stay package-private: an unused public export is permanent semver liability.
-export { DXFExporter, exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
+export { DXFExporter, dxfPaperAxes, exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 export type { DXFExportOptions, DXFPolylineLayer, DXFText, DXFTextLayer, DXFUnderlayOptions } from './dxf-exporter.js';
 export { encodeDxfCp1252, type Cp1252EncodeResult } from './dxf/encoding.js'; // public: $DWGCODEPAGE ANSI_1252, not UTF-8
 
@@ -239,8 +231,8 @@ export { GPUSectionCutter, isGPUComputeAvailable } from './gpu-section-cutter.js
 // HIGH-LEVEL GENERATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { Drawing2DGenerator, createSectionConfig, generateFloorPlan, generateSection } from './drawing-generator.js';
-export type { GeneratorOptions, GeneratorProgress } from './drawing-generator.js';
+export { createSectionConfig } from './section-config.js';
+export { Drawing2DGenerator, generateFloorPlan, generateSection, type GeneratorOptions, type GeneratorProgress } from './drawing-generator.js';
 export type { DrawingMeshSource, DrawingPass } from './drawing-mesh-source.js';
 export { DrawingSession } from './drawing-session.js';
 export type { DrawingOcclusionNeeds, DrawingSessionOptions } from './drawing-session.js';
@@ -339,8 +331,12 @@ export type {
 // ARCHITECTURAL SYMBOLS
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
-export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
+export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow, withoutSymbolizedBodies } from './symbols/index.js';
+export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+export { createAnnotationFillLayer } from './svg-annotation-fill.js';
+export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';
+export type { GridAxisWorld, GridSymbol } from './grid-symbols.js';
+export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
 
 export type {
   // Symbol types
@@ -377,10 +373,9 @@ export type {
   LayerDefinition,
   AIALayerCode,
   ArchitecturalDrawing2D,
+  // LineStyle shadows the style module's LineStyle, hence the alias
+  LineStyle as ArchitecturalLineStyle,
 } from './types.js';
-
-// Re-export LineStyle from types (note: this shadows the style module's LineStyle)
-export type { LineStyle as ArchitecturalLineStyle } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // OBJECT STYLES (Revit-like per-category graphic configuration)
@@ -497,7 +492,7 @@ export {
 
   // Scale bar
   DEFAULT_SCALE_BAR,
-  DEFAULT_NORTH_ARROW,
+  DEFAULT_NORTH_ARROW, northArrowRotationFromTrueNorth, resolveNorthArrow,
   calculateOptimalScaleBarLength,
   calculateOptimalDivisions,
 

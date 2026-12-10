@@ -32,7 +32,6 @@ import {
   ChevronRight,
   Copy,
   Play,
-  Sparkles,
   Sun,
   Terminal,
 } from 'lucide-react';
@@ -179,7 +178,6 @@ function Hero(): ReactNode {
         <div className="grid grid-cols-12 gap-8">
           <div className="col-span-12 md:col-span-7">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-2xs uppercase tracking-[0.2em]" style={{ borderColor: RULE, color: ACCENT, ...mono }}>
-              <Sparkles size={12} />
               {t('mcp.mcpLanding.heroBadge', { version: MCP_VERSION })}
             </div>
             <h1
@@ -718,7 +716,7 @@ function BigInstallDetail({ client }: { client: McpClient }): ReactNode {
             style={{ ...mono, color: copiedKey === `b-${client.id}` ? ACCENT : PAPER }}
           >
             {copiedKey === `b-${client.id}` ? <Check size={12} /> : <Copy size={12} />}
-            {copiedKey === `b-${client.id}` ? t('mcp.mcpLanding.copied') : t('mcp.mcpLanding.copy')}
+            {copiedKey === `b-${client.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
           </button>
         </div>
         <pre className="overflow-x-auto px-4 py-4 text-xs leading-[1.55]" style={{ ...mono, color: PAPER }}>
@@ -870,7 +868,7 @@ function RecipesSection(): ReactNode {
                     style={{ ...mono, color: copiedKey === `b-r-${recipe.id}` ? ACCENT : PAPER_DIM }}
                   >
                     {copiedKey === `b-r-${recipe.id}` ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedKey === `b-r-${recipe.id}` ? t('mcp.mcpLanding.copied') : t('mcp.mcpLanding.copy')}
+                    {copiedKey === `b-r-${recipe.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
                   </button>
                 </div>
               </div>

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import type { Evaluator } from '@ifc-lite/ifcx';
 import { createIfcxEvaluator } from './index.js';
 import { evaluateOnApi, meshTransferables } from './evaluator/evaluator-core.js';
@@ -87,45 +87,60 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
   assert.equal(worker.terminated, true);
 });
 
-test('#13035 a deadline kills the worker; queued work fails as unsent; only the killing definition stays failed', async () => {
+test('#13035 a deadline kills the worker; queued work retries on a fresh one; the killing definition cools down', async () => {
   const hung = new TestWorker(message => message.type === 'init' ? { type: 'ready' } : undefined);
-  const healthy = new TestWorker(message => message.type === 'init'
+  const answering = () => new TestWorker(message => message.type === 'init'
     ? { type: 'ready' }
     : { type: 'result', id: message.id, result: { status: 'pending', message: 'later' } });
-  const workers = [hung, healthy];
-  const evaluator = createIfcxEvaluator({ createWorker: () => workers.shift()!, requestTimeoutMs: 10 });
+  const workers = [hung, answering(), answering()];
+  const evaluator = createIfcxEvaluator({ createWorker: () => workers.shift()!, requestTimeoutMs: 10, retryAfterMs: 1000 });
+  let now = 0;
+  mock.method(Date, 'now', () => now);
   const other = { ...request(2), definitionDigest: 'sha256-other' };
   try {
     const [killed, queued] = await Promise.allSettled([evaluator.evaluate(request(1)), evaluator.evaluate(other)]);
     assert.equal(killed.status, 'rejected');
     assert.match(String(killed.reason), /did not answer within 10 ms/);
-    assert.equal(queued.status, 'rejected');
-    assert.match(String(queued.reason), /stopped before this request ran: .*did not answer within 10 ms/);
+    assert.deepEqual(queued, { status: 'fulfilled', value: { status: 'pending', message: 'later' } });
     assert.equal(hung.terminated, true);
     assert.deepEqual(hung.requests.map(message => message.type), ['init', 'evaluate']);
-    // The definition that hung fails at once; another definition gets a new worker.
+    assert.equal(workers.length, 1);
+    // The definition that hung fails at once while cooling down, without a new worker.
     await assert.rejects(evaluator.evaluate(request(3)), /did not answer within 10 ms/);
     assert.equal(workers.length, 1);
-    assert.deepEqual(await evaluator.evaluate(other), { status: 'pending', message: 'later' });
-    assert.equal(workers.length, 0);
+    now = 1000;
+    assert.deepEqual(await evaluator.evaluate(request(3)), { status: 'pending', message: 'later' });
   } finally {
     evaluator.dispose();
+    mock.restoreAll();
   }
   await assert.rejects(evaluator.evaluate(request(4)), /disposed/);
 });
 
-test('#13035 a failed start stays failed instead of starting a worker per occurrence', async () => {
+test('#13035 a failed start cools down instead of starting a worker per occurrence', async () => {
   let starts = 0;
-  const evaluator = createIfcxEvaluator({ createWorker: () => {
-    starts++;
-    return new TestWorker(() => ({ type: 'init-error', message: 'wasm 404' }));
-  } });
+  const evaluator = createIfcxEvaluator({
+    createWorker: () => {
+      starts++;
+      return new TestWorker(() => ({ type: 'init-error', message: 'wasm 404' }));
+    },
+    retryAfterMs: 1000,
+  });
+  let now = 0;
+  mock.method(Date, 'now', () => now);
   try {
     for (const width of [1, 2, 3]) {
-      await assert.rejects(evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }), /wasm 404/);
+      await assert.rejects(
+        evaluator.evaluate({ ...request(width), definitionDigest: `sha256-${width}` }),
+        /failed to start: wasm 404/,
+      );
     }
     assert.equal(starts, 1);
+    now = 1000;
+    await assert.rejects(evaluator.evaluate(request(4)), /failed to start: wasm 404/);
+    assert.equal(starts, 2);
   } finally {
     evaluator.dispose();
+    mock.restoreAll();
   }
 });

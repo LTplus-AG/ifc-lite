@@ -14,7 +14,15 @@ export interface EvaluatorClientOptions {
   requestTimeoutMs?: number;
   /** Deadline for fetching and instantiating WASM. Defaults to 120 seconds. */
   startTimeoutMs?: number;
+  /**
+   * How long a failed start, or a definition that killed the worker, fails at once
+   * before the next attempt. Defaults to 30 seconds.
+   */
+  retryAfterMs?: number;
 }
+
+/** The request never reached a worker: the worker failed to start or died first. */
+export class EvaluatorUnavailableError extends Error {}
 
 function outbound(data: unknown): EvaluatorWorkerOutbound | undefined {
   return data !== null && typeof data === 'object' ? data as EvaluatorWorkerOutbound : undefined;
@@ -53,11 +61,18 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
   let queue: Promise<unknown> = ready;
   let inFlight: WorkerInput | undefined;
   let killedBy: WorkerInput | undefined;
-  rpc.onDeath(() => { killedBy = inFlight; });
+  let diedAt: number | undefined;
+  rpc.onDeath(() => {
+    killedBy = inFlight;
+    diedAt = Date.now();
+  });
   return {
-    /** Started, then died: a fresh worker may succeed. A failed start would fail again. */
-    get replaceable(): boolean {
-      return started && !rpc.alive;
+    get started(): boolean {
+      return started;
+    },
+    /** When the worker died, or undefined while it lives. */
+    get diedAt(): number | undefined {
+      return diedAt;
     },
     /** The request that was running when the worker died, if any. */
     get killedBy(): WorkerInput | undefined {
@@ -66,7 +81,8 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     evaluate(input: WorkerInput): Promise<WorkerResult> {
       const run = async () => {
         if (!rpc.alive) {
-          throw new Error(`IFCX evaluator worker stopped before this request ran: ${rpc.deadReason?.message}`);
+          const state = started ? 'stopped before this request ran' : 'failed to start';
+          throw new EvaluatorUnavailableError(`IFCX evaluator worker ${state}: ${rpc.deadReason?.message}`);
         }
         inFlight = input;
         try {

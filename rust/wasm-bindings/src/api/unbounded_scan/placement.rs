@@ -7,10 +7,10 @@
 
 use super::core::{
     UnboundedStreamScannerCore, MAX_PLACEMENT_HOPS, MAX_SHARED_PLACEMENTS, M_AXES, M_CONTAIN,
-    M_DIR_SPANS, M_MAPPED_ITEMS, M_PLACEMENTS, M_POINT_SPANS, M_PROD_SHAPES, M_SHAPE_REPS,
-    M_SHARED_PLACE, PROD_STRIDE, V_AXIS_QUADS, V_DIR_PAIRS, V_PLACE_PAIRS, V_POINT_PAIRS,
-    V_PRODUCTS, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, V_SCRATCH_REFS, V_SHAPE_REP_ITEMS,
-    V_SHAPE_REP_PAIRS, V_SHARED_PARENTS, V_SPATIAL_PLACE_IDS,
+    M_DIR_SPANS, M_MAPPED_ITEMS, M_OMITTED_SHARED, M_PLACEMENTS, M_POINT_SPANS, M_PROD_SHAPES,
+    M_SHAPE_REPS, M_SHARED_PLACE, PROD_STRIDE, V_AXIS_QUADS, V_DIR_PAIRS, V_PLACE_PAIRS,
+    V_POINT_PAIRS, V_PRODUCTS, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, V_SCRATCH_REFS,
+    V_SHAPE_REP_ITEMS, V_SHAPE_REP_PAIRS, V_SHARED_PARENTS, V_SPATIAL_PLACE_IDS,
 };
 use super::parse::{
     parse_opt_ref_at, parse_vec3_body, trim_step_trivia, unquoted_attr_slice, RefAttr,
@@ -108,7 +108,17 @@ impl UnboundedStreamScannerCore {
         2
     }
 
-        #[inline(never)]
+    /// Record a unique omitted shared placement once across chunks; returns `true` on first omission.
+    #[inline(never)]
+    pub(super) fn record_omitted_shared_placement(&mut self, pid: u32) -> bool {
+        if self.maps[M_OMITTED_SHARED].contains_key(&pid) { return false; }
+        if self.maps[M_OMITTED_SHARED].len() < MAX_SHARED_PLACEMENTS {
+            self.maps[M_OMITTED_SHARED].insert(pid, 1);
+        }
+        true
+    }
+
+    #[inline(never)]
     fn get_shared_placement(&self, id: u32) -> Option<(u32, [f64; 12])> {
         let slot = *self.maps[M_SHARED_PLACE].get(&id)? as usize;
         let mut m = [0.0f64; 12];
@@ -216,6 +226,8 @@ impl UnboundedStreamScannerCore {
             if cnt >= 2 && self.maps[M_PLACEMENTS].contains_key(&pid) { promote.push(pid); }
         }
         self.maps[M_CONTAIN].clear();
+        promote.sort_unstable();
+        promote.dedup();
         for &pid in &promote {
             if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) {
                 if let Some(mat) = self.local_affine_for_axis(axis_id) {
@@ -224,7 +236,7 @@ impl UnboundedStreamScannerCore {
                         out.push(COL_SHARED_PLACE_IDS, pid);
                         out.push(COL_SHARED_PLACE_PARENTS, parent);
                         out.shared_place_mats.extend_from_slice(&mat);
-                    } else if res == 0 {
+                    } else if res == 0 && self.record_omitted_shared_placement(pid) {
                         out.truncated_record_count += 1;
                     }
                 }

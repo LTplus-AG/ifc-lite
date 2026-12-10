@@ -32,7 +32,8 @@ pub(super) const M_PROD_SHAPES: usize = 5;
 pub(super) const M_SHAPE_REPS: usize = 6;
 pub(super) const M_MAPPED_ITEMS: usize = 7;
 pub(super) const M_CONTAIN: usize = 8;
-const MAP_COUNT: usize = 9;
+pub(super) const M_OMITTED_SHARED: usize = 9;
+const MAP_COUNT: usize = 10;
 
 pub(super) const V_SHARED_PARENTS: usize = 0;
 pub(super) const V_POINT_PAIRS: usize = 1;
@@ -152,7 +153,9 @@ impl UnboundedStreamScannerCore {
                 self.pending_truncated_count += 1;
                 continue;
             }
-            if self.insert_shared_placement(id, parents[idx], &mats[base..base + 12]) == 0 {
+            if self.insert_shared_placement(id, parents[idx], &mats[base..base + 12]) == 0
+                && self.record_omitted_shared_placement(id)
+            {
                 self.pending_truncated_count += 1;
             }
         }

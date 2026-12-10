@@ -614,4 +614,19 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     s_seed.seed_shared_placements(&[70_000], &[0], &updated_mat);
     let out_overflow_seed = s_seed.process_chunk_internal(b"ENDSEC;\n", 100, true);
     assert_eq!(out_overflow_seed.truncated_record_count, 1, "seeding a brand-new ID past MAX_SHARED_PLACEMENTS must report truncation");
+
+    // 15. (#13169) An omitted root placement with two child placements must be counted ONCE
+    //     (not twice in the same chunk and not recounted on an empty finish()).
+    let mut s_dedup = UnboundedStreamScanner::new(true);
+    s_dedup.seed_shared_placements(&ids, &parents, &mats);
+    let root_with_children = "\
+        #71001=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #71002=IFCAXIS2PLACEMENT3D(#71001,$,$);\n\
+        #71003=IFCLOCALPLACEMENT($,#71002);\n\
+        #71004=IFCLOCALPLACEMENT(#71003,#71002);\n\
+        #71005=IFCLOCALPLACEMENT(#71003,#71002);\n";
+    let out_c1 = s_dedup.process_chunk_internal(root_with_children.as_bytes(), 0, false);
+    assert_eq!(out_c1.truncated_record_count, 1, "root placement with two children must count once, not twice");
+    let out_fin = s_dedup.process_chunk_internal(b"", root_with_children.len() as u64, true);
+    assert_eq!(out_fin.truncated_record_count, 0, "empty finish() must not recount an already-reported omitted placement");
 }

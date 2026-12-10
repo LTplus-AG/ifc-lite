@@ -114,7 +114,7 @@ pub(super) struct GltfTextures {
 /// A textured material's dedup key: (glTF texture index, colour key).
 /// (texture, tint is at or below the viewer's hide threshold, colour key): the
 /// hide side decides the MASK cutoff, so it must never be merged by rounding.
-type MaterialKey = (u32, bool, (i32, i32, i32, i32));
+type MaterialKey = (u32, bool, crate::material_key::MaterialKey);
 
 /// Images, samplers and textures prepared before assembly (encoding can
 /// fail; assembly cannot), plus the textured materials assembly creates.
@@ -212,13 +212,13 @@ impl TextureTable {
         materials: &mut Vec<Material>,
         texture: &MeshTextureData,
         color: [f32; 4],
-        lit: bool,
-        emissive: bool,
+        material_key: crate::material_key::MaterialKey,
+        (lit, emissive): (bool, bool),
     ) -> Option<u32> {
         let index = *self.by_texture_id.get(&texture.texture_id)?;
-        let key = (index, color[3] <= HIDE_ALPHA, super::color_key(color));
+        let key = (index, color[3] <= HIDE_ALPHA, material_key);
         Some(*self.materials.entry(key).or_insert_with(|| {
-            let mut material = super::make_material(color, lit, emissive);
+            let mut material = super::make_material(color, material_key, lit, emissive);
             material.pbr.base_color_texture = Some(TextureInfo { index });
             material.alpha_mode = Some("MASK");
             let tint = material.pbr.base_color_factor[3];

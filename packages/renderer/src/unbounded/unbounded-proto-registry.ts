@@ -13,8 +13,16 @@
  * approaches or exceeds capacity.
  */
 
-import { pageRoundedBytes, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
+import { pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import type { SharedPrototypeGpu, UnboundedPrototypePayload } from './unbounded-tile-types.js';
+
+export interface PlannedPrototypeRegistration {
+  payload: UnboundedPrototypePayload;
+  existingKey?: number;
+  idxBytes?: Uint8Array;
+  vb?: GpuPageSlice;
+  ib?: GpuPageSlice;
+}
 
 const AMBIGUOUS_REP_MAP = -1;
 
@@ -56,45 +64,95 @@ export class UnboundedPrototypeRegistry {
     return out;
   }
 
+  /**
+   * Two-phase batch reservation: validates and allocates `protoPool` slices for
+   * all new prototypes in `payloads` WITHOUT writing to the GPU or mutating the
+   * registry. Returns `null` (releasing any partial reservations) on failure.
+   */
+  planRegisterBatch(payloads: readonly UnboundedPrototypePayload[]): PlannedPrototypeRegistration[] | null {
+    const plans: PlannedPrototypeRegistration[] = [];
+    const batchHashes = new Set<string>();
+    let totalNeeded = 0;
+    const rollback = () => {
+      for (const p of plans) {
+        if (p.vb) this.pool.releaseUnused(p.vb);
+        if (p.ib) this.pool.releaseUnused(p.ib);
+      }
+    };
+
+    for (const payload of payloads) {
+      if (payload.vertices.byteLength === 0 || payload.indices.length === 0) {
+        rollback();
+        return null;
+      }
+      const hKey = hashPairKey(payload.hashLo, payload.hashHi);
+      const existingKey = this.hashToKey.get(hKey);
+      if (existingKey !== undefined || batchHashes.has(hKey)) {
+        plans.push({ payload, existingKey });
+        continue;
+      }
+      const idxBytes = new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength);
+      totalNeeded += pageRoundedBytes(payload.vertices.byteLength) + pageRoundedBytes(idxBytes.byteLength);
+      const vb = this.pool.allocate(payload.vertices.byteLength);
+      const ib = vb ? this.pool.allocate(idxBytes.byteLength) : null;
+      if (!vb || !ib) {
+        if (vb) this.pool.releaseUnused(vb);
+        rollback();
+        this.retireUnusedForBytes(totalNeeded);
+        return null;
+      }
+      batchHashes.add(hKey);
+      plans.push({ payload, idxBytes, vb, ib });
+    }
+    return plans;
+  }
+
+  /** Commit a reserved batch after every tile budget & slice check has succeeded. */
+  commitPlannedBatch(
+    plans: readonly PlannedPrototypeRegistration[],
+    frameCounter: number,
+    pinRefs = true,
+  ): number[] {
+    const committedKeys: number[] = [];
+    for (const plan of plans) {
+      const hKey = hashPairKey(plan.payload.hashLo, plan.payload.hashHi);
+      const existing = plan.existingKey ?? this.hashToKey.get(hKey);
+      if (existing !== undefined) {
+        const p = this.map.get(existing);
+        if (p) p.lastUsedFrame = frameCounter;
+        this.recordRepMap(plan.payload.repMapId, existing);
+        if (pinRefs) this.addRef(existing, frameCounter);
+        committedKeys.push(existing);
+        continue;
+      }
+      this.pool.upload(plan.vb!, plan.payload.vertices);
+      this.pool.upload(plan.ib!, plan.idxBytes!);
+      const protoKey = this.nextProtoKey++;
+      this.map.set(protoKey, {
+        protoKey,
+        repMapId: plan.payload.repMapId,
+        hashLo: plan.payload.hashLo >>> 0,
+        hashHi: plan.payload.hashHi >>> 0,
+        vb: plan.vb!,
+        ib: plan.ib!,
+        indexCount: plan.payload.indices.length,
+        triangles: Math.floor(plan.payload.indices.length / 3),
+        refCount: pinRefs ? 1 : 0,
+        lastUsedFrame: frameCounter,
+      });
+      this.hashToKey.set(hKey, protoKey);
+      this.recordRepMap(plan.payload.repMapId, protoKey);
+      committedKeys.push(protoKey);
+    }
+    for (const key of committedKeys) this.reclaimToHighWater(key);
+    return committedKeys;
+  }
+
   register(payload: UnboundedPrototypePayload, frameCounter: number): number | null {
-    const hKey = hashPairKey(payload.hashLo, payload.hashHi);
-    const existing = this.hashToKey.get(hKey);
-    if (existing !== undefined) {
-      const p = this.map.get(existing);
-      if (p) p.lastUsedFrame = frameCounter;
-      this.recordRepMap(payload.repMapId, existing);
-      return existing;
-    }
-
-    const idxBytes = new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength);
-    const vb = this.pool.allocate(payload.vertices.byteLength);
-    const ib = vb ? this.pool.allocate(idxBytes.byteLength) : null;
-    if (!vb || !ib) {
-      if (vb) this.pool.releaseUnused(vb);
-      const needed = pageRoundedBytes(payload.vertices.byteLength) + pageRoundedBytes(idxBytes.byteLength);
-      this.retireUnusedForBytes(needed);
-      return null;
-    }
-
-    this.pool.upload(vb, payload.vertices);
-    this.pool.upload(ib, idxBytes);
-    const protoKey = this.nextProtoKey++;
-    this.map.set(protoKey, {
-      protoKey,
-      repMapId: payload.repMapId,
-      hashLo: payload.hashLo >>> 0,
-      hashHi: payload.hashHi >>> 0,
-      vb,
-      ib,
-      indexCount: payload.indices.length,
-      triangles: Math.floor(payload.indices.length / 3),
-      refCount: 0,
-      lastUsedFrame: frameCounter,
-    });
-    this.hashToKey.set(hKey, protoKey);
-    this.recordRepMap(payload.repMapId, protoKey);
-    this.reclaimToHighWater(protoKey);
-    return protoKey;
+    const plan = this.planRegisterBatch([payload]);
+    if (!plan) return null;
+    const [key] = this.commitPlannedBatch(plan, frameCounter, false);
+    return key ?? null;
   }
 
   addRef(protoKey: number, frameCounter: number): void {

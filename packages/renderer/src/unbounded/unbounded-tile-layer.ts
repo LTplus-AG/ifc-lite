@@ -66,6 +66,7 @@ export interface UnboundedTileStats {
 }
 
 export class UnboundedTileLayer implements ExternalTileLayer {
+  readonly supportsStageSplit = true;
   private readonly device: GPUDevice;
   private readonly tilePool: UnboundedGpuPagePool;
   private readonly protoPool: UnboundedGpuPagePool;
@@ -146,49 +147,32 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   uploadTile(payload: UnboundedTilePayload): boolean {
     if (this.destroyed) return false;
-    if (payload.productIds.length !== payload.productColors.length) {
-      throw new RangeError(`uploadTile: productIds (${payload.productIds.length}) and productColors (${payload.productColors.length}) length mismatch`);
-    }
-    const pinnedProtoKeys: number[] = [];
-    for (const p of payload.prototypes) {
-      const key = this.protos.register(p, this.frameCounter);
-      if (key === null) {
-        for (const pk of pinnedProtoKeys) this.protos.releaseRef(pk);
-        return false;
-      }
-      this.protos.addRef(key, this.frameCounter);
-      pinnedProtoKeys.push(key);
-    }
-    try {
-      this.syncGpuVisibility(this.baseVis);
-      // Reserve & upload the replacement BEFORE evicting any existing tile with the same tileId.
-      const uploaded = uploadTileToGpu(payload, {
-        device: this.device,
-        tilePool: this.tilePool,
-        protos: this.protos,
-        vis: this.gpuVis,
-        visibilityVersion: this.gpuVisVersion,
-        frameCounter: this.frameCounter,
-        currentProductBytes: this.liveProductBytes + this.retiringProductBytes,
-        productBudgetBytes: this.productBudgetBytes,
-        requestEviction: (needPool, needProd, protectId) => {
-          while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
-          while (needProd > 0 && this.retiringProductBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }
-        },
-      });
-      if (!uploaded) return false;
+    this.syncGpuVisibility(this.baseVis);
+    // Validate payload, check product budget, and reserve ALL tile + prototype GPU slices
+    // atomically BEFORE any prototype registration, GPU write, or replacement eviction.
+    const uploaded = uploadTileToGpu(payload, {
+      device: this.device,
+      tilePool: this.tilePool,
+      protos: this.protos,
+      vis: this.gpuVis,
+      visibilityVersion: this.gpuVisVersion,
+      frameCounter: this.frameCounter,
+      currentProductBytes: this.liveProductBytes + this.retiringProductBytes,
+      productBudgetBytes: this.productBudgetBytes,
+      requestEviction: (needPool, needProd, protectId) => {
+        while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
+        while (needProd > 0 && this.retiringProductBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }
+      },
+    });
+    if (!uploaded) return false;
 
-      if (this.tiles.has(payload.tileId)) this.evictTile(payload.tileId);
-      this.liveProductBytes += uploaded.productBufferBytes;
-      for (const g of uploaded.tile.instancedGroups) this.protos.addRef(g.protoKey, this.frameCounter);
-      this.tiles.set(payload.tileId, uploaded.tile);
-      this.evictToHighWater(payload.tileId);
-      this.hlodBoxes.markDirty();
-      this.tileEpoch++;
-      return true;
-    } finally {
-      for (const pk of pinnedProtoKeys) this.protos.releaseRef(pk);
-    }
+    if (this.tiles.has(payload.tileId)) this.evictTile(payload.tileId);
+    this.liveProductBytes += uploaded.productBufferBytes;
+    this.tiles.set(payload.tileId, uploaded.tile);
+    this.evictToHighWater(payload.tileId);
+    this.hlodBoxes.markDirty();
+    this.tileEpoch++;
+    return true;
   }
 
   private evictToHighWater(protectTileId: number): void {

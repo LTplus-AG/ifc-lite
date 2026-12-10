@@ -18,6 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
+import type { ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
 const g = globalThis as Record<string, unknown>;
@@ -1283,9 +1284,30 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       fakePipeline as never, 'bgra8unorm', { width: 64, height: 48 } as HTMLCanvasElement,
       camera, frame, {}, {},
     );
+    assert.equal(layer.supportsStageSplit, true);
+    assert.equal(spliced.spliced, true);
     assert.equal(spliced.pass, resumedPass);
     assert.equal(spliced.drawCalls, 1, 'opaque stage draws only the opaque tile page');
     assert.deepEqual(events, ['native-opaque-end', 'external:opaque:resolve=false', 'native-transparent-resume']);
+
+    // A conforming layer that omits supportsStageSplit must NOT be spliced (avoids double-drawing on transparent native draws).
+    let stageIgnorerCalls = 0;
+    const stageIgnorerLayer: ExternalTileLayer = {
+      encode: () => { stageIgnorerCalls++; return { drawCalls: 1, triangles: 1 }; },
+      pick: async () => null,
+      getResidentGpuBytes: () => 0,
+      getTriangleCount: () => 1,
+      destroy: () => {},
+    };
+    const unspliced = spliceExternalOpaqueBeforeTransparent(
+      initialPass, stageIgnorerLayer, fake.device, encoder, colorView, colorAttachments,
+      { label: 'bound-pipe' } as unknown as GPURenderPipeline,
+      fakePipeline as never, 'bgra8unorm', { width: 64, height: 48 } as HTMLCanvasElement,
+      camera, frame, {}, {},
+    );
+    assert.equal(unspliced.spliced, false);
+    assert.equal(unspliced.pass, initialPass, 'non-stage-splitting layer must leave native pass untouched');
+    assert.equal(stageIgnorerCalls, 0, 'non-stage-splitting layer must not be invoked during opaque splice');
     assert.equal((resumedDesc as GPURenderPassDescriptor | null)?.depthStencilAttachment?.depthLoadOp, 'load');
     assert.deepEqual(resumedCalls, ['setPipeline', 'setBindGroup:1', 'setBindGroup:2', 'setBindGroup:3']);
     assert.ok(fake.passes[0]!.pipelines.includes('unbounded-flat-opaque'));
@@ -1605,5 +1627,79 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(await pendingMapIds, null);
     rb.cleanup();
     assert.equal(layer2.getResidentGpuBytes(), 0);
+  });
+
+  it('rejects malformed instance records / partial pages and never leaks prototypes on budget rejection (#13178)', () => {
+    const fake = createFakeGpuDevice();
+    // 1. Truncated 55-byte instance record, non-multiple 57-byte instance record,
+    //    and pages with indices-but-zero-vertices or vertices-but-zero-indices must all fail uploadTile().
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const baseInstTile = makeTilePayload(1, { instExpressIds: [101], protoRepMapId: 47, protoHash: [1, 1] });
+    assert.equal(layer.uploadTile({
+      ...baseInstTile,
+      instancedGroups: [{ ...baseInstTile.instancedGroups[0]!, instances: new Uint8Array(55) }],
+    }), false, 'truncated 55-byte instance record must fail uploadTile');
+    assert.equal(layer.hasTile(1), false);
+    assert.equal(layer.hasPrototypeHash(1, 1), false, 'failed truncated-instance upload must not register prototype');
+
+    assert.equal(layer.uploadTile({
+      ...baseInstTile,
+      instancedGroups: [{ ...baseInstTile.instancedGroups[0]!, instances: new Uint8Array(57) }],
+    }), false, 'non-multiple 57-byte instance buffer must fail uploadTile');
+
+    const baseFlat = makeTilePayload(2, { productIds: [201] });
+    assert.equal(layer.uploadTile({
+      ...baseFlat,
+      opaquePages: [{ vertices: new Uint8Array(0), indices: Uint16Array.from([0, 1, 2]), vertexCount: 3 }],
+    }), false, 'page with indices and zero vertex bytes must fail uploadTile');
+    assert.equal(layer.uploadTile({
+      ...baseFlat,
+      transparentPages: [{ vertices: new Uint8Array(60), indices: new Uint16Array(0), vertexCount: 3 }],
+    }), false, 'page with vertex bytes and zero indices must fail uploadTile');
+    assert.equal(layer.hasTile(2), false);
+    assert.equal(layer.getStats().protoCount, 0);
+    assert.equal(
+      fake.buffers.filter(
+        (b) => b.writes.length > 0 && (b.label.startsWith('unbounded-tiles') || b.label.startsWith('unbounded-protos') || b.label.startsWith('unbounded-prod-')),
+      ).length,
+      0,
+      'no tile/proto/product GPU writes on rejected payloads',
+    );
+    layer.destroy();
+
+    // 2. Product-budget rejection must happen BEFORE prototype registration / GPU upload (no leaked prototype bytes).
+    const fakeBudget = createFakeGpuDevice();
+    const tightProd = new UnboundedTileLayer(fakeBudget.device, {
+      tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES, productBudgetBytes: 1024,
+    });
+    const tooManyProducts = Array.from({ length: 128 }, (_, i) => i + 1); // 128 * 16 = 2048 B > 1024 B budget
+    const overBudgetTile = makeTilePayload(10, {
+      productIds: tooManyProducts, instExpressIds: [901], protoRepMapId: 88, protoHash: [88, 99],
+    });
+    assert.equal(tightProd.uploadTile(overBudgetTile), false, 'tile exceeding productBudgetBytes must return false');
+    assert.equal(tightProd.hasTile(10), false);
+    assert.equal(tightProd.hasPrototypeHash(88, 99), false, 'product-budget failure must not register prototype');
+    assert.equal(tightProd.getStats().protoCount, 0);
+    assert.equal(tightProd.getStats().tilePoolAllocatedBytes, 0);
+    assert.equal(
+      fakeBudget.buffers.filter((b) => b.label.startsWith('unbounded-protos')).length,
+      0,
+      'product-budget rejection must not allocate any prototype pool slab',
+    );
+    tightProd.destroy();
+
+    // 3. Tile-pool exhaustion must also leave prototypes unregistered and unallocated.
+    const fakePool = createFakeGpuDevice();
+    const tightPool = new UnboundedTileLayer(fakePool.device, {
+      tilePoolBytes: GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES,
+    });
+    const tooBigFlat = makeTilePayload(11, {
+      vertBytes: 2 * GPU_PAGE_BYTES, instExpressIds: [902], protoRepMapId: 89, protoHash: [89, 100],
+    });
+    assert.equal(tightPool.uploadTile(tooBigFlat), false);
+    assert.equal(tightPool.hasPrototypeHash(89, 100), false, 'tile-pool failure must not register prototype');
+    assert.equal(tightPool.getStats().protoCount, 0);
+    assert.equal(fakePool.buffers.filter((b) => b.label.startsWith('unbounded-protos')).length, 0);
+    tightPool.destroy();
   });
 });

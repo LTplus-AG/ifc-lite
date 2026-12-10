@@ -105,6 +105,12 @@ export interface ExternalPickRectPrePass {
 }
 
 export interface ExternalTileLayer {
+  /**
+   * Set to `true` when `encode()` honors `input.stage` (`'opaque'` vs `'transparent'`).
+   * Layers that omit this flag are invoked once per frame with `stage: 'all'` so layers
+   * that ignore `stage` are never double-drawn when native transparent geometry is present.
+   */
+  readonly supportsStageSplit?: boolean;
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved?: boolean };
   pick(input: ExternalTilePickInput): Promise<PickResult | null>;
   /**
@@ -172,7 +178,8 @@ export function spliceExternalOpaqueBeforeTransparent(
   colorView: GPUTextureView, colorAttachments: readonly GPURenderPassColorAttachment[], boundPipeline: GPURenderPipeline,
   pipeline: RenderPipeline, colorFormat: GPUTextureFormat, canvas: HTMLCanvasElement,
   camera: Camera, frame: RelativeToEyeFrame, clip: PickClipState, options: RenderOptions,
-): { pass: GPURenderPassEncoder; drawCalls: number } {
+): { pass: GPURenderPassEncoder; drawCalls: number; spliced: boolean } {
+  if (!layer.supportsStageSplit) return { pass, drawCalls: 0, spliced: false };
   pass.end();
   const drawCalls = encodeExternalTileLayer(
     layer, device, encoder, colorView, undefined, pipeline,
@@ -191,7 +198,7 @@ export function spliceExternalOpaqueBeforeTransparent(
   resumed.setPipeline(boundPipeline);
   resumed.setBindGroup(1, pipeline.getEnvironmentBindGroup());
   bindSectionExclusions(resumed, device, 2);
-  return { pass: resumed, drawCalls };
+  return { pass: resumed, drawCalls, spliced: true };
 }
 
 /**

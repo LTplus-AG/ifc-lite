@@ -226,6 +226,8 @@ export function subscribeGpuParametricDrain(
         const taken = takePendingGpuParametricBlobs();
         if (taken.length === 0) break;
         const genAtStart = gpuParametricGeneration();
+        // Pre-mark every taken blob in-flight so earlier zero-entity blobs never prune retention for later taken blobs.
+        for (const item of taken) markGpuParametricInFlight(item.modelId, 1, genAtStart, item.modelGeneration);
         const storeState = useViewerStore.getState();
         const liveModels = storeState.models;
         const waiting: PendingGpuParametricBlob[] = [];
@@ -235,6 +237,7 @@ export function subscribeGpuParametricDrain(
         for (const item of taken) {
           // Validate the blob's own captured model generation so mid-drain removal invalidates already-taken items.
           if (genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId)) {
+            markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
             continue;
           }
           const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
@@ -244,23 +247,22 @@ export function subscribeGpuParametricDrain(
             // keep waiting while the model is live OR while a load/stream is still active.
             if (liveModels.has(item.modelId) || storeState.loading || storeState.geometryStreamingActive) {
               waiting.push(item);
+            } else {
+              markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
             }
             continue;
           }
-          markGpuParametricInFlight(item.modelId, 1, genAtStart, item.modelGeneration);
           const adoptedIds: number[] = [];
           const failedIds: number[] = [];
           try {
-            // Do not inject exploded-view levelY prior to packing so far-world f32 bounds match Rust validation 1:1.
-            // Any active exploded lift is applied post-adoption per newly adopted batch via `translateGpuTessellatedBatchEntity`.
+            // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
             const buckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
             for (const bucket of buckets) {
               const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
               if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
               if (handles.length === 0) continue;
 
-              // Await all dispatched compute passes for this bucket together to avoid GPU pipeline stalls;
-              // capture rejected promises per handle so one failure never aborts subsequent blobs in `taken`.
+              // Await all handles together, capturing per-handle rejections so one failure never aborts later blobs.
               const errors = await Promise.all(
                 handles.map((h) =>
                   h.ready
@@ -280,23 +282,19 @@ export function subscribeGpuParametricDrain(
                 if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
                   if (!stale) {
                     if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
-                    const miss = handle.result.spans.length > 0 ? handle.result.spans.map((sp) => sp.entityId) : submitted;
-                    failedIds.push(...miss);
+                    failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
                   }
                   destroyHandle(handle);
                   continue;
                 }
                 try {
                   const batch = mod.createGpuTessellatedBatchedMesh(handle.result, {
-                    colorKey: bucket.colorKey,
-                    color: bucket.color,
-                    device,
-                    pipeline: activePipeline,
-                    modelIndex,
-                    dispatchHandle: handle,
+                    colorKey: bucket.colorKey, color: bucket.color, device, pipeline: activePipeline, modelIndex, dispatchHandle: handle,
                   });
                   scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
                   // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.
+                  const adoptedSet = new Set(batch.expressIds);
+                  for (const id of submitted) { if (!adoptedSet.has(id)) failedIds.push(id); }
                   const lifted = levelY && levelY.size > 0 ? new Set<number>() : null;
                   for (const id of batch.expressIds) {
                     adoptedIds.push(id);
@@ -309,7 +307,7 @@ export function subscribeGpuParametricDrain(
                   uploaded++;
                 } catch (err) {
                   console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
-                  for (const sp of handle.result.spans) failedIds.push(sp.entityId);
+                  failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
                   destroyHandle(handle);
                 }
               }
@@ -328,8 +326,9 @@ export function subscribeGpuParametricDrain(
           }
         }
 
-        if (waiting.length > 0 && genAtStart === gpuParametricGeneration()) {
-          requeueGpuParametricBlobs(waiting);
+        if (waiting.length > 0) {
+          if (genAtStart === gpuParametricGeneration()) requeueGpuParametricBlobs(waiting);
+          for (const item of waiting) markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
         }
         if (uploaded > 0) {
           const bounds = scene.getBounds();

@@ -544,4 +544,119 @@ describe('gpuParametricQueue', () => {
       'batch added during async GPU readback must fail closed instead of returning partial snapshot',
     );
   });
+
+  it('preserves retention across multi-blob takes and records partially omitted handle entities as failed', async (t) => {
+    const initial = useViewerStore.getState();
+    const prevBufferUsage = (globalThis as Record<string, unknown>).GPUBufferUsage;
+    (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 8, UNIFORM: 64 };
+    t.after(() => {
+      useViewerStore.setState(initial, true);
+      if (prevBufferUsage === undefined) delete (globalThis as Record<string, unknown>).GPUBufferUsage;
+      else (globalThis as Record<string, unknown>).GPUBufferUsage = prevBufferUsage;
+    });
+    discardGpuParametricBlobs();
+    useViewerStore.setState({ ...useViewerStore.getState(), ...fixtureModels(fixtureModel('m1')), loading: false });
+
+    const makeParamIfgp = (entityIds: readonly number[]): ArrayBuffer => {
+      const stride = 124 + 40;
+      const buf = new ArrayBuffer(12 + entityIds.length * stride);
+      const dv = new DataView(buf);
+      dv.setUint32(0, 0x5047_4649, true);
+      dv.setUint32(4, 1, true);
+      dv.setUint32(8, entityIds.length, true);
+      entityIds.forEach((id, idx) => {
+        const off = 12 + idx * stride;
+        dv.setUint32(off, 0, true);
+        dv.setUint32(off + 4, id, true);
+        dv.setFloat32(off + 8, 1, true); dv.setFloat32(off + 12, 1, true); dv.setFloat32(off + 16, 1, true); dv.setFloat32(off + 20, 1, true);
+        dv.setFloat64(off + 24, 1, true); dv.setFloat64(off + 64, 1, true); dv.setFloat64(off + 104, 1, true);
+        dv.setUint32(off + 120, 40, true);
+        dv.setUint32(off + 124, 0, true);
+        dv.setFloat32(off + 128, 2, true);
+        dv.setFloat32(off + 132, 1, true);
+        dv.setFloat32(off + 136, 1, true);
+      });
+      return buf;
+    };
+
+    // Blob 1 has 0 items; Blob 2 has entities 101 and 102, where GPU handle resolves only entity 101.
+    const emptyBlob = makeParamIfgp([]);
+    const twoItemBlob = makeParamIfgp([101, 102]);
+    const gen = gpuParametricGeneration();
+    enqueueGpuParametricBlobs('m1', [emptyBlob, twoItemBlob], gen);
+
+    const addedBatches: unknown[] = [];
+    const fakeDevice = {
+      limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 },
+      createBuffer: () => ({ destroy() {} }),
+      createBindGroup: () => ({}),
+      queue: { writeBuffer: () => {} },
+    };
+    const fakePipeline = {
+      getUniformBufferSize: () => 256,
+      getBindGroupLayout: () => ({}),
+    };
+    const partialTess = {
+      dispatchParametricExtrusions: () => ({
+        result: {
+          vertexBuffer: { size: 84, destroy() {} } as unknown as GPUBuffer,
+          indexBuffer: { size: 12, usage: 0x08, destroy() {} } as unknown as GPUBuffer,
+          vertexCount: 3,
+          indexCount: 3,
+          spans: [{
+            entityId: 101,
+            inputIndex: 0,
+            vertexOffset: 0,
+            vertexCount: 3,
+            indexOffset: 0,
+            indexCount: 3,
+            boundsMin: [0, 0, 0] as [number, number, number],
+            boundsMax: [1, 1, 1] as [number, number, number],
+          }],
+          fallbackIndices: [],
+          gpuTimeMs: null,
+          destroy() {},
+        },
+        fallbackBuffer: null,
+        ready: Promise.resolve(null),
+        gpuTimePromise: Promise.resolve(null),
+      }),
+    };
+    const params: MutableRefObject<GpuParametricDrainParams> = {
+      current: {
+        rendererRef: {
+          current: {
+            getGPUDevice: () => fakeDevice,
+            getPipeline: () => fakePipeline,
+            isGpuTessellationEnabled: () => true,
+            getGpuTessellator: () => Promise.resolve(partialTess),
+            getScene: () => ({
+              addGpuTessellatedBatch: (batch: unknown) => { addedBatches.push(batch); },
+              getBounds: () => null,
+            }),
+            requestRender: () => {},
+          } as unknown as Renderer,
+        },
+        isInitialized: true,
+        gpuRecoveryEpoch: 0,
+        modelIdToIndex: new Map([['m1', 0]]),
+        modelIdToOffset: new Map([['m1', 0]]),
+        cameraFittedRef: { current: false },
+        cameraSnapshotRef: { current: null },
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } } },
+        lastFitPolicyKindRef: { current: null },
+      },
+    };
+    const sched: MutableRefObject<(() => void) | null> = { current: null };
+    const dispose = subscribeGpuParametricDrain(params, sched);
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(addedBatches.length, 1, 'resolved span for entity 101 is adopted');
+    assert.equal(getGpuParametricEntityIds('m1')?.has(101), true);
+    assert.equal(hasRetainedGpuParametricBlobs('m1'), true, 'earlier zero-entity blob must not prune retention for subsequent taken blobs');
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1'])), 2, 'device-recovery replay preserves both blobs');
+    assert.equal(getGpuParametricFailedEntityIds('m1')?.has(102), true, 'submitted entity 102 omitted from resolved handle spans is recorded as failed');
+    assert.equal(getGpuParametricFailedEntityIds('m1')?.has(101), false);
+    dispose();
+  });
 });

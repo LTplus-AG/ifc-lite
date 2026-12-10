@@ -141,19 +141,35 @@ pub fn find_duplicates_sweep(
         }
     }
 
+    // Bottom-up iterative stable merge sort over precomputed sweep keys
+    // (avoids `slice::sort_by` driftsort monomorphization in WASM; exact JS stability).
+    let keys: Vec<f64> = aabbs.iter().map(|b| sweep_key(b.min[axis])).collect();
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&x, &y| {
-        let kx = sweep_key(aabbs[x].min[axis]);
-        let ky = sweep_key(aabbs[y].min[axis]);
-        if kx < ky {
-            std::cmp::Ordering::Less
-        } else if kx > ky {
-            std::cmp::Ordering::Greater
-        } else {
-            // Stable tie-break matches JS Array.prototype.sort
-            x.cmp(&y)
+    let mut tmp = vec![0usize; n];
+    let mut width = 1usize;
+    while width < n {
+        let mut left = 0usize;
+        while left < n {
+            let mid = (left + width).min(n);
+            let right = (left + width * 2).min(n);
+            let (mut i, mut j, mut dst) = (left, mid, left);
+            while i < mid && j < right {
+                if keys[order[i]] <= keys[order[j]] {
+                    tmp[dst] = order[i];
+                    i += 1;
+                } else {
+                    tmp[dst] = order[j];
+                    j += 1;
+                }
+                dst += 1;
+            }
+            while i < mid { tmp[dst] = order[i]; i += 1; dst += 1; }
+            while j < right { tmp[dst] = order[j]; j += 1; dst += 1; }
+            left = right;
         }
-    });
+        std::mem::swap(&mut order, &mut tmp);
+        width <<= 1;
+    }
 
     let mut active: Vec<usize> = Vec::new();
     let mut out: Vec<DuplicateCandidate> = Vec::new();

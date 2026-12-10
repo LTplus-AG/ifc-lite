@@ -114,7 +114,7 @@ impl Bvh {
         let mut nodes = Vec::with_capacity(items.len().saturating_mul(2).saturating_sub(1));
         if !items.is_empty() {
             let bounds: Vec<Aabb> = items.iter().map(|&(_, b)| b).collect();
-            let mut indices: Vec<usize> = (0..items.len()).collect();
+            let mut indices: Vec<u32> = (0..items.len() as u32).collect();
             build_node(&mut indices, &bounds, items, &mut nodes);
         }
         Self { nodes }
@@ -227,86 +227,153 @@ impl Bvh {
     }
 }
 
+#[cfg(test)]
 fn compute_bounds(indices: &[usize], bounds: &[Aabb]) -> Aabb {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for &idx in indices {
         let b = &bounds[idx];
         for axis in 0..3 {
-            if b.min[axis] < min[axis] {
-                min[axis] = b.min[axis];
-            }
-            if b.max[axis] > max[axis] {
-                max[axis] = b.max[axis];
-            }
+            if b.min[axis] < min[axis] { min[axis] = b.min[axis]; }
+            if b.max[axis] > max[axis] { max[axis] = b.max[axis]; }
         }
     }
     Aabb::new(min, max)
 }
 
-/// Port of `compareCenters` in `packages/spatial/src/bvh.ts`: centre along
-/// `axis` ascending, a NaN centre after every number, then the item index.
-/// That is a total order, so `sort_by` cannot panic on the NaN centres a
-/// NaN-vertex triangle produces (#5220, #7674). `<`/`>` rather than
-/// `total_cmp`, because TS treats `-0` and `+0` as equal and lets the index
-/// decide. The index tie-break also makes each child's order independent of
-/// the parent's sort, which is how the TS quickselect sees it.
-fn compare_centers(bounds: &[Aabb], a: usize, b: usize, axis: usize) -> std::cmp::Ordering {
+fn compute_bounds_u32(indices: &[u32], bounds: &[Aabb]) -> Aabb {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for &idx in indices {
+        let b = &bounds[idx as usize];
+        for axis in 0..3 {
+            if b.min[axis] < min[axis] { min[axis] = b.min[axis]; }
+            if b.max[axis] > max[axis] { max[axis] = b.max[axis]; }
+        }
+    }
+    Aabb::new(min, max)
+}
+
+/// Source of element/triangle AABB centers for non-generic BVH median selection.
+pub(crate) enum CenterSource<'a> {
+    F64(&'a [Aabb], usize),
+    F32(&'a [[f32; 6]], usize),
+}
+
+#[inline]
+fn cmp_center(src: &CenterSource<'_>, a: u32, b: u32) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let ca = (bounds[a].min[axis] + bounds[a].max[axis]) / 2.0;
-    let cb = (bounds[b].min[axis] + bounds[b].max[axis]) / 2.0;
+    let (ca, cb) = match *src {
+        CenterSource::F64(bounds, axis) => {
+            let ba = &bounds[a as usize];
+            let bb = &bounds[b as usize];
+            ((ba.min[axis] + ba.max[axis]) / 2.0, (bb.min[axis] + bb.max[axis]) / 2.0)
+        }
+        CenterSource::F32(boxes, axis) => {
+            let ba = &boxes[a as usize];
+            let bb = &boxes[b as usize];
+            ((ba[axis] as f64 + ba[axis + 3] as f64) / 2.0, (bb[axis] as f64 + bb[axis + 3] as f64) / 2.0)
+        }
+    };
     if ca < cb {
         Ordering::Less
     } else if ca > cb {
         Ordering::Greater
     } else if ca.is_nan() != cb.is_nan() {
-        if ca.is_nan() {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        }
+        if ca.is_nan() { Ordering::Greater } else { Ordering::Less }
     } else {
         a.cmp(&b)
     }
 }
 
+#[cfg(test)]
+fn compare_centers(bounds: &[Aabb], a: usize, b: usize, axis: usize) -> std::cmp::Ordering {
+    cmp_center(&CenterSource::F64(bounds, axis), a as u32, b as u32)
+}
+
+fn heapsort_by_center(s: &mut [u32], src: &CenterSource<'_>) {
+    let n = s.len();
+    let sift = |s: &mut [u32], mut root: usize, end: usize| {
+        loop {
+            let mut child = root * 2 + 1;
+            if child >= end { break; }
+            if child + 1 < end && cmp_center(src, s[child], s[child + 1]) == std::cmp::Ordering::Less {
+                child += 1;
+            }
+            if cmp_center(src, s[root], s[child]) == std::cmp::Ordering::Less {
+                s.swap(root, child);
+                root = child;
+            } else {
+                break;
+            }
+        }
+    };
+    for start in (0..n / 2).rev() { sift(s, start, n); }
+    for end in (1..n).rev() { s.swap(0, end); sift(s, 0, end); }
+}
+
+/// Non-generic median-of-3 quickselect with heapsort fallback using the exact
+/// TS `compareCenters` total order (#7674). Replaces `select_nth_unstable_by`
+/// so WASM avoids monomorphizing `ipnsort`/`smallsort` per BVH type.
+pub(crate) fn select_nth_by_center(slice: &mut [u32], k: usize, src: CenterSource<'_>) {
+    use std::cmp::Ordering;
+    let mut lo = 0usize;
+    let mut hi = slice.len();
+    let mut budget = (slice.len().max(2).ilog2() as usize) * 4 + 16;
+    while hi - lo > 16 {
+        if budget == 0 {
+            heapsort_by_center(&mut slice[lo..hi], &src);
+            return;
+        }
+        budget -= 1;
+        let mid = lo + (hi - lo) / 2;
+        if cmp_center(&src, slice[mid], slice[lo]) == Ordering::Less { slice.swap(lo, mid); }
+        if cmp_center(&src, slice[hi - 1], slice[mid]) == Ordering::Less { slice.swap(mid, hi - 1); }
+        if cmp_center(&src, slice[mid], slice[lo]) == Ordering::Less { slice.swap(lo, mid); }
+        let pivot = slice[mid];
+        slice.swap(mid, hi - 1);
+        let mut store = lo;
+        for i in lo..hi - 1 {
+            if cmp_center(&src, slice[i], pivot) == Ordering::Less {
+                slice.swap(i, store);
+                store += 1;
+            }
+        }
+        slice.swap(store, hi - 1);
+        if k == store { return; }
+        if k < store { hi = store; } else { lo = store + 1; }
+    }
+    for i in lo + 1..hi {
+        let mut j = i;
+        while j > lo && cmp_center(&src, slice[j], slice[j - 1]) == Ordering::Less {
+            slice.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
 fn build_node(
-    indices: &mut [usize],
+    indices: &mut [u32],
     bounds: &[Aabb],
     items: &[(u32, Aabb)],
     nodes: &mut Vec<Node>,
 ) -> u32 {
     let me = nodes.len() as u32;
     if indices.len() == 1 {
-        let (id, b) = items[indices[0]];
-        nodes.push(Node {
-            bounds: b,
-            right_or_item: id,
-            is_leaf: true,
-        });
+        let (id, b) = items[indices[0] as usize];
+        nodes.push(Node { bounds: b, right_or_item: id, is_leaf: true });
         return me;
     }
-    let node_bounds = compute_bounds(indices, bounds);
+    let node_bounds = compute_bounds_u32(indices, bounds);
     let extent = [
         node_bounds.max[0] - node_bounds.min[0],
         node_bounds.max[1] - node_bounds.min[1],
         node_bounds.max[2] - node_bounds.min[2],
     ];
-    let axis = if extent[0] > extent[1] && extent[0] > extent[2] {
-        0
-    } else if extent[1] > extent[2] {
-        1
-    } else {
-        2
-    };
-    // Median by selection, with the TS `compareCenters` total order (#7674).
+    let axis = if extent[0] > extent[1] && extent[0] > extent[2] { 0 } else if extent[1] > extent[2] { 1 } else { 2 };
     let mid = indices.len() / 2;
-    indices.select_nth_unstable_by(mid, |&a, &b| compare_centers(bounds, a, b, axis));
-    nodes.push(Node {
-        bounds: node_bounds,
-        right_or_item: 0,
-        is_leaf: false,
-    });
+    select_nth_by_center(indices, mid, CenterSource::F64(bounds, axis));
+    nodes.push(Node { bounds: node_bounds, right_or_item: 0, is_leaf: false });
     let (l, r) = indices.split_at_mut(mid);
     let left = build_node(l, bounds, items, nodes);
     debug_assert_eq!(left, me + 1);

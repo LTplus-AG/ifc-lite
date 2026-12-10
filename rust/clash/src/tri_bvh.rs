@@ -14,7 +14,7 @@
 //! guarantees bit-identical splits and ordered AABB/ray hit lists vs [`Bvh`].
 
 use crate::aabb::Aabb;
-use crate::bvh::ray_intersects_aabb;
+use crate::bvh::{ray_intersects_aabb, select_nth_by_center, CenterSource};
 use crate::vec3::Vec3;
 
 const LEAF_BIT: u32 = 1 << 31;
@@ -167,33 +167,6 @@ fn compute_bounds_f32(indices: &[u32], tri_boxes: &[[f32; 6]]) -> ([f32; 3], [f3
     (min, max)
 }
 
-#[inline]
-fn compare_centers_f32(
-    tri_boxes: &[[f32; 6]],
-    a: u32,
-    b: u32,
-    axis: usize,
-) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let ba = &tri_boxes[a as usize];
-    let bb = &tri_boxes[b as usize];
-    let ca = (ba[axis] as f64 + ba[axis + 3] as f64) / 2.0;
-    let cb = (bb[axis] as f64 + bb[axis + 3] as f64) / 2.0;
-    if ca < cb {
-        Ordering::Less
-    } else if ca > cb {
-        Ordering::Greater
-    } else if ca.is_nan() != cb.is_nan() {
-        if ca.is_nan() {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        }
-    } else {
-        a.cmp(&b)
-    }
-}
-
 fn build_tri_node(indices: &mut [u32], tri_boxes: &[[f32; 6]], nodes: &mut Vec<TriNode>) -> u32 {
     let me = nodes.len() as u32;
     if indices.len() == 1 {
@@ -220,7 +193,7 @@ fn build_tri_node(indices: &mut [u32], tri_boxes: &[[f32; 6]], nodes: &mut Vec<T
         2
     };
     let mid = indices.len() / 2;
-    indices.select_nth_unstable_by(mid, |&a, &b| compare_centers_f32(tri_boxes, a, b, axis));
+    select_nth_by_center(indices, mid, CenterSource::F32(tri_boxes, axis));
     nodes.push(TriNode {
         min,
         max,

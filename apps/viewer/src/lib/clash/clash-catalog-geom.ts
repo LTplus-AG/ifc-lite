@@ -269,11 +269,6 @@ export function createCompactRuleCoverage(
         };
         add(groupA);
         if (groupB) add(groupB);
-        list.sort((a, b) =>
-          (a.model < b.model ? -1 : a.model > b.model ? 1 : 0) ||
-          (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) ||
-          a.ref - b.ref,
-        );
         cachedElements = list;
       }
       return cachedElements;
@@ -283,15 +278,21 @@ export function createCompactRuleCoverage(
   return cov;
 }
 
-const ESC_RE = /[\\%\s]/g;
-const escPairPart = (s: string) =>
-  s.replace(ESC_RE, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`);
-
-/** Canonical clash pair key for catalog index `i` (disambiguating repeated GlobalIds). */
+/** Exact match to `@ifc-lite/clash/src/object-identity.ts::clashObjectIdentity().pairKey`. */
 export function pairKeyForCatalog(catalog: ClashCatalog, i: number): string {
   const mSlot = catalog.modelIdx[i];
   const model = catalog.modelIds[mSlot];
   const key = catalog.keys[i];
-  const ambig = catalog.ambiguousModelKeys.has(`${mSlot}\0${key}`);
-  return ambig ? `${escPairPart(model)}:${escPairPart(key)}#${catalog.refs[i]}` : `${escPairPart(model)}:${escPairPart(key)}`;
+  const repeated = catalog.ambiguousModelKeys.has(`${mSlot}\0${key}`);
+  return repeated || model.startsWith('@') || /\s/.test(model) || key.startsWith('@') || /\s/.test(key)
+    ? `@${JSON.stringify([model, key, repeated ? catalog.refs[i] : null])}`
+    : `${model} ${key}`;
+}
+
+/** Exact match to `@ifc-lite/clash/src/object-identity.ts::clashPairId`. */
+export function catalogClashPairId(rule: string, a: string, b: string): string {
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  return rule.startsWith('@') || /\s/.test(rule) || lo.startsWith('@') || hi.startsWith('@')
+    ? `@${JSON.stringify([rule, lo, hi])}`
+    : `${rule} ${lo} ${hi}`;
 }

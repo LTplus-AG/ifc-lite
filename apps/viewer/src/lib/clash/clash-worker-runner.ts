@@ -17,7 +17,6 @@
 
 import {
   clashMemberSet,
-  clashPairId,
   DEFAULT_CLASH_SETTINGS,
   inClashSet,
   inferClashSeverity,
@@ -33,6 +32,7 @@ import {
 } from '@ifc-lite/clash';
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import {
+  catalogClashPairId,
   catalogElementRef,
   createCompactRuleCoverage,
   pairKeyForCatalog,
@@ -96,7 +96,7 @@ function reducePageFindings(
 ): void {
   pageFindings.sort((x, y) => x.origIdx - y.origIdx);
   for (const f of pageFindings) {
-    const id = clashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
+    const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
     const existing = seen.get(id);
     if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
     const refA = catalogElementRef(catalog, f.a);

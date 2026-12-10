@@ -16,7 +16,6 @@
  */
 
 import {
-  clashPairId,
   DUPLICATES_RULE,
   summarizeClashes,
   type AABB,
@@ -28,6 +27,7 @@ import {
 } from '@ifc-lite/clash';
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import {
+  catalogClashPairId,
   catalogElementRef,
   computeExactElementAabb,
   createCompactRuleCoverage,
@@ -240,7 +240,7 @@ export async function runDuplicatesWithWorkers(opts: {
 
     if (exact) exact = sameShape(signatureOf(i), signatureOf(j));
     const severity: ClashSeverity = exact ? 'major' : 'minor';
-    const id = clashPairId(DUPLICATES_RULE.id, pairKeyForCatalog(catalog, i), pairKeyForCatalog(catalog, j));
+    const id = catalogClashPairId(DUPLICATES_RULE.id, pairKeyForCatalog(catalog, i), pairKeyForCatalog(catalog, j));
 
     const existing = seen.get(id);
     if (existing !== undefined) {

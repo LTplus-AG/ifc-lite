@@ -12,7 +12,7 @@
  */
 
 import { IfcParser } from '@ifc-lite/parser';
-import { createBimContext } from '@ifc-lite/sdk';
+import { createBimContext, type EntityRef } from '@ifc-lite/sdk';
 import { HeadlessLikeBackend, ToolErrorCode, ToolExecutionError, firstNonBlank } from '@ifc-lite/mcp/browser';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { CATALOG } from './data';

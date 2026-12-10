@@ -312,7 +312,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     cleanup();
 
     useViewerStore.setState({ anonymizedExportRequested: true });
-    render(<AnonymizedExportDialog surface="context-menu" />);
+    render(<AnonymizedExportDialog surface="context_menu" />);
     assert.equal(document.querySelector('[data-export-dialog-shell]'), null, 'host AnonymizedExportDialog refuses to open while streaming');
     cleanup();
 
@@ -340,11 +340,11 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
 
     const exportAdapter = createExportAdapter(useViewerStore);
     const streamedRef = [{ modelId: streamed.id, expressId: 10 }];
-    assert.throws(() => exportAdapter.ifc(null, {}), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.ifc(undefined, {}), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.ifc(streamedRef, {}), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.csv(streamedRef, { columns: ['Name'] }), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.json(streamedRef, ['Name']), /read-only streaming mode/i);
-    assert.throws(() => exportAdapter.download('data', 'out.txt'), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.download('data', 'out.txt', 'text/plain'), /read-only streaming mode/i);
 
     const normal = fixtureModel('normal-mixed', { entities: [{ expressId: 20, type: 'IfcWall', name: 'NormalWall' }] });
     useViewerStore.setState({
@@ -355,7 +355,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.throws(() => exportAdapter.ifc(normalRef, {}), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.csv(normalRef, { columns: ['Name'] }), /read-only streaming mode/i);
     assert.throws(() => exportAdapter.json(normalRef, ['Name']), /read-only streaming mode/i);
-    assert.throws(() => exportAdapter.download('data', 'out.txt'), /read-only streaming mode/i);
+    assert.throws(() => exportAdapter.download('data', 'out.txt', 'text/plain'), /read-only streaming mode/i);
   });
 
   it('refuses clash detection on unbounded streaming models', async () => {

@@ -177,12 +177,22 @@ impl UnboundedStreamScannerCore {
             IfcType::IfcRepresentationMap => { out.push(COL_REP_MAP_IDS, id); return; }
             IfcType::IfcMappedItem => { if let Some(rm) = parse_ref_at(body, 0) { self.maps[M_MAPPED_ITEMS].insert(id, rm); } return; }
             IfcType::IfcShapeRepresentation => {
-                if is_body_shape_rep(body) {
-                    self.capture_ref_list(id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS);
+                if is_body_shape_rep(body)
+                    && self.capture_ref_list(id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS)
+                    && !record_truncated
+                {
+                    out.truncated_record_count += 1;
                 }
                 return;
             }
-            IfcType::IfcProductDefinitionShape => { self.capture_ref_list(id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS); return; }
+            IfcType::IfcProductDefinitionShape => {
+                if self.capture_ref_list(id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS)
+                    && !record_truncated
+                {
+                    out.truncated_record_count += 1;
+                }
+                return;
+            }
             IfcType::IfcUnitAssignment => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
             _ => {}
         }
@@ -228,9 +238,10 @@ impl UnboundedStreamScannerCore {
     }
 
         #[inline(never)]
-    fn capture_ref_list(&mut self, id: u32, slot: usize, limit: usize, map: usize, pairs: usize, items: usize) {
+    fn capture_ref_list(&mut self, id: u32, slot: usize, limit: usize, map: usize, pairs: usize, items: usize) -> bool {
         let mut refs = std::mem::take(&mut self.vecs[V_SCRATCH_REFS]);
         parse_ref_list_at(&self.rec_body, slot, &mut refs);
+        let truncated = refs.len() > limit;
         let take = refs.len().min(limit);
         if take > 0 {
             let s = self.vecs[items].len() as u32;
@@ -238,6 +249,7 @@ impl UnboundedStreamScannerCore {
             self.put_pair(map, pairs, id, s, self.vecs[items].len() as u32);
         }
         self.vecs[V_SCRATCH_REFS] = refs;
+        truncated
     }
 
         #[inline(never)]

@@ -528,4 +528,22 @@ fn handles_comments_in_attrs_2d_placements_refused_refs_ifc4_defsets_and_edge_ca
     let out_cap = s_cap.process_chunk_internal(many_storeys.as_bytes(), 0, true);
     assert_eq!(out_cap.col(COL_SPATIAL_NODE_IDS).len(), 16_384);
     assert_eq!(out_cap.truncated_record_count, 2, "two spatial nodes omitted past MAX_SPATIAL_NODES must report truncation");
+
+    // 11. IfcShapeRepresentation with >64 items (65th is IfcMappedItem) and IfcProductDefinitionShape with >32 reps must increment truncated_record_count.
+    let items_65 = (100..165u32).map(|n| format!("#{n}")).collect::<Vec<_>>().join(",");
+    let reps_33 = (200..233u32).map(|n| format!("#{n}")).collect::<Vec<_>>().join(",");
+    let ifc_rep_cap = format!(
+        "DATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+         #3=IFCLOCALPLACEMENT($,#2);\n\
+         #20=IFCREPRESENTATIONMAP(#2,#21);\n\
+         #164=IFCMAPPEDITEM(#20,#25);\n\
+         #300=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',({items_65}));\n\
+         #301=IFCPRODUCTDEFINITIONSHAPE($,$,({reps_33}));\n\
+         ENDSEC;\n"
+    );
+    let mut s_rep = UnboundedStreamScanner::new(false);
+    let out_rep = s_rep.process_chunk_internal(ifc_rep_cap.as_bytes(), 0, true);
+    assert_eq!(out_rep.truncated_record_count, 2, "capped IfcShapeRepresentation (>64) and IfcProductDefinitionShape (>32) must report truncation");
 }

@@ -1,0 +1,338 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { IfcTypeEnum } from '@ifc-lite/data';
+import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
+import { fnv1a64Ascii, SortedGuidTable } from './sorted-guid-table.js';
+import {
+  deserializeBlocksFromBuffer,
+  EntityBlockIndex,
+  serializeBlocksToBuffer,
+} from './entity-block-index.js';
+import { SegmentedTileCacheRing } from './tile-cache-ring.js';
+import {
+  decodeTilePayload,
+  deserializeTilesMeta,
+  encodeTilePayload,
+  serializeTilesMeta,
+} from './tile-codec.js';
+import {
+  checkUnboundedStorageSupport,
+  estimateRequiredOpfsBytes,
+} from './opfs-quota-guard.js';
+import {
+  buildSpatialHierarchyFacade,
+  deserializeSpatialTree,
+  serializeSpatialTree,
+  SPATIAL_BUILDING,
+  SPATIAL_PROJECT,
+  SPATIAL_SITE,
+  SPATIAL_STOREY,
+  UnboundedSpatialTreeBuilder,
+} from './unbounded-spatial-tree.js';
+
+class MemSyncHandle implements SyncAccessHandleLike {
+  private buf = new Uint8Array(0);
+  getSize(): number { return this.buf.byteLength; }
+  read(target: ArrayBuffer | ArrayBufferView, options?: { at?: number }): number {
+    const at = options?.at ?? 0;
+    const dst = target instanceof ArrayBuffer
+      ? new Uint8Array(target)
+      : new Uint8Array(target.buffer, target.byteOffset, target.byteLength);
+    const avail = Math.max(0, Math.min(dst.byteLength, this.buf.byteLength - at));
+    if (avail > 0) dst.set(this.buf.subarray(at, at + avail), 0);
+    return avail;
+  }
+  write(src: ArrayBuffer | ArrayBufferView, options?: { at?: number }): number {
+    const at = options?.at ?? 0;
+    const bytes = src instanceof ArrayBuffer
+      ? new Uint8Array(src)
+      : new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+    const end = at + bytes.byteLength;
+    if (end > this.buf.byteLength) {
+      const next = new Uint8Array(end);
+      next.set(this.buf, 0);
+      this.buf = next;
+    }
+    this.buf.set(bytes, at);
+    return bytes.byteLength;
+  }
+  truncate(newSize: number): void {
+    this.buf = this.buf.slice(0, newSize);
+  }
+  flush(): void { /* no-op */ }
+  close(): void { /* no-op */ }
+}
+
+describe('unbounded external storage primitives', () => {
+  it('SortedU32PairTable merges runs, answers boundary-spanning keys, and rejects corrupt SSTs', () => {
+    const tmp = new MemSyncHandle();
+    const sst = new MemSyncHandle();
+    const table = new SortedU32PairTable(tmp, sst, 16 * 1024);
+    const expected = new Map<number, number[]>();
+    const keys: number[] = [];
+    const vals: number[] = [];
+    for (let i = 0; i < 12_000; i++) {
+      const k = ((i * 2654435761) >>> 0) % 700 + 1;
+      const v = i + 100;
+      keys.push(k);
+      vals.push(v);
+      const list = expected.get(k) ?? [];
+      list.push(v);
+      expected.set(k, list);
+    }
+    table.appendBatch(Uint32Array.from(keys), Uint32Array.from(vals));
+    table.finalize();
+
+    assert.equal(table.recordCount, 12_000);
+    assert.ok(table.fenceKeys.length >= 2);
+    for (const testKey of [1, 42, 350, 699, 700, 99999]) {
+      const got = Array.from(table.lookupOne(testKey)).sort((a, b) => a - b);
+      const want = (expected.get(testKey) ?? []).slice().sort((a, b) => a - b);
+      assert.deepEqual(got, want);
+    }
+
+    const queryKeys = Uint32Array.from([5, 19, 100, 500, 700]);
+    const batch = table.lookupSortedKeys(queryKeys);
+    const byKey = new Map<number, number[]>();
+    for (let i = 0; i < batch.keys.length; i++) {
+      const k = batch.keys[i]!;
+      const arr = byKey.get(k) ?? [];
+      arr.push(batch.vals[i]!);
+      byKey.set(k, arr);
+    }
+    for (const qk of queryKeys) {
+      assert.deepEqual(
+        (byKey.get(qk) ?? []).sort((a, b) => a - b),
+        (expected.get(qk) ?? []).slice().sort((a, b) => a - b),
+      );
+    }
+
+    // Key 50 straddles exact 64 KiB page boundaries (ends page 0, fills page 1, starts page 2).
+    const tmp2 = new MemSyncHandle();
+    const sst2 = new MemSyncHandle();
+    const boundary = new SortedU32PairTable(tmp2, sst2, 64 * 1024);
+    const bKeys = new Uint32Array(8190 + 8202);
+    const bVals = new Uint32Array(8190 + 8202);
+    for (let i = 0; i < 8190; i++) { bKeys[i] = 1; bVals[i] = i + 1; }
+    for (let i = 0; i < 8202; i++) { bKeys[8190 + i] = 50; bVals[8190 + i] = i + 1; }
+    boundary.appendBatch(bKeys, bVals);
+    boundary.finalize();
+    assert.equal(boundary.lookupOne(50).length, 8202, 'lookupOne must return matches straddling page 0 -> page 1 -> page 2');
+    assert.equal(boundary.lookupSortedKeys(Uint32Array.from([50])).vals.length, 8202);
+
+    // Corrupt truncated SST must throw on loadExisting instead of reading zeroed garbage.
+    const shortSst = new MemSyncHandle();
+    const reader = new SortedU32PairTable(null, shortSst);
+    assert.throws(() => reader.loadExisting(10, Uint32Array.from([1])), /corrupt SST/);
+  });
+
+  it('SortedGuidTable hashes, deduplicates, and resolves 64-bit GUID keys across page boundaries', () => {
+    const tmp = new MemSyncHandle();
+    const sst = new MemSyncHandle();
+    const table = new SortedGuidTable(tmp, sst, 16 * 1024);
+    const hi: number[] = [];
+    const lo: number[] = [];
+    const ids: number[] = [];
+    for (let i = 0; i < 8000; i++) {
+      const guid = `2O2Fr$t4X7Zf8NOew3${String(i).padStart(4, '0')}`;
+      const h = fnv1a64Ascii(guid);
+      hi.push(h.hi); lo.push(h.lo); ids.push(i + 10);
+    }
+    // Append duplicate entry to verify deduplication.
+    hi.push(hi[0]!); lo.push(lo[0]!); ids.push(ids[0]!);
+    table.appendBatch(Uint32Array.from(lo), Uint32Array.from(hi), Uint32Array.from(ids));
+    table.finalize();
+
+    assert.equal(table.recordCount, 8000);
+    assert.ok(table.fences.hi.length >= 2);
+    const target = '2O2Fr$t4X7Zf8NOew31234';
+    const th = fnv1a64Ascii(target);
+    assert.deepEqual(Array.from(table.lookupCandidates(th.hi, th.lo)), [1244]);
+    const missing = fnv1a64Ascii('0000000000000000000000');
+    assert.deepEqual(Array.from(table.lookupCandidates(missing.hi, missing.lo)), []);
+  });
+
+  it('EntityBlockIndex handles >50 GiB offsets, non-monotonic runs, coalescing, and corrupt buffers', () => {
+    const idx = new EntityBlockIndex();
+    const offset50GiB = 50 * 1024 * 1024 * 1024;
+    const lo = (v: number) => (v % 0x100000000) >>> 0;
+    const hi = (v: number) => Math.floor(v / 0x100000000) >>> 0;
+    idx.appendBatch(
+      Uint32Array.from([1, 50_000_000, 1001]),
+      Uint32Array.from([1000, 50_000_002, 2000]),
+      Uint32Array.from([lo(0), lo(offset50GiB), lo(offset50GiB + 512)]),
+      Uint32Array.from([hi(0), hi(offset50GiB), hi(offset50GiB + 512)]),
+      Uint32Array.from([200_000, 512, 200_000]),
+    );
+    idx.finalize();
+
+    const roundtrip = EntityBlockIndex.fromSerialized(
+      deserializeBlocksFromBuffer(serializeBlocksToBuffer(idx.serialize()))!,
+    );
+    assert.equal(roundtrip.findSpansForId(500)[0]?.start, 0);
+    assert.equal(roundtrip.findSpansForId(50_000_001)[0]?.start, offset50GiB);
+    assert.equal(roundtrip.findSpansForId(1500)[0]?.start, offset50GiB + 512);
+    assert.equal(roundtrip.findSpansForId(999_999).length, 0);
+
+    // Adjacent spans at >50 GiB coalesce cleanly without losing upper 32 offset bits.
+    const coalesced = roundtrip.coalesceSpansForSortedIds(Uint32Array.from([1500, 50_000_001]));
+    assert.equal(coalesced.length, 1);
+    assert.equal(coalesced[0]!.start, offset50GiB);
+    assert.equal(coalesced[0]!.byteLength, 200_512);
+
+    assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
+  });
+
+  it('SegmentedTileCacheRing rotates across 3 segments and filters corrupt restore entries', () => {
+    const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const ring = new SegmentedTileCacheRing(segs, 64);
+    for (let i = 0; i < 6; i++) {
+      const data = new Uint8Array(40);
+      data.fill(i + 1);
+      ring.write(i, data.buffer);
+    }
+    assert.equal(ring.has(0), false);
+    assert.equal(ring.has(5), true);
+    const got = ring.read(5);
+    assert.ok(got);
+    assert.equal(new Uint8Array(got)[0], 6);
+
+    const state = ring.serialize();
+    state.entries.push([999, 0, -4, 16], [998, 0, 0, 0], [997, 99, 0, 10]);
+    const restored = new SegmentedTileCacheRing(segs, 64);
+    restored.restore(state);
+    assert.equal(restored.has(999), false);
+    assert.equal(restored.has(998), false);
+    assert.equal(restored.has(997), false);
+    assert.equal(restored.has(5), true);
+  });
+
+  it('tile-codec roundtrips metadata/payloads and safely returns null on truncated blobs', () => {
+    const metas = [{
+      tileId: 7, min: [-10, 0, -5] as [number, number, number], max: [20, 30, 15] as [number, number, number],
+      productCount: 42, rgba8: 0xff112233, sampleProductId: 999999,
+    }];
+    assert.deepEqual(deserializeTilesMeta(serializeTilesMeta(metas)), metas);
+
+    const payload = {
+      tileId: 7,
+      originYup: [10, 20, 30] as [number, number, number],
+      boundsMin: [0, 0, 0] as [number, number, number],
+      boundsMax: [5, 5, 5] as [number, number, number],
+      productIds: Uint32Array.from([101, 202]),
+      productColors: Uint32Array.from([0xff8899aa, 0xff112233]),
+      opaquePages: [{ vertices: new Uint8Array(40), indices: Uint16Array.from([0, 1, 2]), vertexCount: 2 }],
+      transparentPages: [],
+      prototypes: [{
+        repMapId: 77, hashLo: 0x11223344, hashHi: 0x55667788,
+        vertices: new Uint8Array(32), indices: Uint32Array.from([0, 1, 2]),
+        localBounds: Float32Array.from([0, 0, 0, 1, 1, 1]),
+      }],
+      instancedGroups: [{ repMapId: 77, protoKey: 0x11223344, instances: new Uint8Array(56) }],
+      flatTriangles: 1,
+      instanceCount: 1,
+    };
+    const encoded = encodeTilePayload(payload);
+    const decoded = decodeTilePayload(encoded);
+    assert.ok(decoded);
+    assert.equal(decoded.tileId, 7);
+    assert.deepEqual(Array.from(decoded.productIds), [101, 202]);
+    assert.equal(decoded.prototypes[0]?.hashLo, 0x11223344);
+    assert.equal(decoded.instancedGroups[0]?.instances.byteLength, 56);
+
+    // Truncated blobs at any byte boundary must return null instead of throwing RangeError.
+    for (const cut of [0, 16, 108, encoded.byteLength - 12, encoded.byteLength - 1]) {
+      assert.equal(decodeTilePayload(encoded.slice(0, cut)), null, `cut at ${cut} bytes must return null`);
+    }
+  });
+
+  it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {
+    const GiB = 1024 ** 3;
+    const MiB = 1024 ** 2;
+    assert.equal(estimateRequiredOpfsBytes(2 * GiB), 512 * MiB);
+    assert.equal(estimateRequiredOpfsBytes(100 * GiB), 8 * GiB);
+
+    const noOpfs = await checkUnboundedStorageSupport(4 * GiB, {
+      hasOpfsDirectory: () => false,
+      estimateStorage: async () => ({ quota: 20 * GiB, usage: 0 }),
+    });
+    assert.equal(noOpfs.supported, false);
+    assert.equal(noOpfs.reason, 'opfs-unsupported');
+
+    const incognito = await checkUnboundedStorageSupport(4 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 120 * MiB, usage: 0 }),
+    });
+    assert.equal(incognito.supported, false);
+    assert.equal(incognito.reason, 'private-browsing-or-tiny-quota');
+
+    const lowDisk = await checkUnboundedStorageSupport(50 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 10 * GiB, usage: 9 * GiB }),
+    });
+    assert.equal(lowDisk.supported, false);
+    assert.equal(lowDisk.reason, 'insufficient-disk-quota');
+
+    const noSyncHandle = await checkUnboundedStorageSupport(4 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
+      probeSyncAccessHandle: async () => false,
+    });
+    assert.equal(noSyncHandle.supported, false);
+    assert.equal(noSyncHandle.reason, 'sync-access-unsupported');
+
+    const ok = await checkUnboundedStorageSupport(10 * GiB, {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
+      probeSyncAccessHandle: async () => true,
+    });
+    assert.equal(ok.supported, true);
+    assert.equal(ok.availableBytes, 39 * GiB);
+  });
+
+  it('unbounded-spatial-tree builds, roundtrips, and exposes a lightweight SpatialHierarchy facade', () => {
+    const builder = new UnboundedSpatialTreeBuilder();
+    // Aggregate edges arriving BEFORE spatial nodes + a deliberate cycle edge (4 -> 1) must be handled cleanly.
+    builder.addAggregateEdges(
+      Uint32Array.from([1, 2, 3, 3, 4]),
+      Uint32Array.from([2, 3, 4, 5, 1]),
+    );
+    builder.addNodes(
+      Uint32Array.from([1, 2, 3, 4, 5]),
+      Uint8Array.from([SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_BUILDING, SPATIAL_STOREY, SPATIAL_STOREY]),
+      Float64Array.from([Number.NaN, Number.NaN, Number.NaN, -3.5, 0.0]),
+      ['Campus', 'North Site', 'Tower A', 'Basement', 'Ground'],
+    );
+    builder.addStoreyCounts(Uint32Array.from([4, 5, 4]), Uint32Array.from([120, 450, 80]));
+
+    const finalized = builder.finalize();
+    const bin = serializeSpatialTree(finalized);
+    const decoded = deserializeSpatialTree(bin);
+    assert.ok(decoded);
+    assert.equal(decoded.nodes.length, 5);
+    assert.equal(deserializeSpatialTree(bin.slice(0, 12)), null, 'truncated spatial_tree.bin returns null');
+
+    const facade = buildSpatialHierarchyFacade(decoded);
+    assert.equal(facade.project.expressId, 1);
+    assert.equal(facade.project.type, IfcTypeEnum.IfcProject);
+    assert.equal(facade.project.name, 'Campus');
+    assert.equal(facade.project.children[0]?.expressId, 2);
+    assert.equal(facade.project.children[0]?.children[0]?.expressId, 3);
+    assert.deepEqual(
+      facade.project.children[0]?.children[0]?.children.map((s) => s.expressId),
+      [4, 5],
+    );
+    assert.equal(facade.containedCounts.get(4), 200);
+    assert.equal(facade.containedCounts.get(5), 450);
+    assert.equal(facade.storeyElevations.get(4), -3.5);
+    assert.equal(facade.storeyElevations.get(5), 0.0);
+    assert.equal(facade.storeyHeights.get(4), 3.5);
+    assert.equal(facade.getStoreyByElevation(-3.2), 4);
+    assert.equal(facade.getStoreyByElevation(0.4), 5);
+    assert.equal(facade.reachableSpatialNodes?.size, 5);
+  });
+});

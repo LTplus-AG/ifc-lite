@@ -85,7 +85,7 @@ export function oneShotWorkerRun<
 
     const onAbort = () => settle(() => reject(makeAbort()));
     const armTimer = (): void => {
-      if (options.timeoutMs === undefined || !options.createTimeoutError) return;
+      if (settled || options.timeoutMs === undefined || !options.createTimeoutError) return;
       if (timer !== null) clearTimeout(timer);
       const createTimeoutError = options.createTimeoutError;
       timer = setTimeout(() => settle(() => reject(createTimeoutError())), options.timeoutMs);
@@ -113,6 +113,11 @@ export function oneShotWorkerRun<
     if (options.createMessageError) {
       const createMessageError = options.createMessageError;
       worker.onmessageerror = () => settle(() => reject(createMessageError()));
+    }
+
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
     }
 
     try {

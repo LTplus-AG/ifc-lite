@@ -7,11 +7,6 @@
  * terminated the moment the run settles or is aborted. `rhino-import-job.ts`
  * holds why it works that way; aborting terminates the worker because that is
  * the only way to stop synchronous wasm mid-run.
- *
- * The promise machinery below is the same shape as
- * `export/rhino-export-client.ts`. Folding the two into one
- * `oneShotWorkerRun` helper is worth doing and is deliberately not done here:
- * it would rewrite the shipped export client inside a PR about import.
  */
 
 import { MAX_3DM_BYTES, tooLarge3dmMessage, type RhinoImport } from '@ifc-lite/rhino3dm';

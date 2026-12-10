@@ -93,4 +93,4 @@ export const ENTRY_ACTIONS = 'mt-3 flex flex-wrap items-center gap-x-3 gap-y-1';
 export const ENTRY_BUTTON = 'h-7 gap-1 px-2 text-xs';
 /** A secondary entry action as a text link (IFClite `ifl-btn--text`): no
  *  padding, so a wrapped link lines up with the button edge above it. */
-export const ENTRY_LINK = 'h-7 px-0 text-xs underline decoration-line-strong underline-offset-4 hover:bg-transparent hover:decoration-foreground';
+const ENTRY_LINK = 'h-7 px-0 text-xs underline decoration-line-strong underline-offset-4 hover:bg-transparent hover:decoration-foreground';

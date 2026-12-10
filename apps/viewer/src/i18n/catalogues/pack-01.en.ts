@@ -347,6 +347,7 @@ export const pack01En = {
   "common.create": "Create",
   "common.default": "Default",
   "common.delete": "Delete",
+  // Scope note: Russian translates as "Отбросить изменения" (discard changes).
   "common.discard": "Discard",
   "common.done": "Done",
   "common.duplicate": "Duplicate",
@@ -361,6 +362,7 @@ export const pack01En = {
   "common.model": "Model",
   "common.models": "Models",
   "common.new": "New",
+  // Scope note: French ("Aucune") and Italian ("Nessuna") use feminine agreement.
   "common.none": "None",
   "common.open": "Open",
   "common.preview": "Preview",

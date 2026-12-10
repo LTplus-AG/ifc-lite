@@ -176,6 +176,13 @@ function sameCommandContext(before: AuthoringSession | null, after: AuthoringSes
 function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
     if (drawingRoof(s) !== drawingRoof(prev)) settleRoofPlane(api.setState, api.getState);
+    if (s.models !== prev.models && hasUnboundedStreamingModel(s.models)) {
+      if (s.activeTool === 'measure') api.getState().setActiveTool('select');
+      if (api.getState().workspaceMode === 'model' || api.getState().editEnabled) {
+        api.getState().setEditEnabled(false);
+        return;
+      }
+    }
     // The workspace closed, however (Leave, its model removed, a file swap):
     // the sidebar gets its panel back, and edit mode goes with it, so the two
     // never disagree.

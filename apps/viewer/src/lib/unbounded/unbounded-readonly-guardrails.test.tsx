@@ -119,6 +119,37 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.equal(useViewerStore.getState().editEnabled, false);
   });
 
+  it('#13218 enforces whole-session read-only mutation, workspace, and export gates even if a normal model coexists', () => {
+    const normal = fixtureModel('normal-coexist', { entities: [{ expressId: 11, type: 'IfcWall', name: 'Normal' }] });
+    const streamed = {
+      ...fixtureModel('unbounded-coexist', { idOffset: 1000, entities: [{ expressId: 12, type: 'IfcWall', name: 'Streamed' }] }),
+      isUnboundedStreaming: true,
+    };
+    useViewerStore.setState({
+      ...initialState,
+      ...fixtureModels(normal),
+      activeModelId: normal.id,
+      activeTool: 'measure',
+      editEnabled: true,
+      collabRole: null,
+    });
+    useViewerStore.setState({
+      ...fixtureModels(normal, streamed),
+      activeModelId: normal.id,
+    });
+    const state = useViewerStore.getState();
+    assert.equal(state.editEnabled, false, 'adding an unbounded model exits edit mode');
+    assert.equal(state.workspaceMode, 'view');
+    assert.equal(state.activeTool, 'select', 'adding an unbounded model clears active measure tool');
+
+    const forcedEditState = { ...state, editEnabled: true };
+    assert.deepEqual(dataMutationPermission(forcedEditState, normal.id), { allowed: false, reason: 'unbounded-read-only' });
+    assert.deepEqual(mutationPermission(forcedEditState, normal.id), { allowed: false, reason: 'unbounded-read-only' });
+    assert.equal(resolveModelId(forcedEditState, normal.id), null);
+    assert.equal(modelWorkspaceTarget(forcedEditState, { modelId: normal.id }), null);
+    assert.equal(resolveInstancedExportGate(normal.id, forcedEditState.models).canExport, false);
+  });
+
   it('blocks measure, edit-mode, federation add-model, and non-screenshot exports while keeping screenshot available', async () => {
     const model = seedUnboundedModel();
     const state = useViewerStore.getState();

@@ -91,8 +91,8 @@ function checkMutationPermission(
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   const transientDenial = transientMutationDenialReason();
   if (transientDenial) return { allowed: false, reason: transientDenial };
-  // Read-only unbounded streaming takes precedence over edit-mode because Edit mode cannot unlock it.
-  if (modelId !== undefined ? state.models.get(modelId)?.isUnboundedStreaming : hasUnboundedStreamingModel(state.models)) {
+  // Read-only unbounded streaming locks the whole session and takes precedence over edit-mode.
+  if (hasUnboundedStreamingModel(state.models)) {
     return { allowed: false, reason: 'unbounded-read-only' };
   }
   if (requiresEditMode && !state.editEnabled) return { allowed: false, reason: 'edit-mode' };

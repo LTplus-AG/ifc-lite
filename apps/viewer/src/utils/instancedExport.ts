@@ -279,10 +279,10 @@ export function resolveInstancedExportGate(
   const model = modelId ? models.get(modelId) : undefined;
   const instancedModelRange = modelId ? instancedModelRangeOf(modelId, models) : null;
   const scoped = model && modelId ? new Map([[modelId, model]]) : models;
-  // An incomplete/shape-only retained model or read-only unbounded streaming model cannot export meshes (#7955, #13165).
+  // An incomplete/shape-only retained model or read-only unbounded streaming session cannot export meshes (#7955, #13165).
   const canExport = (models.size <= 1 || instancedModelRange !== null)
     && !hasRetainedShapeOnlyModel(scoped)
-    && !hasUnboundedStreamingModel(scoped);
+    && !hasUnboundedStreamingModel(models);
   return { instancedModelRange, canExport };
 }
 

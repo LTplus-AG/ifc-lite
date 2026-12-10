@@ -114,12 +114,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let committedAdoption: object | null = null;
   let beginLoadThrew = false;
   let typeToken: object | null = null;
-  let matchedEntryKey: string | null = null;
+  let matchedEntry: OpfsManifestEntry | null = null;
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) clearDirectSnapshotOwner({ modelId, adoption: committedAdoption });
     if (typeToken) clearSnapshotTypeIndex(typeToken);
-    if (purge && matchedEntryKey) await deleteOpfsSnapshotEntry(matchedEntryKey);
+    if (purge && matchedEntry) await deleteOpfsSnapshotEntry(matchedEntry.key, matchedEntry.dirName);
   };
 
   try {
@@ -166,7 +166,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       entry = hit.entry;
       matchTier = hit.matchTier;
     }
-    matchedEntryKey = entry.key;
+    matchedEntry = entry;
 
     const { serve, revalidateAgainst } = decideCacheHit({
       sourceDecoupled: true,
@@ -176,7 +176,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     });
     if (!serve) {
       console.warn(`[OPFS Cache] stale entry (source changed) — purging "${file.name}"`);
-      await deleteOpfsSnapshotEntry(entry.key);
+      await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
       return 'miss';
     }
 
@@ -358,7 +358,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const keyToRevalidate = entry.key;
     const supersession = revalidateAgainst ? watchLoadSupersession('any') : null;
     runAfterModelSettled(
       { job: 'opfs-revalidate', modelId, store: dataStore },
@@ -367,9 +366,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
         const identity = startLoadSourceIdentity(modelId, file, isStale);
         if (!revalidateAgainst || !supersession) return;
         void revalidateServedCacheHit({
-          file, target, modelId, identity, cacheKey: keyToRevalidate, expectedHash: revalidateAgainst,
+          file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
           supersession,
-          deleteEntry: (dk: string) => deleteOpfsSnapshotEntry(dk),
+          deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
         });
       },
       () => supersession?.stop(),

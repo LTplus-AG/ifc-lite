@@ -32,19 +32,47 @@ const policy = '6|28|f|lod500|32~all-meshes';
 it('#12980 a warm replacement preserves the open visibility index on refusal and supplies normal meshes for World View', async t => {
   const entries: Record<string, OpfsManifestEntry> = {};
   const cacheFiles = new Map<string, Map<string, ArrayBuffer>>();
+  const purges: Array<{ key: string; expectedDirName?: string }> = [];
+  let replaceOn: 'touchEntry' | 'readFiles' | null = null;
+  function replaceGeneration(key: string) {
+    const entry = entries[key];
+    const files = cacheFiles.get(entry.dirName);
+    assert.ok(files);
+    const dirName = `${entry.dirName}_replacement`;
+    entries[key] = { ...entry, dirName };
+    cacheFiles.set(dirName, files);
+    cacheFiles.delete(entry.dirName);
+    replaceOn = null;
+  }
   class SnapshotWorker {
     onmessage?: (event: { data: OpfsWorkerResponse }) => void;
     postMessage(request: OpfsWorkerRequest) {
       const { id } = request;
       const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
       if (request.kind === 'readFiles') {
+        if (replaceOn === request.kind) {
+          const entry = Object.values(entries).find(candidate => candidate.dirName === request.dirName);
+          assert.ok(entry);
+          replaceGeneration(entry.key);
+        }
         const files = cacheFiles.get(request.dirName);
         for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: files?.get(name) ?? null });
         send({ kind: 'done', id, ok: true });
+        return;
+      }
+      if (request.kind === 'deleteEntry') {
+        purges.push({ key: request.key, expectedDirName: request.expectedDirName });
+        const entry = entries[request.key];
+        if (entry && (!request.expectedDirName || request.expectedDirName === entry.dirName)) {
+          cacheFiles.delete(entry.dirName);
+          delete entries[request.key];
+        }
+      } else if (request.kind === 'touchEntry' && replaceOn === 'touchEntry') {
+        replaceGeneration(request.key);
       } else {
         assert.ok(request.kind === 'init' || request.kind === 'touchEntry', request.kind);
-        send({ kind: 'manifest', id, ok: true, manifest: { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries } });
       }
+      send({ kind: 'manifest', id, ok: true, manifest: { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries } });
     }
   }
   const replace = (target: object, key: PropertyKey, value: unknown) => {
@@ -117,8 +145,8 @@ END-ISO-10303-21;`;
     const refusal = new Error('primary replacement denied');
     const beginLoad = t.mock.fn(() => { throw refusal; });
     const unexpected = () => assert.fail('the warm snapshot must never publish');
-    const reopen = () => tryOpfsFastReopen({
-      file, fileSizeMB, target: { kind: 'primary' }, modelId: 'primary',
+    const reopen = (source = file) => tryOpfsFastReopen({
+      file: source, fileSizeMB, target: { kind: 'primary' }, modelId: 'primary',
       totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false,
       trace: NOOP_LOAD_TRACE, beginLoad, setProgress: unexpected, setGeometryResult: unexpected,
       updateModel: unexpected, finalizeModel: unexpected, settleLoadUi: unexpected,
@@ -130,6 +158,24 @@ END-ISO-10303-21;`;
     } else {
       await assert.rejects(reopen, error => error === refusal);
       assert.equal(beginLoad.mock.callCount(), 1);
+
+      await t.test('#12980 an mtime rejection preserves the generation written after lookup', async () => {
+        const newerFile = new File([buffer], file.name, { lastModified: file.lastModified + 1 });
+        replaceOn = 'touchEntry';
+        assert.equal(await reopen(newerFile), 'miss');
+        assert.deepEqual(purges.at(-1), { key, expectedDirName: dirName });
+        assert.equal(entries[key]?.dirName, `${dirName}_replacement`);
+        assert.ok(cacheFiles.has(entries[key].dirName));
+      });
+
+      await t.test('#12980 a failed snapshot read preserves the generation written during the read', async () => {
+        const oldDirName = entries[key].dirName;
+        replaceOn = 'readFiles';
+        assert.equal(await reopen(), 'miss');
+        assert.deepEqual(purges.at(-1), { key, expectedDirName: oldDirName });
+        assert.equal(entries[key]?.dirName, `${oldDirName}_replacement`);
+        assert.ok(cacheFiles.has(entries[key].dirName));
+      });
     }
     assert.equal(snapshotTypeIndex(), originalIndex, 'the open model keeps its acknowledged visibility index');
   }

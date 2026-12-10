@@ -196,7 +196,7 @@ class OpfsWorkerClient {
     }
   }
 
-  async deleteEntry(key: string, expectedDirName?: string): Promise<void> {
+  async deleteEntry(key: string, expectedDirName: string): Promise<void> {
     if (!isOpfsAvailable()) return;
     try {
       await this.requestManifest({ kind: 'deleteEntry', key, expectedDirName });
@@ -341,7 +341,8 @@ export async function writeOpfsSnapshotEntry(opts: {
   ]);
 }
 
-export function deleteOpfsSnapshotEntry(key: string, expectedDirName?: string): Promise<void> {
+/** Discard only the generation that was read, even if another tab has replaced it. */
+export function deleteOpfsSnapshotEntry(key: string, expectedDirName: string): Promise<void> {
   return client.deleteEntry(key, expectedDirName);
 }
 

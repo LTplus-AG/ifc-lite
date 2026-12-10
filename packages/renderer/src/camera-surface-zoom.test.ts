@@ -259,6 +259,28 @@ describe('Camera.zoom toward a picked surface (#5393)', () => {
     cSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.005, expressId: 10, modelIndex: 0 });
     assert.ok(cSame.getPosition().z < 2.005, `same entity nearby face should still break detent (z=${cSame.getPosition().z})`);
 
+    // Distinct unidentified face 1 cm closer (z=2.01 vs z=2.00) must NOT inherit pressure,
+    // while repeated hits on the exact same unidentified face at z=2 still cross (#13193).
+    const cUnidDistinct = atDetent();
+    cUnidDistinct.zoom(-100, false, undefined, undefined, undefined, undefined, false, { x: 0, y: 0, z: 2.01 });
+    assert.ok(cUnidDistinct.getPosition().z > 2.01, `distinct unidentified face at z=2.01 inherited detent pressure (z=${cUnidDistinct.getPosition().z})`);
+    const cUnidSame = atDetent();
+    cUnidSame.zoom(-100, false, undefined, undefined, undefined, undefined, false, wall);
+    assert.ok(cUnidSame.getPosition().z < wall.z, `same unidentified face at z=2 should still break detent (z=${cUnidSame.getPosition().z})`);
+
+    // Crossing an unidentified face must NOT grant wall-exit grace to an unrelated
+    // unidentified back-facing surface behind it (#13193).
+    const cUnidCross = atDetent();
+    cUnidCross.setSceneBounds({ min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 10, z: 10 } });
+    cUnidCross.setPosition(0, 0, 2.06);
+    cUnidCross.setTarget(0, 0, 0);
+    const unidEntry = { x: 0, y: 0, z: 2, normal: { x: 0, y: 0, z: 1 } };
+    for (let i = 0; i < 4; i++) cUnidCross.zoom(-100, false, undefined, undefined, undefined, undefined, false, unidEntry);
+    assert.ok(cUnidCross.getPosition().z < 2, `expected crossing unidentified entry face (z=${cUnidCross.getPosition().z})`);
+    const unidBackCol = { x: 0, y: 0, z: 1.75, normal: { x: 0, y: 0, z: -1 } };
+    cUnidCross.zoom(-100, false, undefined, undefined, undefined, undefined, false, unidBackCol);
+    assert.ok(cUnidCross.getPosition().z > unidBackCol.z, `unidentified back-facing column behind unidentified face must not inherit exit grace (z=${cUnidCross.getPosition().z})`);
+
     // Switching projection mode (perspective -> orthographic -> perspective) or changing
     // FOV / lens shift / interaction mode without moving pose must reset detent pressure (#13193).
     for (const [label, mutate] of [

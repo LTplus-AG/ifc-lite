@@ -215,29 +215,26 @@ export function advanceSurfaceZoom(
     && vecClose(p, tracker.lastEye) && vecClose(t, tracker.lastTarget) && vecClose(u, tracker.lastUp);
   const active = poseUnchanged ? tracker : createSurfaceZoomState();
 
-  // Check whether this hit is the confirmed exit face of the wall just crossed.
-  // When the crossed wall carried entity identity, require an exact entity match
-  // (never allowing an unidentified back-facing surface to inherit grace).
+  // Check whether this hit is the confirmed exit face of the wall just crossed:
+  // requires a non-null matching entity key (and non-front-facing normal) so an
+  // unrelated unidentified back-facing surface can never inherit wall-exit grace.
   const pointKey = entityKeyOf(point);
   let isSameWallExit = false;
-  if (active.pushThroughGrace > 0 && depth0 <= active.pushThroughGrace) {
+  if (active.pushThroughGrace > 0 && depth0 <= active.pushThroughGrace && active.traversedEntityKey !== null) {
     const normalBackfacing = point.normal && isFiniteVec(point.normal)
       ? (point.normal.x * forward.x + point.normal.y * forward.y + point.normal.z * forward.z) > 1e-3
       : null;
-    if (active.traversedEntityKey !== null) {
-      isSameWallExit = pointKey === active.traversedEntityKey && normalBackfacing !== false;
-    } else if (pointKey === null) {
-      isSameWallExit = normalBackfacing === true;
-    }
+    isSameWallExit = pointKey === active.traversedEntityKey && normalBackfacing !== false;
   }
 
-  // Match detent surface by both spatial anchor AND exact entity identity
-  // (every positive-depth surface stays on the surface path and starts a fresh
-  // detent when unmatched, never falling through to unrestricted plain dolly).
-  const anchorMatchRadius = Math.max(standoff * 3, 0.15);
+  // Match detent surface by exact entity identity + local anchor radius for
+  // identified hits, or exact same world point (`vecClose`) for unidentified hits
+  // so distinct unidentified surfaces (e.g. 1 cm apart) never merge detents.
   const sameDetentAnchor = active.detentAnchor !== null
-    && pointKey === active.detentEntityKey
-    && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= anchorMatchRadius;
+    && (pointKey !== null
+      ? pointKey === active.detentEntityKey
+        && Math.hypot(point.x - active.detentAnchor.x, point.y - active.detentAnchor.y, point.z - active.detentAnchor.z) <= Math.max(standoff * 3, 0.15)
+      : active.detentEntityKey === null && vecClose(point, active.detentAnchor));
 
   const entryMargin = Math.min(standoff * 0.5, 0.05);
   let eye = { ...p };
@@ -341,7 +338,7 @@ export function advanceSurfaceZoom(
   const travSpeed = Math.max(floor * 1.5, standoff * 2) / 0.1;
   const excessBudget = Math.max(0, nextPressure - SURFACE_PUSH_THROUGH_BUDGET);
   const entryClear = (curDepth + entryMargin) / Math.max(travCos, MIN_RAY_COS);
-  const grace = wallTraversalGrace(state);
+  const grace = pointKey !== null ? wallTraversalGrace(state) : 0;
 
   const position = {
     x: eye.x + travDir.x * entryClear,
@@ -359,10 +356,10 @@ export function advanceSurfaceZoom(
     nextState: {
       pushPressure: 0,
       pushThroughGrace: grace,
-      pendingBudget: excessBudget,
-      traversedEntityKey: pointKey,
-      travDir,
-      travSpeed,
+      pendingBudget: grace > 0 ? excessBudget : 0,
+      traversedEntityKey: grace > 0 ? pointKey : null,
+      travDir: grace > 0 ? travDir : null,
+      travSpeed: grace > 0 ? travSpeed : 0,
       detentAnchor: null,
       detentEntityKey: null,
       lastEye: { ...position },

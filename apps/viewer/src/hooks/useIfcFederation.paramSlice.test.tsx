@@ -26,6 +26,7 @@ import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { configureIfcxParamEvaluator, withIfcxParamEvaluation } from './ingest/ifcxParamEvaluation.js';
+import { toast } from '../components/ui/toast.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SAMPLES = resolve(REPO_ROOT, 'apps/viewer/public/samples');
@@ -191,8 +192,9 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
     occurrence: { expressId: 1, node: { path: 'p', attributes: new Map(), children: new Map() }, scene: new Map() },
   } as unknown as EvaluationRequest;
 
-  it('a replaced load neither evaluates nor reports; a file without usable definitions only logs', async () => {
+  it('a replaced load neither evaluates nor reports; only tried or broken evaluations toast', async () => {
     const warn = mock.method(console, 'warn');
+    const info = mock.method(toast, 'info', () => undefined);
     const evaluations = InProcessWorker.evaluations;
     try {
       const replaced = await withIfcxParamEvaluation(async ({ evaluator, onParamDiagnostic }) => {
@@ -208,8 +210,17 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
         onParamDiagnostic({ path: 'p', status: 'unresolved', message: 'Pinned parametric definition is unavailable' });
       });
       assert.equal(warn.mock.calls.length, 1, 'unresolved is logged');
+      assert.equal(info.mock.calls.length, 0, 'replaced and unresolved show no toast');
+
+      for (const status of ['failed', 'pending', 'invalid'] as const) {
+        await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
+          onParamDiagnostic({ path: 'p', status, message: status });
+        });
+      }
+      assert.equal(info.mock.calls.length, 3, 'failed, pending and invalid toast');
     } finally {
       warn.mock.restore();
+      info.mock.restore();
     }
   });
 });

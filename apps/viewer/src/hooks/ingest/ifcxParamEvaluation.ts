@@ -53,8 +53,9 @@ export interface IfcxParamEvaluationOptions {
   isCurrent?: () => boolean;
 }
 
-/** Statuses where an evaluation was tried; the others only mean the file carries no usable definition. */
-const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending']);
+/** Shown to the user: an evaluation was tried, or the file's definition is broken. A definition
+ * the file does not embed (`unresolved`) is normal for baked-only files, so it is only logged. */
+const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'invalid']);
 
 /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */
 export async function withIfcxParamEvaluation<T>(

@@ -646,7 +646,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           roomId,
           token,
           roomModels,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
+          // The owner seeds once, with the geometry its own view shows.
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, isCurrent: current }),
           isCurrent: current,
           onPhase: (phase) => {
             if (current()) set({ collabSeedPhase: phase });

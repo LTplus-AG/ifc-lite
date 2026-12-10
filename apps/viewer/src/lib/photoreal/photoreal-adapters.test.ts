@@ -256,4 +256,75 @@ describe('collectPhotorealScene', () => {
     assert.notEqual(moved.anchor, held.anchor);
     assert.equal(fresh(moved).length, moved.groups.length);
   });
+
+  it('consumes iterateFlatMeshData + iterateInstancedPieces without materializing via iterateMeshData (#12881)', async () => {
+    const flat = triangle(1, [0, 0, 0], grey);
+    const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
+    const tplNormals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+    const tplIndices = new Uint32Array([0, 1, 2]);
+    // 90° rotation about X: (x, y, z) -> (x, -z, y), translated to (10, 20, 30)
+    // Rotates [0, 0, 1] normals to [0, -1, 0] so an untransformed normal copy fails.
+    const linear = [1, 0, 0, 0, 0, 1, 0, -1, 0] as const;
+    const origin = [10, 20, 30] as const;
+    let currentOrigin: readonly [number, number, number] = origin;
+
+    const directSource = {
+      iterateMeshData() {
+        throw new Error('iterateMeshData must not be called when direct flat + instanced iterators exist');
+      },
+      *iterateFlatMeshData() {
+        yield flat;
+      },
+      *iterateInstancedPieces() {
+        yield {
+          expressId: 2,
+          modelIndex: 0,
+          templateIndex: 0,
+          byteOffset: 0,
+          positions: tplPositions,
+          normals: tplNormals,
+          indices: tplIndices,
+          linear,
+          origin: currentOrigin,
+          color: red,
+          occurrenceKey: '2:inst:0:0',
+        };
+      },
+    };
+
+    const materializedInst = triangle(2, [0, 0, 0], red, {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 0, 2]),
+      normals: new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0]),
+      indices: tplIndices,
+      origin: [...origin],
+    });
+    const expected = collectPhotorealScene(sourceOf([flat, materializedInst]));
+    const actual = collectPhotorealScene(directSource);
+
+    assert.equal(actual.pieces, 2);
+    assert.equal(actual.triangles, 2);
+    assert.deepEqual(actual.anchor, expected.anchor);
+    assert.deepEqual(actual.bounds, expected.bounds);
+    assert.deepEqual(
+      fresh(actual).map((g) => Array.from(g.positions)),
+      fresh(expected).map((g) => Array.from(g.positions)),
+    );
+    assert.deepEqual(
+      fresh(actual).map((g) => Array.from(g.normals)),
+      fresh(expected).map((g) => Array.from(g.normals)),
+    );
+
+    // Unchanged walk short-circuits via signature without rebuilding.
+    assert.equal(await collectPhotorealSceneAsync(directSource, {}, { unchangedFrom: actual.signature }), null);
+
+    // Moving the instance origin changes the signature and triggers a rebuild.
+    currentOrigin = [15, 20, 30];
+    const moved = await collectPhotorealSceneAsync(directSource, {}, { unchangedFrom: actual.signature });
+    assert.ok(moved && moved.signature !== actual.signature);
+
+    // Visibility filters apply to instanced pieces too.
+    assert.equal(collectPhotorealScene(directSource, { hiddenIds: new Set([2]) }).pieces, 1);
+    assert.equal(collectPhotorealScene(directSource, { isolatedIds: new Set([2]) }).pieces, 1);
+    assert.equal(collectPhotorealScene(directSource, { ownerType: (id) => (id === 2 ? 'IfcSpace' : undefined) }).pieces, 1);
+  });
 });

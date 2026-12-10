@@ -23,7 +23,7 @@ import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-lay
 import { toast } from '@/components/ui/toast';
 import { Search, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
+import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
 import { canRunPaletteCommand, palettePrerequisites } from './palette-availability';
 import { useMountedFileHost, getMountedFileHost } from './toolbar/mounted-file-host';
 import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';

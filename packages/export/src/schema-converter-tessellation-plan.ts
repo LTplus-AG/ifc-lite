@@ -73,6 +73,54 @@ export function loopArea(loop: readonly number[], points: readonly Point[]): num
   return area;
 }
 
+/** Whether `hole` winds with `outerArea` (the signed area vector of its outer loop): its bound is then written `.F.`, since a hole's effective winding opposes its outer loop. */
+export function sameWinding(outerArea: readonly number[], hole: readonly number[], points: readonly Point[]): boolean {
+  const area = loopArea(hole, points);
+  return outerArea[0] * area[0] + outerArea[1] * area[1] + outerArea[2] * area[2] > 0;
+}
+
+/**
+ * How the faces of a closed set close, each loop in the direction it is written (a hole winding with its outer loop is
+ * reversed): `open` unless every edge is met once each way, as the faces of an IfcClosedShell meet; `touching` when a
+ * point is reached by fans of faces that share no edge there, as closed parts touching at a point are, which no
+ * 2-manifold IfcClosedShell allows.
+ */
+export function shell(faces: readonly Face[], points: readonly Point[]): 'sealed' | 'open' | 'touching' {
+  // Exact while there are under about 9.4e7 points: n^2 fits a double's integers.
+  const n = points.length + 1;
+  // Each directed edge, and the corner it ends at; each corner's point and the point its edge runs to.
+  const ends = new Map<number, number>();
+  const at: number[] = [], to: number[] = [];
+  for (const { outer, inner } of faces) {
+    const outerArea = inner.length > 0 ? loopArea(outer, points) : null;
+    for (const loop of outerArea ? [outer, ...inner.map((hole) => sameWinding(outerArea, hole, points) ? [...hole].reverse() : hole)] : [outer]) {
+      const first = at.length;
+      for (let i = 0; i < loop.length; i++) {
+        const p = loop[i], q = loop[(i + 1) % loop.length];
+        if (ends.has(p * n + q)) return 'open';
+        ends.set(p * n + q, first + (i + 1) % loop.length);
+        at.push(p);
+        to.push(q);
+      }
+    }
+  }
+  // A corner and the corner across its edge, at the same point, are one fan.
+  const parent = at.map((_, corner) => corner);
+  const find = (c: number): number => { while (parent[c] !== c) c = parent[c] = parent[parent[c]]; return c; };
+  for (let corner = 0; corner < at.length; corner++) {
+    const twin = ends.get(to[corner] * n + at[corner]);
+    if (twin === undefined) return 'open';
+    parent[find(corner)] = find(twin);
+  }
+  // Keyed by the points the set uses: many small sets may share one large point list.
+  const fan = new Map<number, number>();
+  for (let corner = 0; corner < at.length; corner++) {
+    const root = find(corner), seen = fan.get(at[corner]);
+    if (seen === undefined) fan.set(at[corner], root); else if (seen !== root) return 'touching';
+  }
+  return 'sealed';
+}
+
 /** `at` without a point repeated back to back (the ring's end meeting its start included), or null when fewer than three distinct points, or any repeat, remain. */
 function simple(at: readonly number[]): number[] | null {
   const out = at.filter((p, i) => p !== at[(i + at.length - 1) % at.length]);
@@ -152,23 +200,4 @@ export function patches(faces: readonly Face[]): number[][] {
     if (group) group.push(i); else groups.set(key, [i]);
   });
   return [...groups.values()];
-}
-
-/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
-export function sealed(faces: readonly Face[], count: number): boolean {
-  const uses = new Map<number, number>();
-  const walk = (loop: readonly number[]): void => {
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i], q = loop[(i + 1) % loop.length];
-      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
-      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
-      uses.set(edge, (uses.get(edge) ?? 0) + 1);
-    }
-  };
-  for (const { outer, inner } of faces) {
-    walk(outer);
-    for (const loop of inner) walk(loop);
-  }
-  for (const n of uses.values()) if (n !== 2) return false;
-  return true;
 }

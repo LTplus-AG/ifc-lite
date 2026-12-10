@@ -57,6 +57,32 @@ import type { InstancedClashSnapshot } from './scene-instance-materialization.js
 export type { InstancedClashOccurrence, InstancedClashSnapshot, InstancedClashTemplate } from './scene-instance-materialization.js';
 
 /** The measured external scene surface. See the module doc before widening. */
+/**
+ * One instanced occurrence as stored: template-local geometry plus its
+ * upper-3×3 linear transform and canonical f64 world origin, without
+ * materializing per-occurrence world-space position/normal arrays (#12881).
+ */
+export interface SceneInstancedPiece {
+  readonly expressId: number;
+  readonly modelIndex: number;
+  readonly templateIndex: number;
+  readonly byteOffset: number;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  /** Column-major upper-3×3 linear transform [m0,m1,m2, m4,m5,m6, m8,m9,m10]. */
+  readonly linear: readonly [
+    number, number, number,
+    number, number, number,
+    number, number, number,
+  ];
+  /** Canonical f64 world-space occurrence origin [m12, m13, m14]. */
+  readonly origin: readonly [number, number, number];
+  readonly color: readonly [number, number, number, number];
+  readonly occurrenceKey: string;
+  readonly geometryItemId?: number;
+}
+
 export interface SceneContents {
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;
@@ -111,6 +137,11 @@ export interface SceneContents {
   /** Optional so other SceneContents implementers keep compiling; absent reads as no GPU-tessellated batches. */
   addGpuTessellatedBatch?(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void;
   hasGpuTessellatedBatches?(): boolean;
+  getGpuTessellatedBatches?(): readonly BatchedMesh[];
+  getGpuTessellatedEntityIds?(): number[];
+  getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
+  translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
+  removeGpuTessellatedModel?(modelIndex: number): boolean;
   /** Zero-materialization snapshot of live GPU-instanced CPU templates & occurrences for clash detection. */
   getInstancedClashSnapshot?(): InstancedClashSnapshot;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
@@ -133,6 +164,13 @@ export interface SceneContents {
   forEachMeshData(visit: (md: MeshData) => void): void;
   /** Lazy CPU mesh traversal including world-space instances. Restart if geometry changes between steps. */
   iterateMeshData?(): IterableIterator<MeshData>;
+  /** Lazy CPU traversal of flat (non-instanced) meshes only. */
+  iterateFlatMeshData?(): IterableIterator<MeshData>;
+  /**
+   * Lazy CPU traversal of instanced occurrences in template-local coordinates
+   * with their transforms, avoiding per-occurrence world-space array copies (#12881).
+   */
+  iterateInstancedPieces?(): IterableIterator<SceneInstancedPiece>;
   /** Place a canonical model-local source in the current registered model frame. */
   placeAppearanceSource?(mesh: MeshData): MeshData;
   /** Recover model-local geometry before publishing an appearance edit to model state. */

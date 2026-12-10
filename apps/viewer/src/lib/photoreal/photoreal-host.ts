@@ -17,13 +17,16 @@
  * lens) or tracing fails, the mode turns off and a notice says why.
  */
 
+import { isAbortError } from '@/lib/runs/abort';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import {
   PHOTOREAL_UNKNOWN_LIMITS, PhotorealExportSizeError, photorealExportSizeProblem, photorealTraceSize,
   type PhotorealExportLimits, type PhotorealExportSize,
 } from './photoreal-export-size.js';
-import type { PhotorealExportProgress } from './photoreal-worker-protocol.js';
+import type { PhotorealAnimation, PhotorealExportProgress } from './photoreal-worker-protocol.js';
+import { photorealVideoCameras } from './photoreal-video.js';
+import type { CameraViewpoint } from '@/store/types';
 import type { PhotorealStats } from './photoreal-types.js';
 import { PhotorealBlockedError, type PhotorealBlocker } from './photoreal-watch.js';
 import { PhotorealParking } from './photoreal-park.js';
@@ -189,6 +192,7 @@ function endSession(park: boolean): void {
       ended.dispose();
     }
   }
+  if (lastStats?.presented) lastStats = { ...lastStats, presented: false };
   notify();
 }
 
@@ -214,6 +218,21 @@ export function notifyPhotorealFrame(): void {
   session?.refreshEnvironment();
 }
 
+/** Capture the currently presented Render image as a PNG Blob, or null when Render is not showing an image. */
+export function capturePhotorealPng(): Promise<Blob | null> {
+  return session ? session.capturePng() : Promise.resolve(null);
+}
+
+/** A stopped Render can fall through to the raster Screenshot path. */
+export async function capturePhotorealScreenshot(): Promise<Blob | null> {
+  try {
+    return await capturePhotorealPng();
+  } catch (error) {
+    if (isAbortError(error) && (!photorealActive() || !photorealStats()?.presented)) return null;
+    throw error;
+  }
+}
+
 /** The viewport in the device pixels Render mode traces it at. */
 export function photorealViewportSize(): PhotorealExportSize | null {
   const canvas = registration?.renderer.getCanvas();
@@ -230,16 +249,45 @@ export function photorealExportLimits(): PhotorealExportLimits | null {
  * mode first if it is off. The viewport keeps its own Render image unless the
  * still commits changes it lacks, which restarts the viewport's trace.
  */
-export async function exportPhotorealStill(
+export function exportPhotorealStill(
   size: PhotorealExportSize,
   alpha: boolean,
   onProgress: (progress: PhotorealExportProgress) => void = () => {},
   signal?: AbortSignal,
 ): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => current.exportStill(size, alpha, onProgress, signal));
+}
+
+/**
+ * Render a video (#12438), one sampled camera per frame, as `exportPhotorealStill`
+ * renders a still.
+ */
+export function exportPhotorealVideo(
+  size: PhotorealExportSize,
+  frames: readonly CameraViewpoint[],
+  video: Omit<PhotorealAnimation, 'cameras'>,
+  onProgress: (progress: PhotorealExportProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => {
+    const cameras = photorealVideoCameras(frames, registration?.renderer.getCamera().getLensShift() ?? { x: 0, y: 0 });
+    return current.exportStill(size, false, onProgress, signal, { ...video, cameras });
+  }, () => {
+    if (!frames.length) throw new Error('Render video export needs a camera per frame.');
+  });
+}
+
+async function exportPhotoreal(
+  size: PhotorealExportSize,
+  signal: AbortSignal | undefined,
+  run: (session: PhotorealSession) => Promise<Blob>,
+  validate?: () => void,
+): Promise<Blob> {
   signal?.throwIfAborted();
   // A size no device takes (a fraction, below the minimum) is refused before Render mode starts.
   const shape = photorealExportSizeProblem(size, PHOTOREAL_UNKNOWN_LIMITS);
   if (shape) throw new PhotorealExportSizeError(shape, PHOTOREAL_UNKNOWN_LIMITS);
+  validate?.();
   const ticket = generation; // a stop, then another start, must not revive this export
   // Stop works while Render mode starts; the start itself carries on.
   let detach = () => {};
@@ -257,7 +305,7 @@ export async function exportPhotorealStill(
   const limits = session.exportLimits();
   const problem = limits && photorealExportSizeProblem(size, limits);
   if (problem) throw new PhotorealExportSizeError(problem, limits);
-  return session.exportStill(size, alpha, onProgress, signal);
+  return run(session);
 }
 
 type AutomationHandle = {

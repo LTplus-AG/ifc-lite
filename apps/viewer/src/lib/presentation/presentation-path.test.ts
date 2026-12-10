@@ -6,7 +6,7 @@ import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CameraViewpoint } from '@/store/types';
 import { presentationStepMs } from './playback';
-import { presentationPath } from './presentation-path';
+import { presentationFrameCount, presentationPath } from './presentation-path';
 
 const vp = (x: number, extra: Partial<CameraViewpoint> = {}): CameraViewpoint => ({
   position: { x, y: 0, z: 10 }, target: { x, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, fov: 0.8, projectionMode: 'perspective', ...extra,
@@ -35,6 +35,12 @@ describe('presentationPath (#12438)', () => {
     const { durationMs, frames } = presentationPath(views, 24);
     assert.equal(durationMs, views.reduce((sum, view) => sum + presentationStepMs(view), 0));
     assert.equal(frames.length, Math.ceil((durationMs * 24) / 1000));
+    assert.equal(presentationFrameCount(views, 24), frames.length);
+  });
+
+  it('counts oversized sequences without allocating camera frames (#12438)', () => {
+    assert.equal(presentationFrameCount([{ viewpoint: null, transitionMs: 1e9 }], 30), 0);
+    assert.ok(presentationFrameCount([{ viewpoint: vp(0), transitionMs: 1e9 }], 30) >= 30_000_000);
   });
 
   it('shows the opening camera and the end even when the rate is coarser than the sequence', () => {

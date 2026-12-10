@@ -7,6 +7,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import * as photorealHost from './photoreal-host.js';
 import {
   exportPhotorealStill, notifyPhotorealFrame, photorealExportLimits, photorealStats, registerPhotorealHost, startPhotoreal, stopPhotoreal,
 } from './photoreal-host.js';
@@ -222,6 +223,26 @@ it('Render follows the camera live, keeps its image through light edits and neve
   assert.deepEqual(replacement[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
+  // Capturing while Render is showing asks the worker for a PNG blob and returns it.
+  assert.equal(typeof photorealHost.capturePhotorealPng, 'function');
+  assert.equal(photorealHost.photorealStats()?.presented, true);
+  const capturePromise = photorealHost.capturePhotorealPng();
+  const captureCmd = commands.at(-1);
+  assert.equal(captureCmd?.type, 'capture');
+  const fakePng = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  worker.reply({ type: 'captured', requestId: captureCmd.requestId, blob: fakePng });
+  assert.equal(await capturePromise, fakePng);
+
+  // An empty worker error still means encoding failed, so Screenshot must not fall back (#12386).
+  const failedCapture = assert.rejects(photorealHost.capturePhotorealScreenshot(), /Render PNG encoding failed/);
+  const failedCaptureCommand = commands.at(-1);
+  assert.equal(failedCaptureCommand?.type, 'capture');
+  worker.reply({ type: 'captured', requestId: failedCaptureCommand.requestId, blob: null, error: '' });
+  await failedCapture;
+
+  // Stopping mid-capture rejects cleanly with AbortError instead of hanging.
+  const pendingCapture = assert.rejects(photorealHost.capturePhotorealPng(), { name: 'AbortError' });
+  assert.equal(commands.at(-1)?.type, 'capture');
 
   // A still (#12437): sized, over the viewer colour, with progress and cancel.
   assert.deepEqual(photorealExportLimits(), { maxDimension: 8192, maxPixels: 8_388_608 });
@@ -262,6 +283,9 @@ it('Render follows the camera live, keeps its image through light edits and neve
   animation?.(1052);
   assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
   assert.equal(raster.style.opacity, '');
+  assert.equal(photorealHost.photorealStats()?.presented, false, 'hidden overlay clears presented stat');
+  assert.equal(await photorealHost.capturePhotorealPng(), null, 'hidden overlay returns null without posting capture');
+
   // A still waits for the pending rebuild, and must not wait forever once Render stops.
   const waiting = exportPhotorealStill({ width: 64, height: 64 }, false);
   await flush();
@@ -271,6 +295,8 @@ it('Render follows the camera live, keeps its image through light edits and neve
   stopPhotoreal();
   t.mock.timers.tick(50); // the idle poll
   await assert.rejects(waiting, { name: 'AbortError' });
+  await pendingCapture;
+  assert.equal(await photorealHost.capturePhotorealPng(), null, 'stopped Render returns null');
   assert.equal(terminated, false, 'a stopped session is parked, not disposed');
   assert.equal(overlay.style.opacity, '0');
   assert.equal(raster.style.opacity, '');
@@ -298,14 +324,44 @@ it('Render follows the camera live, keeps its image through light edits and neve
   worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
 
+  // Stop during backdrop encoding also cancels the PNG after the worker has replied (#12386).
+  let releaseBitmap!: (bitmap: { width: number; height: number; close(): void }) => void;
+  const bitmap = new Promise<{ width: number; height: number; close(): void }>((resolve) => { releaseBitmap = resolve; });
+  let decoding = false;
+  const browserMocks = {
+    createImageBitmap: () => { decoding = true; return bitmap; },
+    OffscreenCanvas: class { getContext() { return null; } },
+  };
+  for (const [key, value] of Object.entries(browserMocks)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const compositing = assert.rejects(photorealHost.capturePhotorealPng(), { name: 'AbortError' });
+  const compositingRequest = commands.at(-1);
+  assert.equal(compositingRequest?.type, 'capture');
+  worker.reply({ type: 'captured', requestId: compositingRequest.requestId, blob: fakePng });
+  await flush();
+  assert.ok(decoding, 'the worker reply entered backdrop encoding before Stop');
+  const screenshot = photorealHost.capturePhotorealScreenshot();
+  assert.equal(commands.at(-1)?.type, 'capture');
+
   // Turning Render off cancels a dispatched still and keeps the worker warm (#12437).
   const parkedExport = exportPhotorealStill({ width: 64, height: 64 }, false);
   await flush();
   const dispatched = commands.at(-1);
   assert.equal(dispatched?.type, 'export');
   const parkedRejection = assert.rejects(parkedExport, { name: 'AbortError' });
+  assert.equal(photorealHost.photorealStats()?.presented, true);
   stopPhotoreal();
+  assert.equal(photorealHost.photorealStats()?.presented, false, 'parking clears the published image status (#12386)');
   await parkedRejection;
+  assert.equal(await screenshot, null, 'Screenshot can proceed to raster after Render stops');
+  releaseBitmap({ width: 1, height: 1, close() {} });
+  await compositing;
   assert.ok(commands.some((command) => command.type === 'export-cancel' && command.id === dispatched.request.id));
   assert.equal(terminated, false, 'cancelling a still does not dispose the parked worker');
 

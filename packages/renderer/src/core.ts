@@ -17,3 +17,9 @@
 export * from './renderer.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export type {
+  ExternalTileClipState,
+  ExternalTileEncodeInput,
+  ExternalTileLayer,
+  ExternalTilePickInput,
+} from './external-tile-layer.js';

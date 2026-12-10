@@ -24,6 +24,11 @@
       "types": "./dist/gpu-tessellation/index.d.ts",
       "import": "./dist/gpu-tessellation/index.js",
       "default": "./dist/gpu-tessellation/index.js"
+    },
+    "./unbounded": {
+      "types": "./dist/unbounded/index.d.ts",
+      "import": "./dist/unbounded/index.js",
+      "default": "./dist/unbounded/index.js"
     }
   },
   "scripts": {

@@ -30,3 +30,9 @@ export { PointRenderPipeline } from './pointcloud/point-pipeline.js';
 export { computeDeviationStatistics, computeDeviationStatisticsAsync, countWithinToleranceAsync, deviationHistogramAsync, summarizeDeviationAssetsAsync } from './deviation/deviation-statistics.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export type {
+  ExternalTileClipState,
+  ExternalTileEncodeInput,
+  ExternalTileLayer,
+  ExternalTilePickInput,
+} from './external-tile-layer.js';

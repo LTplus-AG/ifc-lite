@@ -101,21 +101,149 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
   };
 };
 
-export async function runInteractivityChecks(page, { orbitFrames = 12, guids = [] } = {}) {
+/**
+ * Async external-index-safe property & entity-count verifier.
+ * Uses O(1) async/indexed accessors on unbounded stores (never loops over 1.5B
+ * rows on the main thread) and delegates to synchronous `VERIFY_PROPERTIES` for
+ * standard in-memory stores.
+ */
+export const VERIFY_PROPERTIES_ASYNC = async ({
+  requestedGuids = [], requestedIds = [], selectedId = null,
+  expectedEntities = null, allowNoPsets = false,
+}) => {
+  const st = globalThis.__ifc_lite_viewer_store__?.getState();
+  const models = [...(st?.models?.values?.() ?? [])];
+  const m = models[0];
+  const ds = m?.ifcDataStore ?? st?.ifcDataStore;
+  if (!ds) return { ok: false, reason: 'no ifcDataStore' };
+  const hasAsyncLookup = typeof ds.getEntityAsync === 'function' || typeof ds.getPropertiesAsync === 'function'
+    || typeof ds.findByGlobalIdAsync === 'function';
+  if (!hasAsyncLookup && requestedIds.length === 0 && expectedEntities === null && !allowNoPsets) {
+    return VERIFY_PROPERTIES({ requestedGuids, selectedId });
+  }
+
+  const t0 = performance.now();
+  const entities = ds.entities;
+  const count = ds.entityCount ?? entities?.count ?? 0;
+  const limit = entities?.count ?? 0;
+  const readOne = async (id) => {
+    const ent = typeof ds.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : ds.getEntity?.(id);
+    const props = typeof ds.getPropertiesAsync === 'function'
+      ? await ds.getPropertiesAsync(id)
+      : (ds.getProperties?.(id) ?? []);
+    const qtys = typeof ds.getQuantitiesAsync === 'function'
+      ? await ds.getQuantitiesAsync(id)
+      : (ds.getQuantities?.(id) ?? []);
+    return {
+      id,
+      guid: ent?.globalId ?? entities?.getGlobalId?.(id) ?? '',
+      type: ent?.type ?? entities?.getTypeName?.(id) ?? '',
+      name: ent?.name ?? entities?.getName?.(id) ?? '',
+      byteOffset: ent?.byteOffset ?? null,
+      propertySets: props ?? [],
+      quantitySets: qtys ?? [],
+    };
+  };
+
+  const samples = [];
+  const missingGuids = [];
+  const missingIds = [];
+  const seenIds = new Set();
+
+  for (const id of requestedIds) {
+    const rec = await readOne(id);
+    if (!rec.type && !rec.guid && rec.propertySets.length === 0) missingIds.push(id);
+    else { samples.push(rec); seenIds.add(id); }
+  }
+
+  for (const guid of requestedGuids) {
+    let id = null;
+    if (typeof ds.findByGlobalIdAsync === 'function') {
+      id = await ds.findByGlobalIdAsync(guid);
+    } else if (typeof ds.findByGlobalId === 'function') {
+      id = ds.findByGlobalId(guid);
+    } else if (limit > 0 && limit <= 20_000_000) {
+      for (let i = 0; i < limit; i++) {
+        const cand = entities.expressId[i];
+        if (entities.getGlobalId(cand) === guid) { id = cand; break; }
+      }
+    }
+    if (id == null) {
+      missingGuids.push(guid);
+    } else if (!seenIds.has(id)) {
+      const rec = await readOne(id);
+      samples.push(rec);
+      seenIds.add(id);
+    }
+  }
+
+  const selected = selectedId != null ? await readOne(selectedId) : null;
+  const selectedValid = selected !== null && Boolean(selected.type || selected.guid || selected.name);
+  const hasPropsOrQty = (entry) => (entry?.propertySets?.length ?? 0) > 0 || (entry?.quantitySets?.length ?? 0) > 0;
+  const propOk = allowNoPsets
+    ? (samples.every((s) => Boolean(s.type)) && (selectedValid || samples.length > 0))
+    : ((requestedGuids.length > 0 || requestedIds.length > 0)
+      ? (samples.length > 0 && samples.every(hasPropsOrQty))
+      : (samples.some(hasPropsOrQty) || hasPropsOrQty(selected)));
+  const entityCountMatch = expectedEntities === null ? true : count === expectedEntities;
+
+  return {
+    ok: count > 0 && entityCountMatch && missingGuids.length === 0 && missingIds.length === 0 && selectedValid && propOk,
+    entityCount: count,
+    expectedEntities,
+    entityCountMatch,
+    entityTableRows: limit,
+    sourceBytes: ds.source?.byteLength ?? ds.sourceByteLength ?? 0,
+    lookupMs: +(performance.now() - t0).toFixed(2),
+    missingGuids,
+    missingIds,
+    samples,
+    selected,
+  };
+};
+
+function summarizeFramePacing(frames) {
+  if (!Array.isArray(frames) || frames.length === 0) return { ok: false, reason: 'no frames returned' };
+  const cbTimes = frames.map((f) => f.cbMs).sort((a, b) => a - b);
+  const intervals = [];
+  for (let i = 1; i < frames.length; i++) {
+    const dt = frames[i].ts - frames[i - 1].ts;
+    if (Number.isFinite(dt) && dt > 0) intervals.push(dt);
+  }
+  intervals.sort((a, b) => a - b);
+  const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
+  const medCb = pct(cbTimes, 0.5);
+  const p95Cb = pct(cbTimes, 0.95);
+  const p99Cb = pct(cbTimes, 0.99);
+  const maxCb = cbTimes[cbTimes.length - 1];
+  const medInterval = pct(intervals, 0.5);
+  const fps = medInterval > 0 ? +(1000 / medInterval).toFixed(1) : null;
+  return {
+    ok: true, frames: frames.length, medianCbMs: +medCb.toFixed(1), p95CbMs: +p95Cb.toFixed(1),
+    p99CbMs: +p99Cb.toFixed(1), maxCbMs: +maxCb.toFixed(1),
+    medianFrameMs: medInterval > 0 ? +medInterval.toFixed(1) : null, fps,
+  };
+}
+
+export async function runInteractivityChecks(page, {
+  orbitFrames = 12, zoomFrames = 0, guids = [], sampleIds = [],
+  expectedEntities = null, allowNoPsets = false,
+} = {}) {
   const checks = { orbit: null, pick: null, properties: null };
   // 1. Orbit check
   try {
     const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'orbit', frames: orbitFrames }), 30_000, () => null);
-    if (Array.isArray(frames) && frames.length > 0) {
-      const cbTimes = frames.map((f) => f.cbMs).sort((a, b) => a - b);
-      const med = cbTimes[Math.floor(cbTimes.length / 2)];
-      const max = cbTimes[cbTimes.length - 1];
-      checks.orbit = { ok: true, frames: frames.length, medianCbMs: +med.toFixed(1), maxCbMs: +max.toFixed(1) };
-    } else {
-      checks.orbit = { ok: false, reason: 'no frames returned' };
-    }
+    checks.orbit = summarizeFramePacing(frames);
   } catch (err) {
     checks.orbit = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
+  }
+  if (zoomFrames > 0) {
+    try {
+      const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'zoom', frames: zoomFrames }), 30_000, () => null);
+      checks.zoom = summarizeFramePacing(frames);
+    } catch (err) {
+      checks.zoom = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
+    }
   }
   // 2. Pick check (center + wider cross grid to hit multi-tile layouts)
   try {
@@ -141,7 +269,14 @@ export async function runInteractivityChecks(page, { orbitFrames = 12, guids = [
   }
   // 3. Properties check
   try {
-    checks.properties = await withTimeout(page.evaluate(VERIFY_PROPERTIES, { requestedGuids: guids, selectedId: checks.pick?.id ?? null }), 20_000, () => ({ ok: false, reason: 'timeout' }));
+    checks.properties = await withTimeout(
+      page.evaluate(VERIFY_PROPERTIES_ASYNC, {
+        requestedGuids: guids, requestedIds: sampleIds,
+        selectedId: checks.pick?.id ?? null, expectedEntities, allowNoPsets,
+      }),
+      30_000,
+      () => ({ ok: false, reason: 'timeout' }),
+    );
   } catch (err) {
     checks.properties = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }

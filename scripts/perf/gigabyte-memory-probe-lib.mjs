@@ -12,6 +12,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { createReadStream, statSync } from 'node:fs';
 import { basename, extname, join, normalize, resolve, sep } from 'node:path';
+import { parseArgs } from 'node:util';
 import { DEVICE_LOSS_PATTERNS } from './retained-qual-browser.mjs';
 
 const MIME = {
@@ -155,4 +156,72 @@ export function summarizeCpuProfile(profile) {
     byFn.set(key, (byFn.get(key) ?? 0) + (deltas[i] ?? 0) / 1000);
   }
   return [...byFn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([fn, ms]) => ({ fn, ms: Math.round(ms) }));
+}
+
+export function parseProbeCliArgs() {
+  const { values: v } = parseArgs({
+    options: {
+      dist: { type: 'string' }, fixture: { type: 'string' }, port: { type: 'string' },
+      'device-memory': { type: 'string' }, cores: { type: 'string' }, query: { type: 'string' },
+      gl: { type: 'string' }, 'cdp-url': { type: 'string' }, 'windows-paths': { type: 'boolean' },
+      'linux-paths': { type: 'boolean' }, 'timeout-sec': { type: 'string' },
+      'sample-ms': { type: 'string' }, 'on-memory-dialog': { type: 'string' },
+      'orbit-frames': { type: 'string' }, 'zoom-frames': { type: 'string' },
+      guids: { type: 'string' }, 'sample-ids': { type: 'string' }, manifest: { type: 'string' },
+      'expected-entities': { type: 'string' }, 'allow-no-psets': { type: 'boolean' },
+      screenshot: { type: 'string' }, 'screenshots-dir': { type: 'string' },
+      'warm-reopen': { type: 'boolean' }, 'live-progress': { type: 'boolean' },
+      'cpu-profile': { type: 'boolean' }, out: { type: 'string' },
+    },
+  });
+  if (!v.dist || !v.fixture) {
+    console.error('Usage: node scripts/perf/gigabyte-memory-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--port 5408] [--device-memory 8] [--cores 8] [--query perfTrace=1] [--gl swiftshader|vulkan] [--cdp-url URL] [--windows-paths|--linux-paths] [--timeout-sec 180] [--manifest FILE.json] [--screenshots-dir DIR] [--warm-reopen] [--out DIR]');
+    process.exit(2);
+  }
+  if (v['windows-paths'] && v['linux-paths']) {
+    console.error('--windows-paths and --linux-paths cannot both be set');
+    process.exit(2);
+  }
+  const rawPort = v.port !== undefined ? v.port : (process.env.PLAYWRIGHT_PORT ?? '5408');
+  return {
+    dist: resolve(v.dist), fixture: resolve(v.fixture), port: parseStrictNumber(rawPort),
+    deviceMemory: v['device-memory'] === 'auto' ? null : parseStrictNumber(v['device-memory'] ?? '8'),
+    cores: v.cores === 'auto' ? null : parseStrictNumber(v.cores ?? '8'),
+    query: v.query ?? 'perfTrace=1', gl: v.gl ?? 'swiftshader',
+    cdpUrl: v['cdp-url'] ?? (process.env.IFC_GPU_CDP_URL || null),
+    windowsPaths: v['windows-paths'] ? true : (v['linux-paths'] ? false : null),
+    timeoutSec: parseStrictNumber(v['timeout-sec'] ?? '180'),
+    sampleMs: parseStrictNumber(v['sample-ms'] ?? '250'),
+    onMemoryDialog: v['on-memory-dialog'] ?? 'continue',
+    orbitFrames: parseStrictNumber(v['orbit-frames'] ?? '12'),
+    zoomFrames: v['zoom-frames'] !== undefined ? parseStrictNumber(v['zoom-frames']) : 0,
+    guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
+    sampleIds: v['sample-ids'] ? v['sample-ids'].split(',').map((s) => parseStrictNumber(s)).filter(Number.isInteger) : [],
+    manifest: v.manifest ?? null,
+    expectedEntities: v['expected-entities'] !== undefined ? parseStrictNumber(v['expected-entities']) : null,
+    allowNoPsets: Boolean(v['allow-no-psets']),
+    screenshot: v.screenshot ?? null, screenshotsDir: v['screenshots-dir'] ?? null,
+    warmReopen: Boolean(v['warm-reopen']), liveProgress: Boolean(v['live-progress']),
+    cpuProfile: Boolean(v['cpu-profile']), out: v.out ?? null,
+  };
+}
+
+export function formatProbeSummary(result, outDir) {
+  const m = result.memory?.peaks;
+  return [
+    `ok=${result.ok}`, `file=${result.fixture}(${result.fixtureMiB}MiB)`,
+    `first=${result.timings?.firstFrameMs ?? '-'}ms`,
+    `interactive=${result.timings?.interactiveMs ?? 'FAIL'}ms`,
+    `geom=${result.timings?.geometryMs ?? '-'}ms`, `props=${result.timings?.propsMs ?? '-'}ms`,
+    `peakTargets=${m?.targetsUsedPlusBackingMiB ?? '-'}MiB(used=${m?.targetsUsedMiB ?? '-'},backing=${m?.targetsBackingMiB ?? '-'})`,
+    `peakGpu=${m?.gpuMiB ?? '-'}MiB`,
+    ...(m?.hwVramUsedMiB != null ? [`hwVram=${m.hwVramUsedMiB}MiB(+${m.hwVramDeltaMiB ?? '-'})`] : []),
+    `peakCombined=${m?.combinedUsedBackingPlusGpuMiB ?? '-'}MiB`,
+    ...(m?.osPrivateMiB != null ? [`peakOsPss=${m.osPssMiB ?? '-'}MiB`, `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
+    `workers=${m?.maxConcurrentWorkers ?? '-'}`, `dialog=${result.memoryDialogShown}`,
+    ...(result.warmReopen ? [`warmReopen=${result.warmReopen.ok ? `${result.warmReopen.interactiveMs}ms` : 'FAIL'}`] : []),
+    ...(result.failure ? [`failure=${result.failure.kind}:${result.failure.detail.slice(0, 120)}`] : []),
+    ...(result.telemetryFailures ? [`telemetryFailures=${result.telemetryFailures.join(';')}`] : []),
+    `[${outDir}/result.json]`,
+  ].join(' ');
 }

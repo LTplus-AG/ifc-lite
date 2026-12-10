@@ -511,4 +511,55 @@ describe('gigabyte-memory-probe helpers', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('VERIFY_PROPERTIES_ASYNC handles 1.5B-entity external-index stores in O(1) without scanning', async () => {
+    const { VERIFY_PROPERTIES_ASYNC } = await import(pathToFileURL(PAGE_PATH).href);
+    assert.equal(typeof VERIFY_PROPERTIES_ASYNC, 'function', 'VERIFY_PROPERTIES_ASYNC must be exported');
+    const prevStore = globalThis.__ifc_lite_viewer_store__;
+    const ds = {
+      entityCount: 1_500_000_000,
+      sourceByteLength: 100 * 1024 ** 3,
+      entities: { count: 0 },
+      findByGlobalIdAsync: async (g) => (g === '2QuYkH5Hn1oOlgk0OYiOp8' ? 2_500_000_042 : null),
+      getEntityAsync: async (id) => ({ id, globalId: '2QuYkH5Hn1oOlgk0OYiOp8', type: 'IfcWall', name: 'DeepWall', byteOffset: 60 * 1024 ** 3 }),
+      getPropertiesAsync: async () => [{ name: 'Pset_WallCommon', properties: [{ name: 'IsExternal', value: true }] }],
+      getQuantitiesAsync: async () => [],
+    };
+    globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: ds }]]) }) };
+    try {
+      const res = await VERIFY_PROPERTIES_ASYNC({
+        requestedGuids: ['2QuYkH5Hn1oOlgk0OYiOp8'],
+        requestedIds: [2_500_000_042],
+        selectedId: 2_500_000_042,
+        expectedEntities: 1_500_000_000,
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.entityCount, 1_500_000_000);
+      assert.equal(res.entityCountMatch, true);
+      assert.equal(res.samples.length, 1);
+      assert.equal(res.samples[0].byteOffset, 60 * 1024 ** 3);
+    } finally {
+      if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+      else globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+
+    const { loadManifestSamples } = await import(pathToFileURL(fileURLToPath(new URL('./gigabyte-memory-probe-unbounded.mjs', import.meta.url))).href);
+    const dir = mkdtempSync(join(tmpdir(), 'manifest-samples-'));
+    try {
+      const mp = join(dir, 'm.json');
+      writeFileSync(mp, JSON.stringify({
+        tiles: 600, totalEntities: 1_600_000_000,
+        samples: [
+          { tile: 0, expressId: 10, guid: 'G0', byteOffset: 1000, propSetCount: 2 },
+          { tile: 30, expressId: 30000010, guid: 'G45', byteOffset: 5 * 1024 ** 3, propSetCount: 2 },
+          { tile: 320, expressId: 320000010, guid: 'G50', byteOffset: 55 * 1024 ** 3, propSetCount: 2 },
+        ],
+      }));
+      const loaded = loadManifestSamples(mp);
+      assert.equal(loaded.expectedEntities, 1_600_000_000);
+      assert.deepEqual(loaded.sampleIds, [10, 30000010, 320000010]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

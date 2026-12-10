@@ -133,11 +133,14 @@ function readDataLines(path) {
     .filter(Boolean);
 }
 
+const cmpAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function safeIsDir(p) { try { return statSync(p).isDirectory(); } catch { return false; } }
+
 function walkTs(dir, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (TS_SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
     const full = join(dir, entry.name);
-    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory());
+    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && safeIsDir(full));
     if (isDir) walkTs(full, out);
     else if (TS_SOURCE_RE.test(entry.name)) out.push(full);
   }
@@ -157,7 +160,7 @@ function measureTsModuleSize(root) {
     const lines = countLines(readFileSync(abs, 'utf8'));
     if (lines > LIMIT) liveOver.push({ path: rel, lines });
   }
-  liveOver.sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
+  liveOver.sort((a, b) => b.lines - a.lines || cmpAscii(a.path, b.path));
   const allowRows = [...allowlist.entries()].map(([path, budget]) => ({ path, budget }));
   return {
     measuredFiles,
@@ -175,8 +178,8 @@ function measureRustAllowlists(root) {
   const posRows = parsePositionalAllowlist(
     readFileSync(join(root, 'rust/processing/tests/positional_read_allowlist.txt'), 'utf8'),
   );
-  fnRows.sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
-  posRows.sort((a, b) => b.reads - a.reads || a.path.localeCompare(b.path));
+  fnRows.sort((a, b) => b.lines - a.lines || cmpAscii(a.path, b.path) || cmpAscii(a.fn, b.fn));
+  posRows.sort((a, b) => b.reads - a.reads || cmpAscii(a.path, b.path));
   return {
     moduleSizeBudget: {
       files: modMap.size,
@@ -218,7 +221,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
     escapeTopByCategory[cat] = Object.entries(escapeLive.files)
       .map(([path, info]) => ({ path, count: info.counts[cat] }))
       .filter((r) => r.count > 0)
-      .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
+      .sort((a, b) => b.count - a.count || cmpAscii(a.path, b.path))
       .slice(0, 10);
   }
 
@@ -228,12 +231,12 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const uiDriftTopFiles = Object.entries(uiDriftLive.files)
     .map(([path, counts]) => ({ path, total: Object.values(counts).reduce((a, b) => a + b, 0), ...counts }))
     .filter((r) => r.total > 0)
-    .sort((a, b) => b.total - a.total || a.path.localeCompare(b.path))
+    .sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path))
     .slice(0, 15);
 
   const lintAndEffects = runOxlintAndEffects(root);
   const unusedLocalsBaseline = readJson(join(root, 'scripts/unused-locals-baseline.json')) ?? {};
-  const unusedEntries = Object.entries(unusedLocalsBaseline).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const unusedEntries = Object.entries(unusedLocalsBaseline).sort((a, b) => b[1] - a[1] || cmpAscii(a[0], b[0]));
 
   const floatSortAllow = parseFloatSortAllowlist(
     readFileSync(join(root, 'scripts/float-sort-comparator-allowlist.txt'), 'utf8'),
@@ -293,6 +296,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
         allowlistSites: [...floatSortAllow.values()].reduce((a, b) => a + b, 0),
         violations: floatSortCheck.violations.length,
         stale: floatSortCheck.stale.length,
+        errors: floatSortCheck.errors.length,
       },
       sourceTextAssertions: {
         tsAllowlistFiles: readDataLines(join(root, 'scripts/source-text-assertion-allowlist.txt')).length,

@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRustExempt, parseKnipReport, stripRustCfgTest } from './codebase-health-analyzers.mjs';
+import { isRustExempt, parseKnipReport, parseOxlintReport, stripRustCfgTest } from './codebase-health-analyzers.mjs';
 import {
   formatDirtyFlag,
   parseFunctionLengthAllowlist,
@@ -119,4 +119,14 @@ test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () =>
   assert.equal(formatDirtyFlag(false), ' [clean]');
   assert.equal(formatDirtyFlag(true), ' [DIRTY WORKTREE]');
   assert.equal(formatDirtyFlag(null), ' [git status unknown]');
+});
+
+test('parseOxlintReport fails closed on missing or incomplete JSON output', () => {
+  assert.throws(() => parseOxlintReport('not json'), /no JSON object/);
+  assert.throws(() => parseOxlintReport('{}'), /incomplete JSON report/);
+  assert.throws(() => parseOxlintReport('{"diagnostics":[],"number_of_files":0}'), /incomplete JSON report/);
+  assert.deepEqual(parseOxlintReport('{"diagnostics":[],"number_of_files":12}'), {
+    diagnostics: [],
+    number_of_files: 12,
+  });
 });

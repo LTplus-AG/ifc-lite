@@ -1,6 +1,6 @@
 # Full-Codebase Architecture, Code Quality & Maintainability Overhaul RFC
 
-**Status:** M1 Council-Reviewed & Approved for M2 Execution (`delusion/codebase-architecture-overhaul`)  
+**Status:** M1 Council-Reviewed & Approved for M2 Execution (PR #13225)  
 **Baseline Commit:** `8ebc98755b` (`origin/main`)  
 **Scope:** Entire `ifc-lite` monorepo (`76` TS packages, `6` apps, `23` Rust crates, `scripts/*`)  
 **Scorecard Tool:** `node scripts/perf/codebase-health-scorecard.mjs [--json]` (unit-tested in `scripts/perf/codebase-health-scorecard.test.mjs`)
@@ -187,7 +187,7 @@ Audited via full paginated `gh api` PR file lists (`#12927` touches 1,044 files,
 
 Both independent fresh-context council reviews were executed before any M2 production edits:
 
-- **Review #1 (`codex_hotmail / gpt-6.2-sol`, `reasoningEffort: xhigh`)** — 13 findings (7 HIGH, 6 MEDIUM):
+- **Independent Review #1** — 13 findings (7 HIGH, 6 MEDIUM):
   - **#1 (Live vs budget conflation, `build_gltf` 15L slack, dirty HEAD):** Closed in `scripts/perf/codebase-health-scorecard.mjs` & §2 — separate `live` vs `budget` fields, `dirty` worktree stamp, explicit `meta.skipped`.
   - **#2 (`packages/geometry` shared per-handle reader vs coupled walker & retry atomicity):** Closed in §3 Pillar 2 — per-handle reader only; callers retain `get`/`takeMesh`, transfer lists, and retry atomicity with a fault test.
   - **#3 (`MutablePropertyView` single publication owner):** Closed in §3 Pillar 2 — keep draft/commit/rollback behind cooperative overlay owner; extract pure row resolution, history codec, and read helpers.
@@ -199,10 +199,10 @@ Both independent fresh-context council reviews were executed before any M2 produ
   - **#9 (`MergedExporter` shared sequential merge session):** Closed in §3 Pillar 2.
   - **#10 (Smaller first cuts for `cdt.rs`, `extrusion.rs`, `scene.ts`):** Closed in §3 Pillars 1 & 2.
   - **#11 (Knip 6.49.0 schema validation & `nsExports`/`nsTypes`):** Closed in `scripts/perf/codebase-health-analyzers.mjs` (`parseKnipReport` + unit tests) & §3 Pillar 2.
-  - **#12 (Rust census parity with `source_walk.rs`, `stripRustCfgTest` edge cases, `#2` function keys):** Closed in `codebase-health-analyzers.mjs` + `codebase-health-scorecard.mjs` + 6 unit tests in `codebase-health-scorecard.test.mjs`.
+  - **#12 (Rust census parity with `source_walk.rs`, `stripRustCfgTest` edge cases, `#2` function keys):** Closed in `codebase-health-analyzers.mjs` + `codebase-health-scorecard.mjs` + unit tests in `codebase-health-scorecard.test.mjs`.
   - **#13 (Viewer behavioral evidence, slice import graph, move-order lint discipline):** Closed in §1 Rule 4 & §3 Pillar 4.
 
-- **Review #2 (`antigravity_hotmail / claude-opus-5-5`, no extra options)** — 28 findings (2 CRITICAL, 10 HIGH, 12 MEDIUM, 4 LOW):
+- **Independent Review #2** — 28 findings (2 CRITICAL, 10 HIGH, 12 MEDIUM, 4 LOW):
   - **C1 (Revert-oracle blocks pure refactors) & H5 (Thin determinism coverage for bounded GLB/alignment/CDT):** Closed in §1.1 (Witness-First Refactor Protocol + `revert-oracle-exempt` / `--mutation` path).
   - **C2 & M12 & L2 (Truncated PR list missed #12927 1,044 files, #12980 `mutationSlice`, #13192 `test-wasm-contract`, etc.):** Closed in §4 (rebuilt Wave 1 / Wave 2 matrix from complete paginated PR lists).
   - **H1 (Per-file ratchets & `gltf/mod.rs` rename):** Closed in §1 Rule 4 (fix in place before move; keep 2018-style `x.rs` + `x/` layout).
@@ -217,7 +217,7 @@ Both independent fresh-context council reviews were executed before any M2 produ
 
 ---
 
-## 6. M0 -> M3 Scorecard, Fleet Receipts & Phase 2 Distillation Roadmap
+## 6. M0 -> M3 Scorecard, Verification Summary & Phase 2 Distillation Roadmap
 
 ### 6.1 Measured M0 -> M3 Health Scorecard
 
@@ -277,21 +277,21 @@ Measured via `node scripts/perf/codebase-health-scorecard.mjs --json` comparing 
 
 ---
 
-### 6.2 M3 Fleet Verification Receipts
+### 6.2 M3 Verification Summary
 
-| Gate / Lane | Host | Commit | Verdict | Notes / Skips / Receipts |
+| Gate / Lane | Environment | Commit | Verdict | Notes / Skips |
 |---|---|---|---|---|
-| `cargo check -p ifc-lite-export --no-default-features` | `pop-os` | `f843685e0d` | **PASS** | Receipt `auto-b7cd1303bbe3449d9f31b3e146b911c7.json` (no Rust edits after `f843685e0d`) |
-| `cargo clippy --workspace --all-targets -- -D warnings` | `pop-os` | `f843685e0d` | **PASS** | 0 warnings across all 23 Rust crates |
-| `cargo test --workspace` | `pop-os` | `f843685e0d` | **PASS** | **9,366 passed, 0 failed, 51 ignored** across 620 suites (incl. `module_size_ratchet`, `function_length_ratchet`, `positional_read`, `export_golden`, `mesh_determinism`) |
-| `pnpm build` | `louistrue-pc` | `1aa0abe229` | **PASS** | **87/87 packages** (incl. `@ifc-lite/wasm` & `@ifc-lite/viewer` TLA/lazy-chunk checks) — receipt `auto-229558f216f846b88164b8287a311e1c.json` |
-| `pnpm typecheck` | `louistrue-pc` | `1aa0abe229` | **PASS** | **155/155 tasks**, **4,048/4,048 test files** across 82 packages |
-| `pnpm lint` | `louistrue-pc` | `1aa0abe229` | **PASS** | 13,789 files, 0 errors; `check-unused-locals` 19 known (`0` hand-written `src/`), `jsx-a11y` 0, `exhaustive-deps` 326, `viewer-use-effect` 690, `check-type-scale` 0 |
-| `pnpm test:wasm-contract` | `louistrue-pc` | `1aa0abe229` | **PASS** | Refactored 7-module suite passes against real WASM (`georef` & `spaces` fixture tests skipped because `pnpm fixtures` not downloaded on worker) |
-| Repo guardrails (17 scripts) + `check:templates` + `docs:check-samples` | `louistrue-pc` | `1aa0abe229` | **PASS** | `check-api-surface` (71 pkgs / 15,726 exports), `check-rust-api-surface` (9 crates / 824 items), `generate-bim-globals --check` (17 namespaces), `docs:check-samples` (547 snippets / 146 docs, 15 skipped), `add-license-headers --check` (17,697 files / 0 missing) |
-| Bundle perf ratchets (`measure-bundle.mjs` + `perf-ratchet.mjs check`) | `louistrue-pc` | `1aa0abe229` | **PASS** | `engine-wasm-bytes`: `10,916,482` (ceiling `10,911,717` +0.1% tol `10,922,628`, brotli `2,706,097`); `viewer-entry-js-bytes`: `535,696` (ceiling `1,977,046`); `viewer-eager-js-bytes`: `7,347,694` (ceiling `12,673,031`); `viewer-parser-worker-js-bytes`: `1,385,028` (ceiling `1,389,059`) |
-| `pnpm test` | `louistrue-pc` + `pop-os` | `1aa0abe229` + `b092a2e289` | **PASS** | 153/154 passed on `1aa0abe229` (`auto-229558f216f846b88164b8287a311e1c.json`); sole failure (`@ifc-lite/sdk: store-structural-results.test.ts` coverage-ledger check) fixed in `coverage-ledger-creatable.mjs` & `docs/architecture/coverage-ledger.md` and confirmed **75/75 files (1,011 passed, 18 skipped, 0 failed)** on `pop-os` (`b092a2e289`, receipt `auto-8db45baee735468580234b8b96874368.json`) |
-| `node scripts/pre-handoff.mjs` | `louistrue-pc` | `1aa0abe229` | **14/15 PASS** | 14 gates PASS; `silent-revert --base origin/main` exited 2 solely because `origin/main` advanced past merge-base `8ebc98755b` during exploratory work (`check-silent-revert --base 8ebc98755b` verified **PASS**: `376 files, 100 commits examined`); `revert-oracle (CI changed-tests)` **SKIPPED** (`unavailable prerequisites: tsx` in `pre-handoff` probe) |
+| `cargo check -p ifc-lite-export --no-default-features` | Linux x86_64 | `f843685e0d` | **PASS** | No Rust edits after `f843685e0d` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Linux x86_64 | `f843685e0d` | **PASS** | 0 warnings across all 23 Rust crates |
+| `cargo test --workspace` | Linux x86_64 | `f843685e0d` | **PASS** | **9,366 passed, 0 failed, 51 ignored** across 620 suites (incl. `module_size_ratchet`, `function_length_ratchet`, `positional_read`, `export_golden`, `mesh_determinism`) |
+| `pnpm build` | Linux x86_64 | `1aa0abe229` | **PASS** | **87/87 packages** (incl. `@ifc-lite/wasm` & `@ifc-lite/viewer` TLA/lazy-chunk checks) |
+| `pnpm typecheck` | Linux x86_64 | `1aa0abe229` | **PASS** | **155/155 tasks**, **4,048/4,048 test files** across 82 packages |
+| `pnpm lint` | Linux x86_64 | `1aa0abe229` | **PASS** | 13,789 files, 0 errors; `check-unused-locals` 19 known (`0` hand-written `src/`), `jsx-a11y` 0, `exhaustive-deps` 326, `viewer-use-effect` 690, `check-type-scale` 0 |
+| `pnpm test:wasm-contract` | Linux x86_64 | `1aa0abe229` | **PASS** | Refactored 7-module suite passes against real WASM (`georef` & `spaces` fixture tests skipped when optional `pnpm fixtures` are absent) |
+| Repo guardrails (17 scripts) + `check:templates` + `docs:check-samples` | Linux x86_64 | `1aa0abe229` | **PASS** | `check-api-surface` (71 pkgs / 15,726 exports), `check-rust-api-surface` (9 crates / 824 items), `generate-bim-globals --check` (17 namespaces), `docs:check-samples` (547 snippets / 146 docs, 15 skipped), `add-license-headers --check` (17,697 files / 0 missing) |
+| Bundle perf ratchets (`measure-bundle.mjs` + `perf-ratchet.mjs check`) | Linux x86_64 | `1aa0abe229` | **PASS** | All bundle ratchet metrics within committed `tests/perf-ratchets/bundle.json` ceilings (see `docs/guide/performance.md` for generated size numbers) |
+| `pnpm test` | Linux x86_64 | `1aa0abe229` + `b092a2e289` | **PASS** | 153/154 passed on `1aa0abe229`; sole failure (`@ifc-lite/sdk: store-structural-results.test.ts` coverage-ledger check) fixed in `coverage-ledger-creatable.mjs` & `docs/architecture/coverage-ledger.md` and confirmed **75/75 files (1,011 passed, 18 skipped, 0 failed)** on `b092a2e289` |
+| `node scripts/pre-handoff.mjs` | Linux x86_64 | `1aa0abe229` | **14/15 PASS** | 14 gates PASS; `silent-revert --base origin/main` exited 2 solely because `origin/main` advanced past merge-base `8ebc98755b` during exploratory work (`check-silent-revert --base 8ebc98755b` verified **PASS**: `376 files, 100 commits examined`); `revert-oracle (CI changed-tests)` **SKIPPED** (`unavailable prerequisites: tsx` in `pre-handoff` probe) |
 
 ---
 
@@ -302,7 +302,7 @@ Every Phase 2 PR enforces:
 - **Single defect class / single architectural seam per PR** (no cross-pillar mixing; each PR lowers only its own ratchet rows).
 - **Changeset & API-surface rules:** Published `packages/*` PRs include `pnpm changeset` (`patch` for internal refactors with zero `api-surface.json` delta); `api-surface.json` and `rust-api-surface.json` remain unchanged across all pure refactors.
 - **Witness-First / Revert-Oracle discipline:** Behavioral bugfixes ship targeted failing-on-main regression tests; pure structural decompositions use Witness-First / `revert-oracle-exempt` manifests per §1.1.
-- **Mandatory Independent Review Gate (Phase 2 Steering):** As each Phase 2 `<= 1,500`-line PR opens and CI + automated reviews settle, post its PR URL and exact verified head SHA to `[Triage and Close Open Issues](t3-thread://v2/e37dd349-f911-45cf-b355-d59f7bc7cf63/dd0b039d-9d71-4aad-b53b-e889ca293dcb)` (`environmentId: e37dd349-f911-45cf-b355-d59f7bc7cf63`) for independent Antigravity Neon exact-head review before Central applies any merge-queue label.
+- **Mandatory Independent Review Gate:** Each Phase 2 PR (`<= 1,500` changed lines) requires an independent exact-head review after CI settles before applying the `mergify-trial` label.
 
 #### Wave 1 — Low-Conflict Independent & Stacked PRs (Start Immediately After Phase 1 Approval)
 

@@ -33,7 +33,7 @@ function walkFiles(dir, predicate, skipDirs, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (skipDirs.has(entry.name) || entry.name.startsWith('.')) continue;
     const full = join(dir, entry.name);
-    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory());
+    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && safeIsDir(full));
     if (isDir) walkFiles(full, predicate, skipDirs, out);
     else if (predicate(entry.name, full)) out.push(full);
   }
@@ -119,6 +119,9 @@ export function stripRustCfgTest(rawCode) {
   return chars.join('');
 }
 
+function safeIsDir(p) { try { return statSync(p).isDirectory(); } catch { return false; } }
+const cmpAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 function rustCrateKey(relPath) {
   const parts = relPath.split('/');
   return parts.length >= 2 && (parts[0] === 'rust' || parts[0] === 'apps')
@@ -171,19 +174,16 @@ export function scanRustProduction(root) {
     }
   }
 
-  overLimitTop.sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
-  fileUnwraps.sort((a, b) => b.total - a.total || a.path.localeCompare(b.path));
+  overLimitTop.sort((a, b) => b.lines - a.lines || cmpAscii(a.path, b.path));
+  fileUnwraps.sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path));
   return {
     measuredFiles,
     liveOver400: { files: overLimitFiles, lines: overLimitLines, top: overLimitTop.slice(0, 15) },
     panicHotspots: {
-      unwrap: unwrapTotal,
-      expect: expectTotal,
-      total: unwrapTotal + expectTotal,
+      unwrap: unwrapTotal, expect: expectTotal, total: unwrapTotal + expectTotal,
       ambiguousCfgAnyTestAttrs: ambiguousCfgTestAttrs,
-      byCrate: [...byCrate.entries()]
-        .map(([crate, counts]) => ({ crate, ...counts }))
-        .sort((a, b) => b.total - a.total || a.crate.localeCompare(b.crate)),
+      byCrate: [...byCrate.entries()].map(([crate, c]) => ({ crate, ...c }))
+        .sort((a, b) => b.total - a.total || cmpAscii(a.crate, b.crate)),
       topFiles: fileUnwraps.slice(0, 20),
     },
   };
@@ -237,14 +237,8 @@ export function analyzeWorkspaceGraph(root) {
       const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
       if (!pkg.name) continue;
       nodes.set(pkg.name, {
-        name: pkg.name,
-        path: `${group}/${entry.name}`,
-        kind: group === 'apps' ? 'app' : 'package',
-        runtimeDeps: Object.keys({
-          ...pkg.dependencies,
-          ...pkg.peerDependencies,
-          ...pkg.optionalDependencies,
-        }),
+        name: pkg.name, path: `${group}/${entry.name}`, kind: group === 'apps' ? 'app' : 'package',
+        runtimeDeps: Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies }),
         devDeps: Object.keys(pkg.devDependencies ?? {}),
       });
     }
@@ -265,10 +259,7 @@ export function analyzeWorkspaceGraph(root) {
     for (const dep of rt) inDegree.set(dep, (inDegree.get(dep) ?? 0) + 1);
   }
   const degreeRows = [...nodes.keys()].map((name) => ({
-    name,
-    path: nodes.get(name).path,
-    outDegree: runtimeAdj.get(name).length,
-    inDegree: inDegree.get(name) ?? 0,
+    name, path: nodes.get(name).path, outDegree: runtimeAdj.get(name).length, inDegree: inDegree.get(name) ?? 0,
   }));
   return {
     scope: 'package-manifests-only',
@@ -277,24 +268,31 @@ export function analyzeWorkspaceGraph(root) {
     runtimeEdges: [...runtimeAdj.values()].reduce((s, arr) => s + arr.length, 0),
     runtimeCycles: findGraphCycles(runtimeAdj),
     devIncludedCycles: findGraphCycles(allAdj),
-    topFanOut: [...degreeRows].sort((a, b) => b.outDegree - a.outDegree || a.name.localeCompare(b.name)).slice(0, 12),
-    topFanIn: [...degreeRows].sort((a, b) => b.inDegree - a.inDegree || a.name.localeCompare(b.name)).slice(0, 12),
+    topFanOut: [...degreeRows].sort((a, b) => b.outDegree - a.outDegree || cmpAscii(a.name, b.name)).slice(0, 12),
+    topFanIn: [...degreeRows].sort((a, b) => b.inDegree - a.inDegree || cmpAscii(a.name, b.name)).slice(0, 12),
   };
+}
+
+export function parseOxlintReport(rawStdout) {
+  const start = rawStdout.indexOf('{');
+  if (start < 0) throw new Error(`oxlint emitted no JSON object: ${rawStdout.slice(0, 300)}`);
+  const report = JSON.parse(rawStdout.slice(start));
+  if (!Array.isArray(report?.diagnostics) || !(report.number_of_files > 0)) {
+    throw new Error('oxlint emitted incomplete JSON report');
+  }
+  return report;
 }
 
 export function runOxlintAndEffects(root) {
   const config = join(root, '.oxlintrc.json');
   const dirs = TARGETS.map(({ dir }) => join(root, dir));
   const run = spawnSync('pnpm', ['exec', 'oxlint', '--config', config, '--format', 'json', ...dirs], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 256 * 1024 * 1024,
+    cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: process.platform === 'win32',
   });
-  if (run.error) throw new Error(`oxlint failed: ${run.error.message}`);
-  const start = run.stdout.indexOf('{');
-  const report = JSON.parse(start >= 0 ? run.stdout.slice(start) : run.stdout);
+  if (run.error || run.signal) throw new Error(`oxlint failed: ${run.error?.message ?? run.signal}`);
+  const report = parseOxlintReport(run.stdout);
   const buckets = { 'jsx-a11y': {}, 'exhaustive-deps': {}, 'set-state-in-effect': {} };
-  for (const d of report.diagnostics ?? []) {
+  for (const d of report.diagnostics) {
     if (typeof d.code !== 'string') continue;
     const rel = relative(root, resolve(root, d.filename)).split('\\').join('/');
     if (d.code.startsWith('jsx-a11y(')) buckets['jsx-a11y'][rel] = (buckets['jsx-a11y'][rel] ?? 0) + 1;
@@ -304,12 +302,8 @@ export function runOxlintAndEffects(root) {
       buckets['set-state-in-effect'][rel] = (buckets['set-state-in-effect'][rel] ?? 0) + 1;
   }
   const summarize = (map) => {
-    const entries = Object.entries(map).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return {
-      warnings: entries.reduce((s, [, n]) => s + n, 0),
-      files: entries.length,
-      topFiles: entries.slice(0, 10).map(([path, count]) => ({ path, count })),
-    };
+    const entries = Object.entries(map).sort((a, b) => b[1] - a[1] || cmpAscii(a[0], b[0]));
+    return { warnings: entries.reduce((s, [, n]) => s + n, 0), files: entries.length, topFiles: entries.slice(0, 10).map(([path, count]) => ({ path, count })) };
   };
 
   const viewerDir = join(root, 'apps/viewer/src');
@@ -337,9 +331,9 @@ export function runOxlintAndEffects(root) {
       useEffectByFile.push({ path: `apps/viewer/src/${rel}`, count });
     }
   }
-  useEffectByFile.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
+  useEffectByFile.sort((a, b) => b.count - a.count || cmpAscii(a.path, b.path));
   return {
-    lintedFiles: report.number_of_files ?? 0,
+    lintedFiles: report.number_of_files,
     jsxA11y: summarize(buckets['jsx-a11y']),
     exhaustiveDeps: summarize(buckets['exhaustive-deps']),
     setStateInEffect: summarize(buckets['set-state-in-effect']),
@@ -387,13 +381,14 @@ export function parseKnipReport(rawStdout) {
     if (itemCount > 0 && item.file) issuesByFile.push({ file: item.file, count: itemCount });
   }
   counts.files = unusedFiles.size;
-  issuesByFile.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+  issuesByFile.sort((a, b) => b.count - a.count || cmpAscii(a.file, b.file));
   return { counts, totalIssues: Object.values(counts).reduce((a, b) => a + b, 0), topFiles: issuesByFile.slice(0, 15) };
 }
 
 export function runKnipSummary(root) {
-  const run = spawnSync('pnpm', ['exec', 'knip', '--reporter', 'json'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (run.error) throw new Error(`knip failed: ${run.error.message}`);
-  if (run.signal) throw new Error(`knip killed by ${run.signal}`);
+  const run = spawnSync('pnpm', ['exec', 'knip', '--reporter', 'json'], {
+    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: process.platform === 'win32',
+  });
+  if (run.error || run.signal) throw new Error(`knip failed: ${run.error?.message ?? run.signal}`);
   return parseKnipReport(run.stdout);
 }

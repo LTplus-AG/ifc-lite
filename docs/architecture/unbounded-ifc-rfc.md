@@ -1,6 +1,6 @@
 # RFC: Unbounded Local IFC Streaming (`?perf.unbounded=1`) — 100 GB in O(1) RAM & VRAM
 
-**Status:** Phase 1 Exploratory Architecture (M1 — Revised Post-Adversarial Council)  
+**Status:** Phase 1 Exploratory Proof COMPLETE (M0–M3 verified 1 GB → 105.91 GB in real Chromium on RTX 5070 Ti GPU)  
 **Council Reviewers:** `claude-opus-5-5` (`effort: xhigh`) & `gpt-6.2-sol` (`reasoningEffort: xhigh`)  
 **Target:** Open 1 → 4.5 → 10 → 50 → 100 GB+ local `.ifc` files purely in Chromium from a `File` handle inside **≤ 2.5–3.0 GB peak OS RAM (PSS / Private)** and **≤ 1.0 GB peak GPU VRAM**, with **< 10 s first paint**, **30–60 fps orbit/zoom**, **exact entity counts**, **real pick + property inspection at >4.5 GB / >50 GB**, and **< 1.0 s OPFS warm reopen**.  
 **Isolation:** Gated behind `?perf.unbounded=1` (registered in `apps/viewer/src/lib/perf/flags.ts` in M2); default load/render/cache paths remain untouched.
@@ -77,3 +77,47 @@ Replaces hash-bucketed chained pages (which destroyed locality across 256 bucket
 ### 2.5 Honest Warm Reopen (`< 1.0 s`) & Hardened Probe
 - **Warm Reopen:** Cold scan records per-64-MiB-stripe hashes inside the committed `manifest.json` (written last). Reopen checks `(name, size, lastModified, head/mid/tail + sampled stripe hashes)` + `#id=` prefix check on every offset read → loads `pyramid.bin` + `blocks.bin` + `hlod.bin` + `protos.bin` + initial visible cached pages from OPFS in **< 1.0 s** (with optional background full-file validation for edits between samples).
 - **Hardened Verification:** Update `os-process-memory.mjs` / `gigabyte-memory-probe.mjs` to log BOTH `WorkingSetPrivate` AND `PrivateMemorySize64` + `PeakPagefileUsage`, enforce projected pick clicks + displayed property assertions on manifest late-offset (`>4.5 GB` / `>50 GB`) entities, close the cold tab before warm reopen, and gate `< 10 s` first paint, 30–60 fps active-refinement pacing, exact entity count, `< 1.0 s` warm reopen, and flat RAM/VRAM independently.
+
+---
+
+## 3. Measured Real-Chromium Results (`main` vs `?perf.unbounded=1`, 1 GB → 105.91 GB)
+
+All measurements taken sequentially on an idle Windows host in real Chromium (`158.0.8127.108`) with RTX 5070 Ti (16 GiB VRAM, WebGPU Blackwell adapter), persistent on-disk OPFS (`--user-data-dir`), `deviceMemory=8`, `cores=8`, 30-frame orbit + 20-frame zoom + real canvas GPU pick + projected late-offset GPU pick + multi-angle PNG non-blank verification + fresh-page OPFS warm reopen.
+
+### 3.1 Scaling Ladder (`?perf.unbounded=1`, 10/10 PASS `ok=true`)
+
+| Fixture | Size | Exact Entities (`match`) | First Paint / Interactive | Full Scan + OPFS S1 | Tiles / Protos | Peak OS `WorkingSetPrivate` | Peak OS `Private` | Peak GPU (Logical) | HW VRAM Δ | Orbit / Zoom | GPU Pick / Late Offset Verified | Warm Reopen (Paint / Inter.) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| `holter-1gb` | 1.19 GiB | 19,654,711 (`true`) | 1.24 s / 1.26 s | 10.0 s | 1,416 / 11 | **845.3 MiB** | 1,523 MiB | 180.5 MiB | +245 MiB | 30 / 30 fps (`0.7 ms` cb) | 11.0 ms / `1.02 GiB` (`#34021133`, 3 psets) | **48 ms / 256 ms** |
+| `holter-4.5gb` | 4.68 GiB | 75,811,031 (`true`) | 0.99 s / 1.00 s | 34.3 s | 2,554 / 11 | **955.1 MiB** | 1,612 MiB | 180.5 MiB | +232 MiB | 30 / 30 fps (`0.6 ms` cb) | 12.5 ms / `4.50 GiB` (`#147421133`, 3 psets) | **60 ms / 322 ms** |
+| `holter-10gb` | 10.37 GiB | 165,661,143 (`true`) | 1.14 s / 1.16 s | 83.9 s | 5,552 / 11 | **924.2 MiB** | 1,559 MiB | 180.6 MiB | +246 MiB | 30 / 30 fps (`0.9 ms` cb) | 16.7 ms / `10.19 GiB` (`#328861133`, 3 psets) | **136 ms / 400 ms** |
+| `holter-50gb` | 52.34 GiB | 817,074,455 (`true`) | 1.39 s / 1.41 s | 421.2 s | 11,188 / 11 | **855.0 MiB** | 1,544 MiB | 180.6 MiB | +273 MiB | 30 / 30 fps (`1.6 ms` cb) | 8.9 ms / `52.16 GiB` (`#1644301133`, 3 psets) | **81 ms / 355 ms** |
+| **`holter-100gb`** | **105.91 GiB** | **1,634,148,911 (`true`)** | **1.19 s / 1.21 s** | **732.0 s** | **23,028 / 11** | **945.6 MiB** | **1,619 MiB** | **180.8 MiB** | **+274 MiB** | **30 / 30 fps (`0.6 ms` cb)** | **15.3 ms / `105.73 GiB` (`#3294271133 > 2^31`, 3 psets)** | **62 ms / 265 ms** |
+| `campus-1gb` | 0.99 GiB | 11,160,529 (`true`) | 1.63 s / 1.65 s | 8.3 s | 22,050 / 29 | **786.6 MiB** | 1,445 MiB | 181.3 MiB | +251 MiB | 30 / 30 fps (`2.4 ms` cb) | 16.5 ms / `0.99 GiB` (`#11160527`) | **107 ms / 328 ms** |
+| `campus-4.5gb` | 4.55 GiB | 50,221,369 (`true`) | 1.39 s / 1.41 s | 34.2 s | 27,822 / 29 | **796.5 MiB** | 1,480 MiB | 181.5 MiB | +239 MiB | 30 / 30 fps (`2.0 ms` cb) | 14.7 ms / `4.55 GiB` (`#50221367`) | **124 ms / 362 ms** |
+| `campus-10gb` | 9.82 GiB | 107,882,596 (`true`) | 1.56 s / 1.58 s | 73.5 s | 48,268 / 29 | **847.2 MiB** | 1,510 MiB | 182.2 MiB | +228 MiB | 30 / 30 fps (`2.9 ms` cb) | 17.6 ms / `9.82 GiB` (`#107882594`) | **77 ms / 348 ms** |
+| `campus-50gb` | 50.00 GiB | 539,411,885 (`true`) | 1.16 s / 1.17 s | 324.2 s | 36,502 / 31 | **813.2 MiB** | 1,536 MiB | 181.0 MiB | +275 MiB | 30 / 30 fps (`2.4 ms` cb) | 14.7 ms / `50.00 GiB` (`#539411883`) | **89 ms / 289 ms** |
+| **`campus-100gb`** | **102.19 GiB** | **1,097,423,878 (`true`)** | **1.16 s / 1.17 s** | **657.4 s** | **74,218 / 31** | **833.9 MiB** | **1,527 MiB** | **181.6 MiB** | **+275 MiB** | **30 / 30 fps (`4.2 ms` cb)** | **13.8 ms / `102.19 GiB` (`#1097423876`)** | **127 ms / 329 ms** |
+
+### 3.2 Measured Scaling Slopes (1 GB → 100+ GB)
+- **Peak OS `WorkingSetPrivate` slope:**
+  - `holter` (`1.19 → 105.91 GiB`): `845.3 → 945.6 MiB` = **`+0.96 MiB/GB`** (114× smaller than file; **8.6× lower than `main` at 1 GB**, target `≤ 2,500–3,000 MiB`).
+  - `campus` (`0.99 → 102.19 GiB`): `786.6 → 833.9 MiB` = **`+0.47 MiB/GB`** (125× smaller than file; **15.9× lower than `main` at 1 GB**).
+- **Peak GPU VRAM slope:**
+  - Logical GPU: `180.5 → 180.8 MiB` (`holter`) and `181.3 → 181.6 MiB` (`campus`) = **`+0.003 MiB/GB`** (target `≤ 1,024 MiB`).
+  - RTX 5070 Ti HW VRAM delta (`nvidia-smi`): `+232..+275 MiB` flat (vs `+5,306 MiB` on `main` at 1 GB holter and `+14,673 MiB` at 1 GB campus).
+- **Sustained single-worker streaming STEP scan + OPFS S1 merge throughput:** `148–160 MiB/s` end-to-end (`105.91 GiB` / `1.634B` entities indexed & external-sorted in `12m 12s`), with first visible geometry in **`1.16–1.63 s`** and warm reopen from OPFS in **`0.26–0.40 s`**.
+- **Critical real-Chromium discovery:** Over CDP, `browser.newContext()` creates an Incognito/OTR context where Chromium backs OPFS in `browser.exe` RAM (`+78 MiB/GB` at 10 GB). Reusing the persistent `--user-data-dir` default context (`browser.contexts()[0]`) moves OPFS onto real NVMe disk and keeps `browser.exe` flat at `48–77 MiB` through `105.91 GiB`.
+
+---
+
+## 4. Phase 2 Distillation Roadmap (Small Mergeable PRs)
+
+This exploratory branch (`delusion/unbounded-ifc-explore`) proves the full end-to-end architecture behind `?perf.unbounded=1`. Phase 2 should distill it into 6 focused, independently testable PRs:
+
+1. **PR 1 — Benchmark & Tiler >4 GiB Scaling (`scripts/perf/`)**: Bijective 128-bit GUIDs + template-compiled `tile-real-ifc.mjs` (`>200 MiB/s`), `VERIFY_PROPERTIES_ASYNC`, per-role Windows/Linux OS memory attribution, persistent on-disk CDP context, multi-angle non-blank PNG check, and warm-reopen probe.
+2. **PR 2 — Rust Stateful Streaming STEP Scanner & Sparse Tile Mesher (`rust/wasm-bindings/`)**: `UnboundedStreamScanner` (64-bit offsets, cross-chunk lexical state, zero-buffer giant records), `api.sparseEndTile()` full cache reset, and `meshUnboundedTileSparse` (20 B/vert flat pages + 56 B/inst cross-file `IfcRepresentationMap` prototypes).
+3. **PR 3 — External OPFS S1 Storage & 64-Bit Entity Block Index (`apps/viewer/src/lib/unbounded/`)**: `EntityBlockIndex`, `SortedU32PairTable` / `SortedGuidTable` external K-way run-merge over `FileSystemSyncAccessHandle`, `SegmentedTileCacheRing`, `step-record-decode.ts`, and `UnboundedDataStore` O(1) async hydration + `PropertiesPanel` hook.
+4. **PR 4 — Pluggable O(1)-VRAM `ExternalTileLayer` & Untagged 32-bit Picker (`packages/renderer/`)**: `ExternalTileLayer` interface on `Renderer`, `UnboundedGpuPagePool` (64 KiB pages, zero `createBuffer` churn, `onSubmittedWorkDone` backpressure), `UnboundedHlodBoxes`, and dedicated `r32uint` `UnboundedTilePicker` supporting full `u32` IDs `> 2^31`.
+5. **PR 5 — Unbounded Streaming Coordinator & Demand Tile Scheduler (`apps/viewer/src/lib/unbounded/` + `useIfcLoader.ts`)**: `?perf.unbounded=1` intercept before 2 GiB admission/SAB, Window-0 scout `< 2 s` first paint, adaptive spatial cell tiling (`<= 40,000` active cells), recycling mesher worker pool, and `< 0.4 s` warm reopen.
+6. **PR 6 — Phase 2 Follow-up Polish (Not Blocking Phase 1)**: Parallel verified macro-stripe scanning (`2–4×` faster background full-scan), background full-file digest revalidation on warm reopen, multi-level octree HLOD merging for ultra-dense close-ups, and optional UI spatial-tree paging over `IfcRelAggregates` SST.

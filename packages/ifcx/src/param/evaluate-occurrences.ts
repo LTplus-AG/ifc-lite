@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { EvaluatedScene } from '../imported-graph.js';
 import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
-import type { EvaluationResult, Evaluator } from './evaluator.js';
+import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
 import { hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';

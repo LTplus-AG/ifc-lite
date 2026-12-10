@@ -13,12 +13,7 @@ import { stageUvs } from './imported-kernel.js';
 import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
-import type { EvaluationMesh } from './param/evaluator.js';
-
-export interface EvaluatedScene {
-  edges: Map<ComposedNode, ReadonlyMap<string, ComposedNode>>;
-  meshes: Map<ComposedNode, EvaluationMesh>;
-}
+import type { EvaluatedScene } from './param/evaluator.js';
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass

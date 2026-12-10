@@ -13,6 +13,12 @@ export interface EvaluationMesh {
   indices: Uint32Array;
 }
 
+/** Per-load overrides: replacement child edges and the meshes their new nodes carry. */
+export interface EvaluatedScene {
+  edges: Map<ComposedNode, ReadonlyMap<string, ComposedNode>>;
+  meshes: Map<ComposedNode, EvaluationMesh>;
+}
+
 export interface EvaluationRequest {
   /** Canonical definition bytes, resolved and verified against the occurrence's pin. */
   definitionJson: string;

@@ -4,8 +4,9 @@
 
 import { uuidV5 } from '@ifc-lite/encoding';
 import type { ComposedNode } from '../types.js';
-import { PARAM_REF } from './inputs-hash.js';
+import { PARAM_BAKED, PARAM_REF } from './inputs-hash.js';
 
+/** uuidV5(URL namespace, 'urn:ifcx-param:identity:1'); pinned in baked-path.test.ts. */
 const IDENTITY_NAMESPACE = '6694cf7f-4e93-5e1a-b699-8a6a365d411b';
 const USE_STEP = /^[A-Za-z][A-Za-z0-9_]*(?::[A-Za-z0-9_.-]{1,64})*$/;
 const GENERATED_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -16,7 +17,7 @@ export function generatedUseMembers(composed: ReadonlyMap<string, ComposedNode>)
   for (const parent of composed.values()) {
     if (!parent.attributes.has(PARAM_REF)) continue;
     for (const [name, child] of parent.children) {
-      if (!GENERATED_PATH.test(child.path) || child.attributes.has('ifcxparam::baked')) continue;
+      if (!GENERATED_PATH.test(child.path) || child.attributes.has(PARAM_BAKED)) continue;
       const steps = name.split('~');
       if (!steps.every(step => USE_STEP.test(step))) continue;
       const address = name.replaceAll(/[:~]/g, '/');

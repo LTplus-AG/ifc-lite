@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { EvaluatedScene } from '../imported-graph.js';
 import { ATTR, type ComposedNode } from '../types.js';
-import type { EvaluationMesh, EvaluationResult } from './evaluator.js';
-import { paramRecord } from './inputs-hash.js';
+import type { EvaluatedScene, EvaluationMesh, EvaluationResult } from './evaluator.js';
+import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
 const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
 
@@ -13,11 +12,13 @@ function isMesh(value: unknown): value is EvaluationMesh {
   const mesh = paramRecord(value);
   const positions = mesh?.positions;
   const indices = mesh?.indices;
+  if (!(positions instanceof Float64Array)) return false;
+  const vertexCount = positions.length / 3;
   return typeof mesh?.name === 'string' && mesh.name.length > 0 && !mesh.name.includes('/')
-    && positions instanceof Float64Array && positions.length % 3 === 0
+    && positions.length % 3 === 0
     && positions.every(Number.isFinite)
     && indices instanceof Uint32Array && indices.length % 3 === 0
-    && indices.every(index => index < positions.length / 3);
+    && indices.every(index => index < vertexCount);
 }
 
 export function readEvaluationResult(value: unknown): EvaluationResult {
@@ -57,7 +58,7 @@ export function applyEvaluatedMeshes(
   const children = new Map(owner.children);
   const bakedEdges = new Map<string, ComposedNode>();
   for (const [name, child] of owner.children) {
-    if (typeof digests?.[name] === 'string' && child.attributes.has('ifcxparam::baked')) {
+    if (typeof digests?.[name] === 'string' && child.attributes.has(PARAM_BAKED)) {
       bakedEdges.set(name, child);
     }
   }

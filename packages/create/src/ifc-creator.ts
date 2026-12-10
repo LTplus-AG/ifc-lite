@@ -30,8 +30,7 @@ import type {
   CostItemParams, CostQuantityParams, CostScheduleParams, CostTypedValue,
   CostValueParams, SIUnitParams,
 } from './types-cost.js';
-import { esc, stepLine, num, vecNorm, vecCross,
-  assertPositiveFinite, assertFinitePoint3 } from './ifc-creator-math.js';
+import { esc, stepLine, num, assertPositiveFinite } from './ifc-creator-math.js';
 import { classificationToken } from './ifc-creator-predefined-type.js';
 import {
   emitWorkCalendar, emitTask, emitRelSequence, emitRelAssignsToControl,
@@ -49,8 +48,8 @@ import { emitRelFillsElement, emitSpatialRelationships, spaceIdsOf } from './ifc
 import { emitStyledItems } from './ifc-creator-styles.js';
 import { buildStepHeader } from './ifc-creator-header.js';
 import {
-  type ElementEmitterContext, type GeometryContext, computeRefDirection,
-  emitArbitraryProfile, emitAxis2Placement3D, emitCShapeProfile, emitCartesianPoint,
+  type ElementEmitterContext, type GeometryContext,
+  emitArbitraryProfile, emitCShapeProfile,
   emitCircleHollowProfile, emitCircleProfile, emitDirection,
   emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile, emitLocalPlacement,
   emitProductDefinitionShape, emitProfileDef, emitRectangleHollowProfile,
@@ -60,8 +59,10 @@ import {
   assignElementMaterial, emitMaterialAssociations, emitPreamble, type MaterialContext,
 } from './ifc-creator-preamble.js';
 import {
-  emitDoor, emitRailing, emitRamp, emitSlabOpening, emitWallDoor,
-  emitWallOpening, emitWallWindow, emitWindow,
+  emitBeam, emitColumn, emitGableRoof, emitRoof, emitSlab, emitStair, emitWall,
+} from './ifc-creator-structural.js';
+import {
+  emitDoor, emitRailing, emitRamp, emitWallDoor, emitWallWindow, emitWindow,
 } from './ifc-creator-openings.js';
 import {
   emitAxisElement, emitBuildingElementProxy, emitCurtainWall, emitFooting,
@@ -252,415 +253,19 @@ export class IfcCreator {
     return placementId;
   }
 
-  // ============================================================================
-  // Public API — Building Elements
-  // ============================================================================
-
-  /**
-   * Create a wall from Start to End with given Thickness and Height.
-   *
-   * Geometry: placement at Start. Profile offset so the solid extends
-   * exactly from Start to End, centered on the thickness axis. Extruded
-   * upward by Height.
-   */
-  addIfcWall(storeyId: number, params: WallParams): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcWall');
-    assertPositiveFinite({ Thickness: params.Thickness, Height: params.Height }, 'addIfcWall');
-    const predefined = this.classified('IfcWall', 'addIfcWall', params, 'NOTDEFINED');
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const wallLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    // Placement at Start, relative to storey. Local X = wall direction, Z = up (default).
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      RefDirection: dir,
-    });
-
-    // Rectangle profile centered at (wallLen/2, 0) so it spans 0..wallLen along local X
-    // and -thickness/2..+thickness/2 along local Y.
-    const profileId = this.addRectangleProfile(wallLen, params.Thickness, [wallLen / 2, 0]);
-
-    // Extrude along Z (up) by Height
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const wallId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Wall';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(wallId, 'IFCWALL',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(wallId, [solidId]);
-    this.trackElement(storeyId, wallId);
-    this.wallPlacements.set(wallId, placementId);
-    this.wallThicknesses.set(wallId, params.Thickness);
-    this.entities.push({ expressId: wallId, type: 'IfcWall', Name: name });
-
-    // Add openings
-    if (params.Openings) {
-      for (const opening of params.Openings) {
-        emitWallOpening(this.elementContext(), wallId, placementId, opening, params.Thickness);
-      }
-    }
-
-    return wallId;
-  }
-
-  /**
-   * Create a slab. Position is the minimum corner.
-   * Width along +X, Depth along +Y, Thickness extruded along +Z.
-   */
-  addIfcSlab(storeyId: number, params: SlabParams): number {
-    assertPositiveFinite({ Thickness: params.Thickness }, 'addIfcSlab');
-    const predefined = this.classified('IfcSlab', 'addIfcSlab', params, 'FLOOR');
-    if (params.Width !== undefined) assertPositiveFinite({ Width: params.Width }, 'addIfcSlab');
-    if (params.Depth !== undefined) assertPositiveFinite({ Depth: params.Depth }, 'addIfcSlab');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    let profileId: number;
-    if (params.Profile && params.Profile.length >= 3) {
-      profileId = this.addArbitraryProfile(params.Profile);
-    } else {
-      const w = params.Width ?? 5;
-      const d = params.Depth ?? 5;
-      // Profile centered at (w/2, d/2) so slab starts at Position corner
-      profileId = this.addRectangleProfile(w, d, [w / 2, d / 2]);
-    }
-
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const slabId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Slab';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(slabId, 'IFCSLAB',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(slabId, [solidId]);
-    this.trackElement(storeyId, slabId);
-    this.entities.push({ expressId: slabId, type: 'IfcSlab', Name: name });
-
-    if (params.Openings) {
-      for (const opening of params.Openings) {
-        emitSlabOpening(this.elementContext(), slabId, placementId, opening, params.Thickness);
-      }
-    }
-
-    return slabId;
-  }
-
-  /**
-   * Create a column. Position is the base center.
-   * Cross-section centered, extruded upward by Height.
-   */
+  // --- Building Elements ---
+  addIfcWall(storeyId: number, params: WallParams): number { return emitWall(this.elementContext(), storeyId, params); }
+  addIfcSlab(storeyId: number, params: SlabParams): number { return emitSlab(this.elementContext(), storeyId, params); }
   addIfcColumn(storeyId: number, params: ColumnParams): number {
     assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Height: params.Height }, 'addIfcColumn');
-    return this.buildIfcColumn(storeyId, params);
+    return emitColumn(this.elementContext(), storeyId, params);
   }
-
-  /**
-   * Build a column WITHOUT validating dimensions.
-   *
-   * `IfcExtrudedAreaSolid.Depth` is typed `IfcPositiveLengthMeasure` in the
-   * IFC schema, so a zero (or negative) `Height` is spec-invalid — exactly
-   * what `addIfcColumn`'s guard exists to reject for ordinary callers.
-   *
-   * Corruption-injection tooling (tools/world-gym's `degenerate-geometry`
-   * defect) needs the opposite: it deliberately builds a spec-invalid,
-   * zero-height column to verify the geometry pipeline drops it (no mesh
-   * emitted) instead of crashing, and that requires a path that produces
-   * exactly the malformed entity it asks for. Routing that through the
-   * validated public constructor would make it impossible to construct the
-   * fixture it exists to test. This method is that deliberately-unvalidated
-   * seam — for adversarial test fixtures ONLY, never for application code.
-   */
-  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number {
-    return this.buildIfcColumn(storeyId, params);
-  }
-
-  private buildIfcColumn(storeyId: number, params: ColumnParams): number {
-    const predefined = this.classified('IfcColumn', 'addIfcColumn', params, 'COLUMN');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    // Centered profile — column base center = Position
-    const profileId = this.addRectangleProfile(params.Width, params.Depth);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const colId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Column';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(colId, 'IFCCOLUMN',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(colId, [solidId]);
-    this.trackElement(storeyId, colId);
-    this.entities.push({ expressId: colId, type: 'IfcColumn', Name: name });
-    return colId;
-  }
-
-  /**
-   * Create a beam from Start to End.
-   * Cross-section (Width × Height) centered on the beam axis.
-   */
-  addIfcBeam(storeyId: number, params: BeamParams): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcBeam');
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcBeam');
-    const predefined = this.classified('IfcBeam', 'addIfcBeam', params, 'BEAM');
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const beamLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    // Local Z = beam direction, so extrusion along Z = along beam.
-    // Local X, Y define the cross-section plane.
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    // Centered cross-section
-    const profileId = this.addRectangleProfile(params.Width, params.Height);
-    const solidId = this.addExtrudedAreaSolid(profileId, beamLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const beamId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Beam';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(beamId, 'IFCBEAM',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(beamId, [solidId]);
-    this.trackElement(storeyId, beamId);
-    this.entities.push({ expressId: beamId, type: 'IfcBeam', Name: name });
-    return beamId;
-  }
-
-  /**
-   * Create a straight-run stair.
-   * Position is the nose of the first tread. Treads advance along local +X
-   * (rotated into world space by Direction). Width extends along local +Y.
-   */
-  addIfcStair(storeyId: number, params: StairParams): number {
-    assertPositiveFinite({
-      NumberOfRisers: params.NumberOfRisers,
-      RiserHeight: params.RiserHeight,
-      TreadLength: params.TreadLength,
-      Width: params.Width,
-    }, 'addStair');
-
-    const direction = params.Direction ?? 0;
-    if (!Number.isFinite(direction)) throw new Error('addStair: Direction must be a finite number');
-    // Use LocalPlacement rotation so both step positions AND profiles rotate together
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-      RefDirection: direction !== 0 ? [Math.cos(direction), Math.sin(direction), 0] : undefined,
-    });
-
-    const stepSolids: number[] = [];
-
-    for (let i = 0; i < params.NumberOfRisers; i++) {
-      // Steps in stair-local coordinates: +X = run direction, +Z = up
-      const stepOriginId = this.addCartesianPoint([
-        i * params.TreadLength,
-        0,
-        i * params.RiserHeight,
-      ]);
-      const stepAxis2Id = this.addAxis2Placement3D(stepOriginId);
-
-      // Profile: TreadLength along local X, Width along local Y, offset from origin corner
-      const profileId = this.addRectangleProfile(
-        params.TreadLength, params.Width,
-        [params.TreadLength / 2, params.Width / 2],
-      );
-      const solidId = this.id();
-      this.line(solidId, 'IFCEXTRUDEDAREASOLID',
-        `#${profileId},#${stepAxis2Id},#${this.dirZ},${num(params.RiserHeight)}`);
-      stepSolids.push(solidId);
-    }
-
-    const shapeId = this.addShapeRepresentation('Body', stepSolids);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const stairId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Stair';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(stairId, 'IFCSTAIR',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.STRAIGHT_RUN_STAIR.`);
-
-    this.elementSolids.set(stairId, [...stepSolids]);
-    this.trackElement(storeyId, stairId);
-    this.entities.push({ expressId: stairId, type: 'IfcStair', Name: name });
-    return stairId;
-  }
-
-  /**
-   * Create a flat or mono-pitch roof slab. Position is the minimum corner.
-   * Width along +X, Depth along +Y, Thickness extruded normal to the slab.
-   * Optional Slope is in radians and creates a single slope along +X.
-   */
-  addIfcRoof(storeyId: number, params: RoofParams): number {
-    assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Thickness: params.Thickness }, 'addIfcRoof');
-    const slope = params.Slope ?? 0;
-    if (!Number.isFinite(slope) || slope < 0 || slope >= Math.PI / 2) {
-      throw new Error('addIfcRoof: Slope must be in radians between 0 and π/2 (e.g. Math.PI / 12 for 15°)');
-    }
-
-    let axis: Point3D = [0, 0, 1];
-    let refDir: Point3D = [1, 0, 0];
-    if (slope > 0) {
-      axis = [Math.sin(slope), 0, Math.cos(slope)];
-      refDir = [Math.cos(slope), 0, -Math.sin(slope)];
-    }
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-      Axis: axis,
-      RefDirection: refDir,
-    });
-
-    // Profile from corner, like slab
-    const profileId = this.addRectangleProfile(
-      params.Width, params.Depth,
-      [params.Width / 2, params.Depth / 2],
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const roofId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Roof';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(roofId, 'IFCROOF',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.FLAT_ROOF.`);
-
-    this.elementSolids.set(roofId, [solidId]);
-    this.trackElement(storeyId, roofId);
-    this.entities.push({ expressId: roofId, type: 'IfcRoof', Name: name });
-    return roofId;
-  }
-
-  /**
-   * Create a standard dual-pitch gable roof from a rectangular footprint.
-   * The ridge runs along the longer footprint dimension to keep the roof height reasonable.
-   */
-  addIfcGableRoof(storeyId: number, params: GableRoofParams): number {
-    assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Thickness: params.Thickness }, 'addIfcGableRoof');
-    if (!Number.isFinite(params.Slope) || params.Slope <= 0 || params.Slope >= Math.PI / 2) {
-      throw new Error('addIfcGableRoof: Slope must be in radians between 0 and π/2 (e.g. Math.PI / 12 for 15°)');
-    }
-
-    const overhang = params.Overhang ?? 0;
-    if (!Number.isFinite(overhang) || overhang < 0) throw new Error('addIfcGableRoof: Overhang must be a finite number >= 0');
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const cosSlope = Math.cos(params.Slope);
-    const sinSlope = Math.sin(params.Slope);
-    const ridgeAlongX = params.Width >= params.Depth;
-    const span = ridgeAlongX ? params.Depth : params.Width;
-    const ridgeLength = (ridgeAlongX ? params.Width : params.Depth) + (overhang * 2);
-    const run = (span / 2) + overhang;
-    const rise = run * Math.tan(params.Slope);
-    const slopedRun = run / cosSlope;
-
-    const createRoofPlane = (
-      center: Point3D,
-      runDir: Point3D,
-      ridgeDir: Point3D,
-    ): number => {
-      const originId = this.addCartesianPoint(center);
-      const axisId = this.addDirection(vecNorm(vecCross(runDir, ridgeDir)));
-      const refDirId = this.addDirection(runDir);
-      const axis2Id = this.addAxis2Placement3D(originId, axisId, refDirId);
-      const profileId = this.addRectangleProfile(slopedRun, ridgeLength);
-      return this.addExtrudedAreaSolid(profileId, params.Thickness, undefined, axis2Id);
-    };
-
-    const solids = ridgeAlongX
-      ? [
-          createRoofPlane(
-            [params.Width / 2, (params.Depth / 4) - (overhang / 2), rise / 2],
-            [0, -cosSlope, -sinSlope],
-            [1, 0, 0],
-          ),
-          createRoofPlane(
-            [params.Width / 2, ((params.Depth * 3) / 4) + (overhang / 2), rise / 2],
-            [0, cosSlope, -sinSlope],
-            [-1, 0, 0],
-          ),
-        ]
-      : [
-          createRoofPlane(
-            [(params.Width / 4) - (overhang / 2), params.Depth / 2, rise / 2],
-            [-cosSlope, 0, -sinSlope],
-            [0, -1, 0],
-          ),
-          createRoofPlane(
-            [((params.Width * 3) / 4) + (overhang / 2), params.Depth / 2, rise / 2],
-            [cosSlope, 0, -sinSlope],
-            [0, 1, 0],
-          ),
-        ];
-
-    const shapeId = this.addShapeRepresentation('Body', solids);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const roofId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Gable Roof';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(roofId, 'IFCROOF',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.GABLE_ROOF.`);
-
-    this.elementSolids.set(roofId, solids);
-    this.trackElement(storeyId, roofId);
-    this.entities.push({ expressId: roofId, type: 'IfcRoof', Name: name });
-    return roofId;
-  }
+  /** Adversarial-fixture seam: build a column without dimension validation (see world-gym `degenerate-geometry`). */
+  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number { return emitColumn(this.elementContext(), storeyId, params); }
+  addIfcBeam(storeyId: number, params: BeamParams): number { return emitBeam(this.elementContext(), storeyId, params); }
+  addIfcStair(storeyId: number, params: StairParams): number { return emitStair(this.elementContext(), storeyId, params); }
+  addIfcRoof(storeyId: number, params: RoofParams): number { return emitRoof(this.elementContext(), storeyId, params); }
+  addIfcGableRoof(storeyId: number, params: GableRoofParams): number { return emitGableRoof(this.elementContext(), storeyId, params); }
 
   // --- Openings, Doors, Windows, Ramps & Railings ---
   addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(this.elementContext(), wallId, params); }
@@ -1088,9 +693,6 @@ export class IfcCreator {
     };
   }
 
-  private addCartesianPoint(p: Point3D): number { return emitCartesianPoint(this.emitEntity, p); }
-  private addDirection(d: Point3D): number { return emitDirection(this.emitEntity, d); }
-  private addAxis2Placement3D(originId: number, axisId?: number, refDirId?: number): number { return emitAxis2Placement3D(this.emitEntity, originId, axisId, refDirId); }
   addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.emitEntity, relativeTo, placement); }
   addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(this.emitEntity, xDim, yDim, center); }
   addCircleProfile(radius: number): number { return emitCircleProfile(this.emitEntity, radius); }
@@ -1190,6 +792,4 @@ export class IfcCreator {
     elements.push(elementId);
     this.elementStoreys.set(elementId, storeyId);
   }
-
-  private computeRefDirection(axis: Point3D): Point3D { return computeRefDirection(axis); }
 }

@@ -4,7 +4,7 @@
   "apps/queue-bot": 0,
   "apps/report-service": 0,
   "apps/viewer": 153,
-  "apps/viewer-embed": 170,
+  "apps/viewer-embed": 153,
   "examples/babylonjs-viewer": 0,
   "examples/collab-demo": 1,
   "examples/headless-workflows": 0,

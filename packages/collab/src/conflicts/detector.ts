@@ -193,29 +193,24 @@ export function createConflictDetector(
  * type as a list of keys/indices. Keys at intermediate levels are
  * always strings — we only nest Y.Maps under named keys.
  */
-interface YNodeLike {
-  _item?: { parent?: YNodeLike | null; parentSub?: string | null } | null;
-  doc?: Y.Doc | null;
-}
-
-function pathFromTop(type: YNodeLike): string[] | null {
+function pathFromTop(type: Y.AbstractType<unknown>): string[] | null {
   const out: string[] = [];
-  let node: YNodeLike | null = type;
+  let node: Y.AbstractType<unknown> | null = type;
   while (node) {
-    const item = node._item;
+    const item: Y.Item | null = node._item;
     if (!item) break; // top-level
     const parentSub = item.parentSub;
     if (typeof parentSub !== 'string') return null; // array-indexed nesting; unsupported here
     out.unshift(parentSub);
-    node = item.parent ?? null;
+    node = item.parent instanceof Y.AbstractType ? item.parent : null;
   }
   return out;
 }
 
-function topLevelKey(type: YNodeLike): string | undefined {
-  let node: YNodeLike | null = type;
+function topLevelKey(type: Y.AbstractType<unknown>): string | undefined {
+  let node: Y.AbstractType<unknown> | null = type;
   while (node) {
-    const item = node._item;
+    const item: Y.Item | null = node._item;
     if (!item) {
       const doc = node.doc;
       if (!doc) return undefined;
@@ -224,7 +219,7 @@ function topLevelKey(type: YNodeLike): string | undefined {
       }
       return undefined;
     }
-    node = item.parent ?? null;
+    node = item.parent instanceof Y.AbstractType ? item.parent : null;
   }
   return undefined;
 }

@@ -330,6 +330,33 @@ describe('LabelProvenance completeness, caching and budget (#13196)', () => {
     expect(out.get(43)!.heads['43'].labelEvents).toBeUndefined();
   });
 
+  it('sends each label-event read once: a 500 leaves the PR unresolved without touching the reserve (#13196)', async () => {
+    // Page one fails with 11 requests left.
+    const one = harness({ requestBudget: 11 });
+    one.gh.on('GET', `${API}/issues/81/events`, { status: 500, body: { message: 'Server Error' } });
+    const pr81 = rawPr(81, { timelineItems: slice(128, []) });
+    const r81 = (await tick(one.client, [pr81], { memory: queuedMemory(81) })).get(81)!;
+    expect(one.gh.requests).toHaveLength(1);
+    expect(one.client.remainingBudget).toBe(10);
+    expect(r81).toMatchObject({ labels: ['queue'], unverified: true });
+    expect(r81.heads['81'].labelEvents).toBeUndefined();
+
+    // A later page fails with 11 requests left.
+    const later = harness({ requestBudget: 12 });
+    const path = `${API}/issues/82/events`;
+    later.gh.on('GET', path, (req: RecordedRequest) =>
+      new URL(req.url).searchParams.get('page') === '2'
+        ? { status: 500, body: { message: 'Server Error' } }
+        : { status: 200, body: noise(100), headers: { link: `<${BASE}${path}?per_page=100&page=2>; rel="next", <${BASE}${path}?per_page=100&page=2>; rel="last"` } },
+    );
+    const pr82 = rawPr(82, { timelineItems: slice(128, []) });
+    const r82 = (await tick(later.client, [pr82])).get(82)!;
+    expect(eventPages(later.gh, 82)).toEqual([1, 2]);
+    expect(later.client.remainingBudget).toBe(10);
+    expect(r82).toMatchObject({ labels: [], unverified: false });
+    expect(r82.heads['82'].labelEvents).toBeUndefined();
+  });
+
   it('never spends the queue-action reserve', async () => {
     const { gh, client } = harness({ requestBudget: 13 });
     const prs = [rawPr(51, { timelineItems: slice(128, []) }), rawPr(52, { timelineItems: slice(128, []) })];

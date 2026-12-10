@@ -149,8 +149,9 @@ export class LabelProvenance {
     try {
       if (!this.take()) return undefined;
       // Never conditional (#13196): page one's ETag can stay valid while new events land on later pages, and a 304
-      // need not carry `Link`, so a cached page could pose as the whole history.
-      const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 }, cache: false });
+      // need not carry `Link`, so a cached page could pose as the whole history. Never retried: `take()` charges one
+      // request, so a 500 leaves the PR unresolved instead of spending the reserve.
+      const first = await client.get<RestIssueEvent[]>(`${api}/issues/${pr}/events`, { query: { per_page: 100 }, cache: false, retry: false });
       const firstLink = first.headers.get('link');
       const last = linkRel(firstLink, 'last', client.baseUrl);
       // A `next` without a `last` gives no way to find the newest page.
@@ -159,7 +160,7 @@ export class LabelProvenance {
       let url: string | undefined = last;
       for (let read = 1; url && pending.size > 0 && read <= MAX_LABEL_EVENT_PAGES; read++) {
         if (!this.take()) return undefined;
-        const page = await client.get<RestIssueEvent[]>(url, { cache: false });
+        const page = await client.get<RestIssueEvent[]>(url, { cache: false, retry: false });
         const link = page.headers.get('link');
         // The "last" page links onwards: events landed after page one was read, so it is not the newest page.
         if (read === 1 && linkRel(link, 'next', client.baseUrl)) return undefined;

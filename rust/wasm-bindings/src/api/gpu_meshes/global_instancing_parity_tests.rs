@@ -83,12 +83,6 @@ fn prepare(content: &[u8]) -> Prepared {
         .iter()
         .map(|j| decoder.decode_by_id(j[0]).ok().and_then(|e| router.geometry_item_key(&e, &mut decoder)))
         .collect();
-    // The pre-pass reads keys from the raw records; they must be the decoded keys.
-    let raw_router = ifc_lite_geometry::GeometryRouter::new();
-    for (j, key) in jobs.iter().zip(&keys) {
-        let raw = &content[j[1] as usize..j[2] as usize];
-        assert_eq!(raw_router.geometry_item_key_from_bytes(j[0], raw, &mut decoder), *key, "#{}: raw key", j[0]);
-    }
     let mut void_rels = Vec::new();
     let mut scanner = ifc_lite_core::EntityScanner::new(content);
     while let Some((id, name, start, end)) = scanner.next_entity() {

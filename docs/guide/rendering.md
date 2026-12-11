@@ -1485,7 +1485,7 @@ the rest of a host's lifecycle:
 | `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
-| `setGpuInstancing(enabled)` | Turn GPU instancing on or off; returns `false` when refused because instanced geometry is already loaded |
+| `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
 | `destroy()` | Release GPU resources |
 
 ## Next Steps

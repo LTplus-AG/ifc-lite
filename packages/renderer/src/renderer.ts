@@ -1959,7 +1959,9 @@ export class Renderer {
             beginRendererGpuTiming(this, device, encoder);
 
             // GPU-driven instancing: upload state edits, then each view culls + compacts on the GPU before the passes that read it.
-            const instancePool: GpuInstancePool | null = this.scene.getInstancedTemplates().length > 0 ? this.scene.getGpuInstancePool() : null;
+            const frameTemplates = this.scene.getInstancedTemplates();
+            const instancePool: GpuInstancePool | null = frameTemplates.length > 0 ? this.scene.getGpuInstancePool() : null;
+            const directTemplates = instancePool ? frameTemplates.filter((template) => template.poolGroup === undefined) : frameTemplates;
             if (instancePool) { this.scene.setGpuPoolHover(options.hoverOutline?.id ?? null, options.hoverOutline?.modelIndex); instancePool.flush(); }
             const colourCull = instancePool && poolCullParams(this.camera, rteCullCamera, rteCullFrustum.planes, resolveContributionThresholdPx(options.contributionCull, interacting), this.canvas.height / this.pixelRatio);
             const orthoPre = instancePool !== null && colourCull !== null && this.camera.getProjectionMode() === 'orthographic'; // its depth prepass is a separate, earlier command buffer
@@ -2039,7 +2041,7 @@ export class Renderer {
                             // individually-hidden element in a shared batch stops
                             // casting instead of throwing a phantom shadow.
                             batches: this.shadowOccluderBatches(options, device),
-                            instanced: instancePool ? [] : this.scene.getInstancedTemplates(),
+                            instanced: directTemplates,
                             textured: this.scene.getTexturedMeshes(),
                             // Individual meshes cast too (Renderer.addMesh() /
                             // no-batch fallback); the collector skips hydrated
@@ -2493,7 +2495,7 @@ export class Renderer {
                 // path is unchanged). The per-instance matrix already folds the
                 // IFC Z-up→WebGL Y-up swap, so the uniform's model is unused here;
                 // we reuse the frame's viewProj + section + flags from `tpl`.
-                const instancedTemplates = this.scene.getInstancedTemplates();
+                const instancedTemplates = directTemplates;
                 // Cull templates ONCE per frame; the transparent instanced
                 // sub-pass below reuses this list. Frustum: the union of the
                 // occurrences' world AABBs off-screen ⇒ every occurrence is.
@@ -2507,7 +2509,7 @@ export class Renderer {
                 // this is where interactive frame cost lives (issue #1682).
                 let visibleInstanced: InstancedTemplateGPU[] | readonly InstancedTemplateGPU[] =
                     instancedTemplates;
-                if (instancedTemplates.length > 0 && !instancePool) {
+                if (instancedTemplates.length > 0) {
                     const kept: InstancedTemplateGPU[] = [];
                     for (const it of instancedTemplates) {
                         if (it.bounds) {
@@ -2544,7 +2546,8 @@ export class Renderer {
                     const draws = instancePool.draw(pass);
                     frameDrawCalls += draws;
                     frameInstancedDrawn += draws;
-                } else if (visibleInstanced.length > 0) {
+                }
+                if (visibleInstanced.length > 0) {
                     visibleInstancedRuns = uploadInstancedRteDeltas(device, visibleInstanced, relativeToEyeFrame.getCameraWorld());
                     // Opaque instanced pass. flags.x bit 2 marks "instanced pass" so the
                     // shader routes per-instance opacity: opaque (or selected) occurrences
@@ -2679,7 +2682,7 @@ export class Renderer {
                             renderBatch(subBatch, false); // one draw call for the whole subset
                         }
                     }
-                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? visibleInstanced : []));
+                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? (instancePool ? frameTemplates : visibleInstanced) : []));
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
                         renderBatch(subBatch, true);
@@ -2707,7 +2710,7 @@ export class Renderer {
                 // shader's opacity routing so only translucent occurrences draw here.
                 const instancedTransparentPipeline = this.pipeline.getInstancedTransparentPipeline();
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
-                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? visibleInstanced : []));
+                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? (instancePool ? frameTemplates : visibleInstanced) : []));
                 if (instancedTransparent) {
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
                     bindPipeline(instancedTransparentPipeline);
@@ -2715,7 +2718,7 @@ export class Renderer {
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
                     if (instancePool) frameDrawCalls += instancePool.draw(pass);
-                    else for (const [i, it] of visibleInstanced.entries()) {
+                    for (const [i, it] of visibleInstanced.entries()) {
                         pass.setVertexBuffer(0, it.vertexBuffer);
                         pass.setVertexBuffer(1, it.instanceBuffer);
                         pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
@@ -3205,13 +3208,12 @@ export class Renderer {
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
      * compute cull and indirect draws instead of per-template CPU culls and
-     * repacks. Off by default. Set before instanced shards stream in;
-     * templates already uploaded stay on the per-template path until the
-     * scene is cleared.
+     * repacks. Off by default. Set before instanced shards stream in. An optional
+     * minimum occurrence count delays engagement until the load reaches it.
      */
-    setGpuInstancing(enabled: boolean): boolean {
+    setGpuInstancing(enabled: boolean, minOccurrences = 0): boolean {
         this.requestRender();
-        return this.scene.setGpuInstancing(enabled); // false: refused while instanced geometry exists
+        return this.scene.setGpuInstancing(enabled, minOccurrences); // false: refused while instanced geometry exists
     }
 
     /** MEASURED external surface, not the 4400-line `Scene`: widening `SceneContents` is a published-API decision, not a detail — see `scene-contents.ts`. */

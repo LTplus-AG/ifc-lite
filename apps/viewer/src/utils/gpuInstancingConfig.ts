@@ -24,9 +24,11 @@ export function isGpuInstancingEnabled(readFeatureFlag?: (key: string) => unknow
   return isPerfFlagOff(raw) ? false : huge; // unrecognised values do not override
 }
 
+const GPU_INSTANCING_MIN_OCCURRENCES = 16_384;
+
 /** Hand the flag to a fresh renderer before instanced shards stream in; a no-op when off. */
 export function configureGpuInstancing(renderer: Pick<Renderer, 'setGpuInstancing'>): boolean {
-  const on = isGpuInstancingEnabled() && renderer.setGpuInstancing(true);
+  const on = isGpuInstancingEnabled() && renderer.setGpuInstancing(true, GPU_INSTANCING_MIN_OCCURRENCES);
   recordAppliedPerfFlag('gpuInstancing', on); // the telemetry arm is what ran
   if (on) console.log('[Viewport] GPU-driven instancing on');
   return on;

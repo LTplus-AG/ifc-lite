@@ -7,6 +7,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { jcsCanonicalBytes } from './jcs.js';
 
 export const PARAM_REF = 'ifcxparam::ref';
+export const PARAM_BAKED = 'ifcxparam::baked';
 
 export function paramRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {

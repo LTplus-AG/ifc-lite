@@ -103,6 +103,11 @@ impl BroadPhaseCursor {
         if a_len == 0 {
             return Ok(None);
         }
+        if !aabbs_f64.len().is_multiple_of(6)
+            || (obj_len != 0 && (obj_len as usize) < aabbs_f64.len() / 6)
+        {
+            return Err("truncated packed body");
+        }
         let mut off = 5;
         let obj = take_u32_slice(packed, &mut off, obj_len as usize);
         let group_a = take_u32_slice(packed, &mut off, a_len as usize);
@@ -130,7 +135,7 @@ impl BroadPhaseCursor {
         let n = aabbs_f64.len() / 6;
         let n_u32 = n as u32;
         let aabbs = aabbs_f64[..n * 6].to_vec();
-        let obj_ids = object_ids.and_then(|ids| (ids.len() >= n).then(|| ids[..n].to_vec()));
+        let obj_ids = object_ids.map(|ids| ids[..ids.len().min(n)].to_vec());
 
         let (group_a, sorted_a) = dedup_group(group_a_in, n_u32);
         let (group_b, sorted_b) = match group_b_in {
@@ -216,10 +221,13 @@ impl BroadPhaseCursor {
                 if hit <= cur_outer { continue; }
                 (outer[cur_outer], self.group_a[hit])
             };
-            let same_obj = match &self.object_ids {
-                Some(ids) => ids.get(a_global as usize) == ids.get(b_global as usize),
-                None => a_global == b_global,
-            };
+            let same_obj = a_global == b_global
+                || self.object_ids.as_deref().is_some_and(|ids| {
+                    matches!(
+                        (ids.get(a_global as usize), ids.get(b_global as usize)),
+                        (Some(ia), Some(ib)) if ia == ib
+                    )
+                });
             if same_obj { continue; }
             if !self.b_pos.is_empty() {
                 let prev_b = self.b_pos[a_global as usize] & B_POS_MASK;

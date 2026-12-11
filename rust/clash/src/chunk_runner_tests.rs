@@ -268,3 +268,29 @@ fn reingest_and_reregister_release_scratch_and_arena_capacities_13222() {
     worker.register_prototypes(Vec::new(), &[], Vec::new(), &[]);
     assert_eq!(worker.scratch_capacities(), (0, 0));
 }
+
+#[test]
+fn short_object_ids_still_filter_supplied_elements_and_packed_rejects_short_buffers_13222() {
+    let aabbs = vec![
+        0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+        0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+        0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+        0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+    ];
+    // Exact review repro: 3 AABBs, short object_ids [7, 7], group A [0], group B [1] -> must filter (0, 1).
+    let mut c1 = BroadPhaseCursor::new(&aabbs[..18], Some(&[7, 7]), &[0], Some(&[1]), 0.0, usize::MAX);
+    let p1 = c1.next_page_packed(16);
+    assert_eq!((p1[1], p1[2], p1[3]), (0, 0, 1));
+
+    // Distinct elements without supplied IDs (2 and 3) must NOT be treated as None == None same-object.
+    let mut c2 = BroadPhaseCursor::new(&aabbs, Some(&[7, 7]), &[2], Some(&[3]), 0.0, usize::MAX);
+    let p2 = c2.next_page_packed(16);
+    assert_eq!((p2[1], p2[4], p2[5]), (1, 2, 3));
+
+    // Packed entry points reject short object_ids, truncated aabbs, and short instance buffers loudly.
+    assert!(BroadPhaseCursor::from_packed(&aabbs[..18], &[2, 1, 1, 1, u32::MAX, 7, 7, 0, 1], 0.0).is_err());
+    assert!(BroadPhaseCursor::from_packed(&aabbs[..17], &[0, 1, 1, 1, u32::MAX, 0, 1], 0.0).is_err());
+    let mut worker = ChunkWorker::new(4 * 1024 * 1024);
+    assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[0, 0, 1, 0, 0, 0, 0], &[0.0; 8], &[0.0; 3], 0.002, 0.0).is_err());
+    assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[0, 0, 1, 0, 0, 0, 0], &[0.0; 9], &[0.0; 2], 0.002, 0.0).is_err());
+}

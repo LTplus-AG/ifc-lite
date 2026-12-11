@@ -94,7 +94,11 @@ impl ChunkWorker {
             return Err("truncated packed header");
         };
         let pair_n = pair_len as usize;
-        check_packed_len(packed, 6, &[pos_r_len as usize, idx_r_len as usize, inst_len as usize, elem_len as usize, pair_n, pair_n, pair_n])?;
+        let inst_n = inst_len as usize;
+        check_packed_len(packed, 6, &[pos_r_len as usize, idx_r_len as usize, inst_n, elem_len as usize, pair_n, pair_n, pair_n])?;
+        if inst_mat3.len() < inst_n.saturating_mul(9) || inst_origins.len() < inst_n.saturating_mul(3) {
+            return Err("truncated packed body");
+        }
         let mut off = 6;
         let pos_r = take_u32_slice(packed, &mut off, pos_r_len as usize);
         let idx_r = take_u32_slice(packed, &mut off, idx_r_len as usize);

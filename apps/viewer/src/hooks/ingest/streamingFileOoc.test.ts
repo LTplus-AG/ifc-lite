@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { BlockedSourceTransfer } from '@ifc-lite/geometry';
+import { deferred } from '../../test/race.js';
 import { GEOM_WORKERS_STORAGE_KEY } from '../../store/constants.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
 import { canStreamFileOutOfCore, createStreamingFileOocSession, STREAMING_FILE_OOC_MIN_BYTES } from './streamingFileOoc.js';
@@ -238,10 +239,32 @@ describe('createStreamingFileOocSession', () => {
 
   it('reads the file on the main thread only when geometry handed over no source', async () => {
     const session = createStreamingFileOocSession(true);
+    const identity = session.bindPlacementIdentity(() => {}, () => false);
     session.onFallbackToDirectFile(async () => 'fallback', () => {});
     const src = await session.resolveMainThreadSource(new File([new Uint8Array([7, 8])], 'a.ifc'));
     assert.deepEqual([...new Uint8Array(src as ArrayBuffer)], [7, 8]);
+    assert.equal(await identity, 'fallback');
   });
+
+  for (const cancelWith of ['cleanup', 'abort signal'] as const) {
+    it(`settles a pending direct-file identity on ${cancelWith} (#13015)`, async () => {
+      const abort = new AbortController();
+      const session = createStreamingFileOocSession(true, abort.signal);
+      const published: string[] = [];
+      const identity = session.bindPlacementIdentity((value) => published.push(value), () => false);
+      const { promise: fallback, resolve: finishFallback } = deferred<string>();
+      session.onFallbackToDirectFile(() => fallback, () => {});
+
+      if (cancelWith === 'cleanup') session.cleanup(() => assert.fail('the parser already launched'));
+      else abort.abort();
+
+      const stillPending = new Promise<string>((resolve) => setImmediate(resolve, 'still pending'));
+      assert.equal(await Promise.race([identity, stillPending]), undefined);
+      finishFallback('late-hash');
+      await stillPending;
+      assert.deepEqual(published, []);
+    });
+  }
 
   it('falls back to fallbackIdentity when blocked handoff passes identity=undefined, and degrades rejected/throwing fallbacks safely', async () => {
     const s1 = createStreamingFileOocSession(true);

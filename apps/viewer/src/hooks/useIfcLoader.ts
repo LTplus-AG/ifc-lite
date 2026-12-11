@@ -745,7 +745,7 @@ export function useIfcLoader() {
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
         fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined,
-      }));
+      }), metadataAbort.signal);
       const streamingFileOoc = oocSession.active;
       let fileReadStart = performance.now();
       const earlyReadPromise = !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
@@ -1576,7 +1576,7 @@ export function useIfcLoader() {
         const geometryView = streamingFileOoc ? new Uint8Array(0) : (sharedSource ? new Uint8Array(sharedSource) : new Uint8Array(buffer));
         const stream = createGeometryStreamScope(geometryKernel, () => {
           parserEntityIndexHandoff.release();
-          oocSession.cleanup(() => geometryHandle?.parseSettled());
+          if (!finalizePromise || isStale()) oocSession.cleanup(() => geometryHandle?.parseSettled()); // successful finalization still needs the identity
         });
         abortGeometry = stream.abort;
         closeGeometryIterator = stream.close;

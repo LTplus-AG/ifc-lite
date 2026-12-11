@@ -79,19 +79,13 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
   return armed === true && !isGlobalInstancingEnabled(input.readFeatureFlag);
 }
 
-interface DeferredPlacementIdentity {
-  promise: Promise<string | undefined>;
-  resolve: (value: string | undefined | PromiseLike<string | undefined>) => void;
-}
-
-function createDeferredPlacementIdentity(): DeferredPlacementIdentity {
-  let settled = false;
-  let resolveFn: (value: string | undefined | PromiseLike<string | undefined>) => void = () => {};
-  const promise = new Promise<string | undefined>((resolve) => { resolveFn = resolve; });
-  return {
-    promise,
-    resolve(value) { if (!settled) { settled = true; resolveFn(value); } },
-  };
+function createDeferredPlacementIdentity(signal?: AbortSignal) {
+  let resolveIdentity: (value: string | undefined) => void = () => {};
+  const promise = new Promise<string | undefined>((resolve) => { resolveIdentity = resolve; });
+  const cancel = () => resolveIdentity(undefined);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, { once: true });
+  return { promise, resolve: resolveIdentity };
 }
 
 function safeFallbackIdentity(fallback: () => Promise<string | undefined>): Promise<string | undefined> {
@@ -126,7 +120,7 @@ export interface StreamingFileOocSession {
   /** Resolve deferred identity from File when a server load handles the model instead of local geometry. */
   resolveServerIdentity(fallbackIdentity: () => Promise<string | undefined>): void;
   resolveMainThreadSource(file: File): Promise<ArrayBuffer | IfcSourceBytes>;
-  /** Settle a parser that never launched; `release` (at the load's end) also drops the shared source. */
+  /** Settle pending identity and parser work; `release` also drops the shared source. */
   cleanup(onUnlaunchedParser: () => void, release?: boolean): void;
 }
 
@@ -135,8 +129,12 @@ export interface StreamingFileOocSession {
  * parser-launch lifecycle for a `streamingFileOoc` load, ensuring abort/stale
  * exits cleanly resolve the identity promise and settle the geometry handle.
  */
-export function createStreamingFileOocSession(active: boolean): StreamingFileOocSession {
-  const deferred = active ? createDeferredPlacementIdentity() : null;
+export function createStreamingFileOocSession(active: boolean, signal?: AbortSignal): StreamingFileOocSession {
+  const deferred = active ? createDeferredPlacementIdentity(signal) : null;
+  const resolveFallback = (fallback: () => Promise<string | undefined>) => {
+    // Forward the result only when it arrives, so cancellation can settle first.
+    if (deferred) void safeFallbackIdentity(fallback).then(deferred.resolve);
+  };
   let blockedSource: SharedSourceBacking | null = null;
   let parserLaunchPending = active;
   return {
@@ -155,19 +153,20 @@ export function createStreamingFileOocSession(active: boolean): StreamingFileOoc
       if (!parserLaunchPending) return;
       parserLaunchPending = false;
       blockedSource = blocked;
-      deferred?.resolve(identity ?? safeFallbackIdentity(fallbackIdentity));
+      if (identity === undefined) resolveFallback(fallbackIdentity);
+      else deferred?.resolve(identity);
       startParser();
     },
     onFallbackToDirectFile(fallbackIdentity, startParser) {
       if (!parserLaunchPending) return;
       parserLaunchPending = false;
-      deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
+      resolveFallback(fallbackIdentity);
       startParser();
     },
     resolveServerIdentity(fallbackIdentity) {
       if (!parserLaunchPending) return;
       parserLaunchPending = false;
-      deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
+      resolveFallback(fallbackIdentity);
     },
     async resolveMainThreadSource(file) {
       if (blockedSource instanceof SharedArrayBuffer) return new Uint8Array(blockedSource).slice().buffer; // main thread: never a SAB (#7632)

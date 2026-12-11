@@ -122,8 +122,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Rust tests (retained cli)',
     'Rust tests (retained rust)',
     'Rust crate semver',
-    // #7655: eight unchanged-budget smoke shards each publish a distinct check run.
-    ...Array.from({ length: 8 }, (_, index) => `Viewer E2E smoke (${index + 1}/8)`),
+    // #7655: eight unchanged-budget smoke shards, now twelve, each publish a distinct check run.
+    ...Array.from({ length: 12 }, (_, index) => `Viewer E2E smoke (${index + 1}/12)`),
     // #7360: every expanded context remains required for the viewer matrix.
     ...Array.from({ length: 20 }, (_, index) => `Viewer tests (shard ${index})`),
     'Docs checks (docs-only PRs)',
@@ -168,7 +168,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 72);
+  assert.equal(names.length, 76);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

@@ -6,7 +6,7 @@
 //! baked, the pins every target must give, and the bake writer that turns them into
 //! `param-slice.ifcx`. Shared by path with the `bake_writer` example, so the two cannot drift.
 //!
-//! The pinned digests and node paths are the ones the ifcx-param 0.2.1 examples carry
+//! The pinned digests and node paths are the ones the ifcx-param 0.3.0 examples carry
 //! (`docs/examples/casement-in-wall.ifcx`, `catalog-products.ifcx`; unchanged since 0.2.0). The basin `Body` is pinned
 //! from the crate's own test instead: the example's `Body` predates the mesh rules.
 
@@ -22,12 +22,12 @@ use ifcx_param::jcs::{canonical_string, parse, Value};
 
 /// The evaluator name a derived record states (Annex C item 21). Moves with the `ifcx-param`
 /// pin in the root Cargo.toml, by hand, so a bump is an edit beside [`PARAM_SLICE_DIGEST`].
-pub const EVALUATOR: &str = "ifcx-param@0.2.1";
+pub const EVALUATOR: &str = "ifcx-param@0.3.0";
 
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]
 /// moves it.
 pub const PARAM_SLICE_DIGEST: &str =
-    "sha256-445401727e39f68ea850e3a19085eda829020229f32880080497d7d842352200";
+    "sha256-ae87257d57272cac5c51b345492cf04eeb5a73980beab0d8d61ee647ff0bb386";
 
 /// One example instance: its definition, stored values and bake profile.
 pub struct Instance {
@@ -230,7 +230,6 @@ pub fn write_slice() -> String {
         let stamp = Stamp {
             inputs_hash: &inputs_hash(&instance.document(), &composed).expect("inputsHash"),
             evaluator: EVALUATOR,
-            tolerance: 0.000001,
         };
         let mut attributes = composed;
         attributes.insert("bsi::ifc::class".into(), class(instance.class));

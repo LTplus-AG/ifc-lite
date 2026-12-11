@@ -17,6 +17,7 @@ function exportedStringSet(src, name) {
 
 const CREATOR_MODULES = [
   'packages/create/src/ifc-creator.ts',
+  'packages/create/src/ifc-creator-state.ts',
   'packages/create/src/ifc-creator-preamble.ts',
   'packages/create/src/ifc-creator-geometry.ts',
   'packages/create/src/ifc-creator-profiles.ts',

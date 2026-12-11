@@ -145,7 +145,6 @@
    591 packages/create-ifc-lite/src/templates/react.ts
    428 packages/create-ifc-lite/src/templates/server-native.ts
    538 packages/create-ifc-lite/src/templates/server.ts
-   797 packages/create/src/ifc-creator.ts
    535 packages/create/src/in-store/auto-space-detect.ts
    878 packages/create/src/in-store/extract-walls.ts
    819 packages/create/src/types.ts
@@ -221,7 +220,7 @@
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
   3589 packages/renderer/src/renderer.ts
    462 packages/renderer/src/scene-raycaster.ts
-  3980 packages/renderer/src/scene.ts
+  3818 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
    553 packages/renderer/src/shaders/main.wgsl.ts
    427 packages/renderer/src/shadow-pass.ts
@@ -271,5 +270,4 @@
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs
    504 scripts/test-geometry-regression.mjs
-   877 scripts/test-wasm-contract.mjs
    678 scripts/typecheck-tests.mjs

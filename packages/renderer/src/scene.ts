@@ -28,10 +28,12 @@ import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
 import { AuthoredPreparationRegistry, prepareSceneAuthoredOwner } from './scene-authored-owner.js';
-import { captureTexturedSource, findTexturedDrawable, type TexturedMesh, type TexturedSource } from './textured-drawable.js';
+import { findTexturedDrawable, type TexturedMesh, type TexturedSource } from './textured-drawable.js';
 export type { TexturedMesh } from './textured-drawable.js';
 import { interleaveTexturedVertices } from './textured-vertices.js';
 import { RgbaTexturePool } from './rgba-texture-pool.js';
+import { computeEntityLocalBounds, computeEntityTransform } from './scene-entity-bounds.js';
+import { hasRenderableTexture as isRenderableTexturedMesh, releaseTexturedMeshTexture as releaseTexturedGpuTexture, uploadTexturedMesh } from './scene-textured-upload.js';
 import { splitMeshForStreaming } from './scene-stream-split.js';
 import { visitSceneCpuGeometry, type CpuGeometryVisitor, type SceneCpuGeometryHost } from './cpu-geometry-visit.js';
 import type { Mesh, BatchedMesh, Vec3, PickClipState } from './types.js';
@@ -49,7 +51,7 @@ import {
   rayIntersectsBox,
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
-import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
+import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
@@ -3448,134 +3450,31 @@ export class Scene {
    *  image was NOT resolved (missing zip sibling) renders as ordinary
    *  flat-colour geometry instead. */
   private static hasRenderableTexture(meshData: MeshData): boolean {
-    return Boolean(meshData.uvs) &&
-      Boolean(meshData.texture || (meshData.textureRef && meshData.textureBitmap));
+    return isRenderableTexturedMesh(meshData);
   }
 
   private createTexturedMesh(meshData: MeshData, device: GPUDevice, pipeline: RenderPipeline): void {
-    const tex = meshData.texture;
-    const ref = meshData.textureRef;
-    const bitmap = meshData.textureBitmap;
-    const interleaved = interleaveTexturedVertices(meshData);
-    if (!interleaved || !(tex || (ref && bitmap))) return;
-    this.texturedDevice = device; // reused by translateMeshesForEntity re-upload
-
-    let vertexBuffer: GPUBuffer | undefined;
-    let indexBuffer: GPUBuffer | undefined;
-    let uniformBuffer: GPUBuffer | undefined;
-    let texture: GPUTexture | undefined;
-    let sharedTextureKey: number | undefined;
-    try {
-      vertexBuffer = device.createBuffer({
-        size: interleaved.byteLength,
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-      });
-      device.queue.writeBuffer(vertexBuffer, 0, interleaved);
-
-      indexBuffer = device.createBuffer({
-        size: meshData.indices.byteLength,
-        usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-      });
-      device.queue.writeBuffer(indexBuffer, 0, meshData.indices);
-
-      if (tex) {
-        // Share room-decoded pixels across surfaces and streaming fragments (#4232).
-        texture = this.rgbaTexturePool.acquire(tex, device);
-      } else {
-        // #1781: external image texture — the viewer decoded the `.ifcZIP`
-        // sibling to an ImageBitmap once per textureId; upload it ONCE and share
-        // the GPU texture across every mesh sampling it (real files map one
-        // 4096² image from dozens of face sets — per-mesh copies would be GBs).
-        const refKey = ref!.textureId;
-        const bmp = bitmap!;
-        let entry = this.sharedTextures.get(refKey);
-        if (!entry) {
-          const gpuTex = device.createTexture({
-            size: { width: bmp.width, height: bmp.height },
-            format: 'rgba8unorm',
-            // RENDER_ATTACHMENT is required by copyExternalImageToTexture.
-            usage:
-              GPUTextureUsage.TEXTURE_BINDING |
-              GPUTextureUsage.COPY_DST |
-              GPUTextureUsage.RENDER_ATTACHMENT,
-          });
-          texture = gpuTex; // Owned locally until upload and registry insertion succeed.
-          device.queue.copyExternalImageToTexture(
-            { source: bmp },
-            { texture: gpuTex },
-            { width: bmp.width, height: bmp.height },
-          );
-          entry = { texture: gpuTex, refs: 0 };
-          this.sharedTextures.set(refKey, entry);
-        }
-        entry.refs++;
-        texture = entry.texture;
-        sharedTextureKey = refKey;
-      }
-
-      const repeatS = tex ? tex.repeatS : ref!.repeatS;
-      const repeatT = tex ? tex.repeatT : ref!.repeatT;
-      const wrap = (repeat: boolean): GPUAddressMode => (repeat ? 'repeat' : 'clamp-to-edge');
-      const sampler = device.createSampler({
-        addressModeU: wrap(repeatS),
-        addressModeV: wrap(repeatT),
-        magFilter: 'linear',
-        minFilter: 'linear',
-        mipmapFilter: 'linear',
-      });
-
-      uniformBuffer = device.createBuffer({
-        size: pipeline.getUniformBufferSize(),
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
-      const bindGroup = pipeline.createTexturedBindGroup(uniformBuffer, texture.createView(), sampler);
-
-      const box = worldAabbFromPieces([meshData]);
-      const drawable: TexturedMesh = this.modelTranslations.registerDrawable({
-        expressId: meshData.expressId, modelIndex: meshData.modelIndex,
-        bounds: box ? { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] } : undefined,
-        vertexBuffer,
-        indexBuffer,
-        indexCount: meshData.indices.length,
-        uniformBuffer,
-        texture,
-        sampler,
-        bindGroup,
-        color: meshData.color,
-        ...(meshData.material ? { finish: meshData.material } : {}), // IFC-authored (#5984)
-        // `world = origin + position` (#1973). Absent on the orphan
-        // type-geometry path, whose positions are already absolute.
-        origin: meshData.origin
-          ? [meshData.origin[0], meshData.origin[1], meshData.origin[2]]
-          : [0, 0, 0],
-        ...(sharedTextureKey !== undefined ? { sharedTextureKey } : {}),
-      }, meshData.modelIndex ?? 0);
-      this.texturedMeshes.push(drawable); this.bumpPickGeometryRevision();
-      this.texturedSources.set(drawable, captureTexturedSource(meshData));
-    } catch (error) {
-      vertexBuffer?.destroy();
-      indexBuffer?.destroy();
-      uniformBuffer?.destroy();
-      if (texture) this.releaseTexturedMeshTexture({ texture, sharedTextureKey });
-      throw error;
-    }
+    uploadTexturedMesh(
+      {
+        rgbaTexturePool: this.rgbaTexturePool,
+        sharedTextures: this.sharedTextures,
+        modelTranslations: this.modelTranslations,
+        texturedMeshes: this.texturedMeshes,
+        texturedSources: this.texturedSources,
+        onUploadStarted: (uploadDevice) => { this.texturedDevice = uploadDevice; }, // reused when translating meshes
+        onGeometryChanged: () => this.bumpPickGeometryRevision(),
+      },
+      meshData,
+      device,
+      pipeline,
+    );
   }
 
-  /** Release a textured mesh's GPU texture: shared (#1781) entries decrement
-   *  the registry refcount and die with their LAST reference. Decoded RGBA
-   *  textures use the pixel pool; unregistered partial uploads are destroyed. */
   private releaseTexturedMeshTexture(tm: Pick<TexturedMesh, 'texture' | 'sharedTextureKey'>): void {
-    if (tm.sharedTextureKey === undefined) {
-      if (!this.rgbaTexturePool.release(tm.texture)) tm.texture.destroy();
-      return;
-    }
-    const entry = this.sharedTextures.get(tm.sharedTextureKey);
-    if (!entry) return;
-    entry.refs--;
-    if (entry.refs <= 0) {
-      this.sharedTextures.delete(tm.sharedTextureKey);
-      entry.texture.destroy();
-    }
+    releaseTexturedGpuTexture(
+      { rgbaTexturePool: this.rgbaTexturePool, sharedTextures: this.sharedTextures },
+      tm,
+    );
   }
 
   /**
@@ -3748,48 +3647,11 @@ export class Scene {
    * `IfcElementAssembly`), or when not captured (older cached geometry).
    */
   getEntityLocalBounds(expressId: number): { min: [number, number, number]; max: [number, number, number] } | null {
-    const pieces = this.meshDataMap.get(expressId);
-    if (pieces && pieces.length > 0) {
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      let found = false;
-      for (const piece of pieces) {
-        const lb = piece.localBounds;
-        if (!lb) continue;
-        found = true;
-        if (lb.min[0] < minX) minX = lb.min[0];
-        if (lb.min[1] < minY) minY = lb.min[1];
-        if (lb.min[2] < minZ) minZ = lb.min[2];
-        if (lb.max[0] > maxX) maxX = lb.max[0];
-        if (lb.max[1] > maxY) maxY = lb.max[1];
-        if (lb.max[2] > maxZ) maxZ = lb.max[2];
-      }
-      return found ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
-    }
-
-    // GPU-instanced entity: no flat mesh piece. Union every occurrence's
-    // template box (computed once at upload time, `scene.ts` instancing
-    // upload path) — distinct occurrence records for one expressId can point
-    // at distinct templates.
-    const occurrences = this.instancedEntityMap.get(expressId);
-    if (occurrences && occurrences.length > 0) {
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      let found = false;
-      for (const occ of occurrences) {
-        const tmpl = this.instancedTemplateCpu[occ.templateIndex];
-        if (!tmpl || !Number.isFinite(tmpl.localMin[0])) continue;
-        found = true;
-        if (tmpl.localMin[0] < minX) minX = tmpl.localMin[0];
-        if (tmpl.localMin[1] < minY) minY = tmpl.localMin[1];
-        if (tmpl.localMin[2] < minZ) minZ = tmpl.localMin[2];
-        if (tmpl.localMax[0] > maxX) maxX = tmpl.localMax[0];
-        if (tmpl.localMax[1] > maxY) maxY = tmpl.localMax[1];
-        if (tmpl.localMax[2] > maxZ) maxZ = tmpl.localMax[2];
-      }
-      return found ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
-    }
-    return null;
+    return computeEntityLocalBounds(
+      this.meshDataMap.get(expressId),
+      this.instancedEntityMap.get(expressId),
+      this.instancedTemplateCpu,
+    );
   }
 
   /**
@@ -3828,33 +3690,11 @@ export class Scene {
    * upstream in that path.
    */
   getEntityTransform(expressId: number): Float64Array | null {
-    const pieces = this.meshDataMap.get(expressId);
-    if (pieces && pieces.length > 0) {
-      for (const piece of pieces) {
-        if (piece.localToWorld && piece.localToWorld.length === 16) {
-          return new Float64Array(piece.localToWorld);
-        }
-      }
-      return null;
-    }
-
-    const occurrences = this.instancedEntityMap.get(expressId);
-    if (occurrences && occurrences.length > 0) {
-      const { templateIndex, byteOffset } = occurrences[0];
-      const tmpl = this.instancedTemplateCpu[templateIndex];
-      if (!tmpl) return null;
-      const dv = new DataView(tmpl.instanceData);
-      const row = new Float64Array(16);
-      for (let r = 0; r < 4; r++) {
-        for (let c = 0; c < 4; c++) {
-          // Source is column-major (mat[c][r] at byteOffset + (c*4+r)*4);
-          // write it out row-major.
-          row[r * 4 + c] = dv.getFloat32(byteOffset + (c * 4 + r) * 4, true);
-        }
-      }
-      return row;
-    }
-    return null;
+    return computeEntityTransform(
+      this.meshDataMap.get(expressId),
+      this.instancedEntityMap.get(expressId),
+      this.instancedTemplateCpu,
+    );
   }
 
   /**

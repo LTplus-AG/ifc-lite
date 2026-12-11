@@ -189,6 +189,11 @@ export const RASTER_RESOLVE_SHADER = `
   }
 `;
 
+/** History only sees options affecting scene colour before the tone-map resolve. */
+export function rasterTemporalAppearanceKey(version: number, options: RenderOptions, environment: ResolvedEnvironment): string {
+  return JSON.stringify([version, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]);
+}
+
 /**
  * Single-sample floating-point scene colour target and SDR resolve pass.
  * Defaults to SDR highlight roll-off at 0 EV, followed by sRGB encoding.
@@ -221,7 +226,7 @@ export class RasterResolve {
     const { width, height } = this.target.texture;
     const input: TemporalRasterFrame = { width, height, visibilityVersion, geometryVersion,
       viewProjection: frame.getViewProjection(), eye: frame.getCameraWorld(),
-      appearanceKey: JSON.stringify([appearanceVersion, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]),
+      appearanceKey: rasterTemporalAppearanceKey(appearanceVersion, options, environment),
     };
     const view = this.temporal.encode(encoder, input, this.target.view, depth);
     this.pendingTemporal = input;

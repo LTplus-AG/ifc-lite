@@ -192,7 +192,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
 
-      const { elements, exclusions, federationIdentity } = gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements();
+      if (!owns()) return;
       guard.track(federationIdentity);
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -344,7 +345,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           console.warn('[clash] duplicate worker unavailable; falling back to main-thread scan', err);
         }
       }
-      const { elements, exclusions, federationIdentity } = gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements();
+      if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;

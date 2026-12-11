@@ -48,4 +48,65 @@ test('untouched prior 6-group default order regroups cleanly into the current 7-
   const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 22, order: priorSixGroupOrder, hiddenIds: [], preserved: [] });
   assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
   assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
+  assert.ok(Array.isArray(result.layout.pinnedIds));
+  assert.equal(result.layout.pinnedIds.length, 6);
+});
+
+const HISTORICAL_PRE_CHANGES_ORDER = ['hierarchy', 'properties', 'compare', 'bcf', 'validation', 'lens', 'clash', 'extensions', 'script', 'gantt', 'lists', 'collab', 'sources', 'layers', 'zones', 'loadReport', 'appearance', 'charts'] as const;
+
+test('#13299 untouched historical pre-changes default layout regroups to exact DEFAULT_SIDEBAR_ORDER and keeps curated pins', () => {
+  const result = migrateSidebarLayout({ version: 1, mode: 'expanded', widthPct: 22, order: [...HISTORICAL_PRE_CHANGES_ORDER], hiddenIds: [] });
+  assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
+  assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
+  assert.deepEqual(result.layout.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+});
+
+test('pre-pin customized layout preserves uncurated full rail (pinnedIds === null)', () => {
+  const customOrder = [...DEFAULT_SIDEBAR_ORDER];
+  [customOrder[1], customOrder[2]] = [customOrder[2], customOrder[1]];
+  const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: customOrder, hiddenIds: [], preserved: [] });
+  assert.equal(result.layout.pinnedIds, null);
+});
+
+test('unknown future panel in pinnedIds survives save/reload via preserved and restores pinned in order', () => {
+  const onCurrentBuild = migrateSidebarLayout({
+    version: 2, mode: 'expanded' as const, widthPct: 24,
+    order: ['hierarchy', 'properties', 'futurePinned', 'review', 'bcf', 'lists', 'measurements'],
+    hiddenIds: [],
+    pinnedIds: ['hierarchy', 'properties', 'futurePinned', 'review', 'bcf', 'lists', 'measurements'],
+    preserved: [],
+  }).layout;
+  const savedPreserved = onCurrentBuild.preserved.find((p) => p.id === 'futurePinned');
+  assert.ok(savedPreserved, 'unknown pinned panel is kept in preserved');
+  assert.equal(savedPreserved.pinned, true);
+  assert.equal(savedPreserved.pinnedAfter, 'properties');
+  assert.equal(migrateSidebarLayout(onCurrentBuild).layout.preserved.find((p) => p.id === 'futurePinned')?.pinned, true);
+  const upgraded = migrateSidebarLayout({
+    ...onCurrentBuild,
+    order: onCurrentBuild.order.filter((id) => id !== 'clash'),
+    pinnedIds: onCurrentBuild.pinnedIds!.filter((id) => id !== 'clash'),
+    preserved: [...onCurrentBuild.preserved, { id: 'clash', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' }],
+  }).layout;
+  assert.equal(upgraded.pinnedIds?.includes('clash'), true);
+  assert.equal(upgraded.pinnedIds![upgraded.pinnedIds!.indexOf('properties') + 1], 'clash');
+});
+
+test('#13299 historical default order keeps top-pinned preserved panel at index 0 and restores reversed pin chains in anchor order', () => {
+  const topPinned = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: [...HISTORICAL_PRE_CHANGES_ORDER], hiddenIds: [],
+    preserved: [{ id: 'assistant', after: null, hidden: false, pinned: true, pinnedAfter: null }] });
+  assert.equal(topPinned.layout.order[0], 'assistant');
+  assert.equal(topPinned.layout.pinnedIds?.[0], 'assistant');
+
+  const chained = migrateSidebarLayout({
+    version: 2, mode: 'expanded', widthPct: 24,
+    order: ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements'], hiddenIds: [],
+    pinnedIds: ['properties', 'review'],
+    preserved: [
+      { id: 'clash', after: 'lens', hidden: false, pinned: true, pinnedAfter: 'lens' },
+      { id: 'lens', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' },
+    ],
+  }).layout;
+  assert.deepEqual(chained.pinnedIds, ['properties', 'lens', 'clash', 'review']);
+  const pIdx = chained.order.indexOf('properties');
+  assert.deepEqual(chained.order.slice(pIdx, pIdx + 3), ['properties', 'lens', 'clash']);
 });

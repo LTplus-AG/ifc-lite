@@ -16,15 +16,6 @@ import type { BimBackend } from '../types.js';
 import {
   IfcCreator,
   type ProjectParams,
-  type StoreyParams,
-  type WallParams,
-  type SlabParams,
-  type ColumnParams,
-  type BeamParams,
-  type StairParams,
-  type RoofParams,
-  type PropertySetDef,
-  type QuantitySetDef,
   type CreateResult,
 } from '@ifc-lite/create';
 

@@ -9,6 +9,7 @@ import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { UNJUDGED_BY_DESIGN } from './check-ci-aggregate-coverage.mjs';
 
 function filesBelow(root, accept) {
   if (!existsSync(root)) return [];
@@ -139,10 +140,10 @@ const REQUIRED_STEP_RUN = new Map([
   ['Assert native determinism targets contain runnable tests', 'node scripts/ci-assert-native-determinism-tests.mjs'],
   ['Assert the complete wheel matrix arrived', 'node scripts/ci-prepare-wheel-matrix.mjs'],
 ]);
-// Required steps in an advisory lane: the step itself must still fail closed,
-// but its job may be continue-on-error so a red result does not fail the run
-// (test.yml's sdk-canary, beside the other advisory lanes).
-const ADVISORY_JOB_STEPS = new Set(['Run canary bundles']);
+// A test.yml lane the aggregate exempts by design (UNJUDGED_BY_DESIGN) is
+// advisory: its job may be continue-on-error, but a required step in it must
+// still fail closed.
+const advisoryJob = (workflowName, jobId) => workflowName === 'test.yml' && jobId in UNJUDGED_BY_DESIGN;
 const REPORTER_NEEDS = new Map([
   ['determinism.yml', ['arm64-determinism', 'wasm32-mesh-determinism']],
   ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
@@ -190,10 +191,10 @@ export function auditRoot(root) {
       }
     }
     for (const stepName of REQUIRED_STEPS.get(name) ?? []) {
-      const owner = Object.values(jobs).find((job) => namedStep(job, stepName));
+      const [ownerId, owner] = Object.entries(jobs).find(([, job]) => namedStep(job, stepName)) ?? [];
       const step = namedStep(owner, stepName);
       const run = expression(step?.run);
-      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !ADVISORY_JOB_STEPS.has(stepName))
+      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryJob(name, ownerId))
         || !step || typeof step.run !== 'string' || run.trim() !== REQUIRED_STEP_RUN.get(stepName)
         || step.if !== undefined || permitsFailure(step['continue-on-error']) || step.shell !== undefined
         || configuredShell(workflow) !== undefined || configuredShell(owner) !== undefined) {

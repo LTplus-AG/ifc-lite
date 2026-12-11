@@ -95,6 +95,9 @@ pub(crate) struct Diagnostic {
     at: Option<String>,
 }
 
+/// How many load errors a diagnostic message lists before it counts the rest.
+const LISTED_LOAD_ERRORS: usize = 10;
+
 impl Diagnostic {
     fn new(status: &'static str, message: String) -> Self {
         Self {
@@ -112,21 +115,28 @@ impl Diagnostic {
         self
     }
 
-    /// The message lists every load error. The first invalid member by field path locates the
-    /// diagnostic; an unsupported member does so only when nothing is invalid, since it is no
-    /// error of the document.
-    fn load(errors: Vec<LoadError>) -> Self {
-        let message = errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-        let diagnostic = Self::new("load-error", message);
+    /// The first invalid member by field path locates the diagnostic and leads the message; an
+    /// unsupported member does so only when nothing is invalid, since it is no error of the
+    /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
+    fn load(mut errors: Vec<LoadError>) -> Self {
         let first = errors
             .iter()
             .position(|e| matches!(e, LoadError::Invalid { .. }))
             .unwrap_or(0);
-        match errors.into_iter().nth(first) {
+        if first < errors.len() {
+            errors[..=first].rotate_right(1);
+        }
+        let mut message = errors
+            .iter()
+            .take(LISTED_LOAD_ERRORS)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        if errors.len() > LISTED_LOAD_ERRORS {
+            message += &format!("; and {} more", errors.len() - LISTED_LOAD_ERRORS);
+        }
+        let diagnostic = Self::new("load-error", message);
+        match errors.into_iter().next() {
             Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
             Some(LoadError::Unsupported { path, .. }) => {
                 diagnostic.located(Some("unsupported"), path)

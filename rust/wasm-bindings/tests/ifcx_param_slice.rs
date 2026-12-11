@@ -7,12 +7,12 @@
 #[path = "../src/ifcx_param_slice.rs"]
 mod ifcx_param_slice;
 
-use ifcx_param::jcs::{canonical_string, parse};
+use ifcx_param::jcs::{canonical_string, parse, Value};
 use ifcx_param_slice::evaluate_slice;
 
 #[test]
 fn profile_reaches_the_ifcx_param_evaluator_13035() {
-    let definition = include_str!("../../ifcx-kernel/tests/fixtures/wall-basin.json");
+    let definition = FIXTURE;
     let values = r#"{
         "depth": 0.45,
         "material": {"ref": "a243b7a1-718b-572d-82be-88907b548174"},
@@ -29,23 +29,56 @@ fn profile_reaches_the_ifcx_param_evaluator_13035() {
     assert_eq!(bake.children().keys().collect::<Vec<_>>(), ["Body"]);
 }
 
-/// Two unknown references: both are reported, and the first by field path locates it.
+const FIXTURE: &str = include_str!("../../ifcx-kernel/tests/fixtures/wall-basin.json");
+
+fn load_diagnostic(definition: &str) -> serde_json::Value {
+    serde_json::to_value(evaluate_slice(definition, "{}", &[]).unwrap_err()).unwrap()
+}
+
+/// Two unknown references give 11 errors: the first by field path locates the diagnostic and
+/// leads the message, ten are listed and the rest counted.
 #[test]
-fn a_load_error_lists_every_error_and_locates_the_first() {
-    let fixture = include_str!("../../ifcx-kernel/tests/fixtures/wall-basin.json");
-    let definition = canonical_string(&parse(fixture).unwrap())
+fn a_load_error_lists_the_errors_and_locates_the_first() {
+    let definition = canonical_string(&parse(FIXTURE).unwrap())
         .unwrap()
         .replace(r#""args":["depth"]"#, r#""args":["nope1"]"#)
         .replace(r#""args":["bowlHeight"]"#, r#""args":["nope2"]"#);
-    let diagnostic = evaluate_slice(&definition, "{}", &[]).unwrap_err();
-    let json = serde_json::to_value(&diagnostic).unwrap();
+    let json = load_diagnostic(&definition);
     assert_eq!(json["status"], "load-error");
     assert_eq!(json["code"], "load");
     assert_eq!(json["path"], "/checks/tapHoleOnRim/expr");
     let message = json["message"].as_str().unwrap();
-    assert_eq!(message.split("; ").count(), 11, "{message}");
+    assert!(
+        message.starts_with("load at /checks/tapHoleOnRim/expr: "),
+        "{message}"
+    );
     assert!(
         message.contains("/derived/tailBottom/expr: nope2"),
         "{message}"
     );
+    assert!(message.ends_with("; and 1 more"), "{message}");
+}
+
+/// An unsupported member locates the diagnostic with code `unsupported` when nothing is invalid.
+#[test]
+fn an_unsupported_member_reports_code_unsupported() {
+    let Value::Object(mut root) = parse(FIXTURE).unwrap() else {
+        panic!("the fixture is an object")
+    };
+    let Some(Value::Array(representations)) = root.get_mut("representations") else {
+        panic!("the fixture has representations")
+    };
+    let Value::Object(representation) = &mut representations[0] else {
+        panic!("a representation is an object")
+    };
+    let Some(Value::Array(ops)) = representation.get_mut("ops") else {
+        panic!("a representation has ops")
+    };
+    let Value::Object(op) = &mut ops[0] else {
+        panic!("an op is an object")
+    };
+    op.insert("emit".into(), Value::Bool(false));
+    let json = load_diagnostic(&canonical_string(&Value::Object(root)).unwrap());
+    assert_eq!(json["code"], "unsupported", "{json}");
+    assert_eq!(json["path"], "/representations/0/ops/0/emit", "{json}");
 }

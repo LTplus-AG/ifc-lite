@@ -148,11 +148,22 @@ describe('GeometryProcessor simplifyMeshes & exportKmzFromMeshes', () => {
     expect(processor.exportKmzFromMeshes([], 47.37, 8.54, 408, undefined, undefined)).toBeNull();
     await processor.init();
 
+    const meshA = makeMesh(1, {
+      positions: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.25, 0.5, 0.75, 1],
+      origin: [10, 20, 30],
+    });
+    const meshB = makeMesh(2, {
+      positions: new Float32Array([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]),
+      normals: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, -1, -1, 0, 0]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [1, 0, 0, 0.5],
+    });
+
     const result = processor.exportKmzFromMeshes(
-      [
-        makeMesh(1, { color: [0.25, 0.5, 0.75, 1], origin: [10, 20, 30] }),
-        makeMesh(2, { color: [1, 0, 0, 0.5] }),
-      ],
+      [meshA, meshB],
       47.37,
       8.54,
       408,
@@ -165,8 +176,17 @@ describe('GeometryProcessor simplifyMeshes & exportKmzFromMeshes', () => {
     expect(result).toBe(fakeKmz);
     expect(wasmMocks.exportKmzFromMeshes).toHaveBeenCalledTimes(1);
     const call = wasmMocks.exportKmzFromMeshes.mock.calls[0];
-    expect(Array.from(call[3] as Uint32Array)).toEqual([3, 3]);
-    expect(Array.from(call[4] as Uint32Array)).toEqual([3, 3]);
+    expect(Array.from(call[0] as Float32Array)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9,
+      10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    ]);
+    expect(Array.from(call[1] as Float32Array)).toEqual([
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      1, 0, 0, 0, 1, 0, 0, 0, -1, -1, 0, 0,
+    ]);
+    expect(Array.from(call[2] as Uint32Array)).toEqual([0, 1, 2, 0, 1, 2, 0, 2, 3]);
+    expect(Array.from(call[3] as Uint32Array)).toEqual([3, 4]);
+    expect(Array.from(call[4] as Uint32Array)).toEqual([3, 6]);
     expect(Array.from(call[5] as Float32Array)).toEqual([0.25, 0.5, 0.75, 1, 1, 0, 0, 0.5]);
     expect(Array.from(call[6] as Float64Array)).toEqual([10, 20, 30, 0, 0, 0]);
     expect(call.slice(7)).toEqual([47.37, 8.54, 408, 1, 0, 'Building A', 'absolute']);

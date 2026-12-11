@@ -56,6 +56,7 @@ interface BundleLikeItem {
 /** Collect every URL needed for offline app-shell boot and instant OPFS model reopen. */
 export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): string[] {
   const urls = new Set<string>(['/index.html', '/manifest.json']);
+  if (bundle['features.json']?.type === 'asset') urls.add('/features.json');
   const visitedChunks = new Set<string>();
   const addChunkTree = (fileName: string) => {
     if (visitedChunks.has(fileName)) return;
@@ -171,18 +172,22 @@ async function precacheList(cache, urls, required) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const priorShells = (await caches.keys()).filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME);
+    const cacheNames = await caches.keys();
+    const reusingShell = cacheNames.includes(CACHE_NAME);
+    const priorShell = cacheNames.some((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME);
     const cache = await caches.open(CACHE_NAME);
     try {
       await precacheList(cache, CORE_PRECACHE_URLS, true);
     } catch (err) {
-      await caches.delete(CACHE_NAME).catch(() => {});
+      if (!reusingShell) await caches.delete(CACHE_NAME).catch(error => {
+        console.warn('[offline-sw] Partial shell cleanup failed:', error);
+      });
       throw err;
     }
     await precacheList(cache, OPTIONAL_PRECACHE_URLS, false);
     // Activate immediately on first install so the first offline reload works;
     // wait on upgrades so open tabs on older builds keep their hashed chunks.
-    if (priorShells.length === 0) await self.skipWaiting();
+    if (!priorShell) await self.skipWaiting();
   })());
 });
 
@@ -207,6 +212,9 @@ function shouldBypass(url) {
 async function handleNavigation(request) {
   try {
     const fresh = await fetch(request);
+    // Native manual redirects pass through. A followed redirect needs an actual
+    // navigation redirect so the target document resolves relative URLs correctly.
+    if (fresh.redirected) return Response.redirect(fresh.url);
     // Never overwrite /index.html inside this build's immutable CACHE_NAME when
     // online: a newer deploy's HTML must only promote with its matching SW cache.
     return fresh && fresh.ok ? ensureIsolationHeaders(fresh) : fresh;
@@ -251,7 +259,9 @@ async function handleShellStatic(request, pathname, save) {
 function respondWithCachedAsset(event, pathname, handler) {
   let write;
   const response = handler(event.request, pathname, (pending) => {
-    write = pending.catch(() => {});
+    write = pending.catch(error => {
+      console.warn('[offline-sw] Asset cache write failed:', pathname, error);
+    });
   });
   event.respondWith(response);
   // Register synchronously, before returning from the event callback. The

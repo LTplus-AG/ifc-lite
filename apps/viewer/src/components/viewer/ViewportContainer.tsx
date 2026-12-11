@@ -138,7 +138,11 @@ function ViewportContainerLive() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [prewarmFailed, setPrewarmFailed] = useState(false);
-  const retirePrewarm = useCallback(() => setPrewarmFailed(true), []);
+  const [activeRendererFailed, setActiveRendererFailed] = useState(false);
+  const onRendererHealthChange = useCallback((status: 'ready' | 'prewarm-failed' | 'active-failed') => {
+    if (status === 'prewarm-failed') setPrewarmFailed(true);
+    setActiveRendererFailed(status === 'active-failed');
+  }, []);
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(getRecentFiles); // seeded: a fresh visit lists past opens
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   // `webGpuBannerBlurb` is a plain function, not a component — pass this
@@ -645,12 +649,12 @@ function ViewportContainerLive() {
           storeyElevations={georef.storeyElevations}
         />
       )}
-      {(!showEmptyState || (prewarmViewport && !prewarmFailed)) && (
+      {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
           <Viewport
             key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
             prewarming={showEmptyState}
-            onPrewarmFailure={showEmptyState ? retirePrewarm : undefined}
+            onRendererHealthChange={onRendererHealthChange}
             geometry={sceneGeometry}
             typeHidden={typeHidden}
             geometryVersion={geometryVersion}

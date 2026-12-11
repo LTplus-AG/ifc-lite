@@ -106,7 +106,7 @@ interface ViewportProps {
   /** When true, the WebGPU canvas clears transparent so the CesiumJS globe behind it is visible. */
   cesiumActive?: boolean;
   prewarming?: boolean;
-  onPrewarmFailure?: () => void;
+  onRendererHealthChange?: (status: 'ready' | 'prewarm-failed' | 'active-failed') => void;
   releaseGeometryAfterStream?: boolean;
   onGeometryReleased?: () => void;
 }
@@ -118,7 +118,7 @@ export function Viewport({
   coordinateInfo, sectionCoordinateInfo,
   computedIsolatedIds,
   modelIdToIndex,
-  cesiumActive, prewarming = false, onPrewarmFailure,
+  cesiumActive, prewarming = false, onRendererHealthChange,
   releaseGeometryAfterStream = false, onGeometryReleased,
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -591,7 +591,11 @@ export function Viewport({
 
   // Capture whether this initialization was speculative, even if the file
   // opens before the asynchronous device initialization fails.
-  const getPrewarmFailureHandler = useEffectEvent(() => onPrewarmFailure);
+  const captureRendererFailure = useEffectEvent(() => {
+    const status = prewarming ? 'prewarm-failed' : 'active-failed';
+    return () => onRendererHealthChange?.(status);
+  });
+  const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
 
   // ===== Renderer initialization =====
   useEffect(() => {
@@ -600,7 +604,7 @@ export function Viewport({
 
     setIsInitialized(false);
     setInitError(null);
-    const prewarmFailed = getPrewarmFailureHandler();
+    const rendererFailed = captureRendererFailure();
 
     let aborted = false;
     let resizeObserver: ResizeObserver | null = null;
@@ -660,6 +664,7 @@ export function Viewport({
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);
+      reportRendererReady();
 
       const camera = renderer.getCamera();
       const renderCurrent = () => {
@@ -1083,8 +1088,10 @@ export function Viewport({
       // that silently stopped, and reach us not at all. This is the subscriber:
       // one toast, one tagged capture, per failure.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
-        if (!aborted) setGpuRecoveryEpoch((epoch) => epoch + 1);
-      }, () => aborted ? undefined : getPrewarmFailureHandler());
+        if (aborted) return;
+        reportRendererReady();
+        setGpuRecoveryEpoch((epoch) => epoch + 1);
+      }, () => aborted ? undefined : captureRendererFailure());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {
@@ -1098,7 +1105,7 @@ export function Viewport({
       const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
       console.error('[Viewport] Renderer init failed:', message);
       setInitError(message);
-      prewarmFailed?.();
+      rendererFailed();
     });
 
     return () => {

@@ -288,8 +288,9 @@ test('#12980 opening a file retries a failed welcome-screen viewport', async ({ 
   }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
 });
 
-for (const openDuringRecovery of [false, true]) test(
-  `#12980 opening a file ${openDuringRecovery ? 'during' : 'after'} failed prewarm recovery recreates the viewport`, async ({ page }) => {
+for (const scenario of ['after', 'during', 'active']) test(
+  scenario === 'active' ? '#12980 closing the last model retires a renderer that failed while active'
+    : `#12980 opening a file ${scenario} failed prewarm recovery recreates the viewport`, async ({ page }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
   await page.addInitScript(() => {
     const adapter = (globalThis as { GPUAdapter?: {
@@ -331,16 +332,25 @@ for (const openDuringRecovery of [false, true]) test(
   const canvas = page.locator('canvas[data-viewport="main"]');
   await expect(canvas).toHaveCount(1);
   const originalCanvas = await canvas.elementHandle();
+  if (scenario === 'active') await openFixture(page, WARM_UP_FIXTURE);
   await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
   await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');
-  if (openDuringRecovery) {
+  if (scenario === 'during') {
     await page.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE));
     await expect(canvas).toBeVisible();
   }
   await page.evaluate(() => window.dispatchEvent(new Event('test-finish-prewarm-recovery')));
+  if (scenario === 'active') {
+    await expect(page.getByText(/The 3D view could not recover automatically/)).toBeVisible();
+    expect(await originalCanvas.evaluate(element => element.isConnected)).toBe(true);
+    await page.evaluate(() => {
+      const state = (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState();
+      state.removeModel(state.activeModelId);
+    });
+  }
   await page.waitForFunction(old => !old.isConnected, originalCanvas, { timeout: 10_000 });
   await originalCanvas.dispose();
-  if (!openDuringRecovery) await openFixture(page, WARM_UP_FIXTURE);
+  if (scenario !== 'during') await openFixture(page, WARM_UP_FIXTURE);
   await expect(canvas).toBeVisible();
   await expect.poll(() => page.evaluate(() => {
     const globals = globalThis as Record<string, any>;
@@ -381,6 +391,12 @@ test('#12980 Frame Building excludes the authored site after an offline OPFS reo
   try {
     await warm.goto('/');
     expect(await warm.evaluate(() => crossOriginIsolated)).toBe(true);
+    const featureCount = await warm.evaluate(async () => {
+      const response = await fetch('/features.json');
+      if (!response.ok) throw new Error(`Offline feature catalogue returned ${response.status}`);
+      return (await response.json()).features.length as number;
+    });
+    expect(featureCount).toBeGreaterThan(0);
     const reopenedFromOpfs = warm.waitForEvent('console', {
       predicate: message => message.text().startsWith('[OPFS Cache] INSTANT REOPEN '),
       timeout: LOAD_TIMEOUT_MS,

@@ -17,7 +17,8 @@ class FakeResponse {
   readonly type: string;
   readonly redirected: boolean;
   readonly body: string;
-  constructor(body: string | null = '', init: { status?: number; statusText?: string; headers?: Record<string, string> | Headers; type?: string; redirected?: boolean } = {}) {
+  readonly url: string;
+  constructor(body: string | null = '', init: { status?: number; statusText?: string; headers?: Record<string, string> | Headers; type?: string; redirected?: boolean; url?: string } = {}) {
     this.body = body ?? '';
     this.status = init.status ?? 200;
     this.statusText = init.statusText ?? 'OK';
@@ -25,9 +26,13 @@ class FakeResponse {
     this.headers = init.headers instanceof Headers ? new Headers(init.headers) : new Headers(init.headers);
     this.type = init.type ?? 'basic';
     this.redirected = init.redirected ?? false;
+    this.url = init.url ?? '';
   }
   clone(): FakeResponse {
-    return new FakeResponse(this.body, { status: this.status, statusText: this.statusText, headers: this.headers, type: this.type, redirected: this.redirected });
+    return new FakeResponse(this.body, { status: this.status, statusText: this.statusText, headers: this.headers, type: this.type, redirected: this.redirected, url: this.url });
+  }
+  static redirect(url: string): FakeResponse {
+    return new FakeResponse(null, { status: 302, headers: { Location: url } });
   }
   async text(): Promise<string> { return this.body; }
 }
@@ -127,11 +132,13 @@ describe('offlineServiceWorker Vite plugin', () => {
         type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/hooks/opfsSnapshotWrite.ts'],
       },
       'assets/entry.js.map': { type: 'asset' as const, source: '{}' },
+      'features.json': { type: 'asset' as const, source: '{"version":1}' },
     };
     const urls = collectPrecacheUrls(bundle);
     for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/BwnvW1DM.js', '/assets/C4x0QGBD.js', '/assets/source-identity.worker-abc12345.js', '/assets/dpl_release1/opfs-io.worker-abc12345.js', '/assets/8sfBXqdg.js']) {
       assert.ok(urls.includes(expected), expected);
     }
+    assert.ok(urls.includes('/features.json'), '#12980 installs the catalogue even without a link in index.html');
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-unused.css'), false);
@@ -199,7 +206,10 @@ describe('offlineServiceWorker Vite plugin', () => {
       if (path === '/assets/portal.js') return new FakeResponse('<html>login</html>', { headers: { 'content-type': 'text/html' } });
       if (path === '/assets/lazy.js') return new FakeResponse('export const x=1;', { headers: { 'content-type': 'application/javascript' } });
       if (path === '/index.html' || path === '/') return new FakeResponse('<html><script src="/assets/entry.js"></script></html>', { headers: { 'content-type': 'text/html' } });
-      if (path === '/workspace') return new FakeResponse('<html>v2-online</html>', { headers: { 'content-type': 'text/html' }, redirected: true });
+      if (path === '/workspace') return new FakeResponse('<html>login</html>', {
+        headers: { 'content-type': 'text/html' }, redirected: true, url: 'https://app.test/auth/login?return=workspace',
+      });
+      if (path === '/manual') return new FakeResponse(null, { status: 0, type: 'opaqueredirect' });
       return new FakeResponse('console.log(1)', { headers: { 'content-type': 'application/javascript' } });
     });
     await h.dispatchLifecycle('install');
@@ -219,9 +229,13 @@ describe('offlineServiceWorker Vite plugin', () => {
 
     // Online navigation never overwrites cached v1 /index.html; offline serves cached v1 shell
     h.store.get('ifc-lite-shell-v1')!.set('/index.html', new FakeResponse('<html>v1-shell</html>', { headers: { 'content-type': 'text/html' } }));
-    const navOnline = await h.dispatchFetch(new FakeRequest('/workspace', { mode: 'navigate' }))!;
+    const navOnline = await h.dispatchFetch(new FakeRequest('/', { mode: 'navigate' }))!;
     assert.equal(navOnline.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
-    assert.equal(navOnline.redirected, false);
+    const redirected = await h.dispatchFetch(new FakeRequest('/workspace', { mode: 'navigate' }))!;
+    assert.equal(redirected.status, 302, '#12980 directs the browser to the login URL');
+    assert.equal(redirected.headers.get('Location'), 'https://app.test/auth/login?return=workspace');
+    const manual = await h.dispatchFetch(new FakeRequest('/manual', { mode: 'navigate' }))!;
+    assert.equal(manual.type, 'opaqueredirect');
     assert.equal(h.store.get('ifc-lite-shell-v1')!.get('/index.html')!.body, '<html>v1-shell</html>');
     online = false;
     const navOffline = await h.dispatchFetch(new FakeRequest('/workspace', { mode: 'navigate' }))!;
@@ -251,6 +265,20 @@ describe('offlineServiceWorker Vite plugin', () => {
     }, {}, '/assets/entry.js');
     await assert.rejects(() => captivePortal.dispatchLifecycle('install'));
     assert.equal(captivePortal.store.has('ifc-lite-shell-portal'), false);
+  });
+
+  it('#12980 preserves a cache still used by clients when reinstalling the same shell fails', async () => {
+    const name = 'ifc-lite-shell-existing';
+    const cachedShell = new FakeResponse('<html>working</html>', { headers: { 'content-type': 'text/html' } });
+    let offline = false;
+    const h = createSwHarness(name, ['/index.html', '/assets/entry.js'], async () => {
+      if (offline) throw new Error('offline');
+      return new FakeResponse('unavailable', { status: 503 });
+    }, { [name]: { '/index.html': cachedShell } });
+    await assert.rejects(() => h.dispatchLifecycle('install'), /Uncacheable precache response/);
+    offline = true;
+    const response = await h.dispatchFetch(new FakeRequest('/', { mode: 'navigate' }))!;
+    assert.equal(response.body, cachedShell.body);
   });
 
   it('aborts install when a core shell asset fails and avoids skipWaiting when upgrading an existing shell', async () => {

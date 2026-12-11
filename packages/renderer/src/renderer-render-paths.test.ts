@@ -9,6 +9,7 @@ import { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, BatchedMesh, Mesh } from './types.js';
 import type { Scene } from './scene.js';
+import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
@@ -2142,21 +2143,54 @@ it('#12980 a failed GPU lane validation prevents a GPU-only snapshot commit', as
     scene.abandonSceneSnapshot(adoption);
 });
 
-it('#12980 a stale released-scene callback cannot claim recovery of a lost GPU-only snapshot', async t => {
-    const { renderer } = makeHarness();
+it('#12980 a lost GPU-only snapshot without a rebuild cannot report a successful recovery', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
     renderer['pickerReady'] = true;
-    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
     assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
     assert.equal(scene.commitDirectSnapshot?.(adoption), true);
-    const staleRebuild = t.mock.fn(async () => true);
-    renderer.setReleasedSceneRebuild(staleRebuild);
     renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
 
     for (let attempt = 0; attempt < 2; attempt++) {
         assert.deepEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
         assert.equal(renderer.isDeviceLost(), true);
     }
-    assert.equal(staleRebuild.mock.callCount(), 0);
+    assert.equal(scene.hasDirectSnapshot(), true);
+});
+
+it('#12980 a registered host can restore its direct snapshot on the replacement device', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
+    renderer['pickerReady'] = true;
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot(adoption), true);
+    const originalBuffer = scene.getBatchedMeshes()[0].vertexBuffer;
+
+    const replacement = makeHarness().renderer;
+    renderer['initOnce'] = async () => {
+        renderer['device'] = replacement['device'];
+        renderer['pipeline'] = replacement['pipeline'];
+        renderer['pickerReady'] = true;
+    };
+    async function* retainedBacking() {
+        yield [triangle(21, GREY)];
+    }
+    renderer.setReleasedSceneRebuild(async ({ device, pipeline, isCurrent, requestRender }) => {
+        const replay = await replayReleasedGeometry(
+            { getScene: () => scene, getGPUDevice: () => device, getPipeline: () => pipeline, requestRender },
+            retainedBacking(), { isCurrent },
+        );
+        return replay.status === 'complete' && replay.meshes === 1;
+    });
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    assert.deepEqual(await renderer.recoverDevice(), { ok: true, omissions: [] });
+    assert.equal(renderer.isDeviceLost(), false);
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getBatchedMeshes().length, 1);
+    assert.notEqual(scene.getBatchedMeshes()[0].vertexBuffer, originalBuffer);
 });
 
 /**

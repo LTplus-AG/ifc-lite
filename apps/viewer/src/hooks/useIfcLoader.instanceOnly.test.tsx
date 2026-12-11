@@ -13,6 +13,8 @@ import { deferred } from '@/test/race.js';
 import { advance, settle, waitFor } from '@/test/render.js';
 import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { resetGpuParametricForPrimaryLoad } from '@/store/gpuParametricQueue';
+import { getOpfsFastReopen, registerOpfsFastReopen } from './opfsReopenBridge.js';
 import { hook, skip, blankFile } from '@/test/blank-ifc-loader-harness.js';
 
 // Loader scheduling invariant, not kernel parity: real parser/loader/store,
@@ -175,3 +177,54 @@ for (const armed of [false, true]) {
     assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
   });
 }
+
+it('#12980 does not start an OPFS write when a mixed geometry load emits IFGP (#13182)', { skip }, async t => {
+  const priorHandler = getOpfsFastReopen();
+  const priorStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const priorWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  t.after(() => {
+    registerOpfsFastReopen(priorHandler);
+    if (priorStorage) Object.defineProperty(navigator, 'storage', priorStorage);
+    else Reflect.deleteProperty(navigator, 'storage');
+    if (priorWorker) Object.defineProperty(globalThis, 'Worker', priorWorker);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+    resetGpuParametricForPrimaryLoad(null);
+  });
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory() {} } });
+  class SourceIdentityWorker {
+    onmessage: ((event: { data: undefined }) => void) | null = null;
+    constructor(url: URL) {
+      if (!String(url).endsWith('/source-identity.worker.ts')) throw new Error('Only the identity worker is available in this test');
+    }
+    postMessage() { queueMicrotask(() => this.onmessage?.({ data: undefined })); }
+    terminate() { this.onmessage = null; }
+  }
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: SourceIdentityWorker });
+  registerOpfsFastReopen(async () => 'miss');
+
+  let gpuParametricBlobs: ArrayBuffer[] | undefined;
+  mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (): AsyncGenerator<StreamingGeometryEvent> {
+    yield { type: 'start', totalEstimate: 1 };
+    yield { type: 'batch', meshes: [mesh], gpuParametricBlobs, coordinateInfo, totalSoFar: 1 };
+    yield { type: 'complete', coordinateInfo, totalMeshes: 1 };
+  });
+
+  const source = await blankFile('METRE').text();
+  for (const gpu of [false, true]) {
+    gpuParametricBlobs = gpu ? [new ArrayBuffer(8)] : undefined;
+    // The fixture clears OPFS's minimum size while remaining below the IndexedDB tier.
+    const file = new File([source, ' '.repeat(4096)], gpu ? 'mixed.ifc' : 'flat.ifc');
+    const id = crypto.randomUUID();
+    let writing = false;
+    const off = useViewerStore.subscribe(state => {
+      if (state.models.get(id)?.cacheState === 'writing') writing = true;
+    });
+    try {
+      await act(async () => hook?.loadFile(file, { kind: 'primary', modelId: id }));
+      await waitFor(() => useViewerStore.getState().models.get(id)?.loadState === 'complete', 'model completes');
+      assert.equal(writing, !gpu, 'only complete flat geometry may start the OPFS write');
+    } finally {
+      off();
+    }
+  }
+});

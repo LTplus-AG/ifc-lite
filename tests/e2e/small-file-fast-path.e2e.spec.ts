@@ -229,7 +229,8 @@ async function load(context: BrowserContext, fixture: string, fast: boolean): Pr
   let claimed = false;
   page.on('console', (msg) => { if (msg.text().startsWith('[fast-path] run claimed')) claimed = true; });
   const ready = fast ? page.waitForEvent('console', { predicate: (msg) => msg.text().startsWith('[fast-path] spares ready'), timeout: 60_000 }) : null;
-  await page.goto(fast ? '/?perfTrace=1' : '/?perfTrace=1&perf.fastPath=0');
+  // Compare two cold parses (disable OPFS reopen cache so the second load does not short-circuit on the first load's snapshot).
+  await page.goto(fast ? '/?perfTrace=1&perf.opfsCache=0' : '/?perfTrace=1&perf.fastPath=0&perf.opfsCache=0');
   await ready;
   await captureInstances(page);
   await openFixture(page, fixture);

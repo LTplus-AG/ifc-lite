@@ -1,0 +1,11 @@
+--- a/apps/viewer/vite-plugins/offline-sw.ts
++++ b/apps/viewer/vite-plugins/offline-sw.ts
+@@ -107,7 +107,7 @@
+   if (coop && coep && !response.redirected) return response;
+   const headers = new Headers(response.headers);
+   if (!coop) headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+-  // coep omitted
++  if (!coep) headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
+   return new Response(response.body, {
+     status: response.status,
+     statusText: response.statusText,

@@ -345,6 +345,7 @@ const KNIP_ITEM_CATEGORIES = [
   'binaries', 'dependencies', 'devDependencies', 'optionalPeerDependencies', 'unlisted', 'unresolved', 'exports', 'nsExports',
   'types', 'nsTypes', 'enumMembers', 'classMembers', 'namespaceMembers', 'duplicates', 'subpaths', 'catalog', 'catalogReferences', 'cycles',
 ];
+const KNIP_ITEM_CATEGORY_SET = new Set(KNIP_ITEM_CATEGORIES);
 
 /** Validate and summarize Knip JSON reporter output (fail closed on schema mismatch). */
 export function parseKnipReport(rawStdout) {
@@ -372,6 +373,7 @@ export function parseKnipReport(rawStdout) {
     let itemCount = item.files ? item.files.length : 0;
     for (const k of Object.keys(item)) {
       if (k === 'file' || k === 'files' || k === 'owners') continue;
+      if (!KNIP_ITEM_CATEGORY_SET.has(k)) throw new Error(`knip JSON report schema mismatch: unknown issue category \`${k}\``);
       const val = item[k];
       if (val !== undefined && !Array.isArray(val)) throw new Error(`knip JSON report schema mismatch: expected array for \`${k}\``);
       const len = val ? val.length : 0;

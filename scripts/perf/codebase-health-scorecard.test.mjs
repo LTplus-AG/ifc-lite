@@ -113,6 +113,10 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
     () => parseKnipReport('{"issues":[{"file":"a.ts","classMembers":"bad"}]}'),
     /schema mismatch/,
   );
+  assert.throws(
+    () => parseKnipReport('{"issues":[{"file":"a.ts","exportz":["x"]}]}'),
+    /schema mismatch/,
+  );
 });
 
 test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () => {

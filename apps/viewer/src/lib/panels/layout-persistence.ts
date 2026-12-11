@@ -82,8 +82,9 @@ function withRollbackPlacements(parsed: unknown): unknown {
   if (!raw) return value;
   try {
     const previous = migrateSidebarLayout(JSON.parse(raw)).layout;
-    const seen = new Set((Array.isArray(value.order) ? value.order : [])
-      .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id));
+    const seenOrder = [...new Set((Array.isArray(value.order) ? value.order : [])
+      .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id))];
+    const seen = new Set(seenOrder);
     const previousPinIndex = Array.isArray(previous.pinnedIds)
       ? new Map(previous.pinnedIds.map((id, index) => [id, index]))
       : null;
@@ -101,13 +102,22 @@ function withRollbackPlacements(parsed: unknown): unknown {
     placements.push(...previous.preserved);
     const hiddenRaw = new Set((Array.isArray(value.hiddenIds) ? value.hiddenIds : [])
       .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id));
-    const recoveredPins = value.pinnedIds === undefined
-      ? (Array.isArray(previous.pinnedIds)
-        ? previous.pinnedIds.filter(id => !hiddenRaw.has(id) || id === 'properties')
-        : previous.pinnedIds === null
-          ? null
-          : undefined)
-      : undefined;
+    let recoveredPins: string[] | null | undefined;
+    if (value.pinnedIds === undefined) {
+      if (Array.isArray(previous.pinnedIds)) {
+        const eligible = previous.pinnedIds.filter(id => !hiddenRaw.has(id) || id === 'properties');
+        const eligibleSet = new Set<string>(eligible);
+        const prevPinOrder = previous.order.filter(id => eligibleSet.has(id) && seen.has(id));
+        const currPinOrder = seenOrder.filter(id => eligibleSet.has(id));
+        const pinOrderChanged = seenOrder.length > 0
+          && (prevPinOrder.length !== currPinOrder.length || prevPinOrder.some((id, i) => currPinOrder[i] !== id));
+        recoveredPins = pinOrderChanged
+          ? [...currPinOrder, ...eligible.filter(id => !seen.has(id))]
+          : eligible;
+      } else if (previous.pinnedIds === null) {
+        recoveredPins = null;
+      }
+    }
     const prevPreservedById = new Map(previous.preserved.map(p => [p.id, p]));
     const existingPreserved = (Array.isArray(value.preserved) ? value.preserved : []).map((item) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return item;

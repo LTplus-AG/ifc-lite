@@ -286,4 +286,12 @@ test('explicit uncurated pinnedIds: null survives an older four-field save via r
   const upgradedPins = createStore(createSidebarSlice).getState();
   assert.deepEqual(upgradedPins.sidebarPinnedIds, customPins);
   assert.equal(upgradedPins.sidebarPreserved.find(p => p.id === 'futurePinned')?.pinned, true);
+
+  // Moving bcf before properties during a pre-pin rollback reconciles recovered pins to the older writer's order.
+  createStore(createSidebarSlice).getState().applySidebarLayout({ ...fullRail, pinnedIds: ['hierarchy', 'properties', 'review', 'bcf'] });
+  const movedOrder = ['hierarchy', 'bcf', ...fullRail.order.filter(id => id !== 'hierarchy' && id !== 'bcf')];
+  const movedPrePinV2 = JSON.stringify({ version: 2, mode: fullRail.mode, widthPct: 31, order: movedOrder, hiddenIds: fullRail.hiddenIds });
+  localStorage.setItem(layoutKey, movedPrePinV2);
+  localStorage.setItem(compatKey, movedPrePinV2);
+  assert.deepEqual(createStore(createSidebarSlice).getState().sidebarPinnedIds, ['hierarchy', 'bcf', 'properties', 'review']);
 });

@@ -101,6 +101,12 @@ current splat backend composites display-referred colour.
 HDR integrations can also call `renderer.setRasterResolveOptions({ temporalAA: true })`
 to accumulate jittered samples. Temporal AA reprojects the previous HDR frame
 and discards history on hide, isolate, and incompatible scene changes.
+For diffuse image-based lighting, call
+`projectRasterDiffuseIrradiance(width, height, linearRgb)` once for a
+scene-linear equirectangular RGB image and pass its result as
+`environment.diffuseIrradiance` to `renderer.render()`. The probe replaces
+the diffuse hemisphere term and keeps its `ambientIntensity` control.
+The direct sun, specular lighting, and visible sky keep their existing controls.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.

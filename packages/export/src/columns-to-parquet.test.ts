@@ -104,6 +104,19 @@ describe('columnsToParquet: unsigned columns', () => {
     const raw = await columnsToParquet({ Value: [3, 1200] });
     expect(isParquet(raw)).toBe(true);
   });
+
+  it('preserves mutable Parameters<typeof columnsToParquet>[0] column arrays', async () => {
+    const columns: Parameters<typeof columnsToParquet>[0] = { ExpressId: [], Name: [] };
+    columns.ExpressId.push(10, 20);
+    columns.Name.push('Wall', null);
+    const bytes = await columnsToParquet(
+      columns,
+      undefined,
+      new Set(['ExpressId']),
+    );
+    expect(isParquet(bytes)).toBe(true);
+    expect(await readBack(bytes)).toEqual({ ExpressId: [10, 20], Name: ['Wall', null] });
+  });
 });
 
 describe('isParquet', () => {

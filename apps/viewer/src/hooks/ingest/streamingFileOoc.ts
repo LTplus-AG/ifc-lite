@@ -4,7 +4,8 @@
 
 /**
  * Eligibility check and deferred placement-identity bridge for the zero-whole-file-SAB
- * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files, out-of-core ingest armed).
+ * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files, out-of-core ingest armed, and only when the
+ * caller opts in with `allowStreaming`: no load does until the sparse stage carries affinity).
  */
 
 import {
@@ -22,7 +23,7 @@ import { resolveOutOfCoreSetting } from '../../utils/outOfCoreConfig.js';
 import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
 
-/** Smallest file that streams from `File` instead of reading one whole-file buffer. */
+/** Smallest file that streams from `File` (when opted in) instead of reading one whole-file buffer. */
 export const STREAMING_FILE_OOC_MIN_BYTES = 200 * 1024 * 1024;
 
 /** `WorkerParser.isSupported()` without importing the lazily loaded `@ifc-lite/parser/browser` chunk. */
@@ -41,6 +42,12 @@ export interface StreamingFileOocCheck {
   retry?: boolean;
   readFeatureFlag?: (key: string) => unknown;
   workerCountOverride?: number;
+  /**
+   * Opt in to File streaming. The sparse pre-pass omits the affinity key used
+   * for per-batch instancing, so viewer loads use the shared-buffer path until
+   * the sparse pre-pass can supply that key.
+   */
+  allowStreaming?: boolean;
 }
 
 /**
@@ -49,6 +56,7 @@ export interface StreamingFileOocCheck {
  * allocating a contiguous whole-file `SharedArrayBuffer` on the main thread.
  */
 export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
+  if (input.allowStreaming !== true) return false;
   // A federated add never streams, explicit flag or not; a server-first load reads no ramp before the server answers.
   if (input.primary === false || input.serverFirst) return false;
   if (input.pointCloudFormat || headIsZip(input.headBuf)) return false;

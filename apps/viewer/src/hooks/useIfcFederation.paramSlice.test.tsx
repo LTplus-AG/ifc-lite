@@ -192,7 +192,7 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
     occurrence: { expressId: 1, node: { path: 'p', attributes: new Map(), children: new Map() }, scene: new Map() },
   } as unknown as EvaluationRequest;
 
-  it('a replaced load neither evaluates nor reports; only tried evaluations toast; logs group by status', async () => {
+  it('a replaced load neither evaluates nor reports; tried or broken evaluations toast; logs group by status', async () => {
     const warn = mock.method(console, 'warn');
     const info = mock.method(toast, 'info', () => undefined);
     const evaluations = InProcessWorker.evaluations;
@@ -218,8 +218,18 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
           onParamDiagnostic({ path: 'q', status, message: status });
         });
       }
-      assert.equal(info.mock.calls.length, 2, 'failed and pending toast; invalid is only logged');
+      assert.equal(info.mock.calls.length, 3, 'failed, pending and invalid toast');
       assert.equal(warn.mock.calls.length, 4, 'one console line per status, not per occurrence');
+      assert.match(String(warn.mock.calls.at(-1)?.arguments[0]), /invalid, 2 occurrences:\n {2}p: invalid\n {2}q: invalid/);
+
+      // Replaced while the evaluator chunk was loading: no request reaches the worker.
+      let checks = 0;
+      const late = await withIfcxParamEvaluation(
+        async ({ evaluator }) => evaluator.evaluate(request),
+        { isCurrent: () => ++checks === 1 },
+      );
+      assert.deepEqual(late, { status: 'pending', message: 'Evaluation was cancelled' });
+      assert.equal(InProcessWorker.evaluations, evaluations, 'no worker request after the import');
     } finally {
       warn.mock.restore();
       info.mock.restore();

@@ -56,20 +56,30 @@ export interface IfcxParamEvaluationOptions {
   isCurrent?: () => boolean;
 }
 
-/** Shown to the user: an evaluation was tried. `unresolved` and `invalid` are reported for every
- * stamped occurrence before staleness is known, so they are only logged. */
-const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending']);
+/** Shown to the user: an evaluation was tried, or the file's definition is broken. A definition
+ * the file does not embed (`unresolved`) is normal for baked-only files, so it is only logged. */
+const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'invalid']);
+const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
+
+const describe = ({ path, message, code }: ParamDiagnostic) => `${path}: ${message}${code ? ` (${code})` : ''}`;
 
 /** One console line per status, so a file with thousands of occurrences logs a handful. */
 function logDiagnostics(diagnostics: readonly ParamDiagnostic[]): void {
   const byStatus = new Map<ParamDiagnostic['status'], ParamDiagnostic[]>();
   for (const diagnostic of diagnostics) {
-    byStatus.set(diagnostic.status, [...(byStatus.get(diagnostic.status) ?? []), diagnostic]);
+    let list = byStatus.get(diagnostic.status);
+    if (!list) byStatus.set(diagnostic.status, list = []);
+    list.push(diagnostic);
   }
-  for (const [status, [{ path, message, code }, ...rest]] of byStatus) {
-    const count = rest.length > 0 ? ` ${rest.length + 1} occurrences, first` : '';
-    console.warn(`[ifcx-param] ${status}${count} ${path}: ${message}${code ? ` (${code})` : ''}`);
+  for (const [status, list] of byStatus) {
+    if (list.length === 1) {
+      console.warn(`[ifcx-param] ${status} ${describe(list[0])}`);
+      continue;
+    }
+    const shown = list.slice(0, LISTED).map(describe);
+    const more = list.length > LISTED ? `\n  … ${list.length - LISTED} more` : '';
+    console.warn(`[ifcx-param] ${status}, ${list.length} occurrences:\n  ${shown.join('\n  ')}${more}`);
   }
 }
 

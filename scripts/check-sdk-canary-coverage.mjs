@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util';
 
 import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
+import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -158,12 +159,11 @@ function main() {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
   const gating = gatingFilters(job.text, JOB);
-  // gatingFilters reads only `== 'true'` / `!= 'true'`. Any other form that
-  // names a filter output (`== 'false'`, a bare truthy test, fromJSON(...))
-  // comes back null, which must not read as "every path".
-  const named = [...job.text.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => filters.has(n));
-  if (gating === null && named.length > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...new Set(named)].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
   if (gating === null) {
+    // gatingFilters reads only `== 'true'` / `!= 'true'`; another form naming a
+    // filter (bare truthy, == 'false', fromJSON) also comes back null. Refuse it.
+    const named = new Set([...(jobCondition(job.text, JOB) ?? '').matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => filters.has(n)));
+    if (named.size > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...named].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }

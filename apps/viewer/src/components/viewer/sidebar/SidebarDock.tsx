@@ -64,13 +64,16 @@ export function SidebarDock() {
       const parent = rootRef.current?.parentElement;
       if (!parent) return;
       const rect = parent.getBoundingClientRect();
+      let latestPct: number | null = null;
       const move = (ev: MouseEvent) => {
         // The content pane's right edge is fixed against the activity bar;
         // dragging its left edge sets the width. Clamp live to the same range
         // the store enforces so the pane doesn't rubber-band past the limits.
         const contentPx = rect.right - ACTIVITY_BAR_PX - ev.clientX;
         const pct = (contentPx / rect.width) * 100;
-        setDragPct(Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, pct)));
+        const clamped = Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, pct));
+        latestPct = clamped;
+        setDragPct(clamped);
       };
       const teardown = () => {
         document.removeEventListener('mousemove', move);
@@ -81,10 +84,8 @@ export function SidebarDock() {
       };
       const up = () => {
         teardown();
-        setDragPct((pct) => {
-          if (pct !== null) setSidebarWidthPct(pct);
-          return null;
-        });
+        setDragPct(null);
+        if (latestPct !== null) setSidebarWidthPct(latestPct);
       };
       resizeCleanupRef.current = teardown;
       document.addEventListener('mousemove', move);

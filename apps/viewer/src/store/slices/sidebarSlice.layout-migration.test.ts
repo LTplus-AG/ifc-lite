@@ -241,3 +241,26 @@ test('#7054 unavailable browser storage refuses a complete-panel import before c
   } finally { Object.defineProperty(window, 'localStorage', descriptor); console.warn = warn; }
   assert.equal(createStore(createSidebarSlice).getState().sidebarWidthPct, 41);
 });
+
+test('applySidebarLayout flags non-object snapshots as unreadable instead of emitting 36 added panels', () => {
+  const store = createStore(createSidebarSlice);
+  const nullChanges = store.getState().applySidebarLayout(null);
+  assert.deepEqual(nullChanges, [{ kind: 'unreadable' }]);
+  const arrayChanges = store.getState().applySidebarLayout(['invalid']);
+  assert.deepEqual(arrayChanges, [{ kind: 'unreadable' }]);
+});
+
+test('pinnedIds roundtrip through serializeSidebarLayout/applySidebarLayout and resetSidebarLayout restores curated 6', () => {
+  const store = createStore(createSidebarSlice);
+  const baseline = store.getState().serializeSidebarLayout();
+  assert.deepEqual(baseline.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+
+  store.getState().applySidebarLayout({
+    ...baseline,
+    pinnedIds: ['hierarchy', 'clash', 'properties'],
+  });
+  assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'clash', 'properties']);
+
+  store.getState().resetSidebarLayout();
+  assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+});

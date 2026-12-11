@@ -22,7 +22,7 @@
  * - an untouched pre-#5873 default order is regrouped; a custom order is kept.
  */
 
-import { WORKSPACE_PANELS, PANEL_GROUPS, SIDEBAR_DEFAULT_WIDTH_PCT, getPanelDef, isWorkspacePanelId, migratePanelId, type WorkspacePanelId } from './registry';
+import { WORKSPACE_PANELS, PANEL_GROUPS, CURATED_RAIL_IDS, SIDEBAR_DEFAULT_WIDTH_PCT, getPanelDef, isWorkspacePanelId, migratePanelId, type WorkspacePanelId } from './registry';
 
 export type SidebarMode = 'expanded' | 'collapsed';
 
@@ -32,6 +32,8 @@ export interface SidebarLayoutSnapshot {
   widthPct: number;
   order: WorkspacePanelId[];
   hiddenIds: WorkspacePanelId[];
+  /** Pinned rail icons in display order; `null` keeps the full uncurated rail. */
+  pinnedIds?: WorkspacePanelId[] | null;
 }
 
 /** A rail placement this build cannot show, kept so it is not lost. */
@@ -115,7 +117,7 @@ export function isDefaultSidebarOrder(order: readonly WorkspacePanelId[]): boole
 
 export function defaultSidebarLayout(): StoredSidebarLayout {
   return { version: SIDEBAR_LAYOUT_VERSION, mode: 'expanded', widthPct: SIDEBAR_DEFAULT_WIDTH_PCT,
-    order: [...DEFAULT_SIDEBAR_ORDER], hiddenIds: [], preserved: [] };
+    order: [...DEFAULT_SIDEBAR_ORDER], hiddenIds: [], pinnedIds: [...CURATED_RAIL_IDS], preserved: [] };
 }
 
 export function clampSidebarWidth(pct: number): number {
@@ -193,6 +195,7 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
       changes.push({ kind: 'preserved', id });
     }
   }
+  let regroupedFromPriorDefault = false;
   if (order.length >= 10) {
     const matchesPriorDefault = PRIOR_DEFAULT_ORDERS.some((prior) => {
       const subset = prior.filter((id) => order.includes(id));
@@ -201,6 +204,7 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     if (matchesPriorDefault) {
       order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER.filter((id) => order.includes(id)));
       changes.push({ kind: 'regrouped' });
+      regroupedFromPriorDefault = true;
     }
   }
   const restoredHidden: WorkspacePanelId[] = [];
@@ -223,6 +227,12 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     const after = insertAfter(order, id, anchorForNewPanel(order, id));
     changes.push({ kind: 'added', id, after: after as WorkspacePanelId | null });
   }
+  // Pre-Author/Publish defaults had `automate` before newly shipped groups were
+  // present; regrouping again once all panels are populated keeps the 7-group
+  // order exact so untouched users keep the curated rail.
+  if (regroupedFromPriorDefault) {
+    order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER);
+  }
   // Explicit saved anchors take precedence over newly inserted task-group neighbours.
   for (const placement of restoredPlacements) {
     order.splice(order.indexOf(placement.id), 1);
@@ -233,12 +243,31 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     const live = migratePanelId(id);
     if (live !== undefined && live !== 'properties') hiddenIds.add(live);
   }
+  let pinnedIds: WorkspacePanelId[] | null;
+  if (Array.isArray(value.pinnedIds)) {
+    const seenPins = new Set<WorkspacePanelId>();
+    const pins: WorkspacePanelId[] = [];
+    for (const rawPin of value.pinnedIds) {
+      if (typeof rawPin !== 'string') continue;
+      const live = migratePanelId(rawPin);
+      if (live !== undefined && !hiddenIds.has(live) && !seenPins.has(live)) {
+        seenPins.add(live);
+        pins.push(live);
+      }
+    }
+    if (!seenPins.has('properties')) pins.push('properties');
+    pinnedIds = pins;
+  } else if (value.pinnedIds === null) {
+    pinnedIds = null;
+  } else {
+    pinnedIds = hiddenIds.size === 0 && isDefaultSidebarOrder(order) ? [...CURATED_RAIL_IDS] : null;
+  }
   let mode: SidebarMode = fallbackMode;
   if (value.mode === 'expanded' || value.mode === 'collapsed') mode = value.mode;
   else if (value.mode === 'hidden') { mode = 'collapsed'; changes.push({ kind: 'mode', from: 'hidden', to: 'collapsed' }); }
   const widthPct = clampSidebarWidth(typeof value.widthPct === 'number' ? value.widthPct : SIDEBAR_DEFAULT_WIDTH_PCT);
   return {
-    layout: { version: SIDEBAR_LAYOUT_VERSION, mode, widthPct, order, hiddenIds: [...hiddenIds], preserved },
+    layout: { version: SIDEBAR_LAYOUT_VERSION, mode, widthPct, order, hiddenIds: [...hiddenIds], pinnedIds, preserved },
     fromVersion,
     changes,
   };

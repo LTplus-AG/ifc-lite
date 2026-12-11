@@ -20,6 +20,7 @@ import { getViewerStoreApi } from './index.js';
 import type { SidebarLayoutSnapshot } from './slices/sidebarSlice.js';
 import { getLayoutPreset, planLayoutPreset, type LayoutPresetId, type LayoutPresetPlan, type WorkspaceLayoutState } from '@/lib/panels/layout-presets';
 import { isWorkspacePanelId, migratePanelId, type WorkspacePanelId } from '@/lib/panels/registry';
+import { isFeatureEnabled } from '@/lib/features';
 import { isAssistantPlacement, setAssistantPlacement, useAssistantPlacement, watchSplitRestore, type AssistantPlacement } from '@/lib/assistant/placement';
 import { closePanelWindow } from '@/services/panel-windows';
 
@@ -115,6 +116,7 @@ function currentState(store: ViewerStoreApi): WorkspaceLayoutState {
   return {
     order: state.sidebarOrder,
     hiddenIds: state.sidebarHiddenIds,
+    pinnedIds: state.sidebarPinnedIds,
     expanded: state.sidebarMode === 'expanded',
     primary: state.sidebarActivePanel,
     secondary: state.sidebarSecondaryPanel,
@@ -134,7 +136,10 @@ export function applyLayoutPreset(id: LayoutPresetId, store: ViewerStoreApi = ge
   const plan = previewLayoutPreset(id, store);
   const previous = useLayoutPreset.getState().record?.previous ?? captureWorkspaceLayout(store);
   const state = store.getState();
-  state.applySidebarLayout({ ...state.serializeSidebarLayout(), mode: 'expanded', order: plan.order, hiddenIds: plan.hiddenIds });
+  state.applySidebarLayout(
+    { ...state.serializeSidebarLayout(), mode: 'expanded', order: plan.order, hiddenIds: plan.hiddenIds, pinnedIds: plan.pinnedIds },
+    { backup: false },
+  );
   if (plan.primary) {
     state.showWorkspacePanel(plan.primary, 'programmatic');
     if (plan.secondary) {
@@ -144,7 +149,7 @@ export function applyLayoutPreset(id: LayoutPresetId, store: ViewerStoreApi = ge
       store.getState().setSidebarSecondaryPanel(null);
     }
   }
-  setAssistantPlacement(plan.assistantPlacement);
+  if (isFeatureEnabled('ai.assistant')) setAssistantPlacement(plan.assistantPlacement);
   setRecord({ version: 1, active: id, previous });
   return plan;
 }
@@ -162,9 +167,11 @@ export function restoreLayoutBeforePreset(store: ViewerStoreApi = getViewerStore
   store.getState().setSidebarSecondaryPanel(secondary);
   store.getState().setSidebarSplitRatio(previous.splitRatio);
   // Opening the previous panel expands the dock; restore the captured mode and rail afterwards.
-  store.getState().applySidebarLayout(previous.sidebar);
-  setAssistantPlacement(previous.assistantPlacement);
-  useAssistantPlacement.setState({ displacedSecondary: previous.assistantDisplacedSecondary ?? null });
+  store.getState().applySidebarLayout(previous.sidebar, { backup: false });
+  if (isFeatureEnabled('ai.assistant')) {
+    setAssistantPlacement(previous.assistantPlacement);
+    useAssistantPlacement.setState({ displacedSecondary: previous.assistantDisplacedSecondary ?? null });
+  }
   setRecord(null);
   return true;
 }

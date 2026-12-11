@@ -48,4 +48,24 @@ test('untouched prior 6-group default order regroups cleanly into the current 7-
   const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 22, order: priorSixGroupOrder, hiddenIds: [], preserved: [] });
   assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
   assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
+  assert.ok(Array.isArray(result.layout.pinnedIds));
+  assert.equal(result.layout.pinnedIds.length, 6);
+});
+
+test('untouched historical pre-changes default layout regroups to exact DEFAULT_SIDEBAR_ORDER and keeps curated pins', () => {
+  const olderPreChangesOrder = [
+    'hierarchy',
+    ...WORKSPACE_PANELS.slice(0, 18).map((panel) => panel.id).filter((id) => id !== 'hierarchy'),
+  ];
+  const result = migrateSidebarLayout({ version: 1, mode: 'expanded', widthPct: 22, order: olderPreChangesOrder, hiddenIds: [] });
+  assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
+  assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
+  assert.deepEqual(result.layout.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+});
+
+test('pre-pin customized layout preserves uncurated full rail (pinnedIds === null)', () => {
+  const customOrder = [...DEFAULT_SIDEBAR_ORDER];
+  [customOrder[1], customOrder[2]] = [customOrder[2], customOrder[1]];
+  const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: customOrder, hiddenIds: [], preserved: [] });
+  assert.equal(result.layout.pinnedIds, null);
 });

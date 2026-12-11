@@ -59,7 +59,7 @@ export function registerHierarchyLeftSync(store: StoreApi<ViewerState>): void {
   store.subscribe((state, prev) => {
     const wasHidden = prev.sidebarHiddenIds.includes('hierarchy');
     const isHidden = state.sidebarHiddenIds.includes('hierarchy');
-    if (isHidden !== wasHidden) state.setLeftPanelCollapsed(isHidden);
+    if (isHidden !== wasHidden && (isHidden || !state.isMobile)) state.setLeftPanelCollapsed(isHidden);
   });
 }
 

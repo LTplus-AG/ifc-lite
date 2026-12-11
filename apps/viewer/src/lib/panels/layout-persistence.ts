@@ -85,8 +85,17 @@ function withRollbackPlacements(parsed: unknown): unknown {
       id, after: previous.order[index - 1] ?? null, hidden: previous.hiddenIds.includes(id),
     }));
     placements.push(...previous.preserved);
-    return { ...value, preserved: [...(Array.isArray(value.preserved) ? value.preserved : []),
-      ...placements.filter(placement => !seen.has(placement.id))] };
+    const hiddenRaw = new Set((Array.isArray(value.hiddenIds) ? value.hiddenIds : [])
+      .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id));
+    const recoveredPins = value.pinnedIds === undefined && Array.isArray(previous.pinnedIds)
+      ? previous.pinnedIds.filter(id => !hiddenRaw.has(id) || id === 'properties')
+      : undefined;
+    return {
+      ...value,
+      ...(recoveredPins !== undefined ? { pinnedIds: recoveredPins } : {}),
+      preserved: [...(Array.isArray(value.preserved) ? value.preserved : []),
+        ...placements.filter(placement => !seen.has(placement.id))],
+    };
   } catch (error) {
     console.warn('[sidebar] ignoring unreadable rollback placements:', error);
     return value;

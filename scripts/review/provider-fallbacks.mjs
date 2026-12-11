@@ -64,6 +64,7 @@ export function resolveProviderFallbacks(env, {
         model,
         reasoning: openAiReasoning,
         cacheKey,
+        timeoutMs,
         ...(spawn ? { spawn } : {}),
       }),
     });

@@ -56,12 +56,20 @@ test('OpenRouter splits systemPrompt with Anthropic cache_control and plain stri
   ]);
 });
 
-test('estimateCostUsd supports direct OpenAI Responses usage and cached token discounts', () => {
-  const cost = estimateCostUsd('gpt-6.2-sol', {
+test('estimateCostUsd supports direct OpenAI Responses usage, cached reads, and cache-write charges', () => {
+  const readCost = estimateCostUsd('gpt-6.2-sol', {
     input_tokens: 100_000,
     output_tokens: 10_000,
     input_tokens_details: { cached_tokens: 80_000 },
   });
   // 20k uncached * $2/M + 80k cached * $0.10/M + 10k out * $10/M = 0.04 + 0.008 + 0.10 = 0.148
-  assert.ok(Math.abs(cost - 0.148) < 1e-9, `expected 0.148, got ${cost}`);
+  assert.ok(Math.abs(readCost - 0.148) < 1e-9, `expected 0.148, got ${readCost}`);
+
+  const writeCost = estimateCostUsd('gpt-6.1-terra', {
+    input_tokens: 12_000,
+    output_tokens: 100,
+    input_tokens_details: { cached_tokens: 0, cache_write_tokens: 12_000 },
+  });
+  // 12k cache_write * $1.25/M + 100 out * $5/M = 0.015 + 0.0005 = 0.0155
+  assert.ok(Math.abs(writeCost - 0.0155) < 1e-9, `expected 0.0155, got ${writeCost}`);
 });

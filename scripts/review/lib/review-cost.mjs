@@ -8,14 +8,14 @@
  */
 export const MODEL_PRICES_PER_MTOK = {
   // OpenAI (OpenRouter IDs; direct OpenAI IDs resolve via `resolveModelPrice`)
-  'openai/gpt-6.2-astra': { in: 8.00, out: 40.00, cacheRead: 0.40 },
-  'openai/gpt-6.2-sol': { in: 2.00, out: 10.00, cacheRead: 0.10 },
-  'openai/gpt-6.1-sol': { in: 2.00, out: 10.00, cacheRead: 0.10 },
-  'openai/gpt-6.1-terra': { in: 1.00, out: 5.00, cacheRead: 0.05 },
-  'openai/gpt-6-sol': { in: 2.00, out: 10.00, cacheRead: 0.20 },
-  'openai/gpt-6-luna': { in: 0.10, out: 0.50, cacheRead: 0.01 },
-  'openai/gpt-5.6-sol': { in: 5.50, out: 33.00, cacheRead: 0.55 },
-  'openai/gpt-5.6-luna': { in: 0.20, out: 1.20, cacheRead: 0.02 },
+  'openai/gpt-6.2-astra': { in: 8.00, out: 40.00, cacheRead: 0.40, cacheWrite: 10.00 },
+  'openai/gpt-6.2-sol': { in: 2.00, out: 10.00, cacheRead: 0.10, cacheWrite: 2.50 },
+  'openai/gpt-6.1-sol': { in: 2.00, out: 10.00, cacheRead: 0.10, cacheWrite: 2.50 },
+  'openai/gpt-6.1-terra': { in: 1.00, out: 5.00, cacheRead: 0.05, cacheWrite: 1.25 },
+  'openai/gpt-6-sol': { in: 2.00, out: 10.00, cacheRead: 0.20, cacheWrite: 2.50 },
+  'openai/gpt-6-luna': { in: 0.10, out: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
+  'openai/gpt-5.6-sol': { in: 5.50, out: 33.00, cacheRead: 0.55, cacheWrite: 6.875 },
+  'openai/gpt-5.6-luna': { in: 0.20, out: 1.20, cacheRead: 0.02, cacheWrite: 0.25 },
   'openai/gpt-5.4-nano': { in: 0.20, out: 1.25, cacheRead: 0.02 },
   // Anthropic
   'anthropic/claude-fable-5.2': { in: 8.00, out: 40.00, cacheRead: 0.20 },
@@ -68,7 +68,17 @@ export function estimateCostUsd(model, usage) {
   const cachedTok = Number.isFinite(Number(rawCached)) && Number(rawCached) > 0
     ? Math.min(promptTok, Number(rawCached))
     : 0;
-  const uncachedTok = promptTok - cachedTok;
-  const cacheRate = typeof price.cacheRead === 'number' ? price.cacheRead : price.in;
-  return (uncachedTok / 1e6) * price.in + (cachedTok / 1e6) * cacheRate + (completionTok / 1e6) * price.out;
+  const rawCacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
+  const cacheWriteTok = Number.isFinite(Number(rawCacheWrite)) && Number(rawCacheWrite) > 0
+    ? Math.min(promptTok - cachedTok, Number(rawCacheWrite))
+    : 0;
+  const uncachedTok = promptTok - cachedTok - cacheWriteTok;
+  const cacheReadRate = typeof price.cacheRead === 'number' ? price.cacheRead : price.in;
+  const cacheWriteRate = typeof price.cacheWrite === 'number' ? price.cacheWrite : price.in;
+  return (
+    (uncachedTok / 1e6) * price.in +
+    (cachedTok / 1e6) * cacheReadRate +
+    (cacheWriteTok / 1e6) * cacheWriteRate +
+    (completionTok / 1e6) * price.out
+  );
 }

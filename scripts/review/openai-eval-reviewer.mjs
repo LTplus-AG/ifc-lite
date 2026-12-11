@@ -28,7 +28,7 @@ async function main() {
     retryReason: args['--retry-reason'] ?? 'PROOF_OF_WORK_FAILED',
   });
   const combined = `${rubric}\n\n${userPrompt}`;
-  const promptMode = String(process.env.EVAL_PROMPT_MODE ?? 'split').trim().toLowerCase();
+  const promptMode = String(process.env.EVAL_PROMPT_MODE ?? '').trim().toLowerCase() || 'split';
   const useSplit = promptMode !== 'combined';
   const ledger = process.env.EVAL_COST_LEDGER;
   if (!ledger) throw new Error('EVAL_COST_LEDGER is required for the spending limit.');

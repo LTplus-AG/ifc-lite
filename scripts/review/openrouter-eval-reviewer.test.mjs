@@ -59,6 +59,7 @@ test('default model chains use upgraded Terra / Sonnet 5.5 / Haiku 5.5 within 3-
   assert.ok(OPENROUTER_REVIEW_MODELS_DEFAULT.includes('anthropic/claude-sonnet-5.5'));
   let seenEnv = null;
   const providers = resolveProviderFallbacks({ OPENAI_API_KEY: 'sk-test' }, {
+    openRouterTimeoutMsDefault: 120_000,
     openAiDefaultModel: 'gpt-6-luna',
     openAiReasoning: { effort: 'low' },
     cacheKey: 'ifc-lite-judge-v1',
@@ -70,6 +71,7 @@ test('default model chains use upgraded Terra / Sonnet 5.5 / Haiku 5.5 within 3-
   assert.equal(providers.length, 1);
   providers[0].run('findings payload', { systemPrompt: 'judge rubric' });
   assert.equal(seenEnv.OPENAI_MODEL, 'gpt-6-luna');
+  assert.equal(seenEnv.OPENAI_TIMEOUT_MS, '120000');
   assert.equal(seenEnv.OPENAI_PROMPT_CACHE_KEY, 'ifc-lite-judge-v1');
   assert.equal(seenEnv.REVIEW_SYSTEM_PROMPT, 'judge rubric');
   assert.deepEqual(JSON.parse(seenEnv.OPENAI_REASONING_JSON), { effort: 'low' });

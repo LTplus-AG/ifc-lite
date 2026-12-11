@@ -43,11 +43,15 @@ Dispatch `Rubric eval` with:
   `balanced`) and `prompt_mode` (`split`, `combined`).
 - `provider=claude` (Claude Code CLI `v2.1.341`).
 
-`context_ref` pins comparisons to the same 40-hex context tree. Each candidate uses
-the production prompt, 32,768 output-token limit, context pack, mechanical validator,
-one corrective retry, and a $10 conservative client-side reservation ledger.
-A stopped OpenRouter run can be resumed with `resume_run_id` on the same rubric and
-context tree.
+`context_ref` pins comparisons to the same 40-hex context tree across all three
+providers. The paid-provider workflow jobs (`openrouter` and `openai`) enforce a
+32,768 output-token limit and a $10 conservative client-side reservation ledger
+per candidate, alongside the production prompt, context pack, mechanical validator,
+and one corrective retry; a stopped `openrouter` or `openai` run can be resumed
+with `resume_run_id` on the same rubric, prompt mode, and context tree. The
+`provider=claude` job runs `run-reviewer.mjs` against Claude subscription OAuth
+quota using the same prompt, context pack, validator, retry, and judge without a
+reservation ledger or fixed output-token ceiling.
 
 ### Measured results (2026-12-10)
 

@@ -41,11 +41,11 @@ import {
   parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   dropSubsumed,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

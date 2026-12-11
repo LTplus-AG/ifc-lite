@@ -78,11 +78,11 @@ import {
   parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   matchesAny,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
 const ROOT =

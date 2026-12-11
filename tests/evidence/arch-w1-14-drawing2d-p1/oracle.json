@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Replacing resolved title block values with field labels must fail the canvas preview tests for project and date updates.",
+  "key": "apps/viewer/src/components/viewer/drawing/drawSheetChrome2D.ts",
+  "mutation": "tests/evidence/arch-w1-14-drawing2d-p1/title-block-value.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Drawing2DCanvas.printed-sheet.test.tsx"
+}

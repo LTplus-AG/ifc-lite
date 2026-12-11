@@ -36,7 +36,7 @@
  *     CI_SHARD_RETRY, TEST_SHARDS, TEST_SHARD (as the test step), TAP_FILE
  *     (the first attempt's TAP, relative to apps/viewer), REPORT_DIR
  *   node scripts/ci-shard-retry.mjs e2e
- *     CI_SHARD_RETRY, E2E_SHARD (`n/8`), LAST_RUN (the first attempt's
+ *     CI_SHARD_RETRY, E2E_SHARD (`n/12`), LAST_RUN (the first attempt's
  *     test-results/.last-run.json), REPORT_JSON (its JSON report), REPORT_DIR
  *
  * Writes `<REPORT_DIR>/<kind>-retry.json` and appends to GITHUB_STEP_SUMMARY.

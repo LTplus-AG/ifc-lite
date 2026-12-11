@@ -32,3 +32,6 @@ ifc-lite-testkit = { path = "../testkit" }
 [lints]
 workspace = true
 
+[[example]]
+name = "corridor-plan"
+required-features = ["corridor-adapters"]

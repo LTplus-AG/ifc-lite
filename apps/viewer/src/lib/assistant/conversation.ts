@@ -22,23 +22,25 @@ interface ConversationState {
   budget: RootBudget;
   /** UI locale at start and the language answers are written in; saved with the conversation. */
   language: ConversationLanguage;
+  /** True once the user explicitly picked a language in GenerationLanguagePicker. */
+  languageExplicit: boolean;
 }
 export const useAssistant = create<ConversationState>(() => ({
   snapshot: null, archived: null, messages: [], pendingPrompt: null, output: '', status: 'idle', error: null, controller: null,
-  budget: createRootBudget(), language: currentConversationLanguage(),
+  budget: createRootBudget(), language: currentConversationLanguage(), languageExplicit: false,
 }));
 
 export function replaceEvidence(snapshot: EvidenceSnapshot) {
   useAssistant.getState().controller?.abort();
   useAssistant.setState({ snapshot, archived: null, messages: [], pendingPrompt: null, output: '', status: 'idle', error: null, controller: null,
-    budget: createRootBudget(), language: currentConversationLanguage() });
+    budget: createRootBudget(), language: currentConversationLanguage(), languageExplicit: false });
 }
 
 /** Change the language later answers in this conversation are written in; also the default for new ones. */
 export function setConversationGenerationLanguage(generation: string) {
   if (!isLanguageTag(generation)) return;
   setGenerationLanguagePreference(generation);
-  useAssistant.setState(s => ({ language: { ...s.language, generation } }));
+  useAssistant.setState(s => ({ language: { ...s.language, generation }, languageExplicit: true }));
 }
 
 export function cancelAssistant() {

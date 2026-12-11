@@ -48,7 +48,7 @@ export function RepairQueuePanel({ sdkVersion, onClose }: RepairQueuePanelProps)
   const host = useExtensionHost();
   const queueChatPrompt = useViewerStore((s) => s.queueChatPrompt);
   const setChatPanelVisible = useViewerStore((s) => s.setChatPanelVisible);
-  const setScriptPanelVisible = useViewerStore((s) => s.setScriptPanelVisible);
+  const openPanelInHome = useViewerStore((s) => s.openPanelInHome);
   const [summary, setSummary] = useState<RevalidationSummary | undefined>();
   const [busy, setBusy] = useState(false);
   // SDK version comes from the Vite-injected __APP_VERSION__ define.
@@ -84,7 +84,7 @@ export function RepairQueuePanel({ sdkVersion, onClose }: RepairQueuePanelProps)
     if (!version) return;
     queueChatPrompt(buildRepairPrompt(item, version));
     setChatPanelVisible(true);
-    setScriptPanelVisible(true);
+    openPanelInHome('script', 'programmatic');
     toast.success(t('extensionsPanels.repairQueuePanel.routingRepairToast', { extensionId: item.extensionId }));
   };
 

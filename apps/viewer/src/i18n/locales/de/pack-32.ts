@@ -321,6 +321,8 @@ export const pack32De = {
   'ribbon.author.importData': 'Daten importieren (CSV)',
   'ribbon.author.customizeGroup': 'Anpassen',
   'ribbon.author.extensionsTooltip': 'Erweiterungen und Profile',
+  'ribbon.author.profiles': 'Profile',
+  'ribbon.author.profilesTooltip': 'Profile und Arbeitsbereich anpassen',
   'roomLayout.tool.label': 'Was ein Klick auf das Layout bewirkt',
   'roomLayout.tool.shape': 'Verschieben · Schneiden',
   'roomLayout.tool.remove': 'Zusammenführen · Entfernen',

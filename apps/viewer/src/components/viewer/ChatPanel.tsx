@@ -42,7 +42,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
   const [promoteFromChat, setPromoteFromChat] = useState<{ open: boolean; source: string }>({ open: false, source: '' });
   const authoringHintShownRef = useRef(false);
 
-  const setExtensionsPanelVisible = useViewerStore((s) => s.setExtensionsPanelVisible);
+  const openPanelInHome = useViewerStore((s) => s.openPanelInHome);
   const setExtensionsRequestedView = useViewerStore((s) => s.setExtensionsRequestedView);
   const chatToolReady = useViewerStore((s) => s.chatToolReady);
   const setChatToolReady = useViewerStore((s) => s.setChatToolReady);
@@ -235,12 +235,12 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
     if (!chatToolReady) return;
     if (chatToolReady.kind === 'bundle') {
       setExtensionsRequestedView('installed');
-      setExtensionsPanelVisible(true);
+      openPanelInHome('extensions', 'programmatic');
     } else {
       setPromoteFromChat({ open: true, source: useViewerStore.getState().scriptEditorContent });
     }
     setChatToolReady(null);
-  }, [chatToolReady, setExtensionsRequestedView, setExtensionsPanelVisible, setChatToolReady]);
+  }, [chatToolReady, setExtensionsRequestedView, openPanelInHome, setChatToolReady]);
 
   return (
     <div
@@ -292,11 +292,13 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
         onScrollToBottom={scrollToBottom}
       />
 
-      <PromoteToolDialog
-        open={isFeatureEnabled('automate.extensions') && promoteFromChat.open}
-        source={promoteFromChat.source}
-        onClose={() => setPromoteFromChat((p) => ({ ...p, open: false }))}
-      />
+      {isFeatureEnabled('automate.extensions') && promoteFromChat.open && (
+        <PromoteToolDialog
+          open
+          source={promoteFromChat.source}
+          onClose={() => setPromoteFromChat((p) => ({ ...p, open: false }))}
+        />
+      )}
 
       <ChatComposer
         inputRef={inputRef}

@@ -72,20 +72,23 @@ export async function revalidateInstalledForSdk(
   sdkVersion: string,
 ): Promise<RevalidationSummary> {
   const records = await deps.storage.listExtensions();
-  const installed = records.map((rec) => {
-    const grants = parseCapabilities(rec.grantedCapabilities);
-    const bundle = deps.loader.getBundle(rec.id);
-    return {
-      id: rec.id,
-      engines: { ifcLiteSdk: bundle?.manifest.engines.ifcLiteSdk ?? '*' },
-      grants: grants.ok ? grants.value : [],
-    };
-  });
+  const installed = records
+    .filter((rec) => rec.enabled)
+    .map((rec) => {
+      const grants = parseCapabilities(rec.grantedCapabilities);
+      const bundle = deps.loader.getBundle(rec.id);
+      return {
+        id: rec.id,
+        engines: { ifcLiteSdk: bundle?.manifest.engines.ifcLiteSdk ?? '*' },
+        grants: grants.ok ? grants.value : [],
+      };
+    });
   return revalidateAgainstSdk({
     sdk: sdkVersion,
     installed,
     resolveBundle: (id) => deps.loader.getBundle(id),
     runtime: deps.runtime,
+    loadFixture: syntheticFixtureLoader(CANONICAL_FIXTURES),
     evaluateRegex: deps.evaluateRegex,
   });
 }

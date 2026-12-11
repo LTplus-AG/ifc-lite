@@ -196,7 +196,7 @@ export function FlavorListView({
                 ...creating,
                 mode: creating.mode === 'snapshot' ? 'empty' : 'snapshot',
               })}
-              disabled={busy || liveLensCount === 0}
+              disabled={busy}
               title={
                 creating.mode === 'snapshot'
                   ? t('extensionsFlavors.flavorListView.switchToEmptyTitle')

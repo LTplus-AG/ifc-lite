@@ -72,7 +72,7 @@ export class IdbFlavorStorage implements FlavorStorage {
   async putFlavor(flavor: Flavor, reason?: string): Promise<void> {
     const previous = await this.getFlavor(flavor.id);
     if (previous) {
-      await this.recordSnapshot(previous, reason);
+      await withQuotaGuard(`snapshotting flavor "${flavor.id}"`, () => this.recordSnapshot(previous, reason));
     }
     await withQuotaGuard(`saving flavor "${flavor.id}"`, async () => {
       const tx = await beginTransaction(STORE_FLAVORS, 'readwrite');

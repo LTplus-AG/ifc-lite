@@ -1,15 +1,38 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { BUILTIN_LENSES, type Lens } from '@ifc-lite/lens';
 import type { Flavor } from '@ifc-lite/extensions';
 import { encodeSavedLens } from '@/lib/lens/migrate-saved-lens';
+import { AUTO_COLOR_FROM_LIST_ID } from '@/lib/lens/persistence';
 import { serializeClashConfig } from '@/lib/clash/persistence.flavor';
 import { useViewerStore } from '@/store';
+
+/** Custom lenses plus any built-in lens whose rules, name, auto-color, or scope were edited. */
+export function selectCapturableLenses(lenses: readonly Lens[]): Lens[] {
+  return lenses.filter((lens) => {
+    if (lens.id === AUTO_COLOR_FROM_LIST_ID) return false;
+    if (!lens.builtin) return true;
+    const original = BUILTIN_LENSES.find((b) => b.id === lens.id);
+    if (!original) return true;
+    return (
+      lens.name !== original.name
+      || JSON.stringify(lens.rules) !== JSON.stringify(original.rules)
+      || JSON.stringify(lens.autoColor) !== JSON.stringify(original.autoColor)
+      || JSON.stringify(lens.capturedScope) !== JSON.stringify(original.capturedScope)
+    );
+  });
+}
+
 /** The native Capture/New snapshot controls share the same live saved lens, clash and sidebar capture. */
-export function captureNativeFlavor(target: Flavor): Flavor {
+export function captureNativeFlavor(
+  target: Flavor,
+  extensions?: Flavor['extensions'],
+): Flavor {
   const state = useViewerStore.getState();
   return { ...target,
-    lenses: state.savedLenses.map(lens => ({ id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] })),
+    ...(extensions !== undefined ? { extensions } : {}),
+    lenses: selectCapturableLenses(state.savedLenses).map(lens => ({ id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] })),
     settings: { ...target.settings, clash: captureClashConfig() } as Flavor['settings'],
     layout: { ...target.layout, state: { ...target.layout?.state, sidebar: state.serializeSidebarLayout() as unknown as Flavor['layout']['state'][string] } },
     updatedAt: new Date().toISOString(),
@@ -19,13 +42,18 @@ export function captureNativeFlavor(target: Flavor): Flavor {
 function randomSuffix(): string {
   return crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0');
 }
-export function createNativeFlavor(name: string, description: string, snapshot: boolean): Flavor {
+export function createNativeFlavor(
+  name: string,
+  description: string,
+  snapshot: boolean,
+  extensions: Flavor['extensions'] = [],
+): Flavor {
   if (!name.trim()) throw new Error('A nonempty native flavor name is required.');
   const now = new Date().toISOString();
   const stamp = now.replace(/[:.]/g, '-').toLowerCase();
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  const flavor: Flavor = { schemaVersion: 1, id: `local.${slug || 'flavor'}.${stamp}.${randomSuffix()}`, name, description, createdAt: now, updatedAt: now, extensions: [], lenses: [], savedQueries: [], keybindings: [], layout: { state: {} }, settings: {} };
-  return snapshot ? captureNativeFlavor(flavor) : flavor;
+  const flavor: Flavor = { schemaVersion: 1, id: `local.${slug || 'flavor'}.${stamp}.${randomSuffix()}`, name, description, createdAt: now, updatedAt: now, extensions: snapshot ? extensions : [], lenses: [], savedQueries: [], keybindings: [], layout: { state: {} }, settings: {} };
+  return snapshot ? captureNativeFlavor(flavor, extensions) : flavor;
 }
 
 /** Snapshot the current clash rule-set + detection settings for a flavor's

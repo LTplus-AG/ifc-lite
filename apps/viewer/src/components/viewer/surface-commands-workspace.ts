@@ -64,9 +64,10 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   },
   {
     id: 'extensions:flavors', labelKey: 'commandPalette.panel.flavors.label',
+    ribbonLabelKey: 'ribbon.author.profiles', ribbonTooltipKey: 'ribbon.author.profilesTooltip',
     searchLabel: 'Manage flavors…',
     keywords: 'flavor profile switch export import merge customization',
-    category: 'Panels', icon: Palette, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Panels', icon: Palette, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { useViewerStore.getState().setFlavorDialogRequested(true); },
   },
   {

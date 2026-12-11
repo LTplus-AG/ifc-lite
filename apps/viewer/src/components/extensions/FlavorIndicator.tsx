@@ -54,10 +54,11 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
 
   // Only surface in the status bar when a non-default custom flavor is active
   // so everyday sessions carry zero "Default" noise.
-  if ((!host && !runtimePresent) || !flavor || flavor.id === DEFAULT_FLAVOR_ID) return null;
+  const displayedFlavor = host ? flavor : undefined;
+  if ((!host && !runtimePresent) || !displayedFlavor || displayedFlavor.id === DEFAULT_FLAVOR_ID) return null;
 
-  const name = localizedFlavorName(flavor, t);
-  const description = localizedFlavorDescription(flavor, t);
+  const name = localizedFlavorName(displayedFlavor, t);
+  const description = localizedFlavorDescription(displayedFlavor, t);
   const label = name;
   return (
     <>

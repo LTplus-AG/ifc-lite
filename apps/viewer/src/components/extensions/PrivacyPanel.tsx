@@ -23,6 +23,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';
+import { isFeatureEnabled } from '@/lib/features';
 import {
   clampOverlay,
   extractMemoryProposals,
@@ -60,15 +61,25 @@ export function PrivacyPanel() {
   // listener, so it must read `dirty` through a ref — a closed-over
   // `dirty` would freeze at `false` and clobber the user's edits when
   // a later flavor change fires.
+  const extensionsEnabled = isFeatureEnabled('automate.extensions');
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const editingFlavorIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let live = true;
     const refresh = () => host.flavors.getActive().then(flavor => {
       if (!live) return;
       setActiveFlavor(flavor);
-      if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
+      const nextId = flavor?.id;
+      if (nextId !== editingFlavorIdRef.current) {
+        editingFlavorIdRef.current = nextId;
+        setOverlayDraft(flavor?.promptOverlay?.content ?? '');
+        setDirty(false);
+        setProposals([]);
+      } else if (flavor && !dirtyRef.current) {
+        setOverlayDraft(flavor.promptOverlay?.content ?? '');
+      }
     }, err => {
       console.warn('[PrivacyPanel] refresh failed:', err);
     }).finally(() => {
@@ -77,12 +88,14 @@ export function PrivacyPanel() {
       if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     });
     void refresh();
+    const offHost = host.onChange(() => void refresh());
     const offFlavor = host.flavors.onChange(() => void refresh());
     const offLog = host.actionLog.subscribe(() => {
       if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     });
     return () => {
       live = false;
+      offHost();
       offFlavor();
       offLog();
     };
@@ -98,6 +111,7 @@ export function PrivacyPanel() {
   const handleClearLog = async () => {
     if (!await confirmDialog({ description: t('extensionsPanels.privacyPanel.clearLogConfirm'), destructive: true })) return;
     host.actionLog.clear();
+    host.miner.setEvents([]);
     // Wipe the IDB mirror too — otherwise reload would resurrect the
     // events the user just asked to forget.
     void host.clearPersistedActionLog().catch((err) => {
@@ -144,7 +158,7 @@ export function PrivacyPanel() {
     try {
       const clamped = clampOverlay(overlayDraft, { maxTokens: 4000 });
       await host.flavors.put(
-        { ...activeFlavor, promptOverlay: clamped.overlay },
+        { ...activeFlavor, promptOverlay: clamped.overlay, updatedAt: new Date().toISOString() },
         'overlay edit',
       );
       setOverlayDraft(clamped.overlay.content);
@@ -170,7 +184,9 @@ export function PrivacyPanel() {
   return (
     <div className="space-y-4">
       <AnalyticsConsentSection />
-      <div className="flex items-center justify-between border-b px-4 py-3">
+      {extensionsEnabled && (
+        <>
+          <div className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4" />
           <h2 className="text-sm font-semibold">{t('extensionsPanels.privacyPanel.title')}</h2>
@@ -312,6 +328,8 @@ export function PrivacyPanel() {
             )}
           </section>
       </div>
+        </>
+      )}
     </div>
   );
 }

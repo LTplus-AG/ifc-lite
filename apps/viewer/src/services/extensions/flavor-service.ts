@@ -141,20 +141,23 @@ export class FlavorService {
     unpacked: UnpackedFlavor,
     opts: { strategy?: 'replace' | 'save-as-new'; newId?: string } = {},
   ): Promise<Flavor> {
-    const validated = validateFlavor(unpacked.flavor);
+    let candidate: unknown = unpacked.flavor;
+    if (opts.strategy === 'save-as-new') {
+      const base = candidate && typeof candidate === 'object' ? (candidate as Record<string, unknown>) : {};
+      const existingId = typeof base.id === 'string' ? base.id : '';
+      candidate = {
+        ...base,
+        id: opts.newId ?? flavorImportedId(existingId),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    const validated = validateFlavor(candidate);
     if (!validated.ok) {
       throw new Error(
         `Imported flavor did not validate: ${validated.errors[0]?.message ?? 'unknown'}`,
       );
     }
-    let flavor = validated.value;
-    if (opts.strategy === 'save-as-new') {
-      flavor = {
-        ...flavor,
-        id: opts.newId ?? flavorImportedId(flavor.id),
-        updatedAt: new Date().toISOString(),
-      };
-    }
+    const flavor = validated.value;
     await this.storage.putFlavor(flavor, 'imported');
     this.onLifecycle?.('import', flavor.id);
     this.emit();

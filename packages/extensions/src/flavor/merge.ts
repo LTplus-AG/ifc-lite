@@ -82,7 +82,7 @@ export function mergeFlavors(base: Flavor, theirs: Flavor, ours: Flavor): MergeR
     lenses,
     savedQueries,
     keybindings,
-    layout: theirs.layout, // theirs wins
+    layout: Object.keys(theirs.layout?.state ?? {}).length > 0 ? theirs.layout : ours.layout,
     settings,
     promptOverlay,
     author: ours.author,

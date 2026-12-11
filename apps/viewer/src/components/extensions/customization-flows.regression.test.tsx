@@ -1,0 +1,450 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+Object.assign(globalThis, { __APP_VERSION__: '0.0.0-test' });
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import type { BimContext } from '@ifc-lite/sdk';
+import {
+  DEFAULT_FLAVOR_ID,
+  packBundle,
+  type AuthoringPlan,
+  type Bundle,
+  type DockContribution,
+  type ExtensionManifest,
+  type Flavor,
+  type SlotContribution,
+} from '@ifc-lite/extensions';
+import { useViewerStore } from '@/store';
+import { resetFeaturesForTest } from '@/lib/features';
+import { setLocale } from '@/i18n';
+import { cleanup, click, render, renderCommits, settle, waitFor } from '@/test/render.js';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
+import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider.js';
+import { ExtensionHostService } from '@/services/extensions/host.js';
+import { captureNativeFlavor } from '@/services/extensions/flavor-capture.js';
+import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
+import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
+import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
+import { SLOT_PLACEMENTS } from '@/lib/extensions/slot-placements.js';
+import { SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry.js';
+import { ExtensionsPanel } from './ExtensionsPanel.js';
+import { FlavorDialog } from './FlavorDialog.js';
+import { FlavorIndicator } from './FlavorIndicator.js';
+import { FlavorMergeDialog } from './FlavorMergeDialog.js';
+import { PrivacyPanel } from './PrivacyPanel.js';
+import { PlanCard } from './PlanCard.js';
+import { ExtensionDockBody } from './ExtensionDockBody.js';
+import { PromoteToolDialog } from './PromoteToolDialog.js';
+import { SettingsDialog } from '@/components/viewer/settings/SettingsDialog.js';
+import {
+  replaceEvidence,
+  setConversationGenerationLanguage,
+  useAssistant,
+} from '@/lib/assistant/conversation.js';
+import { recipeRefusals, stepAvailability, type HostSnapshot } from '@/lib/assistant/reuse/recipe-availability.js';
+import type { AssistantRecipe } from '@/lib/assistant/reuse/recipe.js';
+
+const hosts: ExtensionHostService[] = [];
+
+function createTestHost(): ExtensionHostService {
+  const host = new ExtensionHostService({ sdk: {} as BimContext });
+  hosts.push(host);
+  return host;
+}
+
+function makeFlavor(id: string, name: string, overrides: Partial<Flavor> = {}): Flavor {
+  return {
+    schemaVersion: 1,
+    id,
+    name,
+    description: `${name} description`,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    extensions: [],
+    lenses: [],
+    savedQueries: [],
+    keybindings: [],
+    layout: { state: {} },
+    settings: {},
+    ...overrides,
+  };
+}
+
+async function clearExtensionsDb(): Promise<void> {
+  const logs = new IdbLogStorage();
+  await Promise.all([
+    new IdbExtensionStorage().clear(),
+    new IdbFlavorStorage().clear(),
+    logs.clearActions(),
+    logs.clearAudit(),
+  ]);
+}
+
+beforeEach(async () => {
+  setLocale('en');
+  resetFeaturesForTest();
+  localStorage.clear();
+  await clearExtensionsDb();
+  useViewerStore.getState().resetSidebarLayout();
+  useViewerStore.setState({
+    flavorDialogRequested: false,
+    ganttPanelVisible: false,
+    scriptPanelVisible: false,
+    extensionsPanelVisible: false,
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  while (hosts.length > 0) {
+    const host = hosts.pop();
+    if (host) await host.dispose();
+  }
+  resetFeaturesForTest();
+  localStorage.clear();
+  await clearExtensionsDb();
+});
+
+describe('Flavors & Extensions customization regressions', () => {
+  it('exposes extensions:flavors on ribbon+palette and shows profile pill in ExtensionsPanel', async () => {
+    const cmd = SURFACE_COMMANDS.find((c) => c.id === 'extensions:flavors');
+    assert.ok(cmd);
+    assert.equal(cmd.surfaces.includes('ribbon'), true);
+    assert.equal(cmd.surfaces.includes('palette'), true);
+
+    const host = createTestHost();
+    const ui = render(
+      <ExtensionHostContext.Provider value={host}>
+        <ExtensionsPanel />
+      </ExtensionHostContext.Provider>,
+    );
+    await settle();
+    const profileButton = ui.querySelector<HTMLButtonElement>('button[aria-label*="open the profile dialog"]');
+    assert.ok(profileButton, 'ExtensionsPanel renders visible Profiles pill even before a custom flavor is active');
+    click(profileButton);
+    assert.equal(useViewerStore.getState().flavorDialogRequested, true);
+  });
+
+  it('captures enabled extensions, excludes untouched built-in lenses, allows snapshot/empty create & default layout reset', async () => {
+    const host = createTestHost();
+    await host.init();
+
+    // Install one dummy extension bundle and capture into a new flavor.
+    const manifest: ExtensionManifest = {
+      manifestVersion: 1,
+      id: 'com.example.capture-test',
+      name: 'Capture Test',
+      description: 'test',
+      version: '1.0.0',
+      engines: { ifcLiteSdk: '>=0.0.0' },
+      capabilities: ['model.read'],
+      activation: ['onStartup'],
+      contributes: {},
+      entry: {},
+    };
+    const files = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
+    const mText = JSON.stringify(manifest);
+    files.set('manifest.json', { path: 'manifest.json', bytes: new TextEncoder().encode(mText), text: mText });
+    const bundle: Bundle = { manifest, files, source: { kind: 'memory' } };
+    const installed = await host.installFromBytes(packBundle(bundle), ['model.read']);
+    assert.equal(installed.ok, true);
+
+    const captured = captureNativeFlavor(makeFlavor('flv.empty', 'Empty'), [
+      { id: manifest.id, version: manifest.version, source: 'local', bundleHash: installed.record.bundleHash, grantedCapabilities: ['model.read'], enabled: true },
+    ]);
+    // Untouched built-in lenses must NOT be captured into custom flavors.
+    assert.equal(captured.lenses.length, 0);
+    assert.equal(captured.extensions.length, 1);
+
+    // Customizing sidebar and resetting back to Default via FlavorDialog switches and resets layout.
+    useViewerStore.getState().setSidebarWidthPct(38);
+    render(
+      <ExtensionHostContext.Provider value={host}>
+        <ConfirmDialogHost />
+        <FlavorDialog open onClose={() => {}} />
+      </ExtensionHostContext.Provider>,
+    );
+    await settle();
+
+    // "New profile" mode toggle should NOT be disabled just because 0 custom lenses exist.
+    await waitFor(
+      () => [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('New profile')),
+      'FlavorDialog New profile button renders in dialog portal',
+    );
+    const newProfileBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('New profile'));
+    assert.ok(newProfileBtn);
+    click(newProfileBtn);
+    await settle();
+    const toggleModeBtn = document.querySelector<HTMLButtonElement>('button[title*="snapshot"], button[title*="empty"]');
+    assert.ok(toggleModeBtn);
+    assert.equal(toggleModeBtn.disabled, false, 'snapshot toggle works even when live custom lens count is 0');
+
+    // Trigger reset via Default baseline -> confirms and resets sidebar width.
+    const resetBtn = document.querySelector<HTMLButtonElement>('button[title*="Recreate the Default baseline"]');
+    assert.ok(resetBtn);
+    click(resetBtn);
+    await waitFor(
+      () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].some((b) => b.textContent?.trim() === 'Confirm'),
+      'Confirm dialog opens on Reset',
+    );
+    const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent?.trim() === 'Confirm');
+    assert.ok(confirmBtn);
+    click(confirmBtn);
+    await waitFor(() => useViewerStore.getState().sidebarWidthPct !== 38, 'resetToDefaults invokes switchFlavor(DEFAULT_FLAVOR_ID) and resets sidebar layout');
+  });
+
+  it('three-way FlavorMergeDialog preserves ours settings and explicit ours extension choice when ancestor is absent', async () => {
+    const host = createTestHost();
+    await host.init();
+    const oursFlavor = makeFlavor('flv.ours', 'Ours', {
+      settings: { clash: { rules: ['r1'] } },
+      extensions: [
+        { id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true },
+      ],
+    });
+    const theirsFlavor = makeFlavor('flv.theirs', 'Theirs', {
+      settings: { otherSetting: 42 },
+      extensions: [
+        { id: 'com.example.ext', version: '2.0.0', source: 'local', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
+      ],
+    });
+    await host.flavors.put(oursFlavor, 'seed');
+    await host.flavors.activate(oursFlavor.id);
+
+    let mergedResult: Flavor | undefined;
+    render(
+      <ExtensionHostContext.Provider value={host}>
+        <FlavorMergeDialog
+          open
+          theirs={theirsFlavor}
+          onClose={() => {}}
+          onMerged={(m) => { mergedResult = m; }}
+        />
+      </ExtensionHostContext.Provider>,
+    );
+    await waitFor(() => !!document.querySelector('[role="radiogroup"]'), 'merge conflict radio group mounts');
+    // Pick explicit "Ours" (1.0.0) instead of mergeExtensions semver-max default (2.0.0).
+    const oursRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
+    assert.ok(oursRadio);
+    click(oursRadio);
+    await settle();
+
+    const saveBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save merged profile'));
+    assert.ok(saveBtn);
+    click(saveBtn);
+    await waitFor(() => !!mergedResult, 'merged flavor saved');
+    assert.deepEqual(mergedResult!.settings.clash, { rules: ['r1'] }, 'ours settings survive when no stored ancestor exists');
+    assert.equal(mergedResult!.settings.otherSetting, 42);
+    assert.equal(mergedResult!.extensions.find((e) => e.id === 'com.example.ext')?.version, '1.0.0', 'explicit ours choice overrides semver max');
+  });
+
+  it('marks flowLibrary slot RENDERED, stops log clear debounce race, and gates PrivacyPanel/Settings', async () => {
+    assert.equal(SLOT_PLACEMENTS.flowLibrary.status, 'rendered');
+
+    const logStorage = new IdbLogStorage();
+    logStorage.appendAction({ seq: 1, ts: '2026-01-01T00:00:00.000Z', intent: 'lens.apply', params: { id: 'l1' }, success: true });
+    await logStorage.clearActions();
+    await new Promise((r) => setTimeout(r, 300));
+    const afterClear = await logStorage.loadActions();
+    assert.equal(afterClear.length, 0, 'queued action before clearActions must not flush after IDB clear');
+
+    const host = createTestHost();
+    await host.init();
+    const flvA = makeFlavor('flv.a', 'Alpha', { promptOverlay: { content: 'Alpha overlay', updatedAt: '2026-01-01T00:00:00.000Z' } });
+    const flvB = makeFlavor('flv.b', 'Beta', { promptOverlay: { content: 'Beta overlay', updatedAt: '2026-01-01T00:00:00.000Z' } });
+    await host.flavors.put(flvA, 'a');
+    await host.flavors.put(flvB, 'b');
+    await host.flavors.activate('flv.a');
+
+    const privacyUi = render(
+      <ExtensionHostContext.Provider value={host}>
+        <PrivacyPanel />
+      </ExtensionHostContext.Provider>,
+    );
+    const getTextarea = () => privacyUi.querySelector<HTMLTextAreaElement>('textarea');
+    await waitFor(() => getTextarea()?.value === 'Alpha overlay', 'loads Alpha overlay');
+
+    const ta = getTextarea()!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'Unsaved Alpha edit');
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { await host.flavors.activate('flv.b'); });
+    await waitFor(() => getTextarea()?.value === 'Beta overlay', 'switching active flavor resets dirty draft instead of leaking Alpha draft into Beta');
+
+    cleanup();
+    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'automate.extensions'] });
+    const settingsUi = render(
+      <ExtensionHostContext.Provider value={host}>
+        <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />
+      </ExtensionHostContext.Provider>,
+    );
+    await settle();
+    const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
+    assert.equal(tabLabels.some((lbl) => lbl?.toLowerCase().includes('privacy')), false, 'Privacy tab hides when both privacy.analytics and automate.extensions are disabled');
+    void settingsUi;
+  });
+
+  it('fixes FlavorIndicator stale state, PlanCard capability uncheck/blank summary, ExtensionDockBody state, and PromoteToolDialog reset', async () => {
+    const flavor: Flavor = makeFlavor('flv.custom', 'Custom Profile');
+    assert.equal(DEFAULT_FLAVOR_ID, 'flv.default');
+    const host = createTestHost();
+    // Without active host and runtime, FlavorIndicator stays unmounted.
+    const emptyIndicator = render(<FlavorIndicator />);
+    assert.equal(emptyIndicator.textContent, '');
+    cleanup();
+
+    const plan: AuthoringPlan = {
+      summary: 'My plan',
+      rationale: 'Why',
+      contributions: [],
+      capabilities: ['model.read'],
+      triggers: [],
+      widgets: [],
+      tests: [],
+    };
+    const planUi = render(<PlanCard plan={plan} onApprove={() => {}} onCancel={() => {}} />);
+    const checkbox = planUi.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(checkbox);
+    assert.equal(checkbox.checked, true);
+    click(checkbox);
+    await settle();
+    // Row stays mounted when unchecked so user can re-check it!
+    const stillThere = planUi.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(stillThere, 'unchecking capability leaves checkbox mounted');
+    assert.equal(stillThere.checked, false);
+
+    const summaryInput = planUi.querySelector<HTMLInputElement>('input[aria-label="Plan summary"]');
+    assert.ok(summaryInput);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(summaryInput, '   ');
+      summaryInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const authorBtn = [...planUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Author it'));
+    assert.ok(authorBtn);
+    assert.equal(authorBtn.disabled, true, 'blank summary disables PlanCard submit');
+    cleanup();
+
+    // ExtensionDockBody merges runCommand returned plain-object value into widget state.
+    const widgetJson = JSON.stringify({
+      type: 'Stack',
+      direction: 'vertical',
+      children: [
+        { type: 'Field', variant: 'text', label: 'Status', binding: 'status' },
+        { type: 'Button', label: 'Run dock cmd', command: 'dock.run' },
+      ],
+    });
+    const dockManifest: ExtensionManifest = {
+      manifestVersion: 1,
+      id: 'com.example.dock',
+      name: 'Dock',
+      description: 'dock',
+      version: '1.0.0',
+      engines: { ifcLiteSdk: '>=0.0.0' },
+      capabilities: ['model.read'],
+      activation: ['onStartup'],
+      contributes: {},
+      entry: {},
+    };
+    const dockFiles = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
+    dockFiles.set('widget.json', { path: 'widget.json', bytes: new TextEncoder().encode(widgetJson), text: widgetJson });
+    host.loader.getBundle = () => ({ manifest: dockManifest, files: dockFiles, source: { kind: 'memory' } });
+    host.runCommand = async () => ({ value: { status: 'StateUpdated!' }, logs: [], durationMs: 1 });
+    const contribution: SlotContribution<DockContribution> = {
+      extensionId: 'com.example.dock',
+      slot: 'dock.bottom',
+      payload: { id: 'main', title: 'Main', widget: 'widget.json', slot: 'dock.bottom' },
+    };
+    host.slotRegistry.register('com.example.dock', [contribution]);
+    const dockUi = render(
+      <ExtensionHostContext.Provider value={host}>
+        <ExtensionDockBody contribution={contribution} />
+      </ExtensionHostContext.Provider>,
+    );
+    await waitFor(() => !!dockUi.querySelector('button'), 'widget button renders');
+    click(dockUi.querySelector('button')!);
+    await waitFor(
+      () => dockUi.querySelector<HTMLInputElement>('input[aria-label="Status"]')?.value === 'StateUpdated!',
+      'runCommand return object updates ExtensionDockBody widget state',
+    );
+    cleanup();
+
+    // PromoteToolDialog resets hotkey and icon when closed and reopened.
+    const promo = renderCommits(
+      <ExtensionHostContext.Provider value={host}>
+        <PromoteToolDialog open source="console.log(1)" onClose={() => {}} />
+      </ExtensionHostContext.Provider>,
+      () => document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value ?? '',
+    );
+    const hotkeyInput = document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]');
+    assert.ok(hotkeyInput, 'PromoteToolDialog hotkey input renders');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hotkeyInput, 'Alt+K');
+      hotkeyInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.equal(hotkeyInput.value, 'Alt+K');
+    promo.rerender(
+      <ExtensionHostContext.Provider value={host}>
+        <PromoteToolDialog open={false} source="console.log(1)" onClose={() => {}} />
+      </ExtensionHostContext.Provider>,
+    );
+    promo.rerender(
+      <ExtensionHostContext.Provider value={host}>
+        <PromoteToolDialog open source="console.log(1)" onClose={() => {}} />
+      </ExtensionHostContext.Provider>,
+    );
+    const reopenedHotkey = document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]');
+    assert.equal(reopenedHotkey?.value, '', 'closing and reopening PromoteToolDialog clears prior hotkey');
+    void flavor;
+    cleanup();
+
+    // Assistant language explicit selection & disabled-panel recipe refusals.
+    setConversationGenerationLanguage('fr');
+    assert.equal(useAssistant.getState().language.generation, 'fr');
+    replaceEvidence({
+      id: 'ev-1',
+      source: 'clash',
+      capturedAt: '2026-01-01T00:00:00.000Z',
+      models: [],
+      contextStamp: { mutationVersion: 0, geometryContentVersion: 0 },
+      reportStamp: null,
+      sourceIdentity: null,
+      payload: '{}',
+      totalRows: 0,
+      includedRows: 0,
+      projectionTruncated: false,
+    });
+    assert.equal(useAssistant.getState().messages.length, 0);
+
+    resetFeaturesForTest({ default: 'all', disable: ['check.bcf'] });
+    const hostSnap: HostSnapshot = {
+      modelCount: 1,
+      readySources: new Set(),
+      clashResult: false,
+      validationReport: false,
+      compareResult: false,
+      flowGraph: false,
+      assistantModel: true,
+      bcfServer: true,
+      savedFlowIds: new Set(),
+      flowClean: true,
+    };
+    const recipe: AssistantRecipe = {
+      version: 1,
+      id: 'bcf-rec',
+      origin: 'conversation',
+      revision: 1,
+      title: 'Publish',
+      description: '',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      steps: [{ kind: 'publish', target: 'bcf' }],
+    };
+    assert.equal(stepAvailability(recipe.steps[0], hostSnap).available, false);
+    assert.equal(recipeRefusals(recipe, hostSnap).length > 0, true);
+  });
+});

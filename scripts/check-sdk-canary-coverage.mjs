@@ -108,7 +108,10 @@ function main() {
     for (const dep of info.workspaceDeps) queue.push(dep);
   }
 
-  // The workflow trigger: a PR Test never starts for runs no lane at all.
+  // Every closure package with its directory, sorted, for both checks below.
+  const members = [...closure].sort().map((name) => ({ name, rel: byName.get(name).rel }));
+
+  // The workflow trigger: if Test never starts for a PR, no lane runs.
   let trigger;
   try {
     trigger = parseWorkflowPrPaths(text);
@@ -116,14 +119,13 @@ function main() {
     fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
-  const blocked = [...closure].sort().filter((name) => {
-    const { rel } = byName.get(name);
-    return (trigger.paths && !matchesAny(rel, trigger.paths)) || (trigger.pathsIgnore && matchesAny(rel, trigger.pathsIgnore));
-  });
+  const blocked = members.filter(
+    ({ rel }) => (trigger.paths && !matchesAny(rel, trigger.paths)) || (trigger.pathsIgnore && matchesAny(rel, trigger.pathsIgnore)),
+  );
   if (blocked.length > 0) {
     fail(
       `${WORKFLOW}'s on.pull_request paths/paths-ignore keep Test from starting for ` +
-        `${blocked.map((name) => `${name} (${byName.get(name).rel}/**)`).join(', ')}, ` +
+        `${blocked.map((m) => `${m.name} (${m.rel}/**)`).join(', ')}, ` +
         `which the \`${JOB}\` lane runs. Widen the trigger or drop the ignore.`,
     );
   }
@@ -151,13 +153,7 @@ function main() {
 
   // The mechanical diff: every closure package's directory must be
   //    covered by some glob in `paths`.
-  const violations = [];
-  for (const name of [...closure].sort()) {
-    const info = byName.get(name);
-    if (!matchesAny(info.rel, paths)) {
-      violations.push({ name, rel: info.rel });
-    }
-  }
+  const violations = members.filter(({ rel }) => !matchesAny(rel, paths));
 
   if (violations.length > 0) {
     console.error(

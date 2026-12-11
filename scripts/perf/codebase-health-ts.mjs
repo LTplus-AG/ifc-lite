@@ -127,14 +127,22 @@ export function assertOxlintTargets(root) {
   return relDirs;
 }
 
+export function parseOxlintRun(run) {
+  if (run.error || run.signal) throw new Error(`oxlint failed: ${run.error?.message ?? run.signal}`);
+  if (run.status !== 0 && run.status !== 1) {
+    const detail = (run.stderr || '').trim().slice(0, 400);
+    throw new Error(`oxlint exited with fatal status ${run.status}${detail ? `: ${detail}` : ''}`);
+  }
+  return parseOxlintReport(run.stdout);
+}
+
 export function runOxlintAndEffects(root) {
   const relDirs = assertOxlintTargets(root);
   // Use fixed relative paths with `cwd: root` so spaces in `root` do not split under Windows `shell: true`.
   const run = spawnSync('pnpm', ['exec', 'oxlint', '--config', '.oxlintrc.json', '--format', 'json', ...relDirs], {
     cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: process.platform === 'win32',
   });
-  if (run.error || run.signal) throw new Error(`oxlint failed: ${run.error?.message ?? run.signal}`);
-  const report = parseOxlintReport(run.stdout);
+  const report = parseOxlintRun(run);
   const buckets = { 'jsx-a11y': {}, 'exhaustive-deps': {}, 'set-state-in-effect': {} };
   for (const d of report.diagnostics) {
     if (typeof d.code !== 'string') continue;

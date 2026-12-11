@@ -15,6 +15,7 @@ import {
   parseKnipReport,
   parseKnipRun,
   parseOxlintReport,
+  parseOxlintRun,
   scanRustProduction,
   stripRustCfgTest,
 } from './codebase-health-analyzers.mjs';
@@ -192,6 +193,8 @@ test('Rust analyzers handle nested all(test), any(test), return braces, shifts, 
 test('workspace graph scope, oxlint target check, knip exit status, allowlist provenance, and Git prerequisite', () => {
   assert.throws(() => parseKnipRun({ status: 2, stdout: '{"issues":[]}', stderr: 'plugin error' }), /fatal status 2.*plugin error/);
   assert.equal(parseKnipRun({ status: 1, stdout: '{"issues":[]}', stderr: '' }).totalIssues, 0);
+  assert.throws(() => parseOxlintRun({ status: 2, stdout: '{"diagnostics":[],"number_of_files":1}', stderr: 'config err' }), /fatal status 2.*config err/);
+  assert.equal(parseOxlintRun({ status: 1, stdout: '{"diagnostics":[],"number_of_files":1}', stderr: '' }).number_of_files, 1);
   assert.equal(allowlistSourceLabel('200 a\n', '250 a\n', 'allowlist-budget'), 'worktree-allowlist-budget');
   assert.equal(allowlistSourceLabel('200 a\n', '200 a\n', 'allowlist-budget'), 'committed-allowlist-budget');
   assert.equal(allowlistSourceLabel('200 a\n', null, 'allowlist-budget'), 'worktree-allowlist-budget');

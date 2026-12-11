@@ -17,7 +17,7 @@ export {
   assertOxlintTargets,
   parseKnipReport,
   parseKnipRun,
-  parseOxlintReport,
+  parseOxlintReport, parseOxlintRun,
   runKnipSummary,
   runOxlintAndEffects,
 } from './codebase-health-ts.mjs';
@@ -111,7 +111,7 @@ export function countAmbiguousCfgAnyTest(rawCode) {
 
 /** Blank test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`). */
 export function stripRustCfgTest(rawCode) {
-  const strippedCode = stripComments(rawCode);
+  const strippedCode = stripComments(rawCode); // blanks comments, strings, raw strings, and char literals
   const chars = strippedCode.split('');
   const attrStartRe = /#\s*(!?)\s*\[/g;
   for (let m; (m = attrStartRe.exec(strippedCode)) !== null; ) {

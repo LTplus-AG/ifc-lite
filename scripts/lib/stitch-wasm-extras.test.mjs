@@ -115,6 +115,8 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       assert.equal(await Promise.resolve(mod.ClashSession), mod.ClashSession);
       assert.equal({} instanceof mod.ClashSession, false);
       assert.throws(() => mod.ClashSession(), TypeError);
+      assert.throws(() => mod.ClashSession.call(null, 'cold'), TypeError);
+      const BoundSession = mod.ClashSession.bind(null, 'bound');
 
       // Real call before initExtras gives actionable error.
       assert.throws(() => mod.union2d(1, 2), /await initExtras\(\)/);
@@ -137,6 +139,9 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       const session = mod.ClashSession.createDefault();
       assert.equal(session instanceof mod.ClashSession, true);
       assert.equal(session.tag, 'default');
+      const boundSession = new BoundSession();
+      assert.ok(boundSession instanceof extrasMod.ClashSession);
+      assert.equal(boundSession.tag, 'bound');
       class LateSession extends mod.ClashSession {
         ready() { return this.tag; }
       }
@@ -150,7 +155,9 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       }
       // Both sync and async trap paths preserve original error even if ext.free() also throws.
       assert.throws(() => api.exportTrap(), /wasm-trap/);
+      assert.equal(extrasMod.freeCount, 1);
       await assert.rejects(() => api.exportAsyncReject(), /async-wasm-trap/);
+      assert.equal(extrasMod.freeCount, 2);
       // Moved / invalid receiver rejected.
       assert.throws(() => mod.IfcAPI.prototype.exportGlb.call({}), /moved value/);
       api.free();

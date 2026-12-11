@@ -74,7 +74,9 @@ async function assembleNativeGlb(
         const gp = new GeometryProcessor();
         try {
           await gp.init();
-          await gp.ensureExtras(); checkpoint();
+          checkpoint();
+          await gp.ensureExtras();
+          checkpoint();
           const out = gp.exportGlb(bytes, includeMetadata, hidden, isolated, hiddenTypesCsv, lit);
           if (!out) throw new Error(t('geometryExport.shared.geometryEngineUnavailableError'));
           glb = out;

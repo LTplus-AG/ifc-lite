@@ -103,6 +103,7 @@ export class IfcLiteBridge {
   private skipSmallCuts: boolean = false;
   private skipVoids = false;
   private extrasRequested = false;
+  private explicitlyDisposed = false;
 
   private isWasmRuntimeError(error: unknown): boolean {
     return isWasmRuntimeTrap(error);
@@ -146,6 +147,7 @@ export class IfcLiteBridge {
    */
   init(): Promise<void> {
     // Concurrent callers share one attempt; one overtaken by dispose() rejects.
+    this.explicitlyDisposed = false;
     return this.lifetime.init();
   }
 
@@ -217,11 +219,9 @@ export class IfcLiteBridge {
 
   /** Lazily load `@ifc-lite/wasm/extras`; replays on `init()` if called before init, no-ops after `dispose()`. */
   ensureExtras(): Promise<void> {
-    if (this.ifcApi || this.lifetime.state.kind === 'initializing') {
-      this.extrasRequested = true;
-      return ensureWasmExtras();
-    }
-    if (this.lifetime.state.kind !== 'disposed') this.extrasRequested = true;
+    if (this.explicitlyDisposed) return Promise.resolve();
+    this.extrasRequested = true;
+    if (this.ifcApi || this.lifetime.state.kind === 'initializing') return ensureWasmExtras();
     return Promise.resolve();
   }
 
@@ -239,6 +239,7 @@ export class IfcLiteBridge {
    * a later `init()` builds a fresh handle (audit P6).
    */
   dispose(): void {
+    this.explicitlyDisposed = true;
     this.extrasRequested = false;
     this.releaseEngine();
   }

@@ -68,7 +68,32 @@ has_stitched_runtime() {
   [ -s "$EXPECTED_WASM" ] && [ -s "$EXPECTED_EXTRAS_WASM" ] &&
     [ -s "$EXPECTED_JS" ] && [ -s "$EXPECTED_EXTRAS_JS" ] &&
     grep -q '^export function initExtras(' "$EXPECTED_JS" &&
-    grep -q '^export const ENGINE_BINARY_URL = null;' "$EXPECTED_JS"
+    grep -q '^export const ENGINE_BINARY_URL = null;' "$EXPECTED_JS" &&
+    node --input-type=module - <<'JS'
+import { wasmRuntimeAssets } from './scripts/lib/wasm-runtime-assets.mjs';
+try {
+  wasmRuntimeAssets('packages/wasm/pkg');
+  wasmRuntimeAssets('packages/wasm/pkg-extras', { stem: 'ifc-lite-extras' });
+} catch (error) {
+  console.error(`Incomplete WASM runtime: ${error.message}`);
+  process.exitCode = 1;
+}
+JS
+}
+
+# Local builds can reuse a complete pair through toolchain or build failures.
+# CI and release builds must produce fresh outputs.
+build_failed() {
+  if [ -z "${CI:-}" ] && has_stitched_runtime; then
+    echo "⚠️  $1 failed — using the previous WASM runtime at $EXPECTED_WASM."
+    echo "   Re-run the build or fetch compatible prebuilt artifacts with: pnpm build:wasm:fetch --force"
+    exit 0
+  fi
+  echo "❌ $1 failed."
+  if [ -z "${CI:-}" ]; then
+    echo "   Fetch a complete prebuilt runtime with: pnpm build:wasm:fetch --force"
+  fi
+  exit 1
 }
 
 WASM_PACK="wasm-pack"
@@ -94,7 +119,7 @@ if ! command -v wasm-pack &> /dev/null; then
     fi
     if [ -e "$EXPECTED_JS" ] || [ -e "$EXPECTED_WASM" ] || [ -e "$EXPECTED_EXTRAS_JS" ] || [ -e "$EXPECTED_EXTRAS_WASM" ]; then
       echo "❌ wasm-pack not found and the on-disk WASM runtime is incomplete."
-      echo "   Fetch a complete prebuilt runtime with: pnpm build:wasm:fetch"
+      echo "   Fetch a complete prebuilt runtime with: pnpm build:wasm:fetch --force"
       exit 1
     fi
     if [ -f "$EXPECTED_DTS" ]; then
@@ -134,22 +159,23 @@ if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then
   echo "🔍 Building with debug_geometry feature enabled"
 fi
 
-OUT_DIR="../../packages/wasm/pkg"
-EXTRAS_OUT="../../packages/wasm/pkg-extras"
+# Keep live glue and its matching binary until both builds and stitching finish.
+# The staging directory lives beside the installed outputs for same-filesystem renames.
+STAGING_DIR=$(mktemp -d 'packages/wasm/.wasm-build.XXXXXX')
+cleanup_staging() {
+  if [ -e "$STAGING_DIR/previous-pkg" ] || [ -e "$STAGING_DIR/previous-pkg-extras" ]; then
+    echo "⚠️  Kept previous WASM runtime in $STAGING_DIR after a publication failure." >&2
+  else
+    rm -rf -- "$STAGING_DIR"
+  fi
+}
+trap cleanup_staging EXIT
+PKG_REL="$STAGING_DIR/pkg"
+EXTRAS_REL="$STAGING_DIR/pkg-extras"
+OUT_DIR="../../$PKG_REL"
+EXTRAS_OUT="../../$EXTRAS_REL"
 echo "🟢 Building single-thread core bundle → $OUT_DIR"
 
-# The same soft-skip the missing-wasm-pack branch above applies, for the
-# symmetric case: wasm-pack is INSTALLED but its build fails (it fetches a
-# wasm-bindgen binary at run time, so a network or toolchain hiccup takes it
-# down) while a usable runtime is already on disk -- which is exactly what
-# `pnpm build:wasm:fetch` puts there. Without this the documented escape hatch
-# for hosts that cannot compile Rust does not actually let `pnpm build`
-# succeed: `set -e` aborts and the whole turbo graph fails with nothing built,
-# even though `pkg/ifc-lite_bg.wasm` is sitting right there (#5543).
-#
-# NEVER on CI: a real build failure there must stay a failure, so the fallback
-# is gated on $CI being unset. Anything that ships an artifact -- the release
-# and docker workflows, Vercel -- sets it.
 # Scoped `[profile.wasm-core]` and `[profile.wasm-extras]` live in workspace
 # `Cargo.toml`: core keeps our own engine crates (`ifc-lite-*`) and exact-CSG
 # deps at `-O3` with full Fat LTO and size-optimized cold crates, extras
@@ -166,29 +192,13 @@ if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   --no-default-features \
   --features "$CORE_FEATURES"
 then
-  if [ -z "${CI:-}" ] && has_stitched_runtime; then
-    echo ""
-    echo "⚠️  wasm-pack build FAILED — falling back to the runtime already on disk at $EXPECTED_WASM"
-    echo "   That artifact is whatever was built or fetched previously, NOT this checkout's"
-    echo "   Rust sources, so a change under rust/ is not in it. Re-run once the build works,"
-    echo "   or re-fetch a matching prebuilt with: pnpm build:wasm:fetch"
-    exit 0
-  fi
-  echo ""
-  if [ -n "${CI:-}" ]; then
-    echo "❌ wasm-pack build failed. Not falling back to the on-disk runtime: this is CI,"
-    echo "   where a build failure must stay a failure rather than ship a stale artifact."
-  else
-    echo "❌ wasm-pack build failed and no usable runtime is on disk at $EXPECTED_WASM."
-    echo "   Fetch a prebuilt one with: pnpm build:wasm:fetch"
-  fi
-  exit 1
+  build_failed "Core WASM build"
 fi
 
 echo ""
 echo "🧩 Building lazy extras bundle → $EXTRAS_OUT (--features extras)"
-CARGO_PROFILE_WASM_EXTRAS_TRIM_PATHS="all" \
-rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
+if ! CARGO_PROFILE_WASM_EXTRAS_TRIM_PATHS="all" \
+  rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$EXTRAS_OUT" \
   --out-name ifc-lite-extras \
@@ -196,12 +206,19 @@ rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --no-opt \
   --no-default-features \
   --features "extras,console_error_panic_hook"
+then
+  build_failed "Extras WASM build"
+fi
 
 # wasm-pack's pkg/.gitignore contains `*`. An explicit npm ignore file keeps
 # generated snippet directories publishable; packages/wasm/package.json's files
 # list remains the authoritative package allowlist. Keep this generated.
-printf '\n' > packages/wasm/pkg/.npmignore
-printf '\n' > packages/wasm/pkg-extras/.npmignore
+printf '\n' > "$PKG_REL/.npmignore"
+printf '\n' > "$EXTRAS_REL/.npmignore"
+# Keep the checkout's tracked ignore file when publishing the staged core directory.
+if [ -f packages/wasm/pkg/.gitignore ]; then
+  cp -p packages/wasm/pkg/.gitignore "$PKG_REL/.gitignore"
+fi
 
 # NOTE: wasm-opt is disabled (`--no-opt` on custom `--profile wasm-core`
 # because `[package.metadata.wasm-pack.profile.release]` only binds `--release`).
@@ -218,8 +235,6 @@ echo "ℹ️  wasm-opt disabled — using LLVM only"
 # packages/wasm/pkg/ ever references them. Removing them makes pkg/ifc-lite.d.ts
 # platform-independent so the CI "types in sync" gate can do an exact diff. The
 # runtime .js still carries them; only the .d.ts type omits them.
-PKG_REL="$(echo "$OUT_DIR" | sed 's|^../../||')"
-EXTRAS_REL="$(echo "$EXTRAS_OUT" | sed 's|^../../||')"
 DTS_PATH="$PKG_REL/ifc-lite.d.ts"
 EXTRAS_DTS_PATH="$EXTRAS_REL/ifc-lite-extras.d.ts"
 if [ -f "$DTS_PATH" ]; then
@@ -234,7 +249,9 @@ fi
 # Stitch the lazy `@ifc-lite/wasm/extras` bridge into `pkg/ifc-lite.{js,d.ts}`
 # so `@ifc-lite/wasm` keeps its complete API surface while browsers never load
 # `pkg-extras/ifc-lite-extras_bg.wasm` until `initExtras()` is called.
-node scripts/lib/stitch-wasm-extras.mjs "$PKG_REL" "$EXTRAS_REL"
+if ! node scripts/lib/stitch-wasm-extras.mjs "$PKG_REL" "$EXTRAS_REL"; then
+  build_failed "WASM runtime stitching"
+fi
 
 # Engine-binary marker. `@ifc-lite/geometry` compiles the engine binary once
 # and hands the compiled module to every glue instance (wasm-shared-module.ts).
@@ -250,7 +267,39 @@ append_engine_binary_marker() {
   printf '\n// ifc-lite engine-binary marker (scripts/build-wasm.sh)\nexport const ENGINE_BINARY_URL = %s;\n' "$value" >> "$dir/ifc-lite.js"
   printf '\n/** The binary this glue was generated for when it is not the default `pkg/ifc-lite_bg.wasm` (the geometry-core bundle); `null` for the full engine. */\nexport const ENGINE_BINARY_URL: URL | null;\n' >> "$dir/ifc-lite.d.ts"
 }
-append_engine_binary_marker "$(echo "$OUT_DIR" | sed 's|^../../||')" "null"
+append_engine_binary_marker "$PKG_REL" "null"
+
+# Roll back a failed rename of either directory, keeping any backups that
+# could not be restored so the previous runtime can still be recovered.
+node --input-type=module - "$STAGING_DIR" <<'JS'
+import { existsSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+
+const staging = process.argv[2];
+const moves = [];
+function move(from, to) {
+  renameSync(from, to);
+  moves.push([to, from]);
+}
+try {
+  for (const bundle of ['pkg', 'pkg-extras']) {
+    const destination = join('packages/wasm', bundle);
+    if (existsSync(destination)) move(destination, join(staging, `previous-${bundle}`));
+    move(join(staging, bundle), destination);
+  }
+} catch (error) {
+  const failures = [error];
+  for (const [from, to] of moves.reverse()) {
+    try { renameSync(from, to); }
+    catch (rollbackError) { failures.push(rollbackError); }
+  }
+  throw new AggregateError(failures, 'Could not install the WASM runtime pair');
+}
+JS
+rm -rf -- "$STAGING_DIR"
+trap - EXIT
+PKG_REL="packages/wasm/pkg"
+EXTRAS_REL="packages/wasm/pkg-extras"
 
 # Show bundle size
 echo ""

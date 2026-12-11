@@ -60,8 +60,7 @@ const isStitchedCoreJs = (js) =>
 // Only while the payload is still absent and not required by stitched core.
 const UNPUBLISHED = '.unpublished';
 const resolveInstalledPayloads = () => {
-  const installedCoreStitched = statSync(installedJs).isFile()
-    && isStitchedCoreJs(readFileSync(installedJs, 'utf8'));
+  const installedCoreStitched = isStitchedCoreJs(readFileSync(installedJs, 'utf8'));
   const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
     && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
     && !existsSync(join(p.out, `${p.stem}.js`))
@@ -69,12 +68,16 @@ const resolveInstalledPayloads = () => {
     && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
   return payloads.filter((p) => !skippedAtThisVersion(p));
 };
-const installedPayloads = !force && existsSync(wasmFile) && existsSync(installedJs)
+const runtimeFilePresent = (path) => {
+  const info = statSync(path, { throwIfNoEntry: false });
+  return info?.isFile() && info.size > 0;
+};
+const installedPayloads = !force && runtimeFilePresent(wasmFile) && runtimeFilePresent(installedJs)
   ? resolveInstalledPayloads()
   : null;
 
 if (installedPayloads?.every((p) =>
-  existsSync(join(p.out, `${p.stem}_bg.wasm`)) && existsSync(join(p.out, `${p.stem}.js`)))) {
+  runtimeFilePresent(join(p.out, `${p.stem}_bg.wasm`)) && runtimeFilePresent(join(p.out, `${p.stem}.js`)))) {
   // An installed runtime may have been fetched before this check existed, or
   // by an older checkout, or built before the Rust sources moved on. Check it
   // like a fresh fetch, but never delete it: its origin is unknown and it may
@@ -91,24 +94,30 @@ if (installedPayloads?.every((p) =>
     );
     process.exit(1);
   }
+  let complete = true;
   try {
     const assets = wasmRuntimeAssets(wasmOut);
     assertWasmRuntimeDestinations(rootDir, assets);
     for (const payload of installedPayloads) {
       const installed = checkedPayloadRuntime(payload, payload.out);
       assertWasmRuntimeDestinations(rootDir, installed.assets, payload.destination);
-      writeFileSync(join(payload.out, '.npmignore'), '\n');
     }
+  } catch (error) {
+    if (error.cause?.code !== 'ENOENT') {
+      console.error(`\nThe installed WASM runtime is incomplete: ${error.message}\n` +
+        'The installed runtime was left untouched. Rebuild or re-fetch with --force.');
+      process.exit(1);
+    }
+    complete = false;
+    console.warn(`The installed WASM runtime is incomplete: ${error.message}. Fetching a complete runtime.`);
+  }
+  if (complete) {
+    for (const payload of installedPayloads) writeFileSync(join(payload.out, '.npmignore'), '\n');
     writeFileSync(join(wasmOut, '.npmignore'), '\n');
+    warnExtra(parity.extra);
+    console.log(`Prebuilt WASM already present at ${wasmFile}`);
+    process.exit(0);
   }
-  catch (error) {
-    console.error(`\nThe installed WASM runtime is incomplete: ${error.message}\n` +
-      'The installed runtime was left untouched. Rebuild or re-fetch with --force.');
-    process.exit(1);
-  }
-  warnExtra(parity.extra);
-  console.log(`Prebuilt WASM already present at ${wasmFile}`);
-  process.exit(0);
 }
 
 console.log(`Fetching ${tarball} from npm…`);

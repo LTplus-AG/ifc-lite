@@ -83,6 +83,20 @@ describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
     }
   });
 
+  it('records an extras request made between a failed core init and its retry (#12992)', async () => {
+    const bridge = new IfcLiteBridge();
+    initMock.mockRejectedValueOnce(new Error('core unavailable'));
+    try {
+      await expect(bridge.init()).rejects.toThrow('core unavailable');
+      await bridge.ensureExtras();
+      expect(initExtrasMock).not.toHaveBeenCalled();
+      await bridge.init();
+      expect(initExtrasMock).toHaveBeenCalledTimes(1);
+    } finally {
+      bridge.dispose();
+    }
+  });
+
   it('loads extras when called concurrently with in-flight init()', async () => {
     let releaseInit!: () => void;
     initMock.mockImplementationOnce(

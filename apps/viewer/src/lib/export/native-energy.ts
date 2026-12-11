@@ -61,7 +61,9 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
         const processor = new GeometryProcessor();
         try {
           await processor.init();
-          await processor.ensureExtras(); checkpoint();
+          checkpoint();
+          await processor.ensureExtras();
+          checkpoint();
           if (format === 'hbjson') {
             const result = processor.exportHbjsonWithStats(content, baseName);
             if (result === null) {

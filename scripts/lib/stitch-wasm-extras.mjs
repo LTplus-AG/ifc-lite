@@ -119,12 +119,11 @@ export function initExtras(module_or_path) {
       const arg = initInput === undefined ? undefined : { module_or_path: initInput };
       await mod.default(arg);
       __extrasMod = mod;
-    } catch (err) {
+    } finally {
       if (__extrasReady === pending) {
         __extrasReady = null;
         __extrasInitKey = undefined;
       }
-      throw err;
     }
   })();
   __extrasReady = pending;
@@ -169,7 +168,8 @@ function __wrapExtrasClass(name) {
         }
         if (__FN_PROPS.has(prop)) {
           const val = Reflect.get(t, prop, t);
-          return typeof val === 'function' ? val.bind(t) : val;
+          // Bind function methods to the proxy so they still run its call and construction traps.
+          return typeof val === 'function' && prop !== 'constructor' ? val.bind(wrapper) : val;
         }
       }
       const cls = __requireExtras(name)[name];

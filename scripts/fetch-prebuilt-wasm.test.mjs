@@ -17,7 +17,14 @@ const scripts = dirname(fileURLToPath(import.meta.url));
 
 test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => {
   const root = mkdtempSync(join(scripts, '.fetch-prebuilt-test-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let registry;
+  t.after(async () => {
+    try {
+      if (registry?.listening) await new Promise((resolve) => registry.close(resolve));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   const write = (path, data) => {
     const destination = join(root, path);
     mkdirSync(dirname(destination), { recursive: true });
@@ -34,7 +41,9 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   const core = 'pkg/ifc-lite';
   const extras = 'pkg-extras/ifc-lite-extras';
   const coreJs = "export function initExtras() { return import('../pkg-extras/ifc-lite-extras.js'); }\n";
-  const extrasJs = 'export function example() { return true; }\n';
+  const extrasJs = "import { enabled } from './snippets/example.js';\nexport function example() { return enabled; }\n";
+  const snippet = 'pkg-extras/snippets/example.js';
+  const snippetJs = 'export const enabled = true;\n';
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   write('packages/wasm/package.json', JSON.stringify(manifest));
   write('packages/wasm/' + core + '.d.ts', 'export function initExtras(): Promise<void>;\n');
@@ -48,6 +57,7 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   write('package/' + core + '_bg.wasm', wasm);
   write('package/' + extras + '.js', extrasJs);
   write('package/' + extras + '_bg.wasm', wasm);
+  write('package/' + snippet, snippetJs);
   execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root });
   const archive = readFileSync(join(root, 'fixture.tgz'));
 
@@ -58,7 +68,7 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   }
 
   let downloads = 0;
-  const registry = createServer((request, response) => {
+  registry = createServer((request, response) => {
     if (request.url === '/fixture.tgz') {
       downloads++;
       response.end(archive);
@@ -75,7 +85,6 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   const listening = once(registry, 'listening');
   registry.listen(0, '127.0.0.1');
   await listening;
-  t.after(() => new Promise((resolve) => registry.close(resolve)));
 
   const options = {
     cwd: root,
@@ -92,7 +101,18 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   assert.equal(downloads, 1);
   assert.equal(readFileSync(join(root, 'packages/wasm', extras + '.js'), 'utf8'), extrasJs);
 
-  const { stdout } = await run(process.execPath, args, options);
-  assert.match(stdout, /Prebuilt WASM already present/);
-  assert.equal(downloads, 1, 'complete runtime must avoid downloading again');
+  rmSync(join(root, 'packages/wasm', snippet));
+  await run(process.execPath, args, options);
+  assert.equal(readFileSync(join(root, 'packages/wasm', snippet), 'utf8'), snippetJs);
+
+  write('packages/wasm/' + extras + '_bg.wasm', '');
+  await run(process.execPath, args, options);
+  assert.deepEqual(readFileSync(join(root, 'packages/wasm', extras + '_bg.wasm')), wasm);
+
+  const previousDownloads = downloads;
+  await run(process.execPath, args, {
+    ...options,
+    env: { ...options.env, npm_config_offline: 'true', npm_config_cache: join(root, 'empty-npm-cache') },
+  });
+  assert.equal(downloads, previousDownloads, 'complete runtime must avoid downloading again');
 });

@@ -11,7 +11,7 @@ import { beginScriptTask, continuationRevision, currentScriptTask, ownsScriptTas
 import { assembleScriptResponse, createScriptResponse } from '@/lib/llm/script-response';
 import { getPrimaryRootCause, type RepairScope, type ScriptDiagnostic } from '@/lib/llm/script-diagnostics';
 import { buildRepairSessionKey, getEscalatedRepairScope, pruneMessagesForRepair } from '@/lib/llm/repair-loop';
-import type { ChatRepairRequest } from '@/lib/llm/types';
+import type { ChatRepairRequest, FileAttachment } from '@/lib/llm/types';
 import type { ScriptMutationIntent } from '@/lib/llm/script-preservation';
 import { resolveStreamRoute } from '@/lib/llm/byok-guard';
 import { settleTurnAfter, startChatTurnTelemetry } from '@/lib/llm/chat-telemetry';
@@ -40,6 +40,8 @@ export interface ChatSendOptions {
   repairDiagnostics?: ScriptDiagnostic[];
   requestedRepairScope?: RepairScope;
   rootCauseKey?: string;
+  modelOverride?: string;
+  attachmentsOverride?: FileAttachment[];
 }
 
 interface UseChatTurnControllerParams {
@@ -108,7 +110,7 @@ export function useChatTurnController({
     [],
   );
 
-  const triggerAutoRepair = useCallback((request: ChatRepairRequest, task: ScriptTask) => {
+  const triggerAutoRepair = useCallback((request: ChatRepairRequest, task: ScriptTask, modelOverride: string, attachmentsOverride: FileAttachment[]) => {
     if (!ownsScriptTask(task)) return;
     const state = useViewerStore.getState();
     const diagnostics = request.diagnostics ?? state.scriptLastDiagnostics;
@@ -133,16 +135,11 @@ export function useChatTurnController({
     });
 
     void doSendRef.current(buildRepairPromptFromLiveState({
-      ...request,
-      diagnostics,
-      requestedRepairScope: requestedScope,
-      rootCauseKey: primaryRootCause?.rootCauseKey,
+      ...request, diagnostics, requestedRepairScope: requestedScope, rootCauseKey: primaryRootCause?.rootCauseKey,
     }), {
-      intent: 'repair',
-      task,
-      repairDiagnostics: diagnostics,
-      requestedRepairScope: requestedScope,
-      rootCauseKey: primaryRootCause?.rootCauseKey,
+      intent: 'repair', task, repairDiagnostics: diagnostics,
+      requestedRepairScope: requestedScope, rootCauseKey: primaryRootCause?.rootCauseKey,
+      modelOverride, attachmentsOverride,
     });
   }, [buildRepairPromptFromLiveState, setChatError]);
 
@@ -172,7 +169,9 @@ export function useChatTurnController({
     }
     if (classified.intent === 'authoring' || classified.intent === 'fork') setScriptPanelVisible(true);
 
-    const route = resolveStreamRoute(activeModel, getApiKeys());
+    const effectiveModel = options?.modelOverride ?? activeModel;
+    const turnAttachments = options?.attachmentsOverride ?? attachments;
+    const route = resolveStreamRoute(effectiveModel, getApiKeys());
     if (route.kind === 'missing-key') {
       openByokModal(route.provider);
       setChatError(`${route.provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} key required for this model — set it up to continue.`);
@@ -210,7 +209,7 @@ export function useChatTurnController({
       : getPrimaryRootCause(effectiveDiagnostics);
     setLastFinishReason(null);
 
-    const turnMsg = buildUserTurnMessage(activeModel, text, attachments);
+    const turnMsg = buildUserTurnMessage(effectiveModel, text, turnAttachments);
     if (turnMsg.warning) setChatError(turnMsg.warning);
     addMessage(turnMsg.userMessage);
     setInputText('');
@@ -222,9 +221,9 @@ export function useChatTurnController({
     if (pendingViewportScreenshot) useViewerStore.getState().setChatViewportScreenshot(null);
 
     const prepared = await prepareChatTurnPayload({
-      activeModel,
+      activeModel: effectiveModel,
       userText: text,
-      attachments,
+      attachments: turnAttachments,
       currentMessages,
       pendingViewportScreenshot,
       liveScriptContext,
@@ -258,21 +257,21 @@ export function useChatTurnController({
       requestedRepairScope: options?.requestedRepairScope ?? primaryRootCause?.repairScope,
       targetRootCause: options?.rootCauseKey ?? primaryRootCause?.rootCauseKey,
     } as const;
-    let pendingAttachmentsCleared = attachments.length === 0;
+    let pendingAttachmentsCleared = turnAttachments.length === 0;
     const turnTelemetry = startChatTurnTelemetry({
-      route: route.kind, modelId: activeModel, turnCount: prepared.streamMessages.length, attachmentCount: attachments.length,
+      route: route.kind, modelId: effectiveModel, turnCount: prepared.streamMessages.length, attachmentCount: turnAttachments.length,
       kind: continuationBase ? 'continue' : options?.intent === 'repair' ? 'repair' : 'chat',
     });
     const clearPendingAttachmentsOnce = () => {
       if (pendingAttachmentsCleared) return;
-      for (const attachment of attachments) useViewerStore.getState().removeChatAttachment(attachment.id);
+      for (const attachment of turnAttachments) useViewerStore.getState().removeChatAttachment(attachment.id);
       pendingAttachmentsCleared = true;
     };
 
     const response = createScriptResponse({
       responseBaseRevision, responseBaseContent, editParseOptions, responseIntent, continuationBase,
       clearPendingAttachmentsOnce, onFirstChunk: () => turnTelemetry.noteFirstChunk(), execute,
-      triggerAutoRepair: (req) => triggerAutoRepair(req, task),
+      triggerAutoRepair: (req) => triggerAutoRepair(req, task, effectiveModel, turnAttachments),
       offerBundle: (classified.intent === 'authoring' || classified.intent === 'fork') && !options?.intent,
       handleAuthoringResponse, ownsRequest, ownsTask,
     });

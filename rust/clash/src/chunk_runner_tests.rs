@@ -159,9 +159,60 @@ fn packed_entry_points_reject_truncated_headers_and_bodies_13222() {
     assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[2, 0, 0, 0, 0, 0], &[], &[], 0.0, 0.0).is_err());
     assert!(worker.register_prototypes_packed(vec![0.0; 3], vec![0, 0, 0], &[]).is_err());
     assert!(worker.register_prototypes_packed(vec![0.0; 3], vec![0, 0, 0], &[1, 0, 3]).is_err());
+    assert!(worker.register_prototypes_packed(vec![0.0; 3], vec![0, 0, 0], &[1, 0, 9, 0, 3]).is_err());
     assert!(BroadPhaseCursor::from_packed(&[], &[], 0.0).is_err());
     assert!(BroadPhaseCursor::from_packed(&[], &[0, 2, 0, 0, 1], 0.0).is_err());
     assert!(BroadPhaseCursor::from_packed(&[], &[0, 0, 0, 0, 0], 0.0).unwrap().is_none());
+}
+
+#[test]
+fn missing_or_oob_flat_and_instanced_slots_mark_invalid_13222() {
+    let mut worker = ChunkWorker::default();
+    // Empty flat range buffers with two flat elem_slots referring to missing slots:
+    // neither element may be treated as a valid box at the origin.
+    let res = worker.run_chunk(
+        Vec::new(), &[], Vec::new(), &[],
+        &[], &[], &[], &[0, 1], &[0], &[1], &[0],
+        true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((res.meta[0], res.meta[1], res.meta[2]), (0, 2, 0));
+
+    // Out-of-bounds flat position or index range marks the element invalid.
+    let res_oob = worker.run_chunk(
+        vec![0.0; 9], &[0, 12, 0, 9], vec![0, 1, 2], &[0, 3, 0, 9],
+        &[], &[], &[], &[0, 1], &[0], &[1], &[0],
+        true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((res_oob.meta[0], res_oob.meta[1], res_oob.meta[2]), (0, 2, 0));
+
+    // Missing prototype index range marks the instanced element invalid.
+    worker.register_prototypes(vec![0.0; 9], &[0, 9], Vec::new(), &[]);
+    let mat = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let res_inst = worker.run_chunk(
+        Vec::new(), &[], Vec::new(), &[],
+        &[0], &mat, &[0.0, 0.0, 0.0], &[INST_BIT], &[], &[], &[],
+        true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((res_inst.meta[0], res_inst.meta[1]), (0, 1));
+}
+
+#[test]
+fn broad_cursor_disjoint_groups_allocate_no_dedup_tables_13222() {
+    let aabbs = vec![
+        0.0, 0.0, 0.0, 2.0, 2.0, 2.0,
+        0.5, 0.5, 0.5, 2.5, 2.5, 2.5,
+        0.2, 0.2, 0.2, 2.2, 2.2, 2.2,
+        0.7, 0.7, 0.7, 2.7, 2.7, 2.7,
+    ];
+    let mut sorted = BroadPhaseCursor::new(&aabbs, None, &[0, 1], Some(&[2, 3]), 0.0, usize::MAX);
+    assert_eq!(sorted.dedup_table_capacities(), (0, 0));
+    let p_sorted = sorted.next_page_packed(16);
+    assert_eq!((p_sorted[1], p_sorted[2], p_sorted[3]), (4, 0, 1));
+
+    let mut unsorted = BroadPhaseCursor::new(&aabbs, None, &[3, 1, 3, 99], Some(&[2, 0, 2]), 0.0, usize::MAX);
+    assert_eq!(unsorted.dedup_table_capacities(), (0, 0));
+    let p_unsorted = unsorted.next_page_packed(16);
+    assert_eq!((p_unsorted[1], p_unsorted[2], p_unsorted[3]), (4, 0, 1));
 }
 
 #[test]

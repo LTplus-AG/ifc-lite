@@ -28,9 +28,9 @@ impl ClashChunkWorker {
 
     /// Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
     #[wasm_bindgen(js_name = registerPrototypes)]
-    pub fn register_prototypes(&mut self, positions: Box<[f32]>, indices: Box<[u32]>, ranges: &[u32]) -> Result<(), JsValue> {
+    pub fn register_prototypes(&mut self, positions: &[f32], indices: &[u32], ranges: &[u32]) -> Result<(), JsValue> {
         self.inner
-            .register_prototypes_packed(positions.into_vec(), indices.into_vec(), ranges)
+            .register_prototypes_packed(positions.to_vec(), indices.to_vec(), ranges)
             .map_err(js_err)
     }
 
@@ -55,8 +55,8 @@ impl ClashChunkWorker {
     #[allow(clippy::too_many_arguments)]
     pub fn run_chunk(
         &mut self,
-        flat_positions: Box<[f32]>,
-        flat_indices: Box<[u32]>,
+        flat_positions: &[f32],
+        flat_indices: &[u32],
         packed: &[u32],
         inst_mat3: &[f32],
         inst_origins: &[f64],
@@ -66,7 +66,7 @@ impl ClashChunkWorker {
         self.last_floats.clear();
         let res = self.inner
             .run_chunk_packed(
-                flat_positions.into_vec(), flat_indices.into_vec(), packed,
+                flat_positions.to_vec(), flat_indices.to_vec(), packed,
                 inst_mat3, inst_origins, tolerance, clearance,
             )
             .map_err(js_err)?;

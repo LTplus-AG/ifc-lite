@@ -18,10 +18,9 @@ pub(crate) fn check_packed_len(packed: &[u32], header: usize, parts: &[usize]) -
 }
 
 pub(crate) fn take_u32_slice<'a>(packed: &'a [u32], off: &mut usize, len: usize) -> &'a [u32] {
-    let start = (*off).min(packed.len());
-    let end = start.saturating_add(len).min(packed.len());
-    *off = end;
-    &packed[start..end]
+    let start = *off;
+    *off = start + len;
+    &packed[start..start + len]
 }
 
 pub(crate) fn read_aabb(flat: &[f64], e: usize) -> Aabb {
@@ -31,6 +30,47 @@ pub(crate) fn read_aabb(flat: &[f64], e: usize) -> Aabb {
         _ => Aabb::new([0.0; 3], [0.0; 3]),
     }
 }
+
+/// Filter `< n_u32` and deduplicate preserving first-occurrence order using `O(|raw|)`
+/// memory (no `O(N)` table). Strictly-increasing inputs take a zero-extra-alloc fast path.
+fn dedup_group(raw: &[u32], n_u32: u32) -> (Vec<u32>, Option<Vec<u32>>) {
+    let mut prev: Option<u32> = None;
+    let mut strict = true;
+    for &g in raw {
+        if g >= n_u32 || prev.is_some_and(|p| g <= p) { strict = false; break; }
+        prev = Some(g);
+    }
+    if strict { return (raw.to_vec(), None); }
+    let mut sorted = Vec::with_capacity(raw.len());
+    for &g in raw { if g < n_u32 { sorted.push(g); } }
+    crate::tri_bvh::sort_dedup_u32(&mut sorted);
+    let mut seen = vec![0u8; sorted.len()];
+    let mut out = Vec::with_capacity(sorted.len());
+    for &g in raw {
+        let (mut lo, mut hi) = (0usize, sorted.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if sorted[mid] < g { lo = mid + 1; } else { hi = mid; }
+        }
+        if lo < sorted.len() && sorted[lo] == g && seen[lo] == 0 {
+            seen[lo] = 1;
+            out.push(g);
+        }
+    }
+    (out, Some(sorted))
+}
+
+fn sorted_slices_overlap(a: &[u32], b: &[u32]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] { return true; }
+        if a[i] < b[j] { i += 1; } else { j += 1; }
+    }
+    false
+}
+
+const IN_A_BIT: u32 = 1 << 31;
+const B_POS_MASK: u32 = !IN_A_BIT;
 
 /// Paged broad-phase iterator over `group_a` × (`group_b` or self).
 pub struct BroadPhaseCursor {
@@ -46,10 +86,9 @@ pub struct BroadPhaseCursor {
     hit_pos: usize,
     emitted_total: usize,
     done: bool,
-    /// Present only when `group_a` and `group_b` overlap: `in_a[g] != 0` iff `g ∈ group_a`,
-    /// and `b_pos[g]` is `g`'s unique index in `group_b` (or `u32::MAX` if absent).
+    /// Present only when `group_a` and `group_b` overlap: bit 31 = `g ∈ group_a`,
+    /// low 31 bits = `g`'s unique index in `group_b` (or `B_POS_MASK` if absent).
     /// Gives exact unordered cross-group dedup in `O(N)` memory even under `max_pairs = 1`.
-    in_a: Vec<u8>,
     b_pos: Vec<u32>,
 }
 
@@ -93,32 +132,33 @@ impl BroadPhaseCursor {
         let aabbs = aabbs_f64[..n * 6].to_vec();
         let obj_ids = object_ids.and_then(|ids| (ids.len() >= n).then(|| ids[..n].to_vec()));
 
-        let mut seen_a = vec![0u8; n];
-        let mut group_a = Vec::with_capacity(group_a_in.len());
-        for &g in group_a_in {
-            if g < n_u32 && seen_a[g as usize] == 0 {
-                seen_a[g as usize] = 1;
-                group_a.push(g);
+        let (group_a, sorted_a) = dedup_group(group_a_in, n_u32);
+        let (group_b, sorted_b) = match group_b_in {
+            Some(b_in) => {
+                let (gb, sb) = dedup_group(b_in, n_u32);
+                (Some(gb), sb)
             }
-        }
-
-        let mut b_pos = Vec::new();
-        let mut has_overlap = false;
-        let group_b: Option<Vec<u32>> = group_b_in.map(|b_in| {
-            let mut pos = vec![u32::MAX; n];
-            let mut gb = Vec::with_capacity(b_in.len());
-            for &g in b_in {
-                if g < n_u32 && pos[g as usize] == u32::MAX {
-                    pos[g as usize] = gb.len() as u32;
-                    if seen_a[g as usize] != 0 { has_overlap = true; }
-                    gb.push(g);
-                }
-            }
-            if has_overlap { b_pos = pos; }
-            gb
-        });
+            None => (None, None),
+        };
 
         let is_empty = group_a.is_empty() || matches!(&group_b, Some(b) if b.is_empty());
+        let has_overlap = !is_empty
+            && group_b.as_deref().is_some_and(|gb| {
+                let sa = sorted_a.as_deref().unwrap_or(&group_a);
+                let sb = sorted_b.as_deref().unwrap_or(gb);
+                sorted_slices_overlap(sa, sb)
+            });
+        let b_pos = if has_overlap {
+            let mut bp = vec![B_POS_MASK; n];
+            if let Some(gb) = &group_b {
+                for (pos, &g) in gb.iter().enumerate() { bp[g as usize] = pos as u32; }
+            }
+            for &g in &group_a { bp[g as usize] |= IN_A_BIT; }
+            bp
+        } else {
+            Vec::new()
+        };
+
         let bvh = if is_empty {
             Bvh::build_indexed(&[])
         } else {
@@ -126,16 +166,19 @@ impl BroadPhaseCursor {
             for &g in &group_a { bounds.push(read_aabb(&aabbs, g as usize)); }
             Bvh::build_indexed(&bounds)
         };
-        let in_a = if has_overlap && !is_empty { seen_a } else { Vec::new() };
-        if is_empty { b_pos.clear(); }
         Self {
             aabbs_f64: aabbs, object_ids: obj_ids, group_a, group_b, bvh, margin, max_pairs,
             outer_idx: 0, hits: Vec::new(), hit_pos: 0, emitted_total: 0, done: is_empty,
-            in_a, b_pos,
+            b_pos,
         }
     }
 
     pub fn is_done(&self) -> bool { self.done }
+
+    #[cfg(test)]
+    pub(crate) fn dedup_table_capacities(&self) -> (usize, usize) {
+        (0, self.b_pos.capacity())
+    }
 
     /// Emit up to `page_limit` candidate pairs: `[start_ordinal, accepted, dropped, done_u32, a0, b0, ...]`.
     pub fn next_page_packed(&mut self, page_limit: usize) -> Vec<u32> {
@@ -179,9 +222,9 @@ impl BroadPhaseCursor {
             };
             if same_obj { continue; }
             if !self.b_pos.is_empty() {
-                let prev_b = self.b_pos[a_global as usize];
+                let prev_b = self.b_pos[a_global as usize] & B_POS_MASK;
                 if prev_b < (cur_outer as u32)
-                    && self.in_a[b_global as usize] != 0
+                    && (self.b_pos[b_global as usize] & IN_A_BIT) != 0
                     && read_aabb(&self.aabbs_f64, a_global as usize)
                         .inflate(self.margin)
                         .intersects(&read_aabb(&self.aabbs_f64, b_global as usize))

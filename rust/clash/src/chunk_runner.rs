@@ -73,6 +73,13 @@ impl ChunkWorker {
         let mut off = 1;
         let pos_r = take_u32_slice(ranges, &mut off, span);
         let idx_r = take_u32_slice(ranges, &mut off, span);
+        for pid in 0..count {
+            if read_range(pos_r, pid, positions.len()).is_none()
+                || read_range(idx_r, pid, indices.len()).is_none()
+            {
+                return Err("prototype range out of bounds");
+            }
+        }
         self.register_prototypes(positions, pos_r, indices, idx_r);
         Ok(())
     }
@@ -156,12 +163,11 @@ impl ChunkWorker {
                     r.bounds.max[0], r.bounds.max[1], r.bounds.max[2],
                 ]);
             }
-            for id in [a, b] {
-                if let Some(u) = remaining_uses.get_mut(id as usize) {
-                    *u -= 1;
-                    if *u == 0 { cache.remove(id); }
-                }
-                if a == b { break; }
+            remaining_uses[a as usize] -= 1;
+            if remaining_uses[a as usize] == 0 { cache.remove(a); }
+            if a != b {
+                remaining_uses[b as usize] -= 1;
+                if remaining_uses[b as usize] == 0 { cache.remove(b); }
             }
         }
         if let Some(m) = meta.get_mut(2) { *m = hit_count; }
@@ -179,12 +185,20 @@ impl ChunkWorker {
         let mut invalid_elements: u32 = 0;
         for &desc in elem_slots {
             let aabb = if (desc & INST_BIT) == 0 {
-                let (po, pl) = read_range(data.flat_pos_r, desc as usize, data.flat_pos.len());
-                let mut acc = Aabb::finite_acc();
-                for c in data.flat_pos[po..po + pl].chunks_exact(3) {
-                    acc.push([c[0] as f64, c[1] as f64, c[2] as f64]);
+                let s = desc as usize;
+                match (
+                    read_range(data.flat_pos_r, s, data.flat_pos.len()),
+                    read_range(data.flat_idx_r, s, data.flat_idx.len()),
+                ) {
+                    (Some((po, pl)), Some(_)) => {
+                        let mut acc = Aabb::finite_acc();
+                        for c in data.flat_pos[po..po + pl].chunks_exact(3) {
+                            acc.push([c[0] as f64, c[1] as f64, c[2] as f64]);
+                        }
+                        acc.finish()
+                    }
+                    _ => None,
                 }
-                acc.finish()
             } else {
                 self.exact_instanced_aabb(data, (desc & SLOT_MASK) as usize)
             };
@@ -200,10 +214,15 @@ impl ChunkWorker {
         (aabbs, valid, invalid_elements)
     }
 
+    fn proto_ranges(&self, pid: usize) -> Option<(usize, usize, usize, usize)> {
+        let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len())?;
+        let (io, il) = read_range(&self.proto_idx_ranges, pid, self.proto_idx.len())?;
+        Some((po, pl, io, il))
+    }
+
     fn exact_instanced_aabb(&self, data: &ChunkData<'_>, slot: usize) -> Option<Aabb> {
         let (pid, mat3, origin) = read_inst_params(data, slot)?;
-        if pid * 2 + 1 >= self.proto_pos_ranges.len() { return None; }
-        let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len());
+        let (po, pl, _, _) = self.proto_ranges(pid)?;
         let origin_is_zero = origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0;
         let mut acc = Aabb::finite_acc();
         for c in self.proto_pos[po..po + pl].chunks_exact(3) {
@@ -217,18 +236,25 @@ impl ChunkWorker {
         if cache.touch(id) { return; }
         let mesh = if (desc & INST_BIT) == 0 {
             let s = desc as usize;
-            let (po, pl) = read_range(data.flat_pos_r, s, data.flat_pos.len());
-            let (io, il) = read_range(data.flat_idx_r, s, data.flat_idx.len());
-            TriMesh::from_flat_f32(Rc::clone(&data.flat_pos), po, pl, Rc::clone(&data.flat_idx), io, il, &mut self.scratch)
+            match (
+                read_range(data.flat_pos_r, s, data.flat_pos.len()),
+                read_range(data.flat_idx_r, s, data.flat_idx.len()),
+            ) {
+                (Some((po, pl)), Some((io, il))) => TriMesh::from_flat_f32(
+                    Rc::clone(&data.flat_pos), po, pl, Rc::clone(&data.flat_idx), io, il, &mut self.scratch,
+                ),
+                _ => TriMesh::empty(),
+            }
         } else {
             let s = (desc & SLOT_MASK) as usize;
-            match read_inst_params(data, s) {
-                Some((pid, mat3, origin)) if pid * 2 + 1 < self.proto_pos_ranges.len() && pid * 2 + 1 < self.proto_idx_ranges.len() => {
-                    let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len());
-                    let (io, il) = read_range(&self.proto_idx_ranges, pid, self.proto_idx.len());
-                    TriMesh::from_instanced_f32(&self.proto_pos[po..po + pl], Rc::clone(&self.proto_idx), io, il, mat3, origin, &mut self.scratch)
-                }
-                _ => TriMesh::empty(),
+            match read_inst_params(data, s).and_then(|(pid, mat3, origin)| {
+                let (po, pl, io, il) = self.proto_ranges(pid)?;
+                Some((po, pl, io, il, mat3, origin))
+            }) {
+                Some((po, pl, io, il, mat3, origin)) => TriMesh::from_instanced_f32(
+                    &self.proto_pos[po..po + pl], Rc::clone(&self.proto_idx), io, il, mat3, origin, &mut self.scratch,
+                ),
+                None => TriMesh::empty(),
             }
         };
         cache.insert(id, mesh, pin);
@@ -242,9 +268,10 @@ fn filter_active_pairs(
     let pair_count = pair_a.len().min(pair_b.len()).min(orig_pair_idx.len());
     let mut active_pairs: Vec<u32> = Vec::with_capacity(pair_count * 3);
     let mut remaining_uses = vec![0u32; aabbs.len()];
-    for ((&a_u, &b_u), &ord) in pair_a.iter().zip(pair_b).zip(orig_pair_idx) {
+    for p in 0..pair_count {
+        let (a_u, b_u, ord) = (pair_a[p], pair_b[p], orig_pair_idx[p]);
         let (a, b) = (a_u as usize, b_u as usize);
-        if valid.get(a).copied().unwrap_or(0) == 0 || valid.get(b).copied().unwrap_or(0) == 0 {
+        if a >= valid.len() || b >= valid.len() || valid[a] == 0 || valid[b] == 0 {
             continue;
         }
         let (ab_a, ab_b) = (aabbs[a], aabbs[b]);
@@ -257,10 +284,10 @@ fn filter_active_pairs(
     (active_pairs, remaining_uses)
 }
 
-fn read_range(ranges: &[u32], slot: usize, max_len: usize) -> (usize, usize) {
-    let Some(&[off_u, len_u]) = ranges.get(slot * 2..slot * 2 + 2) else { return (0, 0); };
+fn read_range(ranges: &[u32], slot: usize, max_len: usize) -> Option<(usize, usize)> {
+    let &[off_u, len_u] = ranges.get(slot * 2..slot * 2 + 2)? else { return None; };
     let (off, len) = (off_u as usize, len_u as usize);
-    if off.checked_add(len).is_some_and(|end| end <= max_len) { (off, len) } else { (0, 0) }
+    off.checked_add(len).filter(|&end| end <= max_len).map(|_| (off, len))
 }
 
 fn read_inst_params(data: &ChunkData<'_>, slot: usize) -> Option<(usize, [f32; 9], [f64; 3])> {

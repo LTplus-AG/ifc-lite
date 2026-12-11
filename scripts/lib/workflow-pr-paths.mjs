@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// A workflow's `on.pull_request` path trigger, split out of ci-path-coverage.mjs
-// (module-size budget). Used by check-ci-path-coverage and check-sdk-canary-coverage.
+// Reads a workflow's `on.pull_request` paths / paths-ignore trigger.
 
 /**
  * `on.pull_request.paths` for a workflow, or `null` when it has none (= all
@@ -13,8 +12,8 @@
  * FAILS CLOSED ON SHAPES IT DOES NOT PARSE. `null` here means "this workflow
  * triggers on everything", which is the widest possible coverage claim -- so a
  * `paths:` block quietly parsed as absent is not a degraded answer, it is the
- * opposite answer, and it hides exactly the uncovered gate input this module
- * exists to find. Two shapes therefore throw rather than return:
+ * opposite answer, and it hides exactly the uncovered gate input the coverage
+ * checks exist to find. Two shapes therefore throw rather than return:
  *
  *   - an INLINE list (`paths: ['rust/**']`). The block-scalar matcher requires
  *     an empty tail after the colon, so an inline list fell through to the

@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expect, test } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { startViewerDevServer } from './viewer-dev-server.js';
 import { reflectionShader } from '../../packages/renderer/src/raster-reflections.js';
 
-test('reflections reject first-step occluders and disappear on hide (#13207)', async ({ page }) => {
+test('reflection rays reject first-step occluders and miss empty depth (#13207)', async ({ page }) => {
   await page.goto('/');
   const frames = await page.evaluate(async (shaders) => {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -99,5 +101,26 @@ test('reflections reject first-step occluders and disappear on hide (#13207)', a
     expect.soft(frame.centre[0], `${frame.samples}× ${frame.scenario}`).toBe(expected);
     expect(frame.centre.slice(1)).toEqual([0, 0, 255]);
     expect(frame.sky).toEqual([0, 0, 0, 255]);
+  }
+});
+
+test('hiding a wall clears its reflection through glass on the first TAA frame (#13207)', async ({ page }, info) => {
+  const server = await startViewerDevServer('raster-reflections', { scanViewerEntries: false });
+  try {
+    await page.goto(new URL('/oauth/autodesk/callback', server.url).href);
+    const url = `/@fs/${fileURLToPath(new URL('./raster-reflections.gpu.ts', import.meta.url))}`;
+    const report = await page.evaluate(async path => {
+      const witness: typeof import('./raster-reflections.gpu.js') = await import(path);
+      return witness.reflectionHide();
+    }, url);
+    await info.attach('reflection-hide', { body: JSON.stringify(report), contentType: 'application/json' });
+    expect(report.error).toBeUndefined();
+    expect(report.accumulated).toBe(true);
+    expect(report.reusedAfterHide).toBe(false);
+    expect(report.wall).toBeGreaterThan(100);
+    expect(report.reflected).toBeGreaterThan(100);
+    expect(report.stale).toBe(0);
+  } finally {
+    await server.close();
   }
 });

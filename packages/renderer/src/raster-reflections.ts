@@ -6,7 +6,8 @@ import { MathUtils } from './math.js';
 import type { Mat4 } from './types.js';
 
 /** Single-bounce screen-space reflection in the jittered, linear HDR frame.
- * Reverse-Z depth supplies geometric normals; there is no material G-buffer.
+ * Reverse-Z depth supplies geometric normals. Scene colour includes blended
+ * glass, which may leave the underlying surface depth unchanged.
  * Rays that miss keep the existing environment lighting. */
 export function reflectionShader(samples: number): string {
   return `

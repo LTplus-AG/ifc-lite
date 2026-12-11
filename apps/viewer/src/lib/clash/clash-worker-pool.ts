@@ -238,27 +238,24 @@ export function schedulePageChunks<T>(
   run: (chunkIdx: number, workerIdx: number, packed: T) => Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
+  const abortErr = () => new DOMException('Clash run aborted', 'AbortError');
+  if (signal?.aborted || budget.isDisposed()) return Promise.reject(abortErr());
   if (chunks.length === 0) return Promise.resolve();
   let nextChunkIdx = 0, inFlight = 0, oversizedInFlight = false, packBusy = false, repumpRequested = false;
   const idleWorkers = Array.from({ length: budget.workerCount }, (_, i) => i);
   const pageAbort = new AbortController();
-  const forwardAbort = () => pageAbort.abort();
-  if (signal?.aborted) pageAbort.abort();
-  else signal?.addEventListener('abort', forwardAbort, { once: true });
 
   return new Promise<void>((resolvePage, rejectPage) => {
     let settled = false;
+    const forwardAbort = () => settle(true, abortErr());
     const settle = (failed: boolean, err?: unknown) => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', forwardAbort);
-      if (failed) {
-        pageAbort.abort();
-        rejectPage(err instanceof Error ? err : new Error(String(err)));
-      } else {
-        resolvePage();
-      }
+      if (failed) { pageAbort.abort(); rejectPage(err instanceof Error ? err : new Error(String(err))); }
+      else resolvePage();
     };
+    signal?.addEventListener('abort', forwardAbort, { once: true });
 
     const pump = async () => {
       if (packBusy) { repumpRequested = true; return; }
@@ -266,11 +263,8 @@ export function schedulePageChunks<T>(
       repumpRequested = false;
       try {
         while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
-          if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed()) {
-            settle(true, new DOMException('Clash run aborted', 'AbortError')); return;
-          }
-          const chunkIdx = nextChunkIdx;
-          const spec = chunks[chunkIdx];
+          if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed()) { settle(true, abortErr()); return; }
+          const chunkIdx = nextChunkIdx, spec = chunks[chunkIdx];
           if (oversizedInFlight || (spec.oversized && inFlight > 0) || !budget.canAdmit(spec.estimatedBytes)) break;
 
           let pickPos = 0;
@@ -291,8 +285,7 @@ export function schedulePageChunks<T>(
           let packed: T;
           try { packed = await pack(chunkIdx, pageAbort.signal); } catch (err) { releaseSlot(); settle(true, err); return; }
           if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed() || settled) {
-            releasePacked(packed); releaseSlot();
-            settle(true, new DOMException('Clash run aborted', 'AbortError')); return;
+            releasePacked(packed); releaseSlot(); settle(true, abortErr()); return;
           }
 
           (async () => {
@@ -300,7 +293,8 @@ export function schedulePageChunks<T>(
             catch (err) { releasePacked(packed); settle(true, err); return; }
             finally { releaseSlot(); }
             if (!settled) {
-              if (nextChunkIdx >= chunks.length && inFlight === 0) settle(false);
+              if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed()) settle(true, abortErr());
+              else if (nextChunkIdx >= chunks.length && inFlight === 0) settle(false);
               else void pump();
             }
           })();

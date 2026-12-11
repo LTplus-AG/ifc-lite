@@ -94,6 +94,15 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
     assert.equal(packAborted, true);
     await assert.rejects(() => schedulePageChunks(twoChunks.slice(0, 1), new ClashWorkerPool(1), false, async () => 0, () => {}, () => Promise.reject(undefined)), /undefined/);
     await assert.rejects(() => schedulePageChunks(twoChunks.slice(0, 1), new ClashWorkerPool(1), false, () => Promise.reject(undefined), () => {}, async () => {}), /undefined/);
+    // Aborting signal or disposing pool while the final `run` is pending rejects with AbortError even if `run` resolves afterward.
+    const abortAc = new AbortController(); let resolveLateRun!: () => void;
+    const lateAbortP = schedulePageChunks(twoChunks.slice(0, 1), new ClashWorkerPool(1), false, async () => 0, () => {}, () => new Promise<void>((r) => { resolveLateRun = r; }), abortAc.signal);
+    await tick(); abortAc.abort(); resolveLateRun();
+    await assert.rejects(() => lateAbortP, { name: 'AbortError' });
+    const dispPool = new ClashWorkerPool(1); let resolveDispRun!: () => void;
+    const dispAbortP = schedulePageChunks(twoChunks.slice(0, 1), dispPool, false, async () => 0, () => {}, () => new Promise<void>((r) => { resolveDispRun = r; }));
+    await tick(); dispPool.dispose(); resolveDispRun();
+    await assert.rejects(() => dispAbortP, { name: 'AbortError' });
 
     // >4B finite maxCandidatePairs passes u32::MAX to Rust and enforces the exact JS cap per page without premature 4.29B truncation.
     assert.deepEqual(resolveRuleCap(5_000_000_000), { ruleCap: 5_000_000_000, maxPairsU32: 0xffff_ffff });

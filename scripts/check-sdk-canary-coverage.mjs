@@ -75,11 +75,12 @@ function ignoreReaches(glob, rel) {
 
 /**
  * Globs match FILE paths, and any file in a package can break the canary. Probe
- * a deep path no filter would list by name: only a glob covering the whole
- * subtree (`packages/**`, `packages/<pkg>/**`) matches it. `packages/*`, or a
- * list of named files, does not.
+ * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
+ * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
+ * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
  */
-const coversSubtree = (rel, globs) => matchesAny(`${rel}/__coverage_probe__/a/b/probe.__any__`, globs);
+const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
+const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -164,11 +165,13 @@ function main() {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
   const gating = gatingFilters(job.text, JOB);
+  // Every filter reference in the job's if:, with its comparison. gatingFilters
+  // reads only `== 'true'` and drops negated terms, so anything else naming a
+  // filter (bare truthy, == 'false', != 'true', fromJSON) must not pass silently.
+  const refs = [...(jobCondition(job.text, JOB) ?? '').matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)(\s*==\s*'true')?/g)]
+    .filter((m) => filters.has(m[1])).map((m) => ({ name: m[1], positive: m[2] !== undefined }));
   if (gating === null) {
-    // gatingFilters reads only `== 'true'` / `!= 'true'`; another form naming a
-    // filter (bare truthy, == 'false', fromJSON) also comes back null. Refuse it.
-    const named = new Set([...(jobCondition(job.text, JOB) ?? '').matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => filters.has(n)));
-    if (named.size > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...named].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
+    if (refs.length > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...new Set(refs.map((r) => r.name))].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
@@ -176,6 +179,8 @@ function main() {
   // gatingFilters drops the operators: ANDed filters gate on their intersection,
   // which a union of globs would overstate. One filter is all this gate proves.
   if (gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on more than one filter (${gating.join(', ')}); this gate checks a single filter.`);
+  const extra = refs.filter((r) => !(r.positive && r.name === gating[0]));
+  if (extra.length > 0) fail(`${WORKFLOW}:${JOB}'s if: also tests filter(s) ${[...new Set(extra.map((r) => r.name))].join(', ')} beyond \`${gating[0]} == 'true'\`; a negated or other term can exclude canary changes, and this gate proves one positive filter only.`);
   const paths = gating.flatMap((name) => filters.get(name) ?? fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`));
 
   // The mechanical diff: the filter must match files in every closure package.

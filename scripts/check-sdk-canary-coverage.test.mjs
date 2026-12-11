@@ -341,3 +341,23 @@ test('a filter naming only some files in a package fails (any file can break the
     assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
   });
 });
+
+test('a fixed-depth * chain that matches a deep path but not package.json fails', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/*/*/**']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});
+
+test('a positive filter ANDed with a negated filter term fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other != 'true'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /also tests filter\(s\) other beyond `sdk_canary == 'true'`/);
+  });
+});

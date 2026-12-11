@@ -158,16 +158,21 @@ describe('decodeParquetGeometry against the resolved parquet-wasm', () => {
     expect(mesh.color).toEqual([0.25, 0.5, 0.75, 1]);
   });
 
-  it('adapts Arrow IPC tables through readFlatTables into minimal ArrowTableLike views', async () => {
+  it('returns unmodified apache-arrow Table instances from readFlatTables with numRows and vectors intact', async () => {
     const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(oneTriangleGeometry());
 
-    expect(Object.keys(meshArrow)).toEqual(['getChild']);
-    expect(Object.keys(vertexArrow)).toEqual(['getChild']);
-    expect(Object.keys(indexArrow)).toEqual(['getChild']);
+    expect(meshArrow).toBeInstanceOf(arrow.Table);
+    expect(vertexArrow).toBeInstanceOf(arrow.Table);
+    expect(indexArrow).toBeInstanceOf(arrow.Table);
+
+    expect((meshArrow as { numRows?: number }).numRows).toBe(1);
+    expect((vertexArrow as { numRows?: number }).numRows).toBe(3);
+    expect((indexArrow as { numRows?: number }).numRows).toBe(1);
+    expect((meshArrow as { schema?: { fields?: unknown[] } }).schema?.fields?.length).toBeGreaterThan(0);
 
     const expressIds = meshArrow.getChild('express_id');
     expect(expressIds).not.toBeNull();
-    expect(Object.keys(expressIds!)).toEqual(['toArray', 'get']);
+    expect((expressIds as { length?: number }).length).toBe(1);
     expect(Array.from(expressIds!.toArray())).toEqual([42]);
     expect(expressIds!.get(0)).toBe(42);
     expect(meshArrow.getChild('nonexistent_column')).toBeNull();

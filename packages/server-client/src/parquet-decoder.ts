@@ -17,6 +17,7 @@ import {
   type ArrowTableLike,
 } from './parquet-tables.js';
 import { buildSharedShapesFromTables, type SharedShapeGeometry } from './parquet-shared-shapes.js';
+import { decodeParquetSectionToArrowTable } from './parquet-arrow-ipc.js';
 
 // Ambient types in vendor-types.d.ts cover the apache-arrow APIs used here.
 // parquet-wasm ships its own types, one set per build.
@@ -104,21 +105,6 @@ export async function decodeParquetGeometryShapes(data: ArrayBuffer, options?: M
   return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, true, options);
 }
 
-function toArrowTableLike(
-  table: { getChild(name: string): { toArray(): unknown; get(index: number): unknown } | null },
-): ArrowTableLike {
-  return {
-    getChild(name: string) {
-      const col = table.getChild(name);
-      if (!col) return null;
-      return {
-        toArray: () => col.toArray() as ArrayLike<number>,
-        get: (index: number) => col.get(index),
-      };
-    },
-  };
-}
-
 /** The three tables of one flat geometry blob, as Arrow tables. */
 export interface FlatTables {
   meshArrow: ArrowTableLike;
@@ -156,18 +142,13 @@ export async function readFlatTables(data: ArrayBuffer): Promise<FlatTables> {
   offset += 4;
   const indexParquetData = new Uint8Array(data, offset, indexParquetLen);
 
-  // Parse Parquet tables
-  const meshTable = parquet.readParquet(meshParquetData);
-  const vertexTable = parquet.readParquet(vertexParquetData);
-  const indexTable = parquet.readParquet(indexParquetData);
-
-  // Convert to Arrow tables for easier access. Ambient types in
-  // `vendor-types.d.ts` cover `tableFromIPC` and `Table`.
+  // Convert Parquet sections into unmodified Arrow tables (`vendor-types.d.ts`
+  // covers `tableFromIPC` and `Table`).
   const arrow = await import('apache-arrow');
 
-  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
-  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
-  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
+  const meshArrow = decodeParquetSectionToArrowTable(parquet, arrow, meshParquetData);
+  const vertexArrow = decodeParquetSectionToArrowTable(parquet, arrow, vertexParquetData);
+  const indexArrow = decodeParquetSectionToArrowTable(parquet, arrow, indexParquetData);
   return { meshArrow, vertexArrow, indexArrow };
 }
 
@@ -260,19 +241,12 @@ export async function decodeOptimizedParquetGeometry(
   offset += vertexLen;
   const indexData = new Uint8Array(data, offset, indexLen);
 
-  // Parse Parquet tables
-  const instanceTable = parquet.readParquet(instanceData);
-  const meshTable = parquet.readParquet(meshData);
-  const materialTable = parquet.readParquet(materialData);
-  const vertexTable = parquet.readParquet(vertexData);
-  const indexTable = parquet.readParquet(indexData);
-
-  // Convert to Arrow
-  const instanceArrow = toArrowTableLike(arrow.tableFromIPC(instanceTable.intoIPCStream()));
-  const meshArrow = toArrowTableLike(arrow.tableFromIPC(meshTable.intoIPCStream()));
-  const materialArrow = toArrowTableLike(arrow.tableFromIPC(materialTable.intoIPCStream()));
-  const vertexArrow = toArrowTableLike(arrow.tableFromIPC(vertexTable.intoIPCStream()));
-  const indexArrow = toArrowTableLike(arrow.tableFromIPC(indexTable.intoIPCStream()));
+  // Convert Parquet sections into unmodified Arrow tables
+  const instanceArrow = decodeParquetSectionToArrowTable(parquet, arrow, instanceData);
+  const meshArrow = decodeParquetSectionToArrowTable(parquet, arrow, meshData);
+  const materialArrow = decodeParquetSectionToArrowTable(parquet, arrow, materialData);
+  const vertexArrow = decodeParquetSectionToArrowTable(parquet, arrow, vertexData);
+  const indexArrow = decodeParquetSectionToArrowTable(parquet, arrow, indexData);
 
   // As above: the column contract lives in `parquet-tables.ts`.
   return buildMeshesFromOptimizedTables({

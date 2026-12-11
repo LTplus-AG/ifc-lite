@@ -120,6 +120,24 @@ describe('ensureSparseClosure', () => {
     expect([...installed]).toEqual([[1, '#1=A(#2,#3);'], [2, '#2=B();'], [3, '#3=C();']]);
     expect(stats.reads).toBe(3);
   });
+
+  it('stops a bounded install at the first record that would exceed the allowance, mid-expansion (#13010)', () => {
+    const text = '#1=A(#2,#3,#4);#2=B();#3=CCCCCCCCCCCCCC();#4=D();';
+    const buffer = new SharedArrayBuffer(text.length);
+    new Uint8Array(buffer).set(new TextEncoder().encode(text));
+    const index = indexOf([[1, 0, 15], [2, 15, 7], [3, 22, 20], [4, 42, 7]]);
+    const { api, installed } = fakeArena({ 1: [2, 3, 4] });
+    const stats = newStats();
+
+    // 15 + 7 fit 30 bytes; #3 (20 B) would not, so it and #4 behind it stay uninstalled.
+    ensureSparseClosure(api, sabByteSource(buffer), index, Uint32Array.from([1]), stats, undefined, undefined, 30);
+    expect([...installed.keys()]).toEqual([1, 2]);
+    expect(stats.bytesRead).toBe(22);
+
+    const unbounded = fakeArena({ 1: [2, 3, 4] });
+    ensureSparseClosure(unbounded.api, sabByteSource(buffer), index, Uint32Array.from([1]), newStats());
+    expect([...unbounded.installed.keys()]).toEqual([1, 2, 3, 4]);
+  });
 });
 
 describe('installChunk', () => {
@@ -283,5 +301,12 @@ describe('out-of-core perf flags', () => {
     expect(perfFlags.readOutOfCoreFlag()).toBe(false);
     g.__IFC_LITE_OOC = 1;
     expect(perfFlags.readOutOfCoreFlag()).toBe(true);
+  });
+
+  it('readOutOfCoreOptOut is true only for an explicit off, never for an unset flag', () => {
+    expect(perfFlags.readOutOfCoreOptOut()).toBe(false);
+    for (const off of [0, '0', false, 'false']) { g.__IFC_LITE_OOC = off; expect(perfFlags.readOutOfCoreOptOut()).toBe(true); }
+    g.__IFC_LITE_OOC = 1;
+    expect(perfFlags.readOutOfCoreOptOut()).toBe(false);
   });
 });

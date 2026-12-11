@@ -44,7 +44,7 @@ export function scanOutlineDxfLayers(outline: ScanOutlineLayer | null | undefine
 
 /**
  * Trace `planeXY` (flat anchor-relative `[x0, y0, …]`) and restore drawing space.
- * The wasm module must be initialised (`ensureWasm` from `@/lib/wasm/ensure-wasm`).
+ * The wasm module must be initialised (`ensureViewerWasmExtras` from `@/lib/wasm/ensure-wasm`).
  * Throws on invalid options, never on degenerate input (that gives zero rings).
  */
 export function traceScanOutlineLayer(

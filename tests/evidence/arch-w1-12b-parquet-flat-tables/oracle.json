@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Wrap the decoded Arrow Table in a getChild-only shim in decodeParquetSectionToArrowTable so parquet-decoder.entry.test.ts detects stripped Arrow Table instances and missing numRows.",
+  "key": "packages/server-client/src/parquet-arrow-ipc.ts",
+  "mutation": "tests/evidence/arch-w1-12b-parquet-flat-tables/mutation.oracle.patch",
+  "test": "packages/server-client/src/parquet-decoder.entry.test.ts"
+}

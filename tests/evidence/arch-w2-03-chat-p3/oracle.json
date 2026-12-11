@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skipping rollbackAssistantTurnIfNeeded() in chatTurnController.ts abort handling must fail the stop and boundary rollback assertions in ChatPanel.shared-lifecycle.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/chat/chatTurnController.ts",
+  "mutation": "tests/evidence/arch-w2-03-chat-p3/mutation.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ChatPanel.shared-lifecycle.test.tsx"
+}

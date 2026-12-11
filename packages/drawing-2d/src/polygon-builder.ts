@@ -12,7 +12,7 @@
  * - Floating point tolerance for vertex matching
  */
 
-import type { Point2D, Polygon2D, CutSegment, DrawingPolygon, EntityKey } from './types.js';
+import type { Point2D, CutSegment, DrawingPolygon, EntityKey } from './types.js';
 import { makeEntityKey } from './types.js';
 import type { OpenSurfaceIndex } from './open-surface.js';
 import { findOpenChainSegments } from './open-chains.js';
@@ -20,7 +20,6 @@ import { layerKey, layerStamp } from './cut-layer.js';
 import {
   EPSILON,
   point2DDistance,
-  point2DEquals,
   polygonSignedArea,
   ensureCCW,
   ensureCW,

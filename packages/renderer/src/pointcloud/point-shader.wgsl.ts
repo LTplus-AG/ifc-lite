@@ -25,7 +25,10 @@
 import { relativeToEyeWgsl } from '../shaders/relative-to-eye.wgsl.js';
 import { extraClipWgsl } from '../extra-clip-planes.js';
 
+import { colorTransferWgsl } from '../shaders/color-transfer.wgsl.js';
+
 export const pointShaderSource = `
+    ${colorTransferWgsl}
     ${relativeToEyeWgsl}
     ${extraClipWgsl}
     struct PointUniforms {
@@ -303,6 +306,9 @@ export const pointShaderSource = `
 
       var output: FragmentOutput;
       output.color = input.color;
+      if (rasterSceneLinear) {
+        output.color = vec4f(srgbToLinear(input.color.rgb), input.color.a);
+      }
       // Prefer the asset-level expressId from the uniform when it's set
       // (federation needs to relabel post-stream, so we can't rely on
       // the per-vertex attribute that was baked at upload time).

@@ -25,6 +25,7 @@ installPointCloudSupport({
 });
 
 export * from './renderer.js';
+export { projectRasterDiffuseIrradiance, type RasterDiffuseIrradiance } from './raster-irradiance.js';
 export { PointCloudRenderer };
 export { PointRenderPipeline } from './pointcloud/point-pipeline.js';
 export { computeDeviationStatistics, computeDeviationStatisticsAsync, countWithinToleranceAsync, deviationHistogramAsync, summarizeDeviationAssetsAsync } from './deviation/deviation-statistics.js';

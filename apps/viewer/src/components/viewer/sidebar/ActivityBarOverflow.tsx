@@ -12,7 +12,7 @@
  */
 
 import { Fragment } from 'react';
-import { LayoutGrid } from 'lucide-react';
+import { LayoutGrid, SlidersHorizontal } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
@@ -73,6 +73,7 @@ export function ActivityBarOverflow({
   onSelect,
   waiting = [],
   altKeys,
+  onCustomize,
 }: {
   ids: readonly WorkspacePanelId[];
   locationOf: (id: WorkspacePanelId) => PanelLocation;
@@ -80,6 +81,7 @@ export function ActivityBarOverflow({
   /** Panels here because no model is loaded yet (`foldModelPanels`), marked as such. */
   waiting?: readonly WorkspacePanelId[];
   altKeys?: ReadonlyMap<WorkspacePanelId, string>;
+  onCustomize?: () => void;
 }) {
   const { t } = useTranslation();
   const anyOpen = ids.some((id) => locationOf(id) !== 'closed');
@@ -204,6 +206,15 @@ export function ActivityBarOverflow({
           </div>
         ) : (
           renderGroupColumn(runs)
+        )}
+        {onCustomize && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onCustomize} className="h-7 gap-2 px-2 py-1 text-xs">
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span>{t('shellChrome.activityBar.customizePanelsMenuItem')}</span>
+            </DropdownMenuItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

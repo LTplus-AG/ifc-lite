@@ -3,5 +3,5 @@
   "why": "Treating a lofted hole as an outer ring reverses its side-wall normals, which must point into the void as in uniform extrusion.",
   "key": "rust/geometry/src/extrusion_loft.rs",
   "mutation": "tests/evidence/arch-w1-03c1-extrusion-loft/hole-winding.oracle.patch",
-  "test": "rust/geometry/src/extrusion_tests.rs"
+  "test": "rust/geometry/tests/lofted_hole_winding.rs"
 }

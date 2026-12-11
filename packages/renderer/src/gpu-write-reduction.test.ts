@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
 import { Scene } from './scene.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import { uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
@@ -651,7 +652,7 @@ describe('GPU write reduction pipeline', () => {
     }
   });
 
-  it('preserves zero normals via sentinel on f32 batches and keeps f32 snapshot capture exact', () => {
+  it('preserves zero normals via sentinel on f32 batches', () => {
     const mock = createComputeMockDevice();
     const m = makeBox(21, 0);
     m.normals = new Float32Array(0);
@@ -662,26 +663,40 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(rawF32, 'f32 batch uploads 16B compact vertices');
     const u32 = new Uint32Array(rawF32.data.buffer, rawF32.data.byteOffset, rawF32.bytes / 4);
     assert.equal(u32[3], 0xffffffff, 'missing normal encodes as zero-normal sentinel, not +Z');
+  });
 
-    // Snapshot capture (onMerged) on an f32 batch uses CPU upload so captured bytes match GPU bit-for-bit.
-    const refMerged = mergeGeometry([m], [0, 0, 0]);
-    const refBytes = new Uint8Array(refMerged.vertexData.buffer, refMerged.vertexData.byteOffset, refMerged.vertexData.byteLength);
+  it('compresses f32 uploads during capture and reopens the lossless CPU vertices (#13313)', async () => {
+    const mock = createComputeMockDevice();
+    const mesh = makeBox(21, 3);
+    mesh.normals.set([0.36, -0.48, 0.8]); // A unit normal that oct16 cannot represent exactly.
+    const scene = new Scene();
+    const captured: SceneSnapshot[] = [];
+    scene.captureNextFinalize(snapshot => captured.push(snapshot));
+    scene.queueMeshes([mesh]);
+    scene.flushPending(mock.device, fakePipeline, 0);
+    await scene.finalizeStreamingAsync(mock.device, fakePipeline);
+
+    assert.equal(captured.length, 1);
+    const snapshot = decodeSceneSnapshot(await encodeSceneSnapshot(captured[0]!).arrayBuffer());
+    assert.ok(snapshot);
+    const [batch] = snapshot.batches;
+    assert.ok(batch?.origin);
+    const source = mergeGeometry([mesh], batch.origin);
+    const bytes = new Uint8Array(source.vertexData.buffer, source.vertexData.byteOffset, source.vertexData.byteLength);
+    assert.deepEqual(batch.vertexData, bytes, 'capture preserves the original normals and entity lanes');
+    assert.deepEqual(batch.indices, source.indices);
+    assert.ok(mock.dispatches.some(d => d.pass === 'vert-expand-f32-pass'), 'capture still uses oct16 expansion');
+    assert.ok(!mock.writes.some(w => w.buffer.usage & GPUBufferUsage.VERTEX), 'no duplicate direct vertex upload');
+
     mock.resetCounters();
-    const captured: Uint8Array[] = [];
-    const snapBatch = createSceneBatch([m], GREY, mock.device, fakePipeline, {
-      id: 2, colorKey: 'f32-snap', origin: [0, 0, 0], quantized: 'off', lod: false,
-      onMerged: (bytes) => {
-        const view = bytes.vertexData;
-        captured.push(new Uint8Array(view instanceof ArrayBuffer ? view : view.buffer, view instanceof ArrayBuffer ? 0 : view.byteOffset, view.byteLength));
-      },
-    }, 'f32-snap');
-    assert.equal(captured.length, 1, 'captures snapshot vertex payload');
-    assert.equal(captured[0]!.byteLength, 24 * 28);
-    const vbWrite = mock.writes.find((w) => w.buffer === (snapBatch.vertexBuffer as unknown));
-    assert.ok(vbWrite, 'uploads f32 vertex buffer directly from CPU');
-    assert.deepEqual(captured[0], refBytes, 'captured snapshot vertex bytes must equal independent mergeGeometry reference');
-    assert.deepEqual(vbWrite.data, refBytes, 'GPU vertex buffer bytes must equal independent mergeGeometry reference');
-    assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-f32-pass'), 'skips oct16 lossy f32 normal expand when capturing snapshot');
+    const reopen = new Scene(undefined, () => true);
+    const adoption = reopen.adoptSceneSnapshot(snapshot, mock.device, fakePipeline);
+    assert.ok(adoption && reopen.commitDirectSnapshot(adoption));
+    const [drawn] = reopen.getBatchedMeshes();
+    assert.ok(drawn);
+    assert.deepEqual(mock.writes.find(w => Object.is(w.buffer, drawn.vertexBuffer))?.data, bytes);
+    assert.deepEqual(drawn.origin, batch.origin);
+    assert.equal(drawn.indexCount, source.indices.length);
   });
 
   it('retires failed template buffers until after submit and rolls back keyed grow if submit fails', () => {

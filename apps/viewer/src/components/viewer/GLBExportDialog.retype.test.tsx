@@ -41,6 +41,9 @@ it('#10119 visible-only GLB hides a mesh retyped to IfcSpace and keeps one retyp
   editor.setEntityType(2, 'IfcSpace');
   let exported: MeshData[] | undefined;
   mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
   mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
   mock.method(GeometryProcessor.prototype, 'exportGlbFromMeshes', (meshes: MeshData[]) => { exported = meshes; return new Uint8Array([1]); });
   const button = (label: string) => {

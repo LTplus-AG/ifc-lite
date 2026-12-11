@@ -22,6 +22,7 @@ import {
   type GeometryMode,
 } from '../constants.js';
 import type { TessellationQuality } from '@ifc-lite/geometry';
+import { safeStorageSet } from '@/utils/safeStorage';
 
 /**
  * Which load-time geometry input armed the reload prompt, so the banner names
@@ -101,13 +102,8 @@ export function createGeometryLoadSettings(
     setMergeLayers: (next) => {
       if (get().mergeLayers === next) return;
       // Persist eagerly so the next page-load picks the same value up through
-      // `getInitialMergeLayers` (constants.ts). Wrap in try/catch - Safari
-      // private mode / locked storage throws.
-      try {
-        localStorage.setItem(MERGE_LAYERS_STORAGE_KEY, String(next));
-      } catch {
-        /* storage unavailable - accept the in-memory toggle silently */
-      }
+      // `getInitialMergeLayers` (constants.ts).
+      safeStorageSet(MERGE_LAYERS_STORAGE_KEY, String(next));
       // Only ask the user to reload if a model is currently in scope. Toggling
       // on an empty viewer simply changes the future load with no visible
       // effect.

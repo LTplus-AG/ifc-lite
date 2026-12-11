@@ -56,10 +56,20 @@ export function registerSidebarExclusivity(store: StoreApi<ViewerState>): void {
 
 /** Hiding the Hierarchy rail entry also collapses its left slot (#1267). */
 export function registerHierarchyLeftSync(store: StoreApi<ViewerState>): void {
+  let pendingDesktopReopen = false;
   store.subscribe((state, prev) => {
     const wasHidden = prev.sidebarHiddenIds.includes('hierarchy');
     const isHidden = state.sidebarHiddenIds.includes('hierarchy');
-    if (isHidden !== wasHidden) state.setLeftPanelCollapsed(isHidden);
+    if (isHidden !== wasHidden) {
+      pendingDesktopReopen = !isHidden && state.isMobile && state.leftPanelCollapsed;
+      if (isHidden || !state.isMobile) state.setLeftPanelCollapsed(isHidden);
+      return;
+    }
+    if (!state.leftPanelCollapsed) pendingDesktopReopen = false;
+    else if (prev.isMobile && !state.isMobile && pendingDesktopReopen && !isHidden) {
+      pendingDesktopReopen = false;
+      state.setLeftPanelCollapsed(false);
+    }
   });
 }
 

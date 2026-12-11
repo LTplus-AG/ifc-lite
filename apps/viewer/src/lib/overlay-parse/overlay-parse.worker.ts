@@ -26,6 +26,7 @@
  */
 
 import type { GeometryProcessor, RtcFrame } from '@ifc-lite/geometry';
+import { isDedicatedWorkerScope, postWorkerMessage } from '../../workers/workerScope.js';
 import { sourceBytesFromTransferable, type IfcSourceTransfer } from '@ifc-lite/parser';
 import { buildParseReply, buildProfilesReply, buildSymbolicReply } from './reply.js';
 import {
@@ -211,14 +212,14 @@ export async function handle(event: MessageEvent<OverlayParseRequest>): Promise<
       : kind === 'profiles'
         ? buildProfilesReply(id, runProfilesParse(processor, source))
         : buildParseReply(id, runLineParse(processor, kind, source, frame));
-    (self as unknown as Worker).postMessage(reply, transfer);
+    postWorkerMessage(reply, transfer);
   } catch (error) {
     const reply: OverlayParseResponse = {
       id,
       ok: false,
       error: error instanceof Error ? error.message : String(error),
     };
-    (self as unknown as Worker).postMessage(reply);
+    postWorkerMessage(reply);
   } finally {
     // Frees the wasm-bindgen handle. The linear memory itself only goes
     // back to the OS when this worker is terminated, which the client does
@@ -233,15 +234,11 @@ export async function handle(event: MessageEvent<OverlayParseRequest>): Promise<
  * this module importable from a test (Node has no `self`) and off `window` if
  * it is ever pulled into a main-thread chunk.
  */
-const isWorkerScope =
-  typeof self !== 'undefined' &&
-  typeof (globalThis as { window?: unknown }).window === 'undefined' &&
-  typeof (self as unknown as Worker).postMessage === 'function';
-
-if (isWorkerScope) {
+if (isDedicatedWorkerScope()) {
   self.onmessage = (event: MessageEvent<OverlayParseRequest>) => {
-    // `handle` never rejects (it posts an error reply instead), but chain
-    // defensively so one bad job cannot poison the queue for later ones.
-    queue = queue.then(() => handle(event)).catch(() => undefined);
+    // Keep the queue usable if replying or releasing a WASM handle throws.
+    queue = queue.then(() => handle(event)).catch((error) => {
+      console.error('[overlay-parse worker] Failed to finish request:', error);
+    });
   };
 }

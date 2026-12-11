@@ -28,7 +28,9 @@
  * them again.
  */
 
+import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope.js';
 import init, * as IfcWasm from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
 import {
   splitElementByZones,
   SPLIT_SUM_TOLERANCE_REL,
@@ -123,33 +125,27 @@ function transferables(outcomes: ZoneSplitOutcome[]): Transferable[] {
  * is ever pulled into a main-thread chunk. Same guard, for the same reasons, as
  * `overlay-parse.worker.ts`.
  */
-const isWorkerScope =
-  typeof self !== 'undefined' &&
-  typeof (globalThis as { window?: unknown }).window === 'undefined' &&
-  typeof (self as unknown as Worker).postMessage === 'function';
-
-if (isWorkerScope) {
+if (isDedicatedWorkerScope()) {
   self.onmessage = async (event: MessageEvent<ZoneSplitWorkerRequest>) => {
     const request = event.data;
     if (!request || request.type !== 'split') return;
     try {
       // The wasm module has to be compiled in THIS realm: a worker shares no
       // instance with the main thread's.
-      await init();
-      const split = (IfcWasm as unknown as { splitMeshByZones?: SplitMeshByZonesFn }).splitMeshByZones;
-      if (!split) throw new Error('this wasm build has no splitMeshByZones');
+      await Promise.all([init(), ensureWasmExtras()]);
+      const rawSplit: unknown = Reflect.get(IfcWasm, 'splitMeshByZones');
+      if (typeof rawSplit !== 'function') throw new Error('this wasm build has no splitMeshByZones');
+      const split = rawSplit as SplitMeshByZonesFn;
 
       const outcomes = runZoneSplitBatch(split, request, (done, total) => {
-        (self as unknown as Worker).postMessage(
-          { type: 'progress', id: request.id, done, total } satisfies ZoneSplitWorkerResponse,
-        );
+        postWorkerMessage({ type: 'progress', id: request.id, done, total } satisfies ZoneSplitWorkerResponse);
       });
-      (self as unknown as Worker).postMessage(
+      postWorkerMessage(
         { type: 'complete', id: request.id, outcomes } satisfies ZoneSplitWorkerResponse,
         transferables(outcomes),
       );
     } catch (error) {
-      (self as unknown as Worker).postMessage({
+      postWorkerMessage({
         type: 'error',
         id: request.id,
         message: error instanceof Error ? error.message : String(error),

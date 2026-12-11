@@ -7,7 +7,7 @@ name: Rubric eval
 # MANUAL ONLY, AND THAT IS THE POINT.
 #
 # Cases spend subscription quota or paid provider credits, so running this
-# per-PR would spend the reviewer's quota measuring the reviewer. It answers one question, asked deliberately: did a rubric change
+# per-PR would spend the reviewer's quota measuring the reviewer. It answers one question, asked deliberately: did a rubric or model change
 # recover recall, or only move the prose around?
 #
 # The ground truth is real: defects CodeRabbit found on this repository's own PRs
@@ -17,20 +17,25 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: 'Claude subscription or paid OpenRouter comparison'
+        description: 'Claude subscription, paid OpenRouter comparison, or direct OpenAI comparison'
         type: choice
-        options: [claude, openrouter]
+        options: [claude, openrouter, openai]
         default: claude
       comparison:
-        description: 'OpenRouter seats to compare'
+        description: 'Seats to compare (strong or cheap)'
         type: choice
         options: [strong, cheap]
         default: strong
       reasoning_profile:
-        description: 'High reasoning baseline or model-specific cheap defaults'
+        description: 'Reasoning profile (high baseline, cheap-defaults, or balanced)'
         type: choice
-        options: [high, cheap-defaults]
+        options: [high, cheap-defaults, balanced]
         default: high
+      prompt_mode:
+        description: 'Prompt framing for OpenRouter and OpenAI comparisons (split system/developer+cache vs combined)'
+        type: choice
+        options: [split, combined]
+        default: split
       context_ref:
         description: 'HEAD or a pinned 40-hex tree for identical context across comparisons'
         required: false
@@ -44,7 +49,7 @@ on:
         required: false
         default: 'scripts/review/rubric.md'
       model:
-        description: 'Claude model (OpenRouter uses fixed comparison candidates)'
+        description: 'Claude model (OpenRouter and OpenAI use fixed comparison candidates)'
         required: false
         default: 'sonnet'
 
@@ -53,59 +58,63 @@ permissions:
   actions: read
 
 concurrency:
-  group: rubric-eval-${{ inputs.comparison || 'strong' }}-${{ inputs.reasoning_profile || 'high' }}
+  group: rubric-eval-${{ inputs.provider || 'claude' }}-${{ inputs.comparison || 'strong' }}-${{ inputs.reasoning_profile || 'high' }}-${{ inputs.prompt_mode || 'split' }}
   cancel-in-progress: false
 
 jobs:
   eval:
-    if: inputs.provider != 'openrouter'
-    name: Rubric eval
+    if: inputs.provider == 'claude' || inputs.provider == ''
+    name: Rubric eval (Claude ${{ inputs.model }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      EVAL_CONTEXT_BASE: ${{ inputs.context_ref || 'HEAD' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
           persist-credentials: false
-          # NO fetch-depth: 0. Historical PR heads were squash-merged and are not
-          # ancestors of main, so a full clone still does not contain them. The
-          # scorer fetches each exact pinned 40-hex object at depth 1 instead and
-          # refuses if one remains unavailable; that supplies whole-file evidence
-          # without paying for repository history that cannot reach these tips.
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
-      # The scorer is tested before it scores. A harness whose matcher has
-      # regressed would report a rubric as better or worse than it is, and the
-      # whole reason this exists is that prose cannot be judged by reading it.
       - name: Unit-test the scorer itself
         run: node --test scripts/review/rubric-eval.test.mjs
 
+      - name: Fetch a pinned context tree when requested
+        if: inputs.context_ref != '' && inputs.context_ref != 'HEAD'
+        run: |
+          [[ "$EVAL_CONTEXT_BASE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          git fetch --depth=1 origin "$EVAL_CONTEXT_BASE"
+
+      - name: Record the context tree before any evaluation
+        run: git rev-parse "$EVAL_CONTEXT_BASE^{commit}" > "$RUNNER_TEMP/eval-context.txt"
+
       - name: Install the reviewer CLI
-        run: npm install -g @anthropic-ai/claude-code@2.1.278
+        run: npm install -g @anthropic-ai/claude-code@2.1.341
 
       - name: Score
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CLAUDE_CODE_OAUTH_TOKEN_2: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
-          # The semantic matcher (scripts/review/lib/semantic-match.mjs). Unset,
-          # the harness scores with the stem rule exactly as before and says so.
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           EVAL_MODEL: ${{ inputs.model }}
-          # VIA env, NOT interpolated into the shell. `workflow_dispatch` needs
-          # write access so this is not an escalation today, but an input spliced
-          # into a `run:` block is a shape worth not having; `EVAL_MODEL` already
-          # travels this way and the rubric path should match it.
+          EVAL_REASONING_PROFILE: ${{ inputs.reasoning_profile }}
           EVAL_RUBRIC: ${{ inputs.rubric }}
-        # `--base` decides which arm this run measures. With it the eval scores
-        # the pipeline the lane ships; without it, the diff-only baseline. It
-        # used to default to HEAD, which made the documented baseline
-        # unreachable; explicit means BOTH arms are runnable, but it also means
-        # this line is the only thing standing between the eval and silently
-        # scoring a pack that was never built.
-        run: node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base HEAD
+          REVIEW_CLAUDE_EFFORT: ${{ inputs.reasoning_profile == 'balanced' && 'medium' || 'high' }}
+        run: node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base "${EVAL_CONTEXT_BASE:-HEAD}" --output-dir "$RUNNER_TEMP/eval"
+
+      - name: Preserve Claude eval scores and raw evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-eval-claude-${{ inputs.model }}
+          path: |
+            ${{ runner.temp }}/eval/
+            ${{ runner.temp }}/eval-context.txt
+          if-no-files-found: error
+          retention-days: 30
 
   openrouter:
     if: inputs.provider == 'openrouter'
@@ -117,8 +126,8 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(inputs.comparison == 'cheap'
-            && '[{"model":"openai/gpt-6-luna","artifact":"gpt-6-luna"},{"model":"deepseek/deepseek-v4-flash","artifact":"deepseek-v4-flash"},{"model":"google/gemini-3.5-flash-lite","artifact":"gemini-3.5-flash-lite"}]'
-            || '[{"model":"openai/gpt-6.1-sol","artifact":"gpt-6.1-sol"},{"model":"anthropic/claude-sonnet-5.5","artifact":"claude-sonnet-5.5"},{"model":"anthropic/claude-opus-5.5","artifact":"claude-opus-5.5"}]') }}
+            && '[{"model":"openai/gpt-6-luna","artifact":"gpt-6-luna"},{"model":"anthropic/claude-haiku-5.5","artifact":"claude-haiku-5.5"},{"model":"deepseek/deepseek-v4.1-flash-1017","artifact":"deepseek-v4.1-flash-1017"},{"model":"qwen/qwen4-35b-a3b","artifact":"qwen4-35b-a3b"}]'
+            || '[{"model":"openai/gpt-6.1-terra","artifact":"gpt-6.1-terra"},{"model":"openai/gpt-6.2-sol","artifact":"gpt-6.2-sol"},{"model":"anthropic/claude-sonnet-5.5","artifact":"claude-sonnet-5.5"},{"model":"anthropic/claude-opus-5.5","artifact":"claude-opus-5.5"},{"model":"google/gemini-4-neon","artifact":"gemini-4-neon"},{"model":"google/gemini-4-hydrogen","artifact":"gemini-4-hydrogen"}]') }}
     env:
       EVAL_CONTEXT_BASE: ${{ inputs.context_ref || 'HEAD' }}
     steps:
@@ -161,14 +170,87 @@ jobs:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           EVAL_MODEL: ${{ matrix.model }}
           EVAL_REASONING_PROFILE: ${{ inputs.reasoning_profile }}
+          EVAL_PROMPT_MODE: ${{ inputs.prompt_mode }}
           EVAL_RUBRIC: ${{ inputs.rubric }}
           EVAL_COST_LEDGER: ${{ runner.temp }}/eval-cost.txt
-          # Three serial case loops, each with a conservative $10 reservation
-          # limit including corrective retries. No paid judge in this comparison.
           EVAL_BUDGET_USD: '10'
         run: >-
           node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base "${EVAL_CONTEXT_BASE:-HEAD}"
           --reviewer scripts/review/openrouter-eval-reviewer.mjs --no-judge
+          --output-dir "$RUNNER_TEMP/eval" --resume
+      - name: Preserve scores, usage, and raw evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-eval-${{ matrix.artifact }}
+          path: |
+            ${{ runner.temp }}/eval/
+            ${{ runner.temp }}/eval-cost.txt
+            ${{ runner.temp }}/eval-context.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  openai:
+    if: inputs.provider == 'openai'
+    name: Compare OpenAI ${{ matrix.model }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(inputs.comparison == 'cheap'
+            && '[{"model":"gpt-6-luna","artifact":"openai-gpt-6-luna"}]'
+            || '[{"model":"gpt-6-sol","artifact":"openai-gpt-6-sol"},{"model":"gpt-6.2-sol","artifact":"openai-gpt-6.2-sol"},{"model":"gpt-6.1-terra","artifact":"openai-gpt-6.1-terra"},{"model":"gpt-6-luna","artifact":"openai-gpt-6-luna"}]') }}
+    env:
+      EVAL_CONTEXT_BASE: ${{ inputs.context_ref || 'HEAD' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Test evaluation adapters
+        run: node --test scripts/review/rubric-eval.test.mjs scripts/review/openrouter-eval-reviewer.test.mjs scripts/review/lib/eval-cache.test.mjs scripts/review/semantic-match.test.mjs scripts/review/lib/review-reasoning.test.mjs
+      - name: Fetch a pinned context tree when requested
+        if: inputs.context_ref != '' && inputs.context_ref != 'HEAD'
+        run: |
+          [[ "$EVAL_CONTEXT_BASE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          git fetch --depth=1 origin "$EVAL_CONTEXT_BASE"
+      - name: Restore completed cases and their cost ledger
+        if: inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          EVAL_ARTIFACT: ${{ matrix.artifact }}
+          EVAL_RUBRIC: ${{ inputs.rubric }}
+        run: |
+          [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID" --jq .head_sha)
+          git fetch --depth=1 origin "$source_sha"
+          git show "$source_sha:$EVAL_RUBRIC" > "$RUNNER_TEMP/source-rubric.md"
+          cmp "$RUNNER_TEMP/source-rubric.md" "$EVAL_RUBRIC"
+          gh run download "$RESUME_RUN_ID" --name "review-eval-$EVAL_ARTIFACT" --dir "$RUNNER_TEMP" --repo "$GITHUB_REPOSITORY"
+          context_sha=$(node --input-type=module -e 'import { readEvalContext } from "./scripts/review/lib/eval-cache.mjs"; console.log(readEvalContext(process.env.RUNNER_TEMP))')
+          git fetch --depth=1 origin "$context_sha"
+          echo "EVAL_CONTEXT_BASE=$context_sha" >> "$GITHUB_ENV"
+      - name: Record the context tree before any paid attempt
+        run: git rev-parse "$EVAL_CONTEXT_BASE^{commit}" > "$RUNNER_TEMP/eval-context.txt"
+      - name: Compare direct OpenAI recall with the production validator and retry
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          EVAL_MODEL: ${{ matrix.model }}
+          EVAL_REASONING_PROFILE: ${{ inputs.reasoning_profile }}
+          EVAL_PROMPT_MODE: ${{ inputs.prompt_mode }}
+          EVAL_RUBRIC: ${{ inputs.rubric }}
+          EVAL_COST_LEDGER: ${{ runner.temp }}/eval-cost.txt
+          EVAL_BUDGET_USD: '10'
+        run: >-
+          node scripts/review/rubric-eval.mjs --rubric "$EVAL_RUBRIC" --base "${EVAL_CONTEXT_BASE:-HEAD}"
+          --reviewer scripts/review/openai-eval-reviewer.mjs --no-judge
           --output-dir "$RUNNER_TEMP/eval" --resume
       - name: Preserve scores, usage, and raw evidence even on failure
         if: always()

@@ -19,7 +19,6 @@ use crate::vec3::Vec3;
 /// `tri_bounds` (per-triangle leaf bounds, matching `tri-mesh.ts`'s
 /// `Math.min`/`Math.max`-based `triBounds`) can share this instead of
 /// reimplementing it — see #5220.
-#[inline]
 pub(crate) fn js_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -36,7 +35,6 @@ pub(crate) fn js_max(a: f64, b: f64) -> f64 {
 }
 
 /// `Math.min` semantics — see [`js_max`].
-#[inline]
 pub(crate) fn js_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -94,30 +92,32 @@ pub(crate) struct U32Stack {
 }
 
 impl U32Stack {
-    #[inline(always)]
     pub(crate) fn new(root: u32) -> Self {
         Self { buf: [root; 64], sp: 1, overflow: Vec::new() }
     }
-    #[inline(always)]
-    pub(crate) fn pop(&mut self) -> Option<u32> {
-        if let Some(top) = self.overflow.pop() {
-            Some(top)
-        } else if self.sp > 0 {
-            self.sp -= 1;
-            Some(self.buf[self.sp])
-        } else {
-            None
-        }
+    pub(crate) fn new_pair(a: u32, b: u32) -> Self {
+        let mut s = Self { buf: [0; 64], sp: 2, overflow: Vec::new() };
+        s.buf[0] = a;
+        s.buf[1] = b;
+        s
     }
-    #[inline(always)]
+    #[cold]
+    #[inline(never)]
+    fn push_overflow(&mut self, first: u32, second: u32) {
+        self.overflow.push(first);
+        self.overflow.push(second);
+    }
+    pub(crate) fn pop(&mut self) -> Option<u32> {
+        if !self.overflow.is_empty() { return self.overflow.pop(); }
+        if self.sp > 0 { self.sp -= 1; Some(self.buf[self.sp]) } else { None }
+    }
     pub(crate) fn push_pair(&mut self, first: u32, second: u32) {
         if self.sp + 2 <= 64 && self.overflow.is_empty() {
             self.buf[self.sp] = first;
             self.buf[self.sp + 1] = second;
             self.sp += 2;
         } else {
-            self.overflow.push(first);
-            self.overflow.push(second);
+            self.push_overflow(first, second);
         }
     }
 }
@@ -141,18 +141,27 @@ pub struct Bvh {
 }
 
 impl Bvh {
-    /// Build a BVH from `items` of `(id, bounds)`. `id` is what queries return.
-    /// The split is the median of `compare_centers`, found by selection
-    /// (`select_nth_unstable_by`) instead of a full sort: the order is total, so
-    /// both put the same items on each side of `mid`.
-    pub fn build(items: &[(u32, Aabb)]) -> Self {
-        let mut nodes = Vec::with_capacity(items.len().saturating_mul(2).saturating_sub(1));
-        if !items.is_empty() {
-            let bounds: Vec<Aabb> = items.iter().map(|&(_, b)| b).collect();
-            let mut indices: Vec<u32> = (0..items.len() as u32).collect();
-            build_node(&mut indices, &bounds, items, &mut nodes);
+    /// Build a BVH over `bounds` where item `i` carries id `i as u32`.
+    pub(crate) fn build_indexed(bounds: &[Aabb]) -> Self {
+        let mut nodes = Vec::with_capacity(bounds.len().saturating_mul(2).saturating_sub(1));
+        if !bounds.is_empty() {
+            let mut indices: Vec<u32> = (0..bounds.len() as u32).collect();
+            build_node_indexed(&mut indices, bounds, &mut nodes);
         }
         Self { nodes }
+    }
+
+    /// Build a BVH from `(id, bounds)` items (`#[cfg(test)]` wrapper over `build_indexed`).
+    #[cfg(test)]
+    pub fn build(items: &[(u32, Aabb)]) -> Self {
+        let bounds: Vec<Aabb> = items.iter().map(|&(_, b)| b).collect();
+        let mut bvh = Self::build_indexed(&bounds);
+        for node in &mut bvh.nodes {
+            if node.is_leaf {
+                node.right_or_item = items[node.right_or_item as usize].0;
+            }
+        }
+        bvh
     }
 
     /// Approximate heap memory owned by this BVH in bytes.
@@ -249,7 +258,6 @@ pub(crate) enum CenterSource<'a> {
     F32(&'a [[f32; 6]], usize),
 }
 
-#[inline]
 fn cmp_center(src: &CenterSource<'_>, a: u32, b: u32) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (ca, cb) = match *src {
@@ -341,16 +349,11 @@ pub(crate) fn select_nth_by_center(slice: &mut [u32], k: usize, src: CenterSourc
     }
 }
 
-fn build_node(
-    indices: &mut [u32],
-    bounds: &[Aabb],
-    items: &[(u32, Aabb)],
-    nodes: &mut Vec<Node>,
-) -> u32 {
+fn build_node_indexed(indices: &mut [u32], bounds: &[Aabb], nodes: &mut Vec<Node>) -> u32 {
     let me = nodes.len() as u32;
     if indices.len() == 1 {
-        let (id, b) = items[indices[0] as usize];
-        nodes.push(Node { bounds: b, right_or_item: id, is_leaf: true });
+        let idx = indices[0];
+        nodes.push(Node { bounds: bounds[idx as usize], right_or_item: idx, is_leaf: true });
         return me;
     }
     let node_bounds = compute_bounds_u32(indices, bounds);
@@ -364,9 +367,9 @@ fn build_node(
     select_nth_by_center(indices, mid, CenterSource::F64(bounds, axis));
     nodes.push(Node { bounds: node_bounds, right_or_item: 0, is_leaf: false });
     let (l, r) = indices.split_at_mut(mid);
-    let left = build_node(l, bounds, items, nodes);
+    let left = build_node_indexed(l, bounds, nodes);
     debug_assert_eq!(left, me + 1);
-    let right = build_node(r, bounds, items, nodes);
+    let right = build_node_indexed(r, bounds, nodes);
     nodes[me as usize].right_or_item = right;
     me
 }

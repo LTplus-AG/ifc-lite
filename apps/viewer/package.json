@@ -11,7 +11,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node ../../scripts/check-viewer-operations.mjs && vite build && node ../../scripts/check-tla-chunk-await.mjs && node scripts/check-rhino3dm-lazy.mjs && node scripts/check-structural-writes-lazy.mjs && node scripts/check-schema-tables-lazy.mjs",
+    "build": "node ../../scripts/check-viewer-operations.mjs && node ../../scripts/check-icon-standard.mjs && vite build && node ../../scripts/check-tla-chunk-await.mjs && node scripts/check-rhino3dm-lazy.mjs && node scripts/check-wasm-extras-lazy.mjs && node scripts/check-structural-writes-lazy.mjs && node scripts/check-schema-tables-lazy.mjs && node scripts/check-startup-chunks.mjs",
     "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "preview": "vite preview",
     "test": "c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort | awk -v p=\"${TEST_PATTERN:-.}\" '$0 ~ p' | node ../../scripts/viewer-test-shards.mjs) && tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-concurrency=$c --test-reporter=../../scripts/lib/contrast-skips.mjs --test-reporter-destination=stdout $files",
@@ -68,6 +68,7 @@
     "@ifc-lite/mutations": "workspace:^",
     "@ifc-lite/oauth-pkce": "workspace:^",
     "@ifc-lite/oci": "workspace:^",
+    "@ifc-lite/param-runtime": "workspace:^",
     "@ifc-lite/parser": "workspace:^",
     "@ifc-lite/plugin-api": "workspace:^",
     "@ifc-lite/pointcloud": "workspace:^",

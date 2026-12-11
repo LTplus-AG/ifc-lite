@@ -21,7 +21,7 @@
  */
 
 import type { StateCreator } from 'zustand';
-import { getPanelDef, SIDEBAR_DEFAULT_WIDTH_PCT, type WorkspacePanelId } from '@/lib/panels/registry';
+import { CURATED_RAIL_IDS, getPanelDef, SIDEBAR_DEFAULT_WIDTH_PCT, type WorkspacePanelId } from '@/lib/panels/registry';
 import {
   DEFAULT_SIDEBAR_ORDER,
   SIDEBAR_LAYOUT_VERSION,
@@ -34,6 +34,7 @@ import {
   type SidebarMode,
 } from '@/lib/panels/layout-migration';
 import { clearLayoutNotice, loadSidebarLayout, queueLayoutChanges, writeSidebarLayout } from '@/lib/panels/layout-persistence';
+import { forgetLayoutPreset } from '../layout-preset-reset.js';
 
 export type { SidebarLayoutSnapshot, SidebarMode } from '@/lib/panels/layout-migration';
 
@@ -60,6 +61,8 @@ export interface SidebarSlice {
   sidebarOrder: WorkspacePanelId[];
   /** Panels removed from the activity bar (never includes `properties`). Persisted. */
   sidebarHiddenIds: WorkspacePanelId[];
+  /** Pinned rail icons in display order; `null` keeps the legacy uncurated full rail. Persisted. */
+  sidebarPinnedIds: WorkspacePanelId[] | null;
   /** Customize ("edit the bar") mode — runtime only, never persisted. */
   sidebarCustomizing: boolean;
   /** The panel currently shown in the dock — runtime only; tracked from the
@@ -92,6 +95,12 @@ export interface SidebarSlice {
   reorderSidebarPanel: (id: WorkspacePanelId, toIndex: number) => void;
   /** Show / hide a panel in the activity bar (`properties` always shows). */
   setPanelShownInSidebar: (id: WorkspacePanelId, shown: boolean) => void;
+  /** Pin / unpin a panel on the curated rail (`properties` always stays pinned). */
+  setPanelPinnedInSidebar: (id: WorkspacePanelId, pinned: boolean) => void;
+  /** Move a pinned panel to a new index within the pinned rail order. */
+  reorderPinnedPanel: (id: WorkspacePanelId, toIndex: number) => void;
+  /** Restore all hidden panels at once. */
+  showAllPanelsInSidebar: () => void;
   setSidebarCustomizing: (on: boolean) => void;
   /** Restore order / hidden / width / mode to the shipped defaults. */
   resetSidebarLayout: () => void;
@@ -107,9 +116,9 @@ export interface SidebarSlice {
 
   /** Capture the customizable layout (for a Flavor's `layout.state.sidebar`). */
   serializeSidebarLayout: () => StoredSidebarLayout;
-  /** Apply a captured layout (from a Flavor). Persists + tolerates garbage.
+  /** Apply a captured layout (from a Flavor or preset). Persists + tolerates garbage.
    *  Returns what the migration changed, which also joins the review notice. */
-  applySidebarLayout: (snap: unknown) => LayoutChange[];
+  applySidebarLayout: (snap: unknown, options?: { backup?: boolean }) => LayoutChange[];
   /** Keep the migrated layout: clears the review notice (backups stay). */
   acknowledgeLayoutMigration: () => void;
 }
@@ -126,6 +135,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
       widthPct: patch.widthPct ?? s.sidebarWidthPct,
       order: patch.order ?? s.sidebarOrder,
       hiddenIds: patch.hiddenIds ?? s.sidebarHiddenIds,
+      pinnedIds: patch.pinnedIds !== undefined ? patch.pinnedIds : s.sidebarPinnedIds,
       preserved: s.sidebarPreserved,
     });
   };
@@ -135,6 +145,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
     sidebarWidthPct: persisted.widthPct,
     sidebarOrder: persisted.order,
     sidebarHiddenIds: persisted.hiddenIds,
+    sidebarPinnedIds: persisted.pinnedIds ?? null,
     sidebarPreserved: persisted.preserved,
     layoutMigrationChanges: pending,
     sidebarCustomizing: false,
@@ -177,12 +188,52 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
 
     setPanelShownInSidebar: (id, shown) => {
       if (id === 'properties') return; // the fallback always shows
-      const hiddenIds = new Set(get().sidebarHiddenIds);
+      const s = get();
+      const hiddenIds = new Set(s.sidebarHiddenIds);
       if (shown) hiddenIds.delete(id);
       else hiddenIds.add(id);
       const next = [...hiddenIds];
-      set({ sidebarHiddenIds: next });
-      persistCurrent({ hiddenIds: next });
+      let nextPinned = s.sidebarPinnedIds;
+      if (!shown && nextPinned !== null && nextPinned.includes(id)) {
+        nextPinned = nextPinned.filter((x) => x !== id);
+      }
+      set({ sidebarHiddenIds: next, sidebarPinnedIds: nextPinned });
+      persistCurrent({ hiddenIds: next, pinnedIds: nextPinned });
+    },
+
+    setPanelPinnedInSidebar: (id, pinned) => {
+      if (id === 'properties' && !pinned) return;
+      const s = get();
+      const hiddenIds = new Set(s.sidebarHiddenIds);
+      if (pinned) hiddenIds.delete(id);
+      const nextHidden = [...hiddenIds];
+      const basePinned = s.sidebarPinnedIds ?? s.sidebarOrder.filter((x) => !hiddenIds.has(x) || x === 'properties');
+      const nextPinned = pinned
+        ? (basePinned.includes(id) ? basePinned : [...basePinned, id])
+        : basePinned.filter((x) => x !== id);
+      set({ sidebarHiddenIds: nextHidden, sidebarPinnedIds: nextPinned });
+      persistCurrent({ hiddenIds: nextHidden, pinnedIds: nextPinned });
+    },
+
+    reorderPinnedPanel: (id, toIndex) => {
+      const current = get().sidebarPinnedIds;
+      if (current === null) {
+        get().reorderSidebarPanel(id, toIndex);
+        return;
+      }
+      const next = [...current];
+      const from = next.indexOf(id);
+      if (from === -1) return;
+      next.splice(from, 1);
+      const clamped = Math.max(0, Math.min(next.length, toIndex));
+      next.splice(clamped, 0, id);
+      set({ sidebarPinnedIds: next });
+      persistCurrent({ pinnedIds: next });
+    },
+
+    showAllPanelsInSidebar: () => {
+      set({ sidebarHiddenIds: [] });
+      persistCurrent({ hiddenIds: [] });
     },
 
     setSidebarCustomizing: (on) => set({ sidebarCustomizing: on }),
@@ -193,12 +244,14 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
         widthPct: SIDEBAR_DEFAULT_WIDTH_PCT,
         order: [...DEFAULT_SIDEBAR_ORDER],
         hiddenIds: [],
+        pinnedIds: [...CURATED_RAIL_IDS],
       };
       set({
         sidebarMode: snap.mode,
         sidebarWidthPct: snap.widthPct,
         sidebarOrder: snap.order,
         sidebarHiddenIds: snap.hiddenIds,
+        sidebarPinnedIds: snap.pinnedIds,
         sidebarCustomizing: false,
         // Drop any docked split back to a single panel (#1266).
         sidebarSecondaryPanel: null,
@@ -241,30 +294,41 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
         widthPct: s.sidebarWidthPct,
         order: [...s.sidebarOrder],
         hiddenIds: [...s.sidebarHiddenIds],
+        pinnedIds: s.sidebarPinnedIds ? [...s.sidebarPinnedIds] : null,
         preserved: s.sidebarPreserved.map(placement => ({ ...placement })),
       };
     },
 
-    applySidebarLayout: (snap) => {
-      const obj = snap && typeof snap === 'object' ? snap as Record<string, unknown> : {};
-      const { layout: next, changes } = migrateSidebarLayout(
-        { ...obj, widthPct: typeof obj.widthPct === 'number' ? obj.widthPct : get().sidebarWidthPct },
-        get().sidebarMode,
-      );
+    applySidebarLayout: (snap, options) => {
+      const backup = options?.backup ?? true;
+      const rawInput = snap !== null && typeof snap === 'object' && !Array.isArray(snap)
+        ? (() => {
+          const obj = snap as Record<string, unknown>;
+          return { ...obj, widthPct: typeof obj.widthPct === 'number' ? obj.widthPct : get().sidebarWidthPct };
+        })()
+        : (snap === null || snap === undefined ? '' : snap);
+      const { layout: next, changes } = migrateSidebarLayout(rawInput, get().sidebarMode);
       // A captured layout never erases placements this browser is keeping.
       for (const kept of get().sidebarPreserved) {
         if (!next.preserved.some((p) => p.id === kept.id)) next.preserved.push(kept);
       }
       // Save the current layout before queuing the import notice: the first
       // pending review must retain the actual pre-import state (#6927).
-      if (!writeSidebarLayout(next, true)) {
-        throw new Error('Cannot import the layout without preserving the current stored layout');
+      if (backup) {
+        if (!writeSidebarLayout(next, true)) {
+          throw new Error('Cannot import the layout without preserving the current stored layout');
+        }
+        forgetLayoutPreset();
+      } else if (!writeSidebarLayout(next, 'never')) {
+        throw new Error('Cannot persist the sidebar layout');
       }
       set({
         sidebarMode: next.mode,
         sidebarWidthPct: next.widthPct,
         sidebarOrder: next.order,
         sidebarHiddenIds: next.hiddenIds,
+        sidebarPinnedIds: next.pinnedIds ?? null,
+        sidebarCustomizing: next.mode === 'expanded' ? get().sidebarCustomizing : false,
         sidebarPreserved: next.preserved,
         ...(changes.length > 0 ? { layoutMigrationChanges: queueLayoutChanges(changes) } : {}),
       });

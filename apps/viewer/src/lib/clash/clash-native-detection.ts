@@ -117,7 +117,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
-      const { elements, exclusions, federationIdentity } = gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements();
+      if (!owns()) return;
       guard.track(federationIdentity);
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -237,7 +238,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
-      const { elements, exclusions, federationIdentity } = gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements();
+      if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;

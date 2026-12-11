@@ -9,6 +9,7 @@
  * highlight, glass, hue-preserving highlight roll-off. Edges come from the
  * screen-space edge pass (edge-pass.ts), not from this shader (#5746).
  */
+import { diffuseIrradianceWgsl } from './diffuse-irradiance.wgsl.js';
 import { colorTransferWgsl } from './color-transfer.wgsl.js';
 import { mainRteWgsl, mainShadowWgsl } from './main-rte-shadow.wgsl.js';
 import { meshUniformsWgsl } from './mesh-uniforms.wgsl.js';
@@ -71,12 +72,11 @@ export const mainShaderSource = `
           fillIntensity: f32,
           rimIntensity: f32,
           sunSoftness: f32,
-          _pad1: f32,
-          _pad2: f32,
+          iblEnabled: f32, _pad2: f32,
+          ibl: array<vec4f, 9>,
         }
         @binding(0) @group(1) var<uniform> env: Environment;
-        // Selection highlight tint (#5484), set by Renderer.setOverlayTheme via
-        // updateSelectionColor — written only on theme change, never per frame.
+        ${diffuseIrradianceWgsl}
         // TRUE LINEAR-LIGHT RGB: re-lit by lightTerm below exactly like the WGSL
         // constant it replaces, then ACES-tonemapped + gamma-encoded on output.
         @binding(4) @group(1) var<uniform> selectionColor: vec4<f32>;
@@ -387,8 +387,7 @@ export const mainShaderSource = `
 
           // Hemisphere ambient. This, not the sun, keeps faces turned away
           // from the sun readable (I-beam webs and flange undersides, #5382).
-          let hemisphereFactor = N.y * 0.5 + 0.5;
-          let ambient = mix(env.groundColor, env.skyColor, hemisphereFactor) * env.ambientIntensity;
+          let ambient = diffuseIrradiance(N, mix(env.groundColor, env.skyColor, N.y * 0.5 + 0.5)) * env.ambientIntensity;
 
           // One-sided sun, so a building has a lit side and a shaded side.
           // sunSoftness is the diffuse wrap (env uniform): 0 = crisp
@@ -535,9 +534,7 @@ export const mainShaderSource = `
           // contrast curve and no saturation boost: an authored colour lit at
           // unit irradiance leaves here unchanged unless it is brighter than
           // the roll-off threshold.
-          color = neutralCompress(color);
-
-          color = linearToSrgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+          color = rasterSceneColor(color);
 
           var out: FragmentOutput;
           out.color = vec4<f32>(color, finalAlpha);

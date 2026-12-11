@@ -1,0 +1,12 @@
+diff --git a/packages/export/src/merged-entity-render.ts b/packages/export/src/merged-entity-render.ts
+--- a/packages/export/src/merged-entity-render.ts
++++ b/packages/export/src/merged-entity-render.ts
+@@ -92,7 +92,7 @@ export function renderMergedEntity(
+ 
+   const converting = needsConversion(sourceSchema, targetSchema);
+   const remapIds = offset !== 0 || plan.sharedRemap.size !== 0;
+-  let finalText = entityText;
++  let finalText = remapIds ? remapEntityText(entityText, offset, plan.sharedRemap, converting) : entityText;
+ 
+   // Normalize in the source schema while its attribute indices still match the record (#10886).
+   const georef = normalizeGeorefRecord(finalText, localId, mode.georef);

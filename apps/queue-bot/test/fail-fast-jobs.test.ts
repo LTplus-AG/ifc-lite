@@ -437,7 +437,7 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
   });
 
   it('matches every concrete matrix leg, e.g. the shards the 3 required checks sit beside', () => {
-    for (const name of ['Node tests (shard 3/4)', 'Viewer tests (shard 19)', 'Viewer E2E smoke (8/8)', 'CSG accept gates (both)', 'Perf ratchet ceilings']) {
+    for (const name of ['Node tests (shard 3/4)', 'Viewer tests (shard 19)', 'Viewer E2E smoke (12/12)', 'CSG accept gates (both)', 'Perf ratchet ceilings']) {
       expect(jobNameMatches(name, policy), name).toBe(true);
     }
   });

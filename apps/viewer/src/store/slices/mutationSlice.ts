@@ -50,6 +50,7 @@ import { unionEntityBounds } from '@/utils/viewportUtils';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { geometryForOwningModel } from '../owningModelMeshes.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
+import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import type { AuthoredElement } from './authoredElement.js';
 import { completeAuthoredGeometry, revealAddedGeometryInModelView } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
@@ -1334,7 +1335,7 @@ export const createMutationSlice: StateCreator<
 
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -1415,7 +1416,7 @@ export const createMutationSlice: StateCreator<
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const view = writeView(get, modelId);
     if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
@@ -1481,7 +1482,7 @@ export const createMutationSlice: StateCreator<
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {

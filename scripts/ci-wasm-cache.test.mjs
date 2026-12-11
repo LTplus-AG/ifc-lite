@@ -504,6 +504,20 @@ test('compare CLI: identical passes; drift fails only with --strict in mode on',
   }
 });
 
+test('#12992 Turbo hashes every entry of the WASM build input list', () => {
+  const repoRoot = join(HERE, '..');
+  const trackedInputs = execFileSync('git', [
+    'ls-files', '-z', '--', ...readInputList(repoRoot),
+  ], { cwd: repoRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const dryRun = execFileSync(process.execPath, [
+    join(repoRoot, 'node_modules/turbo/bin/turbo'),
+    'run', 'build', '--filter=@ifc-lite/wasm', '--dry=json',
+  ], { cwd: repoRoot, encoding: 'utf8' });
+  const { globalCacheInputs: { files } } = JSON.parse(dryRun);
+  const missing = trackedInputs.filter((path) => !Object.hasOwn(files, path));
+  assert.deepEqual(missing, [], 'Include every tracked WASM build input in the Turbo cache key');
+});
+
 test('every entry of the shipped input list names something tracked in this repo', () => {
   const repoRoot = join(HERE, '..');
   for (const entry of readInputList(repoRoot)) {

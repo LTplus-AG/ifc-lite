@@ -22,7 +22,8 @@ export const OPFS_CACHE_ROOT_DIR = 'ifc-lite-opfs';
 export const OPFS_MANIFEST_FILE = 'manifest.json';
 
 /** Bump on any incompatible change to OPFS directory or binary file layout. */
-export const OPFS_SNAPSHOT_FORMAT_VERSION = 1;
+export const OPFS_SNAPSHOT_FORMAT_VERSION = 3;
+export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"
 export const GPU_MAGIC = 0x50474649;  // "IFGP"
@@ -39,7 +40,7 @@ export interface OpfsManifestEntry {
   key: string;
   /** Key suffix encoding load options (mergeLayers, skipSmallCuts, tier, compact) — everything except size+fingerprint. */
   optionsKey: string;
-  /** Filesystem-safe OPFS subdirectory name holding `meta.bin`, `gpu.bin`, `source.bin`. */
+  /** Filesystem-safe OPFS subdirectory name holding `meta.bin`, `gpu.bin`, `source.bin`, and `cpu.bin`. */
   dirName: string;
   fileName: string;
   fileSize: number;
@@ -54,7 +55,7 @@ export interface OpfsManifestEntry {
   sourceContentKey?: string;
   /** Renderer policy key (`sceneSnapshotKey`) the stored `gpu.bin` was captured under. */
   sceneSnapshotKey: string;
-  /** Total OPFS disk footprint of this entry in bytes (meta + gpu + source). */
+  /** Total OPFS disk footprint of this entry in bytes (metadata, GPU, source, and CPU geometry). */
   totalBytes: number;
   createdAt: number;
   lastAccessedAt: number;

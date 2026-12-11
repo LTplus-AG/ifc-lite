@@ -37,7 +37,7 @@
 import { useCallback } from 'react';
 import { recordZoneGeometryExport } from '@/lib/zones/export-activity';
 import * as IfcWasm from '@ifc-lite/wasm';
-import type { MeshData } from '@ifc-lite/geometry';
+import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from './useBCF.js';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
@@ -358,8 +358,12 @@ async function runExport(
  * and "the UI locked up and we know why" are different bug reports.
  */
 function defaultBatch(split: SplitMeshByZonesFn): ZoneSplitBatchFn {
-  const inProcess: ZoneSplitBatchFn = async (request, onProgress) =>
-    runZoneSplitBatch(split, { ...request, zones: request.zones as Zone[] }, onProgress);
+  const inProcess: ZoneSplitBatchFn = async (request, onProgress) => {
+    if (split === splitFn) {
+      await ensureWasmExtras();
+    }
+    return runZoneSplitBatch(split, { ...request, zones: request.zones as Zone[] }, onProgress);
+  };
   if (!zoneSplitWorkerSupported()) return inProcess;
   return async (request, onProgress) => {
     try {

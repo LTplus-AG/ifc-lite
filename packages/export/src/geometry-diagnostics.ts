@@ -26,6 +26,7 @@ export async function readGeometryDiagnostics(bytes: Uint8Array): Promise<Geomet
   const processor = new GeometryProcessor();
   try {
     await processor.init();
+    await processor.ensureExtras();
     return processor.diagnoseGeometry(bytes) ?? null;
   } finally {
     processor.dispose();

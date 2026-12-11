@@ -13,6 +13,7 @@ import type { SavedScript, SaveResult } from '../../lib/scripts/persistence.js';
 import { loadSavedScripts, saveScripts, validateScriptName, canCreateScript, isScriptWithinSizeLimit } from '../../lib/scripts/persistence.js';
 import type { ScriptEditOperation, ScriptEditorSelection, ScriptEditorTextChange } from '../../lib/llm/types.js';
 import { applyScriptEditOperations } from '../../lib/llm/script-edit-ops.js';
+import { safeStorageSet } from '../../utils/safeStorage.js';
 import type { ScriptDiagnostic } from '../../lib/llm/script-diagnostics.js';
 import {
   type ScriptMutationIntent,
@@ -375,13 +376,13 @@ export const createScriptSlice: StateCreator<ScriptSlice, [], [], ScriptSlice> =
   setScriptDiagnostics: (scriptLastDiagnostics) => set({ scriptLastDiagnostics }),
 
   setScriptPanelVisible: (scriptPanelVisible) => {
-    try { localStorage.setItem(SCRIPT_PANEL_VISIBLE_STORAGE_KEY, String(scriptPanelVisible)); } catch { /* ignore */ }
+    safeStorageSet(SCRIPT_PANEL_VISIBLE_STORAGE_KEY, String(scriptPanelVisible));
     set({ scriptPanelVisible });
   },
 
   toggleScriptPanel: () => {
     const next = !get().scriptPanelVisible;
-    try { localStorage.setItem(SCRIPT_PANEL_VISIBLE_STORAGE_KEY, String(next)); } catch { /* ignore */ }
+    safeStorageSet(SCRIPT_PANEL_VISIBLE_STORAGE_KEY, String(next));
     set({ scriptPanelVisible: next });
   },
 

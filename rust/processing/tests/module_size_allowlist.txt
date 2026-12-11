@@ -49,7 +49,7 @@
 # (F3a #7775), 531 -> 306 lines, under the 400 budget.
 # +4: build the index once in parallel on the fail-closed try_/project_glb_size large-model GLB paths (perf/parallel-scan).
 # +81: emissive-material knob for KMZ/Google Earth (#1427) - make_material lit/unlit/emissive branch + emissive param threaded through build_gltf/export_glb_from_meshes and their tests.
-    2716 rust/export/src/gltf.rs
+    1601 rust/export/src/gltf.rs
 # NEW (#5116): a non-rooted type with no representation in the target schema
 # (common real-world input: any IFC4 model with tessellated geometry) must not
 # panic here, since export_merged/export_merged_models have no fallible
@@ -74,7 +74,7 @@
 # polylines as constraints, all hull triangles emitted, caller classifies);
 # the prism-cut path's cap/decompose triangulator. Skips the ring depth-parity
 # flood that open segments would corrupt.
-     1617 rust/geometry/src/cdt.rs
+      929 rust/geometry/src/cdt.rs
 # -159: inline `mod tests` split out to csg/csg_tests.rs (ratchet-exempt) to make room for the
 # degenerate-triangle NaN-normal fix and its two regression tests; budget refreshed downward.
 # -117: the vertex-vs-plane classification epsilon (per-axis f32 rounding noise
@@ -94,7 +94,6 @@
 # triangulation (triangulate_constrained drops them from the cap while create_side_walls
 # still emits their walls → cracked mesh); erroring defers the cut to the exact kernel.
 # #10511 moved cut vertex canonicalization into facet_weld/cut_vertices.rs.
-          449 rust/geometry/src/facet_weld.rs
 # +87: the #3341 far-endpoint soundness guarantee (`sound_far`) and the argument
 # it rests on, which has to be local because the comment it replaces asserted a
 # safety property that is FALSE for non-convex operands. All +75 is NEW code and

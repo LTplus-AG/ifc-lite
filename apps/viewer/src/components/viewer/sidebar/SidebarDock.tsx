@@ -64,13 +64,16 @@ export function SidebarDock() {
       const parent = rootRef.current?.parentElement;
       if (!parent) return;
       const rect = parent.getBoundingClientRect();
+      let latestPct: number | null = null;
       const move = (ev: MouseEvent) => {
         // The content pane's right edge is fixed against the activity bar;
         // dragging its left edge sets the width. Clamp live to the same range
         // the store enforces so the pane doesn't rubber-band past the limits.
         const contentPx = rect.right - ACTIVITY_BAR_PX - ev.clientX;
         const pct = (contentPx / rect.width) * 100;
-        setDragPct(Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, pct)));
+        const clamped = Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, pct));
+        latestPct = clamped;
+        setDragPct(clamped);
       };
       const teardown = () => {
         document.removeEventListener('mousemove', move);
@@ -81,10 +84,8 @@ export function SidebarDock() {
       };
       const up = () => {
         teardown();
-        setDragPct((pct) => {
-          if (pct !== null) setSidebarWidthPct(pct);
-          return null;
-        });
+        setDragPct(null);
+        if (latestPct !== null) setSidebarWidthPct(latestPct);
       };
       resizeCleanupRef.current = teardown;
       document.addEventListener('mousemove', move);
@@ -102,13 +103,25 @@ export function SidebarDock() {
     <div ref={rootRef} className="flex h-full shrink-0">
       {sidebarPaneDrawn(mode, foldedForStart) && (
         <>
-          {/* Resize handle */}
+          {/* Resize handle — focusable WAI-ARIA window splitter supporting keyboard & mouse resize */}
           <div
             onMouseDown={onResizeStart}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') { e.preventDefault(); setSidebarWidthPct(effectivePct + 2); }
+              else if (e.key === 'ArrowRight') { e.preventDefault(); setSidebarWidthPct(effectivePct - 2); }
+              else if (e.key === 'Home') { e.preventDefault(); setSidebarWidthPct(MIN_WIDTH_PCT); }
+              else if (e.key === 'End') { e.preventDefault(); setSidebarWidthPct(MAX_WIDTH_PCT); }
+            }}
+            tabIndex={0}
             className="shell-splitter-v"
             data-dragging={dragPct !== null}
+            // Focusable window splitter uses WAI-ARIA separator role with keyboard/mouse resize.
+            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="separator"
             aria-orientation="vertical"
+            aria-valuemin={MIN_WIDTH_PCT}
+            aria-valuemax={MAX_WIDTH_PCT}
+            aria-valuenow={Math.round(effectivePct)}
             aria-label={t('shellChrome.sidebarDock.resizeAriaLabel')}
           />
           <div

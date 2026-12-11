@@ -38,6 +38,22 @@ function clampExposureEv(ev: number | undefined): number {
   return Math.max(-8, Math.min(8, ev));
 }
 
+function srgbChannel(linear: number): number {
+  return linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+function neutralCompress(r: number, g: number, b: number): [number, number, number] {
+  const rgb = [Math.max(0, r), Math.max(0, g), Math.max(0, b)] as const;
+  const peak = Math.max(...rgb);
+  const start = 0.76;
+  if (peak < start) return [...rgb];
+  const shoulder = 1 - start;
+  const newPeak = 1 - shoulder ** 2 / (peak + shoulder - start);
+  const saturation = 1 / (1 + 0.15 * (peak - newPeak));
+  const rollOff = (channel: number) => channel * (newPeak / peak) * saturation + newPeak * (1 - saturation);
+  return [rollOff(rgb[0]), rollOff(rgb[1]), rollOff(rgb[2])];
+}
+
 function acesChannel(x: number): number {
   const c = Math.max(0, x);
   const a = 2.51, b = 0.03, cc = 2.43, d = 0.59, e = 0.14;
@@ -70,15 +86,15 @@ function agxRgb(r: number, g: number, b: number): [number, number, number] {
   const og = -0.0528968517574562 * er + 1.15190312990417 * eg - 0.0989611768448433 * eb;
   const ob = -0.0529716355144438 * er - 0.0980434501171241 * eg + 1.15107367264116 * eb;
   return [
-    Math.max(0, Math.min(1, or)),
-    Math.max(0, Math.min(1, og)),
-    Math.max(0, Math.min(1, ob)),
+    Math.max(0, Math.min(1, or)) ** 2.2,
+    Math.max(0, Math.min(1, og)) ** 2.2,
+    Math.max(0, Math.min(1, ob)) ** 2.2,
   ];
 }
 
 /**
  * Pure CPU mirror of the WGSL resolve tone-mapping shader, used to verify
- * monotonicity, HDR highlight compression and exact `'none'` passthrough.
+ * the final display-encoded RGB values.
  */
 export function resolveToneMapRgb(
   r: number,
@@ -92,9 +108,9 @@ export function resolveToneMapRgb(
   const sr = r * scale;
   const sg = g * scale;
   const sb = b * scale;
-  if (toneMapping === 'none') return [sr, sg, sb];
-  if (toneMapping === 'aces') return [acesChannel(sr), acesChannel(sg), acesChannel(sb)];
-  return agxRgb(sr, sg, sb);
+  const mapped = toneMapping === 'none' ? neutralCompress(sr, sg, sb)
+    : toneMapping === 'aces' ? [acesChannel(sr), acesChannel(sg), acesChannel(sb)] : agxRgb(sr, sg, sb);
+  return [srgbChannel(mapped[0]), srgbChannel(mapped[1]), srgbChannel(mapped[2])];
 }
 
 /** Pack resolve shader uniforms: `[mode, exposureScale, 0, 0]` (16 bytes). */
@@ -147,7 +163,8 @@ export const RASTER_RESOLVE_SHADER = `
     let minEv = -12.47393;
     let maxEv = 4.026069;
     let val = clamp((log2(max(inset * x, vec3f(1e-10))) - minEv) / (maxEv - minEv), vec3f(0.0), vec3f(1.0));
-    return clamp(outset * agxContrast(val), vec3f(0.0), vec3f(1.0));
+    // The AgX contrast fit returns gamma-encoded values. Decode before sRGB output.
+    return pow(clamp(outset * agxContrast(val), vec3f(0.0), vec3f(1.0)), vec3f(2.2));
   }
 
   @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {

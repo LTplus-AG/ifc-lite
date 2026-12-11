@@ -97,7 +97,8 @@ encoding. Call `renderer.setRasterResolveOptions({ toneMapping: 'agx', exposureE
 to choose AgX at one stop above neutral exposure. The available modes are
 `none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer
 uses the direct canvas path unless opened with the `?perf.rasterHdr=1`
-qualification flag.
+qualification flag. Gaussian splats require SDR raster rendering because the
+current splat backend composites display-referred colour.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.

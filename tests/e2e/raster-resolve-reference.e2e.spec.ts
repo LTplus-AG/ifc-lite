@@ -36,7 +36,7 @@ test('HDR resolve matches reference pixels at two exposures (#13207)', async ({ 
         entries: [{ binding: 0, resource: scene.createView() }, { binding: 1, resource: { buffer: params } }],
       });
       const frames: number[][] = [];
-      for (const [mode, exposure] of [[1, 1], [1, 2], [2, 1], [2, 2]]) {
+      for (const [mode, exposure] of [[0, 1], [0, 2], [1, 1], [1, 2], [2, 1], [2, 2]]) {
         device.queue.writeBuffer(params, 0, new Float32Array([mode, exposure, 0, 0]));
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginRenderPass({
@@ -58,11 +58,12 @@ test('HDR resolve matches reference pixels at two exposures (#13207)', async ({ 
     }
   }, RASTER_RESOLVE_SHADER);
 
-  // Reference swatches for ACES fit and AgX default contrast in sRGB,
+  // Reference swatches for the neutral shoulder, ACES fit, and AgX in sRGB,
   // independently evaluated at 0 EV and +1 EV.
   const reference = [
+    [49, 137, 251, 254], [71, 188, 253, 255],
     [40, 165, 245, 255], [71, 206, 252, 255],
-    [128, 197, 240, 252], [152, 215, 247, 255],
+    [52, 143, 224, 248], [79, 174, 239, 254],
   ];
   for (const [index, grayscale] of reference.entries()) {
     const expected = grayscale.flatMap((v) => [v, v, v, 255]);

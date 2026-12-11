@@ -1727,6 +1727,10 @@
     "value": "Alt+{key}",
     "reason": "Preserved technical syntax/identifier or proper name: Alt+{key}. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "shellChrome.activityBar.panelsCaption": {
+    "value": "Panels",
+    "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
+  },
   "shellChrome.layout.panelsLabel": {
     "value": "Panels",
     "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
@@ -2002,5 +2006,9 @@
   "geometryExport.renderStill.size.4k": {
     "value": "4K (3840 × 2160)",
     "reason": "geometryExport.renderStill.size.4k: German uses the same video resolution name and pixel dimensions."
+  },
+  "ribbon.elements.transparent": {
+    "value": "Transparent",
+    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
   }
 }

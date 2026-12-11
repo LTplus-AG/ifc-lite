@@ -81,6 +81,8 @@ function shard(entityIds: number[]): DecodedInstancedShard {
 const F32 = (n: number) => Math.fround(n);
 const RED: [number, number, number, number] = [1, 0, 0, 1];
 const BLUE: [number, number, number, number] = [0, 0, 1, 1];
+/** A user fade (`transparencyOverrides`, #13179) on entity 2. */
+const USER_FADE = new Map([[2, 0.5]]);
 
 /** The 4-float colour writes since the marker, in write order. */
 function colorsSince(writes: Array<{ data: number[] }>, from: number): number[][] {
@@ -103,6 +105,23 @@ describe('addInstancedShard applies a colour override recorded before the shard 
       [[F32(1), 0, 0, F32(1)]],
       'the late occurrence must be painted with the override that was already recorded',
     );
+  });
+
+  it('paints the FIRST shard with an override set before any instanced geometry, and keeps it solid under X-Ray (#13209)', () => {
+    // A lens applied while a model streams lands before the first instanced
+    // shard. It used to be dropped, so X-Ray ghosted the occurrence in its
+    // baked colour while the flat counterpart stayed solid in the lens colour.
+    const { device, writes } = fakeDevice();
+    const scene = new Scene();
+    scene.setInstancedColorOverrides(new Map([[2, RED]]));
+
+    let mark = writes.length;
+    scene.addInstancedShard(device, shard([1, 2]), 0);
+    assert.deepEqual(colorsSince(writes, mark), [[F32(1), 0, 0, F32(1)]], 'the first shard is painted');
+
+    mark = writes.length;
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+    assert.deepEqual(colorsSince(writes, mark), [], 'nothing to ghost: entity 2 keeps its deliberate override');
   });
 
   it('leaves an occurrence with no override at its uploaded colour', () => {
@@ -145,14 +164,14 @@ describe('addInstancedShard applies a colour override recorded before the shard 
     assert.deepEqual(colorsSince(writes, mark), [], 'a reset id must arrive at its own colour');
   });
 
-  it('keeps the ghost alpha for a further occurrence of an already-ghosted id', () => {
+  it('keeps the fade for a further occurrence of an already-faded id', () => {
     const { device, writes } = fakeDevice();
     const scene = new Scene();
     scene.addInstancedShard(device, shard([1, 2]), 0);
     scene.setInstancedColorOverrides(new Map([[2, RED]]));
-    // Ghost everything except entity 1, so entity 2 is faded and IS in the
-    // ghost set by the time its next shard arrives.
-    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+    // X-Ray leaves a deliberate override solid (#13209); a user fade is what
+    // fades it. Entity 2 is faded by the time its next shard arrives.
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA, USER_FADE);
     const mark = writes.length;
 
     scene.addInstancedShard(device, shard([2]), 0);
@@ -165,8 +184,8 @@ describe('addInstancedShard applies a colour override recorded before the shard 
     for (const write of painted) {
       assert.deepEqual(
         write,
-        [F32(1), 0, 0, F32(DEFAULT_GHOST_ALPHA)],
-        'the override RGB wins and X-Ray keeps the alpha, as on the flat path',
+        [F32(1), 0, 0, F32(0.5)],
+        'the override RGB wins and the fade keeps the alpha, as on the flat path',
       );
     }
   });
@@ -183,7 +202,7 @@ describe('addInstancedShard applies a colour override recorded before the shard 
     const scene = new Scene();
     scene.addInstancedShard(device, shard([1]), 0);
     scene.setInstancedColorOverrides(new Map([[2, RED]]));
-    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA, USER_FADE);
 
     let mark = writes.length;
     scene.addInstancedShard(device, shard([2]), 0);
@@ -194,10 +213,10 @@ describe('addInstancedShard applies a colour override recorded before the shard 
     );
 
     mark = writes.length;
-    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA, USER_FADE);
     assert.deepEqual(
       colorsSince(writes, mark),
-      [[F32(1), 0, 0, F32(DEFAULT_GHOST_ALPHA)]],
+      [[F32(1), 0, 0, F32(0.5)]],
       'the dirty flag makes the next pass fade it, keeping the override RGB',
     );
   });

@@ -1,0 +1,370 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Entity-level overlay lifecycle helpers for `MutablePropertyView`:
+ * positional attribute overrides, IFC class retype validation/writes,
+ * forgotten-entity stash/unstash on create→delete→restore, per-entity change
+ * probes, and full overlay clearing.
+ */
+
+import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { purgeEntityHistory } from './indexed-mutation-history.js';
+import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
+import type { NewEntityMap } from './new-entity-map.js';
+import {
+  generateMutationId,
+  type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  type Mutation, type PropertyMutation, type PropertyValue, type QuantityMutation,
+} from './types.js';
+
+export interface EntityOverlayStateRefs {
+  modelId: string;
+  propertyTargets: Map<string, readonly [string, string]>;
+  quantityTargets: Map<string, readonly [string, string]>;
+  propertyMutations: Map<string, PropertyMutation>;
+  quantityMutations: Map<string, QuantityMutation>;
+  propertyKeysByEntity: Map<number, Set<string>>;
+  quantityKeysByEntity: Map<number, Set<string>>;
+  attributeKeysByEntity: Map<number, Set<string>>;
+  deletedPsets: Set<string>;
+  deletedQsets: Set<string>;
+  newPsets: Map<number, Map<string, PropertySet>>;
+  newQsets: Map<number, Map<string, QuantitySet>>;
+  attributeMutations: Map<string, AttributeMutation>;
+  positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>>;
+  typeMutations: Map<number, EntityTypeMutation>;
+  newEntities: NewEntityMap;
+  overriddenEntities: NewEntityMap;
+  overriddenSourceIds: Set<number>;
+  tombstones: Set<number>;
+  forgottenCreatedEntities: Set<number>;
+  forgottenEntityOverlay: Map<number, ForgottenEntityOverlay>;
+  entityAliases: Map<number, number>;
+  mutationHistory: Mutation[];
+  setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation) => void;
+  deletePropertyMutation: (entityId: number, key: string) => void;
+  setQuantityMutation: (entityId: number, key: string, mutation: QuantityMutation) => void;
+  deleteQuantityMutation: (entityId: number, key: string) => void;
+  setAttributeMutation: (entityId: number, key: string, mutation: AttributeMutation) => void;
+  deleteAttributeMutation: (entityId: number, key: string) => void;
+  markOverlayChanged: (entityId?: number) => void;
+  indexAttributeOverride: (entityId: number) => void;
+  replaceHistory: (next: Mutation[]) => void;
+  resetExpressIdAllocator: () => void;
+}
+
+/** Set a positional STEP argument override on an entity by zero-based index. */
+export function writePositionalAttributeOverlay(
+  ctx: EntityOverlayStateRefs,
+  entityId: number,
+  index: number,
+  value: IfcAttributeValue,
+  skipHistory: boolean,
+): Mutation {
+  if (!Number.isInteger(index) || index < 0) {
+    throw new Error(`setPositionalAttribute: index must be a non-negative integer, got ${index}`);
+  }
+  let entityMap = ctx.positionalAttrMutations.get(entityId);
+  if (!entityMap) {
+    entityMap = new Map();
+    ctx.positionalAttrMutations.set(entityId, entityMap);
+  }
+  const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
+  entityMap.set(index, value);
+  ctx.indexAttributeOverride(entityId);
+  ctx.markOverlayChanged(entityId);
+
+  const mutation: Mutation = {
+    id: generateMutationId(),
+    type: 'UPDATE_POSITIONAL_ATTRIBUTE',
+    timestamp: Date.now(),
+    modelId: ctx.modelId,
+    entityId,
+    attributeName: `@${index}`,
+    oldValue: oldValue as PropertyValue,
+    newValue: value as PropertyValue,
+  };
+  if (!skipHistory) ctx.mutationHistory.push(mutation);
+  return mutation;
+}
+
+/** Validate and record an in-place IFC class retype mutation for an entity. */
+export function writeEntityTypeOverlay(
+  ctx: EntityOverlayStateRefs,
+  entityId: number,
+  newType: string,
+  predefinedType: string | null | undefined,
+  oldType: string | undefined,
+  skipHistory: boolean,
+): Mutation {
+  if (!newType || typeof newType !== 'string') {
+    throw new Error('setEntityType: newType is required');
+  }
+  const trimmed = newType.trim();
+  if (trimmed.length === 0) {
+    throw new Error('setEntityType: newType cannot be empty');
+  }
+  if (!/^[Ii][Ff][Cc][A-Za-z][A-Za-z0-9_]*$/.test(trimmed)) {
+    throw new Error(
+      `setEntityType: "${newType}" is not a recognizable IFC entity name (expected e.g. "IfcColumn")`,
+    );
+  }
+
+  const newEntity = ctx.newEntities.get(entityId);
+  const existing = ctx.typeMutations.get(entityId);
+  const baseType = existing?.oldType ?? oldType ?? newEntity?.type;
+  const prevEffective = existing?.newType ?? baseType;
+
+  ctx.markOverlayChanged(entityId);
+  ctx.typeMutations.set(entityId, {
+    newType: trimmed,
+    oldType: baseType,
+    predefinedType: predefinedType ?? null,
+  });
+  ctx.indexAttributeOverride(entityId);
+
+  const mutation: Mutation = {
+    id: generateMutationId(),
+    type: 'UPDATE_ENTITY_TYPE',
+    timestamp: Date.now(),
+    modelId: ctx.modelId,
+    entityId,
+    entityType: trimmed,
+    predefinedType: predefinedType ?? null,
+    newValue: trimmed,
+    oldValue: prevEffective ?? null,
+  };
+  if (!skipHistory) ctx.mutationHistory.push(mutation);
+  return mutation;
+}
+
+/** Stash and purge all live overlay entries for a created-then-deleted entity. */
+export function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+  const stash: ForgottenEntityOverlay = {
+    propertyEntries: [],
+    quantityEntries: [],
+    attributeEntries: [],
+    positionalAttrs: null,
+    typeMutation: null,
+    newPsets: null,
+    newQsets: null,
+    deletedPsetKeys: [],
+    deletedQsetKeys: [],
+    historyEntries: [],
+  };
+
+  for (const key of Array.from(ctx.propertyKeysByEntity.get(expressId) ?? [])) {
+    const mutation = ctx.propertyMutations.get(key);
+    if (mutation) stash.propertyEntries.push([key, mutation]);
+    ctx.deletePropertyMutation(expressId, key);
+  }
+  for (const key of Array.from(ctx.quantityKeysByEntity.get(expressId) ?? [])) {
+    const mutation = ctx.quantityMutations.get(key);
+    if (mutation) stash.quantityEntries.push([key, mutation]);
+    ctx.deleteQuantityMutation(expressId, key);
+  }
+  for (const key of Array.from(ctx.attributeKeysByEntity.get(expressId) ?? [])) {
+    const mutation = ctx.attributeMutations.get(key);
+    if (mutation) stash.attributeEntries.push([key, mutation]);
+    ctx.deleteAttributeMutation(expressId, key);
+  }
+
+  const positional = ctx.positionalAttrMutations.get(expressId);
+  if (positional) {
+    stash.positionalAttrs = new Map(positional);
+    ctx.positionalAttrMutations.delete(expressId);
+  }
+  const typeMutation = ctx.typeMutations.get(expressId);
+  if (typeMutation) {
+    stash.typeMutation = typeMutation;
+    ctx.typeMutations.delete(expressId);
+  }
+  const psets = ctx.newPsets.get(expressId);
+  if (psets) {
+    stash.newPsets = new Map(psets);
+    ctx.newPsets.delete(expressId);
+  }
+  const qsets = ctx.newQsets.get(expressId);
+  if (qsets) {
+    stash.newQsets = new Map(qsets);
+    ctx.newQsets.delete(expressId);
+  }
+
+  const psetPrefix = `${expressId}:`;
+  for (const key of Array.from(ctx.deletedPsets)) {
+    if (!key.startsWith(psetPrefix)) continue;
+    stash.deletedPsetKeys.push(key);
+    ctx.deletedPsets.delete(key);
+  }
+  for (const key of Array.from(ctx.deletedQsets)) {
+    if (!key.startsWith(psetPrefix)) continue;
+    stash.deletedQsetKeys.push(key);
+    ctx.deletedQsets.delete(key);
+  }
+
+  stash.historyEntries = purgeEntityHistory(ctx.mutationHistory, expressId);
+
+  const hasStashedData =
+    stash.propertyEntries.length > 0 ||
+    stash.quantityEntries.length > 0 ||
+    stash.attributeEntries.length > 0 ||
+    stash.positionalAttrs !== null ||
+    stash.typeMutation !== null ||
+    stash.newPsets !== null ||
+    stash.newQsets !== null ||
+    stash.deletedPsetKeys.length > 0 ||
+    stash.deletedQsetKeys.length > 0 ||
+    stash.historyEntries.length > 0;
+  if (hasStashedData) ctx.forgottenEntityOverlay.set(expressId, stash);
+  ctx.indexAttributeOverride(expressId);
+}
+
+/** Restore stashed overlay entries when undoing deletion of a created entity. */
+export function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+  const stash = ctx.forgottenEntityOverlay.get(expressId);
+  if (!stash) return;
+  ctx.forgottenEntityOverlay.delete(expressId);
+
+  for (const [key, mutation] of stash.propertyEntries) ctx.setPropertyMutation(expressId, key, mutation);
+  for (const [key, mutation] of stash.quantityEntries) ctx.setQuantityMutation(expressId, key, mutation);
+  for (const [key, mutation] of stash.attributeEntries) ctx.setAttributeMutation(expressId, key, mutation);
+  if (stash.positionalAttrs) ctx.positionalAttrMutations.set(expressId, stash.positionalAttrs);
+  if (stash.typeMutation) ctx.typeMutations.set(expressId, stash.typeMutation);
+  if (stash.newPsets) ctx.newPsets.set(expressId, stash.newPsets);
+  if (stash.newQsets) ctx.newQsets.set(expressId, stash.newQsets);
+  for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
+  for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
+
+  const filtered = ctx.mutationHistory.filter(
+    m => !(m.entityId === expressId && m.type === 'DELETE_ENTITY'),
+  );
+  if (stash.historyEntries.length > 0) filtered.push(...stash.historyEntries);
+  ctx.replaceHistory(filtered);
+}
+
+/** Check whether a specific entity currently carries any live overlay change. */
+export function hasEntityOverlayChanges(ctx: EntityOverlayStateRefs, entityId: number): boolean {
+  if (ctx.forgottenCreatedEntities.has(entityId)) return false;
+  if (ctx.propertyKeysByEntity.has(entityId)) return true;
+  if (ctx.quantityKeysByEntity.has(entityId)) return true;
+  if (ctx.positionalAttrMutations.has(entityId)) return true;
+  if (ctx.typeMutations.has(entityId)) return true;
+  if (ctx.newPsets.has(entityId)) return true;
+  if (ctx.newQsets.has(entityId)) return true;
+  if (ctx.newEntities.has(entityId)) return true;
+  if (ctx.tombstones.has(entityId)) return true;
+  const attrPrefix = `${entityId}:attr:`;
+  for (const key of ctx.attributeMutations.keys()) {
+    if (key.startsWith(attrPrefix)) return true;
+  }
+  const setPrefix = `${entityId}:`;
+  for (const key of ctx.deletedPsets) {
+    if (key.startsWith(setPrefix)) return true;
+  }
+  for (const key of ctx.deletedQsets) {
+    if (key.startsWith(setPrefix)) return true;
+  }
+  return false;
+}
+
+/** Clear all overlay maps and history while preserving the external ID watermark floor. */
+export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
+  ctx.markOverlayChanged();
+  ctx.propertyTargets.clear();
+  ctx.quantityTargets.clear();
+  ctx.propertyMutations.clear();
+  ctx.quantityMutations.clear();
+  ctx.propertyKeysByEntity.clear();
+  ctx.quantityKeysByEntity.clear();
+  ctx.attributeMutations.clear();
+  ctx.attributeKeysByEntity.clear();
+  ctx.deletedPsets.clear();
+  ctx.deletedQsets.clear();
+  ctx.newPsets.clear();
+  ctx.newQsets.clear();
+  ctx.positionalAttrMutations.clear();
+  ctx.typeMutations.clear();
+  ctx.newEntities.clear();
+  ctx.overriddenEntities.clear();
+  ctx.overriddenSourceIds.clear();
+  ctx.tombstones.clear();
+  ctx.forgottenCreatedEntities.clear();
+  ctx.forgottenEntityOverlay.clear();
+  ctx.entityAliases.clear();
+  ctx.replaceHistory([]);
+  ctx.resetExpressIdAllocator(); // last: observers see the cleared history
+}
+
+/** Delete/tombstone a source or overlay-created entity. */
+export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): boolean {
+  if (ctx.newEntities.has(expressId)) {
+    ctx.newEntities.delete(expressId);
+    ctx.markOverlayChanged(expressId);
+    ctx.tombstones.add(expressId);
+    ctx.forgottenCreatedEntities.add(expressId);
+    stashAndPurgeEntityOverlay(ctx, expressId);
+    ctx.mutationHistory.push({
+      id: generateMutationId(),
+      type: 'DELETE_ENTITY',
+      timestamp: Date.now(),
+      modelId: ctx.modelId,
+      entityId: expressId,
+    });
+    return true;
+  }
+  if (ctx.tombstones.has(expressId)) return false;
+  ctx.tombstones.add(expressId);
+  ctx.markOverlayChanged(expressId);
+  ctx.mutationHistory.push({
+    id: generateMutationId(),
+    type: 'DELETE_ENTITY',
+    timestamp: Date.now(),
+    modelId: ctx.modelId,
+    entityId: expressId,
+  });
+  return true;
+}
+
+/** Read current attribute overrides for one entity. */
+export function readAttributeMutationsForEntity(
+  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
+  entityId: number,
+): Array<{ name: string; value: string }> {
+  const result: Array<{ name: string; value: string }> = [];
+  for (const key of ctx.attributeKeysByEntity.get(entityId) ?? []) {
+    const mutation = ctx.attributeMutations.get(key);
+    if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
+  }
+  return result;
+}
+
+/** Read current attribute overrides grouped by entityId. */
+export function readAttributeMutationsByEntity(
+  ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
+): Map<number, Map<string, string>> {
+  const result = new Map<number, Map<string, string>>();
+  for (const entityId of ctx.attributeKeysByEntity.keys()) {
+    const attrs = new Map<string, string>();
+    for (const { name, value } of readAttributeMutationsForEntity(ctx, entityId)) attrs.set(name, value);
+    if (attrs.size > 0) result.set(entityId, attrs);
+  }
+  return result;
+}
+
+/** Compute lowest/highest expressId allocated by this overlay (live or forgotten). */
+export function computeCreatedExpressIdBounds(
+  newEntities: NewEntityMap,
+  forgottenCreatedEntities: ReadonlySet<number>,
+): { lowest: number; highest: number } {
+  let lowest = Infinity;
+  let highest = 0;
+  for (const ids of [newEntities.keys(), forgottenCreatedEntities]) {
+    for (const id of ids) {
+      lowest = Math.min(lowest, id);
+      highest = Math.max(highest, id);
+    }
+  }
+  return { lowest: lowest === Infinity ? 0 : lowest, highest };
+}

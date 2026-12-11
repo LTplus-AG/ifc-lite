@@ -74,6 +74,8 @@ export interface MeshData {
    *  Absent where identity is merged away (single-mesh fallback, cached
    *  `IfcMappedItem`, GPU instancing) (#3199). */
   geometryItemId?: number;
+  /** Model-local representation item whose style supplied the mesh appearance. */
+  appearanceStyleId?: number;
   /** The `IfcMaterial` layer this mesh slices. DISJOINT from `geometryItemId`,
    *  which used to carry it — so following that field for a layered wall landed
    *  on the wrong entity. `geometryClass === 3` cannot substitute (#3199).

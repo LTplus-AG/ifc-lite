@@ -43,14 +43,33 @@ export type ExportRequest =
  * must fire once: Strict Mode replays mount effects in development, and a
  * second click would close the dialog it just opened.
  */
-function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
+function AutoOpenTrigger({
+  ref,
+  returnFocusTo,
+  ...props
+}: React.ComponentProps<'button'> & { returnFocusTo?: HTMLElement | null; 'data-state'?: string }) {
   const own = useRef<HTMLButtonElement | null>(null);
   const clicked = useRef(false);
+  const wasOpen = useRef(false);
+  const dataState = props['data-state'];
+  const isOpen = props['aria-expanded'] === true || props['aria-expanded'] === 'true' || dataState === 'open';
   useEffect(() => {
     if (clicked.current || !own.current) return;
     clicked.current = true;
     own.current.click();
   }, []);
+  useEffect(() => {
+    if (isOpen) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current || !returnFocusTo?.isConnected) return;
+    wasOpen.current = false;
+    const frameId = requestAnimationFrame(() => {
+      if (returnFocusTo.isConnected) returnFocusTo.focus();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [isOpen, returnFocusTo]);
   return (
     <button
       {...props}
@@ -72,9 +91,13 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     ifcDataStore, commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
-  const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
+  const [requested, setRequested] = useState<{
+    Dialog: ExportDialogComponent;
+    nonce: number;
+    returnFocusTo?: HTMLElement | null;
+  } | null>(null);
 
-  const runExport = useCallback((request: ExportRequest) => {
+  const runExport = useCallback((request: ExportRequest, returnFocusTo?: HTMLElement | null) => {
     if (request.id === 'extension') {
       if (extensionExportRunning) toast.info(t('commandPalette.extension.busy'));
       else void runExtensionExporter(request.key);
@@ -92,7 +115,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     const { command } = resolved;
     if (command.kind === 'dialog') {
       const { Dialog } = command;
-      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1 }));
+      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1, returnFocusTo }));
     } else if (command.kind === 'table-menu') {
       if (request.id === 'csv') void handleExportCSV(request.table);
     } else {
@@ -101,7 +124,13 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
   }, [ifcDataStore, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
   const dialog = requested
-    ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger hidden />} />
+    ? (
+      <requested.Dialog
+        key={requested.nonce}
+        surface={surface}
+        trigger={<AutoOpenTrigger hidden returnFocusTo={requested.returnFocusTo} />}
+      />
+    )
     : null;
 
   return { runExport, dialog, extensionExporters };

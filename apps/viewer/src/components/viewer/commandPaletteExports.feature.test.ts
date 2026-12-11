@@ -12,10 +12,13 @@ afterEach(() => resetFeaturesForTest());
 
 const ids = (surface: 'palette' | 'mobile') => buildExportCommands(() => {}, [], surface).map((row) => row.id);
 
-it('offers the Render still only with Render mode on (#12437)', () => {
+it('offers the Render still and video only with Render mode on (#12437, #12438)', () => {
   assert.ok(ids('palette').includes('export:render-still'));
+  assert.ok(ids('palette').includes('export:render-video'));
   resetFeaturesForTest({ default: 'all', disable: ['view.render'] });
-  assert.ok(!ids('palette').includes('export:render-still'));
-  assert.ok(!ids('mobile').includes('export:render-still'));
+  for (const id of ['export:render-still', 'export:render-video']) {
+    assert.ok(!ids('palette').includes(id));
+    assert.ok(!ids('mobile').includes(id));
+  }
   assert.ok(ids('palette').includes('export:pdf'), 'other exports stay');
 });

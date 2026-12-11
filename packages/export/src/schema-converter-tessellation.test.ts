@@ -500,7 +500,7 @@ ${shape(12, '#11')}`;
     const { step, warnings } = await convert(open);
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
-    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice');
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way');
     const [entry] = analyzeConversionLoss(await parse(model('IFC4', open)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
     expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: expect.arrayContaining(['Closed']) });
     // The whole cube with that degenerate triangle added still closes: it stays a brep.
@@ -609,6 +609,12 @@ function CUBE_POINTS_DATA(): string {
 #11=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`;
 }
 
+/** A second cube shifted by (1,1,1) whose first corner is the first cube's point 7. */
+const touching = (closed: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
+${shape(12, '#11')}`;
+
 describe('tessellation follow-ups (#12610)', () => {
   it('reverses only an inner bound with the same winding as its outer bound', async () => {
     for (const [inner, flag] of [['(5,6,7)', 'F'], ['(5,7,6)', 'T']]) {
@@ -621,6 +627,59 @@ describe('tessellation follow-ups (#12610)', () => {
     const { step } = await convert(cube('.T.').replace(CUBE_TRIANGLES, '((1,3,2))'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+  });
+
+  it('writes a closed set with a face wound against its neighbours as a surface model (#12565)', async () => {
+    // (1,2,3) runs each of its edges the way the neighbouring face does: every edge is still met twice.
+    const flipped = cube('.T.').replace('((1,3,2),', '((1,2,3),');
+    const { step, warnings } = await convert(flipped);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way');
+    const [entry] = analyzeConversionLoss(await parse(model('IFC4', flipped)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+    expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'] });
+  });
+
+  it('checks a closed set with a tunnel by the direction its holes are written, whichever way they are stored (#12565)', async () => {
+    // A 3 x 3 x 1 block with a 1 x 1 hole through it: the bottom and top faces each have a hole, four walls line the tunnel.
+    const frame = (bottomHole: string, topHole: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(3.,0.,0.),(3.,3.,0.),(0.,3.,0.),(0.,0.,1.),(3.,0.,1.),(3.,3.,1.),(0.,3.,1.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.),(1.,2.,0.),(1.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.)));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21,#22,#23,#24,#25,#26,#27,#28,#29),$);
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,4,3,2),(${bottomHole}));
+#21=IFCINDEXEDPOLYGONALFACEWITHVOIDS((5,6,7,8),(${topHole}));
+#22=IFCINDEXEDPOLYGONALFACE((1,2,6,5));
+#23=IFCINDEXEDPOLYGONALFACE((2,3,7,6));
+#24=IFCINDEXEDPOLYGONALFACE((3,4,8,7));
+#25=IFCINDEXEDPOLYGONALFACE((4,1,5,8));
+#26=IFCINDEXEDPOLYGONALFACE((9,13,14,10));
+#27=IFCINDEXEDPOLYGONALFACE((10,14,15,11));
+#28=IFCINDEXEDPOLYGONALFACE((11,15,16,12));
+#29=IFCINDEXEDPOLYGONALFACE((12,16,13,9));
+${shape(12, '#11')}`;
+    // Holes stored against their outer loop are written .T., holes stored with it .F.: both shells close.
+    for (const [bottom, top, flag] of [['(9,10,11,12)', '(13,16,15,14)', 'T'], ['(9,12,11,10)', '(13,14,15,16)', 'F']]) {
+      const { step, warnings } = await convert(frame(bottom, top));
+      expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+      expect(ofType(step, 'IFCFACEBOUND').map((l) => l.slice(-5))).toEqual([`.${flag}.);`, `.${flag}.);`]);
+      expect(warnings.join('\n')).not.toContain('closed face set(s) lost');
+    }
+  });
+
+  it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model (#12565)', async () => {
+    await expect(convert(touching('.T.'))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
+    // A third cube apart from both splits the set into patches; the touching pair is still refused.
+    const third = touching('.T.').replace('(1.,2.,2.)))', '(1.,2.,2.),(5.,0.,0.),(6.,0.,0.),(6.,1.,0.),(5.,1.,0.),(5.,0.,1.),(6.,0.,1.),(6.,1.,1.),(5.,1.,1.)))')
+      .replace('(11,12,15))', `(11,12,15),${CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(Number(i) + 15))})`);
+    await expect(convert(third)).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch');
+    const report = analyzeConversionLoss(await parse(model('IFC4', touching('.T.'))), 'IFC4', 'IFC2X3');
+    expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'blocked', expressIds: [11] });
+    expect(report.hasBlocking).toBe(true);
+    // A representation written first over it and a set that converts is left to the set's refusal, which names the cause.
+    const shared = touching('.T.').replace('#10=', "#9=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11,#13));\n#10=")
+      .replace(shape(12, '#11'), `#13=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`);
+    await expect(convert(shared)).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch');
+    const { step } = await convert(touching('.F.'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(#\d+\)\);$/);
   });
 
   it('drops a polygon closing vertex with equal coordinates at another index', async () => {
@@ -734,6 +793,22 @@ ${shape(12, '#11')}`;
       await expect(convert(operand(unsealed, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
     }
     expect(await blocked(operand(unsealed))).toMatchObject({ kind: 'blocked' });
+  });
+
+  it('refuses a misoriented closed face set demoted by the directed-edge check when named as a Boolean operand (#12565)', async () => {
+    const flipped = cube('.T.').replace('((1,3,2),', '((1,2,3),');
+    expect(record((await convert(flipped)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    for (const first of [true, false]) {
+      await expect(convert(operand(flipped, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    }
+    expect(await blocked(operand(flipped))).toMatchObject({ kind: 'blocked', expressIds: [11] });
+  });
+
+  it('keeps the 2-manifold refusal when a touching closed face set is named as a Boolean operand (#12565)', async () => {
+    for (const first of [true, false]) {
+      await expect(convert(operand(touching('.T.'), first))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
+    }
+    expect(await blocked(operand(touching('.T.')))).toMatchObject({ kind: 'blocked', expressIds: [11] });
   });
 
   it('still writes a closed operand as a faceted brep, also when it shares a representation with an open set', async () => {

@@ -5,6 +5,7 @@
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
+import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
@@ -29,7 +30,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, extractLengthUnitScale, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
+import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
 import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { EntityRef, FederatedModel } from '@/store/types';
 import { ZoneVolumeBreakdown } from './ZoneVolumeBreakdown';
@@ -39,7 +40,7 @@ import { useInheritedTypeQuantities } from './properties/useInheritedTypeQuantit
 import { useCurrentProjectUnits } from './properties/useCurrentProjectUnits';
 import { renderToWorldViewer } from './tools/measure-modes/coordinates';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
-import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { PropertySetCard } from './properties/PropertySetCard';
@@ -141,9 +142,10 @@ export function PropertiesPanel() {
   // Use model-aware data store
   const activeDataStore = model?.ifcDataStore ?? ifcDataStore;
 
-  // Subscribe to mutation views and version to trigger re-render when mutations change
+  // Subscribe to mutation views and version to trigger re-render when mutations or async hydration change
   const mutationViews = useViewerStore((s) => s.mutationViews);
-  const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion)
+    + useUnboundedEntityHydration(activeDataStore, selectedEntity?.expressId);
   // The SDK adapter shares this view with scripts and context-menu actions.
   useEffect(() => {
     if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy') return;
@@ -334,7 +336,9 @@ export function PropertiesPanel() {
     const originalExpressId = selectedEntity?.expressId;
     if (!originalExpressId || !modelQuery) return null;
     return modelQuery.entity(originalExpressId);
-  }, [selectedEntity, modelQuery]);
+    // Recompute when mutations or async unbounded hydration bump mutationVersion
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedEntity, modelQuery, mutationVersion]);
 
   // Issue #3620: the selected element gives no indication it is a member of
   // an IfcElementAssembly, nor a way to select that assembly. `decomposedBy`
@@ -666,9 +670,10 @@ export function PropertiesPanel() {
   }, [scheduleData]);
   const selectedEntityGlobalId = useMemo(() => {
     if (!selectedEntity) return null;
+    if (entityNode?.globalId) return entityNode.globalId;
     const dataStore = model?.ifcDataStore ?? ifcDataStore;
     return (dataStore as IfcDataStore | null)?.entities?.getGlobalId?.(selectedEntity.expressId) ?? null;
-  }, [selectedEntity, model, ifcDataStore]);
+  }, [selectedEntity, entityNode, model, ifcDataStore]);
   /** True when at least one task in the current schedule controls this entity —
    *  used to keep the Properties empty-state from hiding a populated card.
    *  Federation-aware: matches globalId first (see `ScheduleCard`). */
@@ -733,12 +738,11 @@ export function PropertiesPanel() {
     );
   }, [model, ifcDataStore, geometryResult, selectedEntity?.modelId, georefMutations, mutationVersion]);
 
-  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft)
-  const lengthUnitScale = useMemo(() => {
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    if (!dataStore?.source?.length || !dataStore?.entityIndex) return 1;
-    return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
-  }, [model, ifcDataStore]);
+  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft) — honors store.lengthUnitScale when source is empty (#13194).
+  const lengthUnitScale = useMemo(
+    () => getIfcLengthUnitScale((model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null),
+    [model, ifcDataStore],
+  );
 
   // Native edits to UnitsInContext and its dependencies determine current
   // quantity units. Preserve unavailable coverage rather than interpreting
@@ -1078,6 +1082,8 @@ export function PropertiesPanel() {
   const entityType = renderedEntityType;
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
+  const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
+  const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -1119,6 +1125,17 @@ export function PropertiesPanel() {
       </EntityHeader>
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
+
+      {unboundedSetsTruncated && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.setsTruncatedNotice')}
+        </output>
+      )}
+      {unboundedPredefinedOmitted && (
+        <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
+          {t('properties.panel.predefinedSetsOmittedNotice')}
+        </output>
+      )}
 
       {/* IFC Attributes */}
       {foundAttributes.length > 0 && (

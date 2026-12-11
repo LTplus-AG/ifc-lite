@@ -19,6 +19,7 @@ import gltfValidator from 'gltf-validator';
 import {
   initSync,
   IfcAPI,
+  ClashChunkWorker,
   Contours2D,
   union2d,
   difference2d,
@@ -117,6 +118,7 @@ function test(name, fn) {
 }
 runEarlyContracts({ IfcAPI, api, test, skip, root: ROOT_DIR });
 runScanOutlineContracts({ test }); // #6871, fixture-free
+(await import('./lib/wasm-clash-worker-contracts.mjs')).runClashWorkerContracts({ ClashChunkWorker, test }); // #13222, fixture-free
 (await import('./lib/wasm-step-page-contracts.mjs')).runStepPageContracts(api, test); // #7540, fixture-free: must precede unrelated fixture early-exit.
 (await import('./lib/wasm-stray-apostrophe-contracts.mjs')).runStrayApostropheContracts(api, test); // #7541, fixture-free
 await (await import('./lib/wasm-scan-refusal-contracts.mjs')).runScanRefusalContracts(api, test); // #7393, fixture-free
@@ -439,13 +441,11 @@ if (LAYERED_AVAILABLE) {
 
     assert.ok(shard.length >= 32, 'the shard must at least carry a header');
     const dv = new DataView(shard.buffer, shard.byteOffset, shard.byteLength);
-    assert.equal(dv.getUint32(4, true), 2, 'the shipped encoder writes wire version 2');
-    // Header word 7 is the instance record STRIDE IN BYTES: 88 for the base
-    // record (templateIndex, entityId, colour, transform) plus 4 for trailing
-    // field 1, the item id. The encoder writes 88 when no occurrence in the
-    // batch names an item, so 92 here IS the claim that duplex's do.
+    assert.ok(dv.getUint32(4, true) >= 2, 'representation item IDs require an extended record');
+    // Newer records may append fields after the item ID. Its offset is fixed;
+    // the header declares the stride between successive occurrences.
     const stride = dv.getUint32(28, true);
-    assert.equal(stride, 92, 'header word 7 must declare the 92-byte item-id stride');
+    assert.ok(stride >= 92 && stride % 4 === 0, 'the record must have room for the item ID');
 
     const templateCount = dv.getUint32(8, true);
     const instanceCount = dv.getUint32(12, true);
@@ -2061,7 +2061,7 @@ await runShardRefusalBoundaryTests(api, test);
 // #5409's fixture is built from the viewer's class-toggle table: a class added there and not to Rust fails.
 await runClassToggleShardContract(IfcAPI, test);
 (await import('./lib/indexed-colour-instancing-contract.mjs')).runIndexedColourInstancingContract(IfcAPI, test);
-(await import('./lib/global-instancing-contract.mjs')).runGlobalInstancingContract(IfcAPI, test);
+(await import('./lib/global-instancing-contract.mjs')).runGlobalInstancingContract(IfcAPI, test, skip, ROOT_DIR);
 await (await import('./lib/wasm-remesh-contracts.mjs')).runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, test, skip }); // #6232
 finishContractRun(api, passed, failed, skipped);
 

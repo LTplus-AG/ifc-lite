@@ -12,7 +12,7 @@
  * `@ifc-lite/sandbox`.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseCapability } from '../capability/parse.js';
 import type { Bundle, ExtensionManifest } from '../types.js';
 import { createMemorySandboxFactory } from './memory-factory.js';
@@ -173,6 +173,46 @@ describe('ExtensionRuntime.deactivateWithBundle — entry execution', () => {
     await expect(
       runtime.deactivateWithBundle('not-active', bundle),
     ).resolves.toBeUndefined();
+  });
+
+  it('warns and still disposes when deactivate entry fails validation', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const runtime = new ExtensionRuntime({ factory: createMemorySandboxFactory() });
+      const bundle = makeBundle('function activate(ctx) {}', {
+        deactivate: 'function deactivate( {',
+      });
+      await runtime.activate('com.example.flow', [], bundle);
+      await runtime.deactivateWithBundle('com.example.flow', bundle);
+      expect(runtime.isActive('com.example.flow')).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('failed validation'),
+        expect.anything(),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('warns on rejected async deactivate hooks without blocking disposal', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const runtime = new ExtensionRuntime({ factory: createMemorySandboxFactory() });
+      const bundle = makeBundle('function activate(ctx) {}', {
+        deactivate: 'async function deactivate() { throw new Error("async boom"); }',
+      });
+      await runtime.activate('com.example.flow', [], bundle);
+      await runtime.deactivateWithBundle('com.example.flow', bundle);
+      expect(runtime.isActive('com.example.flow')).toBe(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Async deactivate entry failed'),
+        expect.objectContaining({ message: 'async boom' }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

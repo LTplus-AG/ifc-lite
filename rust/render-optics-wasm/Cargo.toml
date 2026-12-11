@@ -1,0 +1,25 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "ifc-lite-render-optics-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "On-demand IFC surface optics for Render mode"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ifc-lite-core.workspace = true
+ifc-lite-processing.workspace = true
+wasm-bindgen = "=0.2.130"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[lints]
+workspace = true

@@ -1,0 +1,174 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Public options/result types and internal pipeline state shapes for `MergedExporter`.
+ */
+
+import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
+import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
+import type { InheritedUnits } from './merged-inherited-units.js';
+import type { PrimaryContextState } from './merged-context.js';
+import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normalize.js';
+import type { WrittenApplications } from './merged-application.js';
+import type { ModelOrigin } from './merged-content-guids.js';
+import type { InverseClaims } from './merged-inverse-claims.js';
+
+/** Lookup tables for matching spatial entities from the first model. */
+export interface SpatialLookup {
+  sitesByName: Map<string, number>;
+  buildingsByName: Map<string, number>;
+  storeysByName: Map<string, number>;
+  storeysByElevation: Array<{ expressId: number; elevation: number }>;
+  siteIds: number[];
+  buildingIds: number[];
+}
+
+/** Shared, model-independent state computed once per merge. */
+export interface MergeSetup {
+  nextAvailableId: number;
+  modelOffsets: Map<string, number>;
+  firstModelOffset: number;
+  firstModelInfraMap: Map<string, number[]>;
+  firstModelContext: PrimaryContextState;
+  applications: WrittenApplications;
+  keptContexts: number[];
+  minted: MintedRecords;
+  firstProjectIds: number[];
+  spatialLookup: SpatialLookup;
+  origins: Map<string, ModelOrigin>;
+  parentClaims: InverseClaims;
+  primaryScale: number;
+  primaryUnits?: ProjectUnits;
+  assumeShared: boolean;
+  normalize: boolean;
+  mergeSites?: 'single' | 'by-name';
+  mergeBuildings?: 'single' | 'by-name';
+  mergeStoreys?: 'by-name' | 'by-elevation' | 'by-name-then-elevation';
+}
+
+/**
+ * How one model folds into the merge, decided from its units and the
+ * reconciliation mode. Length, area and volume carry independent factors.
+ */
+export type ModelMode = {
+  compatible: boolean;
+  lengthFactor: number;
+  areaFactor: number;
+  volumeFactor: number;
+  effectiveScale: number;
+} & (
+  | {
+      normalized: true;
+      inheritedUnits: InheritedUnits;
+      profileFactors?: ReadonlyMap<string, number>;
+      georef?: GeorefNormalizePlan;
+    }
+  | { normalized: false; georef?: never }
+);
+
+/** Per-model plan: how this model's entities are remapped, skipped, or restamped. */
+export interface ModelMergePlan {
+  sharedRemap: Map<number, number>;
+  skipEntityIds: Set<number>;
+  modelId: string;
+  localGuids: Map<number, string>;
+  droppedContainerIds?: ReadonlySet<number>;
+  relMemberStrip: Map<number, Set<number>>;
+  origin: ModelOrigin;
+  keptApart: Set<number>;
+  reserved?: Set<string>;
+  order: Iterable<[number, ExportEntityRef]>;
+}
+
+/** Visibility filter sets computed for one model when `visibleOnly` is enabled. */
+export interface ModelVisibility {
+  included: Set<number>;
+  hiddenProductIds: ReadonlySet<number>;
+  selectedIds: ReadonlySet<number> | null;
+}
+
+/**
+ * Narrow store-reading callbacks supplied by `MergedExporter` so raw
+ * `entityIndex.byType` / `byId` reads remain pinned in the reviewed file.
+ */
+export interface MergeStoreAccess {
+  findEntitiesByType: (dataStore: IfcDataStore, typeUpper: string) => number[];
+  findInfrastructureEntities: (dataStore: IfcDataStore) => Map<string, number[]>;
+  extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null;
+  computeIncludedEntityIds: (
+    model: MergeModelInput,
+    options: MergeExportOptions,
+    completeIndex: CompleteEntityIndex,
+    source: IfcSourceBytes,
+  ) => ModelVisibility | null;
+}
+
+/** A model to be included in the merge, with its data store and metadata. */
+export interface MergeModelInput {
+  /** Unique model identifier */
+  id: string;
+  /** Display name */
+  name: string;
+  /** Parsed IFC data store (must have source buffer) */
+  dataStore: IfcDataStore;
+  /** Length unit scale (raw IFC length → metres). Falls back to `dataStore.lengthUnitScale` or `1.0`. */
+  lengthUnitScale?: number;
+  /** Pending edits for this model (honoured by `exportAsync` / `exportBlobAsync`). */
+  mutationView?: MutablePropertyView;
+  /** Pending georeference edits for this model (honoured by `exportAsync` / `exportBlobAsync`). */
+  georefMutations?: StepGeoreferencingOptions['georefMutations'];
+}
+
+/** Options for merged STEP export. */
+export interface MergeExportOptions {
+  /** IFC schema version for the output file (any version, will convert if needed) */
+  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+  description?: string;
+  author?: string;
+  organization?: string;
+  application?: string;
+  filename?: string;
+  projectStrategy?: 'keep-first';
+  unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
+  mergeSites?: 'single' | 'by-name';
+  mergeBuildings?: 'single' | 'by-name';
+  mergeStoreys?: 'by-name' | 'by-elevation' | 'by-name-then-elevation';
+  dropEmptyContainers?: boolean;
+  visibleOnly?: boolean;
+  hiddenEntityIdsByModel?: Map<string, Set<number>>;
+  isolatedEntityIdsByModel?: Map<string, Set<number> | null>;
+  onProgress?: (progress: ExportProgress) => void;
+}
+
+/** Progress information during export. */
+export interface ExportProgress {
+  phase: 'preparing' | 'entities' | 'assembling';
+  percent: number;
+  entitiesProcessed: number;
+  entitiesTotal: number;
+  currentModel?: string;
+}
+
+/** Result of merged STEP export. */
+export interface MergeExportResult {
+  content: Uint8Array;
+  stats: {
+    modelCount: number;
+    totalEntityCount: number;
+    fileSize: number;
+    federatedModelCount: number;
+    normalizedModelCount: number;
+    droppedContainerCount: number;
+    warnings: string[];
+  };
+}
+
+/** Result of a merged STEP export assembled as an off-heap {@link Blob}. */
+export interface MergeBlobExportResult {
+  content: Blob;
+  stats: MergeExportResult['stats'];
+}

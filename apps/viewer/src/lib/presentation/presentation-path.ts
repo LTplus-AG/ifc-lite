@@ -11,6 +11,15 @@ import { presentationStepMs } from './playback';
 
 type PathView = Pick<BasketView, 'transitionMs' | 'viewpoint'>;
 
+function frameCount(durationMs: number, fps: number): number {
+  return Math.max(2, Math.ceil((durationMs * fps) / 1000));
+}
+
+export function presentationFrameCount(views: readonly PathView[], fps: number): number {
+  if (!views.some((view) => view.viewpoint)) return 0;
+  return frameCount(views.reduce((duration, view) => duration + presentationStepMs(view), 0), fps);
+}
+
 /**
  * The saved-view sequence as the presentation player shows it, one camera per
  * frame at `fps` (#12438). It runs a renderer `Camera` on its own clock and
@@ -44,7 +53,7 @@ export function presentationPath(views: readonly PathView[], fps: number): { dur
   applyViewpointToCamera(camera, { ...first, projectionMode: 'perspective' }, false, 0);
   applyViewpointToCamera(camera, first, false, 0);
   const frames: CameraViewpoint[] = [];
-  const count = Math.max(2, Math.ceil((durationMs * fps) / 1000));
+  const count = frameCount(durationMs, fps);
   let next = opening + 1;
   for (let frame = 0; frame < count; frame++) {
     // The last frame shows the end of the sequence: at a low rate the frame

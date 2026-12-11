@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit"
   },
   "dependencies": {
     "@ifc-lite/data": "^7.1.0",

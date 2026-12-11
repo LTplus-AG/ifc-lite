@@ -24,6 +24,8 @@ export interface PhotorealStats {
   sceneRevision: number;
   /** Last completed scene actually revealed in the viewer. Zero until first image. */
   presentedSceneRevision: number;
+  /** True while the Render overlay currently presents an image on screen. */
+  presented: boolean;
   collectMs: number;
   firstSampleMs: number | null;
   /** Last change of the traced view (a camera stop, light, quality, the first trace) → finished image, ms. */
@@ -58,7 +60,7 @@ export interface PhotorealSessionOptions {
 export function initialPhotorealStats(): PhotorealStats {
   return {
     status: 'preparing', samples: 0, triangles: 0, groups: 0, pieces: 0,
-    backend: 'worker', sharedDevice: false, completedScans: 0, sceneRevision: 0, presentedSceneRevision: 0,
+    backend: 'worker', sharedDevice: false, completedScans: 0, sceneRevision: 0, presentedSceneRevision: 0, presented: false,
     collectMs: 0, firstSampleMs: null, settleToSmoothMs: null, paused: false, sunClamped: false, hdriFailed: false,
   };
 }

@@ -3,11 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { applySkipVoids } from './skip-voids.js';
-import { attachCanonicalMeshMetadata } from './canonical-mesh-metadata.js';
-import { ownedWasmBuffer } from './wasm-owned-buffer.js'; import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
-import { readSpecularMaterial } from './mesh-specular.js';
-import { attachMeshTexture } from './worker-mesh-texture.js';
+import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
+import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact, type GeometryWorkerSetCompactGeometryMessage } from './worker-compact.js';
+import { applyWorkerGpuParametric, collectSessionGpuParametric, hasSessionGpuParametric, setWorkerGpuParametricFlag, takeSessionGpuParametric, type GeometryWorkerSetGpuParametricMessage } from './worker-gpu-parametric.js';
 import { publishPrepassFingerprint, runPrepassWithFingerprint } from './prepass-source-fingerprint.js';
 import { canReuseWorkerSource, type BytePrepassApi, type SourcePrepassApi, type FinalizeStyleArgs } from './worker-prepass-source.js';
 import { applyStyleFinishes, forgetAppliedFinishes } from './style-finishes.js';
@@ -29,7 +28,6 @@ import {
   extractGeometryFingerprints,
   writeGeometryAabbAt,
   type EntityGeometryFingerprint,
-  type GeometryFingerprintSource,
 } from './geometry-fingerprints.js';
 import {
   DEFAULT_BATCH_SIZING,
@@ -271,7 +269,7 @@ export type GeometryWorkerRequest =
   | GeometryWorkerSetComputeGeometryHashesMessage
   | GeometryWorkerSetTessellationQualityMessage
   | GeometryWorkerSetSkipSmallCutsMessage
-  | GeometryWorkerSetCompactGeometryMessage
+  | GeometryWorkerSetCompactGeometryMessage | GeometryWorkerSetGpuParametricMessage
   | GeometryWorkerScanShardMessage
   | GeometryWorkerResolveStylesShardMessage
   | GeometryWorkerPrePassShardedMessage
@@ -520,7 +518,7 @@ function installFreshApi(): IfcAPI {
   freeWasmInstanceQuietly(api);
   api = meterTypedArrayArgs(new IfcAPI(), 'wasm'); // #6957: bytes copied into wasm (identity unless traced)
   mergeLayersApplied = false;
-  applyMergeLayersToApi();
+  applyMergeLayersToApi(); applyWorkerGpuParametric(api);
   geometryHashApplied = false;
   applyComputeGeometryHashesToApi();
   tessellationQualityApplied = false;
@@ -888,13 +886,7 @@ function flushPending(session: ProcessingSession): void {
   // Drain the instanced-only geometry-fingerprint side-channel into transferable arrays (#924 / #1891 compare parity). Cleared every flush so it can't leak across batches.
   const fingerprintEntries = session.pendingInstancedGeometry;
   session.pendingInstancedGeometry = new Map();
-  if (
-    session.pendingMeshes.length === 0 &&
-    instancedShards.length === 0 &&
-    fingerprintEntries.size === 0
-  ) {
-    return;
-  }
+  if (session.pendingMeshes.length === 0 && instancedShards.length === 0 && fingerprintEntries.size === 0 && !hasSessionGpuParametric(session)) return;
   const meshes = session.pendingMeshes;
   const transfers = session.pendingTransfers;
   session.pendingMeshes = [];
@@ -941,8 +933,9 @@ function flushPending(session: ProcessingSession): void {
       transfers.push(instancedGeometryVolumeValues.buffer as ArrayBuffer);
     }
   }
-  // Total counts both routes: flat meshes + instanced occurrences (the latter left the flat array but are still rendered geometry).
-  session.totalMeshesEmitted += meshes.length + instancedOccurrences;
+  const gpPayload = takeSessionGpuParametric(session, transfers);
+  // Total counts all routes: flat meshes + instanced occurrences + GPU parametric items.
+  session.totalMeshesEmitted += meshes.length + instancedOccurrences + (gpPayload.gpuParametricItems ?? 0);
   const postSpan = traceGeometryWorkerMessage.begin('worker.batch.post');
   try {
   (self as unknown as Worker).postMessage(
@@ -950,6 +943,7 @@ function flushPending(session: ProcessingSession): void {
       type: 'batch',
       ...packFlatBatch(meshes, transfers),
       ...takeSessionCompact(session, transfers),
+      ...gpPayload,
       ...(instancedShards.length > 0 ? { instancedShards } : {}),
       ...(instancedOccurrences > 0 ? { instancedOccurrences } : {}),
       ...(instancedGeometryHashIds ? { instancedGeometryHashIds } : {}),
@@ -970,99 +964,27 @@ function collectMeshes(
   const collectSpan = wasmSpan === undefined ? -1 : traceGeometryWorkerMessage.begin('worker.batch.collect');
   try {
   try {
-    // Per-entity geometry fingerprints — hash (#924) plus the absolute world box (#1891) and the proved enclosed volume (#1993) — empty unless hashing was enabled via
-    // `set-compute-geometry-hashes`. Read inside the try so
-    // `collection.free()` in finally still runs if extraction throws.
-    const geometryFingerprints = extractGeometryFingerprints(
-      collection as unknown as GeometryFingerprintSource,
-    );
-    // Track which entities got a flat mesh; any hashed entity NOT seen here had
-    // all its meshes routed to the instanced shard, so its geometry-diff hash
-    // would otherwise be dropped (it rides on flat MeshData). Captured below
-    // and emitted via a side-channel so compare still sees instanced geometry.
-    const flatMeshedIds = new Set<number>();
+    // Per-entity geometry fingerprints (#924 / #1891 / #1993) — read inside try
+    // so `collection.free()` in finally still runs if extraction throws.
+    const geometryFingerprints = extractGeometryFingerprints(collection);
     const compactRows = encodeSessionCompact(session, collection); // before any mesh is read: an encoded mesh's arrays come back empty
 
-    for (let i = 0; i < collection.length; i++) {
-      // #1097: takeMesh MOVES the mesh out (no clone) — each mesh is read once.
-      const mesh = collection.takeMesh(i);
-      if (!mesh) continue;
-      try {
-        // #3989: Getters already own JS arrays; retain through free() and transfer.
-        const positions = mesh.positions;
-        const normals = mesh.normals;
-        const indices = mesh.indices;
-        // Read the WASM copy-to-JS color getter once; indexing it directly
-        // would copy a fresh Float32Array out of WASM per access.
-        const color = mesh.color;
-        // Optional SurfaceColour for the GLB exporter's "Shading" mode —
-        // parity with the single-thread converter in geometry-coordinate.ts.
-        const shadingArray = mesh.shadingColor;
-        const shadingColor: [number, number, number, number] | undefined =
-          shadingArray && shadingArray.length === 4
-            ? [shadingArray[0], shadingArray[1], shadingArray[2], shadingArray[3]]
-            : undefined;
-        const fingerprint = geometryFingerprints.get(mesh.expressId);
-        // Per-element local-frame origin (world = origin + position). Older wasm
-        // bundles lack the getter; [0,0,0] means absolute. Metadata only — the
-        // 3-tuple rides structured-clone, NOT pendingTransfers.
-        const originArr = mesh.origin;
-        const origin: [number, number, number] | undefined =
-          originArr && originArr.length === 3 && (originArr[0] || originArr[1] || originArr[2])
-            ? [originArr[0], originArr[1], originArr[2]]
-            : undefined;
-        // Local (pre-placement) AABB + placement transform (#1474); absent w/o a getter or when not captured.
-        const localBoundsArr = mesh.localBounds;
-        const localBounds =
-          localBoundsArr && localBoundsArr.length === 6
-            ? {
-                min: [localBoundsArr[0], localBoundsArr[1], localBoundsArr[2]] as [number, number, number],
-                max: [localBoundsArr[3], localBoundsArr[4], localBoundsArr[5]] as [number, number, number],
-              }
-            : undefined;
-        const localToWorldArr = mesh.localToWorld;
-        const localToWorld =
-          localToWorldArr && localToWorldArr.length === 16 ? Array.from(localToWorldArr) : undefined;
-        const specularMaterial = readSpecularMaterial(mesh); // #5582
-        const meshData: MeshData = {
-          expressId: mesh.expressId,
-          ifcType: mesh.ifcType,
-          positions, normals, indices,
-          color: [color[0], color[1], color[2], color[3]],
-          ...(shadingColor ? { shadingColor } : {}),
-          ...(origin ? { origin } : {}),
-          ...(localBounds ? { localBounds } : {}),
-          ...(localToWorld ? { localToWorld } : {}),
-          geometryClass: mesh.geometryClass ?? 0, // 0=occurrence 1=orphan type 2=instanced type; older wasm lacks all three getters here
-          ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}), // #3199: two DISJOINT ids, TWO
-          ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}), // spreads as in convertMeshCollectionToBatch
-          ...(specularMaterial ? { material: specularMaterial } : {}), // #5582
-        };
-        session.pendingTransfers.push(ownedWasmBuffer(positions), ownedWasmBuffer(normals), ownedWasmBuffer(indices));
-        session.cumulativeMeshBytes += positions.byteLength + normals.byteLength + indices.byteLength;
-        session.cumulativeMeshBytes += attachMeshTexture(mesh, meshData, session.pendingTransfers);
-        attachCanonicalMeshMetadata(meshData, fingerprint);
-        tagCompactMesh(meshData, compactRows, i);
+    // Stage into batch-local arrays before mutating `session` so a mid-batch throw
+    // that triggers binary-split retry in `processBatch` never duplicates earlier
+    // meshes, transfer buffers, GPU-parametric records, or cumulative byte counts.
+    const staged = stageMeshCollection(collection, geometryFingerprints, (meshData, i) => {
+      tagCompactMesh(meshData, compactRows, i);
+    });
+    collectSessionGpuParametric(session, collection);
+    for (let i = 0; i < staged.meshes.length; i++) session.pendingMeshes.push(staged.meshes[i]);
+    for (let i = 0; i < staged.transfers.length; i++) session.pendingTransfers.push(staged.transfers[i]);
+    session.cumulativeMeshBytes += staged.meshBytes;
 
-        flatMeshedIds.add(mesh.expressId);
-        session.pendingMeshes.push(meshData);
-      } finally {
-        mesh.free();
-      }
-    }
     // Instanced-only entities: hashes present in the collection but with no flat
-    // mesh emitted this batch. Carry them so the compare fingerprint builder can
-    // still detect geometry changes on repeated opaque elements. (#1238 / #924)
+    // mesh emitted this batch (#1238 / #924).
     for (const [id, fingerprint] of geometryFingerprints) {
-      if (!flatMeshedIds.has(id)) session.pendingInstancedGeometry.set(id, fingerprint);
+      if (!staged.flatMeshedIds.has(id)) session.pendingInstancedGeometry.set(id, fingerprint);
     }
-    // CSG / opening diagnostics: merge into the per-load accumulator only AFTER
-    // mesh extraction succeeds (both batch paths attach a GeometryDiagnostics to
-    // the collection). A batch that throws is binary-split + re-run by
-    // processBatch; doing the merge here means the failed attempt contributes
-    // nothing and the re-run is the sole contributor, so totalCsgFailures and the
-    // classification counts stay exact. The diagnostics field is not consumed by
-    // takeMesh, so it is still readable after the extraction loop.
     session.diagnostics = mergeGeometryDiagnostics(
       session.diagnostics,
       collection.diagnostics as GeometryDiagnostics | undefined,
@@ -1123,6 +1045,7 @@ function consumePartitioned(session: ProcessingSession, partitioned: Partitioned
     // viewer's "N meshes" reflects ALL rendered geometry (flat + instanced),
     // not just the flat MeshCollection (these occurrences left the flat path).
     session.pendingInstancedOccurrences += partitioned.instancedOccurrences ?? 0;
+    collectSessionGpuParametric(session, partitioned);
   } finally {
     // Free the now-empty PartitionedBatch wrapper (its contents were moved out).
     partitioned.free?.();
@@ -1683,10 +1606,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       // so omitting this message keeps existing behaviour intact.
       mergeLayersFlag = e.data.enabled === true;
       mergeLayersApplied = false;
-      applyMergeLayersToApi();
+      applyMergeLayersToApi(); applyWorkerGpuParametric(api);
       return;
     }
     if (e.data.type === 'set-compact-geometry') { setCompactCellSize(e.data.cellSize); return; }
+    if (e.data.type === 'set-gpu-parametric') { setWorkerGpuParametricFlag(e.data.enabled, api); return; }
     if (e.data.type === 'set-instancing-enabled') {
       // Default on; the host disables it for federated loads so their geometry stays
       // on the flat path (processBatch falls back to plain processGeometryBatch).

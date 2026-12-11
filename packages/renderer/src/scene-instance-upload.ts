@@ -187,7 +187,7 @@ export function registerInstancedOccurrences(
     }
     // #2985; no id column or the 0 sentinel ⇒ none. ASSIGNED, never conditionally spread: ONE object shape for records that outlive the shard.
     arr.push({
-      templateIndex, byteOffset: (firstSlot + i) * INSTANCE_STRIDE_BYTES, originalColor, itemId: t.itemIds?.[i] || undefined,
+      templateIndex, byteOffset: (firstSlot + i) * INSTANCE_STRIDE_BYTES, originalColor, itemId: t.itemIds?.[i] || undefined, appearanceStyleId: t.appearanceStyleIds?.[i] || undefined,
       finishBits: (cdv.getUint32(byteOffset + INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FINISH_FLAGS_MASK) >>> 0,
       poolIndex: poolBase >= 0 ? poolBase + i : -1,
     });

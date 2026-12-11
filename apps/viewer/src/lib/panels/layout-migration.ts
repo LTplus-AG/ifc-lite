@@ -84,6 +84,35 @@ const PRE_GROUP_DEFAULT_ORDER: readonly WorkspacePanelId[] = [
   ...WORKSPACE_PANELS.map((panel) => panel.id).filter((id) => id !== 'hierarchy'),
 ];
 
+// The prior 6-group default order before the Publish group split (#5873).
+// Recognising it lets untouched saved layouts regroup cleanly instead of
+// fragmenting into repeated group headings in the rail and panel directory.
+const PRIOR_SIX_GROUP_DEFAULT_ORDER: readonly WorkspacePanelId[] = [
+  // coordinate
+  'hierarchy', 'properties', 'collab', 'sources', 'zones', 'placement', 'assistant', 'semantic', 'review',
+  // check
+  'compare', 'bcf', 'validation', 'lens', 'clash', 'layers', 'loadReport', 'changes', 'idsStudio',
+  // quantify
+  'gantt', 'lists', 'charts', 'cost', 'measurements',
+  // automate
+  'extensions', 'script', 'flow',
+  // site
+  'appearance', 'document', 'environment', 'drawing', 'pointclouds', 'presentation', 'influx', 'render',
+  // author
+  'model', 'changeSets',
+];
+
+const PRIOR_DEFAULT_ORDERS: readonly (readonly WorkspacePanelId[])[] = [
+  PRE_GROUP_DEFAULT_ORDER,
+  PRIOR_SIX_GROUP_DEFAULT_ORDER,
+];
+
+/** True when `order` matches the current shipped default order (untouched by Customize / presets). */
+export function isDefaultSidebarOrder(order: readonly WorkspacePanelId[]): boolean {
+  return order.length === DEFAULT_SIDEBAR_ORDER.length
+    && order.every((id, index) => id === DEFAULT_SIDEBAR_ORDER[index]);
+}
+
 export function defaultSidebarLayout(): StoredSidebarLayout {
   return { version: SIDEBAR_LAYOUT_VERSION, mode: 'expanded', widthPct: SIDEBAR_DEFAULT_WIDTH_PCT,
     order: [...DEFAULT_SIDEBAR_ORDER], hiddenIds: [], preserved: [] };
@@ -165,8 +194,11 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     }
   }
   if (order.length >= 10) {
-    const priorOrder = PRE_GROUP_DEFAULT_ORDER.filter((id) => order.includes(id));
-    if (order.length === priorOrder.length && order.every((id, index) => id === priorOrder[index])) {
+    const matchesPriorDefault = PRIOR_DEFAULT_ORDERS.some((prior) => {
+      const subset = prior.filter((id) => order.includes(id));
+      return order.length === subset.length && order.every((id, index) => id === subset[index]);
+    });
+    if (matchesPriorDefault) {
       order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER.filter((id) => order.includes(id)));
       changes.push({ kind: 'regrouped' });
     }

@@ -16,7 +16,7 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { checkAxeBaseline } from './axe-baseline';
@@ -359,8 +359,12 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
 });
 
 /** Hold the real production chunk until the assertion on its pending state has run. */
-async function holdViewerChunk(page: Page, name: string) {
-  const pattern = new RegExp(`/assets/${name}-[\\w-]{8}\\.js$`);
+async function holdViewerChunk(page: Page, source: string) {
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), 'apps/viewer/dist/.vite/manifest.json'), 'utf8')) as
+    Record<string, { file: string; isDynamicEntry?: boolean }>;
+  const chunk = manifest[source];
+  if (!chunk?.isDynamicEntry) throw new Error(`No dynamic viewer entry in the build manifest for ${source}`);
+  const pattern = `**/${chunk.file}`;
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(pattern, async (route) => {
@@ -380,7 +384,7 @@ async function loadArchitectureSample(page: Page) {
 }
 
 test('#13016 closes a child window before the pop-out portal loads', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'PanelWindowHost');
+  const chunk = await holdViewerChunk(page, 'src/components/viewer/dock/PanelWindowHost.tsx');
   try {
     await loadArchitectureSample(page);
     await page.evaluate(() => {
@@ -417,7 +421,7 @@ async function requestWallMenu(page: Page, selectWall = false) {
 }
 
 test('#13016 cancels a pending context menu on resize and preserves menu scrolling', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  const chunk = await holdViewerChunk(page, 'src/components/viewer/EntityContextMenu.tsx');
   try {
     await loadArchitectureSample(page);
     const requested = page.waitForRequest(chunk.pattern);
@@ -439,7 +443,7 @@ test('#13016 cancels a pending context menu on resize and preserves menu scrolli
 });
 
 test('#13016 consumes Escape while the context menu downloads', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  const chunk = await holdViewerChunk(page, 'src/components/viewer/EntityContextMenu.tsx');
   const menu = page.getByRole('menu', { name: 'Entity actions' });
   let wallId: number;
   try {
@@ -464,7 +468,7 @@ test('#13016 consumes Escape while the context menu downloads', async ({ page })
 });
 
 test('#13016 consumes Escape while advanced search downloads', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'SearchModal');
+  const chunk = await holdViewerChunk(page, 'src/components/viewer/SearchModal.tsx');
   const dialog = page.getByRole('dialog', { name: 'Advanced Search' });
   const shortcut = 'ControlOrMeta+Shift+F';
   const searchState = () => page.evaluate(() => {
@@ -502,7 +506,7 @@ test('#13016 consumes Escape while advanced search downloads', async ({ page }) 
 });
 
 test('#13016 shows one HUD status while the globe downloads', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'CesiumOverlay');
+  const chunk = await holdViewerChunk(page, 'src/components/viewer/CesiumOverlay.tsx');
   try {
     await loadArchitectureSample(page);
     const requested = page.waitForRequest(chunk.pattern);

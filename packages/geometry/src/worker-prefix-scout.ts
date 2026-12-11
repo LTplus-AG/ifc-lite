@@ -11,6 +11,7 @@ import { resolveRtcFrame } from './rtc-frame.js';
 import { processBatchBounds } from './worker-batch-meshes.js';
 import { ownedWasmBuffer } from './wasm-owned-buffer.js';
 import { readSpecularMaterial } from './mesh-specular.js';
+import { applyWorkerGpuParametric, suppressWorkerGpuParametric } from './worker-gpu-parametric.js';
 import { applyStyleFinishes, forgetAppliedFinishes } from './style-finishes.js';
 
 export interface GeometryWorkerWarmupInlineMessage { type: 'warmup-inline'; }
@@ -133,9 +134,17 @@ function runScoutBatch(api: ScoutWasmApi, bytes: Uint8Array, maxJobs: number, di
     styles?.styleIds ?? EMPTY_U32, styles?.styleColors ?? EMPTY_U8, meta.planeAngleToRadians ?? 1.0,
     styles?.materialElementIds ?? EMPTY_U32, styles?.materialColorCounts ?? EMPTY_U32, styles?.materialColors ?? EMPTY_U8,
   ];
-  const collection = typeof api.setSourceBytes === 'function' && typeof api.processGeometryBatchFromSource === 'function'
-    ? (api.setSourceBytes(bytes), api.processGeometryBatchFromSource(...args))
-    : api.processGeometryBatch(bytes, ...(args as Parameters<IfcAPI['processGeometryBatch']> extends [unknown, ...infer Rest] ? Rest : never));
+  let collection: ReturnType<IfcAPI['processGeometryBatch']>;
+  // Prefix scout emits flat preview meshes only; suppress IFGP on `api` without
+  // mutating the worker's configured flag, then restore via `applyWorkerGpuParametric`.
+  suppressWorkerGpuParametric(api);
+  try {
+    collection = typeof api.setSourceBytes === 'function' && typeof api.processGeometryBatchFromSource === 'function'
+      ? (api.setSourceBytes(bytes), api.processGeometryBatchFromSource(...args))
+      : api.processGeometryBatch(bytes, ...(args as Parameters<IfcAPI['processGeometryBatch']> extends [unknown, ...infer Rest] ? Rest : never));
+  } finally {
+    applyWorkerGpuParametric(api);
+  }
 
   const meshes: MeshData[] = [], transfers: Transferable[] = [];
   try {
@@ -153,6 +162,7 @@ function runScoutBatch(api: ScoutWasmApi, bytes: Uint8Array, maxJobs: number, di
           expressId: mesh.expressId, ifcType: mesh.ifcType, positions, normals, indices,
           color: [color[0], color[1], color[2], color[3]], geometryClass: mesh.geometryClass ?? 0,
           ...(origin ? { origin } : {}), ...(material ? { material } : {}),
+          ...(mesh.appearanceStyleId !== undefined ? { appearanceStyleId: mesh.appearanceStyleId } : {}),
           ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}),
           ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}),
         });

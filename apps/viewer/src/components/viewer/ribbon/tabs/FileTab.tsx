@@ -4,13 +4,16 @@
 
 /**
  * Ribbon · File tab — everything that moves model bytes in or out:
- * open / add / refresh, the exporter fleet, and link-based sharing.
+ * Model sources, Federation setup & alignment (Reposition), structured Export,
+ * link-based Share, and Help (Shortcuts & About, Guided Tours).
  */
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { AddFile, CloudSources, Loading, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom } from '@/icons';
+import { HelpCircle } from 'lucide-react';
+import { AddFile, CloudSources, Loading, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { isCollabEnabled } from '@/lib/collab/config';
 import { useTranslation } from '@/i18n';
@@ -23,14 +26,22 @@ import {
   RibbonGroup,
   RibbonGroupDivider,
   RibbonSmallStack,
+  RibbonContentSmallButton,
 } from '../primitives';
 import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
 
-/** Renders model input/output commands, with compact setup actions beside the prominent export controls. */
-export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
+/** Renders model input/output, federation alignment, export, share, and help commands. */
+export function FileTab({
+  fileCommands,
+  onShowShortcuts,
+}: {
+  fileCommands: FileCommands;
+  onShowShortcuts?: () => void;
+}) {
   const { t } = useTranslation();
   const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded, openShareDialog } = fileCommands;
   const { loading, models } = useIfc();
+  const unboundedStreaming = hasUnboundedStreamingModel(models);
   const saveSetup = surfaceCommand('file:save-federation-setup', 'ribbon');
   const shareCommand = surfaceCommand('file:share', 'ribbon');
   const openSetup = surfaceCommand('file:open-federation-setup', 'ribbon');
@@ -38,20 +49,11 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
   const collabRole = useViewerStore((s) => s.collabRole);
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
 
-  // Collaboration: the Share cluster is gated behind the collab feature flag.
-  // The ShareDialog itself (and its `ifc-lite:open-share-dialog` listener)
-  // lives in useFileCommands so it stays mounted on every tab and while the
-  // ribbon is collapsed — this panel only holds the buttons.
   const collabEnabled = React.useMemo(() => isCollabEnabled(), []);
   const collabPeerCount = useViewerStore((s) => s.collabPeers.length);
   const collabRoomId = useViewerStore((s) => s.collabRoomId);
   const collabPanelVisible = useViewerStore((s) => s.collabPanelVisible);
 
-  // Cloud sources (CDE integrations) is a model SOURCE, so it belongs on the
-  // tab that moves bytes — not with the analysis panels. Until now the
-  // ActivityBar rail was its only entry point, the same gap Location zones
-  // had before #2508, and the parity guard cannot see it: both toolbars
-  // already reach `toggleWorkspacePanel` for other panels.
   const { activeWorkspacePanels, handleToggleRightPanel } = useWorkspacePanelControls('ribbon');
 
   return (
@@ -76,6 +78,8 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
             commandId="file:add-model"
             icon={AddFile}
             disabled={loading || !hasModelsLoaded}
+            aria-disabled={unboundedStreaming || undefined}
+            tooltip={unboundedStreaming ? t(UNBOUNDED_FEDERATION_REASON) : undefined}
             commandContext={{ addModel: () => { void handleAddModelClick(); } }}
           />
           <RibbonCommandSmallButton
@@ -86,19 +90,30 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
             commandContext={{ refreshModels: handleRefresh }}
           />
         </RibbonSmallStack>
-        {[[saveSetup, openSetup], [modelTags]].map((commands) => (
-          <RibbonSmallStack key={commands[0].id}>
-            {commands.map((command) => (
-              <RibbonCommandSmallButton
-                key={command.id}
-                commandId={command.id}
-                icon={command.id === saveSetup.id ? SaveFederationSetup : undefined}
-                tooltip={t(command.labelKey)}
-                disabled={!command.enabled({ canEditInSession })}
-              />
-            ))}
-          </RibbonSmallStack>
-        ))}
+      </RibbonGroup>
+
+      <RibbonGroupDivider />
+
+      <RibbonGroup label={t('ribbon.file.federationGroup')}>
+        <RibbonSmallStack>
+          <RibbonCommandSmallButton commandId="model:reposition" icon={Reposition} />
+          <RibbonCommandSmallButton
+            commandId={modelTags.id}
+            tooltip={t(modelTags.labelKey)}
+            disabled={!modelTags.enabled({ canEditInSession })}
+          />
+        </RibbonSmallStack>
+        <RibbonSmallStack>
+          {[saveSetup, openSetup].map((command) => (
+            <RibbonCommandSmallButton
+              key={command.id}
+              commandId={command.id}
+              icon={command.id === saveSetup.id ? SaveFederationSetup : undefined}
+              tooltip={t(command.labelKey)}
+              disabled={!command.enabled({ canEditInSession })}
+            />
+          ))}
+        </RibbonSmallStack>
       </RibbonGroup>
 
       {isFeatureEnabled('export.files') && (
@@ -124,11 +139,6 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
                 </span>
               ) : undefined}
             />
-            {/* Room panel toggle — live presence + management. Shown whenever
-                collab is on, not only inside a room: the palette and rail offer
-                it unconditionally. Gating it here left ribbon users unable to
-                open the panel before joining. It also contradicted this toolbar's own rule
-                that its geography stays put rather than appearing mid-session. */}
             <RibbonCommandLargeButton
               commandId="panel:collab"
               icon={CollabsRoom}
@@ -144,6 +154,23 @@ export function FileTab({ fileCommands }: { fileCommands: FileCommands }) {
           </RibbonGroup>
         </>
       )}
+
+      <RibbonGroupDivider />
+
+      <RibbonGroup label={t('ribbon.file.helpGroup')}>
+        <RibbonSmallStack>
+          <RibbonContentSmallButton
+            icon={HelpCircle}
+            contentLabel={t('ribbon.file.shortcutsAbout')}
+            contentSource="registered"
+            contentId="help:shortcuts"
+            aria-label={t('ribbon.file.shortcutsAbout')}
+            tooltip={t('ribbon.infoTooltip')}
+            onClick={() => onShowShortcuts?.()}
+          />
+          <RibbonCommandSmallButton commandId="learn:hub" />
+        </RibbonSmallStack>
+      </RibbonGroup>
     </>
   );
 }

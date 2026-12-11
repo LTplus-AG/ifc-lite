@@ -1,0 +1,233 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use ifc_lite_ifcx_kernel::IfcLiteKernel;
+use ifcx_param::definition::{
+    Bake, BakeError, BakedChild, Definition, Evaluation, Failure, LoadError,
+};
+use ifcx_param::jcs::{self, Value};
+use js_sys::{Array, Float64Array, Object, Reflect, Uint32Array};
+use serde::Serialize;
+use wasm_bindgen::prelude::*;
+
+// Use the park/take ABI from js_catch.rs for this independent payload. A caught
+// import returning a JsValue leaks an externref slot when the host throws.
+#[wasm_bindgen(inline_js = r#"
+let result;
+export function parseRecordsInto(json) { result = JSON.parse(json); }
+export function takeRecords() { const value = result; result = undefined; return value; }
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = parseRecordsInto)]
+    fn parse_records_into(json: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = takeRecords)]
+    fn take_records() -> JsValue;
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const IFCX_PARAM_SLICE_TYPES: &str = r#"
+export type IfcxParamSliceResult =
+    | { status: 'ok'; sourceHash: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
+    | { status: 'load-error' | 'evaluation-error'; message: string; code?: string; path?: string; at?: string }
+    | { status: 'pending'; message: string; path: string };
+
+export interface IfcxParamBakedChild {
+    name: string;
+    path: string;
+    outputDigest: string;
+    /** An envelope: the bake marks it invisible. */
+    invisible: boolean;
+    mesh: { positions: Float64Array; indices: Uint32Array };
+}
+"#;
+
+/// Evaluate an ifcx-param 0.2.1 slice definition and bake the requested representations.
+/// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
+/// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
+#[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
+pub fn evaluate_ifcx_param_slice(
+    definition_json: &str,
+    values_json: &str,
+    profile: Vec<String>,
+) -> Result<JsValue, JsValue> {
+    match evaluate_slice(definition_json, values_json, &profile) {
+        Ok((evaluation, bake)) => success(&evaluation, &bake),
+        Err(diagnostic) => serde_wasm_bindgen::to_value(&diagnostic).map_err(Into::into),
+    }
+}
+
+pub(crate) fn evaluate_slice(
+    definition_json: &str,
+    values_json: &str,
+    profile: &[String],
+) -> Result<(Evaluation, Bake), Diagnostic> {
+    let definition = Definition::load(definition_json).map_err(Diagnostic::load)?;
+    let values = jcs::parse(values_json).map_err(|error| {
+        Diagnostic::new("evaluation-error", error.to_string())
+            .located(Some(error.code()), "#/inputs".into())
+    })?;
+    let Value::Object(values) = values else {
+        return Err(Diagnostic::new(
+            "evaluation-error",
+            "Expected a JSON object of stored input values".into(),
+        )
+        .located(Some("valueType"), "#/inputs".into()));
+    };
+    let evaluation = definition
+        .evaluate(&values, profile)
+        .map_err(Diagnostic::evaluation)?;
+    let bake = evaluation
+        .bake(&mut IfcLiteKernel)
+        .map_err(Diagnostic::bake)?;
+    Ok((evaluation, bake))
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Diagnostic {
+    status: &'static str,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+}
+
+impl Diagnostic {
+    fn new(status: &'static str, message: String) -> Self {
+        Self {
+            status,
+            message,
+            code: None,
+            path: None,
+            at: None,
+        }
+    }
+
+    fn located(mut self, code: Option<&'static str>, path: String) -> Self {
+        self.code = code;
+        self.path = Some(path);
+        self
+    }
+
+    fn load(error: LoadError) -> Self {
+        let diagnostic = Self::new("load-error", error.to_string());
+        match error {
+            LoadError::Invalid { code, path, .. } => diagnostic.located(Some(code), path),
+            LoadError::Unsupported { path, .. } => diagnostic.located(None, path),
+            _ => diagnostic,
+        }
+    }
+
+    fn evaluation(error: Failure) -> Self {
+        let mut diagnostic = Self::new("evaluation-error", error.to_string());
+        match error {
+            Failure::Evaluation { code, path, at } => {
+                diagnostic.at = at;
+                diagnostic.located(Some(code), path)
+            }
+            Failure::Validation(errors) => match errors.first() {
+                Some(error) => {
+                    diagnostic.located(Some(error.code), field_path("inputs", &error.input))
+                }
+                None => diagnostic,
+            },
+            Failure::Check(id) => diagnostic.located(None, field_path("checks", &id)),
+            _ => diagnostic,
+        }
+    }
+
+    fn bake(error: BakeError) -> Self {
+        let diagnostic = Self::new("evaluation-error", error.to_string());
+        match error {
+            BakeError::Evaluation { code, path } => diagnostic.located(Some(code), path),
+            BakeError::LimitOutput => Self {
+                code: Some("limitOutput"),
+                ..diagnostic
+            },
+            BakeError::Rejected { path, .. } => diagnostic.located(None, path),
+            BakeError::Pending { path } => Self {
+                status: "pending",
+                ..diagnostic
+            }
+            .located(None, path),
+            _ => diagnostic,
+        }
+    }
+}
+
+fn field_path(section: &str, name: &str) -> String {
+    format!("#/{section}/{}", name.replace('~', "~0").replace('/', "~1"))
+}
+
+fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
+    let records = jcs::canonical_string(evaluation.records()).map_err(|error| error.to_string())?;
+    parse_records_into(&records)?;
+    let records = take_records();
+    let children = Array::new();
+    for (name, child) in bake.children() {
+        children.push(&baked_child(name, child)?);
+    }
+    object([
+        ("status", "ok".into()),
+        ("sourceHash", evaluation.source_hash().into()),
+        ("records", records),
+        ("children", children.into()),
+    ])
+}
+
+fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
+    let invalid_mesh = || JsValue::from_str("Invalid mesh in ifcx-param bake output");
+    let Some(Value::Object(mesh)) = child.attributes.get("usd::usdgeom::mesh") else {
+        return Err(invalid_mesh());
+    };
+    let (Some(Value::Array(points)), Some(Value::Array(faces))) =
+        (mesh.get("points"), mesh.get("faceVertexIndices"))
+    else {
+        return Err(invalid_mesh());
+    };
+    let mut positions = Vec::with_capacity(3 * points.len());
+    for point in points {
+        let Value::Array(coords) = point else {
+            return Err(invalid_mesh());
+        };
+        let [Value::Number(x), Value::Number(y), Value::Number(z)] = coords.as_slice() else {
+            return Err(invalid_mesh());
+        };
+        positions.extend([*x, *y, *z]);
+    }
+    let mut indices = Vec::with_capacity(faces.len());
+    for index in faces {
+        // The bake writer stores u32 indices as exact f64 values.
+        let Value::Number(index) = index else {
+            return Err(invalid_mesh());
+        };
+        indices.push(*index as u32);
+    }
+    let mesh = object([
+        ("positions", Float64Array::from(positions.as_slice()).into()),
+        ("indices", Uint32Array::from(indices.as_slice()).into()),
+    ])?;
+    let invisible = matches!(
+        child.attributes.get("usd::usdgeom::visibility"),
+        Some(Value::Object(visibility))
+            if matches!(visibility.get("visibility"), Some(Value::String(value)) if value == "invisible")
+    );
+    object([
+        ("name", name.into()),
+        ("path", child.path.as_str().into()),
+        ("outputDigest", child.output_digest.as_str().into()),
+        ("invisible", invisible.into()),
+        ("mesh", mesh),
+    ])
+}
+
+fn object<const N: usize>(fields: [(&str, JsValue); N]) -> Result<JsValue, JsValue> {
+    let object = Object::new();
+    for (key, value) in fields {
+        Reflect::set(&object, &key.into(), &value)?;
+    }
+    Ok(object.into())
+}

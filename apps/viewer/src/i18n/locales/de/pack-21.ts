@@ -145,6 +145,8 @@ export const pack21De = {
   "hierarchy.panel.noModelTitle": "Kein Modell",
   "hierarchy.panel.noModelHint": "Struktur erscheint hier nach dem Laden",
   "hierarchy.panel.searchPlaceholder": "Suchen…",
+  "hierarchy.panel.filterTreePlaceholder": "Baum filtern…",
+  "hierarchy.panel.groupingModeAriaLabel": "Baumgruppierung: {mode}",
   "hierarchy.panel.searchInputLabel": "Hierarchie durchsuchen",
   "hierarchy.panel.noMatches": "Keine Treffer für „{query}“",
   "hierarchy.panel.clearSearch": "Suche leeren",

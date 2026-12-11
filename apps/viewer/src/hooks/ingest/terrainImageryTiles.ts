@@ -9,7 +9,9 @@
  */
 
 import proj4 from 'proj4';
-import type { FederatedModel } from '@/store';
+import { localViewerToProjected } from '@ifc-lite/geometry';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
 import { borderedTexture } from '@/lib/terrain-imagery/raster-texture.js';
@@ -18,10 +20,15 @@ import {
   type PlanBounds, type TileSourceSpec,
 } from '@/lib/terrain-imagery/tile-source.js';
 import { drapeRasterOnTerrains, type DrapeOutcome } from './terrainImageryDrape.js';
-import { terrainCrsOf } from './terrainImageryPlan.js';
+import { siteContextTerrainCrs, terrainCrsOf } from './terrainImageryPlan.js';
+
+/** Default worldwide satellite XYZ tile template (Esri World Imagery, Web Mercator). */
+const WORLDWIDE_SATELLITE_XYZ_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 /** The plan extent of a terrain's rendered surfaces, native units, easting/northing. */
-export function terrainPlanBounds(model: Pick<FederatedModel, 'landXmlDocument'>): PlanBounds | null {
+export function terrainPlanBounds(
+  model: Pick<FederatedModel, 'landXmlDocument' | 'geometryResult' | 'spatialReference' | 'preAlignment'>,
+): PlanBounds | null {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const surface of model.landXmlDocument?.surfaces ?? []) {
     if (surface.renderState !== 'rendered') continue;
@@ -30,7 +37,31 @@ export function terrainPlanBounds(model: Pick<FederatedModel, 'landXmlDocument'>
       minY = Math.min(minY, point.northing); maxY = Math.max(maxY, point.northing);
     }
   }
-  return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null;
+  if (Number.isFinite(minX)) return [minX, minY, maxX, maxY];
+
+  const ref = model.spatialReference;
+  const geometry = model.geometryResult;
+  if (!ref?.horizontal?.id || !geometry) return null;
+  const coordInfo = model.preAlignment?.coordinateInfo ?? geometry.coordinateInfo;
+  const yupOffset = totalYupOffset(coordInfo);
+  for (let i = 0; i < geometry.meshes.length; i += 1) {
+    const mesh = geometry.meshes[i]!;
+    if (mesh.material?.roughness === 0.97) continue;
+    const positions = model.preAlignment?.positions[i] ?? mesh.positions;
+    const origin = model.preAlignment ? model.preAlignment.origins[i] : mesh.origin;
+    const ox = origin ? origin[0] : 0;
+    const oy = origin ? origin[1] : 0;
+    const oz = origin ? origin[2] : 0;
+    for (let v = 0; v < positions.length; v += 3) {
+      const projected = localViewerToProjected(ref, [ox + positions[v]!, oy + positions[v + 1]!, oz + positions[v + 2]!], yupOffset);
+      if (!projected) continue;
+      if (projected[0] < minX) minX = projected[0];
+      if (projected[0] > maxX) maxX = projected[0];
+      if (projected[1] < minY) minY = projected[1];
+      if (projected[1] > maxY) maxY = projected[1];
+    }
+  }
+  return Number.isFinite(minX) && minX < maxX && minY < maxY ? [minX, minY, maxX, maxY] : null;
 }
 
 /**
@@ -112,7 +143,7 @@ async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrain
 export async function drapeTileSource(model: FederatedModel, spec: TileSourceSpec): Promise<Parsed<DrapeOutcome[]>> {
   const invalid = validateTileSource(spec);
   if (invalid) return { ok: false, reason: invalid };
-  const crs = terrainCrsOf(model.landXmlDocument ?? {});
+  const crs = model.landXmlDocument ? terrainCrsOf(model.landXmlDocument) : siteContextTerrainCrs(model.spatialReference);
   if (!crs.ok) return crs;
   const bounds = terrainPlanBounds(model);
   if (!bounds) return { ok: false, reason: 'The terrain has no rendered surface to request imagery for.' };
@@ -151,4 +182,32 @@ export async function drapeTileSource(model: FederatedModel, spec: TileSourceSpe
     texture: async (border) => borderedTexture(bitmap, placement.width, placement.height, border),
   }, [model.id]);
   return { ok: true, value: outcomes };
+}
+
+/** Pick the sharpest XYZ zoom (10..19) keeping the mosaic within the GPU tile cap, then drape satellite imagery. */
+export async function drapeWorldwideSatelliteImagery(modelId: string): Promise<Parsed<DrapeOutcome[]>> {
+  const model = useViewerStore.getState().models.get(modelId);
+  if (!model) return { ok: false, reason: 'Terrain model is no longer loaded.' };
+  const crs = model.landXmlDocument ? terrainCrsOf(model.landXmlDocument) : siteContextTerrainCrs(model.spatialReference);
+  if (!crs.ok) return crs;
+  const bounds = terrainPlanBounds(model);
+  if (!bounds) return { ok: false, reason: 'The terrain has no rendered surface to request imagery for.' };
+  const operation = await resolveProjectionOperation(crs.value);
+  if (operation.kind === 'refused') {
+    return { ok: false, reason: `${crs.value} cannot be resolved (${operation.reason.replace(/-/g, ' ')}).` };
+  }
+  const toLonLat = proj4(operation.definition, 'EPSG:4326');
+  const [minX, minY, maxX, maxY] = bounds;
+  const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((c) => toLonLat.forward(c) as number[]);
+  const lonLatBounds: PlanBounds = [
+    Math.min(...corners.map(([lon]) => lon!)), Math.min(...corners.map(([, lat]) => lat!)),
+    Math.max(...corners.map(([lon]) => lon!)), Math.max(...corners.map(([, lat]) => lat!)),
+  ];
+  let zoom = 19;
+  while (zoom > 10) {
+    const range = xyzTileRange(lonLatBounds, zoom);
+    if (range.xMax - range.xMin + 1 <= MAX_MOSAIC_TILES_PER_SIDE && range.yMax - range.yMin + 1 <= MAX_MOSAIC_TILES_PER_SIDE) break;
+    zoom -= 1;
+  }
+  return drapeTileSource(model, { kind: 'xyz', urlTemplate: WORLDWIDE_SATELLITE_XYZ_URL, zoom });
 }

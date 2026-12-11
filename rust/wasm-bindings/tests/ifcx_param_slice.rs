@@ -7,6 +7,7 @@
 #[path = "../src/ifcx_param_slice.rs"]
 mod ifcx_param_slice;
 
+use ifcx_param::jcs::{canonical_string, parse};
 use ifcx_param_slice::evaluate_slice;
 
 #[test]
@@ -26,4 +27,25 @@ fn profile_reaches_the_ifcx_param_evaluator_13035() {
 
     let (_, bake) = evaluate_slice(definition, values, &[]).unwrap();
     assert_eq!(bake.children().keys().collect::<Vec<_>>(), ["Body"]);
+}
+
+/// Two unknown references: both are reported, and the first by field path locates it.
+#[test]
+fn a_load_error_lists_every_error_and_locates_the_first() {
+    let fixture = include_str!("../../ifcx-kernel/tests/fixtures/wall-basin.json");
+    let definition = canonical_string(&parse(fixture).unwrap())
+        .unwrap()
+        .replace(r#""args":["depth"]"#, r#""args":["nope1"]"#)
+        .replace(r#""args":["bowlHeight"]"#, r#""args":["nope2"]"#);
+    let diagnostic = evaluate_slice(&definition, "{}", &[]).unwrap_err();
+    let json = serde_json::to_value(&diagnostic).unwrap();
+    assert_eq!(json["status"], "load-error");
+    assert_eq!(json["code"], "load");
+    assert_eq!(json["path"], "/checks/tapHoleOnRim/expr");
+    let message = json["message"].as_str().unwrap();
+    assert_eq!(message.split("; ").count(), 11, "{message}");
+    assert!(
+        message.contains("/derived/tailBottom/expr: nope2"),
+        "{message}"
+    );
 }

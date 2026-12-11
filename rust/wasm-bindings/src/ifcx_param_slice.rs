@@ -112,7 +112,9 @@ impl Diagnostic {
         self
     }
 
-    /// The first error by field path locates the diagnostic; the message lists them all.
+    /// The message lists every load error. The first invalid member by field path locates the
+    /// diagnostic; an unsupported member does so only when nothing is invalid, since it is no
+    /// error of the document.
     fn load(errors: Vec<LoadError>) -> Self {
         let message = errors
             .iter()
@@ -120,9 +122,15 @@ impl Diagnostic {
             .collect::<Vec<_>>()
             .join("; ");
         let diagnostic = Self::new("load-error", message);
-        match errors.into_iter().next() {
+        let first = errors
+            .iter()
+            .position(|e| matches!(e, LoadError::Invalid { .. }))
+            .unwrap_or(0);
+        match errors.into_iter().nth(first) {
             Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
-            Some(LoadError::Unsupported { path, .. }) => diagnostic.located(None, path),
+            Some(LoadError::Unsupported { path, .. }) => {
+                diagnostic.located(Some("unsupported"), path)
+            }
             _ => diagnostic,
         }
     }
@@ -133,6 +141,10 @@ impl Diagnostic {
             Failure::Evaluation { code, path, at, .. } => {
                 diagnostic.at = at;
                 diagnostic.located(Some(code), path)
+            }
+            Failure::Unsupported { path, at, .. } => {
+                diagnostic.at = at;
+                diagnostic.located(Some("unsupported"), path)
             }
             Failure::Validation(errors) => match errors.first() {
                 Some(error) => {

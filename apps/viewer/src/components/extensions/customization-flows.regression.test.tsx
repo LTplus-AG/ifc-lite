@@ -9,16 +9,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { BimContext } from '@ifc-lite/sdk';
-import {
-  DEFAULT_FLAVOR_ID,
-  packBundle,
-  type AuthoringPlan,
-  type Bundle,
-  type DockContribution,
-  type ExtensionManifest,
-  type Flavor,
-  type SlotContribution,
-} from '@ifc-lite/extensions';
+import { DEFAULT_FLAVOR_ID, packBundle, type AuthoringPlan, type Bundle, type DockContribution, type ExtensionManifest, type Flavor, type SlotContribution } from '@ifc-lite/extensions';
 import { BUILTIN_LENSES } from '@ifc-lite/lens';
 import { useViewerStore } from '@/store';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -47,11 +38,7 @@ import { ExtensionDockBody } from './ExtensionDockBody.js';
 import { PromoteToolDialog } from './PromoteToolDialog.js';
 import { SettingsDialog } from '@/components/viewer/settings/SettingsDialog.js';
 import { ConversationLibrary } from '@/components/viewer/assistant/ConversationLibrary.js';
-import {
-  replaceEvidence,
-  setConversationGenerationLanguage,
-  useAssistant,
-} from '@/lib/assistant/conversation.js';
+import { replaceEvidence, setConversationGenerationLanguage, useAssistant } from '@/lib/assistant/conversation.js';
 import { setGenerationLanguagePreference } from '@/lib/assistant/language.js';
 import { assistantLibrary, openConversation, useAssistantLibrary } from '@/lib/assistant/library.js';
 import { decodeConversation } from '@/lib/assistant/persistence.js';
@@ -68,55 +55,28 @@ function createTestHost(): ExtensionHostService {
 
 function makeFlavor(id: string, name: string, overrides: Partial<Flavor> = {}): Flavor {
   return {
-    schemaVersion: 1,
-    id,
-    name,
-    description: `${name} description`,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    extensions: [],
-    lenses: [],
-    savedQueries: [],
-    keybindings: [],
-    layout: { state: {} },
-    settings: {},
+    schemaVersion: 1, id, name, description: `${name} description`,
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    extensions: [], lenses: [], savedQueries: [], keybindings: [], layout: { state: {} }, settings: {},
     ...overrides,
   };
 }
 
 async function clearExtensionsDb(): Promise<void> {
   const logs = new IdbLogStorage();
-  await Promise.all([
-    new IdbExtensionStorage().clear(),
-    new IdbFlavorStorage().clear(),
-    logs.clearActions(),
-    logs.clearAudit(),
-  ]);
+  await Promise.all([new IdbExtensionStorage().clear(), new IdbFlavorStorage().clear(), logs.clearActions(), logs.clearAudit()]);
 }
 
 beforeEach(async () => {
-  setLocale('en');
-  resetFeaturesForTest();
-  localStorage.clear();
-  await clearExtensionsDb();
+  setLocale('en'); resetFeaturesForTest(); localStorage.clear(); await clearExtensionsDb();
   useViewerStore.getState().resetSidebarLayout();
-  useViewerStore.setState({
-    flavorDialogRequested: false,
-    ganttPanelVisible: false,
-    scriptPanelVisible: false,
-    extensionsPanelVisible: false,
-  });
+  useViewerStore.setState({ flavorDialogRequested: false, ganttPanelVisible: false, scriptPanelVisible: false, extensionsPanelVisible: false });
 });
 
 afterEach(async () => {
   cleanup();
-  while (hosts.length > 0) {
-    const host = hosts.pop();
-    if (host) await host.dispose();
-  }
-  resetFeaturesForTest();
-  localStorage.clear();
-  await clearExtensionsDb();
+  while (hosts.length > 0) { const host = hosts.pop(); if (host) await host.dispose(); }
+  resetFeaturesForTest(); localStorage.clear(); await clearExtensionsDb();
 });
 
 describe('Flavors & Extensions customization regressions (#13302)', () => {
@@ -493,7 +453,10 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       const savedExplicit = useAssistantLibrary.getState().entries.find((e) => e.id === 'conv-explicit')!;
       assert.equal(savedExplicit.languageExplicit, true);
       assert.equal(savedExplicit.language?.generation, 'de');
-      act(() => { replaceEvidence(makeEv('conv-reset')); });
+      act(() => { replaceEvidence(makeEv('conv-next')); });
+      assert.equal(useAssistant.getState().languageExplicit, true, 'new conversation preserves user default generation language');
+      assert.equal(useAssistant.getState().language.generation, 'de');
+      act(() => { setGenerationLanguagePreference(null); replaceEvidence(makeEv('conv-reset')); });
       assert.equal(useAssistant.getState().languageExplicit, false);
       act(() => { openConversation(savedExplicit); });
       assert.equal(useAssistant.getState().languageExplicit, true, 'reopening explicitly selected conversation keeps languageExplicit true');
@@ -682,15 +645,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const customLens = { ...BUILTIN_LENSES[0], id: 'custom-new', name: 'Custom New', builtin: false };
     useViewerStore.setState({ savedLenses: [customLens] });
     try {
-      render(
-        <ExtensionHostContext.Provider value={host}>
-          <FlavorDialog open onClose={() => {}} />
-        </ExtensionHostContext.Provider>,
-      );
-      await waitFor(
-        () => document.body.textContent?.includes('1 uncaptured') ?? false,
-        'shows uncaptured badge when saved lens id differs from live custom lens id despite equal counts',
-      );
+      render(<ExtensionHostContext.Provider value={host}><FlavorDialog open onClose={() => {}} /></ExtensionHostContext.Provider>);
+      await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when saved lens id differs from live custom lens id despite equal counts');
+      await act(async () => { await host.flavors.put(JSON.parse(JSON.stringify(captureNativeFlavor(flvBuiltIn))) as Flavor, 'capture'); });
+      await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once live custom lens is captured');
+      act(() => { useViewerStore.setState({ savedLenses: [{ ...customLens, name: 'Custom Edited' }] }); });
+      await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'restores uncaptured badge when captured lens is edited while keeping its id');
     } finally {
       useViewerStore.setState({ savedLenses: prevLenses });
       cleanup();

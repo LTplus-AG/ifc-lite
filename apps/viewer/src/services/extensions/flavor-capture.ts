@@ -24,6 +24,28 @@ export function selectCapturableLenses(lenses: readonly Lens[]): Lens[] {
   });
 }
 
+/** Encode live capturable lenses in the exact portable shape stored in a flavor. */
+export function captureFlavorLenses(lenses: readonly Lens[]): Flavor['lenses'] {
+  return selectCapturableLenses(lenses).map((lens) => ({
+    id: lens.id,
+    name: lens.name ?? lens.id,
+    definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'],
+  }));
+}
+
+export function sameCapturedLens(a: Flavor['lenses'][number], b: Flavor['lenses'][number]): boolean {
+  const same = (x: unknown, y: unknown): boolean => {
+    if (Object.is(x, y)) return true;
+    if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false;
+    if (Array.isArray(x) !== Array.isArray(y)) return false;
+    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((v, i) => same(v, y[i]));
+    const ax = x as Record<string, unknown>, ay = y as Record<string, unknown>;
+    const kx = Object.keys(ax).filter((k) => ax[k] !== undefined), ky = Object.keys(ay).filter((k) => ay[k] !== undefined);
+    return kx.length === ky.length && kx.every((k) => Object.hasOwn(ay, k) && same(ax[k], ay[k]));
+  };
+  return a.id === b.id && a.name === b.name && same(a.definition, b.definition);
+}
+
 /** The native Capture/New snapshot controls share the same live saved lens, clash and sidebar capture. */
 export function captureNativeFlavor(
   target: Flavor,
@@ -32,7 +54,7 @@ export function captureNativeFlavor(
   const state = useViewerStore.getState();
   return { ...target,
     ...(extensions !== undefined ? { extensions } : {}),
-    lenses: selectCapturableLenses(state.savedLenses).map(lens => ({ id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] })),
+    lenses: captureFlavorLenses(state.savedLenses),
     settings: { ...target.settings, clash: captureClashConfig() } as Flavor['settings'],
     layout: { ...target.layout, state: { ...target.layout?.state, sidebar: state.serializeSidebarLayout() as unknown as Flavor['layout']['state'][string] } },
     updatedAt: new Date().toISOString(),

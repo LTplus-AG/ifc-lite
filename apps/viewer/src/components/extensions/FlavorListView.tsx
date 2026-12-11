@@ -33,6 +33,7 @@ import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { localizedFlavorDescription, localizedFlavorName } from './localized-flavor-metadata';
 import { formatExtensionDate } from './localized-date';
 import { useLibraryFocus } from '@/lib/libraries/library-focus';
+import { sameCapturedLens } from '@/services/extensions/flavor-capture';
 
 /** Number of clash rules (customs + modified built-ins) stored in a flavor's
  *  `settings.clash` blob. 0 when the flavor carries no clash config. */
@@ -48,8 +49,8 @@ interface FlavorListViewProps {
   activeId: string | undefined;
   busy: boolean;
   readPhase?: 'loading' | 'ready' | 'unavailable';
-  /** Capturable lens IDs currently in viewer state — surfaces uncaptured-lens hint by ID. */
-  liveLensIds: readonly string[];
+  /** Capturable lenses currently in viewer state — surfaces uncaptured-lens hint when missing or edited. */
+  liveLenses: readonly Flavor['lenses'][number][];
   onActivate(id: string): void;
   onExport(id: string): void;
   onDelete(id: string): void;
@@ -72,7 +73,7 @@ export function FlavorListView({
   activeId,
   busy,
   readPhase = 'ready',
-  liveLensIds,
+  liveLenses,
   onActivate,
   onExport,
   onDelete,
@@ -84,7 +85,7 @@ export function FlavorListView({
   onCreate,
 }: FlavorListViewProps) {
   const { t, locale } = useTranslation();
-  const liveLensCount = liveLensIds.length;
+  const liveLensCount = liveLenses.length;
   const target = useLibraryFocus(state => state.target);
   const requested = target?.kind === 'profile' ? target : null;
   const newFlavorNameId = useId();
@@ -231,8 +232,13 @@ export function FlavorListView({
           {flavors.map((flavor) => {
             const isActive = flavor.id === activeId;
             const isRenaming = renamingId === flavor.id;
-            const capturedIds = new Set(flavor.lenses.map((lens) => lens.id));
-            const uncapturedCount = isActive ? liveLensIds.filter((id) => !capturedIds.has(id)).length : 0;
+            const capturedById = new Map(flavor.lenses.map((lens) => [lens.id, lens]));
+            const uncapturedCount = isActive
+              ? liveLenses.filter((lens) => {
+                const saved = capturedById.get(lens.id);
+                return !saved || !sameCapturedLens(saved, lens);
+              }).length
+              : 0;
             const hasUncaptured = uncapturedCount > 0;
             const displayName = localizedFlavorName(flavor, t);
             const displayDescription = localizedFlavorDescription(flavor, t);

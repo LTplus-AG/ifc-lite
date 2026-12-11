@@ -8,18 +8,9 @@ export type ConflictResolution = 'theirs' | 'ours' | 'base';
 
 export function emptyAncestorFlavor(active: Flavor): Flavor {
   return {
-    schemaVersion: 1,
-    id: active.id,
-    name: active.name,
-    description: active.description,
-    createdAt: active.createdAt,
-    updatedAt: active.updatedAt,
-    extensions: [],
-    lenses: [],
-    savedQueries: [],
-    keybindings: [],
-    layout: { state: {} },
-    settings: {},
+    schemaVersion: 1, id: active.id, name: active.name, description: active.description,
+    createdAt: active.createdAt, updatedAt: active.updatedAt,
+    extensions: [], lenses: [], savedQueries: [], keybindings: [], layout: { state: {} }, settings: {},
   };
 }
 

@@ -16,7 +16,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §6.
  */
 
-import { captureNativeFlavor, createNativeFlavor, selectCapturableLenses } from '@/services/extensions/flavor-capture';
+import { captureFlavorLenses, captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
@@ -53,10 +53,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const busy = actionBusy || previewBusy;
   const [mergeTarget, setMergeTarget] = useState<Flavor | null>(null);
   const savedLenses = useViewerStore((s) => s.savedLenses);
-  const liveLensIds = useMemo(
-    () => selectCapturableLenses(savedLenses).map((lens) => lens.id),
-    [savedLenses],
-  );
+  const liveLenses = useMemo(() => captureFlavorLenses(savedLenses), [savedLenses]);
 
   const enabledExtensions = async (): Promise<Flavor['extensions']> => {
     const installed = await host.listInstalled();
@@ -314,7 +311,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
               readPhase={phase}
               activeId={activeId}
               busy={busy}
-              liveLensIds={liveLensIds}
+              liveLenses={liveLenses}
               onActivate={(id) => void handleActivate(id)}
               onExport={(id) => void handleExport(id)}
               onDelete={(id) => void handleDelete(id)}

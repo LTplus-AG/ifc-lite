@@ -27,7 +27,7 @@ import { eagerJsFiles } from '../../../scripts/perf-ratchet/measure-bundle.mjs';
 import { findRecursionCycles } from '../../../scripts/lib/refwalk-cycles.mjs';
 import { chunkImports, readIndexHtml, startupChunks } from './startup-chunks.mjs';
 
-/** A stock build needs 5 and a hosted build 15; raise it only for a reason. */
+/** A stock build needs 6 and a hosted build 15; raise it only for a reason. */
 export const MAX_EAGER_JS_FILES = 16;
 
 /** Startup chunks (paths relative to `directory`) that sit on an import cycle, one array per cycle. */
@@ -43,7 +43,7 @@ export async function checkStartupChunks(directory) {
   if (files.length > MAX_EAGER_JS_FILES) {
     throw new Error(`index.html loads ${files.length} JS files eagerly, more than ${MAX_EAGER_JS_FILES}. `
       + 'Startup modules belong in the boot chunk (apps/viewer/vite-chunks.ts, viewerCodeSplitting): '
-      + 'a module that startup loads is probably claimed by a group outside lazyChunkGroups, or matched by notBootCode.');
+      + 'a module that startup loads is probably claimed by a group outside bootDefersTo, or matched by notBootCode.');
   }
   const cycles = startupCycles(directory, await startupChunks(directory));
   if (cycles.length) {

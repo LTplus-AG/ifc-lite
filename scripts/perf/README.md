@@ -31,7 +31,11 @@ chunk boundaries meant less import/export glue.
   runtime stay in their own vendor chunk, which imports nothing from boot.
 - Entry modules and Vite's modulepreload polyfill stay out of the group: taking
   them turned index.html into a dozen module scripts, and made the hosted entry
-  import the whole viewer statically.
+  import the whole viewer statically. Vite's preload helper keeps its own leaf
+  chunk too: in boot, every page that uses `import()` (the E2E laz probe) imported
+  all startup code for it.
+- The hosted error screen's translator gets its own chunk (`hosted-translator`),
+  and the build fails if the hosted entry reaches boot other than through the viewer.
 
 ## IFCX parameter slice WASM payload (#13035)
 

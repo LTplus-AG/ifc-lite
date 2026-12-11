@@ -195,9 +195,9 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
 });
 
 // #13220: the boot group gathers what startup loads (Rolldown's `$initial` tag)
-// into one chunk, but leaves code a lazy group keeps off startup, entry modules,
+// into one chunk, but leaves the lazy groups' code and the preload helper, entry modules,
 // and, in the hosted build, the hosted entry's own graph.
-test('the boot group claims startup modules and leaves lazy groups, entries and the hosted entry alone', () => {
+test('the boot group claims startup modules and leaves the groups it defers to, entries and the hosted entry alone', () => {
   const { plugin, boot: group, hostedTranslator: translator, groups } = chunks.viewerCodeSplitting();
   assert.equal(groups[0], group, 'the boot group leads the list');
   assert.deepEqual(group.tags, ['$initial']);
@@ -208,7 +208,7 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
   const claims = (id: string) => group.test(`/repo/${id}`);
   for (const id of [
     'apps/viewer/src/store/index.ts', 'apps/viewer/src/bootstrap.tsx', 'packages/drawing-2d/src/math.ts',
-    'node_modules/.pnpm/tslib@2.8.1/node_modules/tslib/tslib.es6.mjs', 'packages/ids/src/bridge/materials.ts',
+    'node_modules/.pnpm/tslib@2.8.1/node_modules/tslib/tslib.es6.mjs', 'packages/ids/src/bridge/materials.ts', 'packages/ids/dist/bridge/index.js',
   ]) assert.ok(claims(id), id);
   for (const id of [
     // Lazy groups: the drawing generator, STEP export, the CodeMirror state.
@@ -219,8 +219,10 @@ test('the boot group claims startup modules and leaves lazy groups, entries and 
     'node_modules/.pnpm/react@19.2.0/node_modules/react/index.js',
     // Entries and what index.html runs before them.
     'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'vite/modulepreload-polyfill.js',
+    // The preload helper keeps its own leaf chunk, so the laz probe page does not import boot.
+    'vite/preload-helper.js',
     // Reached only through a side-effect-free barrel.
-    'packages/ids/src/validation/validator.ts',
+    'packages/ids/src/validation/validator.ts', 'packages/ids/dist/validation/validator.js',
   ]) assert.equal(claims(id), false, id);
 
   const imports: Record<string, string[]> = {

@@ -23,7 +23,7 @@ export function vendorChunk(id: string): string | undefined {
  * Assistant text edits share CodeMirror state. Keep its grapheme helper in the
  * same chunk so an editor import cannot make state and view depend on each other.
  */
-export const codemirrorStateChunkGroup = {
+const codemirrorStateChunkGroup = {
   name: 'codemirror-state',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -31,7 +31,7 @@ export const codemirrorStateChunkGroup = {
 };
 
 /** IFCX parsing, loaded when an IFCX file is opened. */
-export const ifcxParserChunkGroup = {
+const ifcxParserChunkGroup = {
   name: 'ifcx-parser',
   priority: 100,
   includeDependenciesRecursively: false,
@@ -39,7 +39,7 @@ export const ifcxParserChunkGroup = {
 };
 
 /** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
-export const cacheIoChunkGroup = {
+const cacheIoChunkGroup = {
   name: 'ifc-cache-io',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -84,7 +84,7 @@ export const quickjsRuntimeChunkGroup = {
  * an extension invokes the capability. Claimed before the recursive `sandbox`
  * group so it stays off the eager startup bundle.
  */
-export const semanticRulesChunkGroup = {
+const semanticRulesChunkGroup = {
   name: 'sandbox-semantic-rules',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -96,7 +96,7 @@ export const semanticRulesChunkGroup = {
  * only when a sandbox initializes or evaluates a script. Claimed before the
  * recursive `sandbox` group so they stay off the eager startup bundle.
  */
-export const sandboxRuntimeChunkGroup = {
+const sandboxRuntimeChunkGroup = {
   name: 'sandbox-runtime',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -111,7 +111,7 @@ export const sandboxRuntimeChunkGroup = {
  * the 3 MB `exporters` chunk in statically just for this helper, which held
  * back the configuration request it exists to start early.
  */
-export const preloadHelperChunkGroup = {
+const preloadHelperChunkGroup = {
   name: 'preload-helper',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -119,7 +119,7 @@ export const preloadHelperChunkGroup = {
 };
 
 /** The hosted entry validates hashes before it imports the viewer and its processing client. */
-export const processedModelRefChunkGroup = {
+const processedModelRefChunkGroup = {
   name: 'processed-model-ref',
   priority: 50,
   includeDependenciesRecursively: false,
@@ -230,7 +230,7 @@ export const drawingLeavesModules = [
   'hooks/ingest/dxfIngest', 'lib/drawing/element-tags',
   'lib/drawing2d-markup/dimension-graphics', 'lib/geo/useAnchorGeoreference',
 ] as const;
-export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
+const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
 
 /**
  * Lazy: capture, scan, transfer and preview workflows the Appearance panel and
@@ -246,7 +246,7 @@ export const appearanceWorkflowsModules = [
   'lib/appearance/scan/point-source', 'lib/appearance/scan/geometry-proof', 'lib/appearance/scan/session-source', 'lib/appearance/scan/session',
   'lib/appearance/scan/transfer-frame', 'lib/appearance/scan/prepare-transfer', 'components/viewer/appearance/scan-validation-message',
 ] as const;
-export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
+const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
 
 /**
  * Tagged `$initial` but not startup code, so the boot group skips it:
@@ -261,14 +261,18 @@ export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflow
 const notBootCode = new RegExp([
   '\\.html(?:$|\\?)', 'vite/modulepreload-polyfill', '/apps/viewer/src/main\\.tsx$', '/apps/viewer/src/e2e/',
   '/packages/pointcloud/src/streaming/(?:laz-perf-loader|memo)\\.ts$',
-  '/packages/ids/src/(?!bridge/)', '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
+  '/packages/ids/(?:src|dist)/(?!bridge/)', '/packages/plugin-api/dist/progress\\.js$', '/packages/export/src/section-export-entry\\.ts$',
 ].join('|'));
 
-/** Groups that exist to keep code off startup. The boot group leaves their modules to them. */
-const lazyChunkGroups = new Set([
+/**
+ * Groups the boot group leaves their modules to: the ones that keep code off
+ * startup, and the preload helper, a leaf that every entry using `import()`
+ * imports (in boot, the E2E-only laz probe page would import all startup code).
+ */
+const bootDefersTo = new Set([
   ifcxParserChunkGroup, cacheIoChunkGroup, codemirrorStateChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup,
   semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup,
-  drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup,
+  drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup, preloadHelperChunkGroup,
 ]);
 
 /** Every group below the boot group, in declaration order (Rolldown's tie-break for equal priority). */
@@ -321,7 +325,7 @@ const HOSTED_ENTRY = '/apps/viewer/src/main-hosted.tsx';
  * entry does not wait for the viewer, and the translator its error screen
  * imports on demand gets its own chunk (hosted-translator). The boot group outranks the groups that
  * gather only startup code, so no startup chunk imports it back, and leaves a
- * module to a lazy group that would claim it.
+ * module to a group in bootDefersTo that would claim it.
  */
 export function viewerCodeSplitting() {
   let hostedEntry = new Set<string>();
@@ -358,11 +362,11 @@ export function viewerCodeSplitting() {
       }
     },
   };
-  /** Left to its entry, a vendor chunk or a lazy group, so not gathered for startup. */
+  /** Left to its entry, a vendor chunk or a group boot defers to, so not gathered for startup. */
   const leftOutOfStartup = (id: string) => {
     if (notBootCode.test(id) || vendorChunk(id)) return true;
     const claimant = byPriority.find((group) => group.test.test(id));
-    return Boolean(claimant && lazyChunkGroups.has(claimant));
+    return Boolean(claimant && bootDefersTo.has(claimant));
   };
   const boot = {
     name: 'boot',
@@ -374,7 +378,7 @@ export function viewerCodeSplitting() {
   /**
    * Hosted build: the startup modules the error screen's translator also needs,
    * in one chunk, so a failed configuration request does not load and run the
-   * boot chunk. Modules a lazy group claims stay in that group; generateBundle
+   * boot chunk. Modules a group in bootDefersTo claims stay in that group; generateBundle
    * fails the build if that ever makes this path reach the boot chunk.
    */
   const hostedTranslator = {

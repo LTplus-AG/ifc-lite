@@ -122,8 +122,8 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
         settings: { ...mergeResult.merged.settings },
       };
       for (const conflict of mergeResult.conflicts) {
-        const choice = resolutions[conflictKey(conflict)] ?? 'ours';
-        applyMergeChoice(merged, conflict, choice, theirs, ours, base);
+        const choice = resolutions[conflictKey(conflict)];
+        if (choice) applyMergeChoice(merged, conflict, choice, theirs, ours, base);
       }
       merged.id = flavorMergedId(theirs.id);
       merged.updatedAt = new Date().toISOString();
@@ -196,7 +196,8 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
             <ul className="divide-y border rounded max-h-[420px] overflow-y-auto">
               {mergeResult.conflicts.map((conflict) => {
                 const key = conflictKey(conflict);
-                const choice = resolutions[key] ?? 'ours';
+                const choice = resolutions[key]
+                  ?? (conflict.kind === 'extension_capabilities' || conflict.kind === 'extension_version' ? undefined : 'ours');
                 const hasBase = conflict.base !== undefined;
                 const conflictKind = localizedMergeConflictKind(conflict.kind, t);
                 return (

@@ -106,11 +106,8 @@ export function applyMergeChoice(
       break;
     }
     case 'keybinding': {
-      const atIdx = conflict.key.lastIndexOf('@');
-      const command = atIdx >= 0 ? conflict.key.slice(0, atIdx) : conflict.key;
-      const key = atIdx >= 0 ? conflict.key.slice(atIdx + 1) : '';
-      const src = source.keybindings.find((k) => k.command === command && k.key === key);
-      const idx = merged.keybindings.findIndex((k) => k.command === command && k.key === key);
+      const src = source.keybindings.find((k) => `${k.command}@${k.key}` === conflict.key);
+      const idx = merged.keybindings.findIndex((k) => `${k.command}@${k.key}` === conflict.key);
       if (!src) {
         if (idx >= 0) merged.keybindings.splice(idx, 1);
         return;

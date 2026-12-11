@@ -213,12 +213,14 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       settings: { clash: { rules: ['r1'] } },
       extensions: [
         { id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true },
+        { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read', 'network.fetch:*'], enabled: true },
       ],
     });
     const theirsFlavor = makeFlavor('flv.theirs', 'Theirs', {
       settings: { otherSetting: 42 },
       extensions: [
         { id: 'com.example.ext', version: '2.0.0', source: 'local', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
+        { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read'], enabled: true },
       ],
     });
     await host.flavors.put(oursFlavor, 'seed');
@@ -235,9 +237,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
         />
       </ExtensionHostContext.Provider>,
     );
-    await waitFor(() => !!document.querySelector('[role="radiogroup"]'), 'merge conflict radio group mounts');
-    // Pick explicit "Ours" (1.0.0) instead of mergeExtensions semver-max default (2.0.0).
-    const oursRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
+    await waitFor(() => document.querySelectorAll('[role="radiogroup"]').length === 2, 'both conflict radio groups mount');
+    const capsGroup = [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes('com.example.caps'));
+    assert.ok(capsGroup && !capsGroup.querySelector('[aria-checked="true"]'), 'capability conflict starts unselected instead of pre-selecting ours');
+    // Pick explicit "Ours" (1.0.0) on com.example.ext only, leaving com.example.caps untouched.
+    const extGroup = [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes('com.example.ext'));
+    const oursRadio = [...(extGroup?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
     assert.ok(oursRadio);
     click(oursRadio);
     await settle();
@@ -249,6 +254,17 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.deepEqual(mergedResult!.settings.clash, { rules: ['r1'] }, 'ours settings survive when no stored ancestor exists');
     assert.equal(mergedResult!.settings.otherSetting, 42);
     assert.equal(mergedResult!.extensions.find((e) => e.id === 'com.example.ext')?.version, '1.0.0', 'explicit ours choice overrides semver max');
+    assert.deepEqual(mergedResult!.extensions.find((e) => e.id === 'com.example.caps')?.grantedCapabilities, ['model.read'], 'untouched capability conflict preserves restrictive intersection');
+    const kbMerged = makeFlavor('flv.kb', 'KB', { keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }] });
+    applyMergeChoice(
+      kbMerged,
+      { kind: 'keybinding', key: 'dock.run@Ctrl+@', ours: { command: 'dock.run', key: 'Ctrl+@', when: 'a' }, theirs: { command: 'dock.run', key: 'Ctrl+@', when: 'b' } },
+      'theirs',
+      makeFlavor('flv.t', 'T', { keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }] }),
+      kbMerged,
+      emptyAncestorFlavor(kbMerged),
+    );
+    assert.equal(kbMerged.keybindings[0]?.when, 'b', 'keybinding choice matches composite command@key literally when key contains @');
   });
 
   it('marks flowLibrary slot RENDERED, stops log clear debounce race, and gates PrivacyPanel/Settings', async () => {
@@ -426,17 +442,17 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     setConversationGenerationLanguage('fr');
     assert.equal(useAssistant.getState().language.generation, 'fr');
     assert.equal(useAssistant.getState().languageExplicit, true);
-    openConversation({
-      version: 1,
-      id: 'conv-1',
-      name: 'Saved',
-      savedAt: '2026-01-01T00:00:00.000Z',
-      model: 'model.ifc',
-      evidence: { source: 'clash', capturedAt: '2026-01-01T00:00:00.000Z', payload: '{}', totalRows: 0, includedRows: 0, projectionTruncated: false },
+    const savedConv = {
+      version: 1 as const, id: 'conv-1', name: 'Saved', savedAt: '2026-01-01T00:00:00.000Z', model: 'model.ifc',
+      evidence: { source: 'clash' as const, capturedAt: '2026-01-01T00:00:00.000Z', payload: '{}', totalRows: 0, includedRows: 0, projectionTruncated: false },
       messages: [],
       language: { ui: 'en', generation: 'de' },
-    });
-    assert.equal(useAssistant.getState().languageExplicit, false, 'opening saved conversation resets languageExplicit');
+    };
+    openConversation(savedConv);
+    assert.equal(useAssistant.getState().languageExplicit, true, 'saved conversation preserves recorded generation language');
+    assert.equal(useAssistant.getState().language.generation, 'de');
+    openConversation({ ...savedConv, language: undefined });
+    assert.equal(useAssistant.getState().languageExplicit, false, 'legacy conversation without language resets languageExplicit');
     replaceEvidence({
       id: 'ev-1',
       source: 'clash',

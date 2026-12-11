@@ -19,5 +19,5 @@ export function openConversation(entry: SavedConversation): void {
   // Archived evidence is never treated as current, even if model names happen to match.
   useAssistant.setState({ snapshot: null, archived: structuredClone(entry), messages: entry.messages,
     error: null, status: 'idle', output: '', pendingPrompt: null,
-    language: entry.language ?? { ui: getLocale(), generation: baseLanguage(getLocale()) }, languageExplicit: false });
+    language: entry.language ?? { ui: getLocale(), generation: baseLanguage(getLocale()) }, languageExplicit: Boolean(entry.language) });
 }

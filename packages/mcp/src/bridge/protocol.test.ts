@@ -134,6 +134,9 @@ describe('welcome features (tab side)', () => {
     expect(parseServerMessage(JSON.stringify({ ...authenticated, extra: 'ignored' }))).toEqual({
       ok: true, value: { ...authenticated, features: [] },
     });
+    expect(parseServerMessage(JSON.stringify({
+      type: 'welcome', proof: 'p', protocol: 1, sessionId: 'resumed', permission: 'read-only', readOnlyCeiling: false,
+    }))).toMatchObject({ ok: true, value: { sessionId: 'resumed', permission: 'read-only' } });
   });
 });
 

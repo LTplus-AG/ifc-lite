@@ -140,17 +140,23 @@ describe('blob store', () => {
     const controller = new AbortController();
     const reason = new Error('upload cancelled');
     const local = new MemoryBlobStore();
+    let sawForwardedSignal = false;
     const remote = new HttpBlobStore({
       baseUrl: 'https://example.test',
       fetch: async (_url, init) => {
+        if (init?.signal !== controller.signal) {
+          throw new Error('the upload did not receive its abort signal');
+        }
+        sawForwardedSignal = true;
         controller.abort(reason);
-        init?.signal?.throwIfAborted();
-        throw new Error('the upload did not receive its abort signal');
+        init.signal.throwIfAborted();
+        throw new Error('expected aborted signal to throw');
       },
     });
     const layered = new LayeredBlobStore(local, remote);
     const bytes = new Uint8Array([1, 2, 3]);
     await expect(layered.put(bytes, undefined, { signal: controller.signal })).rejects.toBe(reason);
+    expect(sawForwardedSignal).toBe(true);
     expect(await local.get(fnv128(bytes))).toEqual(bytes);
   });
 

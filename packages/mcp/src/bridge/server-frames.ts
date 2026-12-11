@@ -39,20 +39,23 @@ export function parseServerMessage(text: string, options?: { resultAck: true }):
   if (!isRecord(raw)) return { ok: false, error: 'message must be a JSON object' };
   switch (raw.type) {
     case 'welcome': {
+      const hasBridge = raw.bridge !== undefined;
       const bridgeRec = isRecord(raw.bridge) ? raw.bridge : undefined;
       if (typeof raw.sessionId !== 'string' || !isPermission(raw.permission)
         || typeof raw.protocol !== 'number' || typeof raw.readOnlyCeiling !== 'boolean'
-        || typeof bridgeRec?.name !== 'string' || typeof bridgeRec.version !== 'string') {
+        || (hasBridge && (typeof bridgeRec?.name !== 'string' || typeof bridgeRec.version !== 'string'))) {
         return { ok: false, error: 'malformed welcome' };
       }
-      // Older bridges omit `features`; accept known and future names as strings.
+      // Older bridges omit `features` (and some minimal frames omit `bridge`).
       const welcome: BridgeWelcomeMessage = {
         type: 'welcome',
         protocol: raw.protocol,
         sessionId: raw.sessionId,
         permission: raw.permission,
         readOnlyCeiling: raw.readOnlyCeiling,
-        bridge: { name: bridgeRec.name, version: bridgeRec.version },
+        bridge: hasBridge
+          ? { name: bridgeRec!.name as string, version: bridgeRec!.version as string }
+          : { name: '', version: '' },
         features: Array.isArray(raw.features) ? raw.features.filter((f): f is string => typeof f === 'string') : [],
         ...(typeof raw.proof === 'string' ? { proof: raw.proof } : {}),
         ...(raw.resultAck === true ? { resultAck: true as const } : {}),

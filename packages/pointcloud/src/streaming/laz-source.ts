@@ -106,9 +106,8 @@ export class LazStreamingSource implements StreamingPointSource {
         }
         const max = sampleMaxRgbChannel(tempBuf, header);
         rgbScale = max > 0 && max <= 255 ? 65535 / 255 : 1;
-        const probeReader = laszip;
+        laszip.delete();
         laszip = undefined;
-        probeReader.delete();
         laszip = new mod.LASZip();
         laszip.open(filePtr, bytes.byteLength);
       }

@@ -33,7 +33,6 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use anyhow::Context;
-use axum::http::{header, HeaderValue, Method};
 use axum::{
     extract::DefaultBodyLimit,
     routing::{get, post},
@@ -43,12 +42,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::{
-    catch_panic::CatchPanicLayer, compression::CompressionLayer, cors::CorsLayer,
+    catch_panic::CatchPanicLayer, compression::CompressionLayer,
     timeout::TimeoutLayer, trace::TraceLayer,
 };
 
 mod admission;
 mod config;
+mod cors;
+use cors::build_cors_layer;
+mod context;
 mod mem_policy;
 mod error;
 mod in_flight;
@@ -74,32 +76,6 @@ mod cors_tests;
 
 use config::Config;
 use services::cache::DiskCache;
-
-/// Build CORS layer based on configuration.
-///
-/// If CORS_ORIGINS env var contains "*", allows any origin (use only in development).
-/// Otherwise, only allows specified origins.
-fn build_cors_layer(config: &Config) -> CorsLayer {
-    let is_permissive = config.cors_origins.iter().any(|o| o == "*");
-
-    if is_permissive {
-        tracing::warn!("CORS is set to permissive mode - use only in development");
-        CorsLayer::permissive()
-    } else {
-        tracing::info!("CORS configured for origins: {:?}", config.cors_origins);
-        let origins: Vec<HeaderValue> = config
-            .cors_origins
-            .iter()
-            .filter_map(|o| o.parse::<HeaderValue>().ok())
-            .collect();
-
-        CorsLayer::new()
-            .allow_origin(origins)
-            .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
-            .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION, header::ACCEPT])
-            .max_age(Duration::from_secs(3600))
-    }
-}
 
 /// Startup log level for the memory-admission "gate off" branch in `main`,
 /// derived purely from the re-parsed `IFC_MEM_BUDGET_MB` env var (#1547).
@@ -153,7 +129,16 @@ pub struct AppState {
 // `TimeoutLayer::new` is deprecated in favor of `with_status_code`, but keeping
 // the existing default-status behavior here; revisit when tower-http is bumped.
 #[allow(deprecated)]
+#[cfg(test)]
 fn build_router(state: AppState) -> Router {
+    build_router_with_context(state, Router::new())
+}
+
+#[allow(deprecated)]
+fn build_router_with_context(
+    state: AppState,
+    context_routes: Router<AppState>,
+) -> Router {
     let config = state.config.clone();
 
     // Open routes: liveness/info probes are always reachable, even when an
@@ -209,6 +194,7 @@ fn build_router(state: AppState) -> Router {
         // Prometheus text metrics (admission gauges + resident memory);
         // registered only when enabled, protected by the same bearer layer.
         .route("/api/v1/metrics", get(routes::metrics::metrics))
+        .merge(context_routes)
         // Optional bearer-token auth (off unless `api_token` is configured).
         .layer(axum::middleware::from_fn_with_state(
             config.clone(),
@@ -274,6 +260,11 @@ async fn main() -> anyhow::Result<()> {
              panic strategy, so CatchPanicLayer cannot contain a malformed-IFC panic \
              to one request. Build with `--profile server-release`."
         );
+    }
+
+    let cli_args: Vec<_> = std::env::args().skip(1).collect();
+    if context::run_cli(&cli_args).await? {
+        return Ok(());
     }
 
     // Initialize logging
@@ -367,7 +358,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // Build router
-    let app = build_router(state);
+    let app = build_router_with_context(state, context::routes_from_env()?);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     tracing::info!("Listening on http://{}", addr);

@@ -23,6 +23,8 @@ default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
 
 [dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+quick-xml = { version = "0.37.5", features = ["serialize"] }
 # Native global allocator (see the `mimalloc` feature).
 mimalloc = { workspace = true, optional = true }
 
@@ -36,6 +38,8 @@ tokio = { workspace = true, features = ["full"] }
 
 # IFC processing (workspace crates)
 ifc-lite-core.workspace = true
+ifc-lite-context = { path = "../../rust/context" }
+ifc-lite-city-model.workspace = true
 # CSG runs on the pure-Rust exact kernel inside ifc-lite-geometry — same
 # kernel as the viewer's wasm build, no C++ cross-toolchain needed for any
 # triple (Manifold/BSP removed at M9; see
@@ -80,9 +84,9 @@ rustc-hash.workspace = true
 # CPU count
 num_cpus = "1.16"
 
-# Parquet/Arrow for efficient binary serialization
+# Parquet/Arrow: LZ4 IPC plus Snappy/ZSTD GeoParquet source extracts.
 arrow.workspace = true
-parquet = { workspace = true, features = ["lz4"] }
+parquet = { workspace = true, features = ["lz4", "snap", "zstd"] }
 bytes = "1.5"
 
 # Compression/decompression
@@ -100,10 +104,6 @@ criterion = { version = "0.8", features = ["html_reports"] }
 tokio = { workspace = true, features = ["test-util"] }
 # `util` feature pulls in `ServiceExt::oneshot` for in-process route tests.
 tower = { version = "0.5", features = ["util"] }
-# benches/serialization.rs compares ZSTD against the production LZ4_RAW codec.
-# Production writes and replays LZ4_RAW only (SERVER-34), so `zstd` (and its C
-# `zstd-sys`) is a bench-only feature rather than a runtime one.
-parquet = { workspace = true, features = ["zstd"] }
 # Builds `.ifcZIP` fixtures for the upload tests; production unwraps through
 # `ifc_lite_processing::unwrap_ifczip`.
 zip.workspace = true

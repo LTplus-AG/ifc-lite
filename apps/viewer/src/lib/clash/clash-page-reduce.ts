@@ -16,15 +16,15 @@ import {
   type ClashCatalog, type SharedCoverageTable,
 } from './clash-catalog-geom';
 
-const REDUCE_SLICE_MS = 2;
-const U32_MAX = 0xffff_ffff;
+const REDUCE_SLICE_MS = 2, U32_MAX = 0xffff_ffff;
+const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
+const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
 
 /** Resolve exact JS rule cap and Rust u32 broad-phase cap (`U32_MAX` = uncapped in Rust, enforced in JS above `U32_MAX - 1`). */
 export function resolveRuleCap(remaining: number): { ruleCap: number; maxPairsU32: number } {
   const ruleCap = remaining === Infinity ? Infinity : Number.isFinite(remaining) ? Math.max(0, Math.floor(remaining)) : 0;
   return { ruleCap, maxPairsU32: ruleCap >= U32_MAX ? U32_MAX : ruleCap };
 }
-
 export function sliceBroadPageForCap(
   pairs: Uint32Array, accepted: number, dropped: number, seenSoFar: number, ruleCap: number,
 ): { pairs: Uint32Array; accepted: number; dropped: number } {
@@ -34,15 +34,34 @@ export function sliceBroadPageForCap(
 }
 
 export interface RawFinding {
-  origIdx: number;
-  a: number;
-  b: number;
-  status: ClashStatus;
-  distance: number;
-  distanceKind: ClashDistanceKind;
-  depthFloor: number | undefined;
-  point: [number, number, number];
-  bounds: { min: [number, number, number]; max: [number, number, number] };
+  origIdx: number; a: number; b: number; status: ClashStatus; distance: number;
+  distanceKind: ClashDistanceKind; depthFloor: number | undefined;
+  point: [number, number, number]; bounds: { min: [number, number, number]; max: [number, number, number] };
+}
+
+/** Decode packed worker chunk results into world-space RawFindings, restoring `chunkOrigin` in f64. */
+export function appendChunkFindings(
+  meta: Uint32Array, floats: Float64Array, pagePairs: Uint32Array,
+  chunkOrigin: readonly [number, number, number], out: RawFinding[],
+): number {
+  if (meta.length < 3) throw new Error('Truncated clash chunk metadata');
+  if (meta[1] > 0) throw new Error(`Clash chunk rejected ${meta[1]} invalid element(s)`);
+  const count = meta[2];
+  if (meta.length < 3 + count * 2 || floats.length < count * 11) throw new Error('Truncated clash chunk result payload');
+  const [cx, cy, cz] = chunkOrigin;
+  for (let r = 0; r < count; r += 1) {
+    const localPair = meta[3 + r * 2];
+    if (localPair * 2 + 1 >= pagePairs.length) continue;
+    const fl = meta[3 + r * 2 + 1], fb = r * 11, df = floats[fb + 1];
+    out.push({
+      origIdx: localPair, a: pagePairs[localPair * 2], b: pagePairs[localPair * 2 + 1],
+      status: STATUS_MAP[fl & 0xff] ?? 'hard', distance: floats[fb],
+      distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate', depthFloor: Number.isNaN(df) ? undefined : df,
+      point: [floats[fb + 2] + cx, floats[fb + 3] + cy, floats[fb + 4] + cz],
+      bounds: { min: [floats[fb + 5] + cx, floats[fb + 6] + cy, floats[fb + 7] + cz], max: [floats[fb + 8] + cx, floats[fb + 9] + cy, floats[fb + 10] + cz] },
+    });
+  }
+  return meta[0];
 }
 
 function mostSevere(candStatus: ClashStatus, candDist: number, cur: Clash): boolean {
@@ -75,9 +94,7 @@ export async function catalogPairKeysUnique(catalog: ClashCatalog, signal?: Abor
   let sliceStart = performance.now();
   for (let i = 0; i < catalog.count; i += 1) {
     if ((i & 2047) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const k = pairKeyForCatalog(catalog, i);
     if (seenKeys.has(k)) return false;
@@ -86,10 +103,7 @@ export async function catalogPairKeysUnique(catalog: ClashCatalog, signal?: Abor
   return true;
 }
 
-/**
- * Reduce one broad-phase page's raw worker findings in deterministic ordinal
- * order, yielding every <= 2 ms so viewport orbit and Cancel stay responsive.
- */
+/** Reduce one broad-phase page's raw worker findings in deterministic ordinal order (<= 2 ms slices). */
 export async function reducePageFindings(
   catalog: ClashCatalog, rule: ClashRule, pageFindings: RawFinding[],
   refCache: Array<ClashElementRef | undefined>, seen: Map<string | number, number>,
@@ -98,30 +112,23 @@ export async function reducePageFindings(
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   pageFindings.sort((x, y) => x.origIdx - y.origIdx);
   let sliceStart = performance.now();
-  const count = catalog.count;
-  const getRef = (idx: number): ClashElementRef => (refCache[idx] ??= catalogElementRef(catalog, idx));
-
+  const count = catalog.count, getRef = (idx: number): ClashElementRef => (refCache[idx] ??= catalogElementRef(catalog, idx));
   for (let i = 0; i < pageFindings.length; i += 1) {
     if ((i & 511) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const f = pageFindings[i];
     const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
     const lo = f.a < f.b ? f.a : f.b, hi = f.a < f.b ? f.b : f.a;
-    // Matches orchestrator.ts:193-209: every emitted clash has a unique `id`; distinct refs with a
-    // repeated GlobalId get distinct `id`s via `ambiguousModelKeys`, while same-`id` parts keep mostSevere.
+    // Matches orchestrator.ts:193-209: unique `id` per emitted clash; repeated GlobalIds get distinct `id`s via `ambiguousModelKeys`.
     const dedupKey: string | number = useNumericKey ? ruleStride + lo * count + hi : id;
     const existing = seen.get(dedupKey);
     if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
     const refA = getRef(f.a), refB = getRef(f.b);
     const record: Clash = {
-      id, a: refA, b: refB, rule: rule.id, status: f.status, distance: f.distance,
-      distanceKind: f.distanceKind,
+      id, a: refA, b: refB, rule: rule.id, status: f.status, distance: f.distance, distanceKind: f.distanceKind,
       ...(f.depthFloor !== undefined ? { depthFloor: f.depthFloor } : {}),
-      point: f.point, bounds: f.bounds,
-      severity: rule.severity ?? inferClashSeverity(refA.tag, refB.tag),
+      point: f.point, bounds: f.bounds, severity: rule.severity ?? inferClashSeverity(refA.tag, refB.tag),
     };
     if (existing !== undefined) clashes[existing] = record;
     else { seen.set(dedupKey, clashes.length); clashes.push(record); }
@@ -134,8 +141,7 @@ export interface ResolvedRuleGroup { groupA: Uint32Array; groupB: Uint32Array | 
 export async function resolveCatalogRuleGroups(
   catalog: ClashCatalog,
   rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<{ model: string; key: string; ref: number; tag: string }>) => ClashRule[]),
-  signal?: AbortSignal,
-  fallbackTolerance?: number,
+  signal?: AbortSignal, fallbackTolerance?: number,
 ): Promise<{ rules: ClashRule[]; ruleGroups: ResolvedRuleGroup[] }> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   let rules: ClashRule[];
@@ -144,17 +150,14 @@ export async function resolveCatalogRuleGroups(
     let sliceStart = performance.now();
     for (let i = 0; i < catalog.count; i += 1) {
       if ((i & 4095) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
-        await yieldSlice();
-        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-        sliceStart = performance.now();
+        await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
       }
       stubs[i] = { model: catalog.modelIds[catalog.modelIdx[i]], key: catalog.keys[i], ref: catalog.refs[i], tag: catalog.tags[i] };
     }
     rules = rulesOrBuild(stubs);
   } else rules = rulesOrBuild;
 
-  const ruleGroups: ResolvedRuleGroup[] = [];
-  const cursor = { model: '', key: '', ref: 0, tag: '' };
+  const ruleGroups: ResolvedRuleGroup[] = [], cursor = { model: '', key: '', ref: 0, tag: '' };
   for (const rule of rules) {
     if (fallbackTolerance !== undefined) resolveRuleThresholds(rule, fallbackTolerance);
     const membersA = clashMemberSet(rule.membersA), membersB = clashMemberSet(rule.membersB);
@@ -162,9 +165,7 @@ export async function resolveCatalogRuleGroups(
     let sliceStart = performance.now();
     for (let i = 0; i < catalog.count; i += 1) {
       if ((i & 4095) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
-        await yieldSlice();
-        if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-        sliceStart = performance.now();
+        await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
       }
       cursor.model = catalog.modelIds[catalog.modelIdx[i]]; cursor.key = catalog.keys[i];
       cursor.ref = catalog.refs[i]; cursor.tag = catalog.tags[i];

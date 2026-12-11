@@ -82,8 +82,8 @@ export class ChunkBufferPool {
 export interface ChunkBufferPools { readonly pos: ChunkBufferPool; readonly idx: ChunkBufferPool; }
 export interface ChunkSpec { readonly pairsA: number[]; readonly pairsB: number[]; readonly origIdxs: number[]; readonly estimatedBytes: number; readonly oversized: boolean; }
 export interface PartitionedPage { readonly chunks: ChunkSpec[]; readonly excludedExactExamined: number; }
-const LARGE_FLAT_TRIS = 65_536;
-const SLICE_COPY_STRIDE = 196_608;
+const LARGE_FLAT_TRIS = 65_536, SLICE_COPY_STRIDE = 196_608, CHUNK_REBASE_THRESHOLD = 1024;
+const ZERO_ORIGIN: readonly [number, number, number] = [0, 0, 0];
 
 export function packPrototypes(catalog: ClashCatalog): PackedPrototypes | null {
   const n = catalog.prototypes.length;
@@ -112,16 +112,11 @@ export function estimatePairBytes(catalog: ClashCatalog, a: number, b: number): 
 }
 
 function exactPairPassesGate(
-  catalog: ClashCatalog, a: number, b: number, isSelfRule: boolean, margin: number,
-  cache: Map<number, Float64Array | null>,
+  catalog: ClashCatalog, a: number, b: number, isSelfRule: boolean, margin: number, cache: Map<number, Float64Array | null>,
 ): boolean {
   const getBox = (idx: number): Float64Array | null => {
     let box = cache.get(idx);
-    if (box === undefined) {
-      const buf = new Float64Array(6);
-      box = computeExactElementAabb(catalog, idx, buf, 0) ? buf : null;
-      cache.set(idx, box);
-    }
+    if (box === undefined) { const buf = new Float64Array(6); box = computeExactElementAabb(catalog, idx, buf, 0) ? buf : null; cache.set(idx, box); }
     return box;
   };
   const ba = getBox(a), bb = getBox(b);
@@ -188,11 +183,11 @@ export async function partitionPageIntoChunks(
 
   const chunks: ChunkSpec[] = [];
   let curA: number[] = [], curB: number[] = [], curOrd: number[] = [], seenFlat = new Set<number>();
-  let curFlatBytes = 0, curMaxPairBytes = 0;
+  let curFlatBytes = 0, curMaxPairBytes = 0, anchorX = 0, anchorY = 0, anchorZ = 0, hasAnchor = false;
   const flush = () => {
     if (curA.length === 0) return;
     chunks.push({ pairsA: curA, pairsB: curB, origIdxs: curOrd, estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + curFlatBytes + curMaxPairBytes, oversized: false });
-    curA = []; curB = []; curOrd = []; seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0;
+    curA = []; curB = []; curOrd = []; seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0; hasAnchor = false;
   };
 
   for (let i = 0; i < fCount; i += 1) {
@@ -209,7 +204,11 @@ export async function partitionPageIntoChunks(
     let addedFlat = 0;
     if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) addedFlat += catalog.approxTris[ia] * 48;
     if (catalog.kind[ib] === 0 && !seenFlat.has(ib) && ib !== ia) addedFlat += catalog.approxTris[ib] * 48;
-    if (curA.length > 0 && (curA.length >= CHUNK_MAX_PAIRS || curFlatBytes + addedFlat > CHUNK_MAX_FLAT_BYTES)) flush();
+    const oa = ia * 6, px = aabbs[oa], py = aabbs[oa + 1], pz = aabbs[oa + 2];
+    const finiteAnchor = Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz);
+    const farFromAnchor = hasAnchor && finiteAnchor && (Math.abs(px - anchorX) > CHUNK_REBASE_THRESHOLD || Math.abs(py - anchorY) > CHUNK_REBASE_THRESHOLD || Math.abs(pz - anchorZ) > CHUNK_REBASE_THRESHOLD);
+    if (curA.length > 0 && (farFromAnchor || curA.length >= CHUNK_MAX_PAIRS || curFlatBytes + addedFlat > CHUNK_MAX_FLAT_BYTES)) flush();
+    if (!hasAnchor && finiteAnchor) { anchorX = px; anchorY = py; anchorZ = pz; hasAnchor = true; }
     if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) { seenFlat.add(ia); curFlatBytes += catalog.approxTris[ia] * 48; }
     if (catalog.kind[ib] === 0 && !seenFlat.has(ib)) { seenFlat.add(ib); curFlatBytes += catalog.approxTris[ib] * 48; }
     if (pairBytes > curMaxPairBytes) curMaxPairBytes = pairBytes;
@@ -219,22 +218,44 @@ export async function partitionPageIntoChunks(
   return { chunks, excludedExactExamined };
 }
 
+/** Pick an f64 chunk-local rebase origin whenever any element origin exceeds 1 km (prevents f32 collapse). */
+function pickChunkOrigin(catalog: ClashCatalog, globalElems: readonly number[]): readonly [number, number, number] {
+  let cx = 0, cy = 0, cz = 0, bestMag = 0;
+  for (let i = 0; i < globalElems.length; i += 1) {
+    const g = globalElems[i];
+    if (catalog.kind[g] === 0) {
+      const parts = catalog.flatParts[g];
+      if (!parts) continue;
+      for (let p = 0; p < parts.length; p += 1) {
+        const o = parts[p].placedOrigin, mag = Math.max(Math.abs(o[0]), Math.abs(o[1]), Math.abs(o[2]));
+        if (Number.isFinite(mag) && mag > bestMag) { bestMag = mag; cx = o[0]; cy = o[1]; cz = o[2]; }
+      }
+    } else {
+      const slot = catalog.instSlotOfElem[g];
+      if (slot < 0) continue;
+      const o = slot * 3, ox = catalog.instOrigins[o], oy = catalog.instOrigins[o + 1], oz = catalog.instOrigins[o + 2];
+      const mag = Math.max(Math.abs(ox), Math.abs(oy), Math.abs(oz));
+      if (Number.isFinite(mag) && mag > bestMag) { bestMag = mag; cx = ox; cy = oy; cz = oz; }
+    }
+  }
+  return bestMag >= CHUNK_REBASE_THRESHOLD ? [cx, cy, cz] : ZERO_ORIGIN;
+}
+
 async function appendFlatElementToArenaSliced(
-  parts: readonly FlatPartRef[], arena: CompactDecodeArena, signal?: AbortSignal,
+  parts: readonly FlatPartRef[], arena: CompactDecodeArena, chunkOrigin: readonly [number, number, number], signal?: AbortSignal,
 ): Promise<{ posStart: number; posLen: number; idxStart: number; idxLen: number }> {
   const posStart = arena.posLen, idxStart = arena.idxLen;
   let vertBase = 0, sliceStart = performance.now();
   const maybeYield = async () => {
     if (performance.now() - sliceStart < PACK_SLICE_MS) return;
-    await yieldSlice();
-    if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-    sliceStart = performance.now();
+    await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
   };
   for (let p = 0; p < parts.length; p += 1) {
     await maybeYield();
     const { mesh, placedOrigin } = parts[p];
+    const ox = placedOrigin[0] - chunkOrigin[0], oy = placedOrigin[1] - chunkOrigin[1], oz = placedOrigin[2] - chunkOrigin[2];
     if (mesh.compact) {
-      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, arena, vertBase);
+      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, mesh.compact.origin ?? ZERO_ORIGIN, [ox, oy, oz], arena, vertBase);
       continue;
     }
     const srcPos = mesh.positions, srcIdx = mesh.indices;
@@ -242,17 +263,13 @@ async function appendFlatElementToArenaSliced(
     if (posCount === 0 || idxCount === 0) continue;
     if (arena.positions.length < arena.posLen + posCount) {
       const next = new Float32Array(Math.max(arena.posLen + posCount, arena.positions.length * 2, 65536));
-      if (arena.posLen > 0) next.set(arena.positions.subarray(0, arena.posLen));
-      arena.positions = next;
+      if (arena.posLen > 0) next.set(arena.positions.subarray(0, arena.posLen)); arena.positions = next;
     }
     if (arena.indices.length < arena.idxLen + idxCount) {
       const next = new Uint32Array(Math.max(arena.idxLen + idxCount, arena.indices.length * 2, 65536));
-      if (arena.idxLen > 0) next.set(arena.indices.subarray(0, arena.idxLen));
-      arena.indices = next;
+      if (arena.idxLen > 0) next.set(arena.indices.subarray(0, arena.idxLen)); arena.indices = next;
     }
-    const pOff = arena.posLen, iOff = arena.idxLen;
-    const ox = placedOrigin[0], oy = placedOrigin[1], oz = placedOrigin[2];
-    const hasOrigin = ox !== 0 || oy !== 0 || oz !== 0;
+    const pOff = arena.posLen, iOff = arena.idxLen, hasOrigin = ox !== 0 || oy !== 0 || oz !== 0;
     for (let s = 0; s < posCount; s += SLICE_COPY_STRIDE) {
       if (s > 0) await maybeYield();
       const end = Math.min(posCount, s + SLICE_COPY_STRIDE);
@@ -279,18 +296,15 @@ async function copyTypedSliced<T extends Float32Array<ArrayBuffer> | Uint32Array
   let sliceStart = performance.now();
   for (let s = 0; s < len; s += SLICE_COPY_STRIDE) {
     if (s > 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     dst.set(src.subarray(s, Math.min(len, s + SLICE_COPY_STRIDE)), s);
   }
 }
 
-/** Time-sliced chunk packer: per-part yield for Uint16-bounded compact rows, strided <=2 ms copy for large uncompressed flat meshes, and ping-pong reuse. */
+/** Time-sliced chunk packer with f64 chunk-local rebase (>1 km), per-part compact yield, strided flat copy, and ping-pong reuse. */
 export async function packChunkBuffers(
-  catalog: ClashCatalog, chunk: ChunkSpec, arena: CompactDecodeArena,
-  signal?: AbortSignal, bufferPools?: ChunkBufferPools,
+  catalog: ClashCatalog, chunk: ChunkSpec, arena: CompactDecodeArena, signal?: AbortSignal, bufferPools?: ChunkBufferPools,
 ) {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const localMap = new Map<number, number>(), globalElems: number[] = [];
@@ -304,6 +318,8 @@ export async function packChunkBuffers(
   for (let k = 0; k < pairCount; k += 1) { pairA[k] = intern(chunk.pairsA[k]); pairB[k] = intern(chunk.pairsB[k]); origPairIdx[k] = chunk.origIdxs[k]; }
 
   const m = globalElems.length, elemSlots = new Uint32Array(m);
+  const chunkOrigin = pickChunkOrigin(catalog, globalElems);
+  const hasChunkOrigin = chunkOrigin[0] !== 0 || chunkOrigin[1] !== 0 || chunkOrigin[2] !== 0;
   let flatCount = 0;
   for (let i = 0; i < m; i += 1) if (catalog.kind[globalElems[i]] === 0) flatCount += 1;
   const flatPosRanges = new Uint32Array(flatCount * 2), flatIdxRanges = new Uint32Array(flatCount * 2);
@@ -313,17 +329,15 @@ export async function packChunkBuffers(
 
   for (let i = 0; i < m; i += 1) {
     if (performance.now() - sliceStart >= PACK_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const g = globalElems[i];
     if (catalog.kind[g] === 0) {
       elemSlots[i] = flatSlot;
       const parts = catalog.flatParts[g];
       if (parts) {
-        const span = chunk.oversized || catalog.approxTris[g] >= LARGE_FLAT_TRIS
-          ? await appendFlatElementToArenaSliced(parts, arena, signal)
+        const span = hasChunkOrigin || chunk.oversized || catalog.approxTris[g] >= LARGE_FLAT_TRIS
+          ? await appendFlatElementToArenaSliced(parts, arena, chunkOrigin, signal)
           : appendFlatElementToArena(parts, arena);
         flatPosRanges[flatSlot * 2] = span.posStart; flatPosRanges[flatSlot * 2 + 1] = span.posLen;
         flatIdxRanges[flatSlot * 2] = span.idxStart; flatIdxRanges[flatSlot * 2 + 1] = span.idxLen;
@@ -333,8 +347,7 @@ export async function packChunkBuffers(
       }
       flatSlot += 1;
     } else {
-      elemSlots[i] = (INST_BIT | instList.length) >>> 0;
-      instList.push(g);
+      elemSlots[i] = (INST_BIT | instList.length) >>> 0; instList.push(g);
     }
   }
 
@@ -357,7 +370,9 @@ export async function packChunkBuffers(
     instProtoIds[s] = catalog.instProtoIds[slot];
     const mSrc = slot * 9, mDst = s * 9, oSrc = slot * 3, oDst = s * 3;
     for (let k = 0; k < 9; k += 1) instMat3[mDst + k] = catalog.instMat3[mSrc + k];
-    instOrigins[oDst] = catalog.instOrigins[oSrc]; instOrigins[oDst + 1] = catalog.instOrigins[oSrc + 1]; instOrigins[oDst + 2] = catalog.instOrigins[oSrc + 2];
+    instOrigins[oDst] = catalog.instOrigins[oSrc] - chunkOrigin[0];
+    instOrigins[oDst + 1] = catalog.instOrigins[oSrc + 1] - chunkOrigin[1];
+    instOrigins[oDst + 2] = catalog.instOrigins[oSrc + 2] - chunkOrigin[2];
   }
-  return { flatPositions, flatPosRanges, flatIndices, flatIdxRanges, instProtoIds, instMat3, instOrigins, elemSlots, pairA, pairB, origPairIdx };
+  return { flatPositions, flatPosRanges, flatIndices, flatIdxRanges, instProtoIds, instMat3, instOrigins, elemSlots, pairA, pairB, origPairIdx, chunkOrigin };
 }

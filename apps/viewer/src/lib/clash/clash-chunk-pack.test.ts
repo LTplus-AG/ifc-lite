@@ -6,10 +6,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
 import { NonFiniteToleranceError, type Clash } from '@ifc-lite/clash';
-import { ChunkBufferPool, MAX_POOLED_BUFFER_BYTES, packChunkBuffers, type ChunkSpec } from './clash-chunk-pack';
+import { ChunkBufferPool, MAX_POOLED_BUFFER_BYTES, packChunkBuffers, partitionPageIntoChunks, type ChunkSpec } from './clash-chunk-pack';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import type { ClashCatalog } from './clash-catalog-geom';
-import { catalogPairKeysUnique, reducePageFindings, resolveCatalogRuleGroups, resolveRuleCap, sliceBroadPageForCap } from './clash-page-reduce';
+import { appendChunkFindings, catalogPairKeysUnique, reducePageFindings, resolveCatalogRuleGroups, resolveRuleCap, sliceBroadPageForCap, type RawFinding } from './clash-page-reduce';
 import { ClashWorkerPool, pickClashWorkerCount, POOL_BUDGET_BYTES, schedulePageChunks } from './clash-worker-pool';
 
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
@@ -164,7 +164,32 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
       { origIdx: 0, a: 0, b: 2, status: 'touch', distance: 0, distanceKind: 'mesh', depthFloor: undefined, point: pt, bounds },
       { origIdx: 1, a: 1, b: 2, status: 'hard', distance: -0.4, distanceKind: 'mesh', depthFloor: 0.4, point: pt, bounds },
     ], [], new Map(), false, 0, sameClashes);
-    assert.equal(sameClashes.length, 1);
-    assert.equal(sameClashes[0].distance, -0.4);
+    assert.equal(sameClashes.length, 1); assert.equal(sameClashes[0].distance, -0.4);
+
+    // Georeferenced >1 km placedOrigin/instOrigins rebase in f64 so f32 vertices stay distinct, world point/bounds restore in f64, and distant pairs split chunks.
+    const geoPos = new Float32Array([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]), geoIdx = new Uint32Array([0, 1, 2]);
+    const geoCat: ClashCatalog = {
+      ...emptyCat, count: 4, modelIds: ['m0'], modelNames: ['m0'], modelIdx: new Uint16Array([0, 0, 0, 0]),
+      keys: ['g0', 'g1', 'l0', 'l1'], refs: new Int32Array([1, 2, 3, 4]), localRefs: new Int32Array([1, 2, 3, 4]),
+      tags: ['IfcWall', 'IfcBeam', 'IfcWall', 'IfcBeam'], names: [undefined, undefined, undefined, undefined],
+      objectIds: new Uint32Array([0, 1, 2, 3]), aabbIsExact: new Uint8Array([1, 1, 1, 1]), approxTris: new Uint32Array([1, 1, 1, 1]),
+      aabbs: new Float64Array([1e7, 0, 0, 1e7 + 1, 1, 1, 1e7, 0, 0, 1e7 + 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1]),
+      kind: new Uint8Array([0, 1, 0, 0]), instSlotOfElem: new Int32Array([-1, 0, -1, -1]),
+      flatParts: [[{ mesh: { expressId: 1, positions: geoPos, normals: new Float32Array(9), indices: geoIdx, color: [1, 1, 1, 1] }, placedOrigin: [10_000_000, 0, 0] as const }], undefined, undefined, undefined],
+      instProtoIds: new Uint32Array([0]), instMat3: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), instOrigins: new Float64Array([10_000_000.25, 0, 0]),
+    };
+    const part = await partitionPageIntoChunks(geoCat, new Uint32Array([0, 1, 2, 3]), false, geoCat.exclusions, false, 0);
+    assert.equal(part.chunks.length, 2);
+    const geoArena: CompactDecodeArena = { positions: new Float32Array(0), posLen: 0, indices: new Uint32Array(0), idxLen: 0 };
+    const geoPacked = await packChunkBuffers(geoCat, { pairsA: [0], pairsB: [1], origIdxs: [0], estimatedBytes: 1024, oversized: false }, geoArena);
+    assert.deepEqual(geoPacked.chunkOrigin, [10_000_000.25, 0, 0]);
+    assert.ok(Math.abs((geoPacked.flatPositions[3] - geoPacked.flatPositions[0]) - 0.1) < 1e-6);
+    assert.deepEqual(Array.from(geoPacked.instOrigins), [0, 0, 0]);
+    const rawGeo: RawFinding[] = [];
+    assert.equal(appendChunkFindings(new Uint32Array([1, 0, 1, 0, 0]), new Float64Array([-0.05, 0.05, -0.2, 0.1, 0.2, -0.25, 0, 0, -0.15, 0.2, 0.3]), new Uint32Array([0, 1]), geoPacked.chunkOrigin, rawGeo), 1);
+    const geoClashes: Clash[] = [];
+    await reducePageFindings(geoCat, rule, rawGeo, [], new Map(), false, 0, geoClashes);
+    assert.deepEqual(geoClashes[0].point, [10_000_000.05, 0.1, 0.2]);
+    assert.deepEqual(geoClashes[0].bounds, { min: [10_000_000, 0, 0], max: [10_000_000.1, 0.2, 0.3] });
   });
 });

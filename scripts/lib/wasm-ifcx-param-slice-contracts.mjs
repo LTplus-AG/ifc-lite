@@ -33,8 +33,9 @@ export function runIfcxParamSliceContracts(test, skip) {
     assert.match(result.sourceHash, /^sha256-[a-f0-9]{64}$/);
     assert.ok(result.records.representations.Body.length > 0);
     assert.equal(result.children.length, 1);
-    const [{ name, path, outputDigest, mesh: { positions, indices } }] = result.children;
+    const [{ name, path, outputDigest, invisible, mesh: { positions, indices } }] = result.children;
     assert.equal(name, 'Body');
+    assert.equal(invisible, false);
     assert.equal(path, '3f91d6d4-a366-5d11-819e-3cc3293fee87');
     assert.equal(outputDigest, 'sha256-df219a9cf01de59581e65bfe7c85fac12bac6268ccffec1cec331fbc27b25c2f');
     assert.ok(positions instanceof Float64Array && positions.length > 0 && positions.length % 3 === 0);
@@ -87,6 +88,7 @@ export function runIfcxParamSliceContracts(test, skip) {
     assert.equal(clearance.status, 'ok', clearance.message);
     const functional = clearance.children.find(child => child.name === 'Clearance.functional');
     assert.equal(functional?.outputDigest, 'sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859');
+    assert.equal(functional?.invisible, true);
     const plain = evaluateIfcxParamSlice(basin, basinValues, []);
     assert.equal(plain.status, 'ok', plain.message);
     assert.deepEqual(plain.children.map(child => child.name), ['Body']);

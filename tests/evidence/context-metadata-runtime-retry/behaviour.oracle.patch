@@ -1,0 +1,11 @@
+--- a/packages/tiles3d/src/content/metadata-runtime.ts
++++ b/packages/tiles3d/src/content/metadata-runtime.ts
+@@ -19,7 +19,7 @@
+       } else await module.default();
+       return module;
+     }).catch(error => {
+-      if (false) runtime = undefined;
++      if (runtime === attempt) runtime = undefined;
+       throw error;
+     });
+     runtime = attempt;

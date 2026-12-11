@@ -118,7 +118,7 @@ async function startServer(getRoot, port) {
 
 export async function waitForBackgroundCacheWrites(page, timeoutMs, expectSnapshot) {
   const start = Date.now();
-  const info = await page.waitForFunction(({ expectSnapshot, snapshotsEnabled }) => {
+  const cacheTail = await page.waitForFunction(({ expectSnapshot, snapshotsEnabled }) => {
     const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     if (!load || load.end === null) return null;
     const cw = load.spans.find((s) => s.name === 'cache.write');
@@ -144,10 +144,13 @@ export async function waitForBackgroundCacheWrites(page, timeoutMs, expectSnapsh
     { timeout: timeoutMs, polling: 200 })
     .then(handle => handle.jsonValue(), error => {
       if (error.name !== 'TimeoutError') throw error;
-      if (expectSnapshot) throw new Error('Timed out waiting for the cold scene snapshot write before reload', { cause: error });
-      return { settled: false, timedOut: true };
+      return { settled: false, cause: error };
     });
-  return { ...info, waitedMs: Date.now() - start };
+  if (!cacheTail.settled) {
+    const work = expectSnapshot ? 'the cold scene snapshot write' : 'background cache writes';
+    throw new Error(`Timed out waiting for ${work} before reload`, { cause: cacheTail.cause });
+  }
+  return { ...cacheTail, waitedMs: Date.now() - start };
 }
 
 async function setFixtureFile(page, cdp, fixturePath, isWindowsCdp) {
@@ -215,8 +218,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     const coldDigest = await collectCorrectnessDigest(page);
     const coldProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
     const cacheTail = await waitForBackgroundCacheWrites(page, timeoutMs, expectSnapshot);
-    // Capture cold color frame after settle so lazy symbolic overlays (IfcGrid / IfcAnnotation)
-    // have painted on cold just as they paint immediately from cached symbolicFlat on reopen.
+    // Capture after settle so cold and cached frames include the same symbolic overlays.
     const coldPng = await captureCanvasPng(page);
     if (offline) {
       await prepareOfflineReload(page, timeoutMs);

@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
-import { armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
+import { INIT_FRAME_HOOK, armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
 import { createLocalProfile, parseArgs, waitForBackgroundCacheWrites } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
@@ -21,9 +21,7 @@ describe('reopen-benchmark CLI argument parser', () => {
 
   it('rejects unknown CLI flags and invalid numeric bounds', () => {
     assert.throws(() => parseArgs(['--bogus']), /Unknown argument/);
-    for (const bad of [['--iters', 'NaN'], ['--iters', '0'], ['--iters', '-2'], ['--iters', '1.5']]) {
-      assert.throws(() => parseArgs(bad), /Invalid --iters/);
-    }
+    for (const value of ['NaN', '0', '-2', '1.5']) assert.throws(() => parseArgs(['--iters', value]), /Invalid --iters/);
     assert.throws(() => parseArgs(['--port', 'abc']), /Invalid --port/);
     assert.throws(() => parseArgs(['--timeout-ms', '0']), /Invalid --timeout-ms/);
     assert.throws(() => parseArgs(['--dist-a', '/tmp/a']), /both --dist-a and --dist-b/);
@@ -33,17 +31,14 @@ describe('reopen-benchmark CLI argument parser', () => {
   });
 
   it('#12981 rejects fixture lists that would run zero samples', () => {
-    for (const fixtures of ['', ' ', ', ,']) {
-      assert.throws(() => parseArgs(['--fixtures', fixtures]), /Invalid --fixtures/);
-    }
+    for (const fixtures of ['', ' ', ', ,']) assert.throws(() => parseArgs(['--fixtures', fixtures]), /Invalid --fixtures/);
   });
 
   it('#12981 requires an operand for every value-taking option', () => {
     for (const flag of ['--fixtures', '--iters', '--dist', '--dist-a', '--dist-b',
       '--port', '--out', '--timeout-ms', '--query', '--max-pixel-diff-pct']) {
-      for (const rest of [[], ['--offline'], ['--unknown'], ['-h']]) {
+      for (const rest of [[], ['--offline'], ['--unknown'], ['-h']])
         assert.throws(() => parseArgs([flag, ...rest]), { message: new RegExp(flag) });
-      }
     }
     assert.equal(parseArgs(['--out', '-report.json', '--offline']).out, '-report.json');
     assert.equal(parseArgs(['--out', './--report.json', '--offline']).offline, true);
@@ -81,7 +76,7 @@ it('#12981 creates the Chromium profile under the configured temporary directory
   assert.equal(dirname(profile), parent);
 });
 
-it('#12981 waits for delayed scene writes on both benchmark sides', async () => {
+it('#12981 rejects an unsettled cache before reload on either benchmark side', async () => {
   const load = { end: 0, attrs: { cacheTier: 'none' }, spans: [] };
   const cw = { name: 'cache.write', start: 10_000, end: 11_000 };
   const sw = { name: 'cache.writeSceneSnapshot', start: 11_500, end: null, attrs: { outcome: 'written' } };
@@ -90,27 +85,41 @@ it('#12981 waits for delayed scene writes on both benchmark sides', async () => 
   page.url = () => `http://localhost/?${query}`;
   page.waitForFunction = async (poll, arg, { timeout }) => {
     assert.equal(timeout, 180_000);
-    return { jsonValue: () => page.evaluate(poll, arg) };
+    const result = page.evaluate(poll, arg);
+    if (!result) throw Object.assign(new Error('poll deadline'), { name: 'TimeoutError' });
+    return { jsonValue: () => result };
   };
   const wait = (required = false) => waitForBackgroundCacheWrites(page, 180_000, required);
-  assert.equal((await wait(true)).settled, undefined); // Required span has not started.
+  const pending = (required = false) => assert.rejects(wait(required), /before reload/);
+  await pending(true);
+  assert.equal((await wait()).snapshotOutcome, 'uncached');
   load.spans.push(cw);
-  assert.equal((await wait()).settled, undefined);
+  await pending();
   query = 'perf.sceneSnapshot=0';
   assert.equal((await wait()).settled, true);
   query = 'perf.opfsCache=0';
-  assert.equal((await wait()).settled, undefined); // IndexedDB can still write its scene.
+  await pending(); // IndexedDB can still write its scene.
   load.spans.push(sw);
   now = 21_000;
-  assert.equal((await wait()).settled, undefined);
+  await pending();
   sw.end = now;
   assert.equal((await wait()).snapshotOutcome, 'written');
   load.spans.pop();
   assert.equal((await wait()).settled, true); // Source-only baseline.
-  assert.equal((await wait(true)).settled, undefined);
-  page.waitForFunction = async () => { throw Object.assign(new Error('poll deadline'), { name: 'TimeoutError' }); };
-  await assert.rejects(wait(true), /snapshot write before reload/);
-  assert.equal((await wait()).settled, false);
+  await pending(true);
+  cw.end = null;
+  await assert.rejects(wait(), /background cache writes before reload/);
+});
+
+it('#12981 snapshot first frame includes texture acquisition', async () => {
+  let now = 10;
+  const texture = {};
+  class GPUCanvasContext { getCurrentTexture() { now += 5; return texture; } }
+  const page = evaluateInPage({ GPUCanvasContext, performance: { now: () => now }, __reopenObs: { originAt: 0 },
+    __IFC_LITE_LOAD_TRACE__: { latest: () => ({ spans: [{ name: 'scene.snapshotAdopted', start: 9, end: 10 }] }) } });
+  page.evaluate(INIT_FRAME_HOOK);
+  assert.equal(new GPUCanvasContext().getCurrentTexture(), texture);
+  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 15);
 });
 
 function compareDecodedFrames(width, height, cold, reopen) {
@@ -198,8 +207,7 @@ describe('reopen-benchmark correctness parity', () => {
       new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]),
       new Uint8ClampedArray([0, 0, 0, 254, 0, 0, 0, 255]));
     const sample = passingSample();
-    sample.correctness.pixelDiffCount = diff.diffPixels;
-    sample.correctness.pixelDiffPct = diff.diffPct;
+    Object.assign(sample.correctness, { pixelDiffCount: diff.diffPixels, pixelDiffPct: diff.diffPct });
     assert.equal(diff.diffPixels, 1);
     assert.equal(diff.diffPct, 50);
     assert.equal(evaluateSamplePass(sample, { query: '', maxPixelDiffPct: 0, offline: false }), false);
@@ -237,14 +245,12 @@ describe('reopen-benchmark correctness parity', () => {
 
   it('#12981 gates on the unrounded percentage of changed pixels', async () => {
     const width = 1280, height = 720;
-    const cold = new Uint8ClampedArray(width * height * 4);
-    const reopen = cold.slice();
+    const cold = new Uint8ClampedArray(width * height * 4), reopen = cold.slice();
     for (let i = 0; i < 40; i++) reopen[i * 4] = 1;
     const diff = await compareDecodedFrames(width, height, cold, reopen);
     const sample = passingSample();
-    sample.correctness.pixelDiffCount = diff.diffPixels;
-    sample.correctness.pixelDiffPct = diff.diffPct;
-    sample.correctness.pixelMeanAbsDiff = diff.meanAbsDiff;
+    Object.assign(sample.correctness, { pixelDiffCount: diff.diffPixels,
+      pixelDiffPct: diff.diffPct, pixelMeanAbsDiff: diff.meanAbsDiff });
     const opts = { query: '', offline: false };
     assert.equal(diff.diffPixels, 40);
     assert.equal(evaluateSamplePass(sample, { ...opts, maxPixelDiffPct: 0.001 }), false);

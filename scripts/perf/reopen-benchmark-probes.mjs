@@ -2,10 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Browser instrumentation helpers for `reopen-benchmark.mjs`:
- * frame hook, load-state observer, pick probe, correctness digest, and pixel diff.
- */
+// Browser frame, load, pick, and pixel probes for the reopen benchmark.
 
 const PROBE_FRACTIONS = [
   [0.5, 0.55], [0.5, 0.45], [0.45, 0.55], [0.55, 0.5],
@@ -18,8 +15,9 @@ export const INIT_FRAME_HOOK = () => {
     const orig = proto.getCurrentTexture;
     globalThis.__reopenFrameTimes = [];
     proto.getCurrentTexture = function () {
+      const texture = orig.call(this);
       if (globalThis.__reopenFrameTimes.length < 50_000) globalThis.__reopenFrameTimes.push(performance.now());
-      return orig.call(this);
+      return texture;
     };
     proto.__reopenBenchWrapped = true;
   }

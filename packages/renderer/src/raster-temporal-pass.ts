@@ -18,6 +18,7 @@ export class RasterTemporalPass {
   private readonly params: GPUBuffer;
   private targets: readonly [TemporalTarget, TemporalTarget] | null = null;
   private writeIndex = 0;
+  private reusedHistory = false;
 
   constructor(private readonly device: GPUDevice, samples: number) {
     const fragment = GPUShaderStage.FRAGMENT;
@@ -55,6 +56,7 @@ export class RasterTemporalPass {
     const previous = this.targets[1 - this.writeIndex];
     const current = this.targets[this.writeIndex];
     const reprojection = this.history.reproject(frame);
+    this.reusedHistory = reprojection !== null;
     const data = new ArrayBuffer(80);
     if (reprojection) {
       new Float32Array(data, 0, 16).set(reprojection);
@@ -81,9 +83,9 @@ export class RasterTemporalPass {
     return current.colorView;
   }
 
-  submitted(frame: TemporalRasterFrame): void {
-    this.history.submitted(frame);
+  submitted(frame: TemporalRasterFrame): boolean {
     this.writeIndex = 1 - this.writeIndex;
+    return this.history.submitted(frame, this.reusedHistory);
   }
 
   reset(): void {

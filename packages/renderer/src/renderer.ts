@@ -2885,7 +2885,7 @@ export class Renderer {
             // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
             const postEdl = this.edlOptions.enabled && drewPoints ? this.edlOptions : null;
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
-            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options));
+            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options, environment));
             if (this.postPasses || frameDrawCalls > 0 || drewPoints || hasSelectionOutline) {
                 this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({

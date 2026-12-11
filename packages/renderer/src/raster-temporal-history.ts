@@ -5,6 +5,8 @@
 import { MathUtils } from './math.js';
 import type { Mat4 } from './types.js';
 
+export const TEMPORAL_SAMPLE_COUNT = 8;
+
 export interface TemporalRasterFrame {
   readonly width: number;
   readonly height: number;
@@ -23,6 +25,7 @@ export interface TemporalRasterFrame {
  */
 export class RasterTemporalHistory {
   private previous: TemporalRasterFrame | null = null;
+  private samples = 0;
 
   reproject(frame: TemporalRasterFrame): Float32Array | null {
     const previous = this.previous;
@@ -45,15 +48,18 @@ export class RasterTemporalHistory {
     return reprojection.every(Number.isFinite) ? reprojection : null;
   }
 
-  submitted(frame: TemporalRasterFrame): void {
+  submitted(frame: TemporalRasterFrame, reusedHistory = false): boolean {
+    this.samples = reusedHistory ? Math.min(this.samples + 1, TEMPORAL_SAMPLE_COUNT) : 1;
     this.previous = {
       ...frame,
       viewProjection: { m: new Float32Array(frame.viewProjection.m) },
       eye: [...frame.eye],
     };
+    return this.samples < TEMPORAL_SAMPLE_COUNT;
   }
 
   reset(): void {
     this.previous = null;
+    this.samples = 0;
   }
 }

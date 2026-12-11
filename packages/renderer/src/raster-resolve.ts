@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RasterTemporalPass } from './raster-temporal-pass.js';
+import type { ResolvedEnvironment } from './environment.js';
 import type { TemporalRasterFrame } from './raster-temporal-history.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { RenderOptions } from './types.js';
@@ -214,13 +215,13 @@ export class RasterResolve {
   }
 
   encodeTemporal(encoder: GPUCommandEncoder, frame: RelativeToEyeFrame, depth: GPUTextureView, samples: number,
-    visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions): GPUTextureView | undefined {
+    visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions, environment: ResolvedEnvironment): GPUTextureView | undefined {
     if (!this.options.temporalAA || !this.target) return undefined;
     this.temporal ??= new RasterTemporalPass(this.device, samples);
     const { width, height } = this.target.texture;
     const input: TemporalRasterFrame = { width, height, visibilityVersion, geometryVersion,
       viewProjection: frame.getViewProjection(), eye: frame.getCameraWorld(),
-      appearanceKey: JSON.stringify([appearanceVersion, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor]),
+      appearanceKey: JSON.stringify([appearanceVersion, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]),
     };
     const view = this.temporal.encode(encoder, input, this.target.view, depth);
     this.pendingTemporal = input;
@@ -229,10 +230,10 @@ export class RasterResolve {
 
   submitted(): boolean {
     if (!this.temporal || !this.pendingTemporal) return false;
-    this.temporal.submitted(this.pendingTemporal);
+    const continueAccumulating = this.temporal.submitted(this.pendingTemporal);
     this.pendingTemporal = null;
     this.temporalIndex++;
-    return this.temporalIndex % 8 !== 0;
+    return continueAccumulating;
   }
 
   renderTargets(): GPUTexture[] {

@@ -38,3 +38,16 @@ test('rejects the previous frame after a stationary visibility edit (#13207)', (
   hidden.delete(42);
   assert.equal(history.reproject(current()), null);
 });
+
+test('restarts the full convergence window after lighting or target changes (#13207)', () => {
+  const history = new rasterResolve.RasterTemporalHistory();
+  const submit = (input: TemporalRasterFrame) => history.submitted(input, history.reproject(input) !== null);
+  const dim = { ...frame, appearanceKey: 'dim' };
+  for (let i = 0; i < 7; i++) assert.equal(submit(dim), true);
+  const bright = { ...frame, appearanceKey: 'bright' };
+  assert.equal(history.reproject(bright), null);
+  for (let i = 0; i < 7; i++) assert.equal(submit(bright), true);
+  assert.equal(submit(bright), false);
+  assert.equal(submit(bright), false);
+  assert.equal(submit({ ...bright, width: 640 }), true);
+});

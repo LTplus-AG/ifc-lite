@@ -72,4 +72,12 @@ test('estimateCostUsd supports direct OpenAI Responses usage, cached reads, and 
   });
   // 12k cache_write * $1.25/M + 100 out * $5/M = 0.015 + 0.0005 = 0.0155
   assert.ok(Math.abs(writeCost - 0.0155) < 1e-9, `expected 0.0155, got ${writeCost}`);
+
+  const orWriteCost = estimateCostUsd('openai/gpt-6.1-terra', {
+    prompt_tokens: 100_000,
+    completion_tokens: 0,
+    prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 100_000 },
+  });
+  // 100k cache_write * $1.25/M = 0.125
+  assert.ok(Math.abs(orWriteCost - 0.125) < 1e-9, `expected 0.125, got ${orWriteCost}`);
 });

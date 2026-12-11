@@ -68,7 +68,7 @@ export function estimateCostUsd(model, usage) {
   const cachedTok = Number.isFinite(Number(rawCached)) && Number(rawCached) > 0
     ? Math.min(promptTok, Number(rawCached))
     : 0;
-  const rawCacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
+  const rawCacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? usage.input_tokens_details?.cache_write_tokens ?? 0;
   const cacheWriteTok = Number.isFinite(Number(rawCacheWrite)) && Number(rawCacheWrite) > 0
     ? Math.min(promptTok - cachedTok, Number(rawCacheWrite))
     : 0;

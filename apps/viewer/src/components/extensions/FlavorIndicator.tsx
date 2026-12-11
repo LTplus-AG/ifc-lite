@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import { Separator } from '@/components/ui/separator';
+import { useChanged } from '@/hooks/useChanged';
 import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
 import { localizedFlavorDescription, localizedFlavorName } from './localized-flavor-metadata';
@@ -30,6 +31,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   const host = useOptionalExtensionHost();
   const runtimePresent = useViewerRuntimePresent();
   const [loaded, setLoaded] = useState<{ host: NonNullable<typeof host>; flavor: Flavor | undefined } | null>(null);
+  if (useChanged([host])) setLoaded(null);
 
   useEffect(() => {
     if (!host) return;
@@ -41,7 +43,10 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
         const next = await host.flavors.getActive();
         if (!cancelled && seq === refreshSeq) setLoaded({ host, flavor: next });
       } catch (err) {
-        if (!cancelled && seq === refreshSeq) console.warn('[FlavorIndicator] getActive failed:', err);
+        if (!cancelled && seq === refreshSeq) {
+          console.warn('[FlavorIndicator] getActive failed:', err);
+          setLoaded(null);
+        }
       }
     };
     void refresh();

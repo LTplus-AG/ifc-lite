@@ -34,6 +34,7 @@ import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
 import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
 import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
 import { SLOT_PLACEMENTS } from '@/lib/extensions/slot-placements.js';
+import { Profiles } from '@/icons';
 import { RibbonCommandLargeButton } from '@/components/viewer/ribbon/command-button.js';
 import { AUTHOR_GROUPS } from '@/components/viewer/ribbon/ribbon-tabs.js';
 import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features.js';
@@ -52,6 +53,7 @@ import {
   setConversationGenerationLanguage,
   useAssistant,
 } from '@/lib/assistant/conversation.js';
+import { openConversation } from '@/lib/assistant/library.js';
 import { recipeRefusals, stepAvailability, type HostSnapshot } from '@/lib/assistant/reuse/recipe-availability.js';
 import type { AssistantRecipe } from '@/lib/assistant/reuse/recipe.js';
 
@@ -116,7 +118,7 @@ afterEach(async () => {
   await clearExtensionsDb();
 });
 
-describe('Flavors & Extensions customization regressions', () => {
+describe('Flavors & Extensions customization regressions (#13302)', () => {
   it('exposes extensions:flavors on ribbon+palette and shows profile pill in ExtensionsPanel', async () => {
     const cmd = SURFACE_COMMANDS.find((c) => c.id === 'extensions:flavors');
     assert.ok(cmd);
@@ -284,6 +286,17 @@ describe('Flavors & Extensions customization regressions', () => {
     await waitFor(() => getTextarea()?.value === 'Beta overlay', 'switching active flavor resets dirty draft instead of leaking Alpha draft into Beta');
 
     cleanup();
+    // Positive control: Privacy tab renders before both features are switched off.
+    const defaultSettingsUi = render(
+      <ExtensionHostContext.Provider value={host}>
+        <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />
+      </ExtensionHostContext.Provider>,
+    );
+    await settle();
+    assert.equal([...document.querySelectorAll('[role="tab"]')].some((el) => el.textContent?.toLowerCase().includes('privacy')), true, 'Privacy tab renders under default features');
+    void defaultSettingsUi;
+    cleanup();
+
     resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'automate.extensions'] });
     const settingsUi = render(
       <ExtensionHostContext.Provider value={host}>
@@ -412,6 +425,18 @@ describe('Flavors & Extensions customization regressions', () => {
     // Assistant language explicit selection & disabled-panel recipe refusals.
     setConversationGenerationLanguage('fr');
     assert.equal(useAssistant.getState().language.generation, 'fr');
+    assert.equal(useAssistant.getState().languageExplicit, true);
+    openConversation({
+      version: 1,
+      id: 'conv-1',
+      name: 'Saved',
+      savedAt: '2026-01-01T00:00:00.000Z',
+      model: 'model.ifc',
+      evidence: { source: 'clash', capturedAt: '2026-01-01T00:00:00.000Z', payload: '{}', totalRows: 0, includedRows: 0, projectionTruncated: false },
+      messages: [],
+      language: { ui: 'en', generation: 'de' },
+    });
+    assert.equal(useAssistant.getState().languageExplicit, false, 'opening saved conversation resets languageExplicit');
     replaceEvidence({
       id: 'ev-1',
       source: 'clash',
@@ -519,14 +544,28 @@ describe('Flavors & Extensions customization regressions', () => {
       'switching hosts clears prior host flavor chip immediately while new host resolves',
     );
     assert.equal(indicator.container.querySelector('button'), null);
+
+    // Detaching hostA then reattaching hostA while getActive is pending or fails must not show stale chip.
+    indHostA.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
+    indicator.rerender(<ExtensionHostContext.Provider value={null}><FlavorIndicator /></ExtensionHostContext.Provider>);
+    indicator.rerender(<ExtensionHostContext.Provider value={indHostA}><FlavorIndicator /></ExtensionHostContext.Provider>);
+    assert.equal(indicator.container.querySelector('button'), null, 'reattaching detached host clears cached profile until resolved');
   });
 
   it('disables extensions:flavors across ribbon, command availability, and run handler when automate.extensions is off', () => {
-    resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
     const cmd = surfaceCommand('extensions:flavors', 'ribbon');
+    assert.equal(isSurfaceCommandAvailable(cmd), true);
+    const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={Profiles} />);
+    assert.ok(enabledBtn.querySelector('[data-command-id="extensions:flavors"]'));
+    useViewerStore.setState({ flavorDialogRequested: false });
+    cmd.run({ surface: 'ribbon' });
+    assert.equal(useViewerStore.getState().flavorDialogRequested, true, 'positive control: enabled run sets flavorDialogRequested');
+    cleanup();
+
+    resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
     assert.equal(isSurfaceCommandAvailable(cmd), false);
     assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
-    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" />);
+    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={Profiles} />);
     assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
     useViewerStore.setState({ flavorDialogRequested: false });
     cmd.run({ surface: 'ribbon' });

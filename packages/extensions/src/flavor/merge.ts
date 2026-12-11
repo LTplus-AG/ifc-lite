@@ -16,7 +16,8 @@
  *     (more restrictive wins). Caller can opt up via post-processing.
  *   - Lenses, saved queries, keybindings: union by stable key.
  *     Same-key value conflicts surface in the conflict list.
- *   - Layout: theirs wins by default (newer import overrides).
+ *   - Layout: theirs wins by default (newer import overrides); when neither
+ *     base nor theirs defines layout state, ours is preserved.
  *   - Settings: per-key. Unknown keys take theirs; known-key
  *     conflicts surface for review.
  *   - Prompt overlay: appended with a separator; never silently

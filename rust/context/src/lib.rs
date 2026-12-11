@@ -6,7 +6,9 @@
 pub mod coverage;
 pub mod corridor;
 pub mod earthworks;
+pub mod geoid;
 pub mod massing;
+pub mod solar_shadow;
 pub mod terrain_clip;
 mod footprint;
 pub(crate) mod geom2d;
@@ -164,8 +166,29 @@ pub fn compute_context_earthworks(input_json: &str) -> Result<String, wasm_bindg
     serde_json::to_string(&res).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
 }
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn analyze_context_shadows(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    if input_json.len() > MAX_BYTES { return Err(wasm_bindgen::JsValue::from_str("solar shadow input exceeds 32 MiB")); }
+    let req: solar_shadow::SolarShadowRequest = serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+    let res = solar_shadow::analyze_solar_shadows(&req).map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
+    serde_json::to_string(&res).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+}
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn evaluate_geoid_grid_points(grid_bytes: &[u8], expected_sha256: Option<String>, points_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    geoid::evaluate_geoid_grid_points_json(grid_bytes, expected_sha256.as_deref(), points_json)
+        .map_err(|e| wasm_bindgen::JsValue::from_str(&e))
+}
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn certify_geodetic_controls(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    let req: geoid::ControlCertificationRequest = serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+    let receipt = geoid::certify_control_points(&req).map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
+    serde_json::to_string(&receipt).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+}
 
 #[cfg(test)]
 #[path = "tests.rs"]

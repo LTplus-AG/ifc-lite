@@ -39,28 +39,19 @@ function canUseClashWorkerPool(): boolean {
   return typeof scene?.getInstancedClashSnapshot === 'function';
 }
 
+const isWorkerStartupFailure = (err: unknown): boolean =>
+  err instanceof Error && err.name === 'ClashWorkerUnavailableError';
+
 function buildWorkerHostInputs(
   workerOut: { exclusions: { toLegacyExclusionSet: () => Set<string> }; rules: readonly ClashRule[]; buildElementTypes: () => Array<{ model: string; key: string; tag: string }> },
   tagInputs: ClashModelTagInputs | null,
   presets: ClashRunHostContext['presets'],
 ): Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> {
   const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
-    exclusions: new Set<string>(),
-    tagInputs,
-    presets,
-    rules: workerOut.rules,
-    elementTypes: [],
+    exclusions: new Set<string>(), tagInputs, presets, rules: workerOut.rules, elementTypes: [],
   };
-  Object.defineProperty(hostInputs, 'exclusions', {
-    enumerable: true,
-    configurable: true,
-    get: () => workerOut.exclusions.toLegacyExclusionSet(),
-  });
-  Object.defineProperty(hostInputs, 'elementTypes', {
-    enumerable: true,
-    configurable: true,
-    get: () => workerOut.buildElementTypes(),
-  });
+  Object.defineProperty(hostInputs, 'exclusions', { enumerable: true, configurable: true, get: () => workerOut.exclusions.toLegacyExclusionSet() });
+  Object.defineProperty(hostInputs, 'elementTypes', { enumerable: true, configurable: true, get: () => workerOut.buildElementTypes() });
   return hostInputs;
 }
 
@@ -171,40 +162,34 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       if (refusedShapeOnly()) return;
 
       if (canUseClashWorkerPool()) {
-        const { runClashWithWorkers } = await import('@/lib/clash/clash-worker-runner');
-        if (!owns()) return;
-        const workerOut = await runClashWithWorkers({
-          rulesOrBuild,
-          tolerance: state.clashTolerance,
-          signal: abortController.signal,
-          onProgress: (p) => {
-            if (owns()) useViewerStore.getState().setClashProgress(p);
-          },
-        });
-        if (!owns()) return;
-        if (!workerOut) {
-          state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+        try {
+          const { runClashWithWorkers } = await import('@/lib/clash/clash-worker-runner');
+          if (!owns()) return;
+          const workerOut = await runClashWithWorkers({
+            rulesOrBuild, tolerance: state.clashTolerance, signal: abortController.signal,
+            onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
+          });
+          if (!owns()) return;
+          if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
+          guard.track(workerOut.federationIdentity);
+          const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
+          const cur = useViewerStore.getState();
+          const precomputed = await prepareClashPublishAsync(
+            workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
+            { signal: abortController.signal },
+          );
+          if (!owns()) return;
+          const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
+          if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed)) return;
+          elementsByIdentity.current = new Map();
+          rememberModelTagInputs(workerOut.result, tagInputs);
+          state.setClashSelectedId(null);
+          posthog.capture('clash_detection_run', { clash_count: workerOut.result.clashes.length, rule_count: workerOut.rules.length, mode: request?.kind === 'host' ? 'host' : state.clashMode });
           return;
+        } catch (err) {
+          if (!isWorkerStartupFailure(err) || !owns()) throw err;
+          console.warn('[clash] worker pool unavailable; falling back to main-thread engine', err);
         }
-        guard.track(workerOut.federationIdentity);
-        const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
-        const cur = useViewerStore.getState();
-        const precomputed = await prepareClashPublishAsync(
-          workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
-          { signal: abortController.signal },
-        );
-        if (!owns()) return;
-        const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
-        if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed)) return;
-        elementsByIdentity.current = new Map();
-        rememberModelTagInputs(workerOut.result, tagInputs);
-        state.setClashSelectedId(null);
-        posthog.capture('clash_detection_run', {
-          clash_count: workerOut.result.clashes.length,
-          rule_count: workerOut.rules.length,
-          mode: request?.kind === 'host' ? 'host' : state.clashMode,
-        });
-        return;
       }
 
       const { elements, exclusions, federationIdentity } = gatherElements();
@@ -329,39 +314,35 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       if (!owns()) return;
       if (refusedShapeOnly()) return;
       if (canUseClashWorkerPool()) {
-        const { runDuplicatesWithWorkers } = await import('@/lib/clash/clash-duplicates-worker');
-        if (!owns()) return;
-        const workerOut = await runDuplicatesWithWorkers({
-          positionTolerance: state.clashDuplicateTolerance,
-          signal: abortController.signal,
-          onProgress: (p) => {
-            if (owns()) useViewerStore.getState().setClashProgress(p);
-          },
-        });
-        if (!owns()) return;
-        if (!workerOut) {
-          state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+        try {
+          const { runDuplicatesWithWorkers } = await import('@/lib/clash/clash-duplicates-worker');
+          if (!owns()) return;
+          const workerOut = await runDuplicatesWithWorkers({
+            positionTolerance: state.clashDuplicateTolerance, signal: abortController.signal,
+            onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
+          });
+          if (!owns()) return;
+          if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
+          guard.track(workerOut.federationIdentity);
+          const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
+          const cur = useViewerStore.getState();
+          const precomputed = await prepareClashPublishAsync(
+            workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
+            { skipClusters: true, signal: abortController.signal },
+          );
+          if (!owns()) return;
+          const hostInputs = buildWorkerHostInputs(workerOut, null, []);
+          if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
+          elementsByIdentity.current = new Map();
+          const sets = groupDuplicateSets(workerOut.result);
+          state.setClashGroups(sets);
+          state.setClashSelectedId(null);
+          posthog.capture('clash_duplicate_scan', { duplicate_count: sets.length, pair_count: workerOut.result.clashes.length });
           return;
+        } catch (err) {
+          if (!isWorkerStartupFailure(err) || !owns()) throw err;
+          console.warn('[clash] duplicate worker unavailable; falling back to main-thread scan', err);
         }
-        guard.track(workerOut.federationIdentity);
-        const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
-        const cur = useViewerStore.getState();
-        const precomputed = await prepareClashPublishAsync(
-          workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
-          { skipClusters: true, signal: abortController.signal },
-        );
-        if (!owns()) return;
-        const hostInputs = buildWorkerHostInputs(workerOut, null, []);
-        if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
-        elementsByIdentity.current = new Map();
-        const sets = groupDuplicateSets(workerOut.result);
-        state.setClashGroups(sets);
-        state.setClashSelectedId(null);
-        posthog.capture('clash_duplicate_scan', {
-          duplicate_count: sets.length,
-          pair_count: workerOut.result.clashes.length,
-        });
-        return;
       }
       const { elements, exclusions, federationIdentity } = gatherElements();
       if (elements.length === 0) {

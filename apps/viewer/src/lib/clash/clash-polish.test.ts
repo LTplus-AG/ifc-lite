@@ -9,12 +9,15 @@ import {
   type Clash, type ClashElement, type ClashResult, type ClashSortBy,
 } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
+import { getGlobalRenderer, setGlobalRendererRef } from '@/hooks/useBCF';
 import { deriveGroups, getPresortedClashes } from '@/store/slices/clash-result-projection';
 import { resolveClashSelectionForFrame } from '@/components/viewer/viewport-render-options';
 import { CLASH_COLOR_A } from './clash-colors';
+import { createClashDetection } from './clash-native-detection';
 import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
 import { computeMeshSignature, sameShape } from './clash-duplicates-worker';
+import { clashElementCache } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { prepareClashPublishAsync } from './clash-publish-prep';
 import { typePairExclusion } from './exclusions';
@@ -40,10 +43,8 @@ function boxPositions(min: [number, number, number], max: [number, number, numbe
 
 describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', () => {
   beforeEach(() => {
-    useViewerStore.getState().clearClash();
-    useViewerStore.getState().clearEntitySelection();
-    useViewerStore.getState().clearClashExclusions();
-    useViewerStore.setState({ pendingColorUpdates: null });
+    useViewerStore.getState().clearClash(); useViewerStore.getState().clearEntitySelection();
+    useViewerStore.getState().clearClashExclusions(); useViewerStore.setState({ pendingColorUpdates: null });
   });
 
   it('findDuplicateCandidatesF64 matches findDuplicates pairs on touching, NaN, and multi-part inputs', () => {
@@ -76,6 +77,7 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     // Shape-signature parity with `shape-signature.ts`: NaN/Infinity fail closed, small areas/volumes
     // aren't gated by 1e-6 cutoffs, and an unreferenced NaN vertex 0 never poisons valid triangles.
     assert.equal(sameShape({ area: 1, volume: NaN }, { area: 1, volume: 1 }), false);
+    assert.equal(sameShape({ area: 1, volume: Infinity }, { area: 1, volume: 1 }), false);
     assert.equal(sameShape({ area: Infinity, volume: 1 }, { area: Infinity, volume: 1 }), false);
     assert.equal(sameShape({ area: 1e-8, volume: 0 }, { area: 1e-8, volume: 0 }), true);
     assert.equal(sameShape({ area: 1e-3, volume: 5e-7 }, { area: 1e-3, volume: 0 }), false);
@@ -180,6 +182,35 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
       assert.equal(resolveClashElementOnDemand({ model: 'm-fed-local', key: 'G2042', ref: 2042, tag: 'IfcWall' })!.positions[0], 9);
     } finally {
       useViewerStore.setState({ models: new Map(), modelPlacement: prevPlacement });
+    }
+  });
+
+  it('falls back to main-thread detection when Worker creation is CSP-blocked and clearClash empties clashElementCache', async () => {
+    const prevWorker = globalThis.Worker, prevRenderer = getGlobalRenderer();
+    const box = (expressId: number) => ({
+      expressId, ifcType: 'IfcWall', color: [1, 1, 1, 1], normals: new Float32Array(24),
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]),
+      indices: new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7]),
+    });
+    const ifcDataStore = {
+      entities: { count: 2, expressId: new Uint32Array([1, 2]), getTypeName: () => 'IfcWall', getGlobalId: (id: number) => `G-${id}`, getName: (id: number) => `W${id}` },
+      relationships: { getRelated: () => [] }, spatialHierarchy: null,
+    };
+    const mockScene = { getInstancedClashSnapshot: () => ({ templates: [], entityMap: new Map(), isSuppressed: () => false }), getAllInstancedMeshData: () => [] };
+    (globalThis as { Worker: unknown }).Worker = class BlockedWorker { constructor() { throw new DOMException('CSP blocked worker', 'SecurityError'); } };
+    setGlobalRendererRef({ current: { getScene: () => mockScene } as never });
+    useViewerStore.setState({ models: new Map([['m-csp', { id: 'm-csp', name: 'csp.ifc', idOffset: 0, maxExpressId: 2, ifcDataStore, geometryResult: { meshes: [box(1), box(2)] } } as never]]) });
+    try {
+      const det = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
+      await det.runDuplicates();
+      assert.equal(useViewerStore.getState().clashError, null); assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);
+      await det.runAll();
+      assert.equal(useViewerStore.getState().clashError, null); assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);
+      assert.equal(clashElementCache.current.size, 2);
+      useViewerStore.getState().clearClash(); assert.equal(clashElementCache.current.size, 0);
+    } finally {
+      (globalThis as { Worker: unknown }).Worker = prevWorker; setGlobalRendererRef({ current: prevRenderer });
+      useViewerStore.setState({ models: new Map() });
     }
   });
 });

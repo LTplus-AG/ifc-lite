@@ -70,6 +70,7 @@ import { deriveGroups, type PrecomputedClashProjection } from './clash-result-pr
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
 import { clearLastPublishedClashRun } from '@/lib/clash/host-run-publish';
+import { clashElementCache } from '@/lib/clash/element-cache';
 
 import type { HostClashRules } from '@/lib/clash/host-rules';
 export type ClashGroupBy = ClashSettingsGroupBy;
@@ -964,6 +965,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
 
     clearClash: () => {
       clearLastPublishedClashRun();
+      clashElementCache.current = new Map();
       set((s) => ({
         ...CLASH_FOCUS_RESET,
         clashResult: null,

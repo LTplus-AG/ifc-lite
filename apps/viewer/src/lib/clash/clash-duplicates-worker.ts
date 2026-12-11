@@ -52,12 +52,12 @@ export function computeMeshSignature(positions: Float32Array, indices: Uint32Arr
 }
 
 function relClose(x: number, y: number): boolean {
-  return Math.abs(x - y) <= SHAPE_REL_TOL * Math.max(Math.abs(x), Math.abs(y));
+  return Number.isFinite(x) && Number.isFinite(y)
+    && Math.abs(x - y) <= SHAPE_REL_TOL * Math.max(Math.abs(x), Math.abs(y));
 }
 
 export function sameShape(a: ShapeSig, b: ShapeSig): boolean {
-  return a.area > 0 && b.area > 0 && Number.isFinite(a.area) && Number.isFinite(b.area)
-    && relClose(a.area, b.area) && relClose(a.volume, b.volume);
+  return a.area > 0 && b.area > 0 && relClose(a.area, b.area) && relClose(a.volume, b.volume);
 }
 
 function overlapAabb(aabbs: Float64Array, i: number, j: number): AABB {
@@ -74,10 +74,7 @@ const minExtent = (b: AABB): number => Math.min(b.max[0] - b.min[0], b.max[1] - 
 const centerOf = (b: AABB): Vec3 => [(b.min[0] + b.max[0]) * 0.5, (b.min[1] + b.max[1]) * 0.5, (b.min[2] + b.max[2]) * 0.5];
 
 export async function runDuplicatesWithWorkers(opts: {
-  positionTolerance: number;
-  exactTolerance?: number;
-  signal?: AbortSignal;
-  onProgress?: (p: ClashProgress) => void;
+  positionTolerance: number; exactTolerance?: number; signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
 }): Promise<WorkerClashRunOutput | null> {
   const { positionTolerance, signal, onProgress } = opts;
   const exactTolerance = opts.exactTolerance ?? 0.001;
@@ -105,7 +102,6 @@ export async function runDuplicatesWithWorkers(opts: {
   const pool = new ClashWorkerPool(1);
   const onAbort = () => pool.dispose();
   signal?.addEventListener('abort', onAbort, { once: true });
-
   let packed: Uint32Array;
   try {
     await pool.init(signal, { skipWasm: true });
@@ -117,10 +113,7 @@ export async function runDuplicatesWithWorkers(opts: {
     );
     if (res.type !== 'dupResult') throw new Error('Unexpected duplicate sweep response');
     packed = res.packed;
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-    pool.dispose();
-  }
+  } finally { signal?.removeEventListener('abort', onAbort); pool.dispose(); }
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
   // Group multi-part occurrences sharing `(model, ref)` only for objectIds in coincident pairs.
@@ -142,29 +135,22 @@ export async function runDuplicatesWithWorkers(opts: {
         }
         const oid = catalog.objectIds[i];
         if (!neededObjIds.has(oid)) continue;
-        const list = partsByObjId.get(oid);
-        if (list) list.push(i); else partsByObjId.set(oid, [i]);
+        const list = partsByObjId.get(oid); if (list) list.push(i); else partsByObjId.set(oid, [i]);
       }
     }
   }
   const signatureOf = (idx: number): ShapeSig => {
-    const oid = catalog.objectIds[idx];
-    const cached = sigCache.get(oid);
+    const oid = catalog.objectIds[idx], cached = sigCache.get(oid);
     if (cached) return cached;
     let area = 0, volume = 0;
     for (const partIdx of partsByObjId.get(oid) ?? [idx]) {
       const geom = decodeCatalogElementGeometry(catalog, partIdx);
       const s = computeMeshSignature(geom.positions, geom.indices);
-      area += s.area;
-      volume += s.volume;
+      area += s.area; volume += s.volume;
     }
-    const sig = { area, volume };
-    sigCache.set(oid, sig);
-    return sig;
+    const sig = { area, volume }; sigCache.set(oid, sig); return sig;
   };
-
-  const clashes: Clash[] = [];
-  const seen = new Map<string, number>();
+  const clashes: Clash[] = [], seen = new Map<string, number>();
   sliceStart = performance.now();
 
   for (let k = 0; k < pairTotal; k += 1) {
@@ -210,9 +196,7 @@ export async function runDuplicatesWithWorkers(opts: {
   for (let i = 0; i < catalog.count; i += 1) allIndices[i] = i;
 
   const result: ClashResult = {
-    clashes,
-    summary: summarizeClashes(clashes),
-    rulesRun: [DUPLICATES_RULE],
+    clashes, summary: summarizeClashes(clashes), rulesRun: [DUPLICATES_RULE],
     ruleCoverage: [createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false)],
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };

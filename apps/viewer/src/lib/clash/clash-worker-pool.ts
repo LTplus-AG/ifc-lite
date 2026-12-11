@@ -36,6 +36,13 @@ interface PendingReq {
   reject: (err: Error) => void;
 }
 
+export class ClashWorkerUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ClashWorkerUnavailableError';
+  }
+}
+
 export class ClashWorkerHandle {
   private worker: Worker | null = null;
   private nextId = 1;
@@ -83,7 +90,11 @@ export class ClashWorkerHandle {
         this.terminateOnly();
       }
     }
-    try { await spawnAndInit(undefined); } catch (err) { this.terminateOnly(); throw err; }
+    try { await spawnAndInit(undefined); } catch (err) {
+      this.terminateOnly();
+      if (this.disposed || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+      throw new ClashWorkerUnavailableError(err instanceof Error ? err.message : String(err), { cause: err });
+    }
   }
 
   send(req: ClashWorkerRequest, transfer?: Transferable[]): Promise<ClashWorkerResponse> {

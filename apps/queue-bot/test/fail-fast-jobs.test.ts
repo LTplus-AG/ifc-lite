@@ -363,8 +363,8 @@ function runGate(results: Record<string, string>, outputs: Record<string, string
     .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.result\s*\}\}/g, (_, id: string) => results[id] ?? 'success')
     .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.outputs\.([a-z0-9_-]+)\s*\}\}/g, (_, id: string, key: string) => outputs[`${id}.${key}`] ?? 'false');
   if (/\$\{\{/.test(rendered)) throw new Error(`unrendered template in gate step:\n${rendered}`);
-  // GitHub's `shell: bash` flags, so a failing command fails the step here too.
-  const res = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', rendered], {
+  // The step sets no `shell:`, so the runner uses `bash -e {0}`: a failing command fails it here too.
+  const res = spawnSync('bash', ['-e', '-c', rendered], {
     encoding: 'utf8',
     env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' },
   });

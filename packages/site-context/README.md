@@ -31,9 +31,11 @@ From the command line: `ifc-lite site-context model.ifc --radius 300 --out conte
 
 ## Attribution is required
 
-Every layer carries the `attribution` the data owners require
-(`Attribution[]` from `@ifc-lite/geodata-ch`, verbatim), and the GLB carries
-it too. **Show it wherever the context is shown.**
+Every layer carries the `attribution` the data owners require, and the GLB carries
+it too. The record shape belongs to site context and accepts the Swiss client's
+existing attribution records without conversion. Source credits, terms URLs,
+restrictions and review dates are preserved verbatim. A reviewed terms date is
+not a grant of redistribution rights. **Show attribution wherever the context is shown.**
 
 | Layer | Show | Terms |
 |---|---|---|
@@ -46,6 +48,79 @@ it too. **Show it wherever the context is shown.**
 The FSDI fair-use terms apply to every geo.admin.ch request.
 
 ## API
+
+### Provider-neutral snapshots (format 2)
+
+`encodeContextSnapshotGlb(snapshot)` and `decodeContextSnapshotGlb(bytes)` are
+asynchronous codecs for a `ContextSnapshot`. They share the format-1 geometry
+writer/reader. The decoder also normalizes legacy files conservatively through
+`contextSnapshotFromSiteContext(document)`; the original synchronous Swiss APIs
+and their format-1 output stay available.
+
+```ts
+import {
+  contextSnapshotFromSiteContext, decodeContextSnapshotGlb, encodeContextSnapshotGlb,
+  type SiteContextDocument,
+} from '@ifc-lite/site-context';
+
+async function exportGenericSnapshot(document: SiteContextDocument) {
+  const snapshot = contextSnapshotFromSiteContext(document);
+  const bytes = await encodeContextSnapshotGlb(snapshot);
+  const inspected = await decodeContextSnapshotGlb(bytes);
+  return { bytes, inspected };
+}
+```
+
+The generic contract records:
+
+| Field | Meaning |
+| --- | --- |
+| `frame` | ENU metre geometry, f64 origin, projected horizontal EPSG CRS or an unlocated local frame (`null`), and declared vertical CRS or `null` |
+| `sources` | Stable source/provider/dataset identity, release, source frame, operation description/assumptions and original provenance |
+| `sources[].rights` | Independent `allow`, `deny` or `unknown` declarations for display, analysis, export, offline use and caching |
+| `layers[].coverage` | Source query coverage, extents and missing-data reasons, separately from the layer's geometry `complete` flag |
+| `features[].sourceId` / `sourceObjectId` | References to an existing source record and its original object identity |
+| `requiredCapabilities` | Currently `source-provenance` and `usage-policy`; unknown required capabilities are refused |
+
+These codecs serialize declarations; they do not grant rights, reproject vertices,
+convert height datums or verify source measurements. Hosts must establish permission
+before using, displaying, caching or redistributing data. In particular, `usage-policy`
+means the declarations are understood and preserved, not that a use was authorized.
+Legacy conversion retains geometry and credits, marks upstream provider frames and
+rights unrecorded/unknown, and never infers query coverage from an old `complete` flag.
+The imported legacy document's frame is retained as the source frame; it is not
+claimed to be the original upstream tiles' frame.
+
+The target CRS is resolved with an isolated offline CRS engine and must be projected
+in metres; geographic, non-metre and unresolved target CRSs are refused. Source
+frames are declarations and may retain unknown units/axes. A preview with assumed
+or unknown operations cannot claim numerical transformation accuracy. Identity
+operations must match the target frame.
+
+The viewer accepts both formats through its canonical model loader. Format 2
+retains the declared frame, per-feature source identities, source declarations
+and query coverage in the properties panel. It uses strict vertical compatibility
+in either load order: no IFC shared-height assumption applies to these snapshots.
+Assumed/unknown source operations are refused; use offline inspection to review
+them until an explicit placement-preview capability is implemented. Explicit denials of any declared use refuse the whole file:
+the viewer cannot yet enforce individual restrictions across downstream actions.
+Unknown rights remain unknown and the panel asks users to check source terms.
+Generic UVs do not enable Swiss imagery requests. Local frames can be opened alone;
+they require declared horizontal and vertical CRSs before georeferenced federation.
+
+Format 2 limits encoded input/output to 128 MiB and decoded geometry to 32 Mi
+scalar elements across all feature occurrences. JSON validation bounds depth and
+expansion, including repeated strings/keys; binary layouts, source references,
+scene roles and numeric metadata are checked before a document is returned.
+The supported graph is one untransformed root, layer groups and feature leaves;
+skins, morph targets, animations, instancing extensions and unrepresented vertex
+attributes are refused rather than silently dropped. Node Buffer inputs are
+supported, including unaligned views. These are finite snapshot limits, not the
+future streaming scene's residency budget.
+
+CLI consumers: `site-context --format 2` opts into a generic export while the default
+remains format 1; `site-context --inspect context.glb --json` reads either version
+offline without creating output or consulting providers.
 
 ### `buildSiteContext(options): Promise<SiteContextDocument>`
 
@@ -303,3 +378,115 @@ requests, bytes and timing. `node scripts/live-smoke-buildings.mjs [radius]`
 cross-checks its position against the building register, and keeps the
 tiles on disk so a re-run sends no tile requests. Both are opt-in and never
 run in CI.
+
+### Provider planning
+
+The viewer's context action uses `planContext` before the Swiss service adapter.
+It accepts finite WGS84 bounds and requested layer kinds. The default catalog
+contains only the existing Swiss services; this does not add worldwide data.
+Injected catalogs are strictly validated declarative JSON, limited to 64 datasets,
+16 coverage bounds per dataset and 256 KiB. Planning caps partitions at 4096 per
+layer and choice occurrences at 8192 across the request. Runtime adapter IDs and
+operation capabilities must be explicitly admitted; descriptors never import code.
+
+Plans retain catalog, provider, dataset, adapter and source revisions, source
+frames, attributions, use policies and scoped endpoint/credential declarations.
+Ordering is deterministic: explicit dataset preference, placement confidence,
+priority, acquisition date, expected work and stable identity. Each geographic
+patch retains ordered fallback choices. A catalog envelope never acts as decoded
+coverage or a replacement mask, so a partial regional source cannot erase a
+valid baseline alternative. Per-layer gaps distinguish no source, explicit
+no-data, unknown or hinted coverage, missing capabilities/credentials and rights.
+Health is preserved separately and cannot silently change a selected source.
+
+Swiss releases remain `null` for mutable services, explicitly reported as
+`unversioned-source`; the adapter preserves existing source defaults, LN02 height
+handling and EGID matching. These plans do not promise immutable retries for live
+services. Dated releases can be supplied by an admitted descriptor where supported.
+Regional coverage and rights still need real provider qualification; planning an
+injected descriptor does not qualify it or grant its requested permissions.
+
+### Regional provider pilot
+
+`fetchThreeDBagBuilding({ bagId, signal, fetch })` requests one explicit 3DBAG
+building, bounded to one request and 2 MiB, and returns CityJSON bytes plus trusted
+source attribution/rights declarations. It preserves the API's EPSG:7415
+(RD New + NAP) declaration, Building/BuildingPart hierarchy and original vertices.
+The shared Rust decoder still owns geometry. A trusted host can pass these
+source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
+unknown rights by default. Host declarations never come from arbitrary file
+attributes.
+
+`prepareBasemapContext` always refuses snapshot preparation before fetching:
+current published service terms prohibit the persistent source storage used by
+the canonical viewer path, and emitted tile heights are unverified. The internal
+regional catalogs keep unavailable layers and unversioned releases explicit.
+See the [worldwide context architecture](../../docs/architecture/worldwide-context.md)
+for primary sources, codec/CORS findings and unresolved engineering controls.
+
+### Frozen offline rendered snapshots
+
+`freezeContextSnapshot(glbBytes)` validates a self-contained revision-2 GLB and
+returns a version-1 content-addressed manifest. Store the original GLB alongside
+`JSON.stringify(manifest)`. `verifyFrozenContextSnapshot(glbBytes, manifestJson)`
+checks the SHA-256, byte length and every manifest declaration against the decoded
+GLB before returning the snapshot. Reordering JSON object keys is harmless;
+changes to frame, source releases/operations/rights, coverage or replay claims
+are rejected. The digest checks integrity, not publisher identity or authenticity.
+
+Every source must explicitly allow `export`, `offline` and `cache`. Unknown or
+denied permissions and legacy files without source rights are refused. The
+manifest preserves original source IDs, provenance, rights, operation declarations,
+coverage, attribution and issues. It never upgrades rights or query completeness.
+`replay.packageComplete` means the geometry/metadata bytes are self-contained;
+a layer's source query may still be partial or unknown.
+
+This contract replays frozen rendered geometry and metadata only. It does not
+reconstruct source queries or reproduce raw coordinate transformations, even if a
+source mentions an unavailable grid or unknown operation. Images, textures,
+external/data-URI buffers and unsupported GLB chunks are refused; they are not
+silently omitted from a supposedly complete package. Credential fields and signed
+or credential-bearing URLs are also refused. Ordinary provenance/terms links
+remain citations, never replay dependencies. Freeze/verify perform no network I/O
+and projection admission uses the existing isolated offline engine.
+
+Bounds are 128 MiB GLB, 16 MiB GLB JSON, a conservative 1 MiB serialized manifest,
+128 JSON nesting levels and bounded structural/validation work. Inputs are owned
+before asynchronous hashing to prevent caller mutation from changing the bytes
+being verified. This is a GLB-plus-manifest contract, not another archive format.
+
+### Bounded elevation source windows
+
+`readElevationWindow` reads a finite pinned public Copernicus DSM tile window.
+It returns source pixel centres, signed angular spacing, original EGM2008 heights,
+a nodata mask and explicit quality/rights metadata. It does not create a terrain
+mesh or convert height datums. Outside-source, dateline, polar, changed-source
+and budget gaps are explicit. Browser callers can select
+`transport: { kind: 'service', endpoint: '/api/context/elevation' }` to use the
+opt-in server relay, retaining upstream source provenance and range/pin checks.
+The viewer worker uses this same-origin route, or `VITE_ELEVATION_SERVICE_URL`.
+The server enables it with `IFC_LITE_ELEVATION_RELAY=1`; the current browser
+adapter requires a deployment without service bearer authentication. Service
+URLs require HTTPS (local development allows localhost HTTP). No credentials
+or custom request headers are forwarded. See the
+[worldwide context architecture](../../docs/architecture/worldwide-context.md).
+
+
+City-model admission currently recognizes `Building` and `BuildingPart` as the
+buildings layer, and `TINRelief` as terrain. Other source classes, including
+bridges, roads, water bodies and generic objects, are explicitly refused rather
+than mislabeled as terrain. A mixed file containing an unsupported class is
+refused as a whole; no hierarchy or geometry is silently pruned.
+
+The elevation provider also supports an operator-prepared global pin catalog:
+`readElevationMosaic({ bounds, catalog: 'service', transport: { kind: 'service',
+endpoint: '/api/context/elevation' } })` requests only the bounded AOI subset.
+Catalog discovery and all tiles share aggregate network/decode budgets and one
+deadline. The adapter preserves independent lattices, nodata and explicit missing
+partitions. It never invents ocean elevations or welds unqualified seams.
+
+`prepareElevationSnapshot` is shared by the viewer and finite CLI materializer;
+the host injects the existing Rust height-grid boundary and decoder version.
+This keeps geometry in Rust and avoids separate CLI/browser projection paths.
+Actual received terrain triangles may replace compatible complete terrain;
+partial, incompatible, hidden or removed alternatives preserve/restore baseline.

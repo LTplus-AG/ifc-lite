@@ -72,4 +72,44 @@ export {
   GLOBAL_ELEVATION_ADAPTER_ID,
   WORLDWIDE_CONTEXT_CATALOG,
 } from './providers/worldwide-catalog.js';
-
+export {
+  planCorridorPolyline,
+  summarizeCorridorCoverage,
+  type CorridorChainageSummary,
+  type CorridorFrameInput,
+  type CorridorPartitionInput,
+  type CorridorPlanResult,
+  type CorridorPointResult,
+  type CorridorRequestInput,
+  type CorridorWindowResult,
+} from './corridor.js';
+export {
+  computeSiteEarthworks,
+  type TerrainMeshInput,
+  type GradingPadInput,
+  type EarthworksRequest,
+  type PadEarthworksSummary,
+  type GradedTerrainMesh,
+  type EarthworksResult,
+} from './earthworks.js';
+export {
+  buildSunVectorStepsForDay,
+  analyzeSiteSolarShadows,
+  type ShadowCasterRole,
+  type ShadowMeshInput,
+  type SolarSamplePoint,
+  type SunVectorStep,
+  type SolarShadowRequest,
+  type SampleShadowResult,
+  type OwnerShadowSummary,
+  type SolarShadowResult,
+} from './solar-analysis.js';
+export {
+  certifySiteControlPoints,
+  evaluateSiteGeoidGrid,
+  type ControlPointInput,
+  type ControlCertificationRequest,
+  type ControlPointResidual,
+  type GeodeticPlacementReceipt,
+  type GeoidGridEvaluationResult,
+} from './geodetic-cert.js';

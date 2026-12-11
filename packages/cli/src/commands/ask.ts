@@ -21,6 +21,7 @@ import { printJson, fatal, hasFlag, firstNonBlank } from '../output.js';
 import { filterBuildingElements } from '@ifc-lite/sdk/headless';
 import {
   extractFirstMaterialName,
+  formatErrorMessage,
   type CliAskBim, type CliAskEntity, type CliAskStore, type CliEntityRef,
 } from './cli-bim-types.js';
 
@@ -397,7 +398,7 @@ export async function askCommand(args: string[]): Promise<void> {
       process.stdout.write(result.answer + '\n');
     }
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = formatErrorMessage(err);
     if (jsonOutput) {
       printJson({ error: message, recipe: recipe.name, question });
       // Match the non-JSON path's verdict: a build pipeline reading only the

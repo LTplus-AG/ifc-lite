@@ -11,6 +11,7 @@
 
 import { BimContext, QueryBuilder } from '@ifc-lite/sdk';
 import { printJson, hasFlag } from '../output.js';
+import { formatErrorMessage } from './cli-bim-types.js';
 
 /**
  * Doc strings for the `BimContext` / `QueryBuilder` methods that
@@ -259,7 +260,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
     // pure JSON).
     process.stderr.write(
       `Warning: could not load the full SDK schema from @ifc-lite/sandbox/schema ` +
-        `(${err instanceof Error ? err.message : String(err)}); ` +
+        `(${formatErrorMessage(err)}); ` +
         `emitting a reduced built-in schema that omits namespaces and methods.\n`,
     );
     schemas = getStaticSchema();

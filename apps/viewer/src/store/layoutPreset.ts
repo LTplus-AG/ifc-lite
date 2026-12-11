@@ -160,14 +160,17 @@ export function restoreLayoutBeforePreset(store: ViewerStoreApi = getViewerStore
   if (!record) return false;
   const { previous } = record;
   const state = store.getState();
-  const detached = detachedIds(store.getState());
-  if (!detached.has(previous.primary)) state.showWorkspacePanel(previous.primary, 'programmatic');
+  const detached = detachedIds(state);
   const secondary = previous.secondary && isWorkspacePanelId(previous.secondary) && !detached.has(previous.secondary) ? previous.secondary : null;
+  // Persist the sidebar layout first so write rejection throws atomically before changing splits/panels.
+  state.applySidebarLayout(previous.sidebar, { backup: false });
+  if (!detached.has(previous.primary)) state.showWorkspacePanel(previous.primary, 'programmatic');
   if (secondary === 'assistant') watchSplitRestore(store);
   store.getState().setSidebarSecondaryPanel(secondary);
   store.getState().setSidebarSplitRatio(previous.splitRatio);
-  // Opening the previous panel expands the dock; restore the captured mode and rail afterwards.
-  store.getState().applySidebarLayout(previous.sidebar, { backup: false });
+  if (store.getState().sidebarMode !== previous.sidebar.mode) {
+    store.getState().setSidebarMode(previous.sidebar.mode);
+  }
   if (isFeatureEnabled('ai.assistant')) {
     setAssistantPlacement(previous.assistantPlacement);
     useAssistantPlacement.setState({ displacedSecondary: previous.assistantDisplacedSecondary ?? null });

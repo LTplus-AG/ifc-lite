@@ -323,7 +323,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
           throw new Error('Cannot import the layout without preserving the current stored layout');
         }
         forgetLayoutPreset();
-      } else if (!writeSidebarLayout(next, false)) {
+      } else if (!writeSidebarLayout(next, 'never')) {
         throw new Error('Cannot persist the sidebar layout');
       }
       set({

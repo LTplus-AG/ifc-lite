@@ -18,6 +18,8 @@ export const LAYOUT_BACKUP_KEY = 'ifc-lite:sidebar-layout-backup-v1';
 export const LAYOUT_NOTICE_KEY = 'ifc-lite:layout-migration-notice-v1';
 /** Older builds never write this key, so their four-field saves cannot erase placements. */
 export const LAYOUT_COMPAT_KEY = 'ifc-lite:sidebar-layout-placements-v2';
+/** Pre-pin v2 builds overwrite LAYOUT_COMPAT_KEY, so v3 preserves pin state across rollbacks. */
+export const LAYOUT_PINS_COMPAT_KEY = 'ifc-lite:sidebar-layout-placements-v3';
 
 export interface LayoutBackup {
   reason: 'migration';
@@ -36,32 +38,33 @@ function readItem(key: string): string | null {
   catch (error) { console.warn('[sidebar] Failed to read layout storage:', error); return null; }
 }
 
-export function writeSidebarLayout(layout: StoredSidebarLayout, beforeImport = false): boolean {
+export function writeSidebarLayout(layout: StoredSidebarLayout, backupMode: boolean | 'never' = false): boolean {
   const store = storage();
   if (!store) return typeof window === 'undefined';
-  let previousCompanion: string | null = null;
-  let companionWritten = false;
+  const rollbackCompanions: Array<[string, string | null]> = [];
   try {
     const original = store.getItem(SIDEBAR_LAYOUT_KEY);
-    if (original !== null) {
+    if (backupMode !== 'never' && original !== null) {
       let parsed: unknown;
       try { parsed = JSON.parse(original); }
       catch (error) { console.warn('[sidebar] Preserving unreadable original layout:', error); parsed = ''; }
-      if ((beforeImport || migrateSidebarLayout(parsed).changes.length > 0) && !backupOriginal(original)) return false;
+      if ((backupMode || migrateSidebarLayout(parsed).changes.length > 0) && !backupOriginal(original)) return false;
     }
-    previousCompanion = store.getItem(LAYOUT_COMPAT_KEY);
     const serialized = JSON.stringify(layout);
-    store.setItem(LAYOUT_COMPAT_KEY, serialized);
-    companionWritten = true;
+    for (const key of [LAYOUT_COMPAT_KEY, LAYOUT_PINS_COMPAT_KEY]) {
+      const prev = store.getItem(key);
+      store.setItem(key, serialized);
+      rollbackCompanions.push([key, prev]);
+    }
     store.setItem(SIDEBAR_LAYOUT_KEY, serialized);
     return true;
   } catch (error) {
     // Quota / private mode: the layout just won't persist this session.
     console.warn('[sidebar] failed to persist layout:', error);
-    if (companionWritten) {
+    for (const [key, prev] of rollbackCompanions) {
       try {
-        if (previousCompanion === null) store.removeItem(LAYOUT_COMPAT_KEY);
-        else store.setItem(LAYOUT_COMPAT_KEY, previousCompanion);
+        if (prev === null) store.removeItem(key);
+        else store.setItem(key, prev);
       } catch (rollbackError) {
         console.warn('[sidebar] failed to restore rollback placements:', rollbackError);
       }
@@ -74,8 +77,8 @@ export function writeSidebarLayout(layout: StoredSidebarLayout, beforeImport = f
 function withRollbackPlacements(parsed: unknown): unknown {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
   const value = parsed as Record<string, unknown>;
-  if (value.version === 2) return value;
-  const raw = readItem(LAYOUT_COMPAT_KEY);
+  if (value.version === 2 && value.pinnedIds !== undefined) return value;
+  const raw = readItem(LAYOUT_PINS_COMPAT_KEY) ?? readItem(LAYOUT_COMPAT_KEY);
   if (!raw) return value;
   try {
     const previous = migrateSidebarLayout(JSON.parse(raw)).layout;
@@ -105,11 +108,21 @@ function withRollbackPlacements(parsed: unknown): unknown {
           ? null
           : undefined)
       : undefined;
+    const prevPreservedById = new Map(previous.preserved.map(p => [p.id, p]));
+    const existingPreserved = (Array.isArray(value.preserved) ? value.preserved : []).map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const rec = item as PreservedPlacement;
+      const prev = typeof rec.id === 'string' ? prevPreservedById.get(rec.id) : undefined;
+      return prev?.pinned && rec.pinned !== true ? { ...rec, pinned: true, pinnedAfter: prev.pinnedAfter } : rec;
+    });
+    const preservedIds = new Set(existingPreserved
+      .map(item => (item && typeof item === 'object' ? (item as { id?: unknown }).id : undefined))
+      .filter((id): id is string => typeof id === 'string'));
     return {
       ...value,
       ...(recoveredPins !== undefined ? { pinnedIds: recoveredPins } : {}),
-      preserved: [...(Array.isArray(value.preserved) ? value.preserved : []),
-        ...placements.filter(placement => !seen.has(placement.id))],
+      preserved: [...existingPreserved,
+        ...placements.filter(placement => !seen.has(placement.id) && !preservedIds.has(placement.id))],
     };
   } catch (error) {
     console.warn('[sidebar] ignoring unreadable rollback placements:', error);

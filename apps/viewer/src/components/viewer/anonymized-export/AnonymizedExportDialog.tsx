@@ -37,6 +37,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { ExportDialogShell } from '../ExportDialogShell';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
@@ -82,7 +83,8 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
   const isHost = trigger === undefined;
   const anonymizedExportRequested = useViewerStore((s) => s.anonymizedExportRequested);
   const setAnonymizedExportRequested = useViewerStore((s) => s.setAnonymizedExportRequested);
-  const open = localOpen || (isHost && anonymizedExportRequested);
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
+  const open = localOpen || (isHost && anonymizedExportRequested && !unboundedStreaming);
 
   const setOpenState = useCallback((next: boolean) => {
     setLocalOpen(next);
@@ -134,11 +136,17 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
   );
 
   const handleExport = useCallback(async () => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+    }
     if (!set.targetModelId || set.includedIds.size === 0) {
       return { success: false, message: t('anonymizedExport.dialog.modelDataUnavailableError') };
     }
     try {
       const dataStore = await ensureModelExportReady(set.targetModelId);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       if (!dataStore) throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
       const result = await runAnonymizedExport({
         store: dataStore,
@@ -200,14 +208,14 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
       icon={<EyeOff className="h-5 w-5" />}
       title={t('anonymizedExport.dialog.title')}
       description={t('anonymizedExport.dialog.description')}
-      cancelLabel={t('anonymizedExport.dialog.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('anonymizedExport.dialog.exportButtonLabel')}
       exportingLabel={t('anonymizedExport.dialog.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}
       successTitle={t('anonymizedExport.dialog.successTitle')}
-      errorTitle={t('anonymizedExport.dialog.errorTitle')}
+      errorTitle={t('common.error')}
       filenamePreview={`${anonymizedStem(fileStem)}.ifc`}
-      exportDisabled={!set.hasSelection || set.includedIds.size === 0}
+      exportDisabled={unboundedStreaming || !set.hasSelection || set.includedIds.size === 0}
       onExport={handleExport}
       footerLeading={({ isExporting }) => (
         <div className="flex items-center gap-2 flex-1 sm:mr-auto">
@@ -281,7 +289,7 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
           {isExporting && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Spinner size="md" />
-              {t('anonymizedExport.dialog.exportingStatus')}
+              {t('common.exporting')}
             </div>
           )}
         </>

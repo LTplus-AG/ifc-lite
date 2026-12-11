@@ -19,7 +19,6 @@
 
 import type { StateCreator } from 'zustand';
 import { bindRoomPropertyApi } from '@/lib/collab/room-property-api';
-import { attachRoomSpatialContextMirror } from '@/lib/collab/room-spatial-context-mirror';
 // IMPORTANT: only *type* imports from '@ifc-lite/collab' at module scope. The
 // collab runtime (yjs, automerge, providers) is heavy and must stay out of the
 // main bundle so the feature ships dark — it is lazy-imported inside
@@ -35,6 +34,7 @@ import type {
 } from '@ifc-lite/collab';
 import type { PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '../index.js';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
 import {
   applyIdentityPatch,
@@ -42,23 +42,11 @@ import {
   persistIdentity,
   type EphemeralIdentity,
 } from '@/lib/collab/identity';
-import {
-  attachRemoteApply, applyRemoteAttribute,
-  mirrorAttribute,
-  mirrorEntityDelete,
-  mirrorPlacement,
-  mirrorProperty,
-  mirrorPropertyDelete,
-} from '@/lib/collab/mutation-bridge';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
-import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-create';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
-import { seedGeometryToRoom } from '@/lib/collab/geometry-sync';
-import { runOwnerSeed, type CollabSeedInput } from '@/lib/collab/owner-seed';
-import { buildOwnerSeedDeps } from '@/lib/collab/owner-seed-deps';
+import type { CollabSeedInput } from '@/lib/collab/owner-seed';
 import type { CollabSeedPhase, CollabSeedProgress } from '@/lib/collab/seed-phase';
-import { createSharedBlobStore } from '@/lib/collab/blob-store';
 import {
   roomEntityTargetForPath,
   roomMeshesFor,
@@ -66,7 +54,6 @@ import {
   roomStoreFor,
 } from '@/lib/collab/room-model-target';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
-import { createRoomReconstructor } from '@/lib/collab/room-reconstruct';
 import {
   beginCollabAttempt,
   collabAttemptApis,
@@ -74,20 +61,13 @@ import {
   type CollabAttempt,
   type CollabAttemptApis,
 } from '@/lib/collab/session-attempt';
-import {
-  PLACEMENT_EPS,
-  YAW_EPS,
-  rendererDeltaForPlacement,
-  yawOf,
-  type PlacementSweepApi,
-} from '@/lib/collab/placement-sweep';
-import {
-  attachAnnotationInbound,
-  annotationToCrdtFields,
-} from '@/lib/collab/annotation-sync';
+import type { PlacementSweepApi } from '@/lib/collab/placement-sweep';
 import type { Annotation } from '@/store/slices/annotationsSlice';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
+
+type CollabSessionRuntime = typeof import('@/lib/collab/collab-session-runtime');
+let collabSessionRuntime: CollabSessionRuntime | null = null;
 
 /**
  * Access roles, mirrored from `@ifc-lite/collab-server`'s `Role`. Kept as a
@@ -423,7 +403,8 @@ function reconcilePlacementMesh(
   placement: LocalPlacement,
 ): void {
   const placementApi = attempt.apis?.placement;
-  if (!placementApi) return;
+  const rt = collabSessionRuntime;
+  if (!placementApi || !rt) return;
   const { placementAppliedLoc, placementAppliedYaw } = attempt;
   const path = pathForEntity(store, entityId);
   if (!path) return;
@@ -444,7 +425,7 @@ function reconcilePlacementMesh(
   const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
 
   // ── Translation ──
-  const target = rendererDeltaForPlacement(baseline, placement);
+  const target = rt.rendererDeltaForPlacement(baseline, placement);
   const applied = placementAppliedLoc.get(globalId) ?? [0, 0, 0];
   const inc: [number, number, number] = [
     target[0] - applied[0],
@@ -452,9 +433,9 @@ function reconcilePlacementMesh(
     target[2] - applied[2],
   ];
   if (
-    Math.abs(inc[0]) >= PLACEMENT_EPS ||
-    Math.abs(inc[1]) >= PLACEMENT_EPS ||
-    Math.abs(inc[2]) >= PLACEMENT_EPS
+    Math.abs(inc[0]) >= rt.PLACEMENT_EPS ||
+    Math.abs(inc[1]) >= rt.PLACEMENT_EPS ||
+    Math.abs(inc[2]) >= rt.PLACEMENT_EPS
   ) {
     get().setPendingMeshTranslations(new Map([[globalId, inc]]));
     placementAppliedLoc.set(globalId, target);
@@ -463,10 +444,10 @@ function reconcilePlacementMesh(
   // ── Rotation (yaw about Z = renderer rotation about +Y, same angle) ──
   // Pivot is the entity's bbox centre in renderer world — identical on every
   // client (same geometry), so the live rotation stays consistent across peers.
-  const targetYaw = yawOf(placement) - yawOf(baseline);
+  const targetYaw = rt.yawOf(placement) - rt.yawOf(baseline);
   const appliedYaw = placementAppliedYaw.get(globalId) ?? 0;
   const incYaw = targetYaw - appliedYaw;
-  if (Math.abs(incYaw) >= YAW_EPS) {
+  if (Math.abs(incYaw) >= rt.YAW_EPS) {
     // Same reason as `globalId` above: the pivot is this entity's bbox centre,
     // looked up by the room-model `globalId`, so it has to come out of THAT
     // room model's meshes.
@@ -565,9 +546,17 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     let session: CollabSession;
     let collabMod: typeof import('@ifc-lite/collab');
     let apis: CollabAttemptApis;
+    let rt: CollabSessionRuntime;
     try {
       // Lazy-load the collab runtime (code-split) — see the import note above.
-      const collab = bindRoomPropertyApi(await import('@ifc-lite/collab'));
+      const [rawCollab, loadedRuntime] = await Promise.all([
+        import('@ifc-lite/collab'),
+        import('@/lib/collab/collab-session-runtime'),
+        ensureMutationAuthoringRuntime(),
+      ]);
+      collabSessionRuntime = loadedRuntime;
+      rt = loadedRuntime;
+      const collab = bindRoomPropertyApi(rawCollab);
       collabMod = collab;
       apis = collabAttemptApis(collab);
       attempt.apis = apis;
@@ -620,7 +609,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     try {
       session.presence.patch({ role });
     } catch {
-      /* cleanup — safe to ignore: presence may not accept the patch in older runtimes */
+      /* swallow-ok: presence may not accept the patch in older runtimes */
     }
 
     const geomApi = apis.geom;
@@ -632,7 +621,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     };
     // A blob-store factory so a local create can push the new mesh blob into
     // the room later (not just at seed).
-    attempt.setBlobStoreFactory(() => createSharedBlobStore(collabMod, collabServerUrl(), token));
+    attempt.setBlobStoreFactory(() => rt.createSharedBlobStore(collabMod, collabServerUrl(), token));
 
     // Owner seeds every model of the share scope into the Y.Doc (plan §4.6
     // seed-into-room), one slot each, once the room has synced — structure
@@ -647,8 +636,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     if (seed) {
       // Loaded lazily so the collab feature stays code-split.
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
-      const outcome = await runOwnerSeed(
-        buildOwnerSeedDeps({
+      const outcome = await rt.runOwnerSeed(
+        rt.buildOwnerSeedDeps({
           session,
           seed,
           collab: collabMod,
@@ -657,7 +646,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           roomId,
           token,
           roomModels,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          // Rooms carry the file's stored bakes, like reconstruct below (parametric collab is M1c).
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           isCurrent: current,
           onPhase: (phase) => {
             if (current()) set({ collabSeedPhase: phase });
@@ -680,15 +670,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         await session.whenSynced;
         // Loaded lazily so the collab feature stays code-split.
         const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
-        const blobStore = await createSharedBlobStore(collabMod, collabServerUrl(), token);
-        const reconstructor = createRoomReconstructor({
+        const blobStore = await rt.createSharedBlobStore(collabMod, collabServerUrl(), token);
+        const reconstructor = rt.createRoomReconstructor({
           roomId,
           session,
           collab: collabMod,
           geomApi,
           sweepApi,
           blobStore,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           get,
           setRoomModels: (models) => {
             // The room's models are named here, from the doc, once the slots
@@ -738,13 +728,14 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       console.warn('[collab] rejected remote write:', rejected);
       set({ collabGeometryNotice: `A collaborative edit could not be applied: ${rejected}` });
     };
+    const { attachRemoteApply } = rt;
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), {
       // Consulted by the bridge's single tombstone guard before any write (#5187).
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
-        if (view && createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes,
+        if (view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes,
           rejectRemoteWrite, sourceExpressId))
           set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
@@ -776,7 +767,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
-        const rejected = applyRemoteAttribute(view, store, entityId, attrName, value); // #4931
+        const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value); // #4931
         if (rejected) return rejectRemoteWrite(rejected);
         get().invalidateHistoryForEntity(modelId, entityId); // covers UPDATE_ATTRIBUTE/POSITIONAL history (#5223)
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
@@ -804,7 +795,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityDelete: (modelId, entityId) => {
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
-        if (!deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
+        if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
         get().hideEntities([globalId]);
         get().invalidateHistoryForEntity(modelId, entityId); // no local history may write onto this tombstone (#5223)
@@ -812,13 +803,13 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       },
     });
 
-    const detachSpatial = attachRoomSpatialContextMirror(api, session);
+    const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); });
 
     // Annotation (markup) sync: reflect peers' pins into the local slice, and
     // seed our existing local pins into the room ("share existing + new").
     try {
-      attempt.onRetire(attachAnnotationInbound(session, apis.annotation, {
+      attempt.onRetire(rt.attachAnnotationInbound(session, apis.annotation, {
         myId: () => get().collabIdentity.id,
         getLocal: () => get().annotations,
         upsertRemote: (a) => get().upsertRemoteAnnotation(a),
@@ -942,24 +933,27 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const docApi = liveCollabAttempt()?.apis?.doc;
-    if (!session || !store || !docApi) return;
-    mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType);
+    const rt = collabSessionRuntime;
+    if (!session || !store || !docApi || !rt) return;
+    rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType);
   },
 
   mirrorPropertyDelete: (modelId, entityId, psetName, propName) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const docApi = liveCollabAttempt()?.apis?.doc;
-    if (!session || !store || !docApi) return;
-    mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName);
+    const rt = collabSessionRuntime;
+    if (!session || !store || !docApi || !rt) return;
+    rt.mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName);
   },
 
   mirrorAttributeEdit: (modelId, entityId, attrName, value) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const docApi = liveCollabAttempt()?.apis?.doc;
-    if (!session || !store || !docApi) return;
-    mirrorAttribute(docApi, session, store, entityId, attrName, value);
+    const rt = collabSessionRuntime;
+    if (!session || !store || !docApi || !rt) return;
+    rt.mirrorAttribute(docApi, session, store, entityId, attrName, value);
   },
 
   mirrorPlacementEdit: (modelId, entityId, deltaIfc, deltaYaw = 0) => {
@@ -974,7 +968,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
-    if (!session || !store || !attempt || !apis) return;
+    const rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !apis || !rt) return;
     const { doc: docApi, placement: placementApi } = apis;
     if (!get().canCollabEdit()) return;
     const path = pathForEntity(store, entityId);
@@ -983,14 +978,14 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const prev =
       placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
     const next = composePlacement(prev, deltaIfc, deltaYaw);
-    mirrorPlacement(docApi, session, store, entityId, next);
+    rt.mirrorPlacement(docApi, session, store, entityId, next);
     // The local mesh was already moved/rotated by the edit path; record the
     // resulting baked offset + yaw so we don't double-apply on a later remote
     // edit (and so a remote edit computes the correct incremental). Keyed by
     // global id like the reconciler (see `placementAppliedLoc`).
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
-    attempt.placementAppliedLoc.set(globalId, rendererDeltaForPlacement(baseline, next));
-    attempt.placementAppliedYaw.set(globalId, yawOf(next) - yawOf(baseline));
+    attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
+    attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
   },
 
   readCollabPlacement: (modelId, entityId) => {
@@ -1023,7 +1018,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
-    if (!session || !store || !attempt || !apis) return false;
+    const rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !apis || !rt) return false;
     const { doc: docApi, placement: placementApi } = apis;
     if (!get().canCollabEdit()) return false;
     const path = pathForEntity(store, entityId);
@@ -1040,7 +1036,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       axis: prev.axis,
       refDirection: prev.refDirection,
     };
-    mirrorPlacement(docApi, session, store, entityId, next);
+    rt.mirrorPlacement(docApi, session, store, entityId, next);
     // No STEP chain on this store — move our own mesh via the shared reconciler.
     reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next);
     return true;
@@ -1052,7 +1048,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
-    if (!session || !store || !attempt || !apis) return false;
+    const rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !apis || !rt) return false;
     const { doc: docApi, placement: placementApi } = apis;
     if (!get().canCollabEdit()) return false;
     const path = pathForEntity(store, entityId);
@@ -1061,7 +1058,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       placementApi.getEntityPlacement(session.doc, path) ??
       placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
     const next = composePlacement(prev, [0, 0, 0], deltaYaw);
-    mirrorPlacement(docApi, session, store, entityId, next);
+    rt.mirrorPlacement(docApi, session, store, entityId, next);
     // Live-rotate our own mesh via the shared reconciler (rotation branch).
     reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next);
     return true;
@@ -1073,9 +1070,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const docApi = attempt?.apis?.doc;
-    if (!session || !store || !attempt || !docApi) return;
+    const rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !docApi || !rt) return;
     if (!get().canCollabEdit()) return;
-    mirrorEntityDelete(docApi, session, store, entityId);
+    rt.mirrorEntityDelete(docApi, session, store, entityId);
     // Drop any placement tracking for the removed entity.
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
     attempt.placementAppliedLoc.delete(globalId);
@@ -1118,8 +1116,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           const blobStore = await attempt.blobStore();
           // A Leave or rejoin during the upload: this room is not the user's
           // any more, so neither its result nor its failure is theirs to see.
-          if (!attempt.live) return;
-          const report = await seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
+          const rt = collabSessionRuntime;
+          if (!attempt.live || !rt) return;
+          const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
           if (!attempt.live) return;
           if (report.seeded === 0) {
             console.error('[collab] mirror create geometry failed:', report);
@@ -1156,8 +1155,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     void (async () => {
       try {
         const blobStore = await attempt.blobStore();
-        if (!attempt.live) return; // see mirrorEntityCreate
-        const report = await seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
+        const rt = collabSessionRuntime;
+        if (!attempt.live || !rt) return; // see mirrorEntityCreate
+        const report = await rt.seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
           replace: true,
         });
         if (!attempt.live) return;
@@ -1176,8 +1176,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorAnnotationUpsert: (annotation) => {
     const session = get().collabSession;
     const api = liveCollabAttempt()?.apis?.annotation;
-    if (!session || !api || !get().canCollabComment()) return;
-    session.transact(() => api.createAnnotation(session.doc, annotation.id, annotationToCrdtFields(annotation)));
+    const rt = collabSessionRuntime;
+    if (!session || !api || !rt || !get().canCollabComment()) return;
+    session.transact(() => api.createAnnotation(session.doc, annotation.id, rt.annotationToCrdtFields(annotation)));
   },
 
   mirrorAnnotationDelete: (id) => {

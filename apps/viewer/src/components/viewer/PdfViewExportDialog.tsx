@@ -58,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import { downloadBlob } from '@/lib/export/download';
@@ -223,6 +224,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   const canExport = camera !== null && drawnMeshes.length > 0 && scaleFactor !== null && !oversize;
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
     if (!source || !camera || scaleFactor === null) {
       return { success: false, message: t('sheetsPdf.pdfView.exportFailedGeneric') };
     }
@@ -236,8 +238,8 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       const runExport = exportViewPdf ?? (async (pdfInput: ViewPdfExportInput) => {
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
-        downloadBlob(blob, result.filename);
-        return result;
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+        downloadBlob(blob, result.filename); return result;
       });
       const result = await runExport({
         view: source.view,
@@ -251,6 +253,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         includeScaleStamp: showScaleStamp,
         onProgress: (stage) => setPhase(viewPdfPhaseLabel(stage)),
       });
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       const message = t('sheetsPdf.pdfView.exportSuccessToast', { scale: formatScaleFactorLabel(scaleFactor), width: formatMm(result.page.widthMm), height: formatMm(result.page.heightMm) });
       toast.success(message);
       trackExportCompleted({
@@ -304,12 +307,12 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       title={t('sheetsPdf.pdfView.dialogTitle')}
       description={t('sheetsPdf.pdfView.dialogDescription')}
       contentClassName="sm:max-w-md overflow-hidden"
-      cancelLabel={t('sheetsPdf.pdfView.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('sheetsPdf.pdfView.exportButton')}
       exportingLabel={phase ? `${phase}...` : t('sheetsPdf.pdfView.exportingLabel')}
       exportIcon={<FileText className="h-4 w-4 mr-2" />}
       successTitle={t('sheetsPdf.pdfView.successTitle')}
-      errorTitle={t('sheetsPdf.pdfView.errorTitle')}
+      errorTitle={t('common.error')}
       exportDisabled={!canExport}
       onExport={handleExport}
       onOpenStateChange={handleOpenStateChange}

@@ -988,7 +988,7 @@
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "keyboardShortcuts.about.appName": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "keyboardShortcuts.about.githubLink": {
@@ -1168,7 +1168,7 @@
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "mcp.mcpLanding.brand": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "mcp.mcpLanding.bsddWallBadge": {
@@ -1723,6 +1723,10 @@
     "value": "Style",
     "reason": "French uses the same spelling « Style » for this contextual label; reviewed against its feature meaning."
   },
+  "ribbon.author.surfaceGroup": {
+    "value": "Surface",
+    "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
+  },
   "ribbon.commandsShortcut": {
     "value": "Ctrl+K",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
@@ -1742,6 +1746,10 @@
   "ribbon.view.projectionGroup": {
     "value": "Projection",
     "reason": "French uses the same spelling « Projection » for this contextual label; reviewed against its feature meaning."
+  },
+  "ribbon.view.siteGroup": {
+    "value": "Site",
+    "reason": "French uses the same spelling « Site » for this contextual label; reviewed against its feature meaning."
   },
   "ribbon.view.spaceMouse": {
     "value": "SpaceMouse",
@@ -2262,5 +2270,17 @@
   "a2ui.card.classifications": {
     "value": "Classifications",
     "reason": "The French word for classification systems is spelled the same as the English one."
+  },
+  "geometryExport.renderStill.size.1080p": {
+    "value": "1080p (1920 × 1080)",
+    "reason": "geometryExport.renderStill.size.1080p: French uses the same video resolution name and pixel dimensions."
+  },
+  "geometryExport.renderStill.size.4k": {
+    "value": "4K (3840 × 2160)",
+    "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
+  },
+  "ribbon.elements.transparent": {
+    "value": "Transparent",
+    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
   }
 }

@@ -9,6 +9,7 @@ import { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, BatchedMesh, Mesh } from './types.js';
 import type { Scene } from './scene.js';
+import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
@@ -2106,6 +2107,92 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
     });
 });
 
+function stageDirectSnapshot(renderer: Renderer): object {
+    const scene = renderer.getScene(), device = renderer.getGPUDevice(), pipeline = renderer.getPipeline();
+    assert.ok(device && pipeline);
+    const adoption = scene.adoptSceneSnapshot({
+        policy: scene.sceneSnapshotPolicy(), pieceCount: 1, paged: new Uint32Array(),
+        nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+        batches: [{
+            key: 'flat', color: GREY, modelIndex: 0, vertexBytes: 84,
+            expressIds: Uint32Array.of(21), ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3),
+            vertexData: new Uint8Array(84), indices: Uint32Array.of(0, 1, 2),
+        }],
+    }, device, pipeline);
+    assert.ok(adoption);
+    return adoption;
+}
+
+it('#12979 prepares the lazy picker before allowing a direct snapshot commit', async () => {
+    const { renderer } = makeHarness();
+    renderer['pickerReady'] = true; // GPU setup completed, as it would after init().
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false, 'a fresh renderer starts with no picker');
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+});
+
+it('#12980 a failed GPU lane validation prevents a GPU-only snapshot commit', async () => {
+    const { renderer, knobs } = makeHarness();
+    renderer['pickerReady'] = true;
+    knobs.scopeOutcome = async filter => filter === 'validation' ? { message: 'lane validation refused' } : null;
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), false);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false);
+    assert.equal(scene.hasDirectSnapshot?.(), false);
+    scene.abandonSceneSnapshot(adoption);
+});
+
+it('#12980 a lost GPU-only snapshot without a rebuild cannot report a successful recovery', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
+    renderer['pickerReady'] = true;
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        assert.deepEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
+        assert.equal(renderer.isDeviceLost(), true);
+    }
+    assert.equal(scene.hasDirectSnapshot(), true);
+});
+
+it('#12980 a registered host can restore its direct snapshot on the replacement device', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
+    renderer['pickerReady'] = true;
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot(adoption), true);
+    const originalBuffer = scene.getBatchedMeshes()[0].vertexBuffer;
+
+    const replacement = makeHarness().renderer;
+    renderer['initOnce'] = async () => {
+        renderer['device'] = replacement['device'];
+        renderer['pipeline'] = replacement['pipeline'];
+        renderer['pickerReady'] = true;
+    };
+    async function* retainedBacking() {
+        yield [triangle(21, GREY)];
+    }
+    renderer.setReleasedSceneRebuild(async ({ device, pipeline, isCurrent, requestRender }) => {
+        const replay = await replayReleasedGeometry(
+            { getScene: () => scene, getGPUDevice: () => device, getPipeline: () => pipeline, requestRender },
+            retainedBacking(), { isCurrent },
+        );
+        return replay.status === 'complete' && replay.meshes === 1;
+    });
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    assert.deepEqual(await renderer.recoverDevice(), { ok: true, omissions: [] });
+    assert.equal(renderer.isDeviceLost(), false);
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getBatchedMeshes().length, 1);
+    assert.notEqual(scene.getBatchedMeshes()[0].vertexBuffer, originalBuffer);
+});
+
 /**
  * Regression for #1901: an unhandled `AbortError` from `mapAsync` on every
  * click after the GPU device went away.
@@ -3215,6 +3302,21 @@ describe('ambient occlusion post pass (#5384)', () => {
         },
     });
     const aoTargets = (h: Harness) => h.stats.textures.filter((t) => t.label === 'ao-target' || t.label === 'ao-scratch');
+
+    it('encodes AO for visible point-cloud draws with EDL disabled (#12962)', () => {
+        const h = makeHarness();
+        h.renderer.setEdlOptions({ enabled: false });
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+
+        h.render({ ...aoFrame('low'), hiddenIds: new Set([42]) });
+        assert.ok(!h.stats.passes.includes('ao'), 'an entirely hidden cloud leaves the frame empty');
+        h.render(aoFrame('low'));
+        assert.deepEqual(h.stats.passes.filter((label) => AO_PASSES.includes(label)), AO_PASSES);
+        assert.ok(!h.stats.passes.includes('edl'));
+    });
 
     it('encodes AO, a separable blur and the composite after the scene pass', () => {
         const h = makeHarness();

@@ -16,12 +16,11 @@
  */
 
 import { consumeMeasurementDestination, useMeasurementDestination } from '@/lib/panels/measurement-destination';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Boxes, Crosshair, List, Ruler, Trash2, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ACTIVE_TAB_CLASS } from '@/components/ui/active-state';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslationKey } from '@/i18n/en';
@@ -45,19 +44,37 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
   const { confirmDialog } = useDialogs();
   const pointMode = useViewerStore((s) => s.activeTool === 'measure' && s.measureMode === 'point');
   const destination = useMeasurementDestination();
-  const [tab, setTab] = useState<PanelTab>(destination.revision && destination.tab ? destination.tab : pointMode ? 'point' : 'list');
-  const previousPointMode = useRef(pointMode);
   // Touch sequences expose Finish in List; explicit palette destinations win.
   const sequenceOpen = useViewerStore((s) => s.pointerInput === 'touch' && (s.activePolyline !== null || s.activeRadius !== null));
-  const previousSequenceOpen = useRef(false);
+  const [tab, setTab] = useState<PanelTab>(() =>
+    destination.revision && destination.tab
+      ? destination.tab
+      : sequenceOpen
+        ? 'list'
+        : pointMode
+          ? 'point'
+          : 'list',
+  );
+  const [prev, setPrev] = useState({ revision: destination.revision, pointMode, sequenceOpen });
+  if (
+    prev.revision !== destination.revision
+    || prev.pointMode !== pointMode
+    || prev.sequenceOpen !== sequenceOpen
+  ) {
+    setPrev({ revision: destination.revision, pointMode, sequenceOpen });
+    if (destination.revision && destination.tab && prev.revision !== destination.revision) {
+      setTab(destination.tab);
+    } else if (sequenceOpen && !prev.sequenceOpen) {
+      setTab('list');
+    } else if (pointMode && !prev.pointMode) {
+      setTab('point');
+    }
+  }
   useEffect(() => {
-    const requested = consumeMeasurementDestination(destination.revision);
-    if (requested) setTab(requested);
-    else if (sequenceOpen && !previousSequenceOpen.current) setTab('list');
-    else if (pointMode && !previousPointMode.current) setTab('point');
-    previousPointMode.current = pointMode;
-    previousSequenceOpen.current = sequenceOpen;
-  }, [destination, pointMode, sequenceOpen]);
+    if (destination.revision && destination.tab) {
+      consumeMeasurementDestination(destination.revision);
+    }
+  }, [destination.revision, destination.tab]);
   const clearMeasurements = useViewerStore((s) => s.clearMeasurements);
   const count = useViewerStore(
     (s) =>
@@ -102,7 +119,7 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
             key={id}
             value={id}
             title={t(titleKey)}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors ${ACTIVE_TAB_CLASS}`}
+            className="inline-flex items-center gap-1 px-2 py-1"
           >
             <Icon className="h-3 w-3" />
             {t(labelKey)}

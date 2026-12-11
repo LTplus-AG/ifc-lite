@@ -3,16 +3,41 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon · View tab — camera presets and projection, world context
- * (Cesium / sun / SpaceMouse), the structural view, and interface options.
+ * Ribbon · View tab — camera controls & preset views, display overlays
+ * (Environment, Render, Presentation, Centreline, World), Site context,
+ * Structural view menu, and viewport Interface preferences.
  */
 
 import { useSyncExternalStore } from 'react';
-import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck, Render } from '@/icons';
+import {
+  Orthographic,
+  Viewpoint,
+  TopView,
+  Lighting,
+  World,
+  Move,
+  FollowWork,
+  Spatial,
+  SiteContext,
+  FloodCheck,
+  Render,
+  ElementTooltips,
+  Select,
+} from '@/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useViewerStore } from '@/store';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
+import { shortcutLabel } from '@/lib/commands/shortcut-label';
+import { surfaceCommand } from '../../surface-command-registry';
+import { runSurfaceCommand } from '../../surface-command-run';
+import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '../../surface-command-features';
 import { useCameraCommands } from '../../toolbar/CameraCommands';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
 import { CAMERA_RIBBON_COMMAND_IDS } from '../../surface-commands-view-ribbon';
@@ -20,73 +45,110 @@ import {
   RibbonGroup,
   RibbonGroupDivider,
   RibbonSmallStack,
+  RibbonContentLargeButton,
 } from '../primitives';
 import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
 import { StructuralRibbonGroup } from './StructuralRibbonGroup';
 import { hostViewSaveAvailable, subscribeHostViewSave } from '@/lib/host-view/host-view-bridge';
 import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
+const COMPACT_CAMERA_IDS = new Set(['zoomIn', 'zoomOut', 'rotateLeft', 'rotateRight']);
+const SITE_GROUP = ['view:site-context', 'view:flood-check'] as const;
+const STRUCTURAL_GROUP = [
+  'model:derive-structural',
+  'vis:structural-both',
+  'vis:structural-analytical',
+  'vis:structural-physical',
+  'vis:structuralGlyphs',
+] as const;
+
 export function ViewTab() {
   const { t } = useTranslation();
-  // Camera, preset views and the 90° rotations use the shared
-  // command list (see toolbar/CameraCommands).
   const cameraCommands = useCameraCommands();
-  // "Save view" exists only while the embedding host listens for views.
   const canSaveHostView = useSyncExternalStore(subscribeHostViewSave, hostViewSaveAvailable, hostViewSaveAvailable);
   const renderActive = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
   const projectionMode = useViewerStore((state) => state.projectionMode);
   const ribbonContextualTabs = useViewerStore((state) => state.ribbonContextualTabs);
   const centrelineOverlayEnabled = useViewerStore((state) => state.centrelineOverlayEnabled);
+  const hoverTooltipsEnabled = useViewerStore((state) => state.hoverTooltipsEnabled);
+  const hoverHighlightEnabled = useViewerStore((state) => state.hoverHighlightEnabled);
 
-  // Cesium 3D overlay state
   const cesiumAvailable = useViewerStore((state) => state.cesiumAvailable);
   const cesiumEnabled = useViewerStore((state) => state.cesiumEnabled);
   const cesiumPlacementEditMode = useViewerStore((state) => state.cesiumPlacementEditMode);
   const { activeWorkspacePanels, handleToggleBottomPanel } = useWorkspacePanelControls('ribbon');
 
-  // Environment panel state (sky, lighting presets, sun-path study, #5506)
   const solarEnabled = useViewerStore((state) => state.solarEnabled);
-  // Effective, not raw: the Cesium world context defaults this on (#4771).
   const envSkyEnabled = useEffectiveSkyEnabled();
   const envPreset = useViewerStore((state) => state.envPreset);
 
-  // SpaceMouse connection state (3D mouse navigation, #1677); its settings
-  // moved to Preferences → Navigation (#5509).
-  const spaceMouseConnected = useViewerStore((state) => state.spaceMouseConnected);
-
-  // Basket presentation state. The dock flag (`basketPresentationVisible`) is
-  // still the source of truth for "active" — the `presentation` bottom panel
-  // reuses it (#5508) — but opening/closing routes through the bottom-panel
-  // table (`handleToggleBottomPanel`) rather than the raw toggle, so it stays
-  // mutually exclusive with Script/Schedule/Lists/etc. instead of stacking a
-  // second bottom panel open underneath.
   const pinboardEntities = useViewerStore((state) => state.pinboardEntities);
   const basketViewCount = useViewerStore((state) => state.basketViews.length);
   const hasModels = useViewerStore((state) => state.models.size > 0 || (state.geometryResult?.meshes.length ?? 0) > 0);
 
+  const presetViews = cameraCommands
+    .filter((command) => command.group === 'preset')
+    .map((command) => {
+      const commandId = CAMERA_RIBBON_COMMAND_IDS[command.id];
+      return { command, commandId, registered: surfaceCommand(commandId, 'ribbon') };
+    })
+    .filter(({ registered }) => isSurfaceCommandAvailable(registered));
+  const stepCameraCommands = cameraCommands.filter((command) => COMPACT_CAMERA_IDS.has(command.id));
+
   return (
     <>
-      <RibbonGroup label={t('ribbon.view.projectionGroup')}>
+      <RibbonGroup label={t('ribbon.view.cameraGroup')}>
         <RibbonCommandLargeButton
           commandId="view:projection"
           icon={Orthographic}
           active={projectionMode === 'orthographic'}
         />
-      </RibbonGroup>
-
-      <RibbonGroupDivider />
-
-      <RibbonGroup label={t('ribbon.view.cameraGroup')}>
-        {cameraCommands
-          .filter((command) => command.group === 'camera')
-          .map((command) => (
-            <RibbonCommandLargeButton
+        {presetViews.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonContentLargeButton
+                icon={TopView}
+                contentLabel={t('ribbon.view.presetViews')}
+                contentSource="registered"
+                contentId="view:presets-menu"
+                aria-label={t('ribbon.view.presetViews')}
+                tooltip={t('ribbon.view.presetViewsTooltip')}
+                hasMenu
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-44">
+              {presetViews.map(({ command, commandId, registered }) => {
+                const Icon = command.icon;
+                return (
+                  <DropdownMenuItem
+                    key={command.id}
+                    data-command-id={commandId}
+                    onSelect={() => runSurfaceCommand(registered, { surface: 'ribbon' })}
+                    className="gap-2 text-xs"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex-1">{t(registered.ribbonLabelKey ?? registered.labelKey)}</span>
+                    {registered.shortcut && (
+                      <kbd aria-hidden="true" className="font-mono text-2xs text-muted-foreground">
+                        {shortcutLabel(registered.shortcut)}
+                      </kbd>
+                    )}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        <RibbonSmallStack>
+          {stepCameraCommands.map((command) => (
+            <RibbonCommandSmallButton
               key={command.id}
               commandId={CAMERA_RIBBON_COMMAND_IDS[command.id]}
               icon={command.icon}
               tooltip={t(command.tooltipKey)}
             />
           ))}
+        </RibbonSmallStack>
         {canSaveHostView && (
           <RibbonCommandLargeButton commandId="view:save-host-view" icon={Viewpoint} disabled={!hasModels} />
         )}
@@ -94,94 +156,17 @@ export function ViewTab() {
 
       <RibbonGroupDivider />
 
-      <RibbonGroup label={t('ribbon.view.viewGroup')}>
-        {/* The six axis views split across two small stacks in registry
-            order (top/front/left over bottom/back/right). */}
-        {[0, 1].map((column) => (
-          <RibbonSmallStack key={column}>
-            {cameraCommands
-              .filter((command) => command.group === 'preset')
-              .filter((_, index) => index % 2 === column)
-              .map((command) => (
-                <RibbonCommandSmallButton
-                  key={command.id}
-                  commandId={CAMERA_RIBBON_COMMAND_IDS[command.id]}
-                  icon={command.icon}
-                />
-              ))}
-          </RibbonSmallStack>
-        ))}
-        {/* Everything that isn't a camera command or an axis view — the 90°
-            rotations today, and whatever the shared list grows next. */}
-        {cameraCommands
-          .filter((command) => command.group !== 'camera' && command.group !== 'preset')
-          .map((command) => (
-            <RibbonCommandLargeButton
-              key={command.id}
-              commandId={CAMERA_RIBBON_COMMAND_IDS[command.id]}
-              icon={command.icon}
-              tooltip={t(command.tooltipKey)}
-            />
-          ))}
-      </RibbonGroup>
-
-      <RibbonGroupDivider />
-
-      <RibbonGroup label={t('ribbon.view.contextGroup')}>
-        <RibbonCommandLargeButton
-          commandId="view:centreline"
-          icon={Spatial}
-          active={centrelineOverlayEnabled}
-        />
-        {/* Cesium 3D World Context — the world-context affordance is one
-            click away when a model has georeferencing. When active, the
-            "Move georeference" sub-toggle appears beside it (its amber
-            tint signals a modal pose whose exit affordance stays visible). */}
-        {cesiumAvailable && (
-          <RibbonCommandLargeButton
-            commandId="view:world"
-            icon={World}
-            tooltip={cesiumEnabled ? t('ribbon.view.worldHideTooltip') : t('ribbon.view.worldShowTooltip')}
-            active={cesiumEnabled}
-          />
-        )}
-        {/* Swiss site context and the surface runoff check open their sections
-            of the model's Georeference panel, which say what a model still
-            needs when it cannot host them yet (#10603). */}
-        <RibbonCommandLargeButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
-        <RibbonCommandLargeButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
+      <RibbonGroup label={t('ribbon.view.displayGroup')}>
         <RibbonCommandLargeButton
           commandId="view:lighting"
           icon={Lighting}
           active={activeWorkspacePanels.has('environment') || solarEnabled || envSkyEnabled || envPreset !== 'default'}
         />
-        {/* Path-traced Render mode (#12386): follows the Lighting sun. */}
-        <RibbonCommandLargeButton commandId="view:render" icon={Render} active={renderActive || activeWorkspacePanels.has('render')} />
-        <RibbonSmallStack>
-          {cesiumAvailable && cesiumEnabled && (
-            <RibbonCommandSmallButton
-              commandId="view:move-georef"
-              icon={Move}
-              tooltip={cesiumPlacementEditMode ? t('ribbon.view.moveGeorefStopTooltip') : t('ribbon.view.moveGeorefStartTooltip')}
-              active={cesiumPlacementEditMode}
-              activeClassName="bg-amber-500/20 text-foreground ring-1 ring-inset ring-amber-500/50"
-            />
-          )}
-          <RibbonCommandSmallButton
-            commandId="view:spacemouse"
-            icon={SpaceMouse}
-            active={spaceMouseConnected}
-          />
-        </RibbonSmallStack>
-      </RibbonGroup>
-
-      <RibbonGroupDivider />
-
-      <StructuralRibbonGroup />
-
-      <RibbonGroupDivider />
-
-      <RibbonGroup label={t('ribbon.view.interfaceGroup')}>
+        <RibbonCommandLargeButton
+          commandId="view:render"
+          icon={Render}
+          active={renderActive || activeWorkspacePanels.has('render')}
+        />
         <RibbonCommandLargeButton
           commandId="vis:toggle-presentation"
           icon={Viewpoint}
@@ -197,10 +182,69 @@ export function ViewTab() {
         />
         <RibbonSmallStack>
           <RibbonCommandSmallButton
+            commandId="view:centreline"
+            icon={Spatial}
+            active={centrelineOverlayEnabled}
+          />
+          {cesiumAvailable && (
+            <RibbonCommandSmallButton
+              commandId="view:world"
+              icon={World}
+              tooltip={cesiumEnabled ? t('ribbon.view.worldHideTooltip') : t('ribbon.view.worldShowTooltip')}
+              active={cesiumEnabled}
+            />
+          )}
+          {cesiumAvailable && cesiumEnabled && (
+            <RibbonCommandSmallButton
+              commandId="view:move-georef"
+              icon={Move}
+              tooltip={cesiumPlacementEditMode ? t('ribbon.view.moveGeorefStopTooltip') : t('ribbon.view.moveGeorefStartTooltip')}
+              active={cesiumPlacementEditMode}
+            />
+          )}
+        </RibbonSmallStack>
+      </RibbonGroup>
+
+      {anyRibbonCommandAvailable(SITE_GROUP) && (
+        <>
+          <RibbonGroupDivider />
+
+          <RibbonGroup label={t('ribbon.view.siteGroup')}>
+            <RibbonSmallStack>
+              <RibbonCommandSmallButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
+              <RibbonCommandSmallButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
+            </RibbonSmallStack>
+          </RibbonGroup>
+        </>
+      )}
+
+      {anyRibbonCommandAvailable(STRUCTURAL_GROUP) && (
+        <>
+          <RibbonGroupDivider />
+
+          <StructuralRibbonGroup />
+        </>
+      )}
+
+      <RibbonGroupDivider />
+
+      <RibbonGroup label={t('ribbon.view.interfaceGroup')}>
+        <RibbonSmallStack>
+          <RibbonCommandSmallButton
             commandId="view:follow-work"
             icon={FollowWork}
             active={ribbonContextualTabs}
             {...tourAnchor(TOUR_ANCHORS.ribbonFollowWork)}
+          />
+          <RibbonCommandSmallButton
+            commandId="pref:tooltips"
+            icon={ElementTooltips}
+            active={hoverTooltipsEnabled}
+          />
+          <RibbonCommandSmallButton
+            commandId="pref:hover-outline"
+            icon={Select}
+            active={hoverHighlightEnabled}
           />
         </RibbonSmallStack>
       </RibbonGroup>

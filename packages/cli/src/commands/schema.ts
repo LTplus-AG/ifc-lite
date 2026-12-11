@@ -11,6 +11,7 @@
 
 import { BimContext, QueryBuilder } from '@ifc-lite/sdk';
 import { printJson, hasFlag } from '../output.js';
+import { formatErrorMessage } from './cli-bim-types.js';
 
 /**
  * Doc strings for the `BimContext` / `QueryBuilder` methods that
@@ -162,10 +163,24 @@ function prototypeMethods(proto: object, instance?: object): string[] {
  * every builder method already, so restricting the fallback to `bim` needs
  * no "no entry" carve-out.
  */
-function withRuntimeQueryShape(schemas: any[]): any[] {
+interface SchemaMethodEntry {
+  name: string;
+  doc: string;
+  paramNames?: readonly string[];
+  tsReturn?: string;
+  llmSemantics?: { useWhen?: string; taskTags?: readonly string[] };
+}
+
+interface SchemaNamespaceEntry {
+  name: string;
+  doc: string;
+  methods: readonly SchemaMethodEntry[];
+}
+
+function withRuntimeQueryShape(schemas: readonly SchemaNamespaceEntry[]): SchemaNamespaceEntry[] {
   const bridgeQuery = schemas.find((ns) => ns?.name === 'query');
-  const bridgeMethods = new Map<string, any>(
-    (bridgeQuery?.methods ?? []).map((m: any) => [m.name, m]),
+  const bridgeMethods = new Map<string, SchemaMethodEntry>(
+    (bridgeQuery?.methods ?? []).map((m) => [m.name, m]),
   );
 
   const describe = (proto: 'bim' | 'query') => (name: string) => {
@@ -208,11 +223,12 @@ function withRuntimeQueryShape(schemas: any[]): any[] {
       methods: prototypeMethods(QueryBuilder.prototype).map(describe('query')),
     },
     // `network` exists only inside a sandboxed flow Script node, gated by its
-    // graph's `network.fetch:<host>` grants, and `ui` only in the viewer's
-    // sandbox, which renders the surfaces. A `run`/`eval` script's
-    // `BimContext` has neither, so documenting them here would hand agents a
-    // call that throws.
-    ...schemas.filter((ns) => !['query', 'network', 'ui'].includes(ns?.name)),
+    // graph's `network.fetch:<host>` grants, `ui` only in the viewer's
+    // sandbox, which renders the surfaces, and `semantic` only in a sandbox
+    // configured with a `semantic.evaluate` runner and grant. A `run`/`eval`
+    // script's `BimContext` has none of these, so documenting them here would
+    // hand agents a call that throws.
+    ...schemas.filter((ns) => !['query', 'network', 'ui', 'semantic'].includes(ns?.name)),
   ];
 }
 
@@ -220,7 +236,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   const compact = hasFlag(args, '--compact');
 
   // Dynamically import the bridge schema to get tool definitions
-  let schemas: any[];
+  let schemas: readonly SchemaNamespaceEntry[];
   try {
     const mod = await import('@ifc-lite/sandbox/schema');
     // The import succeeding does not mean the export is usable. A partial or
@@ -244,7 +260,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
     // pure JSON).
     process.stderr.write(
       `Warning: could not load the full SDK schema from @ifc-lite/sandbox/schema ` +
-        `(${err instanceof Error ? err.message : String(err)}); ` +
+        `(${formatErrorMessage(err)}); ` +
         `emitting a reduced built-in schema that omits namespaces and methods.\n`,
     );
     schemas = getStaticSchema();
@@ -257,7 +273,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   const output = withRuntimeQueryShape(schemas).map(ns => ({
     namespace: ns.name,
     description: ns.doc,
-    methods: ns.methods.map((m: any) => {
+    methods: ns.methods.map((m) => {
       const entry: Record<string, unknown> = {
         name: m.name,
         description: m.doc,
@@ -275,7 +291,7 @@ export async function schemaCommand(args: string[]): Promise<void> {
   printJson(output);
 }
 
-function getStaticSchema(): any[] {
+function getStaticSchema(): SchemaNamespaceEntry[] {
   return [
     {
       name: 'model', doc: 'Model operations',

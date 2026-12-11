@@ -8,6 +8,7 @@
  * the legacy cache-hit adoption module (`sceneSnapshotLoad.ts`).
  */
 
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import type { Renderer, SceneContents, SceneSnapshot } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
@@ -98,8 +99,10 @@ export function writeWhenSettled(
   const span = trace.begin('cache.writeSceneSnapshot', { batches: captured.snapshot.batches.length });
   const model = modelId === null ? undefined : useViewerStore.getState().models.get(modelId);
   const swap = { hadRecord: model !== undefined, store: model?.ifcDataStore ?? null };
-  import('./sceneSnapshotWrite.js').then(({ writeCapturedScene }) => writeCapturedScene(captured, entry, isStale, trace, span, modelId, swap), (err: unknown) => {
+  void importOptionalChunk(() => import('./sceneSnapshotWrite.js'), err => {
     console.warn('[useIfcCache] Scene snapshot writer did not load:', err);
+  }).then(writer => {
+    if (writer) return writer.writeCapturedScene(captured, entry, isStale, trace, span, modelId, swap);
     trace.end(span, { outcome: 'failed', reason: 'writer-load' });
   });
 }
@@ -173,6 +176,8 @@ export function armColdSceneCapture(
 
 /** Lazily load and run the off-path OPFS snapshot writer (keeps its chunk map out of eager `useIfcLoader`). */
 export async function writeOpfsCapturedScene(params: WriteOpfsColdSnapshotParams): Promise<SnapshotWriteOutcome> {
-  const { writeOpfsColdSnapshot } = await import('./opfsSnapshotWrite.js');
-  return writeOpfsColdSnapshot(params);
+  const writer = await importOptionalChunk(() => import('./opfsSnapshotWrite.js'), error => {
+    console.warn('[OPFS Cache] Snapshot writer unavailable:', error);
+  });
+  return writer ? writer.writeOpfsColdSnapshot(params) : 'failed';
 }

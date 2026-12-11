@@ -2,13 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { federationRegistry } from '@ifc-lite/renderer';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from './index.js';
 import type { FederatedModel } from './types.js';
-import { discardOverlappingRetainedEdits, modelExpressIdFloor } from '@/utils/model-mutation-view';
+import { discardOverlappingRetainedEdits, modelExpressIdFloor } from '@/utils/mutation-view-bookkeeping';
 import { sourceWatermark } from '@/utils/source-watermark';
 
 let deferred = 0;

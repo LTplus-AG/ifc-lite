@@ -40,10 +40,6 @@ function partialSummaryKey(locale: string, pathCount: number): TranslationKey {
 /** Extent in unrotated PDF user space (CropBox coordinates) shown in points:
  * one user-space unit is `UserUnit` points (ISO 32000-1 §14.11.5), so a page
  * with `/UserUnit 2` reports twice the raw coordinate. */
-export function omissionRegion(box: PdfPageRect, userUnit: number, t: (key: TranslationKey, params?: TranslationParameters) => string): string {
-  const point = (value: number) => { const pt = value * userUnit; return Number.isInteger(pt) ? String(pt) : pt.toFixed(1); };
-  return t('appearance.pdfFidelity.regionExtent', { x0: point(box[0]), x1: point(box[2]), y0: point(box[1]), y1: point(box[3]) });
-}
 function regionParameters(box: PdfPageRect, userUnit: number): TranslationParameters {
   const point = (value: number) => { const pt = value * userUnit; return Number.isInteger(pt) ? String(pt) : pt.toFixed(1); };
   return { x0: point(box[0]), x1: point(box[2]), y0: point(box[1]), y1: point(box[3]) };

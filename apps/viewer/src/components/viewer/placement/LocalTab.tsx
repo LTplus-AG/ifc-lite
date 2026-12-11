@@ -98,7 +98,7 @@ export function LocalTab() {
   if (repositionOpen && !runtime) {
     return (
       <Button size="sm" variant="outline" aria-label={t('repositionPanel.cancelAriaLabel')} onClick={() => useViewerStore.getState().closeReposition()}>
-        {t('repositionPanel.cancelButton')}
+        {t('common.cancel')}
       </Button>
     );
   }
@@ -135,7 +135,7 @@ export function LocalTab() {
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted-foreground">{t('repositionPanel.subtitle')}</p>
         <Button size="sm" variant="outline" aria-label={t('repositionPanel.cancelAriaLabel')} onClick={() => useViewerStore.getState().closeReposition()}>
-          {t('repositionPanel.cancelButton')}
+          {t('common.cancel')}
         </Button>
       </div>
 

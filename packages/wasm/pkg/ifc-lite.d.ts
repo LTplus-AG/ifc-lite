@@ -264,6 +264,33 @@ export class AlignmentAxisJs {
 }
 
 /**
+ * Unified worker-side clash executor: paged broad phase and bounded chunk
+ * narrow phase with prototype sharing.
+ */
+export class ClashChunkWorker {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
+     */
+    broadInit(aabbs_f64: Float64Array | number[], packed: Uint32Array | number[], margin: number): void;
+    /**
+     * Fetch the next broad-phase page: `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]`.
+     */
+    broadNextPage(page_limit: number): Uint32Array;
+    constructor(max_bvh_bytes: number);
+    /**
+     * Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
+     */
+    registerPrototypes(positions: Float32Array | number[], indices: Uint32Array | number[], ranges: Uint32Array | number[]): void;
+    /**
+     * Execute one narrow-phase chunk.
+     */
+    runChunk(flat_positions: Float32Array | number[], flat_indices: Uint32Array | number[], packed: Uint32Array | number[], inst_mat3: Float32Array | number[], inst_origins: Float64Array | number[], tolerance: number, clearance: number): Uint32Array;
+    takeChunkFloats(): Float64Array;
+}
+
+/**
  * The overlap solid of one clashing pair, or the reason there is none.
  */
 export class ClashIntersectionSolidJs {
@@ -737,8 +764,9 @@ export class IfcAPI {
      * instead of in the render frame. Omit it (`undefined`) for an unshifted
      * model; a matrix that is not 16 finite numbers throws
      * `MALFORMED_MESH_INPUT`.
+     * Optional finish data is two floats per mesh: metallic and roughness.
      */
-    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null): Uint8Array;
+    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null, finishes?: Float32Array | number[] | null): Uint8Array;
     /**
      * [`IfcAPI::export_glb`], with each IFC element as one node directly under
      * the scene, named by its `GlobalId` and holding that element's part
@@ -1326,12 +1354,19 @@ export class IfcAPI {
      * (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
      * delegation — edit one without the other and that test catches the drift.
      *
-     * Byte offsets returned are GLOBAL (relative to file start), so shards
-     * concatenate without rewriting. Returns a plain object:
+     * Byte offsets returned are GLOBAL (relative to file start), so the
+     * `ids`/`starts`/`lengths`/`classes` columns concatenate without
+     * rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+     * stitch remaps them. Returns a plain object:
      *   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
      *      classes: Uint8Array, handoff: number,
-     *      oversizedIdStarts: Uint32Array }`
-     * where `classes` is the parallel per-record prepass class byte
+     *      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
+     *      typeIndices?: Uint16Array, typeStrings?: string[] }`
+     * where `typeIndices` / `typeStrings` carry scan-time interned STEP type
+     * names, present only when `with_types` is `true` (the out-of-core sparse
+     * pre-pass needs them; the whole-file sharded load does not pay for them)
+     * and omitted if a shard exceeds 65,536 distinct keywords, `classes`
+     * is the parallel per-record prepass class byte
      * (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
      * type-candidate flags) the host filters on to rebuild pre-pass span
      * lists, and `handoff` is the global start of the first entity at/after
@@ -1348,7 +1383,7 @@ export class IfcAPI {
      * what makes the number attributable to a record the stitch retained
      * (#3430).
      */
-    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number): any;
+    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number, with_types?: boolean | null): any;
     /**
      * Fast geometry-only entity scanning
      * Scans only entities that have geometry, skipping 99% of non-geometry entities
@@ -1425,10 +1460,15 @@ export class IfcAPI {
      */
     setGlobalInstancePlan(source_ids: Uint32Array | number[], counts: Uint32Array | number[]): void;
     /**
-     * Plan content keys in the streaming pre-pass of THIS instance: hash every
-     * job's geometry items before the first dispatch, emit a
-     * `global-key-plan` event and each job's `planIndex` with its chunk.
-     * Off by default; off leaves the pre-pass events unchanged.
+     * Plan content keys in the streaming pre-pass of THIS instance: emit a
+     * `global-key-plan` event before the first dispatch (the first wave's
+     * counts), each job's `planIndex` with its chunk, and a closing
+     * `global-key-plan-complete` event with the final counts. The jobs are hashed
+     * in doubling stages, so the first wave dispatches before the rest is
+     * hashed. A model with more than 200,000 occurrence jobs is not planned:
+     * its jobs are emitted as with key planning off, and its `prepass-columns`
+     * event carries `globalPlanSkipped: "job-cap"`. Off by default; off leaves
+     * the pre-pass events unchanged.
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
@@ -1629,6 +1669,15 @@ export class IfcAPI {
      * Ids the file does not hold, so the walk stops asking for them.
      */
     sparseMarkAbsent(ids: Uint32Array | number[]): void;
+    /**
+     * Unified sparse-arena pre-pass dispatcher (packed length-prefixed `u32`
+     * slices + `f64` scalars) to keep JS/WASM FFI glue minimal:
+     * - `stage = 0`: expand STEP attribute refs (`[ids, attrIndices]`) -> `Uint32Array`
+     * - `stage = 1`: meta & sparse facts (`[header(7), rtcCandidates, closureRoots, recordRoots, colourMaps, textureMaps]`)
+     * - `stage = 2`: styles & columns (`[flags(1), styled, colourMaps, matDefs, relMats, voids, fills, aggs, defByType, mappedItems]`, `[planeAngle]`)
+     * - `stage = 3`: orphan type jobs (`[typeCandidates, refRepmaps, instantiatedTypes]`, `[unitScale, planeAngle]`)
+     */
+    sparsePrepass(stage: number, packed_u32: Uint32Array | number[], scalars_f64: Float64Array | number[]): any;
     /**
      * Drop every installed record but the preamble (the host's byte budget).
      * Mesh caches survive: they are keyed by entity id, not by arena offset.
@@ -1848,34 +1897,14 @@ export class MeshCollection {
     readonly totalVertices: number;
 }
 
-/**
- * Individual mesh data with express ID and color (matches MeshData interface)
- *
- * `Clone` is derived so the three sites that used to enumerate all 21 fields
- * by hand -- `get`, `takeMesh` and `MeshCollection`'s own `Clone` -- reduce to
- * `.cloned()`, `mem::take` and `.clone()`. Adding a field to #3199 meant
- * editing three literals in lockstep; the allowlist row for this file records
- * exactly that cost.
- *
- * To be precise about what this does and does not buy, because the obvious
- * claim is wrong: an exhaustive struct literal that OMITS a field is a compile
- * error, so those literals were never silently lossy. What they were is three
- * places to edit for one field, and `..Default::default()` is the shortcut a
- * hurried author reaches for when the compiler complains -- which WOULD be
- * silently lossy. `Default` is what makes `takeMesh` a one-liner, so the rule
- * is: TWO literals remain, `new` and `Default` below (both spelled
- * `Self { .. }`, which is why a grep for `MeshDataJs {` finds neither). Both
- * must stay exhaustive AND must agree on every field `new` does not take as an
- * argument. The compiler catches an omitted field in either; it cannot catch
- * the two DISAGREEING, which is the failure the pair exists to prevent, so
- * `default_agrees_with_new_on_the_fields_new_does_not_take` covers that.
- * Never spread `Default` into `new` -- `new` is the only place a field's
- * initial value is decided, so a field defaulted there is inert everywhere.
- */
 export class MeshDataJs {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Model-local representation item that supplied the winning style.
+     */
+    readonly appearanceStyleId: number | undefined;
     /**
      * Get color as [r, g, b, a] array
      */
@@ -2377,8 +2406,9 @@ export class SymbolicCircle {
  * rings (holes). Both rings are stored flat in `points` so the JS side can
  * view the buffer as one Float32Array. The optional `hatch_*` fields encode
  * IfcFillAreaStyleHatching (line spacing, primary/secondary angles, line
- * width) when the IfcStyledItem chain resolves to a hatching style; absent
- * styles render as a solid fill.
+ * width) when the IfcStyledItem chain resolves to a hatching style.
+ * `has_solid` marks an authored flat colour; a fill with neither flag has no
+ * style (outline only for a drawing; the overlay paints the default colour).
  *
  * `holes_offsets` is an inclusive-prefix array describing where each hole
  * begins. The outer ring is implicitly at `points[0..holes_offsets[0]]`
@@ -2389,13 +2419,28 @@ export class SymbolicFillArea {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    readonly backgroundA: number;
+    readonly backgroundB: number;
+    readonly backgroundG: number;
+    readonly backgroundR: number;
     readonly expressId: number;
     readonly fillA: number;
     readonly fillB: number;
     readonly fillG: number;
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
+    /**
+     * True when a hatched fill also carries a background colour, painted
+     * under the lines (`backgroundR..backgroundA`).
+     */
+    readonly hasBackground: boolean;
     readonly hasHatching: boolean;
+    /**
+     * True when `fillR..fillA` is an authored solid colour; false for a
+     * hatched fill (the colour is then the line colour) and for an unstyled
+     * one (the colour is only a default).
+     */
+    readonly hasSolid: boolean;
     readonly hatchAngleSecondary: number;
     readonly hatchAngle: number;
     readonly hatchLineWidth: number;
@@ -2801,6 +2846,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_alignmentaxisjs_free: (a: number, b: number) => void;
+    readonly __wbg_clashchunkworker_free: (a: number, b: number) => void;
     readonly __wbg_clashintersectionsolidjs_free: (a: number, b: number) => void;
     readonly __wbg_clashrunresult_free: (a: number, b: number) => void;
     readonly __wbg_clashsession_free: (a: number, b: number) => void;
@@ -2834,6 +2880,12 @@ export interface InitOutput {
     readonly alignmentaxisjs_geometricHorizontalLengthMeters: (a: number) => number;
     readonly alignmentaxisjs_new: (a: number, b: number, c: number, d: number) => void;
     readonly clashIntersectionSolid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly clashchunkworker_broadNextPage: (a: number, b: number, c: number) => void;
+    readonly clashchunkworker_new: (a: number) => number;
+    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly clashchunkworker_runChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
+    readonly clashchunkworker_takeChunkFloats: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_degenerateReason: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_indices: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_isSolid: (a: number) => number;
@@ -2900,7 +2952,7 @@ export interface InitOutput {
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
-    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_exportGlbNamedByGlobalId: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly ifcapi_exportHbjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportHbjsonWithStats: (a: number, b: number, c: number, d: number, e: number) => any;
@@ -2959,7 +3011,7 @@ export interface InitOutput {
     readonly ifcapi_resolveStyledItemsShardFromSource: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => any;
-    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_segmentScanPoints: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -2987,6 +3039,7 @@ export interface InitOutput {
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
+    readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_sparseReset: (a: number) => void;
     readonly ifcapi_sparseSetInverseEdges: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseStats: (a: number, b: number) => void;
@@ -3022,6 +3075,7 @@ export interface InitOutput {
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
+    readonly meshdatajs_appearanceStyleId: (a: number) => number;
     readonly meshdatajs_color: (a: number, b: number) => void;
     readonly meshdatajs_expressId: (a: number) => number;
     readonly meshdatajs_geometryClass: (a: number) => number;
@@ -3125,13 +3179,19 @@ export interface InitOutput {
     readonly symboliccircle_repIdentifier: (a: number, b: number) => void;
     readonly symboliccircle_startAngle: (a: number) => number;
     readonly symboliccircle_worldY: (a: number) => number;
+    readonly symbolicfillarea_backgroundA: (a: number) => number;
+    readonly symbolicfillarea_backgroundB: (a: number) => number;
+    readonly symbolicfillarea_backgroundG: (a: number) => number;
+    readonly symbolicfillarea_backgroundR: (a: number) => number;
     readonly symbolicfillarea_expressId: (a: number) => number;
     readonly symbolicfillarea_fillA: (a: number) => number;
     readonly symbolicfillarea_fillB: (a: number) => number;
     readonly symbolicfillarea_fillG: (a: number) => number;
     readonly symbolicfillarea_fillR: (a: number) => number;
     readonly symbolicfillarea_geometryItemId: (a: number) => number;
+    readonly symbolicfillarea_hasBackground: (a: number) => number;
     readonly symbolicfillarea_hasHatching: (a: number) => number;
+    readonly symbolicfillarea_hasSolid: (a: number) => number;
     readonly symbolicfillarea_hatchAngle: (a: number) => number;
     readonly symbolicfillarea_hatchAngleSecondary: (a: number) => number;
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;

@@ -26,7 +26,7 @@
 import type { StoreApi } from 'zustand';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { serializeEntitySubgraph } from '@ifc-lite/export';
-import { hostsOtherEntities } from '@ifc-lite/renderer';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import type { MeshData } from '@ifc-lite/geometry';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
 import type { ViewerState } from '@/store';
@@ -48,7 +48,7 @@ type Get = () => ViewerState;
 export type RemeshRefusal = 'noSource' | 'noFrame' | 'colourMerged' | 'unreadable' | 'alignment';
 export interface RemeshTimings { walk: number; styles: number; worker: number; prepass: number; produce: number; frame: number; total: number }
 export type RemeshOutcome =
-  | { status: 'applied'; globalIds: number[]; csgFailures: number; ms: RemeshTimings }
+  | { status: 'applied'; globalIds: number[]; producedGlobalIds: number[]; csgFailures: number; ms: RemeshTimings }
   | { status: 'stale' }
   | { status: 'refused'; reason: RemeshRefusal }
   | { status: 'failed'; message: string };
@@ -130,7 +130,7 @@ function clientFor(config: RemeshConfig): RemeshClientLike | Promise<RemeshClien
 }
 
 async function startClient(config: RemeshConfig): Promise<RemeshClientLike> {
-  let current = client ? await client.catch(() => null) : null;
+  let current = client ? await client.catch(() => /* swallow-ok: failed prior start triggers fresh client below */ null) : null;
   if (!current?.alive) {
     const started = factory(config);
     client = started;
@@ -349,10 +349,12 @@ async function remeshHeld(
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes);
     }
     for (const key of noticed) if (key.startsWith(`${modelId}:`)) noticed.delete(key);
+    const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
     const end = performance.now();
     return {
       status: 'applied',
       globalIds: [...globalIds],
+      producedGlobalIds,
       csgFailures: result.csgFailures,
       ms: {
         walk: walked - start, styles: styled - walked, worker: meshed - styled,

@@ -21,6 +21,7 @@ mod appearance_calibration;
 mod bool2d;
 #[cfg(feature = "clash")] mod clash;
 #[cfg(feature = "clash")] mod clash_solid;
+#[cfg(feature = "clash")] mod clash_worker;
 mod csg_console;
 mod csg_diagnostics;
 mod diagnose;

@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -44,9 +45,11 @@ const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 const files = realTestFiles();
 
 test('live CI has concurrency-2 timings for at least 95% of viewer test files (#10279)', () => {
-  const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file));
-  assert.ok(measured.length >= Math.ceil(files.length * 0.95),
-    `${measured.length}/${files.length} current files have concurrency-2 timings; refresh with ` +
+  const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file)).length;
+  const required = Math.ceil(files.length * 0.95);
+  assert.ok(files.length >= MIN_VIEWER_FILES, `expected the real viewer suite, got ${files.length} files`);
+  assert.ok(measured >= required,
+    `${measured}/${files.length} current files have concurrency-2 timings; need ${required}. Refresh with ` +
     'node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> from a green full run with all timing artifacts');
 });
 
@@ -206,7 +209,7 @@ test('CLI: refuses an out-of-range shard and an empty selection instead of print
   }
   const empty = cli('', {});
   assert.equal(empty.status, 1);
-  assert.match(empty.stderr, /selected no test files/);
+  assert.match(empty.stderr, /selected no test files/); // @source-text-assertion-ok subject is the spawned CLI's stderr, not a source file
 });
 
 test('a malformed manifest is refused, naming the problem', () => {
@@ -245,4 +248,52 @@ test('attribution: titles map to files in order, a lingering process is charged 
   assert.equal(Object.values(s).reduce((x, y) => x + y, 0), res.wall);
   assert.equal(res.wall, 47);
   assert.ok(declaredTitles(sources[0]).some((d) => d instanceof RegExp && d.test('alpha 7 two')));
+});
+
+// ------------------------------------ VIEWER_TEST_CONCURRENCY in the gate
+
+test("apps/viewer's test script bounds VIEWER_TEST_CONCURRENCY: only 2 changes anything", (t) => {
+  // apps/viewer's real `test` script, with `tsx` replaced by a stub that prints its argv.
+  const stubDir = mkdtempSync(join(tmpdir(), 'viewer-concurrency-'));
+  t.after(() => rmSync(stubDir, { recursive: true, force: true }));
+  writeFileSync(join(stubDir, 'tsx'), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+  chmodSync(join(stubDir, 'tsx'), 0o755);
+  const script = JSON.parse(readFileSync(join(VIEWER, 'package.json'), 'utf8')).scripts.test;
+  const { VIEWER_TEST_CONCURRENCY: _drop, ...baseEnv } = process.env;
+  const concurrencyArgs = (extraEnv) => {
+    const r = spawnSync('sh', ['-c', script], {
+      cwd: VIEWER,
+      encoding: 'utf8',
+      env: { ...baseEnv, PATH: `${stubDir}:${baseEnv.PATH}`, TEST_SHARDS: '', TEST_SHARD: '', TEST_PATTERN: '', ...extraEnv },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.split('\n').filter((a) => a.startsWith('--test-concurrency=')); // @source-text-assertion-ok filters the argv a stub tsx received, not a source file
+  };
+  // 4 is what raced #3060's fixture; 3 is unmeasured. Both stay at 1.
+  for (const [v, want] of [[undefined, '1'], ['', '1'], ['1', '1'], ['2', '2'], ['3', '1'], ['4', '1'], ['5', '1'], ['8', '1'], [' 2', '1'], ['2 ', '1'], ['two', '1'], ['0', '1'], ['-1', '1'], ['2;rm', '1']]) {
+    const env = v === undefined ? {} : { VIEWER_TEST_CONCURRENCY: v };
+    assert.deepEqual(concurrencyArgs(env), [`--test-concurrency=${want}`], JSON.stringify(v));
+  }
+});
+
+test('the viewer gate uses the concurrency variable and the same duration-packed shards for tests and retries', async () => {
+  const { parse } = await import('yaml');
+  const viewerJob = parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8')).jobs['viewer-tests'];
+  const env = viewerJob.steps.find((s) => s.id === 'viewer_tests').env;
+  // GitHub Actions expressions, compared as written.
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(env.VIEWER_TEST_CONCURRENCY, '${{ vars.VIEWER_TEST_CONCURRENCY }}');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(viewerJob['timeout-minutes'], "${{ vars.VIEWER_TEST_CONCURRENCY == '2' && 25 || 35 }}");
+  const { shards } = manifest;
+  assert.deepEqual(viewerJob.strategy.matrix.shard, Array.from({ length: shards }, (_, shard) => shard));
+  const retryEnv = viewerJob.steps.find((s) => s.id === 'viewer_retry').env;
+  assert.equal(env.TEST_SHARDS, String(shards));
+  assert.equal(retryEnv.TEST_SHARDS, env.TEST_SHARDS);
+  assert.equal(retryEnv.TEST_SHARD, env.TEST_SHARD);
+  assert.equal(retryEnv.VIEWER_TEST_CONCURRENCY, env.VIEWER_TEST_CONCURRENCY);
+  // upload-artifact refuses a name two matrix shards share.
+  const artifact = viewerJob.steps.find((s) => s.name === 'Upload the retry record');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(artifact.with.name, 'shard-retry-viewer-${{ matrix.shard }}');
 });

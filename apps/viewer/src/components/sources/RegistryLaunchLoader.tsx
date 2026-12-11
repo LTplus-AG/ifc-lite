@@ -5,11 +5,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useViewerStore } from '@/store';
-import { sanitizeFilename } from '@/lib/export/download';
+import { buildExportFilename, sanitizeFilename, stripExtension } from '@/lib/export/download';
 import { RegistryError } from '@/lib/registry/protocol';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 /** Digest-verified IFC data enters the same load path as every other model. */
 export function RegistryLaunchLoader() {
   const { t } = useTranslation(), { loadFile } = useIfcLoader();
@@ -22,6 +23,7 @@ export function RegistryLaunchLoader() {
       if (disposed) return;
       setBusy(true); setError('');
       void (async () => {
+        void ensureBuiltInSourceProviders().catch((cause: unknown) => console.warn('[sources] Failed to load built-in providers for registry handoff:', cause));
         const { handoff, sourceSession } = useHandoffWorkspace.getState();
         if (!handoff || !sourceSession) throw new RegistryError('Open the selected version again to authorize access.');
         const { pullHandoff } = await import('@/lib/registry/handoff-client');
@@ -29,7 +31,11 @@ export function RegistryLaunchLoader() {
         const received = await pullHandoff(handoff.source, sourceSession, controller.signal);
         controller.signal.throwIfAborted();
         const modelId = crypto.randomUUID();
-        await loader.current(new File([received.bytes], sanitizeFilename(received.filename, { fallback: 'model.ifc' }), { type: 'application/x-step' }), { kind: 'primary', modelId });
+        // A verified IFC layer can have a generic STEP filename or a misleading title.
+        const filename = handoff.source.layer === undefined
+          ? sanitizeFilename(received.filename, { fallback: 'model.ifc' })
+          : buildExportFilename(stripExtension(received.filename) || 'model', 'ifc');
+        await loader.current(new File([received.bytes], filename, { type: 'application/x-step' }), { kind: 'primary', modelId });
         controller.signal.throwIfAborted();
         const state = useViewerStore.getState(), loaded = state.models.get(modelId);
         if (state.error || loaded?.loadError || loaded?.loadState !== 'complete' || !loaded.ifcDataStore || state.activeModelId !== modelId) throw new RegistryError(loaded?.loadError || state.error || 'The selected model could not be opened.');

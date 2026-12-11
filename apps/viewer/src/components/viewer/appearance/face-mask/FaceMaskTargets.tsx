@@ -24,7 +24,7 @@ function FaceMaskRow({ target, editing, disabled, onEdit, onClear }: { target: F
         : t('appearance.faceMask.allSelectedSummary', { total: formatLocaleNumber(locale, target.triangleCount) })}
     </output>
     {selected > 0 && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onClear}>{t('appearance.faceMask.allFaces')}</Button>}
-    <Button type="button" size="sm" variant={editing ? 'secondary' : 'outline'} aria-pressed={editing} disabled={disabled} onClick={onEdit}>{editing ? t('appearance.faceMask.done') : t('appearance.faceMask.selectFaces')}</Button>
+    <Button type="button" size="sm" variant={editing ? 'secondary' : 'outline'} aria-pressed={editing} disabled={disabled} onClick={onEdit}>{editing ? t('common.done') : t('appearance.faceMask.selectFaces')}</Button>
   </li>;
 }
 

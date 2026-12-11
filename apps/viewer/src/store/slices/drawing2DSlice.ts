@@ -16,8 +16,8 @@ import { createDxfUnderlayActions } from './drawing2DSlice.dxfActions';
 import { createDimension2DActions, getDefaultDimension2DState, moveDimension2D, type Dimension2DActions, type Dimension2DState } from './drawing2DDimensions';
 export type { Dimension2D, Dimension2DOrientation } from './drawing2DDimensions';
 import { validateDrawingDisplayOptions } from '@/lib/drawing/projection-depth';
-import { DEFAULT_SCAN_SECTION_THICKNESS } from '@/hooks/scanSectionMath';
-import { DEFAULT_SCAN_OUTLINE_MAX_GAP } from '@/lib/scan-outline/scan-outline';
+import { DEFAULT_SCAN_SECTION_THICKNESS } from '@/hooks/scanSectionDefaults';
+import { DEFAULT_SCAN_OUTLINE_MAX_GAP } from '@/lib/scan-outline/scan-outline-defaults';
 import { isDegenerateMeasurement, isDegenerateArea, isDegenerateCloud } from './drawing2DDegenerateGuards';
 
 export type Drawing2DStatus = 'idle' | 'generating' | 'ready' | 'error';

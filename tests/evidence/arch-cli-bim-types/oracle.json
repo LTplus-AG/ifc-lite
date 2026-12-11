@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove support for object entries so the first material name is lost when the IFC SDK returns a material list.",
+  "key": "packages/cli/src/commands/cli-bim-types.ts",
+  "mutation": "tests/evidence/arch-cli-bim-types/material-name.oracle.patch",
+  "test": "packages/cli/src/commands/cli-bim-types.test.ts"
+}

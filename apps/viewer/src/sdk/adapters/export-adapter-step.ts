@@ -7,6 +7,8 @@ import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../../lib/appearance/serialization.js';
 import { packagePortableIfc } from '../../lib/export/portable-ifc.js';
 import { resolveExportVisibility } from '../../store/exportVisibility.js';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '../../store/unboundedStreaming.js';
+import { resolve as t } from '../../i18n/registry.js';
 import type { StoreApi } from './types.js';
 import { getDefaultModelId, getModelForRef } from './model-compat.js';
 import { getMutationViewForModel } from './mutation-view.js';
@@ -89,6 +91,9 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: all entity references must belong to the same model');
     }
     const state = store.getState();
+    if (hasUnboundedStreamingModel(state.models)) {
+      throw new Error(`export.ifc: ${t(UNBOUNDED_READ_ONLY_REASON)}`);
+    }
     const modelId = refs ? refs[0].modelId : getDefaultModelId(state);
     if (!modelId) throw new Error('export.ifc: no model is loaded');
     const model = getModelForRef(state, modelId);
@@ -158,6 +163,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,
       scheduleSourceModelId: state.scheduleSourceModelId ?? null,
+      loadedModelCount: state.models?.size,
     });
     return packagePortableIfc(modelId, spliced.content, serialized.resources).content;
   };

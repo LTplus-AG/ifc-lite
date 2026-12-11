@@ -26,7 +26,7 @@ import type { GeometryResult, PointCloudAsset } from '@ifc-lite/geometry';
 import type { FederatedModel, SectionPlane } from '@/store/types';
 import { customPlaneCenter, useViewerStore } from '@/store';
 import { getPointCloudScanSample } from './ingest/pointCloudScanCache.js';
-import { getGlobalRenderer } from './useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import type { ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
@@ -241,19 +241,13 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
     [modelsKey, legacyPointClouds, alignmentEnabled],
   );
 
+  if (!enabled && selection !== EMPTY_SELECTION) setSelection(EMPTY_SELECTION);
+  if ((!enabled || !outlineEnabled) && outline !== null) setOutline(null);
+  if (!outlineEnabled && outlineFailed) setOutlineFailed(false);
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     const generation = ++generationRef.current;
-
-    if (!enabled) {
-      setSelection(EMPTY_SELECTION);
-      setOutline(null);
-      return;
-    }
-    if (!outlineEnabled) {
-      setOutline(null);
-      setOutlineFailed(false);
-    }
+    if (!enabled) return;
 
     timerRef.current = setTimeout(() => {
       const { sources, plane, merged } = prepareNativeScanBand({ ...params, maxRendered });
@@ -325,5 +319,3 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
     [selection, hasPointCloud, outline, outlineFailed],
   );
 }
-
-export default useScanSectionLayer;

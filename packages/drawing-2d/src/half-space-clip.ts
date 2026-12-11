@@ -132,7 +132,7 @@ export function clipMeshToHalfSpace(
   const localOffset = worldOffset - (ox * nx + oy * ny + oz * nz);
 
   const vertexCount = Math.floor(positions.length / 3);
-  const planeEps = planeEpsilonFor(positions, vertexCount);
+  const planeEps = planeEpsilonFor(positions, vertexCount, nx, ny, nz);
 
   const outPositions: number[] = [];
   const outNormals: number[] = [];
@@ -276,21 +276,39 @@ export function clipMeshesToHalfSpace(
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Plane-coincidence tolerance sized to the mesh's own LOCAL coordinate
- * magnitude times the f32 ULP term (`2⁻²²`) used elsewhere in this repo.
- * Measuring it on local (not world) coordinates matters for the same reason
- * `CutSegment.localMaxCoord` does (#2622): f32 quantisation happens in the
- * local frame, so a small element at a large `origin` must not inherit a
- * tolerance scaled to its distance from the model origin.
+ * Plane-coincidence tolerance: the float32 noise (`2⁻²²` of a coordinate, the
+ * ULP term used elsewhere in this repo) of the signed distance `dot(p, n)`,
+ * which reads each coordinate weighted by its normal component, so the noise
+ * floor is `Σ |nᵢ| · max|pᵢ|` over the mesh, not the largest coordinate on any
+ * axis. On an axis plane that is the noise of the one coordinate along the
+ * normal: a mesh stored at x = 500000 keeps a tight tolerance against a plan,
+ * where the largest-coordinate form gave it 0.12 m and kept whole triangles
+ * lying 5 cm beyond the plane. Measured on LOCAL (not world) coordinates for
+ * the same reason `CutSegment.localMaxCoord` is (#2622): f32 quantisation
+ * happens in the local frame, so a small element at a large `origin` must not
+ * inherit a tolerance scaled to its distance from the model origin.
  */
-function planeEpsilonFor(positions: Float32Array, vertexCount: number): number {
-  let maxAbs = 0;
+function planeEpsilonFor(
+  positions: Float32Array,
+  vertexCount: number,
+  nx: number,
+  ny: number,
+  nz: number,
+): number {
+  let maxX = 0;
+  let maxY = 0;
+  let maxZ = 0;
   const limit = vertexCount * 3;
-  for (let i = 0; i < limit; i++) {
-    const a = Math.abs(positions[i]);
-    if (a > maxAbs) maxAbs = a;
+  for (let i = 0; i < limit; i += 3) {
+    const x = Math.abs(positions[i]);
+    const y = Math.abs(positions[i + 1]);
+    const z = Math.abs(positions[i + 2]);
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
   }
-  return Math.max(1e-9, maxAbs * 2 ** -22);
+  const reach = Math.abs(nx) * maxX + Math.abs(ny) * maxY + Math.abs(nz) * maxZ;
+  return Math.max(1e-9, reach * 2 ** -22);
 }
 
 function lerpVertex(a: ClipVertex, b: ClipVertex, s: number): ClipVertex {

@@ -191,7 +191,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
               <div className="grid grid-cols-3 gap-2">
                 <StrategyChoice
                   icon={<Layers className="h-4 w-4" />}
-                  label={t('schedule.generateDialog.strategyStorey')}
+                  label={t('common.storey')}
                   description={t('schedule.generateDialog.strategyStoreyDescription')}
                   active={options.strategy === 'IfcBuildingStorey'}
                   disabled={!hasSpatial}
@@ -207,7 +207,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 />
                 <StrategyChoice
                   icon={<Ruler className="h-4 w-4" />}
-                  label={t('schedule.generateDialog.strategyHeight')}
+                  label={t('common.height')}
                   description={t('schedule.generateDialog.strategyHeightDescription')}
                   active={options.strategy === 'IfcElement'}
                   disabled={!hasGeometry}
@@ -239,7 +239,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 <Input
                   id="gen-start"
                   type="datetime-local"
-                  value={options.startDate.slice(0, 16)}
+                  value={options.startDate.replace(/:\d{2}$/, '')}
                   onChange={(e) => {
                     const v = e.target.value;
                     handleChange('startDate', v ? `${v}:00` : DEFAULT_OPTIONS.startDate);
@@ -325,7 +325,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 </div>
               ) : (
                 <p className="text-muted-foreground">
-                  {t('schedule.generateDialog.noGroupsMatch')}
+                  {t(preview?.datesOutOfRange ? 'schedule.generateDialog.datesOutOfRange' : 'schedule.generateDialog.noGroupsMatch')}
                 </p>
               )}
             </div>
@@ -333,7 +333,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
         )}
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('schedule.generateDialog.cancel')}</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
           <Button onClick={handleGenerate} disabled={!canSubmit}>
             {submitting ? <Spinner size="md" className="mr-2" /> : <CalendarPlus className="h-4 w-4 mr-2" />}
             {t('schedule.generateDialog.title')}

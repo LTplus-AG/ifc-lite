@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Save, Sparkles } from 'lucide-react';
+import { Save, SwatchBook } from 'lucide-react';
 import type { CapturedEntityScope } from '@ifc-lite/rules';
 import type { Lens, AutoColorSpec, DiscoveredLensData } from '@/store/slices/lensSlice';
 import { AUTO_COLOR_SOURCES, ENTITY_ATTRIBUTE_NAMES } from '@/store/slices/lensSlice';
@@ -99,15 +99,15 @@ export function AutoColorEditor({
     && (!needsPset || psetName.trim().length > 0)
     && (!needsPropertyName || propertyName.trim().length > 0);
 
-  const selectClass = 'text-xs px-1.5 py-1 bg-white border border-zinc-300 dark:border-zinc-600 text-zinc-900 dark:text-zinc-100 rounded-sm';
+  const selectClass = 'text-xs px-1.5 py-1 bg-background border border-input text-foreground rounded-sm';
 
   return (
-    <div className="border-2 border-primary bg-white rounded-sm">
+    <div className="border-2 border-primary bg-card rounded-sm">
       <div className="px-3 pt-3 pb-2">
         <input
           type="text" value={name} aria-label={t('lensPanel.autoColor.namePlaceholder')}
           onChange={(e) => setName(e.target.value)} placeholder={t('lensPanel.autoColor.namePlaceholder')}
-          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-zinc-50 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 text-zinc-900 dark:text-zinc-100 rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-muted border border-input text-foreground rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-muted-foreground"
           // The newly opened color-rule editor places keyboard focus on its name.
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
@@ -116,14 +116,14 @@ export function AutoColorEditor({
 
       <CapturedScopeControl scope={capturedScope} onChange={setCapturedScope} />
 
-      <div className="border-t border-zinc-200 dark:border-zinc-700 px-3 py-2 space-y-2 bg-zinc-50/50 dark:bg-zinc-800/50">
-        <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
-          <Sparkles className="h-3 w-3" />
+      <div className="border-t border-border px-3 py-2 space-y-2 bg-muted/50">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <SwatchBook className="h-3 w-3" aria-hidden="true" />
           <span>{t('lensPanel.autoColor.byDistinctValues')}</span>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <label className="text-2xs uppercase tracking-wider text-zinc-500 w-[50px]">{t('lensPanel.autoColor.sourceLabel')}</label>
+          <label className="text-2xs uppercase tracking-wider text-muted-foreground w-12">{t('lensPanel.autoColor.sourceLabel')}</label>
           <select
             value={source} aria-label={t('lensPanel.autoColor.sourceLabel')}
             onChange={(e) => {
@@ -145,7 +145,7 @@ export function AutoColorEditor({
 
         {needsPset && (
           <div className="flex items-center gap-1.5">
-            <label className="text-2xs uppercase tracking-wider text-zinc-500 w-[50px]">
+            <label className="text-2xs uppercase tracking-wider text-muted-foreground w-12">
               {source === 'property' ? t('lensPanel.autoColor.psetLabel') : source === 'classification' ? t('lensPanel.autoColor.systemLabel') : t('lensPanel.autoColor.qsetLabel')}
             </label>
             <SearchableSelect
@@ -160,7 +160,7 @@ export function AutoColorEditor({
 
         {needsPropertyName && (
           <div className="flex items-center gap-1.5">
-            <label className="text-2xs uppercase tracking-wider text-zinc-500 w-[50px]">{t('lensPanel.autoColor.nameLabel')}</label>
+            <label className="text-2xs uppercase tracking-wider text-muted-foreground w-12">{t('lensPanel.autoColor.nameLabel')}</label>
             {source === 'attribute' ? (
               <select
                 value={propertyName} aria-label={t('lensPanel.autoColor.nameLabel')}
@@ -184,7 +184,7 @@ export function AutoColorEditor({
 
         {source === 'classification' && (
           <label className="flex items-center justify-between gap-2 cursor-pointer pt-0.5">
-            <span className="text-2xs uppercase tracking-wider text-zinc-500">{t('lensPanel.autoColor.showUnclassified')}</span>
+            <span className="text-2xs uppercase tracking-wider text-muted-foreground">{t('lensPanel.autoColor.showUnclassified')}</span>
             <input
               type="checkbox"
               checked={includeUnclassified}
@@ -195,7 +195,7 @@ export function AutoColorEditor({
         )}
       </div>
 
-      <div className="flex gap-1.5 p-2 border-t border-zinc-200 dark:border-zinc-700">
+      <div className="flex gap-1.5 p-2 border-t border-border">
         <Button
           variant="default"
           size="sm"
@@ -204,7 +204,7 @@ export function AutoColorEditor({
           disabled={!canSave}
         >
           <Save className="h-3 w-3 mr-1" />
-          {t('lensPanel.editor.save')}
+          {t('common.save')}
         </Button>
         <Button
           variant="ghost"
@@ -212,7 +212,7 @@ export function AutoColorEditor({
           className="h-7 text-2xs uppercase tracking-wider rounded-sm"
           onClick={onCancel}
         >
-          {t('lensPanel.editor.cancel')}
+          {t('common.cancel')}
         </Button>
       </div>
     </div>

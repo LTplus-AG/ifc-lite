@@ -35,6 +35,7 @@ import { rerunClashRequest, rerunTooltip, runRequestOf } from '@/lib/clash/run-r
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ModelBadge } from './ModelBadge';
 import { ClashExportActions } from '@/components/viewer/clash/ClashExportActions';
 import { ClashSettingsDialog } from '@/components/viewer/ClashSettingsDialog';
@@ -279,8 +280,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   } = useClash();
   const rawResult = useViewerStore((s) => s.clashRawResult);
   // Clash runs on meshes; a retained model's are shape-only (#7955 M2), so no run control starts one.
-  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
-  const shapeOnlyReason = shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
+  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models)) || unboundedStreaming;
+  const shapeOnlyReason = unboundedStreaming ? t(UNBOUNDED_READ_ONLY_REASON) : shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
 
   // In-app BCF: create a topic from a clash without leaving the tool (#1279).
   const setBcfPanelVisible = useViewerStore((s) => s.setBcfPanelVisible);
@@ -897,7 +899,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                   type="button"
                   onClick={() => toggleStatusFilter(s)}
                   aria-pressed={on}
-                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'clashPanel.action.hide' : 'clashPanel.action.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
+                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
                     on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
@@ -918,7 +920,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               <div className="inline-flex rounded-md border border-border overflow-hidden">
                 {([
                   ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
-                  ['isolate', 'clashPanel.focusMode.isolateLabel', 'clashPanel.focusMode.isolateTooltip'],
+                  ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
                   ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
                 ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
                   <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}

@@ -34,6 +34,7 @@ export interface OpfsFastReopenHookParams {
   isResourceRetryLoad: boolean;
   isStale: () => boolean;
   trace: LoadTrace;
+  preflightReplacement: () => boolean | Promise<boolean>;
   beginLoad: (skipPickStart?: boolean) => void;
   setProgress: (p: { phase: string; percent: number } | null) => void;
   setGeometryResult: (g: GeometryResult | null) => void;
@@ -60,7 +61,7 @@ export type OpfsFastReopenHandler = (params: OpfsFastReopenHookParams) => Promis
 
 let handler: OpfsFastReopenHandler | null = null;
 
-export function registerOpfsFastReopen(fn: OpfsFastReopenHandler): void {
+export function registerOpfsFastReopen(fn: OpfsFastReopenHandler | null): void {
   handler = fn;
 }
 

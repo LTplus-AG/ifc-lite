@@ -31,6 +31,14 @@ export async function waitShell(page, timeoutMs) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
+export async function prepareOfflineReload(page, timeoutMs) {
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: timeoutMs });
+  // The optional tracer is not part of the app shell. Load it once under
+  // Service Worker control so the subsequent offline reload can measure it.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(globalThis.__IFC_LITE_LOAD_TRACE__), null, { timeout: timeoutMs });
+}
+
 export async function armObserver(page, { sampleEntityId = null } = {}) {
   return page.evaluate((targetId) => {
     const store = globalThis.__ifc_lite_viewer_store__;
@@ -175,7 +183,6 @@ export async function performPick(page, probeFraction, timeoutMs) {
     await page.evaluate(() => {
       globalThis.__reopenObs.selectedAt = null;
       globalThis.__reopenObs.selectedGlobalId = null;
-      globalThis.__reopenObs.pickClickAt = performance.now();
       globalThis.__ifc_lite_viewer_store__.getState().setSelectedEntityId(null);
     });
     await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
@@ -228,10 +235,7 @@ export async function readTimingsAndTrace(page) {
     const storeReadyMs = ms(obs.storeReadyAt);
     const propertyQueryMs = ms(obs.propertyQueryAt);
     const pickUnblockedMs = ms(obs.pickUnblockedAt);
-    const pickDoneAt = obs.pickUnblockedAt !== null && obs.pickClickAt !== null && obs.pickClickAt !== undefined && obs.selectedAt !== null
-      ? obs.pickUnblockedAt + Math.max(0, obs.selectedAt - obs.pickClickAt)
-      : obs.selectedAt;
-    const pickDoneMs = ms(pickDoneAt);
+    const pickDoneMs = ms(obs.selectedAt);
     const candidates = [firstFrameMs, storeReadyMs, propertyQueryMs, pickDoneMs].filter((v) => v !== null);
     const interactiveMs = candidates.length === 4 ? Math.max(...candidates) : null;
     const spans = (trace?.spans ?? []).filter((s) => s.end !== null).map((s) => ({

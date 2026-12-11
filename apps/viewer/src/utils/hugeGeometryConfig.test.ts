@@ -8,6 +8,7 @@ import { configureDrawStream, getDrawStreamConfig, HUGE_GEOMETRY_DRAW_STREAM } f
 import { configureGpuInstancing, isGpuInstancingEnabled } from './gpuInstancingConfig.js';
 import { activePerfFlags, recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { forgetAppliedRenderPaths, isHugeGeometryEnabled } from './hugeGeometryConfig.js';
+import { PERF_FLAGS } from '../lib/perf/flags.js';
 
 const g = globalThis as Record<string, unknown>;
 
@@ -45,19 +46,19 @@ describe('huge-geometry umbrella', () => {
   });
 });
 
-describe('PostHog ramp for GPU instancing under the umbrella', () => {
+describe('kill switch for GPU instancing under the umbrella', () => {
   const posthog = (values: Record<string, unknown>) => (key: string) => values[key];
 
-  it('turns the path on from its ramp when nothing else is set', () => {
-    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), true);
+  it('keeps the path off by default even when the retained PostHog binding has a value', () => {
+    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), false);
   });
 
-  it('keeps the path off when its ramp says false or has no value', () => {
+  it('keeps the path off when the retained PostHog binding is false or unset', () => {
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), false);
     assert.equal(isGpuInstancingEnabled(posthog({})), false);
   });
 
-  it('lets the umbrella beat a ramp that is off for this user', () => {
+  it('lets the umbrella turn on the path', () => {
     setSearch('?perf.huge=1');
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), true);
   });
@@ -107,4 +108,9 @@ describe('telemetry arms report what the renderer applied', () => {
     setSearch('?perf.huge=1&perf.gpuInstancing=maybe');
     assert.equal(isGpuInstancingEnabled(), true);
   });
+});
+
+it('retires the viewer raster HDR qualification flag (#13207)', () => {
+  const registeredIds: readonly string[] = PERF_FLAGS.map(({ id }) => id);
+  assert.equal(registeredIds.includes('rasterHdr'), false);
 });

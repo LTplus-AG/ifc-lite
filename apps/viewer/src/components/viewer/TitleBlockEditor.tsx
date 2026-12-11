@@ -26,8 +26,9 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useViewerStore } from '@/store';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { usePlacedTitleBlockFields } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
+import { useMountFocus } from '@/hooks/useMountFocus';
 import type { TitleBlockField } from '@ifc-lite/drawing-2d';
 
 interface TitleBlockEditorProps {
@@ -73,6 +74,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
   // Local state for new field form
   const [newFieldLabel, setNewFieldLabel] = useState('');
+  const newFieldFocusRef = useMountFocus<HTMLInputElement>();
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
 
   // Local state for new revision form
@@ -84,14 +86,14 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
   });
   const [showRevisionForm, setShowRevisionForm] = useState(false);
 
+  const placed = usePlacedTitleBlockFields(activeSheet); // what the sheet prints (#12572)
   // Group fields by category
   const fieldGroups = useMemo(() => {
     if (!activeSheet) return { standard: [], custom: [] };
     const standard: TitleBlockField[] = [];
     const custom: TitleBlockField[] = [];
-    const placed = titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor).fields;
     for (const [i, stored] of activeSheet.titleBlock.fields.entries()) {
-      const field = stored.editable ? stored : placed[i]; // a read-only Scale shows the sheet's own scale (#11581)
+      const field = stored.editable && !stored.autoPopulate ? stored : placed[i]; // a read-only Scale shows the sheet's own scale (#11581)
       if (STANDARD_FIELD_IDS.includes(field.id)) {
         standard.push(field);
       } else {
@@ -99,7 +101,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
       }
     }
     return { standard, custom };
-  }, [activeSheet]);
+  }, [activeSheet, placed]);
 
   // Handle field value change
   const handleFieldChange = useCallback((fieldId: string, value: string) => {
@@ -220,25 +222,21 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
             {showNewFieldForm && (
               <div className="flex gap-2 p-3 bg-muted/30 rounded-lg">
-                <Input aria-label={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
+                <Input ref={newFieldFocusRef} aria-label={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
                   value={newFieldLabel}
                   onChange={(e) => setNewFieldLabel(e.target.value)}
                   placeholder={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
                   className="h-8 flex-1"
-                  autoFocus
                 />
                 <Button size="sm" onClick={handleAddField} disabled={!newFieldLabel.trim()}>
-                  {t('sheetsPdf.titleBlock.addButton')}
+                  {t('common.add')}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    setShowNewFieldForm(false);
-                    setNewFieldLabel('');
-                  }}
+                  onClick={() => { setShowNewFieldForm(false); setNewFieldLabel(''); }}
                 >
-                  {t('sheetsPdf.titleBlock.cancel')}
+                  {t('common.cancel')}
                 </Button>
               </div>
             )}
@@ -294,7 +292,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                     size="sm"
                     onClick={() => setTitleBlockLogo(null)}
                   >
-                    {t('sheetsPdf.titleBlock.removeLogo')}
+                    {t('common.remove')}
                   </Button>
                 </div>
               ) : (
@@ -387,7 +385,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                       setNewRevision({ revision: '', date: new Date().toLocaleDateString(), description: '', author: '' });
                     }}
                   >
-                    {t('sheetsPdf.titleBlock.cancel')}
+                    {t('common.cancel')}
                   </Button>
                 </div>
               </div>
@@ -426,7 +424,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t('sheetsPdf.titleBlock.done')}
+            {t('common.done')}
           </Button>
         </DialogFooter>
       </DialogContent>

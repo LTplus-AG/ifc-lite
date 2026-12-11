@@ -1,0 +1,26 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "ifc-lite-ifcx-kernel"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ifcx-param Kernel over ifc-lite-geometry"
+keywords = ["ifc", "ifcx", "parametric", "bim", "geometry"]
+categories = ["graphics"]
+readme = "README.md"
+
+[dependencies]
+ifc-lite-geometry.workspace = true
+ifcx-param.workspace = true
+
+# The pins also run on wasm32 in Node (tests/kernel.rs), pinned as in ifc-lite-wasm.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+
+[lints]
+workspace = true

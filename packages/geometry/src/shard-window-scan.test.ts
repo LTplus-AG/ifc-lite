@@ -5,7 +5,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { scanShardWindowed, type ShardScanColumns } from './shard-window-scan.js';
+import * as shardWindow from './shard-window-scan.js';
+import type { ShardScanColumns } from './shard-window-scan.js';
+const { scanShardWindowed } = shardWindow;
 
 const enc = new TextEncoder();
 
@@ -51,6 +53,17 @@ describe('scanShardWindowed', () => {
     }
   });
 
+  it('refuses an EOF window whose scan reports a malformed record, and keeps a clean EOF window', () => {
+    const scans: number[] = [];
+    const tagged = (w: Uint8Array, s: number, e: number) => {
+      scans.push(w.length);
+      return { ...modelScan(w, s, e), malformedStarts: Uint32Array.of(s) };
+    };
+    expect(scanShardWindowed(file, 0, file.length, tagged, 1 << 20)).toBeNull();
+    expect(scans, 'EOF refuses at once: a larger margin cannot change the scan').toHaveLength(1);
+    expect(plain(scanShardWindowed(file, 0, file.length, modelScan, 1 << 20))).toEqual(plain(modelScan(file, 0, file.length)));
+  });
+
   it('copies only its range and margin when the handoff falls inside the window', () => {
     const sizes: number[] = [];
     const from = file.indexOf(0x23, 1); // `#2`: its shard starts one byte before it
@@ -93,6 +106,48 @@ describe('scanShardWindowed', () => {
     expect(sizes).toEqual([1 + 100 + 16, 1 + 100 + 128, 1 + 100 + 1024]);
     expect(Math.max(...sizes)).toBeLessThan(huge.length);
   });
+
+  it('isWindowScanComplete validates zero-record ranges and mergeSubWindowShards remaps type tables', () => {
+    const ws = enc.encode('   /* comment */  #9=A();');
+    const emptyShard: ShardScanColumns = {
+      ids: new Uint32Array(0),
+      starts: new Uint32Array(0),
+      lengths: new Uint32Array(0),
+      classes: new Uint8Array(0),
+      handoff: ws.indexOf(0x23),
+      oversizedIdStarts: new Uint32Array(0),
+    };
+    expect(shardWindow.isWindowScanComplete).toBeDefined();
+    expect(shardWindow.isWindowScanComplete(ws, emptyShard, 0)).toBe(true);
+    expect(shardWindow.isWindowScanComplete(ws, { ...emptyShard, handoff: 2 }, 5)).toBe(false);
+
+    expect(shardWindow.mergeSubWindowShards).toBeDefined();
+    const merged = shardWindow.mergeSubWindowShards([
+      {
+        ids: Uint32Array.from([1]),
+        starts: Uint32Array.from([0]),
+        lengths: Uint32Array.from([10]),
+        classes: Uint8Array.from([1]),
+        handoff: 10,
+        oversizedIdStarts: Uint32Array.from([5]),
+        typeIndices: Uint16Array.from([0]),
+        typeStrings: ['IFCWALL'],
+      },
+      {
+        ids: Uint32Array.from([2, 3]),
+        starts: Uint32Array.from([10, 20]),
+        lengths: Uint32Array.from([10, 10]),
+        classes: Uint8Array.from([1, 2]),
+        handoff: -1,
+        oversizedIdStarts: Uint32Array.from([15]),
+        typeIndices: Uint16Array.from([0, 1]),
+        typeStrings: ['IFCSLAB', 'IFCWALL'],
+      },
+    ], -1);
+    expect([...merged.ids]).toEqual([1, 2, 3]);
+    expect([...(merged.oversizedIdStarts ?? [])]).toEqual([5, 15]);
+    expect(Array.from(merged.typeIndices!, (i) => merged.typeStrings![i])).toEqual(['IFCWALL', 'IFCSLAB', 'IFCWALL']);
+  });
 });
 
 // Real wasm, never a mock. Skips when the runtime is not built (`bash scripts/build-wasm.sh`).
@@ -132,5 +187,31 @@ describe.skipIf(!existsSync(WASM))('scanShardWindowed over the real wasm scanner
         }
       }
     }
+  });
+});
+
+describe('isWindowScanComplete', () => {
+  it('refuses a window whose scan dropped a cut record, even when string text it re-hunted passes the gap check', () => {
+    const text = "#1=A();\n#2=B('#3=C();\n#5=E();',(";
+    const window = enc.encode(text);
+    const s3 = text.indexOf('#3='), s5 = text.indexOf('#5=');
+    const shard: ShardScanColumns = {
+      ids: Uint32Array.of(1, 3), starts: Uint32Array.of(0, s3), lengths: Uint32Array.of(7, 7),
+      classes: new Uint8Array(2), handoff: s5,
+    };
+    expect(shardWindow.isWindowScanComplete(window, shard, 0), 'the gap check alone is fooled').toBe(true);
+    shard.malformedStarts = Uint32Array.of(text.indexOf('#2='));
+    expect(shardWindow.isWindowScanComplete(window, shard, 0)).toBe(false);
+  });
+
+  it('carries malformed starts through rebasing and sub-window merging', () => {
+    const part = (id: number, start: number, malformed: number[]): ShardScanColumns => ({
+      ids: Uint32Array.of(id), starts: Uint32Array.of(start), lengths: Uint32Array.of(4), classes: new Uint8Array(1),
+      handoff: start + 4, malformedStarts: Uint32Array.from(malformed),
+    });
+    const rebased = shardWindow.rebaseShardColumns(part(1, 0, [2]), 100);
+    expect([...rebased.malformedStarts!]).toEqual([102]);
+    const merged = shardWindow.mergeSubWindowShards([part(1, 0, [1]), part(2, 4, []), part(3, 8, [9, 10])], 12);
+    expect([...merged.malformedStarts!]).toEqual([1, 9, 10]);
   });
 });

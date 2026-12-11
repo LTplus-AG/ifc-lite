@@ -7,7 +7,7 @@ import {
   BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
-  Ruler, Scan, Sparkles, TreeDeciduous, Users, Workflow,
+  Ruler, Scan, TreeDeciduous, Users, Workflow,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
@@ -106,11 +106,11 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:assistant', 'assistant', 'assistant analysis ai evidence discussion report saved conversations recipes project preferences placement generation language API keys classify all proposal review apply reviewed groups undo proposal IDS draft rules draft workflow from conversation', MessageSquare),
   rightCommand('panel:bcf', 'bcf', 'collaboration topics comments viewpoint BCF server connect review import export issues snapshots', MessageSquare, true),
   rightCommand('panel:ids', 'validation', 'ids validation information delivery specification check', ClipboardCheck, true),
-  rightCommand('panel:idsStudio', 'idsStudio', 'ids studio author edit write information delivery specification requirements facets', ClipboardPen),
+  rightCommand('panel:idsStudio', 'idsStudio', 'ids studio author edit write information delivery specification requirements facets', ClipboardPen, true),
   rightCommand('panel:influx', 'influx', 'influxdb time series iot sensor telemetry monitoring digital twin experimental', BarChart3),
   rightCommand('panel:clash', 'clash', 'collision interference clearance coordination clash matrix mep saved reports rules run results', Crosshair, true),
   rightCommand('panel:compare', 'compare', 'diff revision version change added deleted modified geometry data', GitCompareArrows, true),
-  rightCommand('panel:changes', 'changes', 'authored edits modifications properties history review', History),
+  rightCommand('panel:changes', 'changes', 'authored edits modifications properties history review', History, true),
   rightCommand('panel:model', 'model', 'model inspector author defaults wall type dimensions edit workspace', PencilLine),
   rightCommand('panel:review', 'review', 'review coordination cards findings clash validation comparison bcf linked records decisions workspace', ListChecks),
   rightCommand('panel:semantic', 'semantic', 'linked records semantic sparql json rdf dbl dpp passport profile validation identity configuration import profile export profile attach source text restore workspace save workspace projection mapping', Link2, true),
@@ -120,7 +120,7 @@ export const PANEL_SURFACE_COMMANDS = [
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',
     keywords: 'ai assistant script chat ask model API keys attachments apply code replace code run code repair script',
-    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: Sparkles,
+    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: MessageSquare,
     surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateBottomPanel) throw new Error('Cannot open chat without a panel host');

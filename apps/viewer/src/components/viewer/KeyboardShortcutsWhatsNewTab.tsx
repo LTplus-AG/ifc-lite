@@ -10,14 +10,14 @@
  * unchanged from before the split.
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import { ChevronDown, ChevronRight, Zap, Wrench, Plus } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 
 const TYPE_CONFIG = {
-  feature: { icon: Plus, className: 'text-emerald-500' },
-  fix: { icon: Wrench, className: 'text-amber-500' },
-  perf: { icon: Zap, className: 'text-blue-500' },
+  feature: { icon: Plus, className: 'text-foreground' },
+  fix: { icon: Wrench, className: 'text-foreground' },
+  perf: { icon: Zap, className: 'text-foreground' },
 } as const;
 
 function formatPkgName(name: string): string {
@@ -67,22 +67,17 @@ function buildTimeline(
     }));
 }
 
+// Hoist Vite `define` literals out of render: Vite injects a fresh literal
+// on every evaluation, which previously invalidated `useMemo` and triggered
+// synchronous `useChanged` state updates in a loop (React #301).
+const RELEASE_HISTORY = typeof __RELEASE_HISTORY__ !== 'undefined' ? __RELEASE_HISTORY__ : [];
+const VIEWER_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+const RELEASE_TIMELINE = buildTimeline(RELEASE_HISTORY, VIEWER_VERSION);
+
 export function WhatsNewTab() {
-  const { t } = useTranslation(); const packageChangelogs = __RELEASE_HISTORY__;
-  const viewerVersion = __APP_VERSION__;
-  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() => new Set());
-
-  const timeline = useMemo(
-    () => buildTimeline(packageChangelogs, viewerVersion),
-    [packageChangelogs, viewerVersion]
-  );
-
-  // Auto-expand the first version with actual changes
-  useEffect(() => {
-    if (timeline.length > 0 && expandedVersions.size === 0) {
-      setExpandedVersions(new Set([timeline[0].version]));
-    }
-  }, [timeline]);
+  const { t } = useTranslation();
+  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() =>
+    RELEASE_TIMELINE.length > 0 ? new Set([RELEASE_TIMELINE[0].version]) : new Set());
 
   const toggleVersion = useCallback((version: string) => {
     setExpandedVersions((prev) => {
@@ -93,7 +88,7 @@ export function WhatsNewTab() {
     });
   }, []);
 
-  if (timeline.length === 0) {
+  if (RELEASE_TIMELINE.length === 0) {
     return (
       <div className="text-center py-8 text-sm text-muted-foreground">
         {t('keyboardShortcuts.whatsNew.empty')}
@@ -110,13 +105,13 @@ export function WhatsNewTab() {
       {/* Wraps: the hint takes its own line when both do not fit (#8802). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-b border-border/60 pb-2 mb-1">
         <span className="text-sm font-semibold">
-          {t('keyboardShortcuts.whatsNew.currentVersion', { version: viewerVersion })}
+          {t('keyboardShortcuts.whatsNew.currentVersion', { version: VIEWER_VERSION })}
         </span>
         <span className="text-2xs text-muted-foreground">
           {t('keyboardShortcuts.whatsNew.perPackageHint')}
         </span>
       </div>
-      {timeline.map((release) => {
+      {RELEASE_TIMELINE.map((release) => {
         const isExpanded = expandedVersions.has(release.version);
         const totalHighlights = release.entries.reduce((s, e) => s + e.highlights.length, 0);
         return (
@@ -132,7 +127,7 @@ export function WhatsNewTab() {
               )}
               <span className="text-sm font-semibold">{t('keyboardShortcuts.whatsNew.releaseVersionLabel', { version: release.version })}</span>
               {release.isViewerVersion && (
-                <span className="px-1.5 py-0.5 text-2xs font-medium bg-sky-500/15 text-sky-600 dark:text-sky-400 rounded">
+                <span className="px-1.5 py-0.5 text-2xs font-medium bg-muted text-foreground rounded">
                   {t('keyboardShortcuts.whatsNew.viewerBadge')}
                 </span>
               )}
@@ -172,13 +167,13 @@ export function WhatsNewTab() {
       {/* Legend */}
       <div className="pt-3 border-t flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-2xs text-muted-foreground">
         <span className="flex items-center gap-1">
-          <Plus className="h-3 w-3 text-emerald-500" /> {t('keyboardShortcuts.whatsNew.legendFeature')}
+          <Plus className="h-3 w-3 text-foreground" /> {t('keyboardShortcuts.whatsNew.legendFeature')}
         </span>
         <span className="flex items-center gap-1">
-          <Wrench className="h-3 w-3 text-amber-500" /> {t('keyboardShortcuts.whatsNew.legendFix')}
+          <Wrench className="h-3 w-3 text-foreground" /> {t('keyboardShortcuts.whatsNew.legendFix')}
         </span>
         <span className="flex items-center gap-1">
-          <Zap className="h-3 w-3 text-blue-500" /> {t('keyboardShortcuts.whatsNew.legendPerf')}
+          <Zap className="h-3 w-3 text-foreground" /> {t('keyboardShortcuts.whatsNew.legendPerf')}
         </span>
       </div>
     </div>

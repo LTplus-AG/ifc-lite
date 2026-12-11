@@ -9,7 +9,7 @@ import type { TranslationKey } from '@/i18n';
 export const ROW_HEIGHT = 36;
 
 export const FIELD_FILTERS: { value: SearchFieldFilter; labelKey: TranslationKey }[] = [
-  { value: 'all', labelKey: 'searchModal.text.fieldAll' },
+  { value: 'all', labelKey: 'common.all' },
   { value: 'name', labelKey: 'searchModal.text.fieldName' },
   { value: 'type', labelKey: 'searchModal.text.fieldType' },
   { value: 'globalId', labelKey: 'searchModal.text.fieldGuid' },

@@ -71,20 +71,6 @@ export const CATEGORY_BLURBS: Record<ToolCategory, string> = {
   Clash: 'Mesh in-browser and detect hard/clearance interferences.',
 };
 
-export const CATEGORY_GLYPHS: Record<ToolCategory, string> = {
-  Discovery: '01',
-  Query: '02',
-  Geometry: '03',
-  Validation: '04',
-  Mutation: '05',
-  BCF: '06',
-  bSDD: '07',
-  Diff: '08',
-  Export: '09',
-  Viewer: '10',
-  Clash: '11',
-};
-
 export function toolsByCategory(): Map<ToolCategory, CatalogTool[]> {
   const map = new Map<ToolCategory, CatalogTool[]>();
   for (const cat of CATEGORY_ORDER) map.set(cat, []);

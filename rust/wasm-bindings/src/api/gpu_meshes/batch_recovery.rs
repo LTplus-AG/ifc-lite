@@ -40,6 +40,7 @@ pub(super) fn recover(
             outputs.push(ElementMeshOutput {
                 id,
                 finishes: batch_finishes.for_sources(&[style]),
+                styles: vec![style.style().unwrap_or(0)],
                 meshes: vec![m],
                 geometry_hash: None,
                 geometry_aabb: None,

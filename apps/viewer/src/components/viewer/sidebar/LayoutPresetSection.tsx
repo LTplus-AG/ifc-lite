@@ -67,12 +67,12 @@ function PresetRow({ preset, onAnnounce }: { preset: LayoutPresetDef; onAnnounce
         <button type="button" aria-expanded={previewing} aria-controls={previewId} aria-label={t('layoutPresets.previewLabel', { preset: title })}
           onClick={() => setPreviewing((open) => !open)}
           className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-          <Eye className="h-3.5 w-3.5" aria-hidden />{t('layoutPresets.preview')}
+          <Eye className="h-3.5 w-3.5" aria-hidden />{t('common.preview')}
         </button>
         <button type="button" data-layout-preset-apply="" aria-label={t('layoutPresets.applyLabel', { preset: title })}
           onClick={() => { applyLayoutPreset(preset.id); setPreviewing(false); onAnnounce({ key: 'layoutPresets.applied', params: { preset: title } }); }}
           className="inline-flex h-7 items-center rounded bg-primary px-2 text-xs text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-          {t('layoutPresets.apply')}
+          {t('common.apply')}
         </button>
       </div>
       {plan && (

@@ -48,6 +48,7 @@ on:
       - 'rust/export/**'
       - 'rust/geometry/**'
       - 'rust/geometry-runtime/**'
+      - 'rust/ifcx-kernel/**'
       - 'rust/landxml/**'
       - 'rust/processing/**'
       - 'rust/retained-native/**'
@@ -255,7 +256,7 @@ jobs:
         with:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Guard the lane's own triggers
@@ -450,7 +451,7 @@ jobs:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -587,7 +588,7 @@ jobs:
         with:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # Restore-only. na-native is the one job that saves geometry-platform-adapter-v1.
@@ -607,10 +608,10 @@ jobs:
           cargo test --locked -p ifc-lite-wasm --lib --features retained-browser retained_browser
       - name: Build the canonical WASM package and the opt-in retained bundle
         run: BUILD_RETAINED=1 bash scripts/build-wasm.sh
-      - name: Committed declarations match both bundles
+      - name: Committed declarations match generated WASM bindings
         id: generated-types
         continue-on-error: true
-        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts
+        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts
       - name: Opt-in package boundary (default engine, loader, retained engine)
         id: package-boundary
         continue-on-error: true
@@ -659,7 +660,7 @@ jobs:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -697,7 +698,9 @@ jobs:
           fi
           for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
             packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
-            packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js; do
+            packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
+            packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js \
+            packages/wasm/pkg-render-optics/ifc-lite-render-optics.js; do
             test -s "$f"
           done
       - name: Resolve Playwright version
@@ -853,7 +856,7 @@ jobs:
         with:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Checkout pinned upstream SDK (fetched, never vendored)
@@ -974,7 +977,7 @@ jobs:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1120,7 +1123,7 @@ jobs:
         with:
           ref: ${{ inputs.bisect_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # The single job's evidence artifact, rebuilt from the three jobs that now write it.
@@ -1190,7 +1193,7 @@ jobs:
           # A shard builds only retained_compare. It must not seed the adapter cache.
           save-if: 'false'
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
@@ -1292,7 +1295,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}

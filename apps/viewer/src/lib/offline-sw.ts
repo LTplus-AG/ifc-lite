@@ -4,12 +4,14 @@
 
 /**
  * Registers the build-generated offline app-shell Service Worker (`/sw.js`)
- * after boot idle so previously opened OPFS models reopen with zero network.
+ * when the document and foreground geometry load have settled.
  *
  * Kill switches:
- * - `?sw=0`: skips registration and unregisters any existing worker.
+ * - `?sw=0`: skips registration and unregisters viewer-owned workers.
  * - Dev builds skip by default unless `?sw=1` is passed.
  */
+
+import { afterSceneSettled, isSceneSettled } from './scene-settled.js';
 
 const SW_URL = '/sw.js';
 
@@ -28,31 +30,47 @@ function isServiceWorkerEligible(): { eligible: boolean; forceUnregister: boolea
   return { eligible: true, forceUnregister: false };
 }
 
-/** Schedule offline app-shell Service Worker registration after initial paint. */
+function isViewerRegistration(reg: ServiceWorkerRegistration, scriptUrl: string): boolean {
+  const workers = [reg.active, reg.waiting, reg.installing];
+  return workers.some(worker => worker?.scriptURL === scriptUrl)
+    && workers.every(worker => !worker || worker.scriptURL === scriptUrl);
+}
+
+/** Prepare the offline shell during idle time, after the foreground load. */
 export function registerOfflineServiceWorker(): void {
   const { eligible, forceUnregister } = isServiceWorkerEligible();
+  if (!eligible && !forceUnregister) return;
+  const serviceWorker = navigator.serviceWorker;
+  const viewerScriptUrl = new URL(SW_URL, window.location.origin).href;
   if (forceUnregister) {
-    const expectedUrl = new URL(SW_URL, window.location.origin).href;
-    void navigator.serviceWorker.getRegistrations().then((regs) => {
+    void serviceWorker.getRegistrations().then((regs) => {
       for (const reg of regs) {
-        const scriptUrl = reg.active?.scriptURL ?? reg.waiting?.scriptURL ?? reg.installing?.scriptURL;
-        if (scriptUrl === expectedUrl) void reg.unregister();
+        if (isViewerRegistration(reg, viewerScriptUrl)) void reg.unregister();
       }
     }).catch((err: unknown) => {
       console.warn('[offline-sw] unregister failed:', err);
     });
     return;
   }
-  if (!eligible) return;
 
   const start = () => {
-    void navigator.serviceWorker.register(SW_URL, { scope: '/' }).catch((err: unknown) => {
+    if (!isSceneSettled()) {
+      // A timed-out wait still needs another idle turn to recheck the live scene.
+      afterSceneSettled(schedule);
+      return;
+    }
+    void serviceWorker.getRegistration('/').then((registration) => {
+      if (registration && !isViewerRegistration(registration, viewerScriptUrl)) return;
+      if (!isSceneSettled()) { afterSceneSettled(schedule); return; }
+      return serviceWorker.register(SW_URL, { scope: '/' });
+    }).catch((err: unknown) => {
       console.warn('[offline-sw] registration unavailable:', err);
     });
   };
-  if (typeof requestIdleCallback === 'function') {
-    requestIdleCallback(start, { timeout: 2000 });
-  } else {
-    setTimeout(start, 0);
-  }
+  const schedule = () => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(start);
+    else setTimeout(start, 0);
+  };
+  if (document.readyState === 'complete') schedule();
+  else window.addEventListener('load', schedule, { once: true });
 }

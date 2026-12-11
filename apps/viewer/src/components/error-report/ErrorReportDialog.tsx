@@ -5,6 +5,7 @@
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { completeReport, forgetReport, rememberReport } from '@/lib/error-reports/pending';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { isPublicSharingConsent } from '@ifc-lite/report-contract';
 import type { ReportDiagnostics, ReportReceipt, ReportSession } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
@@ -66,12 +67,16 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
     return () => { controller.abort(); abort.current?.abort(); };
   }, [client]);
 
+  const publicationChanged = useChanged([client, receipt?.id, receipt?.status, receipt?.publicationHold, deleteState]);
+  if (publicationChanged && receipt?.status === 'submitted' && !receipt.publicationHold && deleteState === 'idle') {
+    setPublicationPending(false);
+  }
+
   useEffect(() => {
     if (receipt?.status !== 'submitted' || receipt.publicationHold || deleteState !== 'idle') return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
-    setPublicationPending(false);
     const poll = async () => {
       try {
         const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'GET', undefined, controller.signal);
@@ -205,8 +210,8 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
           <Button variant="destructive" disabled={deleteState === 'deleting'} onClick={() => { void deletePrivateReport(); }}>{t(deleteState === 'deleting' ? 'errorReport.deleting' : 'errorReport.confirmDelete')}</Button>
           <Button variant="outline" disabled={deleteState === 'deleting'} onClick={() => setDeleteState('idle')}>{t('errorReport.keepReport')}</Button>
         </div>)}
-        <Button disabled={deleteState === 'deleting'} onClick={onClose}>{t('errorReport.close')}</Button>
-      </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('errorReport.close')}</Button>}</div> : <>
+        <Button disabled={deleteState === 'deleting'} onClick={onClose}>{t('common.close')}</Button>
+      </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('common.close')}</Button>}</div> : <>
         {!review ? <div className="space-y-3 text-sm">
           <p>{t('errorReport.publicText')}</p>
           <label className="block">{t('errorReport.title')}<input className="block w-full rounded border bg-background p-2" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>

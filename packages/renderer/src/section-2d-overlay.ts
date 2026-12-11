@@ -23,6 +23,7 @@
  * shared resources a second owner, which #2456 explicitly refuses.
  */
 
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { PIPELINE_CONSTANTS } from './constants.js';
 import { createSectionCapPipelines } from './section-cap-pipelines.js';
 import { SectionCapSet, type CapDrawResources, type ExtraCapDraw } from './section-cap-set.js';
@@ -171,8 +172,8 @@ export class Section2DOverlayRenderer {
       bindGroupLayouts: [this.bindGroupLayout, clipLayout],
     });
 
-    const fillShader = this.device.createShaderModule({ code: SECTION_2D_CAP_FILL_WGSL });
-    const lineShader = this.device.createShaderModule({ code: SECTION_2D_OVERLAY_LINE_WGSL });
+    const fillShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_CAP_FILL_WGSL, this.format) });
+    const lineShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_OVERLAY_LINE_WGSL, this.format) });
 
     // Pipelines for filled polygons: the cap colour, and its depth (#5384).
     const cap = createSectionCapPipelines(this.device, capPipelineLayout, fillShader, this.format, this.sampleCount);
@@ -219,7 +220,7 @@ export class Section2DOverlayRenderer {
       },
     };
     this.linePipeline = this.device.createRenderPipeline(this.linePipelineDescriptor);
-    const capLineShader = this.device.createShaderModule({ code: SECTION_2D_CAP_LINE_WGSL });
+    const capLineShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_CAP_LINE_WGSL, this.format) });
     this.capLinePipeline = this.device.createRenderPipeline({
       ...this.linePipelineDescriptor,
       layout: capPipelineLayout,
@@ -298,13 +299,10 @@ export class Section2DOverlayRenderer {
    * every line draw bails on the same condition it always did.
    */
   private lineResources(pipeline: GPURenderPipeline | null = this.linePipeline): SectionLinePipelineResources | null {
-    if (!pipeline || !this.uniformBuffer || !this.bindGroup) return null;
+    if (!pipeline || !this.uniformBuffer || !this.bindGroup || !this.bindGroupLayout) return null;
     return {
-      device: this.device,
-      pipeline,
-      bindGroup: this.bindGroup,
-      uniformBuffer: this.uniformBuffer,
-      uniformStride: this.uniformStride,
+      device: this.device, pipeline, bindGroupLayout: this.bindGroupLayout,
+      bindGroup: this.bindGroup, uniformBuffer: this.uniformBuffer, uniformStride: this.uniformStride,
     };
   }
 

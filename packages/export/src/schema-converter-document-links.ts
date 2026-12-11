@@ -129,3 +129,6 @@ export class DocumentLinks {
     ];
   }
 }
+
+// The loss preview reads the records a conversion carries elsewhere through this module (#10846, #12564).
+export { omitCarriedGeoref } from './schema-converter-georef-psets.js';

@@ -5,6 +5,7 @@
 import type { CopyTransform } from '@ifc-lite/create';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Spinner } from '@/components/ui/spinner';
@@ -50,13 +51,15 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
     });
   }, [onDone]);
   useEffect(() => () => { generation.current++; }, []);
+  if (useChanged([denial]) && denial !== null) {
+    setProgress(null);
+    setReady(false);
+    setBusy(false);
+  }
   useEffect(() => {
     if (denial === null) return;
     generation.current++;
     prepared.current = [];
-    setProgress(null);
-    setReady(false);
-    setBusy(false);
   }, [denial]);
   const chooseRange = (start: string | undefined, end: string | undefined) => {
     setRangeStart(start); setRangeEnd(end);
@@ -110,7 +113,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       const top = state.undoStacks.get(selection.modelId)?.at(-1);
       const step = top ? state.mutationBatchTags.get(top.id) ?? top.id : null;
       toast.success(t('storeyManager.copy.done', { count: copies.length, targets: t('storeyManager.copy.targets', { count: picked.size }) }), [
-        { label: t('storeyManager.copy.show'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.showCopiedStoreys(selection.modelId)) },
+        { label: t('common.show'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.showCopiedStoreys(selection.modelId)) },
         { label: t('storeyManager.undo'), dismiss: false, onClick: () => loadStoreyToastAction(actions => actions.undoCopiedStoreys(selection.modelId, step)) },
       ], `copy-to-storeys:${selection.modelId}`);
       cancel();

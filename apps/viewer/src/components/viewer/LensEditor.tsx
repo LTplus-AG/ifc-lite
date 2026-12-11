@@ -91,13 +91,13 @@ export function LensEditor({
   const canSave = name.trim().length > 0 && rules.length > 0 && rules.every(isRuleValid);
 
   return (
-    <div className="border-2 border-primary bg-white rounded-sm">
+    <div className="border-2 border-primary bg-card rounded-sm">
       {/* Name input */}
       <div className="px-3 pt-3 pb-2">
         <input
           type="text" value={name} aria-label={t('lensPanel.editor.namePlaceholder')}
           onChange={(e) => setName(e.target.value)} placeholder={t('lensPanel.editor.namePlaceholder')}
-          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-zinc-50 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 text-zinc-900 dark:text-zinc-100 rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-muted border border-input text-foreground rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-muted-foreground"
           // This input appears only when the user opens the editor; focus starts at its name field.
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
@@ -107,7 +107,7 @@ export function LensEditor({
       <CapturedScopeControl scope={capturedScope} onChange={setCapturedScope} />
 
       {/* Rules */}
-      <div className="border-t border-zinc-200 dark:border-zinc-700 py-1 bg-zinc-50/50 dark:bg-zinc-800/50">
+      <div className="border-t border-border py-1 bg-muted/50">
         {rules.map((rule, i) => (
           <LensRuleEditor
             key={rule.id}
@@ -139,7 +139,7 @@ export function LensEditor({
       </div>
 
       {/* Actions */}
-      <div className="flex gap-1.5 p-2 border-t border-zinc-200 dark:border-zinc-700">
+      <div className="flex gap-1.5 p-2 border-t border-border">
         <Button
           variant="default"
           size="sm"
@@ -148,7 +148,7 @@ export function LensEditor({
           disabled={!canSave}
         >
           <Save className="h-3 w-3 mr-1" />
-          {t('lensPanel.editor.save')}
+          {t('common.save')}
         </Button>
         <Button
           variant="ghost"
@@ -156,7 +156,7 @@ export function LensEditor({
           className="h-7 text-2xs uppercase tracking-wider rounded-sm"
           onClick={onCancel}
         >
-          {t('lensPanel.editor.cancel')}
+          {t('common.cancel')}
         </Button>
       </div>
     </div>

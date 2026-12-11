@@ -12,12 +12,13 @@
 import { isOpfsCacheEnabled } from '../hooks/opfsReopenBridge.js';
 import { warmOpfsCache } from '../services/opfs-cache/opfs-store.js';
 import { registerOfflineServiceWorker } from './offline-sw.js';
+import { importOptionalChunk } from './chunk-version-skew.js';
 
 export function startOfflineAndOpfsBoot(): void {
   if (isOpfsCacheEnabled()) {
     warmOpfsCache();
-    void import('../hooks/opfsReopen.js').catch(() => {
-      // swallow-ok: reopen chunk loads on demand if boot preload fails
+    void importOptionalChunk(() => import('../hooks/opfsReopen.js'), error => {
+      console.warn('[OPFS Cache] Reopen prewarm unavailable:', error);
     });
   }
   registerOfflineServiceWorker();

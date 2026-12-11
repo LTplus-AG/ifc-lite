@@ -22,8 +22,9 @@
  * stale or partial scene. Every step checks the recovery fence.
  */
 
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer';
+import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer/core';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -77,7 +78,12 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
   // fence compares the recomputed lift entry by entry, never their identity.
   const level = captureLevelLift(state), lift = level.lift;
   const statuses = new Map(tap.status().map((row) => [row.modelId, row]));
-  for (const modelId of state.models.keys()) {
+  for (const [modelId, model] of state.models) {
+    const flatEvidence = model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore)?.flatEvidence;
+    if (!model.geometryResult?.meshes.length && flatEvidence && !flatEvidence[Symbol.iterator]().next().done) {
+      console.warn('[GeometryBacking] released replay does not own the OPFS flat snapshot:', modelId);
+      return false;
+    }
     if (statuses.get(modelId)?.instancedLost) {
       console.warn(`[GeometryBacking] ${modelId}: instancing is lost; a released device recovery would draw stale occurrences`);
       return false;

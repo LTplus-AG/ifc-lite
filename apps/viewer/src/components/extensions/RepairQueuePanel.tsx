@@ -126,7 +126,7 @@ export function RepairQueuePanel({ sdkVersion, onClose }: RepairQueuePanelProps)
             {t('extensionsPanels.repairQueuePanel.rerunButton')}
           </Button>
           {onClose && (
-            <IconButton label={t('extensionsPanels.repairQueuePanel.closeAriaLabel')} onClick={onClose}>
+            <IconButton label={t('common.close')} onClick={onClose}>
               <X className="h-3.5 w-3.5" />
             </IconButton>
           )}

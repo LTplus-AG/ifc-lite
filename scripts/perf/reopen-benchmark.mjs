@@ -23,6 +23,7 @@ import {
   collectCorrectnessDigest,
   comparePngsInPage,
   performPick,
+  prepareOfflineReload,
   readTimingsAndTrace,
   waitForPickReady,
   waitShell,
@@ -233,18 +234,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     // have painted on cold just as they paint immediately from cached symbolicFlat on reopen.
     const coldPng = await captureCanvasPng(page);
     if (offline) {
-      await page.evaluate(async () => {
-        if (!('serviceWorker' in navigator)) return;
-        const deadline = Date.now() + 20_000;
-        const reg = await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise((r) => setTimeout(() => r(null), 15_000)),
-        ]);
-        if (!reg) return;
-        while (!navigator.serviceWorker.controller && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-      });
+      await prepareOfflineReload(page, timeoutMs);
       setOnline(false);
       await context.setOffline(true).catch(async () => {
         if (cdp) await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

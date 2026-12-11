@@ -19,6 +19,10 @@
  */
 
 import type { GeometryWorkerSetSparseSourceMessage, WorkerSparseStats } from './geometry-worker-sparse.js';
+import {
+  sharedSourceByteLength,
+  type SharedSourceBacking,
+} from './blocked-source-types.js';
 import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlag } from './perf-flags.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 
@@ -65,15 +69,33 @@ export class SparsePool {
   readonly stats: WorkerSparseStats[] = [];
   private index: SparseIndex | null = null;
   private facts: SparseFacts | null = null;
+  private source: SharedSourceBacking | null;
+  private sourceSize: number;
+  readonly budgetBytes: number;
 
   constructor(
-    private readonly sharedBuffer: SharedArrayBuffer,
+    sharedBuffer: SharedSourceBacking | null,
     private readonly host: SparsePoolHost,
-    private readonly budgetBytes = readOutOfCoreBudgetBytes(),
-  ) {}
+    budgetBytes?: number,
+    sourceSizeBytes?: number,
+  ) {
+    this.source = sharedBuffer;
+    this.sourceSize = sharedBuffer ? sharedSourceByteLength(sharedBuffer) : (sourceSizeBytes ?? 0);
+    this.budgetBytes = budgetBytes ?? readOutOfCoreBudgetBytes(
+      sharedBuffer ? sharedSourceByteLength(sharedBuffer) : sourceSizeBytes,
+    );
+  }
+
+  /** Attach the shared backing (e.g. assembled blocked source from file-shard scan). */
+  setSource(source: SharedSourceBacking): void {
+    this.source = source;
+    this.sourceSize = sharedSourceByteLength(source);
+    this.send();
+  }
 
   /** The shared index columns: the workers look ids up in them from JS and never build an index inside wasm. */
   offerIndex(ids: SharedArrayBuffer, starts: SharedArrayBuffer, lengths: SharedArrayBuffer): void {
+    if (this.ready) return;
     this.index = { ids, starts, lengths };
     this.send();
   }
@@ -83,6 +105,7 @@ export class SparsePool {
    * them (`findIndexRow`), and the shards' stitch is in file order. Copied once into shared memory.
    */
   offerSortedIndex(ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array): void {
+    if (this.ready) return;
     const shared = (column: Uint32Array): SharedArrayBuffer => {
       const buffer = new SharedArrayBuffer(column.byteLength);
       new Uint32Array(buffer).set(column);
@@ -103,12 +126,14 @@ export class SparsePool {
   }
 
   private send(): void {
-    const { index, facts, sharedBuffer, budgetBytes } = this;
-    if (this.ready || !index || !facts) return;
+    const { index, facts, source, budgetBytes } = this;
+    if (this.ready || !index || !facts || !source) return;
     this.ready = true;
     if (this.refused !== null) {
       console.warn(`[stream][ooc] whole-file path: the file has ${this.refused}`);
       this.host.shareIndex(index.ids, index.starts, index.lengths);
+      this.source = null; // a refused pool never reads it: don't pin the (compressed) backing through the whole-file load
+      this.facts = null;
       this.host.onDecision?.(false);
       this.host.onReady();
       return;
@@ -120,7 +145,7 @@ export class SparsePool {
     this.host.broadcast((worker) => {
       worker.postMessage({
         type: 'set-sparse-source',
-        sharedBuffer,
+        sharedBuffer: source,
         preamble,
         inverseTargets: facts.inverseTargets,
         inverseReferrers: facts.inverseReferrers,
@@ -138,11 +163,11 @@ export class SparsePool {
   report(poolMs: number): OutOfCoreStats | null {
     if (this.refused !== null) return null;
     const total = sumSparseStats(this.stats);
-    const sourceBytes = this.sharedBuffer.byteLength;
+    const sourceBytes = this.sourceSize;
     const summary: OutOfCoreStats = { workers: this.stats.length, sourceBytes, poolMs, ...total, perWorker: this.stats };
     (globalThis as { __IFC_LITE_OOC_STATS__?: OutOfCoreStats }).__IFC_LITE_OOC_STATS__ = summary;
     const mib = (bytes: number): string => (bytes / 1048576).toFixed(1);
-    console.log(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms, retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
+    console.log(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms (read ${Math.round(total.readMs)}ms), retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
     return summary;
   }
 }
@@ -160,13 +185,21 @@ export class SparsePool {
  * copies it would save are at most 80 MiB there (FZK, 2.4 MiB: peak renderer memory 0.99x), and only past that size
  * does the sharded scan (8 MiB) always run, which is what keeps an out-of-core first frame on time.
  */
-export function sparsePoolFor(sharedBuffer: SharedArrayBuffer, host: SparsePoolHost, options?: Pick<ProcessParallelOptions, 'mergeLayers' | 'globalInstancing' | 'outOfCore'>): SparsePool | null {
+export function sparsePoolFor(
+  sharedBufferOrSize: SharedSourceBacking | number,
+  host: SparsePoolHost,
+  options?: Pick<ProcessParallelOptions, 'mergeLayers' | 'globalInstancing' | 'outOfCore'>,
+): SparsePool | null {
   delete (globalThis as { __IFC_LITE_OOC_STATS__?: OutOfCoreStats }).__IFC_LITE_OOC_STATS__; // never an earlier load's
-  if (!(options?.outOfCore ?? readOutOfCoreFlag()) || inSmallFileTier(sharedBuffer.byteLength)) return null;
-  const blocker = options?.mergeLayers === true ? 'merged material layers' : (options?.globalInstancing ?? globalInstancingApplies(sharedBuffer.byteLength)) ? 'the global instance plan' : null;
+  const byteLength = typeof sharedBufferOrSize === 'number'
+    ? sharedBufferOrSize
+    : sharedSourceByteLength(sharedBufferOrSize);
+  const initialSource = typeof sharedBufferOrSize === 'number' ? null : sharedBufferOrSize;
+  if (!(options?.outOfCore ?? readOutOfCoreFlag()) || inSmallFileTier(byteLength)) return null;
+  const blocker = options?.mergeLayers === true ? 'merged material layers' : (options?.globalInstancing ?? globalInstancingApplies(byteLength)) ? 'the global instance plan' : null;
   if (blocker !== null) {
     console.warn(`[stream][ooc] whole-file path: out-of-core ingest does not support ${blocker}`);
     return null;
   }
-  return new SparsePool(sharedBuffer, host);
+  return new SparsePool(initialSource, host, readOutOfCoreBudgetBytes(byteLength), byteLength);
 }

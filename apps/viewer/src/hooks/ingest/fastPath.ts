@@ -61,13 +61,14 @@ export function sameMeshingSettings(a: GeometryMeshingSettings, b: GeometryMeshi
   return a.mergeLayers === b.mergeLayers && a.enableInstancing === b.enableInstancing
     && (a.tessellationQuality ?? null) === (b.tessellationQuality ?? null)
     && a.skipSmallCuts === b.skipSmallCuts && a.skipVoids === b.skipVoids
-    && (a.geometryHashTolerance ?? null) === (b.geometryHashTolerance ?? null);
+    && (a.geometryHashTolerance ?? null) === (b.geometryHashTolerance ?? null)
+    && Boolean(a.gpuParametric) === Boolean(b.gpuParametric);
 }
 
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
-    promise.catch(() => {}); // abandoned: the cancel that follows rejects it, and nobody else awaits it
+    promise.catch(() => { /* swallow-ok: abandoned promise; cancel rejects it and nobody awaits it */ });
     return Promise.reject(signal.reason);
   }
   return new Promise<T>((resolve, reject) => {
@@ -86,6 +87,7 @@ export async function* fastGeometryEvents(
   run: FastGeometryRun,
   fallback: () => AsyncIterable<StreamingGeometryEvent>,
   signal?: AbortSignal,
+  onFallback?: () => void,
 ): AsyncGenerator<StreamingGeometryEvent> {
   const it = run.events[Symbol.asyncIterator]();
   let first: IteratorResult<StreamingGeometryEvent>;
@@ -96,6 +98,7 @@ export async function* fastGeometryEvents(
     run.cancel();
     if (signal?.aborted) throw err;
     console.warn('[fast-path] spare worker failed; meshing with the normal pipeline:', err);
+    onFallback?.();
     yield* fallback();
     return;
   }

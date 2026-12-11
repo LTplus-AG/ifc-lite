@@ -53,6 +53,10 @@ export interface ShardColumns {
    * scan.
    */
   malformedStart?: number;
+  /** Optional scan-time interned STEP type indices aligned with `ids`. */
+  typeIndices?: Uint16Array;
+  /** Optional UPPERCASE type-name table indexed by `typeIndices`. */
+  typeStrings?: string[];
 }
 
 /** What one stitch produced. See `stitchShards` below. */
@@ -61,6 +65,10 @@ export interface StitchedShards {
   starts: Uint32Array;
   lengths: Uint32Array;
   classes: Uint8Array;
+  /** Stitched SAB-backed type indices when every retained shard reported them. */
+  typeIndices?: Uint16Array;
+  /** Unified UPPERCASE type-name table indexed by `typeIndices`. */
+  typeStrings?: string[];
   /**
    * Records the load dropped for an express id above the u32 bound, counted
    * ONLY where the stitch retained the bytes that produced them.
@@ -184,6 +192,51 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
   const outStarts = u32Column(w);
   const outLengths = u32Column(w);
   const outClasses = new Uint8Array(w);
+  let hasAllTypes = true;
+  for (let i = 0; i < used; i++) {
+    const s = shards[i];
+    if (!s.typeIndices || !s.typeStrings || s.typeIndices.length !== s.ids.length) {
+      hasAllTypes = false;
+      break;
+    }
+  }
+  let outTypeIndices: Uint16Array | undefined;
+  let unifiedTypeStrings: string[] | undefined;
+  if (hasAllTypes) {
+    const strMap = new Map<string, number>();
+    const names: string[] = [];
+    const remaps: Uint16Array[] = [];
+    let overflow = false;
+    for (let i = 0; i < used; i++) {
+      const strs = shards[i].typeStrings!;
+      const remap = new Uint16Array(strs.length);
+      for (let k = 0; k < strs.length; k++) {
+        const name = strs[k];
+        let idx = strMap.get(name);
+        if (idx === undefined) {
+          idx = names.length;
+          if (idx > 0xffff) { overflow = true; break; }
+          names.push(name);
+          strMap.set(name, idx);
+        }
+        remap[k] = idx;
+      }
+      if (overflow) break;
+      remaps.push(remap);
+    }
+    if (!overflow) {
+      outTypeIndices = new Uint16Array(sabAvailable ? new SharedArrayBuffer(w * 2) : new ArrayBuffer(w * 2));
+      unifiedTypeStrings = names;
+      let o = 0;
+      for (let i = 0; i < used; i++) {
+        const s = shards[i];
+        const p = sliceFrom[i];
+        const src = s.typeIndices!;
+        const remap = remaps[i];
+        for (let k = p; k < src.length; k++) outTypeIndices[o++] = remap[src[k]];
+      }
+    }
+  }
   let o = 0;
   for (let i = 0; i < used; i++) {
     const s = shards[i];
@@ -200,6 +253,7 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
     starts: outStarts,
     lengths: outLengths,
     classes: outClasses,
+    ...(outTypeIndices && unifiedTypeStrings ? { typeIndices: outTypeIndices, typeStrings: unifiedTypeStrings } : {}),
     oversizedIdCount,
     malformedRecordCount: malformedStopped ? 1 : undefined,
   };

@@ -16,6 +16,7 @@ mod mesh;
 #[path = "disk_miter.rs"]
 mod miter;
 pub(crate) use plan::SweptDiskPlan;
+pub(crate) use miter::MAX_STRETCH as MAX_MITRE_STRETCH;
 
 // Two directrix samples closer than this (model units) are one point for
 // tangent purposes: their difference has no usable direction (#5191).
@@ -50,12 +51,18 @@ pub(crate) fn directrix_is_sweepable(points: &[Point3<f64>]) -> Result<bool> {
 pub(crate) fn build_tube_rmf(
     curve_points: &[Point3<f64>],
 ) -> (Vec<Vector3<f64>>, Vec<Vector3<f64>>, Vec<Vector3<f64>>) {
+    let tangents = tube_tangents(curve_points);
+    let (perp1s, perp2s) = rmf_along(&tangents);
+    (tangents, perp1s, perp2s)
+}
+
+/// The unit tangent [`build_tube_rmf`] frames each of `curve_points` with:
+/// the chord to the neighbours on either side, or the end chord. Empty for
+/// fewer than two points.
+pub(crate) fn tube_tangents(curve_points: &[Point3<f64>]) -> Vec<Vector3<f64>> {
     let n = curve_points.len();
-    let mut tangents = Vec::with_capacity(n);
-    let mut perp1s = Vec::with_capacity(n);
-    let mut perp2s = Vec::with_capacity(n);
     if n < 2 {
-        return (tangents, perp1s, perp2s);
+        return Vec::new();
     }
 
     // #5191: a duplicate consecutive directrix point (e.g. two composite-curve
@@ -89,19 +96,36 @@ pub(crate) fn build_tube_rmf(
                 } else if k == m - 1 {
                     kept[k] - kept[k - 1]
                 } else {
-                    (kept[k + 1] - kept[k - 1]) / 2.0
+                    let chord = kept[k + 1] - kept[k - 1];
+                    // #13211: a retracing path (A, B, A) brings both neighbours
+                    // onto one point, so their chord has no direction. Take the
+                    // incoming leg.
+                    if chord.norm() < TUBE_DEDUPE_EPS {
+                        kept[k] - kept[k - 1]
+                    } else {
+                        chord / 2.0
+                    }
                 };
-                // `kept` has no consecutive duplicates: the difference is non-zero.
+                // `kept` has no consecutive duplicates: every branch is non-zero.
                 t.normalize()
             })
             .collect()
     };
 
-    for &o in &owner {
-        tangents.push(kept_tangents[o]);
-    }
+    owner.iter().map(|&o| kept_tangents[o]).collect()
+}
 
-    let (mut perp1, mut perp2) = tube_start_axes(tangents[0]);
+/// The rotation-minimising frame of [`build_tube_rmf`] along given unit
+/// `tangents`: the first frame from [`tube_start_axes`], each next one rotated
+/// from the previous tangent onto its own. Empty for no tangents.
+pub(crate) fn rmf_along(tangents: &[Vector3<f64>]) -> (Vec<Vector3<f64>>, Vec<Vector3<f64>>) {
+    let n = tangents.len();
+    let mut perp1s = Vec::with_capacity(n);
+    let mut perp2s = Vec::with_capacity(n);
+    let Some(&first) = tangents.first() else {
+        return (perp1s, perp2s);
+    };
+    let (mut perp1, mut perp2) = tube_start_axes(first);
     perp1s.push(perp1);
     perp2s.push(perp2);
 
@@ -134,7 +158,7 @@ pub(crate) fn build_tube_rmf(
         perp2s.push(perp2);
     }
 
-    (tangents, perp1s, perp2s)
+    (perp1s, perp2s)
 }
 
 fn tube_start_axes(tangent: Vector3<f64>) -> miter::RingAxes {
@@ -232,7 +256,7 @@ impl SweptDiskSolidProcessor {
         let directrix = decoder
             .resolve_ref(directrix_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve Directrix".to_string()))?;
-        let (start_param, end_param) = crate::swept_disk_range::effective_range(
+        let (start_param, end_param) = crate::sweep_range::effective_range(
             directrix.ifc_type.clone(), start_param, end_param, decoder,
         );
         // Swept-disk bounds are an IfcParameterValue, never a length. An

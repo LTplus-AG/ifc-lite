@@ -51,17 +51,23 @@ function countStepEntities(text: string): number {
 }
 
 describe('export --format ifc with no filter exports the whole model', () => {
-  it('preserves the input entity count exactly with no filter flags', async () => {
-    const inputCount = countStepEntities(readFileSync(SAMPLE_IFC, 'utf-8'));
+  it('preserves the source bytes with no filter flags', async () => {
+    const input = readFileSync(SAMPLE_IFC);
     const out = outFile('m.ifc');
 
     await exportCommand([SAMPLE_IFC, '--format', 'ifc', '--out', out]);
 
+    expect(Buffer.compare(readFileSync(out), input)).toBe(0);
+  }, 60_000);
+
+  it('exports all entities through the schema-conversion path when unfiltered (#4044)', async () => {
+    const inputCount = countStepEntities(readFileSync(SAMPLE_IFC, 'utf-8'));
+    const out = outFile('m-ifc4x3.ifc');
+
+    await exportCommand([SAMPLE_IFC, '--format', 'ifc', '--schema', 'IFC4X3', '--out', out]);
+
     const outputText = readFileSync(out, 'utf-8');
-    const outputCount = countStepEntities(outputText);
-    // RED before the fix: the unfiltered query's non-empty `refs` triggered the
-    // isolation path, so `outputCount` was strictly less than `inputCount`.
-    expect(outputCount).toBe(inputCount);
+    expect(countStepEntities(outputText)).toBe(inputCount);
     expect(outputText).toContain("IFCPROJECT('0KhR8hr7H8eewFRKm6V1bJ'");
   }, 60_000);
 

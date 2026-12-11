@@ -109,8 +109,16 @@ export function readOutOfCoreFlag(): boolean {
   return v === 1 || v === '1' || v === true || v === 'true';
 }
 
-/** Per-worker sparse arena budget in bytes (default 192 MiB). */
-export function readOutOfCoreBudgetBytes(): number {
+/** An explicit `perf.ooc=0`: the only value a `File`-backed load's out-of-core default (on) yields to. */
+export function readOutOfCoreOptOut(): boolean {
+  const v = readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCore);
+  return v === 0 || v === '0' || v === false || v === 'false';
+}
+
+/** Per-worker sparse arena budget in bytes (default 96 MiB at >= 512 MiB, else 192 MiB). */
+export function readOutOfCoreBudgetBytes(byteLength?: number): number {
   const v = Number(readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCoreBudgetMb));
-  return (Number.isFinite(v) && v > 0 ? v : 192) * 1024 * 1024;
+  if (Number.isFinite(v) && v > 0) return v * 1024 * 1024;
+  const defaultMb = byteLength !== undefined && byteLength >= 512 * 1024 * 1024 ? 96 : 192;
+  return defaultMb * 1024 * 1024;
 }

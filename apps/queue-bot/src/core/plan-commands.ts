@@ -15,7 +15,7 @@ import { evaluateBudgets, grokRetryAllowed } from './budgets.js';
 import { authorize, commandLabel, HOOK_VERDICTS, orderCommands, type QueueCommand } from './commands.js';
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
-import { activePause, emptyGrokMemory, type Command, type GrokMemory, type PrState } from './world.js';
+import { activePause, emptyGrokMemory, type Action, type Command, type GrokMemory, type PrState } from './world.js';
 
 function grokMem(ctx: PlanContext): GrokMemory {
   ctx.mem.grok ??= emptyGrokMemory();
@@ -30,8 +30,8 @@ export function safeReply(text: string): string {
     .join('\n');
 }
 
-function reply(ctx: PlanContext, cmd: Command, text: string): void {
-  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: safeReply(text) });
+function reply(ctx: PlanContext, cmd: Command, text: string, confirms?: Extract<Action, { kind: 'comment' }>['confirms']): void {
+  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: safeReply(text), confirms });
 }
 
 function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
@@ -50,10 +50,13 @@ export function applyCommands(ctx: PlanContext): void {
       reply(ctx, cmd, auth.reply);
       continue;
     }
+    const from = ctx.actions.length;
     let text = run(ctx, cmd, auth.command, auth.grokRun);
     if (!ctx.enabled && auth.command.verb !== 'status') text += '\n\n(Report-only mode: the queue bot is not acting yet.)';
     if (auth.note) text += `\n\n${auth.note}`;
-    reply(ctx, cmd, text);
+    // The reply reports what this command changed; if a change fails, the runtime says so instead.
+    const to = ctx.actions.length;
+    reply(ctx, cmd, text, to > from ? { from, to, command: commandLabel(auth.command) } : undefined);
   }
 }
 
@@ -134,7 +137,7 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }
       ctx.patchPr(pr.number, (p) => ({ ...p, workflowApproval: { by: cmd.author, atHeadSha: cmd.prHeadSha ?? '', grokRun: null } }));
-      return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. A new push needs a new approval.`;
+      return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. This approval carries forward when the queue can verify that the workflow files are unchanged.`;
     }
     case 'train':
       ctx.mutate({ kind: 'startTrain', train: c.train });

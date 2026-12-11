@@ -4,11 +4,9 @@
 
 /** Rebuild immutable LandXML line records into a federated render frame. */
 
+import type proj4 from 'proj4';
 import { localViewerToProjected, projectedToLocalViewer, type CoordinateInfo, type ModelSpatialReference } from '@ifc-lite/geometry';
-import proj4 from 'proj4';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
-import { resolveProjectionId } from '../../lib/geo/reproject.js';
-import { projectedUnitToMetres } from '@ifc-lite/geo/proj4';
 import { planPolyline } from './landXmlPlanGeometry.js';
 import type {
   LandXmlAlignmentSegment, LandXmlPlanGeometry, LandXmlPlanPoint, LandXmlPolyline, LandXmlResolvedGeometry,
@@ -152,13 +150,26 @@ export async function buildLandXmlRenderedLineUpdates(
     : unknownVertical !== 'assume-compatible' && source.vertical?.id !== target.vertical?.id;
   if (!document.units || !source.horizontal || !target.horizontal || verticalBlocked) return clear();
 
-  const sourceProjection = source.horizontal.id === target.horizontal.id
-    ? null : await resolveProjectionId(source.horizontal.id);
-  const targetProjection = sourceProjection ? await resolveProjectionId(target.horizontal.id) : null;
-  if ((sourceProjection && !targetProjection) || (!sourceProjection && source.horizontal.id !== target.horizontal.id)) return clear();
-  const sourceProjectedUnit = sourceProjection ? projectedUnitToMetres(sourceProjection) : 1;
-  const targetProjectedUnit = targetProjection ? projectedUnitToMetres(targetProjection) : 1;
-  if (!sourceProjectedUnit || !targetProjectedUnit) return clear();
+  let sourceProjection: string | null = null;
+  let targetProjection: string | null = null;
+  let sourceProjectedUnit = 1;
+  let targetProjectedUnit = 1;
+  let proj4Fn: typeof proj4 | null = null;
+  if (source.horizontal.id !== target.horizontal.id) {
+    const [{ resolveProjectionId, projectedUnitToMetres }, { default: proj4 }] = await Promise.all([
+      import('../../lib/geo/reproject.js'),
+      import('proj4'),
+    ]);
+    sourceProjection = await resolveProjectionId(source.horizontal.id);
+    targetProjection = sourceProjection ? await resolveProjectionId(target.horizontal.id) : null;
+    if (!sourceProjection || !targetProjection) return clear();
+    const srcUnit = projectedUnitToMetres(sourceProjection);
+    const tgtUnit = projectedUnitToMetres(targetProjection);
+    if (!srcUnit || !tgtUnit) return clear();
+    sourceProjectedUnit = srcUnit;
+    targetProjectedUnit = tgtUnit;
+    proj4Fn = proj4;
+  }
 
   const targetFrame = totalYupOffset(targetOffset);
   const transform = (northing: number, easting: number, elevation: number): [number, number, number] | null => {
@@ -174,9 +185,9 @@ export async function buildLandXmlRenderedLineUpdates(
     if (!projected) return null;
     let east = projected[0];
     let north = projected[1];
-    if (sourceProjection && targetProjection) {
+    if (sourceProjection && targetProjection && proj4Fn) {
       try {
-        [east, north] = proj4(sourceProjection, targetProjection, [
+        [east, north] = proj4Fn(sourceProjection, targetProjection, [
           east / sourceProjectedUnit,
           north / sourceProjectedUnit,
         ]);

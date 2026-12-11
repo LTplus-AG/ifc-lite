@@ -11,7 +11,24 @@
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
 
-const CRITICAL_LAZY_PATTERN = /(?:opfs|sceneSnapshot|georef-diagnosis|symbolic-|overlay-parse|tier1-index|useIfcCache|offline-sw)/i;
+// Lazy roots needed after boot for an offline snapshot reopen. Match source
+// modules because the output names can consist of only a hash (#13288).
+const REOPEN_MODULES = new Set([
+  'src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts', 'src/lib/geo/georef-diagnosis.ts',
+  'src/lib/overlay-parse/index.ts', 'src/lib/search/tier1-index.ts',
+  'src/services/opfs-cache/opfs-cpu-geometry.ts',
+  'src/lib/perf/afterLoadIdle.ts', // keeps full source revalidation on the idle queue when offline
+]);
+// Vite emits the worker sub-builds as assets, with the worker name intact.
+const REOPEN_WORKER = /^assets\/(?:dpl_[A-Za-z0-9]+\/)?(?:opfs-io|source-identity|overlay-parse)\.worker-[\w-]+\.m?js$/;
+
+function isReopenModule(id: string): boolean {
+  const path = id.replaceAll('\\', '/');
+  const viewerRoot = '/apps/viewer/';
+  const start = path.lastIndexOf(viewerRoot);
+  return REOPEN_MODULES.has(start < 0 ? path : path.slice(start + viewerRoot.length));
+}
+
 const SHELL_ASSET_REF_RE = /(?:src|href)=["'](\/[^"']+)["']/g;
 
 function extractIndexAssetUrls(html: string): string[] {
@@ -30,18 +47,16 @@ interface BundleLikeItem {
   type: 'asset' | 'chunk';
   source?: string | Uint8Array;
   code?: string;
-  isEntry?: boolean;
   imports?: string[];
+  facadeModuleId?: string | null;
+  moduleIds?: readonly string[];
   viteMetadata?: { importedCss?: Set<string> };
 }
 
 /** Collect every URL needed for offline app-shell boot and instant OPFS model reopen. */
 export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): string[] {
-  const urls = new Set<string>(['/', '/index.html', '/manifest.json']);
-  const indexAsset = bundle['index.html'];
-  if (indexAsset && indexAsset.type === 'asset' && typeof indexAsset.source === 'string') {
-    for (const ref of extractIndexAssetUrls(indexAsset.source)) urls.add(ref);
-  }
+  const urls = new Set<string>(['/index.html', '/manifest.json']);
+  if (bundle['features.json']?.type === 'asset') urls.add('/features.json');
   const visitedChunks = new Set<string>();
   const addChunkTree = (fileName: string) => {
     if (visitedChunks.has(fileName)) return;
@@ -52,13 +67,17 @@ export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): str
     for (const css of item.viteMetadata?.importedCss ?? []) urls.add(`/${css}`);
     for (const dep of item.imports ?? []) addChunkTree(dep);
   };
-  for (const [fileName, item] of Object.entries(bundle)) {
-    if (fileName.endsWith('.map')) continue;
-    if (item.type === 'chunk' && item.isEntry) addChunkTree(fileName);
-    else if (fileName.startsWith('assets/') && (fileName.endsWith('.css') || CRITICAL_LAZY_PATTERN.test(fileName))) {
-      urls.add(`/${fileName}`);
-      if (item.type === 'chunk') addChunkTree(fileName);
+  const indexAsset = bundle['index.html'];
+  if (indexAsset?.type === 'asset' && typeof indexAsset.source === 'string') {
+    for (const url of extractIndexAssetUrls(indexAsset.source)) {
+      urls.add(url);
+      addChunkTree(url.slice(1));
     }
+  }
+  for (const [fileName, item] of Object.entries(bundle)) {
+    if (item.type === 'chunk') {
+      if ((item.facadeModuleId && isReopenModule(item.facadeModuleId)) || item.moduleIds?.some(isReopenModule)) addChunkTree(fileName);
+    } else if (REOPEN_WORKER.test(fileName)) urls.add(`/${fileName}`);
   }
   return [...urls].sort();
 }
@@ -77,7 +96,11 @@ export function computePrecacheDigest(bundle: Record<string, BundleLikeItem>, pr
   return hash.digest('hex').slice(0, 12);
 }
 
-export function buildServiceWorkerSource(cacheName: string, precacheUrls: string[], shellMarker: string | null = null): string {
+export function buildServiceWorkerSource(
+  cacheName: string, precacheUrls: string[], shellMarker: string | null = null, retainedEnabled = false,
+): string {
+  const bypassPrefixes = ['/api/', '/oauth/', '/open-artifact'];
+  if (retainedEnabled) bypassPrefixes.push('/smlib/', '/retained-engine/');
   const coreUrls = precacheUrls.filter((u) => u === '/index.html' || u.startsWith('/assets/'));
   const optionalUrls = precacheUrls.filter((u) => u !== '/index.html' && !u.startsWith('/assets/'));
   return `/* This Source Code Form is subject to the terms of the Mozilla Public
@@ -90,7 +113,7 @@ const CACHE_NAME = ${JSON.stringify(cacheName)};
 const CORE_PRECACHE_URLS = ${JSON.stringify(coreUrls)};
 const OPTIONAL_PRECACHE_URLS = ${JSON.stringify(optionalUrls)};
 const SHELL_MARKER = ${JSON.stringify(shellMarker)};
-const BYPASS_PREFIXES = ['/api/', '/oauth/', '/open-artifact', '/smlib/', '/retained-engine/'];
+const BYPASS_PREFIXES = ${JSON.stringify(bypassPrefixes)};
 
 function isHtmlResponse(response) {
   const ct = (response.headers && response.headers.get('content-type')) || '';
@@ -117,13 +140,17 @@ function ensureIsolationHeaders(response) {
 }
 
 async function precacheList(cache, urls, required) {
-  const BATCH = 12;
+  // Keep spare connections for model loading and on-demand imports. Hashed
+  // assets fetched by the page may already be in the browser HTTP cache.
+  const BATCH = 2;
   for (let i = 0; i < urls.length; i += BATCH) {
     const slice = urls.slice(i, i + BATCH);
     const results = await Promise.allSettled(slice.map(async (url) => {
-      const res = await fetch(new Request(url, { cache: 'reload' }));
+      const isShell = url === '/' || url === '/index.html';
+      const cacheMode = isShell ? 'reload' : url.startsWith('/assets/') ? 'force-cache' : 'no-cache';
+      const res = await fetch(new Request(url, { cache: cacheMode, priority: 'low' }));
       let valid;
-      if (url === '/' || url === '/index.html') {
+      if (isShell) {
         valid = Boolean(res && res.type === 'basic' && res.status === 200 && !res.redirected && isHtmlResponse(res));
         if (valid && SHELL_MARKER) {
           const html = await res.clone().text();
@@ -145,18 +172,22 @@ async function precacheList(cache, urls, required) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const priorShells = (await caches.keys()).filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME);
+    const cacheNames = await caches.keys();
+    const reusingShell = cacheNames.includes(CACHE_NAME);
+    const priorShell = cacheNames.some((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME);
     const cache = await caches.open(CACHE_NAME);
     try {
       await precacheList(cache, CORE_PRECACHE_URLS, true);
     } catch (err) {
-      await caches.delete(CACHE_NAME).catch(() => {});
+      if (!reusingShell) await caches.delete(CACHE_NAME).catch(error => {
+        console.warn('[offline-sw] Partial shell cleanup failed:', error);
+      });
       throw err;
     }
     await precacheList(cache, OPTIONAL_PRECACHE_URLS, false);
     // Activate immediately on first install so the first offline reload works;
     // wait on upgrades so open tabs on older builds keep their hashed chunks.
-    if (priorShells.length === 0) await self.skipWaiting();
+    if (!priorShell) await self.skipWaiting();
   })());
 });
 
@@ -181,6 +212,9 @@ function shouldBypass(url) {
 async function handleNavigation(request) {
   try {
     const fresh = await fetch(request);
+    // Native manual redirects pass through. A followed redirect needs an actual
+    // navigation redirect so the target document resolves relative URLs correctly.
+    if (fresh.redirected) return Response.redirect(fresh.url);
     // Never overwrite /index.html inside this build's immutable CACHE_NAME when
     // online: a newer deploy's HTML must only promote with its matching SW cache.
     return fresh && fresh.ok ? ensureIsolationHeaders(fresh) : fresh;
@@ -192,26 +226,26 @@ async function handleNavigation(request) {
   }
 }
 
-async function handleImmutableAsset(request, pathname) {
+async function handleImmutableAsset(request, pathname, save) {
   const cache = await caches.open(CACHE_NAME);
   const cached = (await cache.match(pathname)) || (await cache.match(request));
   if (cached) return ensureIsolationHeaders(cached);
   const fresh = await fetch(request);
   if (isCacheableAsset(fresh)) {
     const isolated = ensureIsolationHeaders(fresh);
-    void cache.put(pathname, isolated.clone()).catch(() => {});
+    save(cache.put(pathname, isolated.clone()));
     return isolated;
   }
   return fresh;
 }
 
-async function handleShellStatic(request, pathname) {
+async function handleShellStatic(request, pathname, save) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const fresh = await fetch(request);
     if (isCacheableAsset(fresh)) {
       const isolated = ensureIsolationHeaders(fresh);
-      void cache.put(pathname, isolated.clone()).catch(() => {});
+      save(cache.put(pathname, isolated.clone()));
       return isolated;
     }
     return fresh;
@@ -220,6 +254,19 @@ async function handleShellStatic(request, pathname) {
     if (cached) return ensureIsolationHeaders(cached);
     throw new Error('Offline asset miss: ' + pathname);
   }
+}
+
+function respondWithCachedAsset(event, pathname, handler) {
+  let write;
+  const response = handler(event.request, pathname, (pending) => {
+    write = pending.catch(error => {
+      console.warn('[offline-sw] Asset cache write failed:', pathname, error);
+    });
+  });
+  event.respondWith(response);
+  // Register synchronously, before returning from the event callback. The
+  // browser receives the response while the worker stays alive to persist it.
+  event.waitUntil(response.then(() => write, () => undefined));
 }
 
 self.addEventListener('fetch', (event) => {
@@ -233,7 +280,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(handleImmutableAsset(request, url.pathname));
+    respondWithCachedAsset(event, url.pathname, handleImmutableAsset);
     return;
   }
   if (
@@ -242,13 +289,13 @@ self.addEventListener('fetch', (event) => {
     || url.pathname.startsWith('/favicon')
     || url.pathname.startsWith('/icons/')
   ) {
-    event.respondWith(handleShellStatic(request, url.pathname));
+    respondWithCachedAsset(event, url.pathname, handleShellStatic);
   }
 });
 `;
 }
 
-export function offlineServiceWorker(): Plugin {
+export function offlineServiceWorker(retainedEnabled = false): Plugin {
   return {
     name: 'ifc-lite-offline-sw',
     apply: 'build',
@@ -265,7 +312,7 @@ export function offlineServiceWorker(): Plugin {
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',
-        source: buildServiceWorkerSource(cacheName, sorted, shellMarker),
+        source: buildServiceWorkerSource(cacheName, sorted, shellMarker, retainedEnabled),
       });
     },
   };

@@ -301,4 +301,56 @@ describe('computeWorkerCount', () => {
     expect(r.count).toBeGreaterThanOrEqual(1);
     expect(r.count).toBeLessThanOrEqual(8);
   });
+
+  it('out-of-core 8-core 8 GB laptop on 1 GB file uses cores-2 (6) bounded-arena workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 8, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(6);
+    expect(r.reason).toBe('cores');
+  });
+
+  it('out-of-core low-end 4-core 4 GB laptop on 1 GB file stays bounded at 2 workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 4, deviceMemoryGB: 4, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(2);
+    expect(r.reason).toBe('cores');
+  });
+
+  it('out-of-core worker count is monotonic across 8/9/10/12 cores and guards NaN arena budget', () => {
+    const counts = [8, 9, 10, 12].map((cores) => computeWorkerCount({
+      fileSizeMB: 1000, cores, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    }).count);
+    expect(counts).toEqual([6, 6, 6, 6]);
+
+    // NaN or 0 oocArenaBudgetMB must fall back to default budget (192 MiB < 512 MiB, 96 MiB >= 512 MiB)
+    const nanBudget = computeWorkerCount({
+      fileSizeMB: 8500, cores: 8, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: Number.NaN,
+    });
+    // remaining = 8192 - 2048 - 0.65 * 8500 = 619 MiB; perWorkerMB = 96 * 1.4 + 144 (96 MiB scan window + 48 MiB block cache) = 278.4 => 2.
+    expect(nanBudget.count).toBe(2);
+    expect(nanBudget.reason).toBe('memory');
+
+    // On a 4 GB / 300 MiB OOC load, remaining = 4096 - 1024 - 256 = 2816 MiB.
+    // Default budget 192 MiB => perWorkerMB = 268.8 + 144 (scan window + block cache) => memoryCap = 6; if 0 were used
+    // directly perWorkerMB would be 96 + 144 => memoryCap = 11. Verify 0 matches undefined on a tighter 2 GB host:
+    // remaining = 2048 - 1024 - 256 = 768 MiB => default 192 MiB gives floor(768 / 412.8) = 1 worker
+    // whereas 0 * 1.4 clamped to 96 would wrongly allow floor(768 / 240) = 3 workers.
+    const zeroBudget = computeWorkerCount({
+      fileSizeMB: 300, cores: 8, deviceMemoryGB: 2, totalJobs: 50_000,
+      workerCountOverride: 6, outOfCore: true, oocArenaBudgetMB: 0,
+    });
+    const defaultBudget = computeWorkerCount({
+      fileSizeMB: 300, cores: 8, deviceMemoryGB: 2, totalJobs: 50_000,
+      workerCountOverride: 6, outOfCore: true,
+    });
+    expect(zeroBudget).toEqual(defaultBudget);
+    expect(zeroBudget.count).toBe(1);
+    expect(zeroBudget.reason).toBe('memory');
+  });
 });

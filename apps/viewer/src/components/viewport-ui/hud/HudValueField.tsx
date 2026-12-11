@@ -5,6 +5,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
+import { useMountFocus } from '@/hooks/useMountFocus';
 
 /** Opens the field for typing from outside: Tab-through, "type a digit to start". */
 export interface HudValueFieldHandle {
@@ -50,6 +51,8 @@ export interface HudValueFieldProps {
   onScrubStart?: () => void;
   /** Fires when a scrub that fired `onScrubStart` ends or is cancelled. */
   onScrubEnd?: () => void;
+  /** Optional validation for a typed value on Enter: when false, the editor stays open and `onSubmit` does not fire. */
+  accepts?: (value: number) => boolean;
   /** Enter in the text input: fires after `onChange` with the typed value. */
   onSubmit?: (value: number) => void;
   /** Tab in the text input: the typed value is applied, then this fires (the caller moves focus). */
@@ -101,6 +104,7 @@ export function HudValueField({
   snapTolerance = 0,
   onScrubStart,
   onScrubEnd,
+  accepts,
   onSubmit,
   onTab,
   className,
@@ -116,6 +120,7 @@ export function HudValueField({
   // value, so blurring it — say, by clicking in the viewport — writes nothing.
   const typed = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const focusInputRef = useMountFocus<HTMLInputElement>(inputRef);
   // An edit opened on the shown value selects it, so the first key replaces it
   // rather than appending (#9094). A digit typed elsewhere is the start of the
   // new value: its caret stays at the end, so a quick "4.5" keeps the "4".
@@ -129,13 +134,14 @@ export function HudValueField({
   );
 
   const controlRef = useRef<HTMLDivElement>(null);
+  if (disabled && editing) setEditing(false);
   useEffect(() => {
     if (!disabled) return;
     const drag = dragRef.current;
     if (drag && controlRef.current) releasePointer(controlRef.current, drag.pointerId);
     dragRef.current = null;
     if (drag?.moved) onScrubEnd?.();
-    typed.current = false; setEditing(false);
+    typed.current = false;
   }, [disabled, onScrubEnd]);
 
   const clamp = (next: number): number => Math.min(max, Math.max(min, next));
@@ -248,6 +254,10 @@ export function HudValueField({
     if (e.key === 'Enter') {
       e.preventDefault();
       const wasTyped = typed.current;
+      if (wasTyped && accepts) {
+        const parsed = parseTypedNumber(draft);
+        if (parsed !== null && !accepts(clamp(parsed))) return;
+      }
       const next = commitDraft();
       // Enter on an untouched field still submits, with the value as shown.
       if (next !== null || !wasTyped) onSubmit?.(next ?? value);
@@ -265,11 +275,10 @@ export function HudValueField({
   if (editing) {
     return (
       <input
-        ref={inputRef}
+        ref={focusInputRef}
         disabled={disabled}
         type="text"
         inputMode="decimal"
-        autoFocus
         value={draft}
         onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
         onKeyDown={handleInputKeyDown}
@@ -286,6 +295,8 @@ export function HudValueField({
   return (
     <div
       ref={controlRef}
+      // Custom drag-scrubbable numeric field switches to <input> on edit; WAI-ARIA spinbutton role fits display mode.
+      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
       role="spinbutton"
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : 0}

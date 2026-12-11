@@ -12,7 +12,7 @@
  * lets the node test runner render that component.
  */
 
-import { EditProperty, Extension, FileCityjson, FileCsv, FileGlb, FileHbjson, FileIfc, FileJson, FileKmz, FilePdf, FileUsd, HideSelected, Layer, Screenshot } from '@/icons';
+import { EditProperty, Extension, FileCityjson, FileCsv, FileGlb, FileHbjson, FileIfc, FileJson, FileKmz, FilePdf, FileUsd, HideSelected, Layer, MoreFormats, Render, RenderVideo, Screenshot } from '@/icons';
 import { CesiumIonUpload } from '@/icons';
 import type { ExportIconSet } from '../../toolbar/export-commands';
 
@@ -39,5 +39,9 @@ export const RIBBON_EXPORT_ICONS: ExportIconSet = {
   json: FileJson,
   screenshot: Screenshot,
   pdf: FilePdf,
+  // The View tab's Render mode mark: the export is that mode's image.
+  'render-still': Render,
+  'render-video': RenderVideo,
+  more: MoreFormats,
   extension: Extension,
 };

@@ -18,8 +18,8 @@ import { paletteExportAvailability } from './palette-export-availability';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { TranslationKey } from '@/i18n';
-import { EXPORT_COMMANDS, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
-import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, FileText, Globe2, Mountain, Puzzle } from 'lucide-react';
+import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
+import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, Clapperboard, FileText, Globe2, ImageDown, MoreHorizontal, Mountain, Puzzle } from 'lucide-react';
 import type { ExportIconSet } from './toolbar/export-commands';
 import type { ExportRequest } from './useExportRunner';
 import type { Command } from './commandPaletteSearch';
@@ -45,6 +45,9 @@ const PALETTE_EXPORT_ICONS: ExportIconSet = {
   json: FileJson,
   screenshot: Camera,
   pdf: FileText,
+  'render-still': ImageDown,
+  'render-video': Clapperboard,
+  more: MoreHorizontal,
   extension: Puzzle,
 };
 
@@ -65,6 +68,8 @@ const EXPORT_KEYWORDS: Record<ExportCommandId, string> = {
   json: 'data entities all download',
   screenshot: 'capture png image viewport',
   pdf: 'pdf print drawing scale view download',
+  'render-still': 'render photoreal path trace raytrace still image png 1080p 4k transparent download',
+  'render-video': 'render photoreal path trace video animation movie mp4 presentation saved views camera path download',
 };
 
 /** The palette's flat "Export CSV: <table>" labels, one per CSV table. */
@@ -74,6 +79,17 @@ const CSV_LABEL_KEYS: Record<CsvExportType, TranslationKey> = {
   quantities: 'commandPalette.export.csvQuantities.label',
   spatial: 'commandPalette.export.csvSpatial.label',
 };
+
+function exportDefinitionForPaletteId(id: string) {
+  if (!id.startsWith('export:')) return;
+  const sourceId = id.startsWith('export:csv-') ? 'csv' : id.slice(7);
+  return EXPORT_COMMANDS.find((entry) => entry.id === sourceId);
+}
+
+export function isPaletteExportOffered(id: string): boolean {
+  const definition = exportDefinitionForPaletteId(id);
+  return definition !== undefined && isExportCommandAvailable(definition);
+}
 
 /**
  * Register the toolbar's existing export definitions for shared command
@@ -137,11 +153,10 @@ export function buildExportCommands(
     checkAvailability: exporter.checkAvailability,
     action: () => runExport({ id: 'extension', key: exporter.key }),
   }));
-  const registryRows = EXPORT_SURFACE_COMMANDS.map((command) => {
+  const registryRows = EXPORT_SURFACE_COMMANDS.filter((command) => isPaletteExportOffered(command.id)).map((command) => {
     const row = commandRowFromDefinition(command, { surface, runExport });
     if (surface !== 'palette') return row;
-    const sourceId = command.id.startsWith('export:csv-') ? 'csv' : command.id.slice(7);
-    const definition = EXPORT_COMMANDS.find(entry => entry.id === sourceId);
+    const definition = exportDefinitionForPaletteId(command.id);
     if (!definition) throw new Error(`Missing export definition: ${command.id}`);
     const checkAvailability = () => paletteExportAvailability(definition, activationContext);
     return { ...row, availability: checkAvailability(), checkAvailability };

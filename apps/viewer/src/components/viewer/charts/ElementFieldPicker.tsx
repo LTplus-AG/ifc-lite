@@ -114,7 +114,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
       )}
       {family === 'attribute' && (
         <label className="flex flex-col gap-0.5">
-          <span className="text-muted-foreground">{t('elementFieldPicker.attributeLabel')}</span>
+          <span className="text-muted-foreground">{t('common.attribute')}</span>
           <select className={className} value={valueId} onChange={(event) => selectId(catalog.attributes, event.target.value)} aria-label={t('elementFieldPicker.attributeAriaLabel')}>
             {!selectedAvailable && value && <option value={valueId}>{t('elementFieldPicker.unavailableAttributeOption', { name: value.kind === 'attribute' ? value.attributeName : '' })}</option>}
             {attributeOptions.map((option) => <option key={elementFieldColumnId(option.binding)} value={elementFieldColumnId(option.binding)}>{optionText(option)}</option>)}
@@ -131,7 +131,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
             </select>
           </label>
           <label className="flex flex-col gap-0.5">
-            <span className="text-muted-foreground">{family === 'property' ? t('elementFieldPicker.propertyLabel') : t('elementFieldPicker.quantityLabel')}</span>
+            <span className="text-muted-foreground">{family === 'property' ? t('common.property') : t('common.quantity')}</span>
             <select className={className} value={valueId} onChange={(event) => selectId(sets.get(chosenSet) ?? [], event.target.value)} aria-label={family === 'property' ? t('elementFieldPicker.propertyAriaLabel') : t('elementFieldPicker.quantityAriaLabel')}>
               {!selectedAvailable && value && <option value={valueId}>{t('elementFieldPicker.unavailableFieldOption', { name: value.kind === 'property' ? value.propertyName : value.kind === 'quantity' ? value.quantityName : '' })}</option>}
               {setOptions.map((option) => <option key={elementFieldColumnId(option.binding)} value={elementFieldColumnId(option.binding)}>{optionText(option)}</option>)}
@@ -155,7 +155,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
         </label>
       )}
       {value && !loading && !selectedAvailable && needle === '' && (
-        <p className="col-span-2 text-amber-600" role="status">{t('elementFieldPicker.unavailableFieldNotice')}</p>
+        <output className="block col-span-2 text-amber-600">{t('elementFieldPicker.unavailableFieldNotice')}</output>
       )}
     </div>
   );

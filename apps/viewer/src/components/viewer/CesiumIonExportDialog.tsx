@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { exportModelStep } from '@/lib/export/model-step-export';
@@ -70,6 +71,9 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     try {
       // Resolve again at invocation: never export a removed model or stale view.
       const state = useViewerStore.getState();
+      if (hasUnboundedStreamingModel(state.models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       if (hasRetainedGeometryModel(state.models)) {
         return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
       }
@@ -91,12 +95,12 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
           normalizeMapUnitsToMetres: normalizeCoordinates, normalizeMapGeometry: normalizeCoordinates,
           normalizeVerticalDatumToEgm2008: normalizeCoordinates,
           georefMutations: state.georefMutations.get(selectedId) ?? undefined,
-          application: 'ifc-lite', description: 'Exported from ifc-lite for Cesium ion',
+          application: 'IFClite', description: 'Exported from IFClite for Cesium ion',
           onProgress: () => abort.signal.throwIfAborted(),
         },
         scheduleState: {
           scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited,
-          scheduleSourceModelId: state.scheduleSourceModelId,
+          scheduleSourceModelId: state.scheduleSourceModelId, loadedModelCount: state.models.size,
         },
       });
       abort.signal.throwIfAborted();
@@ -106,6 +110,9 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       }
       if (result.resources.exportResources().resources.size) {
         return { success: false, message: t('ionUpload.texturesUnsupported') };
+      }
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
       const response = await upload({
         token, name: exportedAssetName,
@@ -136,7 +143,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     trigger={trigger ?? <Button variant="outline" size="sm"><CloudUpload className="h-4 w-4 mr-2" />{t('exportCommands.ion.menuLabel')}</Button>}
     icon={<CloudUpload className="h-5 w-5" />}
     title={t('ionUpload.title')} description={t('ionUpload.description')}
-    cancelLabel={t('ionUpload.close')} exportLabel={t('ionUpload.upload')} exportingLabel={t('ionUpload.uploading')}
+    cancelLabel={t('common.close')} exportLabel={t('ionUpload.upload')} exportingLabel={t('ionUpload.uploading')}
     successTitle={t('ionUpload.successTitle')} errorTitle={t('ionUpload.errorTitle')}
     open={open}
     exportDisabled={!selected?.ifcDataStore || !token.trim() || missingGeoref}
@@ -151,7 +158,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
   >{({ isExporting }) => <>
     {missingGeoref && <ExportGeorefNotice modelId={selectedId} disabled={isExporting} onClose={() => { setToken(''); setOpen(false); }} />}
     <div className="grid gap-2">
-      <Label htmlFor="ion-model">{t('ionUpload.model')}</Label>
+      <Label htmlFor="ion-model">{t('common.model')}</Label>
       <Select value={selectedId} onValueChange={setSelectedId} disabled={isExporting}>
         <SelectTrigger id="ion-model"><SelectValue placeholder={t('ionUpload.noModel')} /></SelectTrigger>
         <SelectContent>{modelList.map(model => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}</SelectContent>

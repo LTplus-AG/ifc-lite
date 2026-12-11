@@ -129,7 +129,7 @@ describe('per-mesh optional metadata survives the cache codec (#7350)', () => {
     const bytes = writer.build();
     const flagsAt = bytes.byteLength - 1 - 16 - 24 - 128;
     const unknown = bytes.slice(0);
-    new DataView(unknown).setUint8(flagsAt, 0x08 | 0x07);
+    new DataView(unknown).setUint8(flagsAt, 0x10 | 0x07);
     expect(() => readMeshRecord(new BufferReader(unknown), FORMAT_VERSION)).toThrow(/metadata flags/);
     expect(() => readMeshRecord(new BufferReader(bytes.slice(0, -8)), FORMAT_VERSION)).toThrow(/past end/);
   });

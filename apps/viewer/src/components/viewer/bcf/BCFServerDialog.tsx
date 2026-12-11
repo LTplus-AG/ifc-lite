@@ -75,21 +75,20 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
   // carrying a stale generation are dropped so they can never pair the new
   // connection with the old account's data.
   const sessionGenerationRef = useRef(0);
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(() => {
     const generation = ++sessionGenerationRef.current;
-    try {
-      const list = await listBcfServerProjects();
+    return listBcfServerProjects().then(list => {
       if (generation !== sessionGenerationRef.current) return;
       setProjects(list);
       setSelectedProjectId((current) => {
         if (current && list.some((p) => p.project_id === current)) return current;
         return list[0]?.project_id ?? '';
       });
-    } catch (err) {
+    }, err => {
       if (generation !== sessionGenerationRef.current) return;
       setProjects([]);
       setError(err instanceof Error ? err.message : String(err));
-    }
+    });
   }, []);
 
   const configRef = useRef(config);
@@ -117,9 +116,10 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
 
   // Re-seed from the saved connection only on the closed -> open transition,
   // so parent re-renders never wipe in-progress typing.
-  const wasOpenRef = useRef(false);
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
+  const [seededOpen, setSeededOpen] = useState(false);
+  if (open !== seededOpen) {
+    setSeededOpen(open);
+    if (open) {
       const saved = loadBcfServerConfig();
       setConfig(saved);
       setInitialServerUrl(saved?.serverUrl ?? '');
@@ -129,9 +129,11 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
       setError(null);
       setProgress(null);
       setReplaceCount(null);
-      if (saved) void loadProjects();
     }
-    wasOpenRef.current = open;
+  }
+  useEffect(() => {
+    if (open && loadBcfServerConfig()) void loadProjects();
+    return () => { sessionGenerationRef.current += 1; };
   }, [open, loadProjects]);
 
   useEffect(() => {
@@ -219,7 +221,6 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
   }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange]);
 
   useEffect(() => () => {
-    wasOpenRef.current = false;
     sessionGenerationRef.current += 1;
     reset();
   }, [open, reset]);
@@ -284,7 +285,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
                 )}
               </div>
               {progress && (
-                <p role="status" className="text-xs text-muted-foreground">
+                <output className="block text-xs text-muted-foreground">
                   {progress.phase === 'topics'
                     ? t('bcf.serverDialog.fetchingTopics', { loaded: progress.loaded })
                     : progress.total
@@ -293,7 +294,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
                           total: progress.total,
                         })
                       : t('bcf.serverDialog.loadingTopicDetails', { loaded: progress.loaded })}
-                </p>
+                </output>
               )}
               {replaceCount !== null && (
                 <div className="rounded-md bg-warn-surface px-3 py-2 text-sm text-warn">

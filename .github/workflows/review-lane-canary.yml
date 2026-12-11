@@ -44,7 +44,7 @@ jobs:
           lfs: false
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -55,7 +55,7 @@ jobs:
         run: node --test scripts/review/lane-canary.test.mjs
 
       - name: Install the reviewer CLI
-        run: npm install -g @anthropic-ai/claude-code@2.1.278
+        run: npm install -g @anthropic-ai/claude-code@2.1.341
 
       - name: Ask the reviewer for a known answer
         id: canary
@@ -72,7 +72,9 @@ jobs:
           REVIEW_ENSEMBLE_STRONG_ON_RISK: ${{ vars.REVIEW_ENSEMBLE_STRONG_ON_RISK }}
           REVIEW_ENSEMBLE_STRONG_MODEL: ${{ vars.REVIEW_ENSEMBLE_STRONG_MODEL }}
           REVIEW_ENSEMBLE_REASONING_PROFILE: ${{ vars.REVIEW_ENSEMBLE_REASONING_PROFILE }}
+          REVIEW_CLAUDE_EFFORT: ${{ vars.REVIEW_CLAUDE_EFFORT }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL }}
         run: |
           set +e
           node scripts/review/lane-canary.mjs 2>&1 | tee "$RUNNER_TEMP/canary.log"

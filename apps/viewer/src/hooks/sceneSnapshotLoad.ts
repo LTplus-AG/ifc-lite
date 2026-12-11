@@ -10,21 +10,24 @@
  */
 
 import { BufferReader, readInstancedShards, SectionType, type openGeometryChunksV13 } from '@ifc-lite/cache';
-import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer';
-import { decodeInstancedShard, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
+import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
+import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
 import { noteInstancedShardModel } from '../store/instancedShardModels.js';
 import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelEpoch, instancedShardSupplyCurrent, instancedShardSupplyToken, unattestInstancedShards } from '../store/instancedShardQueue.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
+import { userMovedCamera } from '../components/viewer/streamingBounds.js';
+import { peekAuthoritativeScoutFit } from './ingest/earlyScoutSlot.js';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { clearSceneSnapshot, type CacheResult } from '../services/cacheService.js';
 import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
 import { modelIndices } from '../lib/model-placement/model-indices.js';
-import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
+import type { DecodedOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import type { DecodedCacheMetadata } from './ifcCacheDecode.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
 import {
@@ -111,12 +114,12 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, ti
 const rendererReady = waitRendererReady;
 
 /** Direct, unlike a stream's queued shards (`instancedShardQueue`): the first frame is complete, and an abandoned adoption can remove them. */
-export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: ArrayBuffer[]): boolean {
+export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly (ArrayBuffer | DecodedInstancedShard)[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  for (const bytes of shards) {
+  for (const data of shards) {
     try {
-      const shard = decodeInstancedShard(new Uint8Array(bytes));
+      const shard = 'templates' in data ? data : decodeInstancedShard(new Uint8Array(data));
       if (shard) scene.addInstancedShard(device, shard, 0);
       else all = false;
     } catch (err) {
@@ -127,6 +130,39 @@ export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedSha
   // Partly drawn (or not at all): the scene's set is no longer any backing's, even before commit.
   if (!all) unattestInstancedShards(modelId);
   return all;
+}
+
+/** Stage every draw before the renderer validates the GPU-only pick plan.
+ * A refusal rolls back both flat/compact batches and the staged shards. */
+export function commitOpfsSceneSnapshot(
+  renderer: Pick<Renderer, 'getScene' | 'clearCaches' | 'requestRender'>,
+  device: GPUDevice,
+  pipeline: NonNullable<ReturnType<Renderer['getPipeline']>>,
+  { snapshot, decodedShards }: Pick<DecodedOpfsGpuSnapshot, 'snapshot' | 'decodedShards'>,
+  modelId: string,
+  trace: LoadTrace,
+): object | null {
+  const scene = renderer.getScene();
+  const adoption = trace.span('scene.snapshotAdopt', () => scene.adoptSceneSnapshot(snapshot, device, pipeline),
+    { batches: snapshot.batches.length, compactPages: snapshot.compactPages?.length ?? 0 });
+  if (!adoption) return null;
+  let shardsUploaded = false;
+  let committed = false;
+  try {
+    shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
+    if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
+    return committed ? adoption : null;
+  } finally {
+    if (!committed) {
+      if (decodedShards.length) {
+        scene.removeInstancedTemplatesForModel(0);
+        if (shardsUploaded) unattestInstancedShards(modelId);
+      }
+      scene.abandonSceneSnapshot(adoption);
+      renderer.clearCaches();
+      renderer.requestRender();
+    }
+  }
 }
 
 /**
@@ -192,9 +228,9 @@ export async function adoptCachedSceneSnapshot(
   trace.milestone('scene.snapshotAdopted');
   tapSceneSnapshot('adopted', snapshot);
   const shardsUploaded = uploadSnapshotShards(scene, device, modelId, shards);
-  const camera = renderer.getCamera();
-  camera.reset();
-  fitCameraToSnapshot(renderer, host);
+  const preserveNavigation = userMovedCamera(renderer, peekAuthoritativeScoutFit()?.cameraSnapshot ?? null);
+  if (!preserveNavigation) renderer.getCamera().reset();
+  fitCameraToSnapshot(renderer, host, preserveNavigation);
   renderer.clearCaches();
   renderer.requestRender();
   return { adoption, shards, supply, shardsUploaded, fit: host, typeToken, firstVisible: recordFirstVisible(trace, trace.milestone('geometry.firstAppend')) };

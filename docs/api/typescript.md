@@ -69,6 +69,7 @@ ifc-lite ships its public npm packages under the `@ifc-lite/*` scope, plus the `
 | [`@ifc-lite/oauth-pkce`](https://www.npmjs.com/package/@ifc-lite/oauth-pkce) | Browser OAuth 2.0 Authorization Code + PKCE flow, shared by ifc-lite's file-source providers |
 | [`@ifc-lite/oci`](https://www.npmjs.com/package/@ifc-lite/oci) | OCI distribution client (tags, manifests, digest-verified blobs, blob and manifest push) with an injected fetch, for Node and browsers |
 | [`@ifc-lite/opencde-foundation`](https://www.npmjs.com/package/@ifc-lite/opencde-foundation) | buildingSMART OpenCDE Foundation API client: version discovery, auth discovery, OAuth2 flows and the shared HTTP client used by every OpenCDE service client |
+| [`@ifc-lite/param-runtime`](https://www.npmjs.com/package/@ifc-lite/param-runtime) | Worker-backed parametric IFCX evaluation |
 | [`@ifc-lite/plugin-api`](https://www.npmjs.com/package/@ifc-lite/plugin-api) | Dependency-free type surface for ifc-lite file-source plugins |
 | [`@ifc-lite/regex-guard`](https://www.npmjs.com/package/@ifc-lite/regex-guard) | A shared, dependency-free guard against catastrophic-backtracking (ReDoS) regex patterns compiled from untrusted input |
 | [`@ifc-lite/rhino3dm`](https://www.npmjs.com/package/@ifc-lite/rhino3dm) | Lazy Rhino 3dm reader and writer: .3dm bytes to plain RhinoImport data, encoded ifc-lite RhinoScene data to .3dm |
@@ -94,8 +95,8 @@ IFC/STEP parser producing a columnar `IfcDataStore`.
 
 ```typescript
 class IfcParser {
-  // Columnar parse (recommended). Accepts ArrayBuffer or SharedArrayBuffer.
-  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer, options?: ParseOptions): Promise<IfcDataStore>;
+  // Columnar parse (recommended). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
+  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes, options?: ParseOptions): Promise<IfcDataStore>;
 
   // Legacy eager parse into a ParseResult (deprecated, kept as a compatibility adapter)
   parse(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult>;
@@ -116,6 +117,8 @@ interface ParseOptions {
   yieldIntervalMs?: number;
   // Defer indexing of individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
+  // Opt in to lazy index shapes (LazyByTypeMap / LazyPackedIdListMap); default plain Maps
+  lazyIndexes?: boolean;
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
   // Called when the spatial hierarchy is ready, before property parsing completes

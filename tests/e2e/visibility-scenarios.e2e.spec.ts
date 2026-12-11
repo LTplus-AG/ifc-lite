@@ -161,7 +161,7 @@ for (const federated of [false, true]) {
     }, annotation);
     await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_annotation_line_vertices__())).toBeGreaterThan(0);
     const annotationLinesBefore = await page.evaluate(() => globalThis.__ifc_lite_annotation_line_vertices__());
-    const hierarchySearch = page.getByPlaceholder('Search...', { exact: true });
+    const hierarchySearch = page.getByLabel('Search hierarchy', { exact: true });
     await hierarchySearch.fill(annotationName);
     await page.getByRole('button', { name: `Hide ${annotationName}`, exact: true }).click();
     await expect.poll(() => page.evaluate((id) => globalThis.__ifc_lite_render_visibility__().hiddenIds.includes(id), annotation)).toBe(true);
@@ -177,9 +177,13 @@ for (const federated of [false, true]) {
       await setTypeVisibility(page, 'site', true);
     }
 
-    // #2060: use a cut through rooms and openings that yields both classes in
-    // the actual 2D output first. The same output feeds the section overlay.
+    // #2060 / #12561: use a cut through rooms and openings. Spaces appear in the
+    // 2D drawing when visible, whereas openings (feature elements) are never cut
+    // or projected in 2D even with the 3D Openings toggle on.
+    const openings = await modelIds(page, 0, 'IFCOPENINGELEMENT');
+    expect(openings.length).toBeGreaterThan(0);
     await setTypeVisibility(page, 'openings', true);
+    await expect.poll(() => drawnOwners(page, openings)).not.toEqual([]);
     await page.evaluate((cutPercent) => {
       const state = globalThis.__ifc_lite_viewer_store__.getState();
       state.setActiveTool('section');
@@ -189,17 +193,16 @@ for (const federated of [false, true]) {
       state.openPanelInHome('drawing');
     }, federated ? 2 : 25);
     await expect.poll(() => drawingTypeCounts(page, 0), { timeout: 60_000 })
-      .toEqual(expect.objectContaining({ IfcSpace: expect.any(Number), IfcOpeningElement: expect.any(Number) }));
+      .toEqual(expect.objectContaining({ IfcSpace: expect.any(Number) }));
     const baseline = await drawingTypeCounts(page, 0);
     expect(baseline.IfcSpace).toBeGreaterThan(0);
-    expect(baseline.IfcOpeningElement).toBeGreaterThan(0);
+    expect(baseline.IfcOpeningElement ?? 0).toBe(0);
     await setTypeVisibility(page, 'spaces', false);
     await setTypeVisibility(page, 'openings', false);
     await expect.poll(async () => {
       const counts = await drawingTypeCounts(page, 0);
       return { spaces: counts.IfcSpace ?? 0, openings: counts.IfcOpeningElement ?? 0 };
     }, { timeout: 60_000 }).toEqual({ spaces: 0, openings: 0 });
-    const openings = await modelIds(page, 0, 'IFCOPENINGELEMENT');
     await expect.poll(() => drawnOwners(page, [...spaces, ...openings])).toEqual([]);
 
     // #5869 / Show All: it clears actionable reasons while retaining the

@@ -6,10 +6,16 @@
 import type { Vec3 } from './types.js';
 import type { CameraInternalState } from './camera-state.js';
 import { MathUtils } from './math.js';
-import { CAMERA_CONSTANTS as CC } from './constants.js';
-import { isUsableUp } from './camera-guards.js';
+import { isUsableBounds, isUsableUp, usableOrthoSize } from './camera-guards.js';
 import { MAX_RTE_SOURCE_ABS_METRES } from './relative-to-eye.js';
 import { activeLensShift } from './camera-matrices.js';
+
+/** Fallback scene scale radius (metres) when no scene bounds have been set. */
+const FALLBACK_SCALE_RADIUS = 1.0;
+/** Exponential close-up recovery growth rate per unit normalized zoom-out delta. */
+const CLOSEUP_RECOVERY_RATE = 3.2;
+/** Minimum close-up zoom-out floor per 0.1-unit notch as a share of scene radius. */
+const CLOSEUP_RECOVERY_FLOOR_SHARE = 0.004;
 
 function normalizedScreenRight(forward: Vec3, up: Vec3): Vec3 {
   const v = MathUtils.cross(forward, up);
@@ -17,6 +23,118 @@ function normalizedScreenRight(forward: Vec3, up: Vec3): Vec3 {
   const scale = 1 / length;
   return Number.isFinite(length) && length > 1e-10
     ? { x: v.x * scale, y: v.y * scale, z: v.z * scale } : { x: 0, y: 0, z: 0 };
+}
+
+function boundsRadius(bounds: { min: Vec3; max: Vec3 } | null): number | null {
+  if (!bounds || !isUsableBounds(bounds.min, bounds.max)) return null;
+  const radius = Math.hypot(
+    bounds.max.x - bounds.min.x,
+    bounds.max.y - bounds.min.y,
+    bounds.max.z - bounds.min.z,
+  ) * 0.5;
+  return Number.isFinite(radius) && radius > 0 ? radius : null;
+}
+
+/**
+ * Scene bounding-sphere radius from `orbitAnchorBounds`, falling back to
+ * `sceneBounds` when the orbit bounds are absent or degenerate (e.g. point-sized).
+ * Translation-invariant (`max - min`), so georeferenced scenes yield local scale.
+ */
+export function sceneScaleRadius(state: CameraInternalState): number | null {
+  return boundsRadius(state.orbitAnchorBounds) ?? boundsRadius(state.sceneBounds);
+}
+
+/**
+ * Healthy minimum `|position - target|` floor (metres). Keeps pan, plain zoom,
+ * and close-up orbit responsive and well above `MIN_PERSPECTIVE_DISTANCE`,
+ * without affecting perspective framing or the `0.01 m` adaptive near plane.
+ */
+export function targetDepthFloor(state: CameraInternalState): number {
+  const radius = sceneScaleRadius(state);
+  return radius !== null ? Math.max(0.01, Math.min(0.5, radius * 0.02)) : 0.05;
+}
+
+/** C¹ smoothstep weight: 0 at normal range (`>= 0.75 R`), 1 in close-up (`<= 0.25 R`). */
+function closeUpBlend(span: number, scaleRadius: number): number {
+  const ratio = span / scaleRadius;
+  const t = Math.max(0, Math.min(1, (0.75 - ratio) / 0.5));
+  return t * t * (3 - 2 * t);
+}
+
+/** Next orthographic half-height for one zoom notch (`normalizedDelta > 0` zooms out). */
+export function computeOrthoZoomSize(state: CameraInternalState, normalizedDelta: number): number | null {
+  const current = state.orthoSize;
+  if (normalizedDelta <= 0) {
+    return usableOrthoSize(current * (1 + normalizedDelta));
+  }
+  const scaleRadius = sceneScaleRadius(state) ?? FALLBACK_SCALE_RADIUS;
+  const w = closeUpBlend(current, scaleRadius);
+  if (w === 0) {
+    return usableOrthoSize(current * (1 + normalizedDelta));
+  }
+  const growNormal = current * normalizedDelta;
+  const growClose = current * (Math.exp(CLOSEUP_RECOVERY_RATE * normalizedDelta) - 1)
+    + CLOSEUP_RECOVERY_FLOOR_SHARE * scaleRadius * (normalizedDelta / 0.1);
+  return usableOrthoSize(current + (1 - w) * growNormal + w * growClose);
+}
+
+export interface PerspectiveZoomStep {
+  newDistance: number;
+  /** Signed forward translation of target (and orbitCenter). */
+  dolly: number;
+  /** Signed forward translation of eye (positive zooming in, negative zooming out). */
+  eyeForwardDelta: number;
+}
+
+/**
+ * Scale-aware perspective dolly-zoom step (`normalizedDelta < 0` zooms in,
+ * `> 0` zooms out).
+ *
+ * - Normal viewing (`d >= 0.75 R`): half dolly + half distance change (`~5%`
+ *   distance growth per 100 px notch, matching `#9507`).
+ * - Zoom-in at `d <= d_floor`: transitions continuously to pure forward dolly
+ *   at `d_floor`, never collapsing to `10 µm` or freezing.
+ * - Zoom-out from close-up (`d < 0.75 R`): smoothly blends in scale-aware
+ *   pull-back so `<= 25` nominal notches always recover to `>= 0.5 R`.
+ */
+export function computePerspectiveZoomStep(
+  state: CameraInternalState,
+  distance: number,
+  normalizedDelta: number,
+  fastZoom?: boolean,
+): PerspectiveZoomStep {
+  if (fastZoom) {
+    const step = -distance * normalizedDelta;
+    return { newDistance: distance, dolly: step, eyeForwardDelta: step };
+  }
+
+  if (normalizedDelta < 0) {
+    const u = -normalizedDelta;
+    const floor = targetDepthFloor(state);
+    const effectiveDist = Math.max(distance, floor);
+    const step = effectiveDist * u;
+    const newDistance = Math.max(floor, distance - step * 0.5);
+    const dolly = step - (distance - newDistance);
+    return { newDistance, dolly, eyeForwardDelta: step };
+  }
+
+  const u = normalizedDelta;
+  const scaleRadius = sceneScaleRadius(state) ?? FALLBACK_SCALE_RADIUS;
+  const w = closeUpBlend(distance, scaleRadius);
+  if (w === 0) {
+    const halfStep = distance * u * 0.5;
+    return { newDistance: distance + halfStep, dolly: -halfStep, eyeForwardDelta: -(distance * u) };
+  }
+  const distGrowNormal = distance * u * 0.5;
+  const distGrowClose = distance * (Math.exp(CLOSEUP_RECOVERY_RATE * u) - 1)
+    + CLOSEUP_RECOVERY_FLOOR_SHARE * scaleRadius * (u / 0.1);
+  const distGrow = (1 - w) * distGrowNormal + w * distGrowClose;
+  const targetBack = (1 - w) * distGrowNormal;
+  return {
+    newDistance: distance + distGrow,
+    dolly: -targetBack,
+    eyeForwardDelta: -(targetBack + distGrow),
+  };
 }
 
 interface ZoomPose { position: Vec3; target: Vec3 }
@@ -36,8 +154,12 @@ export function canAdmitZoomPose(next: ZoomPose, before: ZoomPose): boolean {
 }
 
 export function captureZoomState(state: CameraInternalState, pivot: Vec3 | null) {
-  return { position: { ...state.camera.position }, target: { ...state.camera.target },
-    orthoSize: state.orthoSize, pivot: pivot ? { ...pivot } : null };
+  return {
+    position: { ...state.camera.position },
+    target: { ...state.camera.target },
+    orthoSize: state.orthoSize,
+    pivot: pivot ? { ...pivot } : null,
+  };
 }
 
 /** Refuse an unsafe notch atomically, including its cursor anchor and pivot.
@@ -48,7 +170,7 @@ export function acceptZoomStep(state: CameraInternalState, pivot: Vec3 | null, b
   // Orthographic centred zoom changes only scale, so it cannot worsen an
   // existing coordinate violation. Keep cursor translations on the strict gate.
   if (state.projectionMode === 'orthographic' && Number.isFinite(poseMagnitude(state.camera))
-    && (['x', 'y', 'z'] as const).every(axis => state.camera.position[axis] === before.position[axis]
+    && (['x', 'y', 'z'] as const).every((axis) => state.camera.position[axis] === before.position[axis]
       && state.camera.target[axis] === before.target[axis])) return true;
   Object.assign(state.camera.position, before.position);
   Object.assign(state.camera.target, before.target);
@@ -57,15 +179,7 @@ export function acceptZoomStep(state: CameraInternalState, pivot: Vec3 | null, b
   return false;
 }
 
-/**
- * Orthographic: set view volume size, keep camera distance unchanged.
- *
- * `nextOrthoSize` has already been through {@link usableOrthoSize} — this is
- * one of the two writers that bypass `Camera.setOrthoSize`, and the read-site
- * backstop in `updateMatrices` only keeps the projection *matrix* finite:
- * `getOrthoSize()` reads the state directly and that is what a saved
- * viewpoint persists (#2461).
- */
+/** Orthographic: set view volume size, keep camera distance unchanged. */
 export function zoomOrthographic(state: CameraInternalState, dir: Vec3, nextOrthoSize: number): void {
   state.orthoSize = nextOrthoSize;
   state.camera.position.x = state.camera.target.x + dir.x;
@@ -73,92 +187,64 @@ export function zoomOrthographic(state: CameraInternalState, dir: Vec3, nextOrth
   state.camera.position.z = state.camera.target.z + dir.z;
 }
 
-/**
- * Perspective: dolly-zoom — combines distance reduction with forward travel.
- *
- * Pure multiplicative zoom suffers from Zeno's paradox: each step covers a
- * smaller absolute distance, so the user asymptotically approaches the target
- * but can never pass it. By splitting each zoom step into distance reduction +
- * forward dolly, the camera always makes real progress through the scene.
- */
-export function zoomPerspective(state: CameraInternalState, orbitCenter: Vec3 | null, distance: number, forward: Vec3, zoomFactor: number, fastZoom?: boolean): void {
-  const zoomStep = distance * (1 - zoomFactor); // positive when zooming in
-
-  // Fast zoom (Shift+scroll or Cesium mode): pure dolly — the full zoom step
-  // translates the rig forward, distance stays constant, no Zeno slow-down.
-  // Normal zoom: half dolly + half distance reduction — gives zoom-to-cursor
-  // convergence but decelerates as the camera approaches the target.
-  const dolly = fastZoom ? zoomStep : zoomStep * 0.5;
-  const newDistance = fastZoom ? distance : Math.max(CC.MIN_PERSPECTIVE_DISTANCE, distance - zoomStep * 0.5);
-
-  // Move target (and orbit center) forward to traverse the scene
-  const dollyOffset = { x: forward.x * dolly, y: forward.y * dolly, z: forward.z * dolly };
+/** Apply a precomputed perspective zoom step to target, orbitCenter, and eye. */
+export function zoomPerspective(
+  state: CameraInternalState,
+  orbitCenter: Vec3 | null,
+  forward: Vec3,
+  step: PerspectiveZoomStep,
+): void {
+  const dollyOffset = { x: forward.x * step.dolly, y: forward.y * step.dolly, z: forward.z * step.dolly };
   for (const point of orbitCenter ? [state.camera.target, orbitCenter] : [state.camera.target]) {
     point.x += dollyOffset.x;
     point.y += dollyOffset.y;
     point.z += dollyOffset.z;
   }
-
-  // Position camera at new distance from updated target
   const t = state.camera.target;
   Object.assign(state.camera.position, {
-    x: t.x - forward.x * newDistance,
-    y: t.y - forward.y * newDistance,
-    z: t.z - forward.z * newDistance,
+    x: t.x - forward.x * step.newDistance,
+    y: t.y - forward.y * step.newDistance,
+    z: t.z - forward.z * step.newDistance,
   });
 }
 
-/** Shift target toward the world point under the mouse cursor. */
+/**
+ * Shift target laterally so the world point under the cursor stays anchored on
+ * screen.
+ *
+ * `lateralHalfHeightDelta` is `eyeForwardDelta * tan(fov/2)` in perspective
+ * (so `distance` cancels and cannot blow up as `distance -> 0`) and
+ * `orthoSizeBefore - orthoSizeAfter` in orthographic.
+ */
 export function shiftTargetTowardsMouse(
   state: CameraInternalState,
-  dir: Vec3, distance: number, forward: Vec3, zoomFactor: number,
-  mouseX: number, mouseY: number, canvasWidth: number, canvasHeight: number,
+  forward: Vec3,
+  lateralHalfHeightDelta: number,
+  mouseX: number,
+  mouseY: number,
+  canvasWidth: number,
+  canvasHeight: number,
 ): void {
-  // The cursor anchor is the one place a gesture reads `up` and writes the
-  // result into the pose, and `up` is as externally authored as `position`
-  // and `target` are — so the distance guard in `zoom()` is not the whole
-  // check. An unusable `up` makes `right` and `actualUp` non-finite, and the
-  // three lines at the bottom put that straight into `camera.target`, which
-  // `zoomPerspective`/`zoomOrthographic` then copy into `camera.position`:
-  // one bad component of `up` becomes all six of the pose in a single wheel
-  // notch. The guard belongs here rather than in `zoom()` because `up` feeds
-  // only this branch — returning from `zoom()` would also kill the plain
-  // zoom, which never touches `up` — and rather than in `setUp`, because the
-  // animated viewpoint-restore path writes `camera.up` through
-  // `animateToWithUp` without going near the setter.
-  //
-  // Dropping the anchor is the fallback the surrounding code already uses:
-  // it is exactly what a zero-length or view-parallel `up` produces today
-  // (`normalize` returns `{0,0,0}`, so `mouseWorld` collapses onto `target`
-  // and the target does not move). The zoom itself still happens, centred
-  // rather than cursor-anchored, and the pose is left as it was found.
-  if (!isUsableUp(state.camera.up)) return;
+  if (!isUsableUp(state.camera.up) || !Number.isFinite(lateralHalfHeightDelta) || lateralHalfHeightDelta === 0) return;
 
-  // The target plane spans the unshifted frustum, so remove the perspective
-  // lens shift (#8688) before reading the cursor against it.
+  // The target plane spans the unshifted frustum, so remove perspective lens shift (#8688).
   const shift = activeLensShift(state);
   const ndcX = (mouseX / canvasWidth) * 2 - 1 - shift.x;
   const ndcY = 1 - (mouseY / canvasHeight) * 2 - shift.y;
+  if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY)) return;
 
   const right = normalizedScreenRight(forward, state.camera.up);
   const actualUp = MathUtils.cross(right, forward);
 
-  const halfHeight = state.projectionMode === 'orthographic'
-    ? state.orthoSize
-    : distance * Math.tan(state.camera.fov / 2);
-  const halfWidth = halfHeight * state.camera.aspect;
+  const scaleX = ndcX * state.camera.aspect * lateralHalfHeightDelta;
+  const scaleY = ndcY * lateralHalfHeightDelta;
+  const dx = right.x * scaleX + actualUp.x * scaleY;
+  const dy = right.y * scaleX + actualUp.y * scaleY;
+  const dz = right.z * scaleX + actualUp.z * scaleY;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return;
 
-  // World point under mouse cursor (on the target plane)
   const t = state.camera.target;
-  const mouseWorld = {
-    x: t.x + right.x * ndcX * halfWidth + actualUp.x * ndcY * halfHeight,
-    y: t.y + right.y * ndcX * halfWidth + actualUp.y * ndcY * halfHeight,
-    z: t.z + right.z * ndcX * halfWidth + actualUp.z * ndcY * halfHeight,
-  };
-
-  const moveAmount = 1 - zoomFactor;
-  t.x += (mouseWorld.x - t.x) * moveAmount;
-  t.y += (mouseWorld.y - t.y) * moveAmount;
-  t.z += (mouseWorld.z - t.z) * moveAmount;
+  t.x += dx;
+  t.y += dy;
+  t.z += dz;
 }
-

@@ -7,9 +7,10 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import { viewerCodeSplitting } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
+import { pureViewerIcons } from './vite-plugins/pure-icons';
 import react from '@vitejs/plugin-react';
 import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
@@ -20,6 +21,7 @@ import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
 import { brandMark } from './vite-plugins/brand-mark';
+import { wasmBootPrewarm } from './vite-plugins/wasm-boot-prewarm';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -111,7 +113,7 @@ function parseChangelogs(): PackageChangelog[] {
         fs.readFileSync(path.join(packagesDir, dir, 'package.json'), 'utf-8')
       );
       pkgName = pkgJson.name || dir;
-    } catch { /* use dir name as fallback */ }
+    } catch { /* swallow-ok: missing package.json falls back to directory name */ }
 
     const seenVersions = new Set<string>();
     const releases: PackageRelease[] = [];
@@ -196,6 +198,7 @@ const appVersion = viewerPkg.version || rootPkg.version;
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
 export default defineConfig(({ mode }) => {
+  const assetsDir = deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED);
   const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
   // (production opt-in: only a choice and dynamic imports are eager) or off.
@@ -206,8 +209,10 @@ export default defineConfig(({ mode }) => {
     directory: env.IFCLITE_RETAINED_ENGINE,
     vercel: env.VERCEL,
   } as const;
+  const codeSplitting = viewerCodeSplitting();
   return {
   plugins: [
+    codeSplitting.plugin,
     ...(process.env.VITE_BUNDLE_ANALYSIS === '1' ? [bundleAnalysis()] : []),
     a2uiNodeBuiltins(),
     retainedEngine(retained),
@@ -231,6 +236,7 @@ export default defineConfig(({ mode }) => {
         }),
       },
     }),
+    pureViewerIcons(),
     wasm(),
     // No vite-plugin-top-level-await here: the target is `esnext`, so top-level
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
@@ -238,9 +244,8 @@ export default defineConfig(({ mode }) => {
     // thread when it runs, inside the app-start task. The worker build below
     // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
-    cesiumStaticAssets(),
-    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
-    oauthCallbackRoutes(),
+    cesiumStaticAssets(), brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
+    wasmBootPrewarm(), oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
     // Dalux's API sends no CORS headers, so it must go through a same-origin
@@ -250,7 +255,7 @@ export default defineConfig(({ mode }) => {
     bimcollabRelayRoute(),
     buildagilRelayRoute(),
     bcfTokenRelayRoute(),
-    offlineServiceWorker(),
+    offlineServiceWorker(retained.enabled),
   ],
   define: {
     ...(env.IFC_REGISTRY_TARGET ? {
@@ -295,18 +300,14 @@ export default defineConfig(({ mode }) => {
   },
   build: {
     target: 'esnext',
-    assetsDir: deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED), // #4886
-    chunkSizeWarningLimit: 6000,
-    // Opt-in production source maps for PostHog error tracking: without them every
-    // captured stack frame is minified soup ("Could not find sourcemap for source url").
-    //
-    // Gated on VITE_SOURCEMAP rather than always-on for two reasons: rollup's
-    // map generation for this bundle costs real build time and memory, and the
-    // Vercel builder is already tight enough that the WASM link has OOM'd it
-    // before. scripts/vercel-build.sh turns this on only when a PostHog CLI key
-    // is present - i.e. only when the maps will actually be uploaded and then
-    // deleted from the output. Declared in turbo.json's build `env` so toggling
-    // it busts the task cache instead of restoring a map-less dist.
+    assetsDir, // #4886
+    manifest: true, // Browser tests use the emitted paths for lazy entries.
+    chunkSizeWarningLimit: 7000, // The boot chunk holds all startup code, ~6.4 MB (#13220).
+    // PostHog uses these maps to symbolicate production errors. Generating
+    // them costs build time and memory, which is tight during Vercel's WASM link.
+    // scripts/vercel-build.sh enables them only with a PostHog CLI key, uploads
+    // them and removes them from the dist. Turbo tracks VITE_SOURCEMAP so a
+    // cached build without maps cannot satisfy a build that requests them.
     sourcemap: process.env.VITE_SOURCEMAP === '1',
     rollupOptions: {
       // @ifc-lite/geometry's NativeBridge does a dynamic `import('@tauri-apps/api/event')`
@@ -323,41 +324,10 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
-        // Rolldown's legacy `manualChunks` pulls every dependency of a chunk's
-        // modules into that chunk. packages/export -> packages/parser ->
-        // @ifc-lite/ifcx therefore dragged the IFCX parser entry points and the
-        // generated imported-geometry kernel (~600 KB) into the eager
-        // 'exporters' chunk. The higher-priority group below claims them first,
-        // without recursion, so they stay a lazy chunk reached only through the
-        // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
-        // ifcx modules: types, composition, provenance, appearance-wire,
-        // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200); other chunks stay recursive. A new lazy-only ifcx
-        // module must join the ifcx-parser regex (the perf ratchet catches a miss).
-        codeSplitting: {
-          groups: [
-            {
-              name: 'ifcx-parser',
-              priority: 100,
-              includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
-            },
-            tslibChunkGroup,
-            quickjsRuntimeChunkGroup,
-            mergedExportChunkGroup,
-            stepExportChunkGroup,
-            preloadHelperChunkGroup,
-            processedModelRefChunkGroup,
-            wasmPrewarmChunkGroup,
-            drawingSharedChunkGroup,
-            drawingLeavesChunkGroup,
-            appearanceWorkflowsChunkGroup,
-            {
-              name: legacyManualChunk,
-              priority: 0,
-            },
-          ],
-        },
+        // Chunk paths recur throughout the entry's dynamic-import preload table.
+        chunkFileNames: `${assetsDir}/[hash].js`,
+        // Package-wide groups pull optional payloads into the boot graph.
+        codeSplitting: { groups: codeSplitting.groups },
       },
     },
   },

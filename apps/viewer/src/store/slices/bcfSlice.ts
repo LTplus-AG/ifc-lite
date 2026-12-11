@@ -9,6 +9,7 @@
  */
 
 import type { StateCreator } from 'zustand';
+import { safeStorageGet, safeStorageSet } from '../../utils/safeStorage.js';
 import type {
   BCFProject,
   BCFTopic,
@@ -85,16 +86,8 @@ export interface BCFSlice extends BCFSliceState {
 // ============================================================================
 
 const getDefaultBcfAuthor = (): string => {
-  // Try to get from localStorage (may fail in private browsing)
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem('bcf-author');
-      if (stored?.trim()) return stored; // a blank author names nobody
-    }
-  } catch {
-    // localStorage not available (private browsing, storage quota, etc.)
-  }
-  return 'user@example.com';
+  const stored = safeStorageGet('bcf-author');
+  return stored?.trim() ? stored : 'user@example.com';
 };
 
 // ============================================================================
@@ -357,14 +350,7 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     setBcfError: (bcfError) => set({ bcfError }),
 
     setBcfAuthor: (bcfAuthor) => {
-      // Persist to localStorage (may fail in private browsing)
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('bcf-author', bcfAuthor);
-        }
-      } catch {
-        // localStorage not available
-      }
+      safeStorageSet('bcf-author', bcfAuthor);
       set({ bcfAuthor });
     },
 

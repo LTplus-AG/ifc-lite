@@ -15,7 +15,7 @@ import { NOOP_LOAD_TRACE, perfCounters, type LoadTrace } from '@ifc-lite/load-tr
 import type { MutableRefObject } from 'react';
 import type { Renderer, SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { Bounds } from './streamingBounds.js';
+import { captureCameraFit, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { clearSnapshotTypeIndex } from './snapshot-type-index.js';
@@ -36,6 +36,7 @@ interface DirectSnapshotOwner {
   registeredInStore: boolean;
   initialGen: number;
   renderer: Renderer | null;
+  fittedViews: WeakSet<MutableRefObject<boolean>>;
   unsubscribe: () => void;
   unsubRenderer: () => void;
 }
@@ -71,12 +72,14 @@ export function setPendingSceneSnapshot(adoption: object, requeueShards: () => v
   pending = { adoption, fit, requeueShards, trace, committedShards };
 }
 
-/** Frame the camera as the finished scene was, from a fresh pose. */
-export function fitCameraToSnapshot(renderer: Pick<Renderer, 'getCamera' | 'getCanvas'>, fit: SnapshotCameraFit): void {
+/** Apply the finished scene's bounds, retaining an already navigated view. */
+export function fitCameraToSnapshot(renderer: Pick<Renderer, 'getCamera' | 'getCanvas'>, fit: SnapshotCameraFit, preserveNavigation = false): void {
   const camera = renderer.getCamera();
-  const canvas = renderer.getCanvas();
-  const shortSide = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
-  camera.fitBoundsAdaptive(fit.fitBounds, { viewportShortPx: shortSide > 0 ? shortSide : undefined });
+  if (!preserveNavigation) {
+    const canvas = renderer.getCanvas();
+    const shortSide = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
+    camera.fitBoundsAdaptive(fit.fitBounds, { viewportShortPx: shortSide > 0 ? shortSide : undefined });
+  }
   camera.setSceneBounds(fit.sceneBounds);
   camera.setOrbitAnchorBounds(fit.orbitAnchorBounds);
 }
@@ -120,18 +123,36 @@ export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene): boolean
   return false;
 }
 
-/** True when a committed GPU-only OPFS snapshot owns the empty flat mesh list; syncs its camera fit bounds. */
+/** True while a direct snapshot owns empty flat geometry. Seed each viewport's
+ * fit once, so a later federated model can reset and widen those bounds. */
 export function directSnapshotOutlivesEmptyGeometry(
   scene: Pick<SceneContents, 'hasDirectSnapshot'>,
   refs?: { geometryBoundsRef: MutableRefObject<Bounds>; cameraFittedRef: MutableRefObject<boolean>; finalBoundsRefittedRef: MutableRefObject<boolean> },
 ): boolean {
   if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return false;
-  if (refs) {
+  if (refs && !directSnapshotOwner.fittedViews.has(refs.cameraFittedRef)) {
+    directSnapshotOwner.fittedViews.add(refs.cameraFittedRef);
     refs.geometryBoundsRef.current = directSnapshotOwner.fit.fitBounds;
     refs.cameraFittedRef.current = true;
     refs.finalBoundsRefittedRef.current = true;
   }
   return true;
+}
+
+/** The primary direct snapshot's bounds, if its geometry is visible. */
+export function visibleDirectSnapshotFit(scene: Pick<SceneContents, 'hasDirectSnapshot'>): SnapshotCameraFit | null {
+  if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return null;
+  const model = useViewerStore.getState().models.get(directSnapshotOwner.modelId);
+  return model?.visible === false ? null : directSnapshotOwner.fit;
+}
+
+/** Restore the surviving snapshot's fit and clipping extents after removing the rest of the federation. */
+export function restoreDirectSnapshotBounds(renderer: Renderer, geometryBoundsRef: MutableRefObject<Bounds>): void {
+  if (!directSnapshotOwner || !renderer.getScene().hasDirectSnapshot?.()) return;
+  const { fit } = directSnapshotOwner;
+  geometryBoundsRef.current = fit.fitBounds;
+  noteFinalFitBounds(fit.fitBounds);
+  fitCameraToSnapshot(renderer, fit, true);
 }
 
 /** True while a committed GPU-only OPFS snapshot is still owned by an active model in the store. */
@@ -169,6 +190,7 @@ export function registerDirectSnapshotOwner(params: {
     registeredInStore,
     initialGen: initialState.analysisRunGeneration,
     renderer: ownerRenderer,
+    fittedViews: new WeakSet(),
     unsubscribe: () => {},
     unsubRenderer: () => {},
   };
@@ -206,10 +228,11 @@ export function registerDirectSnapshotOwner(params: {
 }
 
 /** Release direct OPFS snapshot ownership, clearing its `typeToken` and (unless `keepGpu`) GPU batches. */
-export function clearDirectSnapshotOwner(options?: { modelId?: string; keepGpu?: boolean }): void {
+export function clearDirectSnapshotOwner(options?: { modelId?: string; adoption?: object; keepGpu?: boolean }): void {
   const owner = directSnapshotOwner;
   if (!owner) return;
   if (options?.modelId !== undefined && owner.modelId !== options.modelId) return;
+  if (options?.adoption !== undefined && owner.adoption !== options.adoption) return;
   directSnapshotOwner = null;
   modelArrivalPending = false;
   if (finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;
@@ -242,7 +265,27 @@ interface OwnershipRefs {
   cameraFittedRef: MutableRefObject<boolean>;
   finalBoundsRefittedRef: MutableRefObject<boolean>;
   geometryBoundsRef: MutableRefObject<Bounds>;
-  cameraSnapshotRef: MutableRefObject<{ px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null>;
+  cameraSnapshotRef: MutableRefObject<CameraFitSnapshot | null>;
+}
+
+/** Default fit bounds used when the viewport clears or begins fitting new geometry. */
+export const DEFAULT_STREAMING_BOUNDS: Bounds = {
+  min: { x: -100, y: -100, z: -100 },
+  max: { x: 100, y: 100, z: 100 },
+};
+
+/** Reset fit bookkeeping for a new flat batch while preserving a direct snapshot's camera. */
+export function resetFitForNewGeometry(
+  renderer: Pick<Renderer, 'getCamera'>,
+  refs: Pick<OwnershipRefs, 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'cameraSnapshotRef' | 'geometryBoundsRef'>,
+): void {
+  refs.cameraFittedRef.current = false;
+  refs.finalBoundsRefittedRef.current = false;
+  refs.cameraSnapshotRef.current = null;
+  if (!hasActiveDirectSnapshotOwner()) {
+    renderer.getCamera().reset();
+    refs.geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+  }
 }
 
 /** A cold load's capture, waiting for its first piece; see {@link setPendingColdCapture}. */
@@ -281,7 +324,7 @@ export function withdrawPendingColdCapture(owner: PendingColdCapture): boolean {
 }
 
 /** True when `geometry` hydrated the pending snapshot; the refs then describe it as already streamed and fitted. */
-export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: number, renderer: Renderer, refs: OwnershipRefs, streaming: boolean): boolean {
+export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: number, renderer: Renderer, refs: OwnershipRefs, streaming: boolean, preserveNavigation = false): boolean {
   if (!pending && pendingColdCapture) {
     const cold = pendingColdCapture;
     pendingColdCapture = null;
@@ -295,7 +338,7 @@ export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: numb
     if (settling?.fit) {
       const { fit } = settling;
       queueMicrotask(() => {
-        fitCameraToSnapshot(renderer, fit);
+        fitCameraToSnapshot(renderer, fit, preserveNavigation);
         refs.geometryBoundsRef.current = fit.fitBounds;
         renderer.requestRender();
       });
@@ -311,9 +354,7 @@ export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: numb
   // Home frames what the load that wrote the snapshot framed: its fit box (type-hidden elements out), not the full scene box.
   const bounds = settling?.fit?.fitBounds ?? camera.getOrbitAnchorBounds() ?? camera.getSceneBounds();
   if (bounds) refs.geometryBoundsRef.current = bounds;
-  const position = camera.getPosition();
-  const target = camera.getTarget();
-  refs.cameraSnapshotRef.current = { px: position.x, py: position.y, pz: position.z, tx: target.x, ty: target.y, tz: target.z };
+  refs.cameraSnapshotRef.current = captureCameraFit(camera);
   renderer.requestRender();
   return true;
 }

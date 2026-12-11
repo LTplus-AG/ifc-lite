@@ -26,9 +26,8 @@ interface VimCycleHintProps {
 export function VimCycleHint({ query, index, total, onExit }: VimCycleHintProps) {
   const { t } = useTranslation();
   return (
-    <div
+    <output
       className="absolute left-0 right-0 top-full mt-1 flex items-center gap-2 rounded-md border border-border bg-popover px-3 py-1.5 text-2xs text-muted-foreground shadow-sm z-40"
-      role="status"
       aria-live="polite"
     >
       <span className="font-mono font-semibold text-muted-foreground">
@@ -51,7 +50,7 @@ export function VimCycleHint({ query, index, total, onExit }: VimCycleHintProps)
       >
         <X className="h-3 w-3" />
       </button>
-    </div>
+    </output>
   );
 }
 
@@ -79,13 +78,15 @@ export function RecentsPopoverBody({ recents, onPick, onClear }: RecentsPopoverP
           onMouseDown={(e) => e.preventDefault()}
           onClick={onClear}
         >
-          {t('searchModal.inline.clearRecents')}
+          {t('common.clear')}
         </button>
       </div>
       {recents.map((q) => (
         <button
           key={q}
           type="button"
+          // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           role="option"
           aria-selected={false}
           onMouseDown={(e) => e.preventDefault()}
@@ -141,6 +142,8 @@ export function SearchPopoverBody({
         <button
           key={`${r.modelId}:${r.expressId}`}
           type="button"
+          // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           role="option"
           aria-selected={i === highlightIndex}
           onMouseEnter={() => onHover(i)}

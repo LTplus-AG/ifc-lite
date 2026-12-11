@@ -52,14 +52,12 @@ interface PhaseRange {
   end: number;
 }
 
-interface JsHeapPerf {
-  memory?: { usedJSHeapSize: number };
-}
-
 function readMainJsHeapBytes(): number | undefined {
   if (typeof performance === 'undefined') return undefined;
-  const perf = performance as unknown as JsHeapPerf;
-  return perf.memory?.usedJSHeapSize;
+  const memory: unknown = Reflect.get(performance, 'memory');
+  if (typeof memory !== 'object' || memory === null) return undefined;
+  const used: unknown = Reflect.get(memory, 'usedJSHeapSize');
+  return typeof used === 'number' ? used : undefined;
 }
 
 function bytesToMB(n: number | undefined): string {
@@ -71,11 +69,10 @@ function isLogEnabled(): boolean {
   if (typeof globalThis === 'undefined') return false;
   // import.meta.env.DEV is replaced at build time by Vite. The check is
   // wrapped so non-Vite consumers (tests, SSR) don't blow up.
-  const importMeta = (globalThis as unknown as { __VITE_DEV__?: boolean }).__VITE_DEV__;
-  if (importMeta === true) return true;
-  const win = (globalThis as unknown as { location?: { search: string } }).location;
-  if (win?.search && win.search.includes('perfMem=1')) return true;
-  return false;
+  if (Reflect.get(globalThis, '__VITE_DEV__') === true) return true;
+  const loc: unknown = Reflect.get(globalThis, 'location');
+  const search: unknown = typeof loc === 'object' && loc !== null ? Reflect.get(loc, 'search') : undefined;
+  return typeof search === 'string' && search.includes('perfMem=1');
 }
 
 export class MemoryAccounting {

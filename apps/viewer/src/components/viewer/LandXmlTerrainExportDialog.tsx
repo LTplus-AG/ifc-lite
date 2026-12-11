@@ -31,6 +31,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { getSelectionBaseRefs } from '@/store/basketVisibleSet';
 import { entityRefToString, stringToEntityRef } from '@/store/types';
 import { downloadBlob } from '@/lib/export/download';
@@ -145,6 +146,9 @@ export function LandXmlTerrainExportDialog({
         throw new Error(outcome.status === 'refused' ? outcome.reason
           : outcome.status === 'failed' ? outcome.message : t('landXmlTerrainExport.unavailableDescription'));
       }
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       const blob = new Blob([outcome.result.xml], { type: 'application/xml' });
       downloadBlob(blob, landXmlTerrainFilename(ready.selection.modelName));
       trackExportCompleted({ format: 'landxml', surface, size_kb: Math.round(blob.size / 1024) });
@@ -174,7 +178,7 @@ export function LandXmlTerrainExportDialog({
       icon={<Download className="h-5 w-5" />}
       title={t('landXmlTerrainExport.dialogTitle')}
       description={t('landXmlTerrainExport.dialogDescription')}
-      cancelLabel={t('landXmlTerrainExport.cancelButton')}
+      cancelLabel={t('common.cancel')}
       exportLabel={t('landXmlTerrainExport.exportButton')}
       exportingLabel={t('landXmlTerrainExport.exportingButton')}
       exportIcon={<Download className="h-4 w-4 mr-2" />}

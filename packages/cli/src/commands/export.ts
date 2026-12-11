@@ -12,7 +12,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { escapeCsvCell } from '@ifc-lite/export';
+import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
@@ -24,6 +24,7 @@ import { exportRustFormat } from './export-rust-formats.js';
 import { exportCityJson } from './export-cityjson.js';
 import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
 import type { ComparisonOp } from '@ifc-lite/sdk';
+import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
 /**
  * Parse a --where filter string into psetName, propName, operator, value.
@@ -75,7 +76,7 @@ function normalizeTypeName(typeStr: string): string {
  * Resolve a column value from an entity, returning the raw value
  * (number, boolean, string, or null) to preserve types in JSON output.
  */
-export function resolveColumnValue(entity: any, col: string, bim: any): unknown {
+export function resolveColumnValue(entity: CliEntityLike, col: string, bim: CliColumnBim): unknown {
   // Native entity attributes
   if (col === 'Name' || col === 'name') return entity.name ?? null;
   if (col === 'Type' || col === 'type') return entity.type ?? null;
@@ -91,18 +92,18 @@ export function resolveColumnValue(entity: any, col: string, bim: any): unknown 
 
     // Search property sets
     const props = bim.properties(entity.ref);
-    const prop = findPropertyInSets<any>(props, setName, valueName);
+    const prop = findPropertyInSets<CliPropertyItem>(props, setName, valueName);
     if (prop?.value != null) return prop.value;
 
     // Search quantity sets
     const qsets = bim.quantities(entity.ref);
-    const qty = findQuantityInSets<any>(qsets, setName, valueName);
+    const qty = findQuantityInSets<CliQuantityItem>(qsets, setName, valueName);
     if (qty?.value != null) return qty.value;
     // Opening dimensions are native IFC attributes even when the authoring
     // tool supplied no Qto set. Preserve an explicit quantity when present.
     const opening = /^Qto_(Door|Window)BaseQuantities\.(Width|Height)$/.exec(col);
-    if (opening && [`Ifc${opening[1]}`, `Ifc${opening[1]}StandardCase`].includes(entity.type)) {
-      const attrs = bim.attributes(entity.ref) as Array<{ name: string; value: unknown }>;
+    if (opening && [`Ifc${opening[1]}`, `Ifc${opening[1]}StandardCase`].includes(entity.type ?? '')) {
+      const attrs = bim.attributes(entity.ref);
       return attrs.find(a => a.name === `Overall${opening[2]}`)?.value ?? null;
     }
     return null;
@@ -199,6 +200,17 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
 
   const { bim, store } = await createReadContext(filePath);
 
+  if (format === 'ifc' && !retainedEngine && !filterRequested) {
+    const requestedSchema = getFlag(args, '--schema');
+    if (requestedSchema === undefined || requestedSchema.toUpperCase() === store.schemaVersion) {
+      if (!outPath) fatal('--out is required for IFC export');
+      const result = new StepExporter(store).export({ schema: store.schemaVersion, preserveSource: true });
+      await writeFile(outPath, result.content);
+      process.stderr.write(`Written to ${outPath}\n`);
+      return;
+    }
+  }
+
   // Build entity query. Whole-model formats (ifcx/usd) skip all filtering so a bad or
   // zero-match filter can't abort the export.
   let q = bim.query();
@@ -215,7 +227,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   // B4: --storey filter (applied before limit so --limit restricts storey-filtered results)
   if (storeyFilter && !wholeModelFormat) {
     const storeyIds = resolveStoreyIds(bim, storeyFilter);
-    entities = entities.filter((e: any) => storeyIds.has(e.ref.expressId));
+    entities = entities.filter(e => storeyIds.has(e.ref.expressId));
   }
 
   // Apply limit after storey filtering. A non-numeric/negative --limit used
@@ -234,7 +246,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     entities = entities.slice(0, parsedLimit);
   }
 
-  const refs = entities.map((e: any) => e.ref);
+  const refs = entities.map(e => e.ref);
   if (retainedEngine) {
     await exportRetained(args, retainedEngine, store, refs, filterRequested);
     return;

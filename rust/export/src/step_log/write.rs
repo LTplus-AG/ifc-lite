@@ -102,8 +102,14 @@ pub fn export_step_with_log(
     opts: &StepOptions,
     log: &MutationLog,
 ) -> io::Result<(String, LogExportStats)> {
+    bake(content, opts, log, false)
+}
+
+/// [`export_step_with_log`]; `fresh_sets` gives every regenerated set a new
+/// GlobalId, as the merge bake needs (`freshEditedSetGlobalIds`, #12616).
+pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool) -> io::Result<(String, LogExportStats)> {
     let mut buf = Vec::with_capacity(content.len());
-    let stats = emit(content, opts, log, &mut buf)?;
+    let stats = emit(content, opts, log, fresh_sets, &mut buf)?;
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats))
 }
@@ -119,7 +125,7 @@ pub fn export_step_with_log_to_writer<W: Write>(
     w: &mut W,
 ) -> io::Result<LogExportStats> {
     let mut buffered = io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, log, &mut buffered)?;
+    let stats = emit(content, opts, log, false, &mut buffered)?;
     buffered.flush()?;
     Ok(stats)
 }
@@ -162,7 +168,7 @@ fn write_line<W: Write>(
 #[allow(clippy::too_many_arguments)]
 fn checks_for(content: &[u8], source_label: &str, target: &str, opts: &StepOptions, log: &MutationLog, src: &Source<'_>, pass: &mut super::pass::Pass<'_, '_>) -> crate::schema_enum::ConversionChecks {
     let unchanged = log.mutations.is_empty() && log.new_entities.is_empty() && log.georef_mutations.is_none();
-    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.allocate().ok());
+    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.ids.allocate());
     let written = pass.mutated_lines.iter().filter_map(|(id, (line, _))| Some((*id, line.as_deref().ok()?))).chain(pass.created_lines.iter().map(|(id, l)| (*id, l.as_str())));
     let retained = |id| pass.will_be_emitted(id) && !matches!(pass.mutated_lines.get(&id), Some((Err(_), _)));
     checks.materials.with_effective(crate::schema_convert::canon(source_label), &retained, written);
@@ -221,7 +227,7 @@ fn validate_log_options(opts: &StepOptions) -> io::Result<()> {
     Ok(())
 }
 
-fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &mut W) -> io::Result<LogExportStats> {
+fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, out: &mut W) -> io::Result<LogExportStats> {
     validate_log_options(opts)?;
     let mut src = Source::index(content);
     check_created_ids(&src, log)?;
@@ -240,9 +246,10 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
     let overlay = replay(&log.mutations, &log.new_entities, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
+    pass.fresh_set_global_ids = fresh_sets;
     pass.warnings.extend(src.duplicates.iter().map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)));
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
-    let collected = collect(&mut pass, &mut base);
+    let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {
         super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
     }
@@ -313,7 +320,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
     flatten.retain_grids(|id| !pass.skip.contains(&id) && !pass.is_deleted(id));
     let mut written = 0usize;
     for &id in &src.order {
-        if pass.skip.contains(&id) || pass.rewritten.contains(&id) || pass.is_deleted(id) || flatten.drops(id) || checks.drops(id) {
+        if pass.skip.contains(&id) || pass.rewritten.contains(&id) || pass.is_deleted(id) || flatten.drops(id) || checks.drops(id) || checks.georef.drops(id) {
             continue;
         }
         let owned;

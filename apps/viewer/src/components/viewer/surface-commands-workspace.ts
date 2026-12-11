@@ -5,7 +5,7 @@
 /** Static workspace, schedule, preference, and help commands (#5870). */
 import {
   CalendarPlus, ChevronsRight, Crosshair, Eraser, GraduationCap, Info, LayoutTemplate, Palette,
-  PanelRight, RotateCcw, Settings, SlidersHorizontal, Sparkles, Sun,
+  Film, PanelRight, Puzzle, RotateCcw, Settings, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { openSettings } from '@/lib/settings/open-settings';
@@ -53,7 +53,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'extensions:author', labelKey: 'commandPalette.tool.extensionsAuthor.label',
     keywords: 'create new build plan chat ai extension generate',
-    category: 'Tools', icon: Sparkles, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Tools', icon: Puzzle, surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateRightPanel) throw new Error('Cannot author an extension without a panel host');
       const state = useViewerStore.getState();
@@ -123,7 +123,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'schedule:toggle-animation', labelKey: 'commandPalette.schedule.toggleAnimation.label',
     keywords: 'play pause schedule task gantt simulation',
-    category: 'Visibility', icon: Sparkles, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Visibility', icon: Film, surfaces: paletteOnly, enabled: alwaysEnabled,
     run: () => {
       const state = useViewerStore.getState();
       state.setAnimationEnabled(!state.animationEnabled);
@@ -166,9 +166,9 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     run: () => { openSettings(); },
   },
   {
-    id: 'learn:hub', labelKey: 'commandPalette.learn.hub.label',
+    id: 'learn:hub', labelKey: 'commandPalette.learn.hub.label', ribbonLabelKey: 'ribbon.file.guidedTours',
     keywords: 'tour walkthrough learn tutorials help getting started onboarding sample demo project layer stack', detailKey: 'commandPalette.paths.learn', keywordsKey: 'commandPalette.paths.learn',
-    category: 'Learn', icon: GraduationCap, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Learn', icon: GraduationCap, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'learn' } })); },
   },
 ] as const satisfies readonly SurfaceCommandDefinition[];

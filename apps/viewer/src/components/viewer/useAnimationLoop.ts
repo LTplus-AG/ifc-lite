@@ -4,6 +4,7 @@
 
 import { offerErrorReport } from '@/lib/error-reports/context';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
+import { notifyGeometryUploadedToGpu } from '@/hooks/ingest/earlyScoutSlot';
 /**
  * THE render loop for the 3D viewport.
  *
@@ -178,6 +179,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
           // this loop, so rendering would stop permanently.
           queueFlushed = runGpuUpload('flushPending:raf', () => flushPlacementGeometry(scene, device, pipeline, isInteractingRef.current)) ?? false;
           if (queueFlushed) {
+            notifyGeometryUploadedToGpu();
             renderer.clearCaches();
           }
         }
@@ -351,5 +353,3 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
 
 /** Like the renderer's own degraded-frame retries: a transient miss, not a permanent one. */
 const LIVE_FRAME_RETRIES = 3;
-
-export default useAnimationLoop;

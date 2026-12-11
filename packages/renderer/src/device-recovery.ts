@@ -7,7 +7,7 @@ import { WebGPUDevice } from './device.js';
 import { acquireStreamingRecoveryLease, restoredGpuRollback } from './scene-streaming-recovery.js';
 import type { SceneRecoveryHost } from './scene-device-recovery.js';
 import type { RenderPipeline } from './pipeline.js';
-import type { PointCloudRenderer, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import type { PointCloudRenderOptions, PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 import type { Scene } from './scene.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 
@@ -17,7 +17,9 @@ export type DeviceRecoveryOmission =
   | 'reference-images'
   | 'line-overlays'
   | 'symbolic-overlays'
-  | 'section-2d-overlay';
+  | 'section-2d-overlay'
+  | 'gpu-tessellated-batches'
+  | 'external-tile-layer';
 
 /** Stable failure categories returned by {@link Renderer.recoverDevice}. */
 export type DeviceRecoveryFailureReason =
@@ -42,13 +44,15 @@ export interface RendererRecoveryHost {
   scene: Scene;
   overlays: { recoveryOmissions(): DeviceRecoveryOmission[] };
   pointCloudRenderer: Pick<PointCloudRenderer, 'hasAssets' | 'getOptions' | 'setOptions'> | null;
+  getExternalTileLayer(): unknown | null;
+  setPointCloudOptions?(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void;
   recovery: {
     inFlight: Promise<DeviceRecoveryResult> | null;
     lostReferenceImages: boolean;
     quantizedBatchesRequested: boolean;
     omissions: Set<DeviceRecoveryOmission>;
     /** Point-cloud presentation captured before the first attempt tore the renderer down. */
-    pointCloudOptions: Readonly<ResolvedPointCloudRenderOptions> | null;
+    pointCloudOptions: PointCloudRenderOptions | null;
     /** The latest `device.lost` settlement while already latched: the replacement's own loss. */
     replacementLostInfo: { message: string; reason: string } | null;
     /** The host's rebuild for a released scene (#10264); without it such a scene is refused. */
@@ -165,7 +169,10 @@ async function recoverRendererDeviceOnce(
   }
   let prepared: ReturnType<Scene['prepareDeviceRecovery']>;
   try {
-    prepared = host.scene.prepareDeviceRecovery();
+    // Keep direct-snapshot ownership until a host rebuild takes over or the scene clears.
+    prepared = host.scene.hasDirectSnapshot()
+      ? { ok: false, reason: 'cpu-geometry-released' }
+      : host.scene.prepareDeviceRecovery();
   } catch (error) {
     console.error('[Renderer] Failed to prepare the CPU scene for device recovery:', error);
     return { ok: false, reason: 'cold-restore-failed', error };
@@ -203,6 +210,8 @@ async function recoverRendererDeviceOnce(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
+  if (host.getExternalTileLayer()) host.recovery.omissions.add('external-tile-layer');
   // Assets are GPU-only and intentionally omitted, but their presentation is
   // durable UI state. The replacement renderer must receive the old options
   // before the viewer re-uploads its CPU-backed IFCx point clouds; its sync
@@ -225,7 +234,6 @@ async function recoverRendererDeviceOnce(
     perfCount('gpu.deviceReplacements');
     phase = 'device';
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
     if (generation !== host.initGeneration || host.destroyed) {
       // A newer public init/destroy owns the next lifecycle. Recovery already
       // discarded the old scene's GPU handles, and teardown(false) would also
@@ -240,6 +248,11 @@ async function recoverRendererDeviceOnce(
       throw replacementLostError(host, 'initialization');
     }
     if (!sourceValid()) return sourceRefused();
+    const restoredPointCloudOptions = host.recovery.pointCloudOptions;
+    if (restoredPointCloudOptions) {
+      if (host.pointCloudRenderer) host.pointCloudRenderer.setOptions(restoredPointCloudOptions);
+      else host.setPointCloudOptions?.(restoredPointCloudOptions);
+    }
     const initializedPreparation = host.scene.prepareDeviceRecovery();
     if (!initializedPreparation.ok) {
       host.deviceLost = true;

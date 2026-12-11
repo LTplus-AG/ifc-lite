@@ -30,7 +30,7 @@ import { validateManifest } from '../manifest/index.js';
 import { validateWidget } from '../widget/schema.js';
 import { parseCapabilities } from '../capability/parse.js';
 import { buildBundleFromFiles } from '../bundle/loader.js';
-import type { ExtensionManifest, ValidationError, ValidationResult } from '../types.js';
+import type { ExtensionManifest, ValidationError } from '../types.js';
 import { parseBundleOutput, type ParsedBundleOutput } from './synthesize.js';
 
 export interface RepairControllerOptions {

@@ -16,10 +16,11 @@ import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
 import type { BottomPanelId } from '@/lib/panels/bottom-panels';
 import { closeActiveAnalysisExtension, type AnalysisExtensionDefinition } from '@/services/analysis-extensions';
 import { useViewerStore } from '@/store';
+import { useTranslation } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { BottomStripHeader } from './BottomStripHeader';
 import { BottomStripHeaderSlotContext } from './bottom-strip-header-slot';
-import { useBottomStripHeight } from './useBottomStripHeight';
+import { clampBottomStripKeyHeight, useBottomStripHeight } from './useBottomStripHeight';
 import {
   BOTTOM_STRIP_MIN_HEIGHT,
   BOTTOM_STRIP_MAX_RATIO,
@@ -46,12 +47,13 @@ export interface BottomStripProps {
 }
 
 export function BottomStrip({ dockedPanel, analysisExtension, containerRef, closePanel, orientation = 'bottom', onToggleOrientation }: BottomStripProps) {
+  const { t } = useTranslation();
   const { openInHome } = usePanelControls();
   // Pixel height, persisted; kept in local state during the drag to avoid
   // writing to localStorage on every pointer move (#1208's rect debounce
   // does the same for floating panels, but a resize-end write is simpler here).
   // The Drawing keeps its own height, half the layout by default (#8802 R3b).
-  const { height: bottomHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
+  const { height: bottomHeight, minHeight: bottomMinHeight, maxHeight: bottomMaxHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
   // The tab-row slot a docked panel may portal its header into (#8802 R3b).
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<BottomPanelId[]>(() => loadBottomStripTabs());
@@ -79,12 +81,8 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
   // A panel docked by any other path (sidebar rail, Alt+N, a tour) joins the
   // tab row too — the row is "every bottom panel opened", not just the ones
   // clicked from within it.
-  useEffect(() => {
-    if (!dockedPanel || tabs.includes(dockedPanel)) return;
-    const next = [...tabs, dockedPanel];
-    setTabs(next);
-    persistBottomStripTabs(next);
-  }, [dockedPanel, tabs]);
+  if (dockedPanel && !tabs.includes(dockedPanel)) setTabs([...tabs, dockedPanel]);
+  useEffect(() => { persistBottomStripTabs(tabs); }, [tabs]);
 
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -130,6 +128,16 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
     cleanupRef.current = cleanup;
   }, [bottomHeight, containerRef, setBottomHeight, commitHeight]);
 
+  const handleResizeKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const step = e.shiftKey ? 48 : 24;
+    const delta = e.key === 'ArrowUp' ? step : -step;
+    const next = clampBottomStripKeyHeight(bottomHeight, bottomMinHeight, bottomMaxHeight, delta);
+    setBottomHeight(next);
+    commitHeight(next);
+  }, [bottomHeight, bottomMinHeight, bottomMaxHeight, setBottomHeight, commitHeight]);
+
   // Switching tabs re-docks (undoing a float / pop-out) and flips the
   // exclusive flag — the same `openInHome` the sidebar rail / Alt+N use.
   const handleSelectTab = useCallback((id: BottomPanelId) => {
@@ -145,6 +153,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
     const wasActive = id === dockedPanel;
     const next = tabs.filter((t) => t !== id);
     setTabs(next);
+    // Closing a side-by-side Drawing can unmount this strip in the same commit.
     persistBottomStripTabs(next);
     closePanel(id);
     if (wasActive && next.length > 0) {
@@ -172,8 +181,18 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
           maximized: restore first. */}
       {!isMaximized && !isSide && (
         <div
+          // Focusable horizontal window splitter for bottom strip height; <hr> cannot be keyboard-operated.
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('shellChrome.sidebarPanelHost.resizeSplitAriaLabel')}
+          aria-valuemin={bottomMinHeight}
+          aria-valuemax={bottomMaxHeight}
+          aria-valuenow={Math.round(bottomHeight)}
+          tabIndex={0}
           className="shell-splitter-h absolute inset-x-0 top-0 z-10 cursor-row-resize"
           onMouseDown={handleResizeStart}
+          onKeyDown={handleResizeKeyDown}
         />
       )}
       {/* Side-docked, the host's 1px splitter is this strip's edge (#8802 R1). */}

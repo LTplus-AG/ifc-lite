@@ -7,11 +7,17 @@ import path from 'node:path';
 // Specific subpaths must precede package prefixes in Vite's alias resolution.
 // WASM uses package exports so geometry and the independent diff subpath resolve separately.
 export const viewerAliases = {
+      '@/store/slices/mutationSlice.entry': path.resolve(__dirname, './src/store/slices/mutationSlice.lazy.ts'),
+      '@/lib/validation/definition-library.entry': path.resolve(__dirname, './src/lib/validation/definition-library.lazy.ts'),
+      '@/lib/commands/modeling/transaction-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/transaction-runner.lazy.ts'),
+      '@/lib/commands/modeling/copy-clipboard-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/copy-clipboard-runner.lazy.ts'),
       '@': path.resolve(__dirname, './src'),
       '@ifc-lite/parser/browser': path.resolve(__dirname, '../../packages/parser/src/browser.ts'),
       '@ifc-lite/parser/structural-glyphs': path.resolve(__dirname, '../../packages/parser/src/structural-glyphs.ts'),
       '@ifc-lite/parser': path.resolve(__dirname, '../../packages/parser/src'),
       '@ifc-lite/geometry': path.resolve(__dirname, '../../packages/geometry/src'),
+      '@ifc-lite/renderer/core': path.resolve(__dirname, '../../packages/renderer/src/core.ts'),
+      '@ifc-lite/renderer/unbounded': path.resolve(__dirname, '../../packages/renderer/src/unbounded/index.ts'),
       '@ifc-lite/renderer': path.resolve(__dirname, '../../packages/renderer/src'),
       '@ifc-lite/query': path.resolve(__dirname, '../../packages/query/src'),
       '@ifc-lite/server-client': path.resolve(__dirname, '../../packages/server-client/src'),
@@ -22,7 +28,9 @@ export const viewerAliases = {
       '@ifc-lite/cache': path.resolve(__dirname, '../../packages/cache/src'),
       '@ifc-lite/collab': path.resolve(__dirname, '../../packages/collab/src'),
       '@ifc-lite/ifcx': path.resolve(__dirname, '../../packages/ifcx/src'),
+      '@ifc-lite/param-runtime': path.resolve(__dirname, '../../packages/param-runtime/src'),
       '@ifc-lite/pointcloud': path.resolve(__dirname, '../../packages/pointcloud/src'),
+      '@ifc-lite/georef-check': path.resolve(__dirname, '../../packages/georef-check/src'),
       '@ifc-lite/sdk': path.resolve(__dirname, '../../packages/sdk/src'),
       '@ifc-lite/create': path.resolve(__dirname, '../../packages/create/src'),
       '@ifc-lite/sandbox/network': path.resolve(__dirname, '../../packages/sandbox/src/network-request.ts'),

@@ -10,8 +10,8 @@ bundles left the tree in #9054.
 
 ## OPFS zero-copy instant reopen and offline app shell
 
-**Won on browser reopen.** Re-opening a previously opened local IFC model now bypasses
-preflight dense-geometry sampling, whole-file read, and WASM parsing by streaming three
+**Won on browser reopen.** Reopening a previously loaded local IFC model in an empty
+viewer bypasses dense-geometry preflight, the full input-file read, and WASM parsing by streaming three
 versioned, checksum-framed binary artifacts (`gpu.bin`, `meta.bin`, `source.bin`) from an
 OPFS `FileSystemSyncAccessHandle` worker directly into GPU buffers and zero-copy views
 (including compact GPU pages with LOD1, CSR entity/type indices, lazy UTF-8 string tables,
@@ -34,6 +34,222 @@ Lessons:
 - Keep cold snapshot capture (`coldSceneCapture.ts`) and idle boot (`offline-opfs-boot.ts`)
   behind dynamic imports so Rolldown `__vite__mapDeps` tables do not inflate
   `viewer-eager-js-bytes`.
+
+## Startup JS in one boot chunk (#13220)
+
+Non-recursive `codeSplitting` groups left Rolldown to give each module shared
+between startup and a lazy chunk its own chunk, so index.html preloaded
+hundreds of sub-2 KB files. A top-priority group on Rolldown's `$initial` tag
+gathers them into one chunk. Startup loads them all anyway, and a lazy chunk
+that needs one imports an already-loaded file. Eager bytes fell too: fewer
+chunk boundaries meant less import/export glue.
+
+- `$initial` counts the unused re-exports of side-effect-free barrels, so a
+  barrel import pulls a whole lazy package in (drawing-2d, ids). The group
+  therefore leaves modules to the groups that keep code lazy and skips
+  barrel-only modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
+- A static `importedIds` closure is far worse than `$initial`: barrels pulled
+  echarts, acorn and the structural writes onto startup.
+- `entriesAware` on the group does not replace the hosted-entry exclusion: it
+  counts dynamic entries, so it splits startup back into hundreds of chunks,
+  and merging them reintroduces startup cycles.
+- The group must outrank the groups that gather only startup code, or their
+  chunks import the boot chunk back and form startup cycles. React and its DOM
+  runtime stay in their own vendor chunk, which imports nothing from boot.
+- Entry modules and Vite's modulepreload polyfill stay out of the group: taking
+  them turned index.html into a dozen module scripts, and made the hosted entry
+  import the whole viewer statically. Vite's preload helper keeps its own leaf
+  chunk too: in boot, every page that uses `import()` (the E2E laz probe) imported
+  all startup code for it.
+- The hosted error screen's translator gets its own chunk (`hosted-translator`),
+  and the build fails if the hosted entry reaches boot other than through the viewer.
+
+## IFCX parameter slice WASM payload (#13035)
+
+Linking the slice evaluator into the default engine exceeded the raw WASM size
+ceiling. Twiggy attributed part of the increase to static data. Building the
+evaluator and adapter as an independent package entry point kept the default
+engine byte-identical. Load the evaluator payload when a worker needs to bake a
+definition. The native FZK-Haus probe retained its ordered mesh fingerprint.
+
+## Authored optics in Render (#12436)
+
+The native FZK-Haus A/B retained the same mesh count, triangle count and ordered
+mesh fingerprint (`062a63cfc3cabb10`) in all interleaved runs. Build activity
+on the host varied during the samples, so the run establishes output identity
+without a throughput verdict.
+
+Carrying only the winning style ID in the geometry bundle keeps the lookup
+off the model-load path. The first implementation included the IFC optics
+reader in that bundle and exceeded the byte cap. Loading that reader when
+Render starts kept the default bundle within the cap.
+
+## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
+
+**Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on
+FZK-Haus (`3ec162733d0ae915`), Snowdon Towers (`0ff4ce64d6c75240`), and Holter Tower
+(`3fa071fb673b9d83`) produced identical mesh counts and output fingerprints while
+cutting click-to-first-visible-geometry and first-presented-GPU-frame latency across
+cold small, cold medium, cold large, and cached reopen loads.
+
+What won:
+- **Boot overlap:** an inline HTML boot script (`wasm-boot-prewarm.ts`) begins
+  `WebAssembly.compileStreaming` during HTML parse (subject to the existing SIMD,
+  `saveData`, `2g`/`slow-2g`, and route gates), `prewarmAdapterWithTimeout` overlaps
+  WebGPU adapter/device acquisition with boot, and `prewarmGeometryWorkers` keeps a
+  lightweight standby worker ready for `t=0` dispatch.
+- **Bounded STEP prefix scout with direct GPU upload:** a lazy `@ifc-lite/geometry/scout`
+  worker meshes an early bounded prefix slice on primary local `.ifc` opens and uploads
+  provisional batches directly to WebGPU ahead of React state commit, then hands off
+  atomically to authoritative Batch #1 or cache restore while preserving instanced
+  templates and cancel cleanup.
+- **Load-time GPU pipeline deferral:** non-critical overlays, post passes, draw-stream
+  engagement, and the initial quantized pipeline probe defer until after the first
+  geometry frame presents; `StreamPipelines` hoist across model reloads and
+  `OpaqueDrawVariants` serialize async compiles one at a time.
+
+Dead ends and lessons:
+- **Never gate `enableQuantizedBatches` until post-finalize settle:** delaying the
+  quantized probe until after finalize caused compact-page models (Holter) to decode
+  into f32 buckets during finalize and caused non-compact cold loads to abort W2 cold
+  scene snapshot capture with `policy-changed`. Holding compact pages in probe-wait
+  from tick 0 and flushing immediately after frame 1 (or from the hidden-tab queue pump)
+  keeps first-pixel latency free of shader compiles without breaking compact pages or
+  W2 snapshot capture.
+- **Never eagerly trigger the full fast-path spare suite inside `boot.promise`:**
+  spawning a warmed spare parser worker and fast-geometry worker ahead of idle added
+  boot contention and memory pressure on large cold loads; limit boot prewarm to one
+  lightweight standby geometry worker and let `scheduleFastPath` own the idle spares.
+- **Watch Vite `__vite__mapDeps` tables:** every dynamic `import(...)` call site into
+  `@/*` store-transitive modules duplicates a multi-kilobyte dependency array in eager
+  chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
+  imports kept `viewer-eager-js-bytes` below the bundle ceiling.
+
+## Out-of-core streaming for 1 GB+ browser loads
+
+Streaming large uncached STEP files straight from `File` slices across the
+parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
+eliminates the main-thread contiguous file allocation while keeping every
+worker inside a budget-managed sparse arena (reset once it crosses its budget, so
+one batch's closure can overshoot it; not a hard cap). Real-WASM contract checks and live RTX
+GPU probes confirmed identical entity, row, product, and streamed mesh counts
+against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
+`O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
+
+Lessons from profiling the 1 GB+ geometry pool end-to-end:
+
+- **Static modulo-N worker chunking causes multi-second straggler skew** when
+  tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
+  contiguous-slice locality queue (small interleaved first wave/tail, contiguous
+  512-job slices with at most two in flight per worker) preserves 64 KiB block
+  locality and shortens straggler tails (the small first wave is still assigned
+  modulo-N, so a straggler there can remain).
+- **Releasing per-shard scan arrays and compressed block pieces right after
+  stitching/assembly** avoids holding a duplicate copy of the compressed source
+  and shard columns across the entire meshing phase.
+- **Companion parser/viewer wins in the same stack** keep `byType`/CSR maps lazy
+  (avoiding `.entries()` / `for..of` materialization), preserve raw-byte
+  pre-filtering on compressed reads, and defer whole-model georef diagnostics
+  until `afterSceneSettled()`.
+
+## Global instance plan: staged key plan and a job cap (#13121, #13138)
+
+The plan's load-time cost was serial content-key hashing on the pre-pass
+worker, not the keyed join or the upload. Hashing the whole model before the
+first dispatch held back first paint; hashing in doubling stages, with the
+first wave planned from its own keys, removed that on the real models. On a
+very large model of small, cheap elements the stages still dispatch at
+hashing speed, which is slower than the workers mesh, so the stream finished
+far behind off. The plan therefore stops at a job cap and such models load
+exactly as off. Hashing the stages on the geometry workers is the open lever:
+the planner itself is cheap, and the workers already hold the source and the
+entity index.
+
+## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
+
+**Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**
+Keeping the renderer's existing 12-byte quantized / 28-byte f32 vertex, u32
+index, and 88-byte instance draw layouts while compressing CPU→GPU staging cut
+Snowdon's streaming-load `GPUQueue.writeBuffer` payload by nearly four-fifths
+even after #12895 shifted fine millimetre detail onto exact f32 vertices (and
+below 5 MiB pre-#12895), shortened streaming-load main-thread time, and cut
+orbit GPU writes by more than an order of magnitude, while preserving bit-exact
+vertex/matrix reconstruction, pixel parity on home and post-orbit framebuffers,
+and eager viewer JS under the bundle ceiling. `tests/perf-ratchets/browser-frames.json`
+is left untouched in this PR so `perf-ratchet-lower.yml` lowers it on `main`
+post-merge without conflicting with #13049.
+
+What drove the gain:
+- **GPU-side finalize index rebasing** (`StreamAssembly`) removed CPU index
+  re-uploads for assembled buckets; **device-scoped u16 topology and
+  bit-exact vertex dictionaries** (combining bias-coded IEEE-754 ULP deltas and
+  8-byte scalar exactness patches) plus compact 8B/16B raw uploads expanded
+  flat batches on the GPU in one command encoder per batch.
+- **Instanced GPU expansion and GPU RTE deltas** expanded 16B template
+  vertices, batch-local u16 template indices, and 40B bit-exact axis-permutation /
+  72B affine instance records in one submit per shard, and replaced
+  per-camera-move CPU RTE delta uploads with a cached per-template compute
+  dispatch writing a single camera uniform per move (reusing `instanceBuffer`
+  column 3 directly when exact, and split hi+lo anchors for georeferenced
+  models).
+- **Dynamic import split** (`gpu-codec-loader.ts` → `gpu-codec-runtime.ts`)
+  preloaded during `Renderer.init()` kept all codec shaders and dictionaries
+  out of the viewer's eager startup JS bundle.
+
+Lessons:
+- Never allocate a dynamic-offset uniform buffer per template on every camera
+  move — 256-byte uniform alignment turns hundreds of templates into hundreds
+  of kilobytes per frame. Cache one static 16-byte param buffer and bind group
+  per template and write only the shared camera uniform per move.
+- Keep small-batch thresholds on GPU expansion (tiny sub-batches cost more in
+  descriptors than raw uploads and stay on the direct path) and release
+  temporary geometry dictionaries on both normal and early-return finalize
+  paths.
+
+## Parse, entity indexing, parallel scan/styles, and WASM prepass speedups
+
+**Shipped, output-identical.** Native and WASM parse/prepass throughput improved on real models with bit-identical outputs and `mesh_determinism` hashes:
+- **Core indexing & STEP scanning (`rust/core`, `content_hash.rs`):** O(1) contiguous `ColumnarEntityIndex::lookup`, O(N) dense bucket scatter + packed u64 sort fallback in `from_unsorted`, `DenseEntityIndex::try_from_sorted_rows`, SIMD `memchr2` (`find_ref_or_quote`), and zero-allocation `geometry_routing_key_from_bytes`.
+- **Native scan, styles, and teardown (`rust/processing`):** `is_boring_leaf` fast-skip (disjoint from `IfcPropertySet` / georef / quick-spatial / `ScanClass`), `>= 8 MiB` parallel shard scan with validated byte-offset handoff, parallel `IfcStyledItem` resolution with `refuse_record` replay, untextured scan skip, and scoped rayon teardown (`finalize_dispose.rs`).
+- **WASM prepass & cold-crate size-opt (`rust/wasm-bindings`, `scripts/build-wasm.sh`):** single-pass `buildPrePassOnce`, cached void/material maps, `TypedArray::from` transfers, and `opt-level="s"/"z"` on cold crates while keeping IFC hot crates at `-O3`.
+
+Lessons:
+- Keep `Scan::visit_non_boring` as the single native call site for `ScanClass::classify`, `is_geometry_job`, and `type_product_ifc_type` (and avoid duplicate `FxHashMap::insert` call sites in `scan_parallel.rs`) so LLVM LTO preserves single-use inlining on small-file serial scans.
+- Never include `IFCPROPERTYSET` in `is_boring_leaf`: IFC2x3 `ePSet_MapConversion` / `ePSet_ProjectedCRS` georeferencing depends on scanning `IfcPropertySet` candidates.
+- Keep WASM sharding gated above IPC break-even and preserve `SerialIndex`'s `Arc<EntityIndex>` ownership.
+
+## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
+
+Compacting generated `IfcType` dispatch tables (replacing per-variant match
+arms with `#[repr(C, u16)]` tag-indexed static tables, sorted CRC32 lookup, and
+a boxed `UnknownIfcType` payload so `IfcType` shrinks to two pointer words),
+embedding per-schema entity declaration masks directly in `SchemaSlot` (keeping
+full-schema `attribute_names` tables out of hot paths), collapsing repeated
+fixed-width exact-kernel instantiations into generic `fixed_ops`, gating
+`rayon` in `FacetedBrepPlan` behind `wasm-threads` on `wasm32`, skipping redundant
+sorts in `SourceIndexBuilder` and `ColumnarEntityIndex::from_hashmap_consuming`, and moving single-threaded WASM builds onto a
+scoped `[profile.wasm-core]` (inheriting `release`'s `-O3`, Fat LTO,
+`strip = true` and `panic = "abort"`, preserving the cold crate overrides
+from #12982 and #12990, and size-optimizing additional external leaf crates)
+shrinks the single-thread engine WASM with zero JS/TS API changes while
+preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`).
+
+Dead ends refuted during this work (do not re-spike without a new mechanism):
+- Setting `opt-level = "z"` on `ifc-lite-{geometry,processing,wasm}` (even with
+  per-function `#[optimize(speed)]` overrides on hot kernels) breaks cross-crate
+  Fat LTO inlining, inflates function count, and regresses CSG/geometry
+  throughput on heavy models.
+- Enabling `-C panic=immediate-abort` bypasses `std::panic::set_hook`, and
+  `-Z location-detail=none` redacts file/line/column metadata — both break
+  `globalThis.__ifclite_wasm_panic` source-location attribution (#1196/#2527).
+- Enabling `CARGO_UNSTABLE_BUILD_STD_FEATURES="optimize_for_size"` switches
+  `std::slice::sort_unstable*` from `ipnsort` to heapsort at every length (and
+  drops run detection from stable sort), introducing tie-order divergence vs
+  native builds and O(N log N) presorted risk in exchange for minimal savings.
+- Using a custom `--profile` with `wasm-pack` without `--no-opt` silently
+  re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
+  and `strip = "none"` leaves the `name` custom section intact. Always pair
+  `--profile wasm-core` with `--no-opt` and `strip = true`.
 
 ## Indexed curves in IFC2X3 export (#12611)
 
@@ -1012,6 +1228,25 @@ parametric-objects PRs that touch ingest get a before and after.
   to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
+
+## IFCX commit cost (`ifcx-commit-cost.mjs`)
+
+Lesson: one commit through `addIfcxOverlays` is a full reload today (it re-parses and recomposes the whole stack
+through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit cost tracks cold open. A measuring
+tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
+
+- **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
+  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
+- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
+  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
+  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
+  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+- **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
+  authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
+  parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
+  profile the first commit also opens the Layers panel, and later commits run with it open.
+- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
+  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
 
 ## Presentation layer attribute reads (#9928)
 
@@ -8353,6 +8588,43 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## Authored IFC finish in glTF (#12436)
+
+The exporters opt into the native finish join when they read IFC bytes.
+Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
+fingerprint and showed no measurable change in default-load time. Resolving
+finish data at export keeps that work out of the ordinary native load.
+
+## One boolean cut per group of identical voided hosts (#11865)
+
+**Default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated voided
+elements (perforated plates, windowed wall panels) used to run the same
+boolean once per copy. A native pre-pass groups at least three hosts whose
+bodies and ordered openings are structurally identical, with every opening
+placed directly relative to its host. The lowest id in each group supplies
+the cut after its own job completes. Copies reuse a successful cut under a
+rigid move. After a partial result or fallback, copies cut afresh and preserve each
+host's diagnostics. A successful cut that consumes the host can be reused.
+
+The cache has no worker-to-worker wait. Within a geometry chunk, the
+representative runs before that group's copies. Independent jobs and groups
+can run concurrently, and the output retains the scheduler's delivery order.
+A copy that arrives in a chunk before its representative takes the fresh
+path. The grouping key preserves the openings' cut order, because it can
+affect the resulting mesh. FZK-Haus and ISSUE_129 have no groups of three
+or more and retain byte-identical output with the cache on and off. Holter
+has reusable groups and retains its topology and counts, with rounding
+differences in a subset of copies. The native default-worker comparison
+reduced geometry time for synthetic plates in both one-group and
+multi-group models. Mesh and triangle counts matched, representatives were
+byte-identical, and triangulation and floating-point positions could
+differ for copies.
+
+Structural members get no key, because their body reads the member's
+`Thickness` and `Axis`. A copy whose output reaches one entity through two
+occurrence chains is not moved, because one id pairing cannot tell its two
+look-alike entities apart.
 
 ## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
 

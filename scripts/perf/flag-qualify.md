@@ -91,7 +91,9 @@ three reads at an idle renderer with the mouse off the canvas):
 
 Plus: the load completes, the flag was forced, and diagnostic single-sample
 no-regression checks of first frame, interactive time, GPU bytes and JS heap
-(`small-model` rows for the committed models). These numbers are never timing
+(`small-model` rows for the committed models). Render-target bytes (the
+screen-sized attachments) are reported beside them, ungated, because a render
+flag may change them by design. These numbers are never timing
 evidence: an A/B needs the exclusive benchmark admission (fleet policy).
 
 Model compare has no renderer path of its own; it is covered by the e2e stage

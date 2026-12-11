@@ -70,6 +70,8 @@ const { getNonRelRefListTypes, getNonRelRefListRegistryNames } = await src('pack
 const NONREL_REF_LIST_TYPES = getNonRelRefListTypes();
 const NONREL_REF_LIST_REGISTRY_NAMES = getNonRelRefListRegistryNames();
 const { STYLE_RESCUE_TYPES } = await src('packages/export/src/style-closure.ts');
+const { getEntityLengthPlan } = await src('packages/export/src/unit-normalize.ts');
+const { entityLengthPlanSection } = await import('./lib/entity-length-plans.mjs');
 const { resolveExpressBase } = await src('packages/export/src/step-serialization.ts');
 const { getAttributeNamesForSchema, getAllAttributesForEntity, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
 const { ENTITIES_IFC2X3, ENTITIES_IFC4_EXPRESS, ENTITIES_IFC4X3, PropertyValueType } = await src('packages/data/dist/index.js');
@@ -246,6 +248,7 @@ const listRows = [...lists.keys()].map((key) => {
   const names = key.split('\u0000');
   return `    &[${names.map((n) => JSON.stringify(n)).join(', ')}],`;
 });
+const dimensionalSection = entityLengthPlanSection({ getEntityLengthPlan, universe });
 
 const text = `// This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -368,6 +371,8 @@ pub struct ValueMember {
 pub static IFC_VALUE_MEMBERS: &[ValueMember] = &[
 ${leaves.join('\n')}
 ];
+
+${dimensionalSection}
 `;
 
 const outPath = join(ROOT, OUT_REL);

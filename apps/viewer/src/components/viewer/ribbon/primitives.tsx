@@ -18,15 +18,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { shortcutLabel, type KeyCommandId } from '@/lib/commands/shortcut-label';
 
-/** Pressed state of ribbon toggles: the shared active state (#8802 R4),
- *  tint + inset ring + active icon (loud solid fills read as alarm at ribbon
- *  scale). The label keeps the foreground ink. Per-tool accents (amber
- *  annotate, accent edit) pass their own class instead. */
-export const RIBBON_ACTIVE_CLASS =
-  'bg-active-surface text-foreground ring-1 ring-inset ring-active-border';
+/** Pressed state of ribbon toggles (IFClite): an architecturally calm active
+ *  tint with a hairline ring, matching the rest of the workspace chrome. */
+export const RIBBON_ACTIVE_CLASS = 'bg-primary/15 text-primary ring-1 ring-inset ring-primary/30 hover:bg-primary/20';
 
-/** Icon tint of a latched command that uses the shared active state. */
-const RIBBON_ACTIVE_ICON_CLASS = 'text-active';
+/** Icon of a latched command: follows the active tint's primary ink. */
+const RIBBON_ACTIVE_ICON_CLASS = 'text-primary';
 
 /** A control that is unavailable but must explain why (#8802 R1): it keeps
  *  `aria-disabled` instead of `disabled`, so it stays in the tab order and
@@ -71,7 +68,7 @@ function RibbonTooltip({ label, shortcut, tooltip, children }: RibbonTooltipProp
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent side="bottom" className="pointer-events-none">
         {tooltip ?? label}
         {shortcut && <span className="ml-2 text-xs opacity-60">({shortcutLabel(shortcut)})</span>}
       </TooltipContent>
@@ -97,6 +94,8 @@ export interface RibbonContentButtonProps extends Omit<React.ButtonHTMLAttribute
   hasMenu?: boolean;
   /** Corner count badge (e.g. peers in room, basket size). */
   badge?: React.ReactNode;
+  /** Hide the visible text label on compact top-strip icon buttons (aria-label stays). */
+  iconOnly?: boolean;
 }
 
 /**
@@ -157,7 +156,7 @@ export const RibbonContentLargeButton = forwardRef<HTMLButtonElement, RibbonCont
  */
 export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonContentButtonProps>(
   function RibbonContentSmallButton(
-    { icon: Icon, contentLabel: label, contentSource, contentId, active, activeClassName, tooltip, shortcut, hasMenu, badge, className, onClick, ...rest },
+    { icon: Icon, contentLabel: label, contentSource, contentId, active, activeClassName, tooltip, shortcut, hasMenu, badge, iconOnly, className, onClick, ...rest },
     ref,
   ) {
     const descriptionId = useId();
@@ -186,7 +185,7 @@ export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonCont
           data-ribbon-content-id={contentId}
         >
           <Icon className={cn('h-4 w-4 shrink-0', active && !activeClassName && RIBBON_ACTIVE_ICON_CLASS)} aria-hidden="true" />
-          <span className="truncate">{label}</span>
+          {!iconOnly && <span className="truncate">{label}</span>}
           {hasMenu && <ChevronDown className="ml-auto h-2.5 w-2.5 shrink-0 opacity-60" aria-hidden="true" />}
           {badge}
           {description && <span id={descriptionId} className="sr-only">{description}</span>}

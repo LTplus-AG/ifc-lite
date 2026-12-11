@@ -27,12 +27,12 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { useCollabShareReview } from '@/lib/collab/share-review';
 import { useTranslation } from '@/i18n';
 import { isCollabEnabled } from '@/lib/collab/config';
-import { ingestDxfFiles, splitDxfFiles } from '@/hooks/ingest/dxfIngest';
+import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
-import { FederationSetupControls } from '../FederationSetupControls';
+import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 import { FILE_ACCEPT, isModelSidecarFile, isSupportedModelFile } from '@/services/supported-model-files';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
@@ -186,7 +186,7 @@ export function useFileCommands(): FileCommands {
 
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
 
     // Filter to supported files (IFC, IFCX, GLB, point clouds)
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
@@ -237,7 +237,7 @@ export function useFileCommands(): FileCommands {
     if (!files || files.length === 0) return;
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
     // <input> yields no live handle, so models added this way aren't refreshable.
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
     if (supportedFiles.length === 0 && modelFiles.length > 0) reportFileOpenRejected(modelFiles);
@@ -257,8 +257,8 @@ export function useFileCommands(): FileCommands {
     const opened = await openIfcFilesWithHandles();
     if (!opened) return;
     // DXF reference underlays split off before model routing (issue #1782).
-    const dxfPicked = opened.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    const dxfPicked = opened.filter(o => isDxfFileName(o.file.name));
+    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file));
     const supported = opened.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
     prepareAndAdd(supported.map(o => o.file), supported.map(o => o.handle));
   }, [prepareAndAdd]);
@@ -276,8 +276,8 @@ export function useFileCommands(): FileCommands {
     const picked = await openIfcFilesWithHandles();
     if (!picked) return; // cancelled, unavailable, or picker failed
     // DXF reference underlays split off before model routing (issue #1782).
-    const dxfPicked = picked.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    const dxfPicked = picked.filter(o => isDxfFileName(o.file.name));
+    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file));
     // The picker keeps an "all files" option, so drop anything unsupported
     // before it reaches the load pipeline (matches the <input> + Add Model paths).
     const opened = picked.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
@@ -383,7 +383,7 @@ export function useFileCommands(): FileCommands {
           <ShareDialog open={shareDialogOpen} onOpenChange={setShareDialogOpen} />
         </Suspense>
       )}
-      <FederationSetupControls />
+      <FederationSetupControlsHost />
     </>
   );
 

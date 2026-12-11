@@ -66,7 +66,8 @@ async function openAndWaitComplete(page: Page, filePath: string): Promise<void> 
     const s = g.__ifc_lite_viewer_store__?.getState();
     const pending = [...(s?.models?.values() ?? [])].some((m) => m.geometryRestorePending);
     const frame = g.__ifc_lite_render_frame__?.();
-    return Boolean(load && load.loadId !== previous && load.end !== null && s && !s.loading && !s.geometryStreamingActive && !pending && s.ifcDataStore && frame && frame.timestamp >= load.start);
+    return Boolean(load && load.loadId !== previous && load.end !== null && s && !s.loading && !s.geometryStreamingActive && !pending && s.ifcDataStore && frame && frame.timestamp >= load.start
+      && ((frame.drawCalls ?? 0) > 0 || (frame.batchesDrawn ?? 0) > 0));
   }, prev, { timeout: LOAD_TIMEOUT_MS, polling: 100 });
 }
 
@@ -80,7 +81,7 @@ async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | u
 }
 
 async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{ fraction: [number, number]; expressId: number }> {
-  const canvas = page.locator('canvas').first();
+  const canvas = page.locator('canvas[data-viewport="main"]');
   const box = await canvas.boundingBox();
   if (!box) throw new Error('Render canvas missing');
   const probes: Array<[number, number]> = preferred ? [preferred] : [[0.5, 0.5], [0.5, 0.55], [0.45, 0.55], [0.55, 0.45], [0.5, 0.4]];
@@ -144,11 +145,8 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       const coldDigest = await readDigest(coldPage, coldPick.expressId);
       expect(coldDigest.loadPath).toBe('wasm');
 
-      // Wait for Service Worker to install & claim before offline check
-      await coldPage.evaluate(async () => {
-        if (!('serviceWorker' in navigator)) return;
-        await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 15_000))]);
-      });
+      // The online warm page lets the controlling worker cache optional diagnostics.
+      await coldPage.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: LOAD_TIMEOUT_MS });
       await coldPage.close();
 
       // 2. Online warm reopen from OPFS (zero WASM parse)

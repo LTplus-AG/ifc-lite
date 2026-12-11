@@ -17,7 +17,8 @@
  * hidden. It needs no WebHID, so the switch shows in every browser.
  */
 
-import { useEffect, useId, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { Activity, ChevronDown, ChevronUp, Copy, Unplug } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -26,6 +27,7 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { AXIS_FULL_SCALE, SENSITIVITY } from '@/lib/spacemouse/constants';
 import type { SpaceMouseDiagnostics } from '@/lib/spacemouse/device';
+import { requestSpaceMouseHost } from './spaceMouseWake.js';
 
 const AXIS_KEYS = ['tx', 'ty', 'tz', 'rx', 'ry', 'rz'] as const;
 
@@ -98,6 +100,9 @@ function DriverOption() {
 
 export function SpaceMousePanel() {
   const driverConnected = useViewerStore((s) => s.spaceMouseDriverStatus === 'connected');
+  useLayoutEffect(() => {
+    requestSpaceMouseHost();
+  }, []);
   return (
     <div className="flex flex-col gap-2 text-xs">
       {!driverConnected && <WebHidOptions />}
@@ -130,14 +135,13 @@ function WebHidOptions() {
   // visible. Reports stream at ~125Hz; pushing each one through the store
   // would be waste, so the panel pulls instead.
   const diagActive = diagOpen && !!getDiagnostics;
+  if (useChanged([diagActive, getDiagnostics])) setDiag(null);
   useEffect(() => {
-    if (!diagActive || !getDiagnostics) {
-      setDiag(null);
-      return;
-    }
-    setDiag(getDiagnostics());
-    const timer = setInterval(() => setDiag(getDiagnostics()), 100);
-    return () => clearInterval(timer);
+    if (!diagActive || !getDiagnostics) return;
+    const sample = () => setDiag(getDiagnostics());
+    const firstFrame = requestAnimationFrame(sample);
+    const timer = setInterval(sample, 100);
+    return () => { cancelAnimationFrame(firstFrame); clearInterval(timer); };
   }, [diagActive, getDiagnostics]);
 
   const copyDump = async () => {

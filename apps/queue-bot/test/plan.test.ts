@@ -14,6 +14,76 @@ import { MAIN, POLICY, REQUIRED, T0, admitted, batch, greenRun, job, memory, out
 
 const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'cancelRuns', 'pause', 'resume', 'startTrain', 'label']);
 
+describe('speculative conflicts', () => {
+  it('waits for the conflicting prefix and retries after it leaves without blocking unrelated builds', () => {
+    const first = pr(1);
+    const second = pr(2);
+    const unrelated = pr(3);
+    const prefix = batch('b-0001', first);
+    const state = memory((m) => {
+      admitted(m, first);
+      admitted(m, second);
+      admitted(m, unrelated);
+      m.counters.batchSeq = 2;
+      m.batches = [prefix, batch('b-0002', second, {
+        baseSha: prefix.refSha ?? '',
+        status: 'building',
+        refSha: null,
+        testingSince: null,
+        conflict: { pr: second.number, detail: '409 merge conflict' },
+      })];
+    });
+
+    const deferred = step(world({ prs: [first, second, unrelated], memory: state }));
+    expect(deferred.actions).not.toContainEqual(expect.objectContaining({ kind: 'eject' }));
+    expect(deferred.actions).toContainEqual(expect.objectContaining({
+      kind: 'queueCheck', pr: 2, title: 'Waiting: merge conflict with queue prefix (#1)',
+    }));
+    expect(deferred.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [3] }));
+    expect(deferred.memory.entries['2'].ejectedHead).toBeNull();
+
+    const released = step(world({ prs: [second], memory: deferred.memory }));
+    expect(released.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: MAIN, prs: [2] }));
+    expect(released.memory.entries['2'].speculativeConflict).toBeUndefined();
+  });
+
+  it('releases a deferred PR when its predecessor is held by admission', () => {
+    const predecessor = pr(2, { labels: ['queue', 'risk:high'] });
+    const deferred = pr(1);
+    const state = memory((m) => {
+      admitted(m, predecessor, T0 - 100_000);
+      admitted(m, deferred);
+      m.entries['1'].speculativeConflict = { baseSha: MAIN, prefix: [{ pr: 2, headSha: predecessor.headSha }] };
+    });
+    const result = step(world({ prs: [deferred, predecessor], memory: state, switches: { queueEnabled: true, grokKill: 'on' } }));
+    expect(result.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+    expect(result.memory.entries['1'].speculativeConflict).toBeUndefined();
+  });
+
+  it('records regained readiness before checking a speculative conflict', () => {
+    const predecessor = pr(1);
+    const deferred = pr(2);
+    const state = memory((m) => {
+      admitted(m, predecessor);
+      admitted(m, deferred);
+      m.batches = [batch('b-0001', predecessor)];
+      m.entries['2'].speculativeConflict = { baseSha: MAIN, prefix: [{ pr: 1, headSha: predecessor.headSha }] };
+    });
+    const pending = pr(2, { checks: { ...deferred.checks, CLA: 'pending' } });
+    const paused = step(world({ prs: [predecessor, pending], memory: state }));
+    expect(paused.memory.entries['2'].readySince).toBeNull();
+
+    const resumed = step(world({
+      prs: [predecessor, deferred], memory: paused.memory,
+      switches: { queueEnabled: true, grokKill: 'on' },
+    }));
+    expect(resumed.memory.entries['2'].readySince).toBe(T0);
+    expect(resumed.actions).toContainEqual(expect.objectContaining({
+      kind: 'queueCheck', pr: 2, title: 'Waiting: merge conflict with queue prefix (#1)',
+    }));
+  });
+});
+
 describe('plan transition fixtures', () => {
   it('has at least 40 fixtures with unique names', () => {
     expect(PLAN_FIXTURES.length).toBeGreaterThanOrEqual(40);
@@ -206,6 +276,15 @@ describe('plan scenarios across ticks', () => {
       expect(w.memory.recentOutcomes?.slice(-4)).toEqual(['failed', 'merged', 'merged', 'merged']);
       t = tick({ ...w, prs: [], runs: [], base: mainAt(sha('m3'), 'tree-abc'), queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
       expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
+    });
+
+    it('builds a one-PR bisect group alone when the fallback batch size is 3', () => {
+      const mem = queued(outcomes(13, 7));
+      mem.entries['1'].group = 'b-0000/0';
+      mem.entries['2'].group = 'b-0000/1';
+      const adaptive = policy((p) => { p.batching.minSize = 3; });
+      const t = tick(world({ prs: ps, policy: adaptive, switches, memory: mem }));
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ prs: [1] });
     });
 
     it('a failed batch of 3 is bisected: the culprit is ejected alone, the other two land', () => {
@@ -864,5 +943,95 @@ describe('transient mergeable unknown', () => {
     );
     expect(retried.memory.entries['2'].ejectedHead).toBeNull();
     expect(retried.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
+  });
+});
+
+describe('unverified queue-label provenance (#13196)', () => {
+  const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
+
+  it('keeps a queued PR in place without batching it, and never posts "removed from the queue"', () => {
+    const p1 = pr(1, { queueLabelUnverified: true });
+    const w = world({
+      prs: [p1],
+      memory: memory((m) => {
+        admitted(m, p1, T0 - 20_000);
+        m.lastCheck['1'] = { headSha: p1.headSha, status: 'queued', title: 'Queued: position 1 of 1' };
+      }),
+    });
+    const out = step(w);
+    expect(ofKind(out.actions, 'buildBatch')).toEqual([]);
+    expect(out.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    expect(out.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+    expect(out.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: expect.stringContaining('provenance') }),
+    );
+    // Verified on a later tick: it is batched from the place it kept.
+    const next = step({ ...w, prs: [pr(1)], memory: out.memory });
+    expect(next.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+  });
+
+  it("holds a batch member's merge instead of ejecting it", () => {
+    const p = pr(1, { queueLabelUnverified: true });
+    const b = batch('b-0001', p);
+    const out = step(
+      world({
+        prs: [p],
+        memory: memory((m) => {
+          admitted(m, p);
+          m.batches = [b];
+        }),
+        queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }],
+        runs: [greenRun(b.refSha ?? '')],
+      }),
+    );
+    expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(ofKind(out.actions, 'deleteRef')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    // Verified: the same green batch merges.
+    const merged = step(world({ prs: [pr(1)], memory: out.memory, queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs: [greenRun(b.refSha ?? '')] }));
+    expect(merged.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 1 }));
+  });
+  it('ejects a batch member with changes requested even while its label is unverified (#13196)', () => {
+    const p = pr(1, { queueLabelUnverified: true, changesRequested: true });
+    const b = batch('b-0001', p);
+    const out = step(
+      world({
+        prs: [p],
+        memory: memory((m) => {
+          admitted(m, p);
+          m.batches = [b];
+        }),
+        queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }],
+        runs: [greenRun(b.refSha ?? '')],
+      }),
+    );
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready' }));
+    expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+  });
+
+  it('keeps deferring a speculative conflict while the label is unverified, without admitting it (#13196)', () => {
+    const first = pr(1);
+    const second = pr(2, { queueLabelUnverified: true });
+    const prefix = batch('b-0001', first);
+    const state = memory((m) => {
+      admitted(m, first);
+      admitted(m, second);
+      m.counters.batchSeq = 2;
+      m.batches = [prefix, batch('b-0002', second, {
+        baseSha: prefix.refSha ?? '',
+        status: 'building',
+        refSha: null,
+        testingSince: null,
+        conflict: { pr: second.number, detail: '409 merge conflict' },
+      })];
+    });
+    const out = step(world({ prs: [first, second], memory: state }));
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(out.memory.entries['2'].ejectedHead).toBeNull();
+    expect(out.memory.entries['2'].speculativeConflict?.prefix).toEqual([{ pr: 1, headSha: first.headSha }]);
+    expect(out.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+    expect(out.actions).not.toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: expect.arrayContaining([2]) }));
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, title: expect.stringContaining('provenance') }));
   });
 });

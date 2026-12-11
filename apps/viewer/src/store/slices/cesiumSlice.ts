@@ -15,9 +15,10 @@
  */
 
 import type { StateCreator } from 'zustand';
+import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 import type { MapConversion } from '@ifc-lite/parser';
 
-import { clearTerrainElevationCache } from '@/lib/geo/terrain-elevation';
+import { clearTerrainElevationCache } from '@/lib/geo/terrain-elevation-cache';
 import { isFeatureEnabled } from '@/lib/features';
 import {
   decodeCustomBasemap,
@@ -180,17 +181,11 @@ const STORAGE_KEY_CUSTOM_TILESET_URL = 'ifc-lite:cesium-custom-tileset-url';
 const DEFAULT_ION_TOKEN: string = import.meta.env?.VITE_CESIUM_ION_TOKEN ?? '';
 
 function loadFromStorage(key: string, fallback: string): string {
-  try {
-    return localStorage.getItem(key) ?? fallback;
-  } catch {
-    return fallback;
-  }
+  return safeStorageGet(key) ?? fallback;
 }
 
 function saveToStorage(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch { /* storage unavailable */ }
+  safeStorageSet(key, value);
 }
 
 function removeFromStorage(key: string): void {

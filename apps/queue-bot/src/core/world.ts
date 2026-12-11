@@ -40,6 +40,8 @@ export interface PrState {
   forkWorkflowsApproved: boolean;
   draft: boolean;
   labels: string[];
+  /** A queue label kept in `labels` whose maintainer provenance was not verified this tick: never admitted or merged, not ejected. */
+  queueLabelUnverified?: boolean;
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
@@ -51,7 +53,7 @@ export interface PrState {
   reviewPostedAtHead: boolean;
   /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
   changesFiles: string[];
-  /** Latest unmarked maintainer `/queue approve-workflows` at `headSha`, or null (a push voids it). */
+  /** Latest unmarked maintainer `/queue approve-workflows` and any verified successor head, or null. */
   workflowApproval: WorkflowApproval | null;
   /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
@@ -72,6 +74,9 @@ export interface WorkflowApproval {
   by: string;
   /** PR head sha when the comment was made. */
   atHeadSha: string;
+  commentId?: number | null;
+  /** A newer head verified to have the same workflow content. */
+  verifiedHeadSha?: string;
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
 }
@@ -112,11 +117,8 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
-  /**
-   * PR head sha when the comment was made (GitHub layer, from the timeline).
-   * `/queue approve-workflows` needs it: the approval binds to that head.
-   * Null or missing for the control issue or when unknown.
-   */
+  /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
+   * the approval binds to that head. Null or missing for the control issue or when unknown. */
   prHeadSha?: string | null;
 }
 
@@ -188,9 +190,9 @@ export type Action =
   /**
    * Post a comment: a reply to a `/queue` command (`inReplyTo` = its comment
    * id) or a notice such as a budget hold. Never shadowed: replies say when
-   * report-only mode kept the effect from happening.
+   * report-only mode kept the effect from happening. `confirms`: see `reportFailures` (runtime/tick.ts).
    */
-  | { kind: 'comment'; target: number | 'control'; inReplyTo: number | null; body: string }
+  | { kind: 'comment'; target: number | 'control'; inReplyTo: number | null; body: string; confirms?: { from: number; to: number; command: string } }
   /** QUEUE_ENABLED off: what the bot would have done. Never executed; logged for the replay diff. */
   | { kind: 'shadow'; would: MutatingAction };
 
@@ -278,8 +280,8 @@ export interface EntryMemory {
   ejectedHead: string | null;
   /** Bisect group after a multi-PR batch failed for real (batching.ts): batched only with its group. */
   group?: string;
+  speculativeConflict?: { baseSha: string; prefix: Array<{ pr: number; headSha: string }> };
 }
-
 export interface DecisionMemory {
   id: string;
   hook: Hook;

@@ -28,7 +28,7 @@ for (const operation of ['split', 'copy'] as const) it(`#7251 shared native ${op
   const before = await parse(exported());
   const originalProperties = extractPropertiesOnDemand(before, id).find(set => set.name === 'Pset_LiveAudit');
   const originalQuantities = extractQuantitiesOnDemand(before, id).find(set => set.name === 'Qto_LiveAudit');
-  expect(originalProperties?.properties.find(property => property.name === 'Code')).toMatchObject({ value: 'effective', dataType: 'IFCLABEL' });
+  expect(originalProperties?.properties.find(property => property.name === 'Code')).toMatchObject({ value: 'effective', dataType: 'IFCIDENTIFIER' });
   expect(originalQuantities?.quantities.find(quantity => quantity.name === 'DeclaredCount')?.value).toBe(17);
   const historyBefore = view.getMutationCount();
   const added = recordCompoundMutation(view, draft => {

@@ -88,7 +88,7 @@ jobs:
           # no history. Each one failed soft, and each one looked healthy.
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -297,7 +297,7 @@ jobs:
       # whose precision measurements mean nothing.
       - name: Install the reviewer CLI
         if: steps.head.outputs.proceed == 'true' && steps.dedup.outputs.covered != 'true' && steps.input.outputs.skip != 'true'
-        run: npm install -g @anthropic-ai/claude-code@2.1.278
+        run: npm install -g @anthropic-ai/claude-code@2.1.341
 
       # The model runs here, as a pure function: no tools, no shell, no MCP, no
       # repository access, empty cwd. Any failure -- including a drained
@@ -329,7 +329,9 @@ jobs:
           REVIEW_ENSEMBLE_STRONG_ON_RISK: ${{ vars.REVIEW_ENSEMBLE_STRONG_ON_RISK }}
           REVIEW_ENSEMBLE_STRONG_MODEL: ${{ vars.REVIEW_ENSEMBLE_STRONG_MODEL }}
           REVIEW_ENSEMBLE_REASONING_PROFILE: ${{ vars.REVIEW_ENSEMBLE_REASONING_PROFILE }}
+          REVIEW_CLAUDE_EFFORT: ${{ vars.REVIEW_CLAUDE_EFFORT }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL }}
         run: |
           node "$GITHUB_WORKSPACE/scripts/review/run-reviewer.mjs" \
             --rubric "${{ steps.rubric.outputs.path }}" \
@@ -416,7 +418,9 @@ jobs:
           REVIEW_ENSEMBLE_STRONG_ON_RISK: ${{ vars.REVIEW_ENSEMBLE_STRONG_ON_RISK }}
           REVIEW_ENSEMBLE_STRONG_MODEL: ${{ vars.REVIEW_ENSEMBLE_STRONG_MODEL }}
           REVIEW_ENSEMBLE_REASONING_PROFILE: ${{ vars.REVIEW_ENSEMBLE_REASONING_PROFILE }}
+          REVIEW_CLAUDE_EFFORT: ${{ vars.REVIEW_CLAUDE_EFFORT }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL }}
         run: |
           set +e
           # Did a RETRY actually re-run the validator? Not "was a retry attempted"
@@ -529,7 +533,9 @@ jobs:
           # unset too, and if the independent providers also fail).
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_JUDGE_MODELS: ${{ vars.OPENROUTER_JUDGE_MODELS }}
+          JUDGE_CLAUDE_EFFORT: ${{ vars.JUDGE_CLAUDE_EFFORT }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_JUDGE_MODEL: ${{ vars.OPENAI_JUDGE_MODEL }}
         run: |
           # The backstop is at the SHELL layer because the one inside run-judge.mjs
           # cannot cover its own crash. Without it a judge that died would leave
@@ -740,7 +746,7 @@ jobs:
           # later job cannot quietly inherit the shallow default. ~10 s.
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

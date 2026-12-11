@@ -14,15 +14,16 @@
  * model, every other one is dispatched as its own federated load of a
  * single-category GLB, so the two end in the same models.
  *
- * Heights: site context is in LN02 (EPSG:5728). An anchor that states another
+ * Legacy heights: site context is in LN02 (EPSG:5728). An anchor that states another
  * vertical datum is refused here, before anything is built; one that states
  * none is placed under the shared-height assumption
  * (`siteContextVerticalPolicy`), which the model record and the card report.
+ * Revision 2 retains its own frame and requires declared compatible heights.
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
-import { decodeSiteContextGlb, encodeSiteContextGlb, SiteContextFormatError, type SiteContextDocument, type SiteContextLayer } from '@ifc-lite/site-context';
+import { SiteContextFormatError, type SiteContextLayer } from '@ifc-lite/site-context';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
@@ -33,7 +34,9 @@ import { siteContextHeightRefusal } from './ifcGeorefAssumptions.js';
 import { applyInitialHiddenState } from './initialHiddenState.js';
 import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/lib/site-context/site-context-model';
 import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
-import { siteContextFileName, singleCategoryDocument } from '@/lib/site-context/site-context-glb';
+import { siteContextFileName } from '@/lib/site-context/site-context-glb';
+import { reserveContextSnapshot, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
+import { readViewerContext, encodeViewerCategory, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
 import type { SiteContextArrival } from '../modelLoadOptions.js';
@@ -41,6 +44,11 @@ import type { ViewerModelPayload } from './viewerModelIngest.js';
 
 export interface SiteContextLoadOptions {
   buffer: ArrayBuffer | SharedArrayBuffer;
+  /** Already validated by an authoritative shared-format decoder. */
+  document?: ViewerContextDocument;
+  /** Parsed City/descriptor bytes are not the model's stored category GLB. */
+  encodeCategorySource?: boolean;
+  onSourcePrepared?(file: File, bytes: Uint8Array): void;
   modelId: string;
   /** The file's name: a model still called by it is renamed to its category, as a fetched one is. */
   fileName: string;
@@ -100,7 +108,7 @@ export function siteContextAnchorRefusal(anchor: ModelSpatialReference | null | 
 }
 
 /** Split `doc` into the category this load takes and the ones dispatched as siblings. */
-export function planSiteContextLoad(doc: SiteContextDocument): {
+export function planSiteContextLoad(doc: ViewerContextDocument): {
   here: SiteContextLayer | null;
   siblings: SiteContextLayer[];
   empty: SiteContextLayer[];
@@ -120,7 +128,7 @@ const halfExtent = (box: readonly [number, number, number, number]): number => M
  * else the running request's radius, else a loaded context terrain (a dropped
  * file's parcel arrives as a sibling after its terrain), else 300 m.
  */
-export function siteRadiusFor(doc: SiteContextDocument): number {
+export function siteRadiusFor(doc: ViewerContextDocument): number {
   const terrain = doc.layers.find((layer) => layer.kind === 'terrain');
   const own = terrain ? terrainPlanBox(terrain) : null;
   if (own) return halfExtent(own);
@@ -134,13 +142,18 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
   const { isStale, setProgress, settleLoadUi } = options;
   const started = performance.now();
   setProgress({ phase: 'Reading site context', percent: 10 });
+  let lease: ContextSnapshotLease | undefined;
+  let adopted = false;
   try {
     const source = sourceArrayBuffer(options.buffer, 'source.arrayBuffer');
-    const doc = decodeSiteContextGlb(new Uint8Array(source));
-    const anchor = siteContextPlacementReference() ?? undefined;
-    const refusal = siteContextAnchorRefusal(anchor);
+    const doc = options.document ?? await readViewerContext(new Uint8Array(source));
+    if (isStale()) return;
+    const anchor = siteContextPlacementReference() ?? (doc.snapshot
+      ? [...useViewerStore.getState().models.values()].find((model) => model.id !== options.modelId && model.spatialReference?.horizontal)?.spatialReference
+      : undefined);
+    const refusal = doc.snapshot ? snapshotAdmissionRefusal(doc.snapshot, anchor) : siteContextAnchorRefusal(anchor);
     if (refusal) {
-      options.onError('height-datum-mismatch', refusal);
+      options.onError(doc.snapshot ? 'snapshot-admission' : 'height-datum-mismatch', refusal);
       settleLoadUi();
       return;
     }
@@ -156,27 +169,52 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     }
     // A file holding one category keeps its own bytes as the store's source; a
     // split file gives each model the single-category GLB it was loaded from.
-    const own = doc.layers.length === 1 ? source : encodeSiteContextGlb(singleCategoryDocument(doc, plan.here)).slice().buffer;
-    const payload = siteContextViewerModel(doc, plan.here, own, performance.now() - started, { parcelWidth: parcelDisplayWidth(siteRadiusFor(doc)) });
+    const own = doc.layers.length === 1 && !options.encodeCategorySource ? source : (await encodeViewerCategory(doc, plan.here)).slice().buffer;
     if (isStale()) return;
+    const categoryFile = new File([own], siteContextFileName(plan.here.kind), { type: 'model/gltf-binary' });
+    options.onSourcePrepared?.(categoryFile, new Uint8Array(own));
+    lease = reserveContextSnapshot(options.modelId, doc, own.byteLength);
+    const payload = siteContextViewerModel(
+      doc,
+      plan.here,
+      own,
+      performance.now() - started,
+      {
+        parcelWidth: parcelDisplayWidth(siteRadiusFor(doc)),
+        style: useViewerStore.getState().siteContextVisualStyle,
+      },
+      doc.snapshot,
+    );
+    if (isStale()) return;
+    lease.adopt(payload.geometryResult);
     if (options.targetKind === 'primary') options.onPrimary(payload);
     setProgress({ phase: 'Placing site context', percent: 80 });
     await options.finalize(payload.dataStore, payload.geometryResult, 'IFC4', {
       loadPath: 'site-context', spatialReference: payload.spatialReference,
     });
     if (isStale()) return;
+    adopted = true;
     const state = useViewerStore.getState();
+    state.updateModel(options.modelId, { sourceFile: categoryFile, fileSize: own.byteLength });
     if (state.models.get(options.modelId)?.name === options.fileName) state.updateModel(options.modelId, { name: siteContextModelName(plan.here.kind) });
     const record = state.models.get(options.modelId);
     const heightAssumed = record?.ifcSharedVerticalDatumAssumed === true;
-    const planBox = plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
+    const planBox = !doc.snapshot && plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
     const subject = plan.here.kind === 'buildings' ? subjectOf(plan.here) : null;
+    const replacement = terrainReplacementOf(plan.here);
     state.registerSiteContextModel(options.modelId, {
       kind: plan.here.kind,
       attribution: plan.here.attribution,
       issues: plan.here.issues,
       complete: plan.here.complete,
       origin: doc.origin,
+      ...(doc.snapshot?.frame.crs && doc.snapshot.frame.verticalCrs && replacement
+        && doc.snapshot.sources.some(source => source.id === replacement.sourceId)
+        ? { terrainReplacement: replacement } : {}),
+      ...(doc.snapshot ? { snapshot: {
+        frame: doc.snapshot.frame, sources: doc.snapshot.sources,
+        coverage: doc.snapshot.layers.find((layer) => layer === plan.here)!.coverage,
+      } } : { legacySwiss: true }),
       ...(planBox ? { planBox } : {}),
       ...(heightAssumed ? { heightAssumed } : {}),
       ...(subject ? { hiddenSubject: subject } : {}),
@@ -186,7 +224,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     // state, so the tree and the card can show it again.
     if (subject) applyInitialHiddenState(options.modelId, subject.expressIds);
     // One site context per scene, on every path: this model replaces the loaded one of its kind.
-    adoptSiteContextModel(options.modelId, plan.here, options.arrival);
+    await adoptSiteContextModel(options.modelId, plan.here, options.arrival);
     if (heightAssumed) {
       toast.info('The model states no vertical datum, so its heights were taken as LN02 (EPSG:5728) to place the site context.');
     }
@@ -194,7 +232,9 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       toast.error('The site context could not be placed against the model\'s georeference; it is shown in its own frame.');
     }
     for (const layer of plan.siblings) {
-      const bytes = encodeSiteContextGlb(singleCategoryDocument(doc, layer));
+      if (isStale()) return;
+      const bytes = await encodeViewerCategory(doc, layer);
+      if (isStale()) return;
       options.loadSibling(new File([bytes.slice().buffer], siteContextFileName(layer.kind)), siteContextModelName(layer.kind));
     }
     captureModelLoaded({
@@ -208,5 +248,16 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     const code = error instanceof SiteContextFormatError ? 'format' : 'failed';
     options.onError(code, error instanceof Error ? error.message : String(error));
     settleLoadUi();
+  } finally {
+    if (!adopted) lease?.release();
   }
+}
+
+/** Identity is an admission declaration, never inferred from catalogue bounds. */
+function terrainReplacementOf(layer: SiteContextLayer): { compatibilityKey: string; sourceId: string } | undefined {
+  const value = layer.provenance?.terrainReplacement;
+  if (layer.kind !== 'terrain' || !value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { compatibilityKey, sourceId } = value;
+  if (typeof compatibilityKey === 'string' && compatibilityKey.length > 0 && compatibilityKey.length <= 512
+    && typeof sourceId === 'string' && sourceId.length > 0 && sourceId.length <= 512) return { compatibilityKey, sourceId };
 }

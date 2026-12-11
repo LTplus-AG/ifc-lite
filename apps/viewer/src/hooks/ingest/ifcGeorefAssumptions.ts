@@ -52,6 +52,7 @@ export function siteContextHeightRefusal(anchor: ModelSpatialReference): string 
 export function ifcUnknownVerticalPolicy(
   source: ModelSpatialReference, target: ModelSpatialReference, enabled: boolean,
 ): UnknownVerticalPolicy {
+  if ([source, target].some((reference) => reference.sourceMetadata?.format === 'context-snapshot')) return 'refuse';
   const siteContext = siteContextVerticalPolicy(source, target);
   if (siteContext) return siteContext;
   return enabled && source.sourceMetadata?.format === 'ifc'

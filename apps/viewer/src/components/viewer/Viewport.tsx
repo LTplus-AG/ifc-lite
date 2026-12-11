@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
+import { releaseContextBudgetsAfterRendererDestroyed } from '@/lib/site-context/context-budget-session';
 import { useAppearanceSourceGeometry } from './useAppearanceSourceGeometry.js';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/lib/model-placement/selection-bounds';
 
@@ -1137,7 +1138,10 @@ export function Viewport({
       rendererRef.current = null;
       // Free all WebGPU resources held by this renderer instance.
       // destroy() is idempotent, so this is safe even if init() rejected.
-      renderer.destroy(); forgetAppliedRenderPaths(); // telemetry stops reporting this renderer's paths
+      const disposedScene = renderer.getScene();
+      renderer.destroy();
+      releaseContextBudgetsAfterRendererDestroyed(disposedScene, new Set(useViewerStore.getState().models.keys()));
+      forgetAppliedRenderPaths(); // telemetry stops reporting this renderer's paths
       // Clear BCF global refs to prevent memory leaks
       clearGlobalRefs();
       clearViewportDebugHooks();

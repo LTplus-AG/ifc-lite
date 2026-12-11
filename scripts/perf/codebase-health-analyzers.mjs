@@ -109,6 +109,24 @@ export function countAmbiguousCfgAnyTest(rawCode) {
   return count;
 }
 
+function findMatchingAngleClose(code, openIdx, allowColon) {
+  if (code[openIdx + 1] === '<' || code[openIdx - 1] === '<' || code[openIdx + 1] === '=') return -1;
+  let depth = 1, b = 0, p = 0, k = 0;
+  for (let j = openIdx + 1; j < code.length; j += 1) {
+    const c = code[j];
+    if (c === '{') b += 1; else if (c === '}') { if (b === 0) return -1; b -= 1; }
+    else if (c === '(') p += 1; else if (c === ')') { if (p === 0) return -1; p -= 1; }
+    else if (c === '[') k += 1; else if (c === ']') { if (k === 0) return -1; k -= 1; }
+    else if (b === 0 && p === 0 && k === 0) {
+      if (c === ';' || (c === '&' && code[j + 1] === '&') || (c === '|' && code[j + 1] === '|')) return -1;
+      if (!allowColon && c === ':' && code[j + 1] !== ':' && code[j - 1] !== ':') return -1;
+      if (c === '<' && code[j + 1] !== '<' && code[j - 1] !== '<' && code[j + 1] !== '=') depth += 1;
+      else if (c === '>' && code[j - 1] !== '-' && code[j - 1] !== '=' && --depth === 0) return j;
+    }
+  }
+  return -1;
+}
+
 /** Blank test-only Rust code (`#![cfg(test)]`, `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`). */
 export function stripRustCfgTest(rawCode) {
   const strippedCode = stripComments(rawCode); // blanks comments, strings, raw strings, and char literals
@@ -150,15 +168,15 @@ export function stripRustCfgTest(rawCode) {
     // Semicolon-terminated items/statements (`let`, `const` value, `static`, `type`, `use`) may hold `{ ... }` blocks before `;`.
     const isSemiItem = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async)\s+)?(?:let|static|const(?!\s+(?:unsafe\s+)?(?:extern\b|fn\b))|type|use)\b/.test(tail);
     const isExprStmt = /^(?:if|while|for|match|loop)\b/.test(tail);
-    let brace = 0, paren = 0, bracket = 0, angle = 0, sawBrace = false;
+    let brace = 0, paren = 0, bracket = 0, sawBrace = false;
     while (i < chars.length) {
       const ch = chars[i];
       if (ch === '{') {
         brace += 1;
-        if (!isSemiItem && paren === 0 && bracket === 0 && angle === 0) sawBrace = true;
+        if (!isSemiItem && paren === 0 && bracket === 0) sawBrace = true;
       } else if (ch === '}') {
         if (brace === 0) break;
-        if (--brace === 0 && !isSemiItem && sawBrace && paren === 0 && bracket === 0 && angle === 0) {
+        if (--brace === 0 && !isSemiItem && sawBrace && paren === 0 && bracket === 0) {
           if (/^\s*else\b/.test(strippedCode.slice(i + 1))) sawBrace = false;
           else { chars[i++] = ' '; break; }
         }
@@ -166,11 +184,15 @@ export function stripRustCfgTest(rawCode) {
       else if (ch === ')') paren = Math.max(0, paren - 1);
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
-      else if (!isExprStmt && brace === 0 && ch === '<' && strippedCode[i + 1] !== '<' && strippedCode[i - 1] !== '<') angle += 1;
-      else if (!isExprStmt && brace === 0 && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=') angle = Math.max(0, angle - 1);
-      else if (ch === ';' && brace === 0 && !sawBrace && paren === 0 && bracket === 0) {
+      else if (!isExprStmt && brace === 0 && paren === 0 && bracket === 0 && ch === '<') {
+        const closeAngle = findMatchingAngleClose(strippedCode, i, isItem);
+        if (closeAngle !== -1) {
+          for (; i <= closeAngle; i += 1) if (chars[i] !== '\n') chars[i] = ' ';
+          continue;
+        }
+      } else if (ch === ';' && brace === 0 && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
-      } else if (!isItem && ch === ',' && brace === 0 && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {
+      } else if (!isItem && ch === ',' && brace === 0 && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
       }
       if (ch !== '\n') chars[i] = ' ';

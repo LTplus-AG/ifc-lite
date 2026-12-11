@@ -168,25 +168,23 @@ function main() {
   for (const name of gatingFilters(job.text, JOB) ?? []) {
     if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
   }
-  // Every filter reference in the job's if:, with its comparison. This gate
-  // proves exactly one shape, `needs.changes.outputs.<filter> == 'true'` and no
-  // other filter term: a second filter, a negation (`!= 'true'`, `== 'false'`),
-  // a bare truthy test or fromJSON(...) can each exclude canary changes.
+  // The lane's if: must be a flat `&&` chain of `<context> ==|!= '<literal>'`
+  // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
+  // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
+  // second filter or a negated filter all fail, rather than one regex each.
   const cond = jobCondition(job.text, JOB) ?? '';
-  const refs = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)(\s*==\s*'true')?/g)]
-    .filter((m) => filters.has(m[1])).map((m) => ({ name: m[1], positive: m[2] !== undefined }));
-  if (refs.length === 0) {
+  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].filter((m) => filters.has(m[1]));
+  if (mentioned.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
-  const names = [...new Set(refs.map((r) => r.name))];
-  // `!(...)` / `!needs...` can invert the filter term; `!=` on event guards is fine.
-  if (/!\s*\(|!\s*needs\./.test(cond)) fail(`${WORKFLOW}:${JOB}'s if: negates an expression (\`!(\` or \`!needs.\`); this gate cannot prove a filter term is not inverted.`);
-  if (names.length > 1 || refs.some((r) => !r.positive)) {
-    const terms = refs.map((r) => (r.positive ? `${r.name} == 'true'` : `${r.name} (other form)`)).join(', ');
-    fail(`${WORKFLOW}:${JOB}'s if: must test exactly one filter, as \`needs.changes.outputs.<filter> == 'true'\`; it tests ${terms}.`);
+  const atoms = cond.split('&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
+  const filterAtoms = atoms.filter((a) => a && a[1].startsWith('needs.changes.outputs.') && filters.has(a[1].slice('needs.changes.outputs.'.length)));
+  const gate = filterAtoms[0];
+  if (atoms.some((a) => !a) || filterAtoms.length !== 1 || filterAtoms.length !== mentioned.length || gate[2] !== '==' || gate[3] !== 'true') {
+    fail(`${WORKFLOW}:${JOB}'s if: must be a flat && chain of simple comparisons with exactly one filter term, \`needs.changes.outputs.<filter> == 'true'\`; got: ${cond}`);
   }
-  const gating = names;
+  const gating = [gate[1].slice('needs.changes.outputs.'.length)];
   const paths = filters.get(gating[0]);
 
   // The mechanical diff: the filter must match files in every closure package.

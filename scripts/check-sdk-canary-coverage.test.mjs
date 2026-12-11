@@ -201,7 +201,7 @@ test('a lane gated on more than one filter fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/cli/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other == 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1);
-    assert.match(out, /must test exactly one filter.*it tests sdk_canary == 'true', other == 'true'/);
+    assert.match(out, /must be a flat && chain/);
   });
 });
 
@@ -307,7 +307,7 @@ test('a lane gated only on a negated filter fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /must test exactly one filter.*it tests sdk_canary \(other form\)/);
+    assert.match(out, /must be a flat && chain/);
   });
 });
 
@@ -317,7 +317,7 @@ test('a filter named in a form the gate does not read fails closed, not "every p
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /must test exactly one filter.*it tests sdk_canary \(other form\)/);
+    assert.match(out, /must be a flat && chain/);
     assert.doesNotMatch(out, /not path-filtered/);
   });
 });
@@ -358,7 +358,7 @@ test('a positive filter ANDed with a negated filter term fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /must test exactly one filter.*it tests sdk_canary == 'true', other \(other form\)/);
+    assert.match(out, /must be a flat && chain/);
   });
 });
 
@@ -368,6 +368,18 @@ test('a negation wrapped around the filter term fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "!(needs.changes.outputs.sdk_canary == 'true')"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /negates an expression/);
+    assert.match(out, /must be a flat && chain/);
+  });
+});
+
+test('a filter term placed under || or compared to false through parens fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const form of ["needs.changes.outputs.sdk_canary == 'true' || github.event_name == 'push'", "(needs.changes.outputs.sdk_canary == 'true') == false"]) {
+      writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", form));
+      const { status, out } = run(root);
+      assert.equal(status, 1, `${form}: ${out}`);
+      assert.match(out, /must be a flat && chain/);
+    }
   });
 });

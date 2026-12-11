@@ -157,6 +157,21 @@ function insertAfter(order: WorkspacePanelId[], id: WorkspacePanelId, after: str
   return order[index];
 }
 
+function insertRestoredByAnchor(
+  target: WorkspacePanelId[],
+  items: ReadonlyArray<{ id: WorkspacePanelId; after: string | null }>,
+): void {
+  const remaining = [...items];
+  while (remaining.length > 0) {
+    const pendingIds = new Set<string>(remaining.map((item) => item.id));
+    let idx = remaining.findIndex((item) => item.after === null || target.some((id) => id === item.after));
+    if (idx === -1) idx = remaining.findIndex((item) => item.after === null || !pendingIds.has(item.after));
+    if (idx === -1) idx = 0;
+    const [next] = remaining.splice(idx, 1);
+    if (!target.includes(next.id)) insertAfter(target, next.id, next.after);
+  }
+}
+
 /** Where a newly shipped panel lands: after the last panel of its group. */
 function anchorForNewPanel(order: readonly WorkspacePanelId[], id: WorkspacePanelId): string | null {
   if (id === 'hierarchy') return null;
@@ -222,6 +237,7 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
   const restoredPlacements: Array<{
     id: WorkspacePanelId;
     after: string | null;
+    restoreOrder: boolean;
     pinned: boolean;
     pinnedAfter: string | null;
   }> = [];
@@ -235,12 +251,12 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
       ? null
       : migratePanelId(placement.pinnedAfter) ?? placement.pinnedAfter;
     if (order.includes(live)) {
-      if (placement.pinned) restoredPlacements.push({ id: live, after: null, pinned: true, pinnedAfter });
+      if (placement.pinned) restoredPlacements.push({ id: live, after: null, restoreOrder: false, pinned: true, pinnedAfter });
       continue;
     }
     const anchor = placement.after === null ? null : migratePanelId(placement.after) ?? placement.after;
     insertAfter(order, live, anchor);
-    restoredPlacements.push({ id: live, after: anchor, pinned: placement.pinned === true, pinnedAfter });
+    restoredPlacements.push({ id: live, after: anchor, restoreOrder: true, pinned: placement.pinned === true, pinnedAfter });
     if (placement.hidden) restoredHidden.push(live);
     changes.push({ kind: 'restored', id: live });
   }
@@ -256,13 +272,12 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER);
   }
   // Explicit saved anchors take precedence over newly inserted task-group neighbours.
-  for (const placement of restoredPlacements) {
+  const orderToRestore = restoredPlacements.filter((placement) => placement.restoreOrder);
+  for (const placement of orderToRestore) {
     const currentIndex = order.indexOf(placement.id);
-    if (currentIndex !== -1 && (placement.after !== null || placement.pinned === false)) {
-      order.splice(currentIndex, 1);
-      insertAfter(order, placement.id, placement.after);
-    }
+    if (currentIndex !== -1) order.splice(currentIndex, 1);
   }
+  insertRestoredByAnchor(order, orderToRestore);
   const hiddenIds = new Set<WorkspacePanelId>(restoredHidden);
   for (const id of hiddenRaw) {
     const live = migratePanelId(id);
@@ -308,10 +323,10 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     pinnedIds = hiddenIds.size === 0 && isDefaultSidebarOrder(order) ? [...CURATED_RAIL_IDS] : null;
   }
   if (pinnedIds !== null) {
-    for (const placement of restoredPlacements) {
-      if (!placement.pinned || hiddenIds.has(placement.id) || pinnedIds.includes(placement.id)) continue;
-      insertAfter(pinnedIds, placement.id, placement.pinnedAfter);
-    }
+    const pinsToRestore = restoredPlacements
+      .filter((placement) => placement.pinned && !hiddenIds.has(placement.id) && !pinnedIds.includes(placement.id))
+      .map((placement) => ({ id: placement.id, after: placement.pinnedAfter }));
+    insertRestoredByAnchor(pinnedIds, pinsToRestore);
   }
   let mode: SidebarMode = fallbackMode;
   if (value.mode === 'expanded' || value.mode === 'collapsed') mode = value.mode;

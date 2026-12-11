@@ -105,3 +105,24 @@ test('unknown future panel in pinnedIds survives save/reload via preserved and r
   assert.equal(upgraded.pinnedIds?.includes('clash'), true);
   assert.equal(upgraded.pinnedIds![upgraded.pinnedIds!.indexOf('properties') + 1], 'clash');
 });
+
+test('historical default order keeps top-pinned preserved panel at index 0 and restores reversed pin chains in anchor order', () => {
+  const olderWithoutAssistant = ['hierarchy', ...WORKSPACE_PANELS.slice(0, 18).map((p) => p.id).filter((id) => id !== 'hierarchy' && id !== 'assistant')];
+  const topPinned = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: olderWithoutAssistant, hiddenIds: [],
+    preserved: [{ id: 'assistant', after: null, hidden: false, pinned: true, pinnedAfter: null }] });
+  assert.equal(topPinned.layout.order[0], 'assistant');
+
+  const chained = migrateSidebarLayout({
+    version: 2, mode: 'expanded', widthPct: 24,
+    order: ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements'],
+    hiddenIds: [],
+    pinnedIds: ['properties', 'review'],
+    preserved: [
+      { id: 'clash', after: 'lens', hidden: false, pinned: true, pinnedAfter: 'lens' },
+      { id: 'lens', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' },
+    ],
+  }).layout;
+  assert.deepEqual(chained.pinnedIds, ['properties', 'lens', 'clash', 'review']);
+  const pIdx = chained.order.indexOf('properties');
+  assert.deepEqual(chained.order.slice(pIdx, pIdx + 3), ['properties', 'lens', 'clash']);
+});

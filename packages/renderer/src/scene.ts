@@ -2774,7 +2774,8 @@ export class Scene {
     this.entityColorTable.write(device, this.colorOverrides);
 
     // Instanced occurrences carry the override colour in their records; no-op without instanced data.
-    this.setInstancedColorOverrides(overrides);
+    // The copy too: X-Ray reads it every frame and must reach the flat verdict (#13209).
+    this.setInstancedColorOverrides(this.colorOverrides);
   }
 
   /** Clear all color overrides — instant, no batch rebuild needed. */
@@ -3281,20 +3282,20 @@ export class Scene {
   setInstancedColorOverrides(
     overrides: ReadonlyMap<number, readonly [number, number, number, number]> | null,
   ): void {
-    const device = this.instancedDevice;
-    if (!device || this.instancedTemplates.length === 0) return;
     const next = overrides ?? new Map<number, readonly [number, number, number, number]>();
-    for (const eid of this.instancedOverridden) {
-      if (!next.has(eid)) this.restoreInstanceColor(device, eid);
+    // Before the first shard there is nothing to paint, but the map is still recorded:
+    // the first shard paints from it and the X-Ray plan reads it (#3890, #13209).
+    const device = this.instancedTemplates.length > 0 ? this.instancedDevice : null;
+    if (device) {
+      for (const eid of this.instancedOverridden) {
+        if (!next.has(eid)) this.restoreInstanceColor(device, eid);
+      }
+      for (const [eid, rgba] of next) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
     }
-    let hasTransparent = false;
-    for (const [eid, rgba] of next) {
-      writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
-      // Instanced occurrences are opaque by partition; only an override can drop alpha
-      // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
-      // the transparent instanced sub-pass only when something is actually translucent.
-      if (rgba[3] < OPAQUE_ALPHA_CUTOFF) hasTransparent = true;
-    }
+    // Instanced occurrences are opaque by partition; only an override can drop alpha
+    // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
+    // the transparent instanced sub-pass only when something is actually translucent.
+    const hasTransparent = [...next.values()].some((rgba) => rgba[3] < OPAQUE_ALPHA_CUTOFF);
     this.instancedOverridden = new Set(next.keys());
     this.instancedOverrideColors = next.size > 0 ? next : null;
     this.instancedHasTransparent = hasTransparent;
@@ -3336,11 +3337,10 @@ export class Scene {
    * (#2606). The Cesium world view had already started doing this correctly
    * (#2591), which is what surfaced the gap.
    *
-   * Composes with colour overrides instead of clobbering them: a ghosted
-   * occurrence keeps its override's RGB and takes the ghost alpha, and
-   * restoring re-applies the override rather than the original colour. The two
-   * channels share the instance colour bytes, so whichever wrote last would
-   * otherwise win.
+   * Composes with colour overrides instead of clobbering them: a deliberate
+   * one stays solid (`isDeliberateOverride`, #13209), and restoring re-applies
+   * the override rather than the original colour. The two channels share the
+   * instance colour bytes, so whichever wrote last would otherwise win.
    *
    * `ghostExceptIds == null` means no X-Ray: everything ghosted is restored.
    */
@@ -3354,7 +3354,7 @@ export class Scene {
     if (!device || this.instancedTemplates.length === 0) return;
 
     const { next, toFade, toRestore, changed } = planInstancedGhosting({
-      ghostExceptIds, overrides, selectedIds,
+      ghostExceptIds, overrides, selectedIds, colorOverrides: this.instancedOverrideColors,
       instancedIds: this.instancedEntityMap,
       current: this.instancedGhosted,
       ghostAlpha,

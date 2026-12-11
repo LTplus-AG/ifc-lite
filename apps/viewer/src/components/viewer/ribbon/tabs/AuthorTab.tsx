@@ -90,6 +90,11 @@ export function AuthorTab() {
               active={activeWorkspacePanels.has('changeSets')}
               commandContext={{ activateRightPanel: () => useViewerStore.getState().toggleWorkspacePanel('changeSets', 'ribbon') }}
             />
+            <RibbonCommandSmallButton
+              commandId="panel:changes"
+              active={activeWorkspacePanels.has('changes')}
+              commandContext={{ activateRightPanel: () => useViewerStore.getState().toggleWorkspacePanel('changes', 'ribbon') }}
+            />
           </RibbonSmallStack>
         </RibbonGroup>
       )}
@@ -98,7 +103,7 @@ export function AuthorTab() {
         <>
           {divider('create')}
 
-          <RibbonGroup label={t('common.create')}>
+          <RibbonGroup label={t('ribbon.author.surfaceGroup')}>
             <RibbonCommandLargeButton
               commandId="panel:appearance"
               icon={Appearance}

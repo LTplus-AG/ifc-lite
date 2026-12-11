@@ -211,4 +211,45 @@ describe('CustomizeSidebar & curated rail regressions', () => {
     act(() => { closePanel('measurements'); });
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'properties');
   });
+
+  it('applyLayoutPreset and restoreLayoutBeforePreset throw and avoid silent success when storage rejects writes', () => {
+    const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    const orig = window.localStorage;
+    const rejectWrites = () => {
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        value: {
+          get length() { return orig.length; },
+          key: (index: number) => orig.key(index),
+          getItem: (key: string) => orig.getItem(key),
+          removeItem: (key: string) => orig.removeItem(key),
+          clear: () => orig.clear(),
+          setItem: () => {
+            throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+          },
+        },
+      });
+    };
+    const restoreStorage = () => {
+      if (desc) Object.defineProperty(window, 'localStorage', desc);
+    };
+
+    rejectWrites();
+    try {
+      assert.throws(() => applyLayoutPreset('idsStudio'), /Cannot persist/);
+      assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, [...CURATED_RAIL_IDS]);
+    } finally {
+      restoreStorage();
+    }
+
+    act(() => { applyLayoutPreset('idsStudio'); });
+    const appliedPins = useViewerStore.getState().sidebarPinnedIds;
+    rejectWrites();
+    try {
+      assert.throws(() => restoreLayoutBeforePreset(), /Cannot persist/);
+      assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, appliedPins);
+    } finally {
+      restoreStorage();
+    }
+  });
 });

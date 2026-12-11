@@ -10,6 +10,7 @@ import { defaultSidebarLayout } from '@/lib/panels/layout-migration';
 
 const layoutKey = 'ifc-lite:sidebar-layout-v1';
 const backupKey = 'ifc-lite:sidebar-layout-backup-v1';
+const compatKey = 'ifc-lite:sidebar-layout-placements-v2';
 afterEach(() => localStorage.clear());
 
 test('#7054 importing a legacy profile backs up the customized v2 layout before its review notice', () => {
@@ -263,4 +264,22 @@ test('pinnedIds roundtrip through serializeSidebarLayout/applySidebarLayout and 
 
   store.getState().resetSidebarLayout();
   assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+});
+
+test('explicit uncurated pinnedIds: null survives an older four-field save via rollback recovery', () => {
+  const store = createStore(createSidebarSlice);
+  const fullRail = { ...store.getState().serializeSidebarLayout(), pinnedIds: null };
+  store.getState().applySidebarLayout(fullRail);
+  assert.equal(JSON.parse(localStorage.getItem(compatKey)!).pinnedIds, null);
+
+  // Older build writes a 4-field v1 snapshot without pinnedIds while keeping default order.
+  localStorage.setItem(layoutKey, JSON.stringify({
+    mode: fullRail.mode,
+    widthPct: 28,
+    order: fullRail.order,
+    hiddenIds: fullRail.hiddenIds,
+  }));
+  const rebooted = createStore(createSidebarSlice);
+  assert.equal(rebooted.getState().sidebarPinnedIds, null);
+  assert.equal(rebooted.getState().sidebarWidthPct, 28);
 });

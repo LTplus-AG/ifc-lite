@@ -42,6 +42,10 @@ export interface PreservedPlacement {
   /** The id it followed in the saved order; null for the top. */
   after: string | null;
   hidden: boolean;
+  /** True when the unknown panel was also pinned on the curated rail. */
+  pinned?: boolean;
+  /** The pin id it followed in `pinnedIds`; null for the top of the pinned rail. */
+  pinnedAfter?: string | null;
 }
 
 export const SIDEBAR_LAYOUT_VERSION = 2;
@@ -133,7 +137,14 @@ function readPreserved(value: unknown): PreservedPlacement[] {
     const item = raw as Record<string, unknown>;
     if (typeof item.id !== 'string' || item.id.length === 0 || item.id.length > 200) continue;
     const after = typeof item.after === 'string' ? item.after : null;
-    out.push({ id: item.id, after, hidden: item.hidden === true });
+    const pinned = item.pinned === true;
+    const pinnedAfter = typeof item.pinnedAfter === 'string' ? item.pinnedAfter : null;
+    out.push({
+      id: item.id,
+      after,
+      hidden: item.hidden === true,
+      ...(pinned ? { pinned: true, pinnedAfter } : {}),
+    });
   }
   return out;
 }
@@ -208,17 +219,28 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     }
   }
   const restoredHidden: WorkspacePanelId[] = [];
-  const restoredPlacements: Array<{ id: WorkspacePanelId; after: string | null }> = [];
+  const restoredPlacements: Array<{
+    id: WorkspacePanelId;
+    after: string | null;
+    pinned: boolean;
+    pinnedAfter: string | null;
+  }> = [];
   for (const placement of readPreserved(value.preserved)) {
     const live = migratePanelId(placement.id);
     if (live === undefined) {
       if (!preserved.some((p) => p.id === placement.id)) preserved.push(placement);
       continue;
     }
-    if (order.includes(live)) continue;
+    const pinnedAfter = placement.pinnedAfter === undefined || placement.pinnedAfter === null
+      ? null
+      : migratePanelId(placement.pinnedAfter) ?? placement.pinnedAfter;
+    if (order.includes(live)) {
+      if (placement.pinned) restoredPlacements.push({ id: live, after: null, pinned: true, pinnedAfter });
+      continue;
+    }
     const anchor = placement.after === null ? null : migratePanelId(placement.after) ?? placement.after;
     insertAfter(order, live, anchor);
-    restoredPlacements.push({ id: live, after: anchor });
+    restoredPlacements.push({ id: live, after: anchor, pinned: placement.pinned === true, pinnedAfter });
     if (placement.hidden) restoredHidden.push(live);
     changes.push({ kind: 'restored', id: live });
   }
@@ -235,8 +257,11 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
   }
   // Explicit saved anchors take precedence over newly inserted task-group neighbours.
   for (const placement of restoredPlacements) {
-    order.splice(order.indexOf(placement.id), 1);
-    insertAfter(order, placement.id, placement.after);
+    const currentIndex = order.indexOf(placement.id);
+    if (currentIndex !== -1 && (placement.after !== null || placement.pinned === false)) {
+      order.splice(currentIndex, 1);
+      insertAfter(order, placement.id, placement.after);
+    }
   }
   const hiddenIds = new Set<WorkspacePanelId>(restoredHidden);
   for (const id of hiddenRaw) {
@@ -247,12 +272,32 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
   if (Array.isArray(value.pinnedIds)) {
     const seenPins = new Set<WorkspacePanelId>();
     const pins: WorkspacePanelId[] = [];
+    let previousPin: string | null = null;
     for (const rawPin of value.pinnedIds) {
       if (typeof rawPin !== 'string') continue;
       const live = migratePanelId(rawPin);
-      if (live !== undefined && !hiddenIds.has(live) && !seenPins.has(live)) {
+      if (live === undefined) {
+        const existing = preserved.find((p) => p.id === rawPin);
+        if (existing) {
+          existing.pinned = true;
+          existing.pinnedAfter = previousPin;
+        } else {
+          preserved.push({
+            id: rawPin,
+            after: null,
+            hidden: hiddenSet.has(rawPin),
+            pinned: true,
+            pinnedAfter: previousPin,
+          });
+          changes.push({ kind: 'preserved', id: rawPin });
+        }
+        previousPin = rawPin;
+        continue;
+      }
+      if (!hiddenIds.has(live) && !seenPins.has(live)) {
         seenPins.add(live);
         pins.push(live);
+        previousPin = live;
       }
     }
     if (!seenPins.has('properties')) pins.push('properties');
@@ -261,6 +306,12 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     pinnedIds = null;
   } else {
     pinnedIds = hiddenIds.size === 0 && isDefaultSidebarOrder(order) ? [...CURATED_RAIL_IDS] : null;
+  }
+  if (pinnedIds !== null) {
+    for (const placement of restoredPlacements) {
+      if (!placement.pinned || hiddenIds.has(placement.id) || pinnedIds.includes(placement.id)) continue;
+      insertAfter(pinnedIds, placement.id, placement.pinnedAfter);
+    }
   }
   let mode: SidebarMode = fallbackMode;
   if (value.mode === 'expanded' || value.mode === 'collapsed') mode = value.mode;

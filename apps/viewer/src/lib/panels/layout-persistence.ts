@@ -81,14 +81,29 @@ function withRollbackPlacements(parsed: unknown): unknown {
     const previous = migrateSidebarLayout(JSON.parse(raw)).layout;
     const seen = new Set((Array.isArray(value.order) ? value.order : [])
       .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id));
-    const placements: PreservedPlacement[] = previous.order.map((id, index) => ({
-      id, after: previous.order[index - 1] ?? null, hidden: previous.hiddenIds.includes(id),
-    }));
+    const previousPinIndex = Array.isArray(previous.pinnedIds)
+      ? new Map(previous.pinnedIds.map((id, index) => [id, index]))
+      : null;
+    const placements: PreservedPlacement[] = previous.order.map((id, index) => {
+      const pinIndex = previousPinIndex?.get(id);
+      return {
+        id,
+        after: previous.order[index - 1] ?? null,
+        hidden: previous.hiddenIds.includes(id),
+        ...(pinIndex !== undefined
+          ? { pinned: true, pinnedAfter: previous.pinnedIds![pinIndex - 1] ?? null }
+          : {}),
+      };
+    });
     placements.push(...previous.preserved);
     const hiddenRaw = new Set((Array.isArray(value.hiddenIds) ? value.hiddenIds : [])
       .filter((id): id is string => typeof id === 'string').map(id => migratePanelId(id) ?? id));
-    const recoveredPins = value.pinnedIds === undefined && Array.isArray(previous.pinnedIds)
-      ? previous.pinnedIds.filter(id => !hiddenRaw.has(id) || id === 'properties')
+    const recoveredPins = value.pinnedIds === undefined
+      ? (Array.isArray(previous.pinnedIds)
+        ? previous.pinnedIds.filter(id => !hiddenRaw.has(id) || id === 'properties')
+        : previous.pinnedIds === null
+          ? null
+          : undefined)
       : undefined;
     return {
       ...value,

@@ -69,3 +69,39 @@ test('pre-pin customized layout preserves uncurated full rail (pinnedIds === nul
   const result = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: customOrder, hiddenIds: [], preserved: [] });
   assert.equal(result.layout.pinnedIds, null);
 });
+
+test('unknown future panel in pinnedIds survives save/reload via preserved and restores pinned in order', () => {
+  const savedOnNewerBuild = {
+    version: 2,
+    mode: 'expanded',
+    widthPct: 24,
+    order: ['hierarchy', 'properties', 'futurePinned', 'review', 'bcf', 'lists', 'measurements'],
+    hiddenIds: [],
+    pinnedIds: ['hierarchy', 'properties', 'futurePinned', 'review', 'bcf', 'lists', 'measurements'],
+    preserved: [],
+  };
+  const onCurrentBuild = migrateSidebarLayout(savedOnNewerBuild).layout;
+  const savedPreserved = onCurrentBuild.preserved.find((p) => p.id === 'futurePinned');
+  assert.ok(savedPreserved, 'unknown pinned panel is kept in preserved');
+  assert.equal(savedPreserved.pinned, true);
+  assert.equal(savedPreserved.pinnedAfter, 'properties');
+
+  // Re-running migration on the saved current-build state preserves the pin metadata.
+  const reloadedOnCurrentBuild = migrateSidebarLayout(onCurrentBuild).layout;
+  assert.equal(reloadedOnCurrentBuild.preserved.find((p) => p.id === 'futurePinned')?.pinned, true);
+
+  // When a newer build recognizes a previously-preserved pinned panel (e.g. 'clash'),
+  // it returns pinned right after its recorded pinnedAfter anchor.
+  const withoutClashInArrays = {
+    ...onCurrentBuild,
+    order: onCurrentBuild.order.filter((id) => id !== 'clash'),
+    pinnedIds: onCurrentBuild.pinnedIds!.filter((id) => id !== 'clash'),
+    preserved: [
+      ...onCurrentBuild.preserved,
+      { id: 'clash', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' },
+    ],
+  };
+  const upgraded = migrateSidebarLayout(withoutClashInArrays).layout;
+  assert.equal(upgraded.pinnedIds?.includes('clash'), true);
+  assert.equal(upgraded.pinnedIds![upgraded.pinnedIds!.indexOf('properties') + 1], 'clash');
+});

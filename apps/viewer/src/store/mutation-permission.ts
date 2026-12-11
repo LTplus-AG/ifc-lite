@@ -6,11 +6,12 @@ import { areWorkflowModelsReadLocked } from '../lib/flow/run-session.js';
 import { isFeatureEnabled } from '../lib/features/index.js';
 import type { ViewerState } from './index.js';
 import { getModelForRef } from '../sdk/adapters/model-compat.js';
+import { hasUnboundedStreamingModel } from './unboundedStreaming.js';
 
 type MutationPermissionState = Pick<ViewerState, 'editEnabled' | 'canCollabEdit' | 'models' | 'ifcDataStore'> & Partial<Pick<ViewerState, 'serverPropertiesRuns' | 'mutationViews'>>;
 
 /** `switched-off`: the deploying host switched editing off (`edit.model`, see `lib/features`). */
-const MUTATION_DENIAL_REASONS = ['switched-off', 'edit-mode', 'collab-role', 'model-unavailable', 'workflow-running', 'layer-publishing', 'properties-loading', 'properties-failed', 'id-space-exhausted'] as const;
+const MUTATION_DENIAL_REASONS = ['switched-off', 'edit-mode', 'collab-role', 'model-unavailable', 'workflow-running', 'layer-publishing', 'properties-loading', 'properties-failed', 'id-space-exhausted', 'unbounded-read-only'] as const;
 export type MutationDenialReason = typeof MUTATION_DENIAL_REASONS[number];
 
 export function isMutationDenialReason(value: string): value is MutationDenialReason {
@@ -28,6 +29,7 @@ export function mutationDenialKey(reason: MutationDenialReason) {
     case 'properties-loading': return 'mutationPermission.propertiesLoading' as const;
     case 'properties-failed': return 'mutationPermission.propertiesFailed' as const;
     case 'id-space-exhausted': return 'mutationPermission.idSpaceExhausted' as const;
+    case 'unbounded-read-only': return 'mutationPermission.unboundedReadOnly' as const;
   }
 }
 
@@ -89,6 +91,10 @@ function checkMutationPermission(
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   const transientDenial = transientMutationDenialReason();
   if (transientDenial) return { allowed: false, reason: transientDenial };
+  // Read-only unbounded streaming locks the whole session and takes precedence over edit-mode.
+  if (hasUnboundedStreamingModel(state.models)) {
+    return { allowed: false, reason: 'unbounded-read-only' };
+  }
   if (requiresEditMode && !state.editEnabled) return { allowed: false, reason: 'edit-mode' };
   if (!state.canCollabEdit()) return { allowed: false, reason: 'collab-role' };
   // A server-loaded model gets its data model after registration, and the id range it owns grows
@@ -150,6 +156,7 @@ export function mutationDenialMessage(reason: MutationDenialReason): string {
     case 'properties-loading': return 'The model\'s properties are still loading';
     case 'properties-failed': return 'The model\'s properties could not be loaded, so it cannot be edited';
     case 'id-space-exhausted': return 'This model does not have enough safe entity IDs for edits in this session';
+    case 'unbounded-read-only': return 'This model is open in read-only streaming mode and cannot be edited';
   }
 }
 

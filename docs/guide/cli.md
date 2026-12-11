@@ -2071,7 +2071,7 @@ Run `ifc-lite schema` to see the full API before writing eval expressions.
 
 The `georef` command reads, writes, checks and fixes georeferencing (`show`, `set`, `update`, `remove`, `check`, `fix`). See [Georeferencing](georeferencing.md) for flags and finding codes.
 
-The `site-context` command builds one GLB of Swiss terrain, parcels and neighbouring buildings around a georeferenced model, a coordinate or an EGRID. See [Site Context](site-context.md) for flags and the required attribution.
+The `site-context` command builds one GLB of Swiss terrain, parcels and neighbouring buildings around a georeferenced model, a coordinate or an EGRID. It also imports local CityJSON/CityGML with `--import-city-model`, packages permitted rendered snapshots with `--freeze`, and verifies them offline with `--verify-frozen`. See [Site Context](site-context.md) for flags, file limits and the required attribution.
 
 The `semantic` command reads JSON/SPARQL providers, generates shared profile artifacts, validates JSON or RDF, and operates an authenticated HTTPS relay. See [Headless semantic records](semantic-headless.md) for flags, result formats, credential references, and reproduction examples.
 

@@ -3,28 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it } from 'node:test';
+import { rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
 import { armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
-import { parseArgs, waitForBackgroundCacheWrites } from './reopen-benchmark.mjs';
+import { createLocalProfile, parseArgs, waitForBackgroundCacheWrites } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
   it('parses dist, fixture list, runs, offline mode, and query flags', () => {
-    const opts = parseArgs([
-      '--dist', '/tmp/custom-viewer-dist',
-      '--iters', '5',
-      '--offline',
-      '--query', 'perf.opfsCache=0',
-      '--fixtures', 'tests/models/ara3d/AC20-FZK-Haus.ifc',
-      '--out', '/tmp/report.json',
-    ]);
-    assert.equal(opts.dist, '/tmp/custom-viewer-dist');
-    assert.equal(opts.iters, 5);
-    assert.equal(opts.offline, true);
-    assert.equal(opts.query, 'perf.opfsCache=0');
-    assert.deepEqual(opts.fixtures, ['tests/models/ara3d/AC20-FZK-Haus.ifc']);
-    assert.equal(opts.out, '/tmp/report.json');
+    const { dist, iters, offline, query, fixtures, out } = parseArgs(['--dist', '/tmp/custom-viewer-dist', '--iters', '5',
+      '--offline', '--query', 'perf.opfsCache=0', '--fixtures', 'tests/models/ara3d/AC20-FZK-Haus.ifc', '--out', '/tmp/report.json']);
+    assert.deepEqual([dist, iters, offline, query, fixtures, out],
+      ['/tmp/custom-viewer-dist', 5, true, 'perf.opfsCache=0', ['tests/models/ara3d/AC20-FZK-Haus.ifc'], '/tmp/report.json']);
   });
 
   it('rejects unknown CLI flags and invalid numeric bounds', () => {
@@ -75,25 +67,50 @@ function evaluateInPage(globals) {
   return { evaluate: (fn, arg) => runInContext(`(${fn})`, context)(arg) };
 }
 
-it('#12981 waits beyond ten seconds for a required snapshot write to start and finish', async () => {
-  const snapshot = { name: 'cache.writeSceneSnapshot', start: 11_000, end: null, attrs: { outcome: 'written' } };
-  const sourceWrite = { name: 'cache.write', start: 20, end: 100 };
+it('#12981 creates the Chromium profile under the configured temporary directory', t => {
+  const parent = createLocalProfile();
+  const key = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
+  const previous = process.env[key];
+  let profile;
+  t.after(() => {
+    if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+    for (const path of [profile, parent]) if (path) rmSync(path, { recursive: true, force: true });
+  });
+  process.env[key] = parent;
+  profile = createLocalProfile();
+  assert.equal(dirname(profile), parent);
+});
+
+it('#12981 waits for delayed scene writes on both benchmark sides', async () => {
   const load = { end: 0, attrs: { cacheTier: 'none' }, spans: [] };
-  const page = evaluateInPage({ __IFC_LITE_LOAD_TRACE__: { latest: () => load }, performance: { now: () => 11_000 } });
-  page.waitForFunction = async (poll, arg, options) => {
-    assert.equal(page.evaluate(poll, arg), null);
-    assert.equal(options.timeout, 180_000);
-    load.spans.push(sourceWrite);
-    assert.equal(page.evaluate(poll, arg), null);
-    load.spans.push(snapshot);
-    assert.equal(page.evaluate(poll, arg), null);
-    snapshot.end = 12_000;
+  const cw = { name: 'cache.write', start: 10_000, end: 11_000 };
+  const sw = { name: 'cache.writeSceneSnapshot', start: 11_500, end: null, attrs: { outcome: 'written' } };
+  let now = 11_000, query = '';
+  const page = evaluateInPage({ __IFC_LITE_LOAD_TRACE__: { latest: () => load }, performance: { now: () => now } });
+  page.url = () => `http://localhost/?${query}`;
+  page.waitForFunction = async (poll, arg, { timeout }) => {
+    assert.equal(timeout, 180_000);
     return { jsonValue: () => page.evaluate(poll, arg) };
   };
-  assert.equal((await waitForBackgroundCacheWrites(page, 180_000, true)).snapshotOutcome, 'written');
+  const wait = (required = false) => waitForBackgroundCacheWrites(page, 180_000, required);
+  assert.equal((await wait(true)).settled, undefined); // Required span has not started.
+  load.spans.push(cw);
+  assert.equal((await wait()).settled, undefined);
+  query = 'perf.sceneSnapshot=0';
+  assert.equal((await wait()).settled, true);
+  query = 'perf.opfsCache=0';
+  assert.equal((await wait()).settled, undefined); // IndexedDB can still write its scene.
+  load.spans.push(sw);
+  now = 21_000;
+  assert.equal((await wait()).settled, undefined);
+  sw.end = now;
+  assert.equal((await wait()).snapshotOutcome, 'written');
+  load.spans.pop();
+  assert.equal((await wait()).settled, true); // Source-only baseline.
+  assert.equal((await wait(true)).settled, undefined);
   page.waitForFunction = async () => { throw Object.assign(new Error('poll deadline'), { name: 'TimeoutError' }); };
-  await assert.rejects(waitForBackgroundCacheWrites(page, 180_000, true), /snapshot write before reload/);
-  assert.equal((await waitForBackgroundCacheWrites(page, 180_000, false)).settled, false);
+  await assert.rejects(wait(true), /snapshot write before reload/);
+  assert.equal((await wait()).settled, false);
 });
 
 function compareDecodedFrames(width, height, cold, reopen) {

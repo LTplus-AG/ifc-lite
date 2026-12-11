@@ -91,7 +91,7 @@ export function compareCorrectness({
   };
 }
 
-function sceneSnapshotsExpected(params) {
+export function sceneSnapshotsExpected(params) {
   const value = params.get('perf.sceneSnapshot')?.trim();
   // Match the viewer's global-backed flag reader and snapshotsEnabled.
   if (value === undefined || value === 'true' || Number(value) === 1) return true;

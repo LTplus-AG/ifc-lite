@@ -2,19 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Re-open benchmark: open model -> reload page -> open same model.
- * Measures from the file-input change event to fully interactive
- * (first frame + hierarchy & property query + real canvas pick),
- * plus cold-open interactive time, off-path cache write tail,
- * per-phase span breakdown, and cold-vs-reopen correctness parity.
- */
-
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import {
   INIT_FRAME_HOOK,
@@ -28,7 +21,7 @@ import {
   waitForPickReady,
   waitShell,
 } from './reopen-benchmark-probes.mjs';
-import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass, opfsReopenExpected } from './reopen-benchmark-correctness.mjs';
+import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass, opfsReopenExpected, sceneSnapshotsExpected } from './reopen-benchmark-correctness.mjs';
 
 const require = createRequire(import.meta.url);
 const loadChromium = () => require('@playwright/test').chromium;
@@ -125,18 +118,17 @@ async function startServer(getRoot, port) {
 
 export async function waitForBackgroundCacheWrites(page, timeoutMs, expectSnapshot) {
   const start = Date.now();
-  const info = await page.waitForFunction((expectSnap) => {
+  const info = await page.waitForFunction(({ expectSnapshot, snapshotsEnabled }) => {
     const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     if (!load || load.end === null) return null;
     const cw = load.spans.find((s) => s.name === 'cache.write');
     const sw = load.spans.find((s) => s.name === 'cache.writeSceneSnapshot');
     const tier = load.attrs?.cacheTier ?? 'none';
-    // The post-settle writer can start long after load.end.
-    if (expectSnap && !sw) return null;
-    if (!cw && !sw) {
-      if (tier !== 'none' || performance.now() - load.end < 10_000) return null;
-      return { settled: true, tier, writeMs: null, snapshotOutcome: 'uncached' };
-    }
+    // A source-only baseline gets a grace period after its source write ends.
+    const quietMs = performance.now() - Math.max(load.end, cw?.end ?? load.end);
+    if (!sw && (expectSnapshot || ((snapshotsEnabled || !cw) && quietMs < 10_000))) return null;
+    if (!cw && !sw) return tier === 'none'
+      ? { settled: true, tier, writeMs: null, snapshotOutcome: 'uncached' } : null;
     if ((!cw || cw.end !== null) && (!sw || sw.end !== null)) {
       return {
         settled: true,
@@ -148,7 +140,8 @@ export async function waitForBackgroundCacheWrites(page, timeoutMs, expectSnapsh
       };
     }
     return null;
-  }, expectSnapshot, { timeout: expectSnapshot ? timeoutMs : Math.min(timeoutMs, 120_000), polling: 200 })
+  }, { expectSnapshot, snapshotsEnabled: sceneSnapshotsExpected(new URL(page.url()).searchParams) },
+    { timeout: timeoutMs, polling: 200 })
     .then(handle => handle.jsonValue(), error => {
       if (error.name !== 'TimeoutError') throw error;
       if (expectSnapshot) throw new Error('Timed out waiting for the cold scene snapshot write before reload', { cause: error });
@@ -178,9 +171,11 @@ async function probeWebGpuAdapter(page) {
   });
 }
 
+export const createLocalProfile = () => mkdtempSync(join(tmpdir(), 'ifc-reopen-bench-'));
+
 async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs, expectSnapshot }, fraction) {
   const cdpUrl = process.env.IFC_GPU_CDP_URL ?? null;
-  const profileDir = cdpUrl ? null : mkdtempSync('/tmp/ifc-reopen-bench-');
+  const profileDir = cdpUrl ? null : createLocalProfile();
   const url = `${baseUrl}/?perfTrace=1&${new URLSearchParams(query)}`;
   let browser = null;
   let context = null;
@@ -202,7 +197,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     } else {
       context = await loadChromium().launchPersistentContext(profileDir, {
         channel: 'chrome', headless: true, viewport: { width: 1280, height: 720 },
-        args: CHROME_ARGS, env: { ...process.env, TMPDIR: '/tmp' },
+        args: CHROME_ARGS,
       });
       await context.addInitScript(INIT_FRAME_HOOK);
       page = context.pages()[0] ?? await context.newPage();
@@ -211,7 +206,6 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     await waitShell(page, timeoutMs);
     const adapter = await probeWebGpuAdapter(page);
 
-    // 1. Cold open
     await armObserver(page);
     await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);
@@ -232,14 +226,12 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
       });
     }
 
-    // 2. Reload page
     const reloadStart = Date.now();
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitShell(page, timeoutMs);
     const reloadMs = Date.now() - reloadStart;
     const reopenCrossOriginIsolated = await page.evaluate(() => globalThis.crossOriginIsolated === true);
 
-    // 3. Re-open same model
     await armObserver(page, { sampleEntityId: cold.propertySampleId });
     await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);

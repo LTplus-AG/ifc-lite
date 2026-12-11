@@ -45,7 +45,12 @@ export class WasmClashEngine implements ClashEngine {
   ): Promise<ClashResult> {
     await initClashWasm();
     const worker = new ClashChunkWorker(48 * 1024 * 1024);
-    return runClash(elements, rules, settings, new WasmKernel(worker));
+    const kernel = new WasmKernel(worker);
+    try {
+      return await runClash(elements, rules, settings, kernel);
+    } finally {
+      kernel.dispose();
+    }
   }
 }
 

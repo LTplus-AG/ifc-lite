@@ -26,7 +26,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClashEngine } from './engine.js';
 import { disciplineMatrixRules } from './disciplines.js';
 import { ClashChunkWorker, ClashSession } from '@ifc-lite/wasm';
@@ -753,6 +753,16 @@ describe('differential: WASM kernel === TS kernel', () => {
       expect(progressEvents).toEqual([[32_896, 32_896]]);
     } finally {
       multiPageKernel.dispose();
+    }
+
+    // WasmClashEngine.run must free its ClashChunkWorker even if runClash throws
+    // during pre-loop validation (e.g. non-finite tolerance) before entering its own try/finally.
+    const freeSpy = vi.spyOn(ClashChunkWorker.prototype, 'free');
+    try {
+      await expect(wasm.run([], [], { tolerance: Number.NaN })).rejects.toThrow(/tolerance/i);
+      expect(freeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      freeSpy.mockRestore();
     }
   });
 });

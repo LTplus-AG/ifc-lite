@@ -13,6 +13,7 @@ import {
   compactStep,
   COMPACT_FLAT_NORMAL_BIT,
   COMPACT_RECORD_BYTES,
+  COMPACT_TABLE_STRIDE,
   type CompactRef,
 } from './compact-geometry.js';
 
@@ -36,6 +37,44 @@ const singleDecodeArena: CompactDecodeArena = {
   idxLen: 0,
 };
 
+function validateCompactRow(ref: CompactRef): {
+  view: DataView;
+  vertexCount: number;
+  source: Uint16Array;
+  indexStart: number;
+  triIdxCount: number;
+  step: number;
+  wx: number;
+  wy: number;
+  wz: number;
+} | null {
+  const { payload, row } = ref;
+  if (!Number.isInteger(row) || row < 0 || (row + 1) * COMPACT_TABLE_STRIDE > payload.table.length) {
+    throw new RangeError(`Compact row ${row} out of table bounds`);
+  }
+  const { vertexStart, vertexCount, indexStart, indexCount, level } = compactRow(ref);
+  const triIdxCount = Math.floor(indexCount / 3) * 3;
+  if (!(triIdxCount > 0)) return null;
+  const { records, indices: source, windows } = payload;
+  const w = row * 3;
+  if (w + 2 >= windows.length) throw new RangeError(`Compact row ${row} window out of bounds`);
+  if (indexStart + triIdxCount > source.length) throw new RangeError(`Compact row ${row} indices out of bounds`);
+  const byteStart = vertexStart * COMPACT_RECORD_BYTES;
+  const byteLen = vertexCount * COMPACT_RECORD_BYTES;
+  if (byteStart + byteLen > records.byteLength) throw new RangeError(`Compact row ${row} records out of bounds`);
+  return {
+    view: new DataView(records.buffer, records.byteOffset + byteStart, byteLen),
+    vertexCount,
+    source,
+    indexStart,
+    triIdxCount,
+    step: compactStep(level),
+    wx: windows[w],
+    wy: windows[w + 1],
+    wz: windows[w + 2],
+  };
+}
+
 /**
  * Append a compact row's decoded world `positions` and `indices` (offset by
  * `vertBase`) directly into a reusable `CompactDecodeArena`, allocating zero
@@ -48,14 +87,9 @@ export function decodeCompactPositionsIndicesInto(
   arena: CompactDecodeArena,
   vertBase = 0,
 ): number {
-  const { vertexStart, vertexCount, indexStart, indexCount, level } = compactRow(ref);
-  const triIdxCount = Math.floor(indexCount / 3) * 3;
-  if (triIdxCount === 0) return 0;
-  const { records, indices: source, windows } = ref.payload;
-  const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
-  const step = compactStep(level);
-  const w = ref.row * 3;
-  const wx = windows[w], wy = windows[w + 1], wz = windows[w + 2];
+  const validated = validateCompactRow(ref);
+  if (!validated) return 0;
+  const { view, vertexCount, source, indexStart, triIdxCount, step, wx, wy, wz } = validated;
   const dx = decodeOrigin[0], dy = decodeOrigin[1], dz = decodeOrigin[2];
   const applyPlaced = placedOrigin !== undefined
     && (placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0);
@@ -109,10 +143,12 @@ export function decodeCompactPositionsIndicesInto(
   let vertices = 0;
   for (let t = 0; t < triIdxCount; t += 3) {
     const leadRecord = source[indexStart + t];
+    if (leadRecord >= vertexCount) throw new RangeError(`Compact index ${leadRecord} out of vertex bounds (${vertexCount})`);
     const flat = modes
       && (view.getUint16(leadRecord * COMPACT_RECORD_BYTES + 6, true) & COMPACT_FLAT_NORMAL_BIT) !== 0;
     for (let k = 0; k < 3; k++) {
       const record = source[indexStart + t + k];
+      if (record >= vertexCount) throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
       if (modes) {
         if (!flat || record === leadRecord) {
           if (stamp[record] === gen) { indices[idxBase + t + k] = vertBase + vert[record]; continue; }
@@ -156,14 +192,20 @@ export function decodeCompactPositionsIndices(
 ): { positions: Float32Array; indices: Uint32Array } {
   singleDecodeArena.posLen = 0;
   singleDecodeArena.idxLen = 0;
-  decodeCompactPositionsIndicesInto(ref, decodeOrigin, placedOrigin, singleDecodeArena, 0);
-  const positions = singleDecodeArena.positions.slice(0, singleDecodeArena.posLen);
-  const indices = singleDecodeArena.indices.slice(0, singleDecodeArena.idxLen);
-  if (singleDecodeArena.positions.length > 524_288 || singleDecodeArena.indices.length > 524_288) {
-    singleDecodeArena.positions = new Float32Array(0);
-    singleDecodeArena.indices = new Uint32Array(0);
+  try {
+    decodeCompactPositionsIndicesInto(ref, decodeOrigin, placedOrigin, singleDecodeArena, 0);
+    return {
+      positions: singleDecodeArena.positions.slice(0, singleDecodeArena.posLen),
+      indices: singleDecodeArena.indices.slice(0, singleDecodeArena.idxLen),
+    };
+  } finally {
+    singleDecodeArena.posLen = 0;
+    singleDecodeArena.idxLen = 0;
+    if (singleDecodeArena.positions.length > 524_288 || singleDecodeArena.indices.length > 524_288) {
+      singleDecodeArena.positions = new Float32Array(0);
+      singleDecodeArena.indices = new Uint32Array(0);
+    }
   }
-  return { positions, indices };
 }
 
 /**
@@ -177,14 +219,9 @@ export function absorbCompactExactBounds(
   placedOrigin: readonly [number, number, number] | undefined,
   acc: Float64Array,
 ): void {
-  const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
-  const triIdxCount = Math.floor(indexCount / 3) * 3;
-  if (triIdxCount === 0) return;
-  const { records, indices: source, windows } = ref.payload;
-  const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
-  const step = compactStep(level);
-  const w = ref.row * 3;
-  const wx = windows[w], wy = windows[w + 1], wz = windows[w + 2];
+  const validated = validateCompactRow(ref);
+  if (!validated) return;
+  const { view, vertexCount, source, indexStart, triIdxCount, step, wx, wy, wz } = validated;
   const dx = decodeOrigin[0], dy = decodeOrigin[1], dz = decodeOrigin[2];
   const applyPlaced = placedOrigin !== undefined
     && (placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0);
@@ -192,8 +229,12 @@ export function absorbCompactExactBounds(
   const py = applyPlaced ? placedOrigin[1] : 0;
   const pz = applyPlaced ? placedOrigin[2] : 0;
 
+  let min0 = acc[0], min1 = acc[1], min2 = acc[2];
+  let max0 = acc[3], max1 = acc[4], max2 = acc[5];
   for (let t = 0; t < triIdxCount; t += 1) {
-    const at = source[indexStart + t] * COMPACT_RECORD_BYTES;
+    const record = source[indexStart + t];
+    if (record >= vertexCount) throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
+    const at = record * COMPACT_RECORD_BYTES;
     let x = Math.fround((wx + view.getUint16(at, true)) * step - dx);
     let y = Math.fround((wy + view.getUint16(at + 2, true)) * step - dy);
     let z = Math.fround((wz + view.getUint16(at + 4, true)) * step - dz);
@@ -202,8 +243,10 @@ export function absorbCompactExactBounds(
       y = Math.fround(y + py);
       z = Math.fround(z + pz);
     }
-    if (Number.isFinite(x)) { if (x < acc[0]) acc[0] = x; if (x > acc[3]) acc[3] = x; }
-    if (Number.isFinite(y)) { if (y < acc[1]) acc[1] = y; if (y > acc[4]) acc[4] = y; }
-    if (Number.isFinite(z)) { if (z < acc[2]) acc[2] = z; if (z > acc[5]) acc[5] = z; }
+    if (Number.isFinite(x)) { if (x < min0) min0 = x; if (x > max0) max0 = x; }
+    if (Number.isFinite(y)) { if (y < min1) min1 = y; if (y > max1) max1 = y; }
+    if (Number.isFinite(z)) { if (z < min2) min2 = z; if (z > max2) max2 = z; }
   }
+  acc[0] = min0; acc[1] = min1; acc[2] = min2;
+  acc[3] = max0; acc[4] = max1; acc[5] = max2;
 }

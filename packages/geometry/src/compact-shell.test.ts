@@ -438,4 +438,34 @@ describe('the eager part before the decoder is loaded', () => {
     }
     expect(Array.from(acc)).toEqual([minX, minY, minZ, maxX, maxY, maxZ]);
   });
+
+  it('compact decoders reject OOB rows, truncated buffers, and corrupt indices without poisoning arena/acc, and trim trailing indices', () => {
+    const base = buildTestCompactPayload([testCompactBox(1, [0, 0, 0], 1)]);
+    const arena: CompactDecodeArena = { positions: new Float32Array(0), posLen: 0, indices: new Uint32Array(0), idxLen: 0 };
+    const acc = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    const badRefs = [
+      { payload: base, row: -1 },
+      { payload: base, row: 1 },
+      { payload: { ...base, indices: base.indices.subarray(0, 6) }, row: 0 },
+      { payload: { ...base, records: base.records.subarray(0, 12) }, row: 0 },
+      { payload: { ...base, windows: base.windows.subarray(0, 2) }, row: 0 },
+    ];
+    for (const bad of badRefs) {
+      expect(() => decodeCompactPositionsIndicesInto(bad, [0, 0, 0], undefined, arena)).toThrow(RangeError);
+      expect(() => absorbCompactExactBounds(bad, [0, 0, 0], undefined, acc)).toThrow(RangeError);
+    }
+    const corruptIdx = new Uint16Array(base.indices);
+    corruptIdx[5] = 99;
+    const corruptRef = { payload: { ...base, indices: corruptIdx }, row: 0 };
+    expect(() => decodeCompactPositionsIndicesInto(corruptRef, [0, 0, 0], undefined, arena)).toThrow(RangeError);
+    expect(() => absorbCompactExactBounds(corruptRef, [0, 0, 0], undefined, acc)).toThrow(RangeError);
+    expect([arena.posLen, arena.idxLen]).toEqual([0, 0]);
+    expect(Array.from(acc)).toEqual([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+
+    // Trailing non-multiple-of-3 indices (5 -> 1 triangle = 3 indices) are safely trimmed.
+    const trailingTable = new Uint32Array(base.table);
+    trailingTable[4] = 5;
+    const trimmed = decodeCompactPositionsIndices({ payload: { ...base, table: trailingTable }, row: 0 });
+    expect(trimmed.indices.length).toBe(3);
+  });
 });

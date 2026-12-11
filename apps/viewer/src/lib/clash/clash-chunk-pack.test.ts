@@ -9,29 +9,21 @@ import { NonFiniteToleranceError, type Clash } from '@ifc-lite/clash';
 import { ChunkBufferPool, MAX_POOLED_BUFFER_BYTES, packChunkBuffers, type ChunkSpec } from './clash-chunk-pack';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import type { ClashCatalog } from './clash-catalog-geom';
-import { catalogPairKeysUnique, reducePageFindings, resolveCatalogRuleGroups } from './clash-page-reduce';
+import { catalogPairKeysUnique, reducePageFindings, resolveCatalogRuleGroups, resolveRuleCap, sliceBroadPageForCap } from './clash-page-reduce';
 import { ClashWorkerPool, pickClashWorkerCount, POOL_BUDGET_BYTES, schedulePageChunks } from './clash-worker-pool';
 
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
   it('reuses the smallest fitting pooled ArrayBuffer and caps pool entries', () => {
     const pool = new ChunkBufferPool(2), zeroPool = new ChunkBufferPool(0);
-    zeroPool.release(new ArrayBuffer(1024));
-    assert.equal(zeroPool.size, 0);
+    zeroPool.release(new ArrayBuffer(1024)); assert.equal(zeroPool.size, 0);
     const small = pool.acquire(1024), large = pool.acquire(512 * 1024);
     pool.release(large); pool.release(large); pool.release(small);
-    assert.equal(pool.size, 2);
-    assert.equal(pool.acquire(512), small);
-    assert.equal(pool.acquire(300 * 1024), large);
-    assert.equal(pool.size, 0);
-    pool.release(new ArrayBuffer(MAX_POOLED_BUFFER_BYTES + 4));
-    assert.equal(pool.size, 0);
+    assert.equal(pool.size, 2); assert.equal(pool.acquire(512), small); assert.equal(pool.acquire(300 * 1024), large);
+    assert.equal(pool.size, 0); pool.release(new ArrayBuffer(MAX_POOLED_BUFFER_BYTES + 4)); assert.equal(pool.size, 0);
     const a = new ArrayBuffer(1024), b = new ArrayBuffer(4096), c = new ArrayBuffer(8192);
     pool.release(a); pool.release(b); pool.release(c);
-    assert.equal(pool.size, 2);
-    assert.equal(pool.acquire(4096), b);
-    assert.equal(pool.acquire(4096), c);
-    pool.release(b); pool.clear();
-    assert.equal(pool.size, 0);
+    assert.equal(pool.size, 2); assert.equal(pool.acquire(4096), b); assert.equal(pool.acquire(4096), c);
+    pool.release(b); pool.clear(); assert.equal(pool.size, 0);
   });
 
   it('reuses ping-ponged ArrayBuffers across consecutive packChunkBuffers calls', async () => {
@@ -56,8 +48,7 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
 
     const first = await packChunkBuffers(catalog, chunk, arena, undefined, pools);
     const firstPosBuf = first.flatPositions.buffer, firstIdxBuf = first.flatIndices.buffer;
-    pools.pos.release(firstPosBuf);
-    pools.idx.release(firstIdxBuf);
+    pools.pos.release(firstPosBuf); pools.idx.release(firstIdxBuf);
 
     // Second call packs distinct geometry to prove reused buffers overwrite prior payload.
     const pos2 = new Float32Array([2, 3, 4, 5, 6, 7, 8, 9, 10]), idx2a = new Uint32Array([2, 1, 0]), idx2b = new Uint32Array([1, 2, 0]);
@@ -69,13 +60,11 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
       ],
     };
     const second = await packChunkBuffers(catalog2, chunk, arena, undefined, pools);
-    assert.equal(second.flatPositions.buffer, firstPosBuf);
-    assert.equal(second.flatIndices.buffer, firstIdxBuf);
+    assert.equal(second.flatPositions.buffer, firstPosBuf); assert.equal(second.flatIndices.buffer, firstIdxBuf);
     assert.deepEqual(Array.from(second.flatPositions), [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 3, 4, 15, 6, 7, 18, 9, 10]);
     assert.deepEqual(Array.from(second.flatIndices), [2, 1, 0, 1, 2, 0]);
 
-    const ac = new AbortController();
-    ac.abort();
+    const ac = new AbortController(); ac.abort();
     await assert.rejects(() => packChunkBuffers(catalog, chunk, arena, ac.signal, pools), { name: 'AbortError' });
   });
 
@@ -115,21 +104,28 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
     release[3](); await runP;
     assert.deepEqual(done, [0, 1, 2, 3]);
 
-    // Worker failure aborts a suspended pack while rejecting with the first worker error.
+    // Worker failure aborts suspended pack and rejects even when rejection value is `undefined`.
     let packAborted = false;
-    await assert.rejects(
-      () => schedulePageChunks(
-        [{ estimatedBytes: 1024, oversized: false }, { estimatedBytes: 1024, oversized: false }],
-        new ClashWorkerPool(2), false,
-        (i, sig) => i === 0 ? Promise.resolve(0) : new Promise<number>((_, rej) => {
-          sig.addEventListener('abort', () => { packAborted = true; rej(new DOMException('aborted', 'AbortError')); }, { once: true });
-        }),
-        () => {},
-        async () => { throw new Error('worker boom'); },
-      ),
-      /worker boom/,
-    );
+    const twoChunks = [{ estimatedBytes: 1024, oversized: false }, { estimatedBytes: 1024, oversized: false }];
+    await assert.rejects(() => schedulePageChunks(
+      twoChunks, new ClashWorkerPool(2), false,
+      (i, sig) => i === 0 ? Promise.resolve(0) : new Promise<number>((_, rej) => {
+        sig.addEventListener('abort', () => { packAborted = true; rej(new DOMException('aborted', 'AbortError')); }, { once: true });
+      }),
+      () => {}, async () => { throw new Error('worker boom'); },
+    ), /worker boom/);
     assert.equal(packAborted, true);
+    await assert.rejects(() => schedulePageChunks(twoChunks.slice(0, 1), new ClashWorkerPool(1), false, async () => 0, () => {}, () => Promise.reject(undefined)), /undefined/);
+    await assert.rejects(() => schedulePageChunks(twoChunks.slice(0, 1), new ClashWorkerPool(1), false, () => Promise.reject(undefined), () => {}, async () => {}), /undefined/);
+
+    // >4B finite maxCandidatePairs passes u32::MAX to Rust and enforces the exact JS cap per page without premature 4.29B truncation.
+    assert.deepEqual(resolveRuleCap(5_000_000_000), { ruleCap: 5_000_000_000, maxPairsU32: 0xffff_ffff });
+    assert.deepEqual(resolveRuleCap(0xffff_fffe), { ruleCap: 0xffff_fffe, maxPairsU32: 0xffff_fffe });
+    assert.deepEqual(resolveRuleCap(Number.NaN), { ruleCap: 0, maxPairsU32: 0 });
+    const overCap = sliceBroadPageForCap(new Uint32Array([0, 1, 2, 3, 4, 5]), 3, 0, 4_999_999_999, 5_000_000_000);
+    assert.deepEqual([Array.from(overCap.pairs), overCap.accepted, overCap.dropped], [[0, 1], 1, 2]);
+    const pastCap = sliceBroadPageForCap(new Uint32Array([6, 7, 8, 9]), 2, 0, 5_000_000_000, 5_000_000_000);
+    assert.deepEqual([Array.from(pastCap.pairs), pastCap.accepted, pastCap.dropped], [[], 0, 2]);
 
     // Non-finite clearance rejects even on an empty catalog; ambiguous GlobalIds get distinct clash IDs; same-id hits collapse to mostSevere.
     const emptyCat: ClashCatalog = {
@@ -140,10 +136,7 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
       instOrigins: new Float64Array(0), prototypes: [], exclusions: new CompactStepExclusions(),
       federationIdentity: new Map(), ambiguousModelKeys: new Set(),
     };
-    await assert.rejects(
-      () => resolveCatalogRuleGroups(emptyCat, [{ id: 'r-clr', name: 'clr', a: 'IfcPipe', mode: 'clearance', clearance: Number.NaN }], undefined, 0.01),
-      NonFiniteToleranceError,
-    );
+    await assert.rejects(() => resolveCatalogRuleGroups(emptyCat, [{ id: 'r-clr', name: 'clr', a: 'IfcPipe', mode: 'clearance', clearance: Number.NaN }], undefined, 0.01), NonFiniteToleranceError);
     const dupCat: ClashCatalog = {
       ...emptyCat, count: 3, modelIds: ['m0'], modelNames: ['m0'], modelIdx: new Uint16Array([0, 0, 0]),
       keys: ['DUP', 'DUP', 'C'], refs: new Int32Array([1, 2, 3]), localRefs: new Int32Array([1, 2, 3]),

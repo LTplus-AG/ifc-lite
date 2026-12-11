@@ -5,7 +5,7 @@
 /**
  * Multi-worker chunked WASM clash runner: off-thread paged broad phase, <=2 ms
  * time-sliced packing/reduction, interned ClashElementRef, numeric dedup, and
- * prototype-budgeted worker pool keeping peak OS RAM delta under 512 MiB.
+ * prototype-budgeted worker pool targeting < 512 MiB peak OS RAM delta (benchmarked in PR 7/7).
  */
 
 import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
@@ -17,14 +17,13 @@ import {
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import { createCompactRuleCoverage, type SharedCoverageTable } from './clash-catalog-geom';
 import { ChunkBufferPool, packChunkBuffers, packPrototypes, partitionPageIntoChunks, type ChunkBufferPools } from './clash-chunk-pack';
-import { catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, resolveRuleThresholds, withoutMembership, type RawFinding } from './clash-page-reduce';
+import { catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, resolveRuleCap, resolveRuleThresholds, sliceBroadPageForCap, withoutMembership, type RawFinding } from './clash-page-reduce';
 import { ClashWorkerPool, pickClashWorkerCount, prototypeTableBytes, schedulePageChunks, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
 const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
-const U32_MAX = 0xffff_ffff;
 const BROAD_PAGE_PAIRS = 32_768;
 const PROGRESS_MIN_INTERVAL_MS = 60;
 
@@ -101,9 +100,7 @@ export async function runClashWithWorkers(opts: {
       if (groupA.length === 0 || (groupB && groupB.length === 0)) continue;
 
       const mode = isClearance ? 1 : 0, reportTouch = rule.reportTouch ?? false, isSelfRule = groupB === null;
-      const maxPairsU32 = remainingGlobal === Infinity
-        ? U32_MAX
-        : Number.isFinite(remainingGlobal) ? Math.min(U32_MAX - 1, Math.max(0, Math.floor(remainingGlobal))) : 0;
+      const { ruleCap, maxPairsU32 } = resolveRuleCap(remainingGlobal);
 
       const broadWorker = pool.getWorker(0);
       const tBInit = performance.now();
@@ -130,19 +127,22 @@ export async function runClashWithWorkers(opts: {
         broadMs += performance.now() - tBPage;
         if (pageRes.type !== 'broadPage') throw new Error('Unexpected broad phase response');
         cursorDone = pageRes.done;
-        droppedPairs += pageRes.dropped;
-        totalSeenBroad += pageRes.accepted;
+        const { pairs: pagePairs, accepted, dropped } = sliceBroadPageForCap(
+          pageRes.pairs, pageRes.accepted, pageRes.dropped, totalSeenBroad, ruleCap,
+        );
+        droppedPairs += dropped;
+        totalSeenBroad += accepted;
+        if (accepted === 0) continue;
 
         const tPart = performance.now();
         const { chunks, excludedExactExamined } = await partitionPageIntoChunks(
-          catalog, pageRes.pairs, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal,
+          catalog, pagePairs, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal,
         );
         partitionMs += performance.now() - tPart;
         ruleExamined += excludedExactExamined;
         if (chunks.length === 0) continue;
         chunkTotal += chunks.length;
 
-        const pagePairs = pageRes.pairs;
         const pageFindings: RawFinding[] = [];
         await schedulePageChunks(
           chunks, pool, !cursorDone,
@@ -210,7 +210,7 @@ export async function runClashWithWorkers(opts: {
 
       if (broadWorkerDeferredRecycle) await pool.maybeRecycle(0, true);
       coverageEntry.candidatesExamined = ruleExamined;
-      remainingGlobal = Math.max(0, remainingGlobal - totalSeenBroad);
+      remainingGlobal = Math.max(0, ruleCap - totalSeenBroad);
       onProgress?.({ phase: 'narrow', rule: rule.id, done: totalSeenBroad, total: totalSeenBroad });
     }
   } finally {

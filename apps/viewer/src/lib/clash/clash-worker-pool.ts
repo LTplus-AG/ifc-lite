@@ -248,11 +248,11 @@ export function schedulePageChunks<T>(
 
   return new Promise<void>((resolvePage, rejectPage) => {
     let settled = false;
-    const finish = (err?: unknown) => {
+    const settle = (failed: boolean, err?: unknown) => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', forwardAbort);
-      if (err !== undefined) {
+      if (failed) {
         pageAbort.abort();
         rejectPage(err instanceof Error ? err : new Error(String(err)));
       } else {
@@ -267,7 +267,7 @@ export function schedulePageChunks<T>(
       try {
         while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
           if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed()) {
-            finish(new DOMException('Clash run aborted', 'AbortError')); return;
+            settle(true, new DOMException('Clash run aborted', 'AbortError')); return;
           }
           const chunkIdx = nextChunkIdx;
           const spec = chunks[chunkIdx];
@@ -289,23 +289,23 @@ export function schedulePageChunks<T>(
           };
 
           let packed: T;
-          try { packed = await pack(chunkIdx, pageAbort.signal); } catch (err) { releaseSlot(); finish(err); return; }
+          try { packed = await pack(chunkIdx, pageAbort.signal); } catch (err) { releaseSlot(); settle(true, err); return; }
           if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed() || settled) {
             releasePacked(packed); releaseSlot();
-            finish(new DOMException('Clash run aborted', 'AbortError')); return;
+            settle(true, new DOMException('Clash run aborted', 'AbortError')); return;
           }
 
           (async () => {
             try { await run(chunkIdx, wIdx, packed); }
-            catch (err) { releasePacked(packed); finish(err); return; }
+            catch (err) { releasePacked(packed); settle(true, err); return; }
             finally { releaseSlot(); }
             if (!settled) {
-              if (nextChunkIdx >= chunks.length && inFlight === 0) finish();
+              if (nextChunkIdx >= chunks.length && inFlight === 0) settle(false);
               else void pump();
             }
           })();
         }
-      } catch (err) { finish(err); } finally {
+      } catch (err) { settle(true, err); } finally {
         packBusy = false;
         if (repumpRequested && !settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) void pump();
       }

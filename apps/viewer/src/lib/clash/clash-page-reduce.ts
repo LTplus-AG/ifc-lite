@@ -17,6 +17,21 @@ import {
 } from './clash-catalog-geom';
 
 const REDUCE_SLICE_MS = 2;
+const U32_MAX = 0xffff_ffff;
+
+/** Resolve exact JS rule cap and Rust u32 broad-phase cap (`U32_MAX` = uncapped in Rust, enforced in JS above `U32_MAX - 1`). */
+export function resolveRuleCap(remaining: number): { ruleCap: number; maxPairsU32: number } {
+  const ruleCap = remaining === Infinity ? Infinity : Number.isFinite(remaining) ? Math.max(0, Math.floor(remaining)) : 0;
+  return { ruleCap, maxPairsU32: ruleCap >= U32_MAX ? U32_MAX : ruleCap };
+}
+
+export function sliceBroadPageForCap(
+  pairs: Uint32Array, accepted: number, dropped: number, seenSoFar: number, ruleCap: number,
+): { pairs: Uint32Array; accepted: number; dropped: number } {
+  if (!Number.isFinite(ruleCap) || ruleCap < U32_MAX) return { pairs, accepted, dropped };
+  const keep = Math.max(0, Math.min(accepted, Math.floor(ruleCap - seenSoFar)));
+  return keep < accepted ? { pairs: pairs.subarray(0, keep * 2), accepted: keep, dropped: dropped + (accepted - keep) } : { pairs, accepted, dropped };
+}
 
 export interface RawFinding {
   origIdx: number;

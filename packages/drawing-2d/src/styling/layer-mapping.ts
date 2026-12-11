@@ -14,7 +14,6 @@ import type {
   AIALayerCode,
   SemanticLineType,
   ArchitecturalLine,
-  LineWeight,
 } from '../types.js';
 
 /**

@@ -117,7 +117,7 @@ export class PropertyExtractor {
     }
   }
 
-  private parsePropertyValue(value: any): PropertyValue {
+  private parsePropertyValue(value: unknown): PropertyValue {
     if (value === null || value === undefined) {
       return { type: 'null', value: null };
     }
@@ -142,7 +142,7 @@ export class PropertyExtractor {
     return { type: 'string', value: String(value) };
   }
 
-  private getAttributeValue(entity: IfcEntity, index: number): any {
+  private getAttributeValue(entity: IfcEntity, index: number): unknown {
     if (index < 0 || index >= entity.attributes.length) {
       return null;
     }

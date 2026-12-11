@@ -225,6 +225,35 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(pool.stats().seen, 2);
   });
 
+  it('ignores pending completions and queued retries from a cleared scene (#13106)', async () => {
+    const pool = new SceneInstancePool();
+    pool.setEnabled(true, false, 2);
+    function makeBatch() {
+      return { onGpuConfirmed: [] as Array<() => void>, onGpuRejected: [] as Array<() => void>, onSubmitFailed: [] as Array<() => void> };
+    }
+    const queued = makeBatch();
+    const stale = makeBatch();
+    const current = makeBatch();
+    let retries = 0;
+    const countRetry = () => { retries++; };
+    pool.trackUpload(queued, countRetry);
+    queued.onGpuConfirmed.forEach(settle => settle());
+    pool.trackUpload(stale, countRetry);
+
+    pool.reset();
+    assert.equal(pool.wantsEngage(2), true, 'a cleared upload cannot fence a new load');
+    pool.trackUpload(current, countRetry);
+    stale.onGpuRejected.forEach(settle => settle());
+    await Promise.resolve();
+    assert.equal(retries, 0);
+    assert.equal(pool.wantsEngage(0), false, 'the current upload still owns the fence');
+
+    current.onGpuConfirmed.forEach(settle => settle());
+    await Promise.resolve();
+    assert.equal(retries, 1);
+    assert.equal(pool.wantsEngage(0), true);
+  });
+
   it('excludes tombstones from engagement but keeps their slots in the fit check (#13106)', () => {
     const scene = new Scene();
     const { device: d } = device();

@@ -63,8 +63,9 @@ export class SceneInstancePool {
   private hidden = new Set<number>();
   private hiddenModelPool = new Map<number, number>(); // poolIndex -> expressId hidden via direct snapshot model hide
   private isolated = new Set<number>();
-  /** Pool occurrence count when the sets above were applied (late shards need re-application). */
   private pendingUploads = 0;
+  private uploadGeneration = 0;
+  /** Pool occurrence count when the sets above were applied (late shards need re-application). */
   private appliedRegistrations = 0;
   /** Pool indices carrying the HOVER bit. */
   private hovered: number[] = [];
@@ -102,7 +103,15 @@ export class SceneInstancePool {
   /** GPU rejection recovery must finish before a template can share its buffers. */
   trackUpload(batch: Pick<import('./gpu-codec-loader.js').InstancedUploadBatch, 'onGpuConfirmed' | 'onGpuRejected' | 'onSubmitFailed'>, onSettled: () => void): void {
     this.pendingUploads++;
-    const settle = () => { if (--this.pendingUploads === 0) queueMicrotask(onSettled); };
+    const generation = this.uploadGeneration;
+    let settled = false;
+    const settle = () => {
+      if (settled || generation !== this.uploadGeneration) return;
+      settled = true;
+      if (--this.pendingUploads === 0) queueMicrotask(() => {
+        if (generation === this.uploadGeneration && this.pendingUploads === 0) onSettled();
+      });
+    };
     // Registered first, so reverse-order rejection and submit failure run recovery before settling.
     batch.onGpuConfirmed.push(settle); batch.onGpuRejected.push(settle); batch.onSubmitFailed.push(settle);
   }
@@ -320,6 +329,8 @@ export class SceneInstancePool {
 
   /** Drop the pool and its hide/isolate bookkeeping (device recovery rebuilds a new one). */
   clear(): void {
+    this.uploadGeneration++;
+    this.pendingUploads = 0;
     this.current?.destroy(); this.current = null;
     this.hidden = new Set(); this.hiddenModelPool = new Map(); this.isolated = new Set(); this.appliedRegistrations = 0; this.hovered = [];
   }

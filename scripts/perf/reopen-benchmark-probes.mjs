@@ -9,20 +9,6 @@ const PROBE_FRACTIONS = [
   [0.5, 0.35], [0.4, 0.5], [0.6, 0.5], [0.45, 0.4], [0.55, 0.6],
 ];
 
-export const INIT_FRAME_HOOK = () => {
-  const proto = globalThis.GPUCanvasContext?.prototype;
-  if (proto && !proto.__reopenBenchWrapped) {
-    const orig = proto.getCurrentTexture;
-    globalThis.__reopenFrameTimes = [];
-    proto.getCurrentTexture = function () {
-      const texture = orig.call(this);
-      if (globalThis.__reopenFrameTimes.length < 50_000) globalThis.__reopenFrameTimes.push(performance.now());
-      return texture;
-    };
-    proto.__reopenBenchWrapped = true;
-  }
-};
-
 export async function waitShell(page, timeoutMs) {
   await page.waitForFunction(() => Boolean(globalThis.__ifc_lite_viewer_store__), null, { timeout: timeoutMs });
   await page.locator('#file-input-open').waitFor({ state: 'attached', timeout: timeoutMs });
@@ -135,11 +121,14 @@ export async function waitForPickReady(page, timeoutMs) {
     if (obs.propertyQueryError) throw new Error(obs.propertyQueryError);
     const streaming = s.geometryStreamingActive || [...(s.models?.values?.() ?? [])].some((m) => m.geometryRestorePending)
       || (s.loading && ([...(s.models?.values?.() ?? [])].some((m) => m.loadState === 'streaming-geometry') || (s.progress !== null && s.progress.percent < 100)));
-    const firstVis = trace.spans.some((sp) => (sp.name === 'geometry.firstVisible' || sp.name === 'scene.snapshotAdopted') && sp.end !== null);
+    const adoptedAt = trace.spans.find(sp => sp.name === 'scene.snapshotAdopted' && sp.end !== null)?.end;
+    const firstVis = adoptedAt != null || trace.spans.some(sp => sp.name === 'geometry.firstVisible' && sp.end !== null);
     const settledHook = globalThis.__ifc_lite_scene_settled__;
     const frame = globalThis.__ifc_lite_render_frame__?.();
     const origin = obs.originAt ?? obs.armAt;
-    const drew = Boolean(frame && frame.timestamp >= origin && ((frame.drawCalls ?? 0) > 0 || (frame.batchesDrawn ?? 0) > 0 || (frame.instancedDrawn ?? 0) > 0));
+    const drew = frame && frame.timestamp >= Math.max(origin, adoptedAt ?? origin)
+      && (frame.batchesDrawn > 0 || frame.instancedDrawn > 0);
+    if (firstVis && drew) obs.firstDrawnAt ??= frame.timestamp;
     const sceneOk = typeof settledHook === 'function' && settledHook() && drew;
     if (obs.propertyQueryAt !== null && firstVis && !streaming && sceneOk) {
       obs.pickUnblockedAt ??= performance.now();
@@ -205,11 +194,7 @@ export async function readTimingsAndTrace(page) {
     const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     const origin = obs.originAt ?? obs.armAt;
     const spanEnd = (name) => trace?.spans?.find((s) => s.name === name && s.end !== null)?.end ?? null;
-    const firstVis = spanEnd('geometry.firstVisible');
-    const adoptedAt = spanEnd('scene.snapshotAdopted');
-    const visibleFloor = adoptedAt ?? origin;
-    const frameAfterVisible = (globalThis.__reopenFrameTimes ?? []).find((t) => t >= visibleFloor) ?? null;
-    const firstFrameAt = firstVis ?? frameAfterVisible;
+    const firstFrameAt = spanEnd('geometry.firstVisible') ?? obs.firstDrawnAt;
     const ms = (at) => (at !== null && at !== undefined ? Math.round((at - origin) * 10) / 10 : null);
     const firstFrameMs = ms(firstFrameAt);
     const storeReadyMs = ms(obs.storeReadyAt);

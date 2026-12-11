@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
-import { INIT_FRAME_HOOK, armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
+import { armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
 import { createLocalProfile, parseArgs, waitForBackgroundCacheWrites } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
@@ -111,15 +111,29 @@ it('#12981 rejects an unsettled cache before reload on either benchmark side', a
   await assert.rejects(wait(), /background cache writes before reload/);
 });
 
-it('#12981 snapshot first frame includes texture acquisition', async () => {
-  let now = 10;
-  const texture = {};
-  class GPUCanvasContext { getCurrentTexture() { now += 5; return texture; } }
-  const page = evaluateInPage({ GPUCanvasContext, performance: { now: () => now }, __reopenObs: { originAt: 0 },
-    __IFC_LITE_LOAD_TRACE__: { latest: () => ({ spans: [{ name: 'scene.snapshotAdopted', start: 9, end: 10 }] }) } });
-  page.evaluate(INIT_FRAME_HOOK);
-  assert.equal(new GPUCanvasContext().getCurrentTexture(), texture);
-  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 15);
+it('#12981 snapshot timing waits for evidence of a model draw', async () => {
+  const adoption = { name: 'scene.snapshotAdopted', start: 9, end: 10 }, spans = [];
+  let frame = { timestamp: 9, batchesDrawn: 1 };
+  const page = evaluateInPage({
+    __ifc_lite_viewer_store__: { getState: () => ({}) },
+    __ifc_lite_scene_settled__: () => true, __ifc_lite_render_frame__: () => frame,
+    performance: { now: () => frame.timestamp }, __reopenObs: { originAt: 0, propertyQueryAt: 5 },
+    __reopenFrameTimes: [15], // A texture timestamp alone cannot establish a draw.
+    __IFC_LITE_LOAD_TRACE__: { latest: () => ({ loadId: 'reopen', spans }) },
+  });
+  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, null);
+  page.waitForFunction = async fn => {
+    assert.equal(page.evaluate(fn), false);
+    spans.push(adoption);
+    assert.equal(page.evaluate(fn), false); // Geometry drawn before adoption.
+    frame = { timestamp: 15, drawCalls: 1 };
+    assert.equal(page.evaluate(fn), false); // Post-adoption frame without model geometry.
+    frame = { timestamp: 22, instancedDrawn: 1 };
+    assert.equal(page.evaluate(fn), true);
+    frame = { timestamp: 30, batchesDrawn: 1 };
+  };
+  await waitForPickReady(page, 100);
+  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 22);
 });
 
 function compareDecodedFrames(width, height, cold, reopen) {
@@ -296,8 +310,7 @@ it('#12981 retries a missed cold coordinate from a fresh start and measures both
     const origin = clock;
     const page = evaluateInPage({
       __ifc_lite_viewer_store__: { getState: () => state },
-      __reopenObs: { originAt: origin, storeReadyAt: origin + 20, propertyQueryAt: origin + 25 },
-      __reopenFrameTimes: [origin + 15],
+      __reopenObs: { originAt: origin, firstDrawnAt: origin + 15, storeReadyAt: origin + 20, propertyQueryAt: origin + 25 },
       document: { querySelectorAll: () => [{ getBoundingClientRect: () => ({ x: 0, y: 0, width: 200, height: 200 }) }] },
       performance: { now: () => clock },
     });

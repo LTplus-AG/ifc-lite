@@ -10,7 +10,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import {
-  INIT_FRAME_HOOK,
   armObserver,
   captureCanvasPng,
   comparePngsInPage,
@@ -196,13 +195,11 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
       await cdp.send('Network.enable');
       await cdp.send('Network.clearBrowserCache').catch(() => { /* swallow-ok: browser cache clear is best-effort */ });
       await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-      await page.addInitScript(INIT_FRAME_HOOK);
     } else {
       context = await loadChromium().launchPersistentContext(profileDir, {
         channel: 'chrome', headless: true, viewport: { width: 1280, height: 720 },
         args: CHROME_ARGS,
       });
-      await context.addInitScript(INIT_FRAME_HOOK);
       page = context.pages()[0] ?? await context.newPage();
     }
     await page.goto(url, { waitUntil: 'domcontentloaded' });

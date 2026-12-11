@@ -15,11 +15,11 @@ viewer bypasses dense-geometry preflight, the full input-file read, and WASM par
 versioned, checksum-framed binary artifacts (`gpu.bin`, `meta.bin`, `source.bin`) from an
 OPFS `FileSystemSyncAccessHandle` worker directly into GPU buffers and zero-copy views
 (including compact GPU pages with LOD1, CSR entity/type indices, lazy UTF-8 string tables,
-georeference facts, and cached symbolic `IfcGrid`/`IfcAnnotation` overlays). Verified with
-identical entity/spatial/property/pick/projection parity and offline Service Worker reload
-preserving `crossOriginIsolated` on both small architectural and huge compact-paged models
-(exact zero-tolerance pixel identity on the architectural model; near-zero mean channel
-difference on the huge multi-worker compact-paged model).
+georeference facts, and cached symbolic `IfcGrid`/`IfcAnnotation` overlays). Verified matching entity
+counts, spatial hierarchy, IDs and properties for up to 20 sampled entities, pick and projection
+results, and offline Service Worker reload preserving `crossOriginIsolated` on both models
+(exact pixel identity on the architectural model, near-zero mean channel difference on the
+huge compact-paged model). Snapshot first-frame timing uses observed model draws.
 
 Lessons:
 - Pre-warming `<Viewport>` behind the welcome overlay on real WebGPU browsers removes both

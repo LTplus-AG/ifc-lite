@@ -5,6 +5,8 @@
 import { discardInstancedShards } from './instancedShardQueue.js';
 import { discardGpuParametricBlobs } from './gpuParametricQueue.js';
 import { clearLoadReport } from '../lib/error-reports/context';
+import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
+import { clearSavedSiteContextDrapes } from '@/lib/site-context/apply-lookdev-style';
 /** Cross-slice viewer actions. Domain state stays in its owning slice; this
  * composition seam preserves reset side effects and workspace routing. */
 import type { StateCreator } from 'zustand';
@@ -73,6 +75,8 @@ export const createViewerActions: StateCreator<ViewerState, [], [], ViewerAction
   resetViewerState: (options) => {
     clearLoadReport();
     invalidateVisibleBasketCache();
+    clearWorldwideContextPlanCache();
+    clearSavedSiteContextDrapes();
     const [set, get] = args;
     // Drop the persisted "last section mode" (localStorage, survives closing
     // the browser) together with the in-memory sectionPlane reset the section

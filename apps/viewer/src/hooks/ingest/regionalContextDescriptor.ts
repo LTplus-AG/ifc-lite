@@ -1,0 +1,71 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { validateFootprintRequest } from './footprintContextRequest';
+import type { FootprintMassingMode, RegionalContextRequest, TerrainGroundGrid } from './regionalContextClient';
+
+const VALID_MASSING_MODES: readonly FootprintMassingMode[] = ['planar', 'source-heights', 'estimated'];
+const MAX_GROUND_GRID_SIDE = 64;
+
+function parseGroundGrid(value: unknown): TerrainGroundGrid {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Invalid terrain ground grid');
+  const g = value as Record<string, unknown>;
+  const { minE, minN, maxE, maxN, cols, rows, heights, verticalCrs } = g;
+  if (typeof minE !== 'number' || typeof minN !== 'number' || typeof maxE !== 'number' || typeof maxN !== 'number'
+    || !Number.isFinite(minE) || !Number.isFinite(minN) || !Number.isFinite(maxE) || !Number.isFinite(maxN)
+    || !(maxE > minE) || !(maxN > minN)
+    || typeof cols !== 'number' || typeof rows !== 'number'
+    || !Number.isInteger(cols) || !Number.isInteger(rows)
+    || cols < 2 || rows < 2 || cols > MAX_GROUND_GRID_SIDE || rows > MAX_GROUND_GRID_SIDE
+    || !Array.isArray(heights) || heights.length !== cols * rows
+    || heights.some((h) => typeof h !== 'number' || !Number.isFinite(h))
+    || (verticalCrs !== undefined && (typeof verticalCrs !== 'string' || !/^EPSG:[1-9]\d{0,8}$/.test(verticalCrs)))
+    || Object.keys(g).some((k) => !['minE', 'minN', 'maxE', 'maxN', 'cols', 'rows', 'heights', 'verticalCrs'].includes(k))) {
+    throw new Error('Invalid terrain ground grid');
+  }
+  return {
+    minE, minN, maxE, maxN, cols, rows,
+    heights: heights as number[],
+    ...(verticalCrs !== undefined ? { verticalCrs } : {}),
+  };
+}
+
+/** Declarative fixed-provider request; never arbitrary endpoints, credentials or code. */
+export function regionalContextRequest(value: unknown): RegionalContextRequest {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Invalid context source descriptor');
+  const entry = value as Record<string, unknown>;
+  if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === 'prepared-footprints') {
+    const bounds = entry.bounds;
+    const massing = entry.massing;
+    const validMassing = massing === undefined
+      || (typeof massing === 'string' && VALID_MASSING_MODES.includes(massing as FootprintMassingMode));
+    if (!Array.isArray(bounds) || bounds.length !== 4 || bounds.some(value => typeof value !== 'number')
+      || typeof entry.targetCrs !== 'string' || !validMassing
+      || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds', 'targetCrs', 'massing', 'groundGrid'].includes(key))) {
+      throw new Error('Invalid prepared footprint descriptor');
+    }
+    const extent: [number, number, number, number] = [bounds[0], bounds[1], bounds[2], bounds[3]];
+    validateFootprintRequest(extent, entry.targetCrs);
+    const groundGrid = entry.groundGrid !== undefined ? parseGroundGrid(entry.groundGrid) : undefined;
+    return {
+      provider: 'prepared-footprints',
+      bounds: extent,
+      targetCrs: entry.targetCrs,
+      ...(massing !== undefined ? { massing: massing as FootprintMassingMode } : {}),
+      ...(groundGrid !== undefined ? { groundGrid } : {}),
+    };
+  }
+  if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === 'copernicus-pilot') {
+    const bounds = entry.bounds;
+    if (!Array.isArray(bounds) || bounds.length !== 4 || bounds.some(value => typeof value !== 'number' || !Number.isFinite(value))
+      || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) throw new Error('Invalid elevation bounds');
+    return { provider: 'copernicus-pilot', bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
+  }
+  if (entry.type !== 'IfcLiteContextSource' || entry.version !== 1 || entry.provider !== '3dbag'
+    || typeof entry.bagId !== 'string' || !/^NL\.IMBAG\.Pand\.\d{16}$/.test(entry.bagId)
+    || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bagId'].includes(key))) {
+    throw new Error('Context source descriptor requires version1, provider3dbag and a full BAG identifier');
+  }
+  return { provider: '3dbag', bagId: entry.bagId };
+}

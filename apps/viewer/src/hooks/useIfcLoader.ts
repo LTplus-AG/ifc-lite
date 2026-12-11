@@ -70,6 +70,7 @@ import { getOpfsFastReopen, isOpfsCacheEnabled } from './opfsReopenBridge.js';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { contextModelFormat } from './ingest/contextJson';
 import type { FiledProcessedModelRequest } from '../lib/processed-model.js';
 import { serverUploadsEnabled } from '../lib/processing-server.js';
 import { CACHE_SIZE_THRESHOLD, CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE } from '../utils/ifcConfig.js';
@@ -156,27 +157,6 @@ export type LoadTarget =
       sharedRtcOffset?: { x: number; y: number; z: number };
     };
 
-/**
- * Geometry stream watchdog. Delegates to the package-level helper so the
- * formula stays unit-tested in `@ifc-lite/geometry`. The first-batch deadline
- * grows with file size to give the single-threaded WASM pre-pass time to finish
- * on multi-GB files (issue #600). The subsequent-batch deadline is a FIXED
- * grace, deliberately NOT scaled by size: the mid-stream silent window is one
- * bounded `processGeometryBatch` call's wall-time (CSG density), which is
- * uncorrelated with megabytes — the old per-MB ramp killed healthy CSG-dense
- * loads (issue #1097).
- */
-function getGeometryStreamWatchdogMs(
-  desktopStableWasm: boolean,
-  batchCount: number,
-  fileSizeMB: number = 0,
-): number {
-  return getGeometryStreamWatchdogMsImpl({
-    desktopStableWasm,
-    batchCount,
-    fileSizeMB,
-  });
-}
 /**
  * Upper bound on the "let the last batch paint" frame wait at stream complete.
  * Generous on purpose: on a heavy final batch a *visible* tab's next frame can
@@ -417,9 +397,10 @@ export function useIfcLoader() {
       }
       const fileSizeMB = fileSize / (1024 * 1024);
       // LandXML finalizes before the full-buffer detector below; a processed model is IFC.
-      let format: ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' = processedModel ? 'ifc' : isLandXmlFileName(fileName) ? 'landxml' : 'unknown';
+      let format: ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' | 'cityjson' | 'citygml' = processedModel ? 'ifc' : isLandXmlFileName(fileName) ? 'landxml' : 'unknown';
       let loadedBufferByteLength = fileSize;
       let modelSourceIdentity = '';
+      let finalizedSourceFile = file;
       let placementIdentity: Promise<string | undefined> = Promise.resolve(undefined); // #7022: one hash for publication/cache.
       let shardGeneration = instancedShardSupplyToken(modelId); let gpuParamGen = gpuParametricGeneration(); let gpuParamModelGen = gpuParametricModelGeneration(modelId);
       const commitPrimarySession = () => {
@@ -596,7 +577,7 @@ export function useIfcLoader() {
             schemaVersion,
             loadedAt: target.loadedAt ?? Date.now(),
             fileSize: loadedBufferByteLength,
-            ...(processedModel ? { processedModel } : { sourceFile: file }),
+            ...(processedModel ? { processedModel } : { sourceFile: finalizedSourceFile }),
             sourceHandle: options?.sourceHandle,
             idOffset,
             maxExpressId,
@@ -658,6 +639,12 @@ export function useIfcLoader() {
         }));
         activity.published = true;
         modelCompletion?.settleModel();
+      };
+      const prepareContextSource = (prepared: File, bytes: Uint8Array): void => {
+        finalizedSourceFile = prepared; loadedBufferByteLength = prepared.size;
+        modelSourceIdentity = `${prepared.name}:${computeSourceFingerprint(bytes).hex}`;
+        updateModel(modelId, { sourceFile: prepared, sourceFingerprint: modelSourceIdentity });
+        placementIdentity = startLoadSourceIdentity(modelId, prepared, () => isStale(), bytes);
       };
       const isResourceRetryLoad = options?.isResourceRetry === true;
       // Ends every server load, upload or processed model: the geometry is in the active slot, or a federated slot's `served`.
@@ -758,6 +745,8 @@ export function useIfcLoader() {
           signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
         options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
       }
+      const contextFormat = await contextModelFormat(file, headBuf); if (isStale()) return;
+      if (contextFormat && (!await localAdmission.admit(file.size) || isStale())) return;
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
@@ -765,7 +754,7 @@ export function useIfcLoader() {
       }), metadataAbort.signal);
       const streamingFileOoc = oocSession.active;
       let fileReadStart = performance.now();
-      const earlyReadPromise = !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
+      const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
       earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
       beginLoad();
 
@@ -796,6 +785,15 @@ export function useIfcLoader() {
           },
         });
         return;
+      }
+
+      if (contextFormat) {
+        const fingerprint = await computeSourceFingerprintFromBlob(file); if (isStale()) return;
+        modelSourceIdentity = `${file.name}:${fingerprint.hex}`;
+        placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
+        if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: modelSourceIdentity });
+        format = contextFormat === 'context-source' ? 'glb' : contextFormat;
+        await (await import('./ingest/cityModelLoad.js')).loadCityModel({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); } }); return;
       }
 
       if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
@@ -1090,7 +1088,7 @@ export function useIfcLoader() {
         }
       }
 
-      if (format === 'glb' && (await import('../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./ingest/siteContextLoad.js')).loadSiteContextModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
+      if (format === 'glb' && (await import('../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./ingest/siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
       if (format === 'glb') { // GLB files: parse directly to MeshData (no data model, geometry only)
         setProgress({ phase: 'Parsing GLB', percent: 10 });
 
@@ -1599,11 +1597,7 @@ export function useIfcLoader() {
         });
 
         while (true) {
-          const watchdogMs = getGeometryStreamWatchdogMs(
-            false,
-            batchCount,
-            fileSizeMB,
-          );
+          const watchdogMs = getGeometryStreamWatchdogMsImpl({ desktopStableWasm: false, batchCount, fileSizeMB });
           // A slow worker can leave a batch buffered for seconds. Heartbeats
           // restart the watchdog, but must never push back the paint deadline.
           const afterMs = pendingMeshes.length ? lastRenderTime + RENDER_INTERVAL_MS - performance.now() : 0;

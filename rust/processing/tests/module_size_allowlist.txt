@@ -74,7 +74,7 @@
 # polylines as constraints, all hull triangles emitted, caller classifies);
 # the prism-cut path's cap/decompose triangulator. Skips the ring depth-parity
 # flood that open segments would corrupt.
-      929 rust/geometry/src/cdt.rs
+   929 rust/geometry/src/cdt.rs
 # -159: inline `mod tests` split out to csg/csg_tests.rs (ratchet-exempt) to make room for the
 # degenerate-triangle NaN-normal fix and its two regression tests; budget refreshed downward.
 # -117: the vertex-vs-plane classification epsilon (per-axis f32 rounding noise
@@ -244,7 +244,7 @@
 # facing vote and a footprint restriction; both were measured to decline pushes
 # the pre-fix code made, and both were deleted.
      504 rust/geometry/src/router/voids/synthesis.rs
-    1472 rust/geometry/src/space_dcel/mod.rs
+     869 rust/geometry/src/space_dcel/mod.rs
      782 rust/geometry/src/triangulation.rs
 # -40 (C4-15, #8341): the RelVoids/RelAggregates scans fold through the shared
 # geometry kernel in void_rels.rs; 745 -> 642.

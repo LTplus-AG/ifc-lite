@@ -52,9 +52,13 @@ export type { ContextPlan, ContextPlanRequest } from './planning/plan.js';
 export { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
 export { planSwissContextAtSite } from './providers/swiss-plan.js';
 
+export { prepareBasemapContext } from './providers/basemap.js';
+export { fetchThreeDBagBuilding } from './providers/three-d-bag.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
+
+export { contextSnapshotFromFootprintIntermediate, type FootprintMassingOptions } from './footprint-preview.js';
 
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
@@ -62,4 +66,10 @@ export type { ElevationCogSource, ElevationWindowGrid, ElevationWindowOptions, E
 
 export { prepareElevationSnapshot, type ElevationSnapshotOptions } from './elevation-snapshot.js';
 export type { FrozenContextManifest } from './frozen-types.js';
+export { PLATEAU_ADAPTER_ID, PLATEAU_CONTEXT_CATALOG, preparePlateauCityGmlContext, type PlateauCityGmlOptions } from './providers/plateau.js';
+export {
+  FOOTPRINT_PREVIEW_ADAPTER_ID,
+  GLOBAL_ELEVATION_ADAPTER_ID,
+  WORLDWIDE_CONTEXT_CATALOG,
+} from './providers/worldwide-catalog.js';
 

@@ -18,7 +18,7 @@ import { resetLayout } from '@/store/layoutReset';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { getTour } from '@/lib/tours/registry';
 import { useTourStore } from '@/lib/tours/tour-store';
-import { cleanup, click, render, settle } from '@/test/render.js';
+import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
 import { readRailSurface } from '@/test/rail-surface.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { ActivityBar } from './ActivityBar.js';
@@ -69,37 +69,30 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     assert.ok(view.querySelector('[data-rail-overflow]'), 'overflow stays reachable while customizing');
     act(() => { useTourStore.setState({ status: 'idle', tourId: null, stepIndex: 0 }); });
     await settle();
-
+    await waitFor(() => view.querySelector('[aria-label="Customize sidebar panels"]') !== null, 'CustomizeSidebar mounts in ActivityBar');
+    const measRail = view.querySelector<HTMLButtonElement>('[data-activity-bar] button[data-tour="activity-measurements"]')!;
+    act(() => { measRail.focus(); });
+    assert.equal(document.activeElement, measRail);
+    click(measRail); await settle();
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Pin Measurements to rail');
+    click(document.activeElement as HTMLButtonElement); await settle();
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Unpin Measurements from rail');
     cleanup();
     const customizer = render(<CustomizeSidebar onClose={() => {}} />);
     await settle();
-
-    // Collab ("Room") is not offered by default and must not appear in CustomizeSidebar.
     assert.equal(customizer.querySelector('[aria-label*="Room"]'), null);
-
-    // Unpin Measurements (preserving keyboard focus), pin Clash detection (preserving focus), and move Clash up.
     const unpinMeas = customizer.querySelector<HTMLButtonElement>('button[aria-label="Unpin Measurements from rail"]')!;
-    act(() => { unpinMeas.focus(); });
-    click(unpinMeas);
-    await settle();
+    act(() => { unpinMeas.focus(); }); click(unpinMeas); await settle();
     assert.equal(document.activeElement?.getAttribute('aria-label'), 'Pin Measurements to rail');
-
     const pinClash = customizer.querySelector<HTMLButtonElement>('button[aria-label="Pin Clash detection to rail"]')!;
-    act(() => { pinClash.focus(); });
-    click(pinClash);
-    await settle();
+    act(() => { pinClash.focus(); }); click(pinClash); await settle();
     assert.equal(document.activeElement?.getAttribute('aria-label'), 'Unpin Clash detection from rail');
-
-    click(customizer.querySelector<HTMLButtonElement>('button[aria-label="Move Clash detection up"]')!);
-    await settle();
-
+    click(customizer.querySelector<HTMLButtonElement>('button[aria-label="Move Clash detection up"]')!); await settle();
     cleanup();
     act(() => { useViewerStore.getState().setSidebarCustomizing(false); });
-    const updatedBar = render(<ActivityBar />);
-    await settle();
-    const afterSurface = readRailSurface(updatedBar);
+    const updatedBar = render(<ActivityBar />); await settle();
     assert.deepEqual(iconsOf(updatedBar), ['hierarchy', 'properties', 'review', 'bcf', 'clash', 'lists']);
-    assert.equal(afterSurface.where.get('measurements'), 'more', 'unpinned panel stays accessible in Panels directory');
+    assert.equal(readRailSurface(updatedBar).where.get('measurements'), 'more', 'unpinned panel stays accessible in Panels directory');
   });
 
   it('populates dataTransfer on dragStart in both ActivityBar and CustomizeSidebar for Firefox compatibility', async () => {
@@ -172,16 +165,13 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
 
   it('applyLayoutPreset and restoreLayoutBeforePreset throw atomically without partial state, and legacy null rail can unpin', async () => {
     const withRejectedWrites = (fn: () => void) => {
-      const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-      const orig = window.localStorage;
+      const desc = Object.getOwnPropertyDescriptor(window, 'localStorage'); const orig = window.localStorage;
       Object.defineProperty(window, 'localStorage', { configurable: true, value: {
         get length() { return orig.length; }, key: (i: number) => orig.key(i), getItem: (k: string) => orig.getItem(k),
-        removeItem: (k: string) => orig.removeItem(k), clear: () => orig.clear(),
-        setItem: () => { throw new DOMException('QuotaExceededError', 'QuotaExceededError'); },
+        removeItem: (k: string) => orig.removeItem(k), clear: () => orig.clear(), setItem: () => { throw new DOMException('QuotaExceededError', 'QuotaExceededError'); },
       } });
       try { fn(); } finally { if (desc) Object.defineProperty(window, 'localStorage', desc); }
     };
-
     withRejectedWrites(() => {
       assert.throws(() => applyLayoutPreset('idsStudio'), /Cannot persist/);
       assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, [...CURATED_RAIL_IDS]);
@@ -197,15 +187,10 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
       assert.equal(useViewerStore.getState().sidebarSplitRatio, appliedSplit);
       assert.ok(useLayoutPreset.getState().record !== null);
     });
-
-    // Legacy uncurated rail (sidebarPinnedIds: null) transitions cleanly on Unpin instead of no-oping.
     act(() => { useViewerStore.setState({ sidebarPinnedIds: null }); });
-    const legacyUi = render(<CustomizeSidebar onClose={() => {}} />);
-    await settle();
+    const legacyUi = render(<CustomizeSidebar onClose={() => {}} />); await settle();
     const legacyUnpin = legacyUi.querySelector<HTMLButtonElement>('button[aria-label="Unpin Clash detection from rail"]')!;
-    act(() => { legacyUnpin.focus(); });
-    click(legacyUnpin);
-    await settle();
+    act(() => { legacyUnpin.focus(); }); click(legacyUnpin); await settle();
     const afterPins = useViewerStore.getState().sidebarPinnedIds;
     assert.ok(Array.isArray(afterPins) && afterPins.includes('properties') && !afterPins.includes('clash'));
     assert.equal(document.activeElement?.getAttribute('aria-label'), 'Pin Clash detection to rail');

@@ -36,7 +36,7 @@ export interface ActivityBarItemProps {
   badge?: number;
   dragging: boolean;
   dropTarget: boolean;
-  onActivate: () => void;
+  onActivate: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onDragStart: (event: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent) => void;

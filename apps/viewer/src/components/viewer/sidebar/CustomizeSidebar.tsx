@@ -29,7 +29,7 @@ import { resetLayout } from '@/store/layoutReset';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { LayoutPresetSection } from './LayoutPresetSection';
 
-export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
+export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPinIdRef }: { onClose: () => void; pendingFocusPinIdRef?: { current: WorkspacePanelId | null } }) {
   const { t } = useTranslation();
   // The store keeps every panel's place; Customize lists the ones the host left on
   // (`lib/features`). Moves index into the full order, so they land past the right panel.
@@ -45,7 +45,8 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
   const hidden = new Set(hiddenIds);
   const ref = useRef<HTMLFieldSetElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
-  const pendingFocusPinIdRef = useRef<WorkspacePanelId | null>(null);
+  const localFocusPinIdRef = useRef<WorkspacePanelId | null>(null);
+  const pendingFocusPinIdRef = sharedFocusPinIdRef ?? localFocusPinIdRef;
   const togglePin = (panelId: WorkspacePanelId, pinned: boolean, trigger: EventTarget | null) => {
     if (trigger instanceof HTMLElement && document.activeElement === trigger) pendingFocusPinIdRef.current = panelId;
     setPinned(panelId, pinned);
@@ -69,7 +70,7 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
   // Move focus into the popover on open and restore it to the trigger on close.
   useEffect(() => {
     restoreFocusRef.current = (document.activeElement as HTMLElement) ?? null;
-    ref.current?.focus();
+    if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus();
     return () => {
       try { restoreFocusRef.current?.focus?.(); } catch (err) { console.debug('[sidebar] focus restore skipped:', err); }
     };

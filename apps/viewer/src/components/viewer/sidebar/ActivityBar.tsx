@@ -126,6 +126,7 @@ export function ActivityBar() {
   });
 
   const listRef = useRef<HTMLDivElement>(null);
+  const pendingFocusPinIdRef = useRef<WorkspacePanelId | null>(null);
   const listHeight = useElementHeight(listRef);
   const entries = useMemo(
     () => visibleIds.flatMap((id) => {
@@ -153,8 +154,13 @@ export function ActivityBar() {
   );
 
   const openCustomize = () => {
+    pendingFocusPinIdRef.current = null;
     if (mode !== 'expanded') setSidebarMode('expanded');
     setSidebarCustomizing(true);
+  };
+  const closeCustomize = () => {
+    pendingFocusPinIdRef.current = null;
+    setSidebarCustomizing(false);
   };
 
   const onIconClick = (id: WorkspacePanelId) => {
@@ -197,11 +203,13 @@ export function ActivityBar() {
         badge={id === 'layers' ? pendingLayerEdits : undefined}
         dragging={allowDrag && dragId === id}
         dropTarget={allowDrag && overId === id && dragId !== null && dragId !== id}
-        onActivate={() => {
+        onActivate={(e) => {
           if (!allowDrag || !customizing) { onIconClick(id); return; }
           if (id === 'properties') return;
-          if (isPinnedMode) setPanelPinnedInSidebar(id, false);
-          else setPanelShownInSidebar(id, false);
+          if (isPinnedMode) {
+            if (document.activeElement === e.currentTarget) pendingFocusPinIdRef.current = id;
+            setPanelPinnedInSidebar(id, false);
+          } else setPanelShownInSidebar(id, false);
         }}
         onDragStart={(e) => {
           if (!allowDrag || !customizing) return;
@@ -287,7 +295,7 @@ export function ActivityBar() {
         customizing={customizing}
         hiddenCount={hiddenIds.length}
         targetPanel={paneShown ?? activePanel}
-        onDoneCustomizing={() => setSidebarCustomizing(false)}
+        onDoneCustomizing={closeCustomize}
         onToggleMode={() => setSidebarMode(mode === 'collapsed' ? 'expanded' : 'collapsed')}
         onOpenCustomize={openCustomize}
         onShowAllPanels={showAllPanels}
@@ -296,7 +304,7 @@ export function ActivityBar() {
         onPopOutPanel={popOutPanel}
       />
 
-      {customizing && <Suspense fallback={null}><CustomizeSidebar onClose={() => setSidebarCustomizing(false)} /></Suspense>}
+      {customizing && <Suspense fallback={null}><CustomizeSidebar onClose={closeCustomize} pendingFocusPinIdRef={pendingFocusPinIdRef} /></Suspense>}
     </div>
   );
 }

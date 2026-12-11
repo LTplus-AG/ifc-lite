@@ -113,8 +113,14 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
     try {
       // Deep clone so applyMergeChoice mutations on inner arrays
       // don't reach back into the memoised mergeResult.
+      // Preserve active local layout only when neither base nor incoming defines layout state.
+      const preserveOursLayout =
+        Object.keys(base.layout?.state ?? {}).length === 0
+        && Object.keys(theirs.layout?.state ?? {}).length === 0
+        && Object.keys(ours.layout?.state ?? {}).length > 0;
       const merged: Flavor = {
         ...mergeResult.merged,
+        layout: preserveOursLayout ? ours.layout : mergeResult.merged.layout,
         extensions: [...mergeResult.merged.extensions],
         lenses: [...mergeResult.merged.lenses],
         savedQueries: [...mergeResult.merged.savedQueries],

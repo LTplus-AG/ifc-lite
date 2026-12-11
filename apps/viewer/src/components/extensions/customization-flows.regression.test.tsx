@@ -11,7 +11,6 @@ import { act } from 'react';
 import type { BimContext } from '@ifc-lite/sdk';
 import {
   DEFAULT_FLAVOR_ID,
-  mergeFlavors,
   packBundle,
   type AuthoringPlan,
   type Bundle,
@@ -21,7 +20,6 @@ import {
   type SlotContribution,
 } from '@ifc-lite/extensions';
 import { BUILTIN_LENSES } from '@ifc-lite/lens';
-import { applyMergeChoice, emptyAncestorFlavor } from './flavor-merge-choice.js';
 import { useViewerStore } from '@/store';
 import { resetFeaturesForTest } from '@/lib/features';
 import { setLocale } from '@/i18n';
@@ -34,7 +32,7 @@ import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
 import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
 import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
 import { SLOT_PLACEMENTS } from '@/lib/extensions/slot-placements.js';
-import { Profiles } from '@/icons';
+import { BrowsePanels } from '@/icons';
 import { RibbonCommandLargeButton } from '@/components/viewer/ribbon/command-button.js';
 import { AUTHOR_GROUPS } from '@/components/viewer/ribbon/ribbon-tabs.js';
 import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features.js';
@@ -210,7 +208,9 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const host = createTestHost();
     await host.init();
     const oursFlavor = makeFlavor('flv.ours', 'Ours', {
+      layout: { state: { sidebar: { widthPct: 30 } } },
       settings: { clash: { rules: ['r1'] } },
+      keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }],
       extensions: [
         { id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true },
         { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read', 'network.fetch:*'], enabled: true },
@@ -218,8 +218,9 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     });
     const theirsFlavor = makeFlavor('flv.theirs', 'Theirs', {
       settings: { otherSetting: 42 },
+      keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }],
       extensions: [
-        { id: 'com.example.ext', version: '2.0.0', source: 'local', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
+        { id: 'com.example.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
         { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read'], enabled: true },
       ],
     });
@@ -237,34 +238,31 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
         />
       </ExtensionHostContext.Provider>,
     );
-    await waitFor(() => document.querySelectorAll('[role="radiogroup"]').length === 2, 'both conflict radio groups mount');
-    const capsGroup = [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes('com.example.caps'));
+    await waitFor(() => document.querySelectorAll('[role="radiogroup"]').length === 3, 'all three conflict radio groups mount');
+    const findGroup = (needle: string) => [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes(needle));
+    const capsGroup = findGroup('com.example.caps');
     assert.ok(capsGroup && !capsGroup.querySelector('[aria-checked="true"]'), 'capability conflict starts unselected instead of pre-selecting ours');
-    // Pick explicit "Ours" (1.0.0) on com.example.ext only, leaving com.example.caps untouched.
-    const extGroup = [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes('com.example.ext'));
-    const oursRadio = [...(extGroup?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
-    assert.ok(oursRadio);
+    // Pick explicit "Ours" (1.0.0) on com.example.ext and "Theirs" on keybinding dock.run@Ctrl+@, leaving com.example.caps untouched.
+    const oursRadio = [...(findGroup('com.example.ext')?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
+    const theirsKbRadio = [...(findGroup('dock.run@Ctrl+@')?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Theirs'));
+    assert.ok(oursRadio && theirsKbRadio);
     click(oursRadio);
+    click(theirsKbRadio);
     await settle();
 
     const saveBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save merged profile'));
     assert.ok(saveBtn);
     click(saveBtn);
     await waitFor(() => !!mergedResult, 'merged flavor saved');
+    assert.deepEqual(mergedResult!.layout, oursFlavor.layout, 'ours layout survives when neither base nor theirs defines layout state');
     assert.deepEqual(mergedResult!.settings.clash, { rules: ['r1'] }, 'ours settings survive when no stored ancestor exists');
     assert.equal(mergedResult!.settings.otherSetting, 42);
-    assert.equal(mergedResult!.extensions.find((e) => e.id === 'com.example.ext')?.version, '1.0.0', 'explicit ours choice overrides semver max');
+    const ext = mergedResult!.extensions.find((e) => e.id === 'com.example.ext');
+    assert.equal(ext?.version, '1.0.0', 'explicit ours choice overrides semver max');
+    assert.equal(ext?.bundleHash, 'h1');
+    assert.equal(ext?.source, 'local');
     assert.deepEqual(mergedResult!.extensions.find((e) => e.id === 'com.example.caps')?.grantedCapabilities, ['model.read'], 'untouched capability conflict preserves restrictive intersection');
-    const kbMerged = makeFlavor('flv.kb', 'KB', { keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }] });
-    applyMergeChoice(
-      kbMerged,
-      { kind: 'keybinding', key: 'dock.run@Ctrl+@', ours: { command: 'dock.run', key: 'Ctrl+@', when: 'a' }, theirs: { command: 'dock.run', key: 'Ctrl+@', when: 'b' } },
-      'theirs',
-      makeFlavor('flv.t', 'T', { keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }] }),
-      kbMerged,
-      emptyAncestorFlavor(kbMerged),
-    );
-    assert.equal(kbMerged.keybindings[0]?.when, 'b', 'keybinding choice matches composite command@key literally when key contains @');
+    assert.equal(mergedResult!.keybindings.find((k) => k.command === 'dock.run' && k.key === 'Ctrl+@')?.when, 'b', 'keybinding choice matches composite command@key literally when key contains @');
   });
 
   it('marks flowLibrary slot RENDERED, stops log clear debounce race, and gates PrivacyPanel/Settings', async () => {
@@ -571,7 +569,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
   it('disables extensions:flavors across ribbon, command availability, and run handler when automate.extensions is off', () => {
     const cmd = surfaceCommand('extensions:flavors', 'ribbon');
     assert.equal(isSurfaceCommandAvailable(cmd), true);
-    const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={Profiles} />);
+    const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
     assert.ok(enabledBtn.querySelector('[data-command-id="extensions:flavors"]'));
     useViewerStore.setState({ flavorDialogRequested: false });
     cmd.run({ surface: 'ribbon' });
@@ -581,7 +579,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
     assert.equal(isSurfaceCommandAvailable(cmd), false);
     assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
-    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={Profiles} />);
+    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
     assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
     useViewerStore.setState({ flavorDialogRequested: false });
     cmd.run({ surface: 'ribbon' });
@@ -627,7 +625,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
   });
 
-  it('detects uncaptured lenses by id, drops stale overlapping PrivacyPanel refreshes, and copies source on extension merge choice', async () => {
+  it('detects uncaptured lenses by id and drops stale overlapping PrivacyPanel refreshes', async () => {
     // 1. Uncaptured lens badge compares IDs rather than raw counts.
     const host = createTestHost();
     await host.init();
@@ -684,20 +682,5 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await settle();
     assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
     cleanup();
-
-    // 3. Choosing ours/theirs on an extension_version conflict copies provenance source alongside version and hash.
-    const base = makeFlavor('flv.m', 'Merged');
-    const theirs = makeFlavor('flv.m', 'Merged', {
-      extensions: [{ id: 'com.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true }],
-    });
-    const ours = makeFlavor('flv.m', 'Merged', {
-      extensions: [{ id: 'com.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true }],
-    });
-    const merged = mergeFlavors(emptyAncestorFlavor(base), theirs, ours).merged;
-    assert.equal(merged.extensions[0].source, 'registry', 'initial merge defaults to higher semver side (theirs)');
-    applyMergeChoice(merged, { kind: 'extension_version', key: 'com.ext', ours: {}, theirs: {} }, 'ours', theirs, ours, emptyAncestorFlavor(base));
-    assert.equal(merged.extensions[0].version, '1.0.0');
-    assert.equal(merged.extensions[0].bundleHash, 'h1');
-    assert.equal(merged.extensions[0].source, 'local');
   });
 });

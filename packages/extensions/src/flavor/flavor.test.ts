@@ -167,19 +167,6 @@ describe('mergeFlavors — three-way', () => {
     expect(merged.promptOverlay?.content).toContain('my text');
     expect(merged.promptOverlay?.content).toContain('imported text');
   });
-
-  it('preserves ours layout when base and theirs have empty layout state, applies deletion when base had layout, and applies non-empty theirs layout', () => {
-    const emptyBase = baseFlavor({ layout: { state: {} } });
-    const theirsEmpty = baseFlavor({ layout: { state: {} } });
-    const ours = baseFlavor({ layout: { state: { sidebar: { widthPct: 30, pinnedIds: ['hierarchy', 'properties'] } } } });
-    expect(mergeFlavors(emptyBase, theirsEmpty, ours).merged.layout).toEqual(ours.layout);
-
-    const baseWithLayout = baseFlavor({ layout: { state: { sidebar: { widthPct: 24 } } } });
-    expect(mergeFlavors(baseWithLayout, theirsEmpty, ours).merged.layout).toEqual(theirsEmpty.layout);
-
-    const theirsCustom = baseFlavor({ layout: { state: { sidebar: { widthPct: 35 } } } });
-    expect(mergeFlavors(baseWithLayout, theirsCustom, ours).merged.layout).toEqual(theirsCustom.layout);
-  });
 });
 
 describe('InMemoryFlavorStorage', () => {

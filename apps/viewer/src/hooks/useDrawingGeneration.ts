@@ -20,7 +20,6 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   createSectionConfig,
   currentFloorBands,
-  sameMaterialCutKey,
   StoreyFloorLevels,
   type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
@@ -49,6 +48,7 @@ import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
+import { singleMaterialCutKey } from '@/lib/drawing/single-material-cut-key';
 import { isGeometryHeld } from '@/lib/pick-gating';
 import { assertInstancedReady, DrawingGeometryPendingError, drawingHasGeometry, instancedEpoch, useInstancedDrawingRevision } from '@/lib/drawing/drawing-instanced-presence';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -563,6 +563,8 @@ export function useDrawingGeneration({
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
       const planSymbols = (await import('@/lib/drawing/plan-opening-symbols')).planOpeningSymbols(config); // door swings, window frames (#12672)
+      // Walls of one plain material carry no `materialId` on their mesh: key them by the model's own association.
+      const materialKey = singleMaterialCutKey(useViewerStore.getState(), (ifcDataStore as IfcDataStore | null) ?? null);
       const result = drawingWithMaterialLayerFills(await generator.generateFromSource(
         planSymbols.tee(geometry.source(keep, { instanced: true })),
         config,
@@ -575,7 +577,7 @@ export function useDrawingGeneration({
           includeEdges: projectionOn,
           mergeLines: true,
           // An element drawn from its symbol loses its cut below, so it must not join a neighbour that would then miss the shared edge.
-          likeCuts: (polygon) => (entitiesWithSymbols.has(polygon.entityId) ? null : sameMaterialCutKey(polygon)),
+          likeCuts: (polygon) => (entitiesWithSymbols.has(polygon.entityId) ? null : materialKey(polygon)),
           outlineProvider,
           onProgress: progressCallback,
         },

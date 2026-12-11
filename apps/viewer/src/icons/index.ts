@@ -96,3 +96,17 @@ export { default as StructuralSupports } from '~icons/viewer/structural-supports
 export { default as StructuralDerive } from '~icons/viewer/structural-derive';
 
 export { default as FileCityjson } from '~icons/viewer/file-cityjson';
+export { default as Transparent } from '~icons/viewer/transparent';
+export { default as Opacity } from '~icons/viewer/opacity';
+export { default as ResetTransparency } from '~icons/viewer/reset-transparency';
+export { default as CollectionVisibility } from '~icons/viewer/collection-visibility';
+export { default as ResetColors } from '~icons/viewer/reset-colors';
+export { default as Changes } from '~icons/viewer/changes';
+export { default as IdsStudio } from '~icons/viewer/ids-studio';
+export { default as ModelTags } from '~icons/viewer/model-tags';
+export { default as OpenFederationSetup } from '~icons/viewer/open-federation-setup';
+export { default as Help } from '~icons/viewer/help';
+export { default as Learn } from '~icons/viewer/learn';
+export { default as RenderVideo } from '~icons/viewer/render-video';
+export { default as MoreFormats } from '~icons/viewer/more-formats';
+export { default as CommandPaletteIcon } from '~icons/viewer/command-palette';

@@ -91,7 +91,7 @@ export function placeSceneInstances(scene: TranslationScene, modelIndex: number)
       cpu.canonicalAnchors,
       cpu.canonicalMatrixTranslations,
     )) {
-      // A GPU-pool template keeps a 16 B stand-in; the pool re-uploads via placedTemplate.
+      // A GPU-pool template holds the shared 16 B stand-in (never written); the pool re-uploads via placedTemplate.
       if (gpu.instanceBuffer.size >= cpu.instanceData.byteLength) scene.device?.queue.writeBuffer(gpu.instanceBuffer, 0, cpu.instanceData);
       // placeInstances moved the canonical anchors the delta stream derives from.
       invalidateInstancedRteDeltas(gpu.rteDeltas);

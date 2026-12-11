@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/workers/workerScope.ts b/apps/viewer/src/workers/workerScope.ts
+--- a/apps/viewer/src/workers/workerScope.ts
++++ b/apps/viewer/src/workers/workerScope.ts
+@@ -23,5 +23,5 @@
+   }
+   if (transfer) {
+-    Reflect.apply(post, self, [message]);
++    Reflect.apply(post, self, [message, transfer]);
+   } else {
+     Reflect.apply(post, self, [message]);

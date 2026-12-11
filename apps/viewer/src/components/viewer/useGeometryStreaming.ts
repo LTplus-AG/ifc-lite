@@ -662,5 +662,3 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     geometryVersion,
   });
 }
-
-export default useGeometryStreaming;

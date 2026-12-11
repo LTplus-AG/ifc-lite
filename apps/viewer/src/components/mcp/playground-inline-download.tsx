@@ -57,7 +57,7 @@ export function InlineDownload({
               justSaved ? 'bg-white/10' : 'bg-black/10',
             )}
           >
-            {justSaved ? <Check size={14} strokeWidth={2.6} /> : <Download size={14} strokeWidth={2.4} />}
+            {justSaved ? <Check size={14} /> : <Download size={14} />}
           </span>
           <span className="flex min-w-0 flex-col leading-tight">
             <span

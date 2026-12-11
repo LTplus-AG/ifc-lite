@@ -206,10 +206,9 @@ export class InstancedSelectionMask {
     this.hoverScratch[0] = frame.hoveredId >>> 0;
     this.device.queue.writeBuffer(this.hoverBuffer, 0, this.hoverScratch);
     this.pool = frame.pool ?? null;
-    if (this.pool) { this.runs.clear(); return; }
     // Without this a template the colour pass culled this frame would read a
     // delta stream packed for an older camera (or never packed at all).
-    const templates = [...new Set([...frame.selected, ...frame.hovered])];
+    const templates = [...new Set([...frame.selected, ...frame.hovered])].filter((t) => !this.pool || t.poolGroup === undefined);
     const runs = uploadInstancedRteDeltas(this.device, templates, frame.rteCamera);
     this.runs = new Map(templates.map((t, i) => [t, runs[i]!]));
   }
@@ -228,9 +227,9 @@ export class InstancedSelectionMask {
       // The frame's cull already compacted these groups (selection bit applied).
       const groups = [...new Set(templates.map((t) => t.poolGroup).filter((g): g is number => g !== undefined && g >= 0))];
       this.pool.draw(pass, groups);
-      return;
     }
     for (const t of templates) {
+      if (this.pool && t.poolGroup !== undefined) continue;
       pass.setVertexBuffer(0, t.vertexBuffer);
       pass.setVertexBuffer(1, t.instanceBuffer);
       pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, t.rteDeltas.buffer);

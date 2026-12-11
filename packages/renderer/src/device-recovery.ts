@@ -169,7 +169,10 @@ async function recoverRendererDeviceOnce(
   }
   let prepared: ReturnType<Scene['prepareDeviceRecovery']>;
   try {
-    prepared = host.scene.prepareDeviceRecovery();
+    // Keep direct-snapshot ownership until a host rebuild takes over or the scene clears.
+    prepared = host.scene.hasDirectSnapshot()
+      ? { ok: false, reason: 'cpu-geometry-released' }
+      : host.scene.prepareDeviceRecovery();
   } catch (error) {
     console.error('[Renderer] Failed to prepare the CPU scene for device recovery:', error);
     return { ok: false, reason: 'cold-restore-failed', error };

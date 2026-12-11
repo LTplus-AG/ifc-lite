@@ -7,6 +7,8 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { SAMPLE_MODEL, seedAuthoringSample } from '@/test/authoring-sample-fixture';
+import { modelOverviewDashboard } from '@/lib/charts/presets';
 import { summarizeClashes, type Clash } from '@ifc-lite/clash';
 import { captureEvidence, evidenceJson, evidenceIsCurrent } from './evidence';
 import { stampAnalysisReport, captureAnalysisStamp } from '@/hooks/useAnalysisStaleness';
@@ -53,6 +55,27 @@ test('frozen clash evidence keeps full counts, federation keys and explicit samp
   assert.equal(evidenceIsCurrent(snapshot), true);
   useViewerStore.setState({ mutationVersion: initial.mutationVersion + 1 });
   assert.equal(evidenceIsCurrent(snapshot), false, 'model edits invalidate evidence');
+});
+
+test('#12980 a completed cache write keeps attached model evidence current', async () => {
+  await seedAuthoringSample();
+  const dashboard = modelOverviewDashboard();
+  useViewerStore.setState({ dashboards: [dashboard], activeDashboardId: dashboard.id });
+  const { updateModel } = useViewerStore.getState();
+  updateModel(SAMPLE_MODEL, { cacheState: 'writing' });
+  const snapshots = (['loadReport', 'placement', 'cost', 'charts'] as const).map(captureEvidence);
+  const writing = useViewerStore.getState().models;
+
+  updateModel(SAMPLE_MODEL, { cacheState: 'none' });
+
+  assert.notEqual(useViewerStore.getState().models, writing, 'cache bookkeeping replaces the model map');
+  for (const snapshot of snapshots) {
+    assert.equal(evidenceIsCurrent(snapshot), true, snapshot.source);
+    assert.equal(captureEvidence(snapshot.source).totalRows, snapshot.totalRows);
+  }
+
+  updateModel(SAMPLE_MODEL, { name: 'Revised architecture' });
+  for (const snapshot of snapshots) assert.equal(evidenceIsCurrent(snapshot), false, snapshot.source);
 });
 
 test('projection bounds cycles, strings, breadth and binary payloads while reporting omissions', () => {

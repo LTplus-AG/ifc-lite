@@ -182,14 +182,23 @@ describe('viewer ui-drift semantic tokens & primitives (W1-16b)', () => {
     const idsRoots = [...ui.querySelectorAll<HTMLElement>('[data-block-ids-report]')];
     const idsJoined = idsRoots.flatMap(collectClassNames).join(' ');
 
-    assert.ok(idsJoined.includes('bg-ok-solid'), '100% pass bar uses semantic bg-ok-solid');
-    assert.ok(idsJoined.includes('bg-warn-solid'), '60% pass bar uses semantic bg-warn-solid');
-    assert.ok(idsJoined.includes('bg-danger-solid'), '0% pass bar uses semantic bg-danger-solid');
-    assert.ok(idsJoined.includes('bg-warn-surface'), 'warning badge uses semantic bg-warn-surface');
-    assert.ok(idsJoined.includes('bg-border'), 'rate bar track uses semantic bg-border');
-    assert.ok(idsJoined.includes('bg-muted'), 'summary box uses semantic bg-muted');
-    assert.ok(idsJoined.includes('border-border'), 'summary box and nested rules use semantic border-border');
-    assert.ok(idsJoined.includes('border-input'), 'empty report placeholder uses semantic border-input');
+    for (const [specId, rate, expectedBand] of [
+      ['spec-ok', '100', 'bg-ok-solid'],
+      ['spec-warn', '60', 'bg-warn-solid'],
+      ['spec-bad', '0', 'bg-danger-solid'],
+    ] as const) {
+      const track = ui.querySelector<HTMLElement>(`[data-ids-report-spec="${specId}"] [data-ids-report-bar="${rate}"]`);
+      assert.ok(track, `${specId} renders rate bar for ${rate}%`);
+      assert.ok(track.className.includes('bg-border'), `${specId} rate bar track uses semantic bg-border`);
+      const fill = track.firstElementChild as HTMLElement | null;
+      assert.ok(fill, `${specId} renders rate bar fill`);
+      assert.ok(fill.className.includes(expectedBand), `${specId} (${rate}%) bar uses ${expectedBand}, got ${fill.className}`);
+      assert.equal(fill.style.width, `${rate}%`);
+    }
+    const warningBadge = ui.querySelector<HTMLElement>('[data-ids-report-spec="spec-bad"] [data-ids-report-warning]');
+    assert.ok(warningBadge?.className.includes('bg-warn-surface') && warningBadge.className.includes('text-warn'), 'warning badge uses bg-warn-surface and text-warn');
+    const summaryBox = idsRoots[0]?.querySelector<HTMLElement>('.flex.flex-wrap.rounded');
+    assert.ok(summaryBox?.className.includes('bg-muted') && summaryBox.className.includes('border-border'), 'summary box uses semantic bg-muted and border-border');
     const rowCounters = [...ui.querySelectorAll<HTMLElement>('[data-ids-report-row] > span.w-24')];
     assert.ok(rowCounters.length > 0, 'compact check secondary counters rendered');
     for (const counter of rowCounters) {
@@ -202,7 +211,7 @@ describe('viewer ui-drift semantic tokens & primitives (W1-16b)', () => {
       assert.equal(RAW_PALETTE_OR_BW_CLASS.test(row.className), false, `unexpected raw palette class on scope row: ${row.className}`);
     }
     const emptyNotice = ui.querySelector<HTMLElement>('[data-block-ids-report] .border-dashed');
-    assert.ok(emptyNotice?.className.includes('document-preview-muted'), 'empty IDS placeholder uses document-preview-muted');
+    assert.ok(emptyNotice?.className.includes('border-input') && emptyNotice.className.includes('document-preview-muted'), 'empty IDS placeholder uses border-input and document-preview-muted');
     assert.equal(RAW_PALETTE_OR_BW_CLASS.test(idsJoined), false, `unexpected raw palette/bw class in IdsReportPreview: ${idsJoined}`);
   });
 });

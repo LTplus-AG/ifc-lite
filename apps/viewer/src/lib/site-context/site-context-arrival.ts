@@ -19,6 +19,7 @@ import { useViewerStore } from '@/store';
 import { categoryStatusOf } from '@/store/slices/siteContextSlice';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { SiteContextArrival } from '@/hooks/modelLoadOptions';
+import { reconcileTerrainReplacement, watchTerrainReplacement } from './terrain-replacement';
 
 /** True when the model was adopted as the scene's model of its kind. */
 export async function adoptSiteContextModel(
@@ -43,5 +44,6 @@ export async function adoptSiteContextModel(
   const state = useViewerStore.getState();
   if (arrival) state.setSiteContextCategory(arrival.run, layer.kind, patch);
   else state.recordArrivedSiteContextCategory(layer.kind, patch);
+  if (terrain) { watchTerrainReplacement(); await reconcileTerrainReplacement(); }
   return true;
 }

@@ -23,6 +23,9 @@ import { loadSiteContext } from '@/lib/site-context/site-context-fetch';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import { loadSiteContextModel } from './siteContextLoad';
 import { expectSceneMatchesCategories } from '@/test/site-context-scene';
+import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
+import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
+import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebuild';
 
 const initial = useViewerStore.getState();
 
@@ -53,6 +56,8 @@ async function load(modelId: string, bytes: Uint8Array, options: Pick<ModelLoadO
       if (options.failFinalize) throw new Error('GPU upload failed');
       const model = { ...fixtureModel(modelId), name: 'context.glb', ifcDataStore: dataStore, geometryResult, loadedAt: Date.now() } as unknown as FederatedModel;
       useViewerStore.setState((s) => ({ models: new Map([...s.models, [modelId, model]]) }));
+      markContextGpuOwnership(budgetScene.scene, geometryResult.meshes);
+      budgetScene.scene.appendToBatches(geometryResult.meshes, budgetScene.device, budgetScene.pipeline, false);
       registered = true;
     },
     loadSibling: () => {}, onError: (_code, message) => { errors.push(message); },
@@ -78,8 +83,13 @@ class FakeWorker implements SiteContextWorkerLike {
   }
 }
 let worker: FakeWorker;
-beforeEach(() => { worker = new FakeWorker(); __setSiteContextWorkerFactoryForTest(() => worker); });
-afterEach(() => { __setSiteContextWorkerFactoryForTest(null); useViewerStore.setState(initial, true); });
+let budgetScene: ReturnType<typeof appearanceInstanceScene>;
+beforeEach(() => { budgetScene = appearanceInstanceScene([]); worker = new FakeWorker(); __setSiteContextWorkerFactoryForTest(() => worker); });
+afterEach(() => {
+  __setSiteContextWorkerFactoryForTest(null);
+  useViewerStore.setState(initial, true);
+  clearSceneSupersedingReplays(budgetScene.scene);
+});
 
 let next = 0;
 /** The panel: the real fetch orchestrator, its addModel the real shared loader. */

@@ -7,11 +7,15 @@ import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { ImportWriter } from './imported-wire.js';
 
 /** Snapshot ordered source edges. This enumerates source, never geometry work. */
-export function sourceGraph(composed: Map<string, ComposedNode>) {
+export function sourceGraph(
+  composed: Map<string, ComposedNode>,
+  edges?: ReadonlyMap<ComposedNode, ReadonlyMap<string, ComposedNode>>,
+) {
   const nodes = [...composed.values()];
   const indices = new Map(nodes.map((node, index) => [node, index]));
   for (let index = 0; index < nodes.length; index++) {
-    for (const child of nodes[index].children.values()) {
+    const node = nodes[index];
+    for (const child of (edges?.get(node) ?? node.children).values()) {
       if (!indices.has(child)) { indices.set(child, nodes.length); nodes.push(child); }
     }
   }
@@ -19,7 +23,9 @@ export function sourceGraph(composed: Map<string, ComposedNode>) {
 }
 
 /** Only called when Rust requests this reached node's original attributes. */
-export function writeNodeSource(writer: ImportWriter, node: ComposedNode, pathToId: Map<string, number>): void {
+export function writeNodeSource(
+  writer: ImportWriter, node: ComposedNode, pathToId: Map<string, number>, hasEvaluatedMesh = false,
+): void {
   const customData = node.attributes.get('customdata') as { originalStepInstance?: unknown } | undefined;
   const original = customData?.originalStepInstance;
   const visibility = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;
@@ -32,7 +38,7 @@ export function writeNodeSource(writer: ImportWriter, node: ComposedNode, pathTo
   if (diffuse) writer.values([diffuse[0], diffuse[1], diffuse[2]]);
   writer.f64(opacity ?? 1).u32(matrix ? 1 : 0);
   if (matrix) writer.matrix(matrix);
-  writer.u32(node.attributes.get(ATTR.MESH) ? 1 : 0);
+  writer.u32(hasEvaluatedMesh || node.attributes.get(ATTR.MESH) ? 1 : 0);
   writer.u32([...POINTCLOUD_ATTR_KEYS].some(key => node.attributes.has(key)) ? 1 : 0);
 }
 

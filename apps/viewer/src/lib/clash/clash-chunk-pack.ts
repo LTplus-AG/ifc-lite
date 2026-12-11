@@ -152,31 +152,22 @@ export async function partitionPageIntoChunks(
     const o = pairs[k * 2] * 6;
     const x0 = aabbs[o], y0 = aabbs[o + 1], z0 = aabbs[o + 2], x1 = aabbs[o + 3], y1 = aabbs[o + 4], z1 = aabbs[o + 5];
     if (Number.isFinite(x0) && Number.isFinite(x1) && Number.isFinite(y0) && Number.isFinite(z0)) {
-      if (x0 < minX) minX = x0;
-      if (y0 < minY) minY = y0;
-      if (z0 < minZ) minZ = z0;
-      extentSum += Math.max(x1 - x0, y1 - y0, z1 - z0);
-      extentCount += 1;
+      if (x0 < minX) minX = x0; if (y0 < minY) minY = y0; if (z0 < minZ) minZ = z0;
+      extentSum += Math.max(x1 - x0, y1 - y0, z1 - z0); extentCount += 1;
     }
   }
-  const cellSize = extentCount > 0 ? Math.min(64, Math.max(2, (extentSum / extentCount) * 1.5)) : 8;
-  const invCell = 1 / cellSize;
+  const invCell = 1 / (extentCount > 0 ? Math.min(64, Math.max(2, (extentSum / extentCount) * 1.5)) : 8);
   const baseX = Number.isFinite(minX) ? minX : 0, baseY = Number.isFinite(minY) ? minY : 0, baseZ = Number.isFinite(minZ) ? minZ : 0;
 
   for (let k = 0; k < pairCount; k += 1) {
     if ((k & 1023) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const a = pairs[k * 2], b = pairs[k * 2 + 1];
-    if (
-      excludeEnabled &&
-      exclusions.isExcluded(
-        catalog.modelIds[catalog.modelIdx[a]], catalog.keys[a], catalog.localRefs[a],
-        catalog.modelIds[catalog.modelIdx[b]], catalog.keys[b], catalog.localRefs[b],
-      )
-    ) {
+    if (excludeEnabled && exclusions.isExcluded(
+      catalog.modelIds[catalog.modelIdx[a]], catalog.keys[a], catalog.localRefs[a],
+      catalog.modelIds[catalog.modelIdx[b]], catalog.keys[b], catalog.localRefs[b],
+    )) {
       if (exactPairPassesGate(catalog, a, b, isSelfRule, margin, exactBoxCache)) excludedExactExamined += 1;
       continue;
     }
@@ -185,50 +176,36 @@ export async function partitionPageIntoChunks(
     const cy = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 1] + aabbs[oa + 4]) * 0.5 - baseY) * invCell) || 0));
     const cz = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 2] + aabbs[oa + 5]) * 0.5 - baseZ) * invCell) || 0));
     fA[fCount] = a; fB[fCount] = b; fOrd[fCount] = k;
-    fLo[fCount] = lo; fHi[fCount] = hi; fCell[fCount] = (cz << 20) | (cy << 10) | cx;
-    fCount += 1;
+    fLo[fCount] = lo; fHi[fCount] = hi; fCell[fCount] = (cz << 20) | (cy << 10) | cx; fCount += 1;
   }
 
   if (performance.now() - sliceStart >= PACK_SLICE_MS) {
-    await yieldSlice();
-    if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-    sliceStart = performance.now();
+    await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
   }
   const order = new Uint32Array(fCount);
   for (let i = 0; i < fCount; i += 1) order[i] = i;
   order.sort((x, y) => (fCell[x] - fCell[y]) || (fLo[x] - fLo[y]) || (fHi[x] - fHi[y]));
 
   const chunks: ChunkSpec[] = [];
-  let curA: number[] = [], curB: number[] = [], curOrd: number[] = [];
-  let seenFlat = new Set<number>();
+  let curA: number[] = [], curB: number[] = [], curOrd: number[] = [], seenFlat = new Set<number>();
   let curFlatBytes = 0, curMaxPairBytes = 0;
-
   const flush = () => {
     if (curA.length === 0) return;
-    chunks.push({
-      pairsA: curA, pairsB: curB, origIdxs: curOrd,
-      estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + curFlatBytes + curMaxPairBytes, oversized: false,
-    });
+    chunks.push({ pairsA: curA, pairsB: curB, origIdxs: curOrd, estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + curFlatBytes + curMaxPairBytes, oversized: false });
     curA = []; curB = []; curOrd = []; seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0;
   };
 
   for (let i = 0; i < fCount; i += 1) {
     if ((i & 2047) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
-    const idx = order[i], ia = fA[idx], ib = fB[idx], iOrd = fOrd[idx];
-    const pairBytes = estimatePairBytes(catalog, ia, ib);
+    const idx = order[i], ia = fA[idx], ib = fB[idx], iOrd = fOrd[idx], pairBytes = estimatePairBytes(catalog, ia, ib);
     if (pairBytes > MAX_SINGLE_PAIR_BYTES) {
       throw new Error(`Element pair exceeds the ${Math.round(MAX_SINGLE_PAIR_BYTES / (1024 * 1024))} MiB single-pair memory budget (${Math.round(pairBytes / (1024 * 1024))} MiB estimated).`);
     }
     if (pairBytes > OVERSIZED_PAIR_THRESHOLD_BYTES) {
-      flush();
-      chunks.push({ pairsA: [ia], pairsB: [ib], origIdxs: [iOrd], estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + pairBytes, oversized: true });
-      continue;
+      flush(); chunks.push({ pairsA: [ia], pairsB: [ib], origIdxs: [iOrd], estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + pairBytes, oversized: true }); continue;
     }
-
     let addedFlat = 0;
     if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) addedFlat += catalog.approxTris[ia] * 48;
     if (catalog.kind[ib] === 0 && !seenFlat.has(ib) && ib !== ia) addedFlat += catalog.approxTris[ib] * 48;

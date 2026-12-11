@@ -8,7 +8,7 @@
  */
 
 import {
-  clashMemberSet, inClashSet, inferClashSeverity,
+  clashMemberSet, inClashSet, inferClashSeverity, NonFiniteToleranceError,
   type Clash, type ClashDistanceKind, type ClashElementRef, type ClashRule, type ClashStatus,
 } from '@ifc-lite/clash';
 import {
@@ -34,6 +34,17 @@ function mostSevere(candStatus: ClashStatus, candDist: number, cur: Clash): bool
   const rank: Record<ClashStatus, number> = { hard: 0, clearance: 0, touch: 1 };
   const diff = rank[candStatus] - rank[cur.status];
   return diff !== 0 ? diff < 0 : candDist < cur.distance;
+}
+
+/** Validate finite rule tolerance and clearance before skipping empty rule groups. */
+export function resolveRuleThresholds(
+  rule: ClashRule, fallbackTolerance: number,
+): { ruleTolerance: number; isClearance: boolean; clearance: number; margin: number } {
+  const ruleTolerance = rule.tolerance ?? fallbackTolerance;
+  if (!Number.isFinite(ruleTolerance)) throw new NonFiniteToleranceError(`rule "${rule.id}".tolerance`, ruleTolerance);
+  const isClearance = rule.mode === 'clearance', clearance = rule.clearance ?? 0;
+  if (isClearance && !Number.isFinite(clearance)) throw new NonFiniteToleranceError(`rule "${rule.id}".clearance`, clearance);
+  return { ruleTolerance, isClearance, clearance, margin: Math.max(ruleTolerance, isClearance ? clearance : 0) };
 }
 
 export function withoutMembership(rule: ClashRule): ClashRule {
@@ -83,11 +94,8 @@ export async function reducePageFindings(
     }
     const f = pageFindings[i];
     const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
-    let dedupKey: string | number = id;
-    if (useNumericKey) {
-      const lo = f.a < f.b ? f.a : f.b, hi = f.a < f.b ? f.b : f.a;
-      dedupKey = ruleStride + lo * count + hi;
-    }
+    const lo = f.a < f.b ? f.a : f.b, hi = f.a < f.b ? f.b : f.a;
+    const dedupKey: string | number = useNumericKey ? ruleStride + lo * count + hi : `${id}\0${lo}\0${hi}`;
     const existing = seen.get(dedupKey);
     if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
     const refA = getRef(f.a), refB = getRef(f.b);
@@ -110,6 +118,7 @@ export async function resolveCatalogRuleGroups(
   catalog: ClashCatalog,
   rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<{ model: string; key: string; ref: number; tag: string }>) => ClashRule[]),
   signal?: AbortSignal,
+  fallbackTolerance?: number,
 ): Promise<{ rules: ClashRule[]; ruleGroups: ResolvedRuleGroup[] }> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   let rules: ClashRule[];
@@ -130,6 +139,7 @@ export async function resolveCatalogRuleGroups(
   const ruleGroups: ResolvedRuleGroup[] = [];
   const cursor = { model: '', key: '', ref: 0, tag: '' };
   for (const rule of rules) {
+    if (fallbackTolerance !== undefined) resolveRuleThresholds(rule, fallbackTolerance);
     const membersA = clashMemberSet(rule.membersA), membersB = clashMemberSet(rule.membersB);
     const gA: number[] = [], gB: number[] | null = rule.b !== undefined || rule.membersB !== undefined ? [] : null;
     let sliceStart = performance.now();

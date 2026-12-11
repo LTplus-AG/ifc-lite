@@ -5,14 +5,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
-import {
-  ChunkBufferPool,
-  MAX_POOLED_BUFFER_BYTES,
-  packChunkBuffers,
-  type ChunkSpec,
-} from './clash-chunk-pack';
+import { NonFiniteToleranceError, type Clash } from '@ifc-lite/clash';
+import { ChunkBufferPool, MAX_POOLED_BUFFER_BYTES, packChunkBuffers, type ChunkSpec } from './clash-chunk-pack';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import type { ClashCatalog } from './clash-catalog-geom';
+import { catalogPairKeysUnique, reducePageFindings, resolveCatalogRuleGroups } from './clash-page-reduce';
 import { ClashWorkerPool, pickClashWorkerCount, POOL_BUDGET_BYTES, schedulePageChunks } from './clash-worker-pool';
 
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
@@ -149,5 +146,30 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
       /worker boom/,
     );
     assert.equal(packAborted, true);
+
+    // Non-finite clearance rejects even when no elements match, and non-unique pair keys preserve distinct catalog elements.
+    const dupCat: ClashCatalog = {
+      count: 3, modelIds: ['m0'], modelNames: ['m0'], modelIdx: new Uint16Array([0, 0, 0]),
+      keys: ['DUP', 'DUP', 'C'], refs: new Int32Array([1, 2, 3]), localRefs: new Int32Array([1, 2, 3]),
+      tags: ['IfcWall', 'IfcWall', 'IfcBeam'], names: [undefined, undefined, undefined], objectIds: new Uint32Array([0, 1, 2]),
+      aabbs: new Float64Array(18), aabbIsExact: new Uint8Array([1, 1, 1]), approxTris: new Uint32Array([1, 1, 1]),
+      kind: new Uint8Array([0, 0, 0]), flatParts: [undefined, undefined, undefined], instSlotOfElem: new Int32Array([-1, -1, -1]),
+      instProtoIds: new Uint32Array(0), instMat3: new Float32Array(0), instOrigins: new Float64Array(0),
+      prototypes: [], exclusions: new CompactStepExclusions(), federationIdentity: new Map(), ambiguousModelKeys: new Set(),
+    };
+    await assert.rejects(
+      () => resolveCatalogRuleGroups(dupCat, [{ id: 'r-clr', name: 'clr', a: 'IfcPipe', mode: 'clearance', clearance: Number.NaN }], undefined, 0.01),
+      NonFiniteToleranceError,
+    );
+    assert.equal(await catalogPairKeysUnique(dupCat), false);
+    const clashes: Clash[] = [], seen = new Map<string | number, number>();
+    const pt: [number, number, number] = [0, 0, 0], bounds = { min: pt, max: pt };
+    await reducePageFindings(dupCat, { id: 'r1', name: 'r1', mode: 'hard', a: 'IfcWall', b: 'IfcBeam' }, [
+      { origIdx: 0, a: 0, b: 2, status: 'touch', distance: 0, distanceKind: 'mesh', depthFloor: undefined, point: pt, bounds },
+      { origIdx: 1, a: 1, b: 2, status: 'hard', distance: -0.2, distanceKind: 'mesh', depthFloor: 0.2, point: pt, bounds },
+      { origIdx: 2, a: 0, b: 2, status: 'hard', distance: -0.5, distanceKind: 'mesh', depthFloor: 0.5, point: pt, bounds },
+    ], [], seen, false, 0, clashes);
+    assert.equal(clashes.length, 2);
+    assert.deepEqual(clashes.map((c) => [c.a.ref, c.b.ref, c.status]), [[1, 3, 'hard'], [2, 3, 'hard']]);
   });
 });

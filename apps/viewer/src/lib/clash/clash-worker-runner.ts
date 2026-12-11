@@ -17,7 +17,7 @@ import {
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import { createCompactRuleCoverage, type SharedCoverageTable } from './clash-catalog-geom';
 import { ChunkBufferPool, packChunkBuffers, packPrototypes, partitionPageIntoChunks, type ChunkBufferPools } from './clash-chunk-pack';
-import { catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, withoutMembership, type RawFinding } from './clash-page-reduce';
+import { catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, resolveRuleThresholds, withoutMembership, type RawFinding } from './clash-page-reduce';
 import { ClashWorkerPool, pickClashWorkerCount, prototypeTableBytes, schedulePageChunks, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
@@ -59,7 +59,7 @@ export async function runClashWithWorkers(opts: {
   if (catalog.count === 0) return null;
 
   const tRulesStart = performance.now();
-  const { rules, ruleGroups } = await resolveCatalogRuleGroups(catalog, rulesOrBuild, signal);
+  const { rules, ruleGroups } = await resolveCatalogRuleGroups(catalog, rulesOrBuild, signal, tolerance);
   const useNumericDedup = rules.length <= 64
     && new Set(rules.map((r) => r.id)).size === rules.length
     && await catalogPairKeysUnique(catalog, signal);
@@ -93,9 +93,7 @@ export async function runClashWithWorkers(opts: {
     for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
       const rule = rules[ruleIdx];
-      const ruleTolerance = rule.tolerance ?? tolerance;
-      if (!Number.isFinite(ruleTolerance)) throw new NonFiniteToleranceError(`rule "${rule.id}".tolerance`, ruleTolerance);
-
+      const { ruleTolerance, isClearance, clearance, margin } = resolveRuleThresholds(rule, tolerance);
       const { groupA, groupB, fromA, fromB } = ruleGroups[ruleIdx];
       const coverageEntry = createCompactRuleCoverage(rule.id, sharedTable, groupA, groupB, fromA, fromB, 0);
       ruleCoverage.push(coverageEntry);
@@ -103,13 +101,7 @@ export async function runClashWithWorkers(opts: {
       if (signal?.aborted || pool.isDisposed()) throw new DOMException('Clash run aborted', 'AbortError');
       if (groupA.length === 0 || (groupB && groupB.length === 0)) continue;
 
-      const isClearance = rule.mode === 'clearance';
-      const clearance = rule.clearance ?? 0;
-      if (isClearance && !Number.isFinite(clearance)) throw new NonFiniteToleranceError(`rule "${rule.id}".clearance`, clearance);
-      const mode = isClearance ? 1 : 0;
-      const reportTouch = rule.reportTouch ?? false;
-      const margin = Math.max(ruleTolerance, isClearance ? clearance : 0);
-      const isSelfRule = groupB === null;
+      const mode = isClearance ? 1 : 0, reportTouch = rule.reportTouch ?? false, isSelfRule = groupB === null;
       const maxPairsU32 = remainingGlobal === Infinity
         ? U32_MAX
         : Number.isFinite(remainingGlobal) ? Math.min(U32_MAX - 1, Math.max(0, Math.floor(remainingGlobal))) : 0;

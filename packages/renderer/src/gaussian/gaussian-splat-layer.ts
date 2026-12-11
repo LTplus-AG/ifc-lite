@@ -26,6 +26,7 @@ import type { RelativeToEyeFrame } from '../relative-to-eye.js';
 /** What the layer reads from its Renderer; nothing here is owned by the layer. */
 export interface GaussianLayerHost {
   lifetime(): { ready: boolean; lost: boolean; disposed: boolean; generation: number };
+  rasterHdr?(): boolean;
   device(): GPUDevice | null;
   adapter(): GPUAdapter | null;
   modelTranslation(modelIndex: number): readonly [number, number, number] | undefined;
@@ -39,8 +40,6 @@ export interface GaussianFrameInput extends Omit<GaussianEncodeTarget, 'depthFor
   readonly frame: RelativeToEyeFrame;
   readonly clip: PickClipState | null;
 }
-
-
 export class GaussianSplatLayer implements GaussianSplatApi {
   private readonly records = new Map<GaussianSplatHandle, AssetRecord>();
   private packed: PackedScene | null = null;
@@ -76,6 +75,7 @@ export class GaussianSplatLayer implements GaussianSplatApi {
     }
     const life = this.host.lifetime();
     assertUsableLifetime(life);
+    if (this.host.rasterHdr?.()) throw new GaussianSplatError('upstream-capability-missing', 'Gaussian splats require SDR raster rendering.');
     if (!Number.isSafeInteger(input.modelIndex) || input.modelIndex < 0) throw new GaussianSplatError('invalid-placement', 'modelIndex must be a non-negative integer.');
     const checkpoint = this.checkpoint(this.epoch, life.generation, options.signal); // before any await: a clear meanwhile aborts
     const rows = gaussianAssetRows(input);

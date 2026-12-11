@@ -19,7 +19,7 @@
  */
 
 import type {
-  Point3D, Point2D, Placement3D, RectangularOpening, ElementAttributes, ProfileDef, GenericElementParams, AxisElementParams,
+  Point3D, Point2D, Placement3D, ProfileDef, GenericElementParams, AxisElementParams,
   WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams, WallDoorParams, WallWindowParams,
   DoorParams, WindowParams, RampParams, RailingParams, PlateParams, MemberParams, FootingParams, PileParams, SpaceParams,
   CurtainWallParams, FurnishingParams, ProxyParams, ProjectParams, StoreyParams, PropertySetDef, QuantitySetDef, MaterialDef,
@@ -31,7 +31,7 @@ import type {
   CostValueParams, SIUnitParams,
 } from './types-cost.js';
 import { esc, stepLine, num, vecLen, vecNorm, vecCross, optStr, optEnum,
-  assertPositiveFinite, assertFinitePoint3, completePlacementAxes } from './ifc-creator-math.js';
+  assertPositiveFinite, assertFinitePoint3 } from './ifc-creator-math.js';
 import { classificationToken, genericProductTail } from './ifc-creator-predefined-type.js';
 import { emitWorkCalendar, emitTaskTime, workControlAttrs, ifc2x3Unsupported } from './ifc-creator-scheduling.js';
 import {
@@ -42,8 +42,29 @@ import {
 import { emitElementQuantity, emitPropertySet, type DefinitionContext } from './ifc-creator-definitions.js';
 import { createTerrainWriter, type TerrainContext, type TerrainWriter } from './ifc-creator-terrain.js';
 import { emitRelFillsElement, emitSpatialRelationships, spaceIdsOf } from './ifc-creator-relationships.js';
-import { emitDefaultStyle, emitStyledItems } from './ifc-creator-styles.js';
+import { emitStyledItems } from './ifc-creator-styles.js';
 import { buildStepHeader } from './ifc-creator-header.js';
+import {
+  type ElementEmitterContext, type GeometryContext, computeRefDirection,
+  emitArbitraryProfile, emitAxis2Placement3D, emitCShapeProfile, emitCartesianPoint,
+  emitCircleHollowProfile, emitCircleProfile, emitDirection,
+  emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile, emitLocalPlacement,
+  emitProductDefinitionShape, emitProfileDef, emitRectangleHollowProfile,
+  emitRectangleProfile, emitShapeRepresentation, emitTShapeProfile, emitUShapeProfile,
+} from './ifc-creator-geometry.js';
+import {
+  assignElementMaterial, emitMaterialAssociations, emitPreamble, type MaterialContext,
+} from './ifc-creator-preamble.js';
+import {
+  emitDoor, emitRailing, emitRamp, emitSlabOpening, emitWallDoor,
+  emitWallOpening, emitWallWindow, emitWindow,
+} from './ifc-creator-openings.js';
+import {
+  type CircularColumnParams, type HollowCircularColumnParams, type IShapeBeamParams,
+  type LShapeMemberParams, type RectangleHollowBeamParams, type TShapeMemberParams,
+  type UShapeMemberParams, emitCircularColumn, emitHollowCircularColumn, emitIShapeBeam,
+  emitLShapeMember, emitRectangleHollowBeam, emitTShapeMember, emitUShapeMember,
+} from './ifc-creator-profiles.js';
 import { generateIfcGuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import { fileSchemaIdentifier } from '@ifc-lite/data';
 
@@ -90,11 +111,8 @@ export class IfcCreator {
   private contextId = 0;
   private subContextBody = 0;
   private subContextAxis = 0;
-  private originId = 0;
   private dirZ = 0;
-  private dirX = 0;
   private worldPlacementId = 0;
-  private unitAssignmentId = 0;
 
   // Products contained directly in the site rather than a storey: terrain and
   // survey annotations have no storey, and inventing one would put them on a
@@ -282,7 +300,7 @@ export class IfcCreator {
     // Add openings
     if (params.Openings) {
       for (const opening of params.Openings) {
-        this.addWallOpening(wallId, placementId, opening, params.Thickness);
+        emitWallOpening(this.elementContext(), wallId, placementId, opening, params.Thickness);
       }
     }
 
@@ -332,7 +350,7 @@ export class IfcCreator {
 
     if (params.Openings) {
       for (const opening of params.Openings) {
-        this.addSlabOpening(slabId, placementId, opening, params.Thickness);
+        emitSlabOpening(this.elementContext(), slabId, placementId, opening, params.Thickness);
       }
     }
 
@@ -636,274 +654,13 @@ export class IfcCreator {
     return roofId;
   }
 
-  /**
-   * Create a door hosted in a wall opening and aligned to the host wall.
-   * Position is wall-local: [distance_along_wall, 0, base_height].
-   */
-  addIfcWallDoor(wallId: number, params: WallDoorParams): number {
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcWallDoor');
-    const { storeyId, placementId, wallThickness } = this.getHostedWallInfo(wallId);
-    const thickness = params.Thickness ?? wallThickness;
-    assertPositiveFinite({ Thickness: thickness }, 'addIfcWallDoor');
-
-    const openingId = this.addWallOpening(wallId, placementId, {
-      Name: params.Name ? `${params.Name} Opening` : 'Door Opening',
-      Width: params.Width,
-      Height: params.Height,
-      Position: params.Position,
-    }, wallThickness);
-
-    const doorPlacementId = this.addHostedWallFillPlacement(placementId, params.Position, wallThickness);
-    const profileId = this.addRectangleProfile(params.Width, params.Height, [0, params.Height / 2]);
-    const solidId = this.addExtrudedAreaSolid(profileId, thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const doorId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Door';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-    const opType = params.OperationType ?? 'SINGLE_SWING_LEFT';
-    const predType = params.PredefinedType ?? 'NOTDEFINED';
-
-    this.line(doorId, 'IFCDOOR',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${doorPlacementId},#${prodShapeId},${tag},${num(params.Height)},${num(params.Width)}${this.ifc4Only(`.${predType}.,.${opType}.,$`)}`);
-
-    this.addIfcRelFillsElement(openingId, doorId);
-    this.elementSolids.set(doorId, [solidId]);
-    this.trackElement(storeyId, doorId);
-    this.entities.push({ expressId: doorId, type: 'IfcDoor', Name: name });
-    return doorId;
-  }
-
-  /**
-   * Create a window hosted in a wall opening and aligned to the host wall.
-   * Position is wall-local: [distance_along_wall, 0, sill_height].
-   */
-  addIfcWallWindow(wallId: number, params: WallWindowParams): number {
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcWallWindow');
-    const { storeyId, placementId, wallThickness } = this.getHostedWallInfo(wallId);
-    const thickness = params.Thickness ?? wallThickness;
-    assertPositiveFinite({ Thickness: thickness }, 'addIfcWallWindow');
-
-    const openingId = this.addWallOpening(wallId, placementId, {
-      Name: params.Name ? `${params.Name} Opening` : 'Window Opening',
-      Width: params.Width,
-      Height: params.Height,
-      Position: params.Position,
-    }, wallThickness);
-
-    const windowPlacementId = this.addHostedWallFillPlacement(placementId, params.Position, wallThickness);
-    const profileId = this.addRectangleProfile(params.Width, params.Height, [0, params.Height / 2]);
-    const solidId = this.addExtrudedAreaSolid(profileId, thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const windowId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Window';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-    const partType = params.PartitioningType ?? 'SINGLE_PANEL';
-
-    this.line(windowId, 'IFCWINDOW',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${windowPlacementId},#${prodShapeId},${tag},${num(params.Height)},${num(params.Width)}${this.ifc4Only(`.NOTDEFINED.,.${partType}.,$`)}`);
-
-    this.addIfcRelFillsElement(openingId, windowId);
-    this.elementSolids.set(windowId, [solidId]);
-    this.trackElement(storeyId, windowId);
-    this.entities.push({ expressId: windowId, type: 'IfcWindow', Name: name });
-    return windowId;
-  }
-
-  /**
-   * Create a door element. Width × Height × Thickness panel.
-   */
-  addIfcDoor(storeyId: number, params: DoorParams): number {
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcDoor');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const thickness = params.Thickness ?? 0.05;
-    assertPositiveFinite({ Thickness: thickness }, 'addIfcDoor');
-    const profileId = this.addRectangleProfile(params.Width, thickness);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const doorId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Door';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-    const opType = params.OperationType ?? 'SINGLE_SWING_LEFT';
-    const predType = params.PredefinedType ?? 'NOTDEFINED';
-
-    this.line(doorId, 'IFCDOOR',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},${num(params.Height)},${num(params.Width)}${this.ifc4Only(`.${predType}.,.${opType}.,$`)}`);
-
-    this.elementSolids.set(doorId, [solidId]);
-    this.trackElement(storeyId, doorId);
-    this.entities.push({ expressId: doorId, type: 'IfcDoor', Name: name });
-    return doorId;
-  }
-
-  /**
-   * Create a window element. Width × Height × Thickness frame.
-   */
-  addIfcWindow(storeyId: number, params: WindowParams): number {
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcWindow');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const thickness = params.Thickness ?? 0.05;
-    assertPositiveFinite({ Thickness: thickness }, 'addIfcWindow');
-    const profileId = this.addRectangleProfile(params.Width, thickness);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const windowId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Window';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-    const partType = params.PartitioningType ?? 'SINGLE_PANEL';
-
-    this.line(windowId, 'IFCWINDOW',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},${num(params.Height)},${num(params.Width)}${this.ifc4Only(`.NOTDEFINED.,.${partType}.,$`)}`);
-
-    this.elementSolids.set(windowId, [solidId]);
-    this.trackElement(storeyId, windowId);
-    this.entities.push({ expressId: windowId, type: 'IfcWindow', Name: name });
-    return windowId;
-  }
-
-  /**
-   * Create a ramp. Position is the low end.
-   * Width along +Y, Length along +X, Rise optionally inclines the ramp.
-   */
-  addIfcRamp(storeyId: number, params: RampParams): number {
-    assertPositiveFinite({ Width: params.Width, Length: params.Length, Thickness: params.Thickness }, 'addIfcRamp');
-    const rise = params.Rise ?? 0;
-    if (!Number.isFinite(rise)) throw new Error('addIfcRamp: Rise must be a finite number');
-    let axis: Point3D = [0, 0, 1];
-    let refDir: Point3D = [1, 0, 0];
-    if (rise > 0) {
-      const slopeAngle = Math.atan2(rise, params.Length);
-      axis = [Math.sin(slopeAngle), 0, Math.cos(slopeAngle)];
-      refDir = [Math.cos(slopeAngle), 0, -Math.sin(slopeAngle)];
-    }
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-      Axis: axis,
-      RefDirection: refDir,
-    });
-
-    const profileId = this.addRectangleProfile(
-      params.Length, params.Width,
-      [params.Length / 2, params.Width / 2],
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const rampId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Ramp';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(rampId, 'IFCRAMP',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.STRAIGHT_RUN_RAMP.`);
-
-    this.elementSolids.set(rampId, [solidId]);
-    this.trackElement(storeyId, rampId);
-    this.entities.push({ expressId: rampId, type: 'IfcRamp', Name: name });
-    return rampId;
-  }
-
-  /**
-   * Create a railing from Start to End with given Height.
-   */
-  addIfcRailing(storeyId: number, params: RailingParams): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcRailing');
-    assertPositiveFinite({ Height: params.Height }, 'addIfcRailing');
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const railLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    // Use identity orientation so posts can extrude vertically along world Z
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-    });
-
-    const railWidth = params.Width ?? 0.05;
-    assertPositiveFinite({ Width: railWidth }, 'addIfcRailing');
-
-    // Rail solid — extrude along the rail direction (dir) at rail Height
-    const railProfileId = this.addRectangleProfile(railWidth, railWidth);
-    const railOriginId = this.addCartesianPoint([0, 0, params.Height]);
-    const railAxisId = this.addDirection(dir);
-    const railRefId = this.addDirection(this.computeRefDirection(dir));
-    const railAxis2Id = this.addAxis2Placement3D(railOriginId, railAxisId, railRefId);
-    const railSolidId = this.id();
-    this.line(railSolidId, 'IFCEXTRUDEDAREASOLID',
-      `#${railProfileId},#${railAxis2Id},#${this.dirZ},${num(railLen)}`);
-
-    const solids: number[] = [railSolidId];
-
-    // Vertical posts at start and end
-    const postProfile = this.addRectangleProfile(railWidth, railWidth);
-
-    // Start post — at origin, extrude up
-    const startPostOriginId = this.addCartesianPoint([0, 0, 0]);
-    const startPostAxis2Id = this.addAxis2Placement3D(startPostOriginId);
-    const startPostId = this.id();
-    this.line(startPostId, 'IFCEXTRUDEDAREASOLID',
-      `#${postProfile},#${startPostAxis2Id},#${this.dirZ},${num(params.Height)}`);
-    solids.push(startPostId);
-
-    // End post — at the end of the rail, extrude up
-    const endPostOriginId = this.addCartesianPoint([
-      dx, dy, dz,
-    ]);
-    const endPostAxis2Id = this.addAxis2Placement3D(endPostOriginId);
-    const endPostProfile = this.addRectangleProfile(railWidth, railWidth);
-    const endPostId = this.id();
-    this.line(endPostId, 'IFCEXTRUDEDAREASOLID',
-      `#${endPostProfile},#${endPostAxis2Id},#${this.dirZ},${num(params.Height)}`);
-    solids.push(endPostId);
-
-    const shapeId = this.addShapeRepresentation('Body', solids);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const railingId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Railing';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(railingId, 'IFCRAILING',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.HANDRAIL.`);
-
-    this.elementSolids.set(railingId, solids);
-    this.trackElement(storeyId, railingId);
-    this.entities.push({ expressId: railingId, type: 'IfcRailing', Name: name });
-    return railingId;
-  }
+  // --- Openings, Doors, Windows, Ramps & Railings ---
+  addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(this.elementContext(), wallId, params); }
+  addIfcWallWindow(wallId: number, params: WallWindowParams): number { return emitWallWindow(this.elementContext(), wallId, params); }
+  addIfcDoor(storeyId: number, params: DoorParams): number { return emitDoor(this.elementContext(), storeyId, params); }
+  addIfcWindow(storeyId: number, params: WindowParams): number { return emitWindow(this.elementContext(), storeyId, params); }
+  addIfcRamp(storeyId: number, params: RampParams): number { return emitRamp(this.elementContext(), storeyId, params); }
+  addIfcRailing(storeyId: number, params: RailingParams): number { return emitRailing(this.elementContext(), storeyId, params); }
 
   /**
    * Create a plate (thin flat element, e.g. steel plate).
@@ -1207,350 +964,14 @@ export class IfcCreator {
   // Public API — Advanced Geometry (Circle, I-Shape, L-Shape, T-Shape, U-Shape, C-Shape profiles)
   // ============================================================================
 
-  /**
-   * Create a column with circular cross-section.
-   */
-  addIfcCircularColumn(storeyId: number, params: {
-    Position: Point3D;
-    Radius: number;
-    Height: number;
-  } & ElementAttributes): number {
-    assertPositiveFinite({ Radius: params.Radius, Height: params.Height }, 'addIfcCircularColumn');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const profileId = this.addCircleProfile(params.Radius);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const colId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Column';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(colId, 'IFCCOLUMN',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.COLUMN.')}`);
-
-    this.elementSolids.set(colId, [solidId]);
-    this.trackElement(storeyId, colId);
-    this.entities.push({ expressId: colId, type: 'IfcColumn', Name: name });
-    return colId;
-  }
-
-  /**
-   * Create a beam with I-shape (wide-flange/H-shape) cross-section.
-   */
-  addIfcIShapeBeam(storeyId: number, params: {
-    Start: Point3D;
-    End: Point3D;
-    OverallWidth: number;
-    OverallDepth: number;
-    WebThickness: number;
-    FlangeThickness: number;
-    FilletRadius?: number;
-  } & ElementAttributes): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcIShapeBeam');
-    assertPositiveFinite({
-      OverallWidth: params.OverallWidth, OverallDepth: params.OverallDepth,
-      WebThickness: params.WebThickness, FlangeThickness: params.FlangeThickness,
-    }, 'addIfcIShapeBeam');
-    if (params.FilletRadius !== undefined) {
-      assertPositiveFinite({ FilletRadius: params.FilletRadius }, 'addIfcIShapeBeam');
-    }
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const beamLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    const profileId = this.addIShapeProfile(
-      params.OverallWidth, params.OverallDepth,
-      params.WebThickness, params.FlangeThickness,
-      params.FilletRadius,
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, beamLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const beamId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Beam';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(beamId, 'IFCBEAM',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.BEAM.')}`);
-
-    this.elementSolids.set(beamId, [solidId]);
-    this.trackElement(storeyId, beamId);
-    this.entities.push({ expressId: beamId, type: 'IfcBeam', Name: name });
-    return beamId;
-  }
-
-  /**
-   * Create a member with L-shape (angle) cross-section.
-   */
-  addIfcLShapeMember(storeyId: number, params: {
-    Start: Point3D;
-    End: Point3D;
-    Depth: number;
-    Width: number;
-    Thickness: number;
-    FilletRadius?: number;
-  } & ElementAttributes): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcLShapeMember');
-    assertPositiveFinite({ Depth: params.Depth, Width: params.Width, Thickness: params.Thickness }, 'addIfcLShapeMember');
-    if (params.FilletRadius !== undefined) {
-      assertPositiveFinite({ FilletRadius: params.FilletRadius }, 'addIfcLShapeMember');
-    }
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const memberLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    const profileId = this.addLShapeProfile(params.Depth, params.Width, params.Thickness, params.FilletRadius);
-    const solidId = this.addExtrudedAreaSolid(profileId, memberLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const memberId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Member';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(memberId, 'IFCMEMBER',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.NOTDEFINED.')}`);
-
-    this.elementSolids.set(memberId, [solidId]);
-    this.trackElement(storeyId, memberId);
-    this.entities.push({ expressId: memberId, type: 'IfcMember', Name: name });
-    return memberId;
-  }
-
-  /**
-   * Create a member with T-shape cross-section.
-   */
-  addIfcTShapeMember(storeyId: number, params: {
-    Start: Point3D;
-    End: Point3D;
-    FlangeWidth: number;
-    Depth: number;
-    WebThickness: number;
-    FlangeThickness: number;
-    FilletRadius?: number;
-  } & ElementAttributes): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcTShapeMember');
-    assertPositiveFinite({
-      FlangeWidth: params.FlangeWidth, Depth: params.Depth,
-      WebThickness: params.WebThickness, FlangeThickness: params.FlangeThickness,
-    }, 'addIfcTShapeMember');
-    if (params.FilletRadius !== undefined) {
-      assertPositiveFinite({ FilletRadius: params.FilletRadius }, 'addIfcTShapeMember');
-    }
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const memberLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    const profileId = this.addTShapeProfile(
-      params.FlangeWidth, params.Depth,
-      params.WebThickness, params.FlangeThickness,
-      params.FilletRadius,
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, memberLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const memberId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Member';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(memberId, 'IFCMEMBER',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.NOTDEFINED.')}`);
-
-    this.elementSolids.set(memberId, [solidId]);
-    this.trackElement(storeyId, memberId);
-    this.entities.push({ expressId: memberId, type: 'IfcMember', Name: name });
-    return memberId;
-  }
-
-  /**
-   * Create a member with U-shape (channel) cross-section.
-   */
-  addIfcUShapeMember(storeyId: number, params: {
-    Start: Point3D;
-    End: Point3D;
-    Depth: number;
-    FlangeWidth: number;
-    WebThickness: number;
-    FlangeThickness: number;
-    FilletRadius?: number;
-  } & ElementAttributes): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcUShapeMember');
-    assertPositiveFinite({
-      Depth: params.Depth, FlangeWidth: params.FlangeWidth,
-      WebThickness: params.WebThickness, FlangeThickness: params.FlangeThickness,
-    }, 'addIfcUShapeMember');
-    if (params.FilletRadius !== undefined) {
-      assertPositiveFinite({ FilletRadius: params.FilletRadius }, 'addIfcUShapeMember');
-    }
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const memberLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    const profileId = this.addUShapeProfile(
-      params.Depth, params.FlangeWidth,
-      params.WebThickness, params.FlangeThickness,
-      params.FilletRadius,
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, memberLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const memberId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Member';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(memberId, 'IFCMEMBER',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.NOTDEFINED.')}`);
-
-    this.elementSolids.set(memberId, [solidId]);
-    this.trackElement(storeyId, memberId);
-    this.entities.push({ expressId: memberId, type: 'IfcMember', Name: name });
-    return memberId;
-  }
-
-  /**
-   * Create a column or pile with hollow circular cross-section.
-   */
-  addIfcHollowCircularColumn(storeyId: number, params: {
-    Position: Point3D;
-    Radius: number;
-    WallThickness: number;
-    Height: number;
-  } & ElementAttributes): number {
-    assertPositiveFinite({ Radius: params.Radius, WallThickness: params.WallThickness, Height: params.Height }, 'addIfcHollowCircularColumn');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const profileId = this.addCircleHollowProfile(params.Radius, params.WallThickness);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const colId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Column';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(colId, 'IFCCOLUMN',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.COLUMN.')}`);
-
-    this.elementSolids.set(colId, [solidId]);
-    this.trackElement(storeyId, colId);
-    this.entities.push({ expressId: colId, type: 'IfcColumn', Name: name });
-    return colId;
-  }
-
-  /**
-   * Create a beam/column with hollow rectangular (tube) cross-section.
-   */
-  addIfcRectangleHollowBeam(storeyId: number, params: {
-    Start: Point3D;
-    End: Point3D;
-    XDim: number;
-    YDim: number;
-    WallThickness: number;
-    InnerFilletRadius?: number;
-    OuterFilletRadius?: number;
-  } & ElementAttributes): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcRectangleHollowBeam');
-    assertPositiveFinite({ XDim: params.XDim, YDim: params.YDim, WallThickness: params.WallThickness }, 'addIfcRectangleHollowBeam');
-    if (params.InnerFilletRadius !== undefined) {
-      assertPositiveFinite({ InnerFilletRadius: params.InnerFilletRadius }, 'addIfcRectangleHollowBeam');
-    }
-    if (params.OuterFilletRadius !== undefined) {
-      assertPositiveFinite({ OuterFilletRadius: params.OuterFilletRadius }, 'addIfcRectangleHollowBeam');
-    }
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const beamLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    const profileId = this.addRectangleHollowProfile(
-      params.XDim, params.YDim, params.WallThickness,
-      params.InnerFilletRadius, params.OuterFilletRadius,
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, beamLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const beamId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Beam';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(beamId, 'IFCBEAM',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${this.ifc4Only('.BEAM.')}`);
-
-    this.elementSolids.set(beamId, [solidId]);
-    this.trackElement(storeyId, beamId);
-    this.entities.push({ expressId: beamId, type: 'IfcBeam', Name: name });
-    return beamId;
-  }
+  // --- Profiled Structural Elements ---
+  addIfcCircularColumn(storeyId: number, params: CircularColumnParams): number { return emitCircularColumn(this.elementContext(), storeyId, params); }
+  addIfcIShapeBeam(storeyId: number, params: IShapeBeamParams): number { return emitIShapeBeam(this.elementContext(), storeyId, params); }
+  addIfcLShapeMember(storeyId: number, params: LShapeMemberParams): number { return emitLShapeMember(this.elementContext(), storeyId, params); }
+  addIfcTShapeMember(storeyId: number, params: TShapeMemberParams): number { return emitTShapeMember(this.elementContext(), storeyId, params); }
+  addIfcUShapeMember(storeyId: number, params: UShapeMemberParams): number { return emitUShapeMember(this.elementContext(), storeyId, params); }
+  addIfcHollowCircularColumn(storeyId: number, params: HollowCircularColumnParams): number { return emitHollowCircularColumn(this.elementContext(), storeyId, params); }
+  addIfcRectangleHollowBeam(storeyId: number, params: RectangleHollowBeamParams): number { return emitRectangleHollowBeam(this.elementContext(), storeyId, params); }
 
   // ============================================================================
   // Public API — Terrain & survey (IFC4X3, LandXML→IFC mapping)
@@ -1642,41 +1063,17 @@ export class IfcCreator {
   // Public API — Materials
   // ============================================================================
 
-  /**
-   * Assign an IFC material to an element. Creates proper IfcMaterial entities
-   * and links them via IfcRelAssociatesMaterial during finalization.
-   *
-   * Simple material:   `{ Name: 'Concrete', Category: 'Structural' }`
-   * Layered material:  `{ Name: 'Wall Assembly', Layers: [{ Name: 'Concrete', Thickness: 0.2 }, …] }`
-   */
   addIfcMaterial(elementId: number, def: MaterialDef): void {
-    let materialRefId: number;
+    assignElementMaterial(elementId, def, this.materialContext());
+  }
 
-    if (def.Layers && def.Layers.length > 0) {
-      // IfcMaterialLayerSet path
-      const layerIds: number[] = [];
-      for (const layer of def.Layers) {
-        const matId = this.getOrCreateMaterial(layer.Name, layer.Category);
-        const layerId = this.id();
-        const ventilated = layer.IsVentilated ? '.T.' : '.F.';
-        const layerName = `'${esc(layer.Name)}'`;
-        const layerCategory = layer.Category ? `'${esc(layer.Category)}'` : '$';
-        // IFC4: Material, LayerThickness, IsVentilated, Name, Description, Category, Priority
-        this.line(layerId, 'IFCMATERIALLAYER',
-          `#${matId},${num(layer.Thickness)},${ventilated}${this.ifc4Only(`${layerName},$,${layerCategory},$`)}`);
-        layerIds.push(layerId);
-      }
-      const layerRefs = layerIds.map(id => `#${id}`).join(',');
-      materialRefId = this.id();
-      // IFC4: MaterialLayers, LayerSetName, Description
-      this.line(materialRefId, 'IFCMATERIALLAYERSET',
-        `(${layerRefs}),'${esc(def.Name)}'${this.ifc4Only('$')}`);
-    } else {
-      // Simple IfcMaterial
-      materialRefId = this.getOrCreateMaterial(def.Name, def.Category);
-    }
-
-    this.elementMaterials.set(elementId, materialRefId);
+  private materialContext(): MaterialContext {
+    return {
+      emit: this.emitEntity,
+      ifc4Only: (v: string) => this.ifc4Only(v),
+      materialCache: this.materialCache,
+      elementMaterials: this.elementMaterials,
+    };
   }
 
   // ============================================================================
@@ -2011,128 +1408,28 @@ export class IfcCreator {
       fileSchemaIdentifier(this.schema), this.projectParams);
   }
 
-  // ============================================================================
-  // Internal — Preamble (project, site, building, contexts, units, style)
-  // ============================================================================
-
   private buildPreamble(params: ProjectParams): void {
-    const personId = this.id();
-    this.line(personId, 'IFCPERSON', "$,$,'',$,$,$,$,$");
-
-    const orgId = this.id();
-    this.line(orgId, 'IFCORGANIZATION', `$,'${esc(params.Organization ?? 'ifc-lite')}',$,$,$`);
-
-    const personOrgId = this.id();
-    this.line(personOrgId, 'IFCPERSONANDORGANIZATION', `#${personId},#${orgId},$`);
-
-    const appId = this.id();
-    this.line(appId, 'IFCAPPLICATION', `#${orgId},'1.0','ifc-lite','ifc-lite'`);
-
-    this.ownerHistoryId = this.id();
-    const timestamp = Math.floor(this.nowMs() / 1000);
-    this.line(this.ownerHistoryId, 'IFCOWNERHISTORY',
-      `#${personOrgId},#${appId},$,.NOCHANGE.,$,$,$,${timestamp}`);
-
-    // Shared geometry primitives
-    this.originId = this.addCartesianPoint([0, 0, 0]);
-    this.dirZ = this.addDirection([0, 0, 1]);
-    this.dirX = this.addDirection([1, 0, 0]);
-
-    // World coordinate placement
-    const worldAxisId = this.id();
-    this.line(worldAxisId, 'IFCAXIS2PLACEMENT3D', `#${this.originId},#${this.dirZ},#${this.dirX}`);
-
-    this.worldPlacementId = this.id();
-    this.line(this.worldPlacementId, 'IFCLOCALPLACEMENT', `$,#${worldAxisId}`);
-
-    // Geometric representation context
-    this.contextId = this.id();
-    this.line(this.contextId, 'IFCGEOMETRICREPRESENTATIONCONTEXT',
-      `$,'Model',3,1.0E-5,#${worldAxisId},$`);
-
-    this.subContextBody = this.id();
-    this.line(this.subContextBody, 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
-      `$,'Body',*,*,*,*,#${this.contextId},$,.MODEL_VIEW.,$`);
-
-    this.subContextAxis = this.id();
-    this.line(this.subContextAxis, 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
-      `$,'Axis',*,*,*,*,#${this.contextId},$,.GRAPH_VIEW.,$`);
-
-    // Units
-    this.unitAssignmentId = this.buildUnits(params.LengthUnit ?? 'METRE', params.Currency);
-
-    // Default surface style — light grey with some specularity
-    this.defaultStyleId = emitDefaultStyle({ emit: this.emitEntity });
-
-    // IfcProject
-    this.projectId = this.id();
-    const projectGlobalId = this.newGlobalId();
-    const projectName = params.Name ?? 'Project';
-    const projectDesc = params.Description ? `'${esc(params.Description)}'` : '$';
-    this.line(this.projectId, 'IFCPROJECT',
-      `'${projectGlobalId}',#${this.ownerHistoryId},'${esc(projectName)}',${projectDesc},$,$,$,(#${this.contextId}),#${this.unitAssignmentId}`);
-    this.entities.push({ expressId: this.projectId, type: 'IfcProject', Name: projectName });
-
-    // IfcSite
-    this.siteId = this.id();
-    const siteGlobalId = this.newGlobalId();
-    this.line(this.siteId, 'IFCSITE',
-      `'${siteGlobalId}',#${this.ownerHistoryId},'Site',$,$,#${this.worldPlacementId},$,$,.ELEMENT.,$,$,$,$,$`);
-    this.entities.push({ expressId: this.siteId, type: 'IfcSite', Name: 'Site' });
-
-    // IfcBuilding. IFC2X3 PlacesObject is [1:1], so there the building gets its own placement under the site's.
-    const buildingPlacementId = this.buildingPlacementId = this.schema === 'IFC2X3'
-      ? this.emitEntity('IFCLOCALPLACEMENT', `#${this.worldPlacementId},#${worldAxisId}`) : this.worldPlacementId;
-    this.buildingId = this.id();
-    const buildingGlobalId = this.newGlobalId();
-    this.line(this.buildingId, 'IFCBUILDING',
-      `'${buildingGlobalId}',#${this.ownerHistoryId},'Building',$,$,#${buildingPlacementId},$,$,.ELEMENT.,$,$,$`);
-    this.entities.push({ expressId: this.buildingId, type: 'IfcBuilding', Name: 'Building' });
+    const ids = emitPreamble(params, {
+      schema: this.schema,
+      emit: this.emitEntity,
+      newGlobalId: () => this.newGlobalId(),
+      nowMs: () => this.nowMs(),
+      pushEntity: (expressId, type, Name) => this.entities.push({ expressId, type, Name }),
+    });
+    this.ownerHistoryId = ids.ownerHistoryId;
+    this.dirZ = ids.dirZ;
+    this.worldPlacementId = ids.worldPlacementId;
+    this.contextId = ids.contextId;
+    this.subContextBody = ids.subContextBody;
+    this.subContextAxis = ids.subContextAxis;
+    this.lengthUnitId = ids.lengthUnitId;
+    this.defaultStyleId = ids.defaultStyleId;
+    this.projectId = ids.projectId;
+    this.siteId = ids.siteId;
+    this.buildingId = ids.buildingId;
+    this.buildingPlacementId = ids.buildingPlacementId;
   }
 
-  private buildUnits(lengthUnit: string, currency?: string): number {
-    const dimExpId = this.id();
-    this.line(dimExpId, 'IFCDIMENSIONALEXPONENTS', '0,0,0,0,0,0,0');
-
-    const siLengthId = this.id();
-    this.line(siLengthId, 'IFCSIUNIT', `*,.LENGTHUNIT.,$,.METRE.`);
-
-    let lengthUnitId = siLengthId;
-    if (lengthUnit === 'MILLIMETRE') {
-      const prefixId = this.id();
-      this.line(prefixId, 'IFCSIUNIT', `*,.LENGTHUNIT.,.MILLI.,.METRE.`);
-      lengthUnitId = prefixId;
-    }
-
-    const siAreaId = this.id();
-    this.line(siAreaId, 'IFCSIUNIT', `*,.AREAUNIT.,$,.SQUARE_METRE.`);
-
-    const siVolumeId = this.id();
-    this.line(siVolumeId, 'IFCSIUNIT', `*,.VOLUMEUNIT.,$,.CUBIC_METRE.`);
-
-    const siAngleId = this.id();
-    this.line(siAngleId, 'IFCSIUNIT', `*,.PLANEANGLEUNIT.,$,.RADIAN.`);
-
-    // Absent currency stays absent: no IfcMonetaryUnit is written at all, so
-    // the cost read model reports no project currency rather than a guess.
-    const units = [lengthUnitId, siAreaId, siVolumeId, siAngleId];
-    if (currency !== undefined) {
-      assertCostSchema(this.schema, 'ProjectParams.Currency'); // IFC2X3 Currency is an enum
-      units.push(emitMonetaryUnit(currency, this.emitEntity));
-    }
-
-    this.lengthUnitId = lengthUnitId;
-
-    const assignmentId = this.id();
-    this.line(assignmentId, 'IFCUNITASSIGNMENT', `(${units.map(id => `#${id}`).join(',')})`);
-
-    return assignmentId;
-  }
-
-  /**
-   * Create all `IfcStyledItem` rows — a custom colour where one was assigned,
-   * the default grey otherwise. See `ifc-creator-styles.ts`.
-   */
   private finalizeStyles(): void {
     emitStyledItems(this.elementSolids, this.elementColors, this.defaultStyleId, {
       emit: this.emitEntity,
@@ -2140,361 +1437,79 @@ export class IfcCreator {
     });
   }
 
-  // ============================================================================
-  // Internal — Material helpers
-  // ============================================================================
-
-  /** Get or create a shared IfcMaterial entity (IFC4: Name, Description, Category) */
-  private getOrCreateMaterial(name: string, category?: string): number {
-    const cached = this.materialCache.get(name);
-    if (cached !== undefined) return cached;
-
-    const matId = this.id();
-    const cat = category ? `'${esc(category)}'` : '$';
-    this.line(matId, 'IFCMATERIAL', `'${esc(name)}'${this.ifc4Only(`$,${cat}`)}`);
-    this.materialCache.set(name, matId);
-    return matId;
-  }
-
-  /** Create IfcRelAssociatesMaterial entities — one per unique material ref (batched) */
   private finalizeMaterials(): void {
-    // Group elements by materialRefId so elements sharing a material get one rel
-    const groups = new Map<number, number[]>();
-    for (const [elementId, materialRefId] of this.elementMaterials) {
-      const group = groups.get(materialRefId);
-      if (group) group.push(elementId);
-      else groups.set(materialRefId, [elementId]);
-    }
-
-    for (const [materialRefId, elementIds] of groups) {
-      const relId = this.id();
-      const globalId = this.newGlobalId();
-      const refs = elementIds.map(id => `#${id}`).join(',');
-      this.line(relId, 'IFCRELASSOCIATESMATERIAL',
-        `'${globalId}',#${this.ownerHistoryId},$,$,(${refs}),#${materialRefId}`);
-    }
+    emitMaterialAssociations(this.elementMaterials, `#${this.ownerHistoryId}`, () => this.newGlobalId(), this.emitEntity);
   }
 
-  // ============================================================================
-  // Internal — Geometry helpers
-  // ============================================================================
-
-  // Every builder's Position/Start/opening point is written here (#5217).
-  private addCartesianPoint(p: Point3D): number {
-    assertFinitePoint3({ IfcCartesianPoint: p }, 'IfcCreator');
-    const id = this.id();
-    this.line(id, 'IFCCARTESIANPOINT', `(${num(p[0])},${num(p[1])},${num(p[2])})`);
-    return id;
+  // --- Low-Level Geometry & Profiles ---
+  private geometryContext(): GeometryContext {
+    return {
+      emit: this.emitEntity,
+      dirZ: this.dirZ,
+      subContextBody: this.subContextBody,
+      subContextAxis: this.subContextAxis,
+      ifc4Only: (v: string) => this.ifc4Only(v),
+      ifc2x3Only: (v: string) => this.ifc2x3Only(v),
+    };
   }
 
-  private addCartesianPoint2D(p: Point2D): number {
-    if (!p.every(Number.isFinite)) throw new Error('IfcCreator: IfcCartesianPoint must have finite coordinates');
-    const id = this.id();
-    this.line(id, 'IFCCARTESIANPOINT', `(${num(p[0])},${num(p[1])})`);
-    return id;
+  private elementContext(): ElementEmitterContext {
+    return {
+      ...this.geometryContext(),
+      schema: this.schema,
+      ownerRef: `#${this.ownerHistoryId}`,
+      newGlobalId: () => this.newGlobalId(),
+      getStoreyPlacement: (storeyId: number) => this.getStoreyPlacement(storeyId),
+      classified: (entity, op, p, fallback, attr) => this.classified(entity, op, p, fallback, attr),
+      registerElement: (storeyId, elementId, type, Name, solids) => {
+        this.elementSolids.set(elementId, solids);
+        this.trackElement(storeyId, elementId);
+        this.entities.push({ expressId: elementId, type, Name });
+      },
+      registerWall: (wallId, placementId, thickness) => {
+        this.wallPlacements.set(wallId, placementId);
+        this.wallThicknesses.set(wallId, thickness);
+      },
+      getHostedWallInfo: (wallId: number) => this.getHostedWallInfo(wallId),
+      addRelFillsElement: (openingId: number, fillingId: number) => this.addIfcRelFillsElement(openingId, fillingId),
+      pushEntity: (expressId, type, Name) => this.entities.push({ expressId, type, Name }),
+    };
   }
 
-  private addDirection(d: Point3D): number {
-    const id = this.id();
-    this.line(id, 'IFCDIRECTION', `(${num(d[0])},${num(d[1])},${num(d[2])})`);
-    return id;
+  private addCartesianPoint(p: Point3D): number { return emitCartesianPoint(this.emitEntity, p); }
+  private addDirection(d: Point3D): number { return emitDirection(this.emitEntity, d); }
+  private addAxis2Placement3D(originId: number, axisId?: number, refDirId?: number): number { return emitAxis2Placement3D(this.emitEntity, originId, axisId, refDirId); }
+  addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.emitEntity, relativeTo, placement); }
+  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(this.emitEntity, xDim, yDim, center); }
+  addCircleProfile(radius: number): number { return emitCircleProfile(this.emitEntity, radius); }
+  addCircleHollowProfile(radius: number, wallThickness: number): number { return emitCircleHollowProfile(this.emitEntity, radius, wallThickness); }
+  addIShapeProfile(overallWidth: number, overallDepth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
+    return emitIShapeProfile(this.geometryContext(), overallWidth, overallDepth, webThickness, flangeThickness, filletRadius);
   }
-
-  private addAxis2Placement3D(originId: number, axisId?: number, refDirId?: number): number {
-    const id = this.id();
-    const axis = axisId ? `#${axisId}` : '$';
-    const refDir = refDirId ? `#${refDirId}` : '$';
-    this.line(id, 'IFCAXIS2PLACEMENT3D', `#${originId},${axis},${refDir}`);
-    return id;
+  addLShapeProfile(depth: number, width: number, thickness: number, filletRadius?: number): number {
+    return emitLShapeProfile(this.geometryContext(), depth, width, thickness, filletRadius);
   }
-
-  /**
-   * Create a local placement relative to the world coordinate system.
-   * @param relativeTo - Parent placement ID (use getWorldPlacementId() for world origin)
-   * @param placement - Location and optional axis/ref directions
-   */
-  addLocalPlacement(relativeTo: number, placement: Placement3D): number {
-    const originId = this.addCartesianPoint(placement.Location);
-    const axes = completePlacementAxes(placement.Axis, placement.RefDirection); // both or neither (#5469)
-    const axis2Id = this.addAxis2Placement3D(originId, axes && this.addDirection(axes.Axis), axes && this.addDirection(axes.RefDirection));
-
-    const id = this.id();
-    this.line(id, 'IFCLOCALPLACEMENT', `#${relativeTo},#${axis2Id}`);
-    return id;
+  addTShapeProfile(flangeWidth: number, depth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
+    return emitTShapeProfile(this.geometryContext(), flangeWidth, depth, webThickness, flangeThickness, filletRadius);
   }
-
-  /**
-   * Create a rectangle profile.
-   * @param xDim Width of rectangle
-   * @param yDim Height of rectangle
-   * @param center Optional 2D offset for the profile centre. Default [0,0] = centred at origin.
-   */
-  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number {
-    const cx = center?.[0] ?? 0;
-    const cy = center?.[1] ?? 0;
-    const profileOriginId = this.addCartesianPoint2D([cx, cy]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    this.line(id, 'IFCRECTANGLEPROFILEDEF', `.AREA.,$,#${profileAxis2dId},${num(xDim)},${num(yDim)}`);
-    return id;
+  addUShapeProfile(depth: number, flangeWidth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
+    return emitUShapeProfile(this.geometryContext(), depth, flangeWidth, webThickness, flangeThickness, filletRadius);
   }
-
-  /** Create a circle profile. */
-  addCircleProfile(radius: number): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    this.line(id, 'IFCCIRCLEPROFILEDEF', `.AREA.,$,#${profileAxis2dId},${num(radius)}`);
-    return id;
+  addCShapeProfile(depth: number, width: number, wallThickness: number, girth: number): number {
+    return emitCShapeProfile(this.geometryContext(), depth, width, wallThickness, girth);
   }
-
-  /** Create a hollow circle profile (pipe section). */
-  addCircleHollowProfile(radius: number, wallThickness: number): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    this.line(id, 'IFCCIRCLEHOLLOWPROFILEDEF', `.AREA.,$,#${profileAxis2dId},${num(radius)},${num(wallThickness)}`);
-    return id;
+  addRectangleHollowProfile(xDim: number, yDim: number, wallThickness: number, innerFilletRadius?: number, outerFilletRadius?: number): number {
+    return emitRectangleHollowProfile(this.emitEntity, xDim, yDim, wallThickness, innerFilletRadius, outerFilletRadius);
   }
-
-  /** Create an I-shape (wide-flange / H-beam) profile. */
-  addIShapeProfile(
-    overallWidth: number, overallDepth: number,
-    webThickness: number, flangeThickness: number,
-    filletRadius?: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    const fillet = filletRadius !== undefined ? num(filletRadius) : '$';
-    this.line(id, 'IFCISHAPEPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(overallWidth)},${num(overallDepth)},${num(webThickness)},${num(flangeThickness)},${fillet}${this.ifc4Only('$,$')}`);
-    return id;
-  }
-
-  /** Create an L-shape (angle section) profile. */
-  addLShapeProfile(
-    depth: number, width: number, thickness: number,
-    filletRadius?: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    const fillet = filletRadius !== undefined ? num(filletRadius) : '$';
-    this.line(id, 'IFCLSHAPEPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(depth)},${num(width)},${num(thickness)},${fillet},$,$${this.ifc2x3Only('$,$')}`);
-    return id;
-  }
-
-  /** Create a T-shape (tee section) profile. */
-  addTShapeProfile(
-    flangeWidth: number, depth: number,
-    webThickness: number, flangeThickness: number,
-    filletRadius?: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    const fillet = filletRadius !== undefined ? num(filletRadius) : '$';
-    this.line(id, 'IFCTSHAPEPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(depth)},${num(flangeWidth)},${num(webThickness)},${num(flangeThickness)},${fillet},$,$,$,$${this.ifc2x3Only('$')}`);
-    return id;
-  }
-
-  /** Create a U-shape (channel section) profile. */
-  addUShapeProfile(
-    depth: number, flangeWidth: number,
-    webThickness: number, flangeThickness: number,
-    filletRadius?: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    const fillet = filletRadius !== undefined ? num(filletRadius) : '$';
-    this.line(id, 'IFCUSHAPEPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(depth)},${num(flangeWidth)},${num(webThickness)},${num(flangeThickness)},${fillet},$,$${this.ifc2x3Only('$')}`);
-    return id;
-  }
-
-  /** Create a C-shape (cold-formed channel) profile. */
-  addCShapeProfile(
-    depth: number, width: number,
-    wallThickness: number, girth: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    this.line(id, 'IFCCSHAPEPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(depth)},${num(width)},${num(wallThickness)},${num(girth)},$${this.ifc2x3Only('$')}`);
-    return id;
-  }
-
-  /** Create a hollow rectangle (tube section) profile. */
-  addRectangleHollowProfile(
-    xDim: number, yDim: number, wallThickness: number,
-    innerFilletRadius?: number, outerFilletRadius?: number,
-  ): number {
-    const profileOriginId = this.addCartesianPoint2D([0, 0]);
-    const profileAxis2dId = this.id();
-    this.line(profileAxis2dId, 'IFCAXIS2PLACEMENT2D', `#${profileOriginId},$`);
-
-    const id = this.id();
-    const inner = innerFilletRadius !== undefined ? num(innerFilletRadius) : '$';
-    const outer = outerFilletRadius !== undefined ? num(outerFilletRadius) : '$';
-    this.line(id, 'IFCRECTANGLEHOLLOWPROFILEDEF',
-      `.AREA.,$,#${profileAxis2dId},${num(xDim)},${num(yDim)},${num(wallThickness)},${inner},${outer}`);
-    return id;
-  }
-
-  /** Create an arbitrary closed profile from a polyline. Points are auto-closed. */
-  addArbitraryProfile(points: Point2D[]): number {
-    const pointIds = points.map(p => this.addCartesianPoint2D(p));
-    if (points.length > 0) {
-      pointIds.push(pointIds[0]); // close the polyline
-    }
-    const refs = pointIds.map(id => `#${id}`).join(',');
-    const polylineId = this.id();
-    this.line(polylineId, 'IFCPOLYLINE', `(${refs})`);
-
-    const id = this.id();
-    this.line(id, 'IFCARBITRARYCLOSEDPROFILEDEF', `.AREA.,$,#${polylineId}`);
-    return id;
-  }
-
-  /**
-   * Create an extruded area solid from a profile.
-   * @param profileId - ID returned by any addXxxProfile() method
-   * @param depth - Extrusion depth
-   * @param extrusionDir - Optional direction ID (default: Z-up)
-   * @param positionId - Optional local solid placement (default: origin, world axes)
-   */
+  addArbitraryProfile(points: Point2D[]): number { return emitArbitraryProfile(this.emitEntity, points); }
   addExtrudedAreaSolid(profileId: number, depth: number, extrusionDir?: number, positionId?: number): number {
-    const axis2Id = positionId ?? (() => {
-      const originId = this.addCartesianPoint([0, 0, 0]);
-      return this.addAxis2Placement3D(originId);
-    })();
-
-    const dirRef = extrusionDir ?? this.dirZ;
-    const id = this.id();
-    this.line(id, 'IFCEXTRUDEDAREASOLID',
-      `#${profileId},#${axis2Id},#${dirRef},${num(depth)}`);
-    return id;
+    return emitExtrudedAreaSolid(this.geometryContext(), profileId, depth, extrusionDir, positionId);
   }
-
-  /**
-   * Create a shape representation from solid IDs.
-   * @param repType - 'Body' or 'Axis'
-   * @param itemIds - Array of solid IDs (from addExtrudedAreaSolid, etc.)
-   */
-  addShapeRepresentation(repType: string, itemIds: number[]): number {
-    const contextRef = repType === 'Axis' ? this.subContextAxis : this.subContextBody;
-    const refs = itemIds.map(id => `#${id}`).join(',');
-    const repId = this.id();
-    const repIdentifier = repType === 'Axis' ? 'Axis' : 'Body';
-    const repTypeName = itemIds.length > 1 ? 'SolidModel' : 'SweptSolid';
-    this.line(repId, 'IFCSHAPEREPRESENTATION',
-      `#${contextRef},'${repIdentifier}','${repTypeName}',(${refs})`);
-    return repId;
-  }
-
-  /** Wrap shape representations into a product definition shape. */
-  addProductDefinitionShape(repIds: number[]): number {
-    const refs = repIds.map(id => `#${id}`).join(',');
-    const id = this.id();
-    this.line(id, 'IFCPRODUCTDEFINITIONSHAPE', `$,$,(${refs})`);
-    return id;
-  }
-
-  // ============================================================================
-  // Public API — Low-level helpers
-  // ============================================================================
-
-  /** Get the world placement ID (use as relativeTo for addLocalPlacement). */
-  getWorldPlacementId(): number {
-    return this.worldPlacementId;
-  }
-
-  /** Create a direction entity. Returns the direction ID. */
-  addDirection3D(d: Point3D): number {
-    return this.addDirection(d);
-  }
-
-  /**
-   * Create a profile from a ProfileDef union type.
-   * This is the high-level entry point for profile creation — it dispatches
-   * to the appropriate addXxxProfile() method based on the shape.
-   *
-   * ```ts
-   * const profileId = creator.createProfile({
-   *   ProfileType: 'AREA',
-   *   Radius: 0.15,
-   * }); // Creates a circle profile
-   * ```
-   */
-  createProfile(profile: ProfileDef): number {
-    if ('OuterCurve' in profile) {
-      return this.addArbitraryProfile(profile.OuterCurve);
-    }
-    if ('Radius' in profile && 'WallThickness' in profile) {
-      return this.addCircleHollowProfile(profile.Radius, profile.WallThickness);
-    }
-    if ('Radius' in profile) {
-      return this.addCircleProfile(profile.Radius);
-    }
-    if ('OverallWidth' in profile && 'WebThickness' in profile) {
-      // IShapeProfile
-      return this.addIShapeProfile(
-        profile.OverallWidth, profile.OverallDepth,
-        profile.WebThickness, profile.FlangeThickness,
-        profile.FilletRadius,
-      );
-    }
-    // T-shape and U-shape are structurally identical — use Shape discriminator
-    if ('Shape' in profile && (profile as { Shape: string }).Shape === 'IfcTShapeProfileDef') {
-      const p = profile as { FlangeWidth: number; Depth: number; WebThickness: number; FlangeThickness: number; FilletRadius?: number };
-      return this.addTShapeProfile(p.FlangeWidth, p.Depth, p.WebThickness, p.FlangeThickness, p.FilletRadius);
-    }
-    if ('Shape' in profile && (profile as { Shape: string }).Shape === 'IfcUShapeProfileDef') {
-      const p = profile as { Depth: number; FlangeWidth: number; WebThickness: number; FlangeThickness: number; FilletRadius?: number };
-      return this.addUShapeProfile(p.Depth, p.FlangeWidth, p.WebThickness, p.FlangeThickness, p.FilletRadius);
-    }
-    if ('Girth' in profile) {
-      // CShapeProfile
-      const p = profile as { Depth: number; Width: number; WallThickness: number; Girth: number };
-      return this.addCShapeProfile(p.Depth, p.Width, p.WallThickness, p.Girth);
-    }
-    if ('XDim' in profile && 'YDim' in profile && 'WallThickness' in profile) {
-      // RectangleHollowProfile
-      const p = profile as { XDim: number; YDim: number; WallThickness: number; InnerFilletRadius?: number; OuterFilletRadius?: number };
-      return this.addRectangleHollowProfile(p.XDim, p.YDim, p.WallThickness, p.InnerFilletRadius, p.OuterFilletRadius);
-    }
-    if ('XDim' in profile && 'YDim' in profile) {
-      // RectangleProfile
-      return this.addRectangleProfile(profile.XDim, profile.YDim);
-    }
-    if ('Depth' in profile && 'Width' in profile && 'Thickness' in profile) {
-      // LShapeProfile
-      const p = profile as { Depth: number; Width: number; Thickness: number; FilletRadius?: number };
-      return this.addLShapeProfile(p.Depth, p.Width, p.Thickness, p.FilletRadius);
-    }
-    throw new Error('Unrecognized profile shape — ensure ProfileType is "AREA" and required fields are set');
-  }
+  addShapeRepresentation(repType: string, itemIds: number[]): number { return emitShapeRepresentation(this.geometryContext(), repType, itemIds); }
+  addProductDefinitionShape(repIds: number[]): number { return emitProductDefinitionShape(this.emitEntity, repIds); }
+  getWorldPlacementId(): number { return this.worldPlacementId; }
+  addDirection3D(d: Point3D): number { return emitDirection(this.emitEntity, d); }
+  createProfile(profile: ProfileDef): number { return emitProfileDef(this.geometryContext(), profile); }
 
   // ============================================================================
   // Public API — Generic element creation
@@ -2629,92 +1644,6 @@ export class IfcCreator {
     return elementId;
   }
 
-  // ============================================================================
-  // Internal — Openings
-  // ============================================================================
-
-  /**
-   * Add an opening in a wall.
-   * Opening Position: [distance_along_wall, 0, sill_height]
-   * The opening extrudes through the wall perpendicular to its face (local Y).
-   */
-  private addWallOpening(hostId: number, hostPlacementId: number, opening: RectangularOpening, wallThickness: number): number {
-    // In wall local CS: X = along wall, Y = thickness, Z = up.
-    // Opening needs to cut through the wall in the Y direction.
-    // So we orient the opening's local Z = wall's local Y = [0,1,0],
-    // and opening's local X = wall's local X = [1,0,0].
-    // Opening local Y then = cross(Z,X) = cross([0,1,0],[1,0,0]) = [0,0,-1].
-    // To get Y pointing up, flip: Axis = [0,-1,0].
-    // Then: local X = [1,0,0], local Y = cross([0,-1,0],[1,0,0]) = [0,0,1], local Z = [0,-1,0].
-    // Profile XY: X = along wall (Width), Y = up (Height). Extrusion Z = through wall.
-
-    // Offset Y so extrusion starts just outside the +Y face and cuts clean through
-    const openingOriginId = this.addCartesianPoint([
-      opening.Position[0],
-      wallThickness / 2 + 0.05,
-      opening.Position[2],
-    ]);
-    const openingAxisId = this.addDirection([0, -1, 0]);
-    const openingRefDirId = this.addDirection([1, 0, 0]);
-    const openingAxis2Id = this.addAxis2Placement3D(openingOriginId, openingAxisId, openingRefDirId);
-
-    const openingPlacementId = this.id();
-    this.line(openingPlacementId, 'IFCLOCALPLACEMENT', `#${hostPlacementId},#${openingAxis2Id}`);
-
-    // Profile: Width along wall (X), Height upward (Y), centered on position.
-    // Extrude through wall thickness + margin.
-    const profileId = this.addRectangleProfile(opening.Width, opening.Height, [0, opening.Height / 2]);
-    const extrusionDepth = wallThickness + 0.1; // enough to cut clean through
-    const solidId = this.addExtrudedAreaSolid(profileId, extrusionDepth);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const openingId = this.id();
-    const globalId = this.newGlobalId();
-    const name = opening.Name ?? 'Opening';
-    this.line(openingId, 'IFCOPENINGELEMENT',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',$,$,#${openingPlacementId},#${prodShapeId},$${this.ifc4Only('.OPENING.')}`);
-
-    const relId = this.id();
-    const relGlobalId = this.newGlobalId();
-    this.line(relId, 'IFCRELVOIDSELEMENT',
-      `'${relGlobalId}',#${this.ownerHistoryId},$,$,#${hostId},#${openingId}`);
-
-    this.entities.push({ expressId: openingId, type: 'IfcOpeningElement', Name: name });
-    return openingId;
-  }
-
-  /**
-   * Add an opening in a slab.
-   * Opening Position: [x_offset, y_offset, 0] relative to slab placement.
-   * The opening extrudes through the slab along Z.
-   */
-  private addSlabOpening(hostId: number, hostPlacementId: number, opening: RectangularOpening, slabThickness: number): number {
-    const placementId = this.addLocalPlacement(hostPlacementId, {
-      Location: opening.Position,
-    });
-
-    const profileId = this.addRectangleProfile(opening.Width, opening.Height);
-    const extrusionDepth = slabThickness + 0.1; // enough to cut clean through
-    const solidId = this.addExtrudedAreaSolid(profileId, extrusionDepth);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const openingId = this.id();
-    const globalId = this.newGlobalId();
-    const name = opening.Name ?? 'Opening';
-    this.line(openingId, 'IFCOPENINGELEMENT',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',$,$,#${placementId},#${prodShapeId},$${this.ifc4Only('.OPENING.')}`);
-
-    const relId = this.id();
-    const relGlobalId = this.newGlobalId();
-    this.line(relId, 'IFCRELVOIDSELEMENT',
-      `'${relGlobalId}',#${this.ownerHistoryId},$,$,#${hostId},#${openingId}`);
-
-    this.entities.push({ expressId: openingId, type: 'IfcOpeningElement', Name: name });
-    return openingId;
-  }
-
   // `serializePropertyValue` / `quantityValueField` moved to `ifc-creator-math.ts`.
   private ifc4Only(v: string): string { return this.schema === 'IFC2X3' ? '' : `,${v}`; } // trailing IFC4/4X3-only attribute
   private ifc2x3Only(v: string): string { return this.schema === 'IFC2X3' ? `,${v}` : ''; } // trailing IFC2X3-only attribute (dropped in IFC4)
@@ -2771,21 +1700,6 @@ export class IfcCreator {
     return { storeyId, placementId, wallThickness };
   }
 
-  private addHostedWallFillPlacement(hostPlacementId: number, position: Point3D, wallThickness: number): number {
-    const originId = this.addCartesianPoint([
-      position[0],
-      wallThickness / 2,
-      position[2],
-    ]);
-    const axisId = this.addDirection([0, -1, 0]);
-    const refDirId = this.addDirection([1, 0, 0]);
-    const axis2Id = this.addAxis2Placement3D(originId, axisId, refDirId);
-
-    const placementId = this.id();
-    this.line(placementId, 'IFCLOCALPLACEMENT', `#${hostPlacementId},#${axis2Id}`);
-    return placementId;
-  }
-
   private trackElement(storeyId: number, elementId: number): void {
     const elements = this.storeyElements.get(storeyId);
     if (!elements) {
@@ -2795,10 +1709,5 @@ export class IfcCreator {
     this.elementStoreys.set(elementId, storeyId);
   }
 
-  /** Compute a stable RefDirection perpendicular to a given Axis */
-  private computeRefDirection(axis: Point3D): Point3D {
-    const up: Point3D = Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-    const cross = vecCross(up, axis);
-    return vecNorm(cross);
-  }
+  private computeRefDirection(axis: Point3D): Point3D { return computeRefDirection(axis); }
 }

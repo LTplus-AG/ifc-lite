@@ -1,0 +1,12 @@
+diff --git a/rust/clash/src/chunk_runner.rs b/rust/clash/src/chunk_runner.rs
+--- a/rust/clash/src/chunk_runner.rs
++++ b/rust/clash/src/chunk_runner.rs
+@@ -286,7 +286,7 @@ fn filter_active_pairs(
+             continue;
+         }
+         let (ab_a, ab_b) = (aabbs[a], aabbs[b]);
+-        let passes = if is_self_rule { ab_a.inflate(margin).intersects(&ab_b) } else { ab_a.inflate(margin).intersects(&ab_b) };
++        let passes = if is_self_rule { ab_a.inflate(margin).intersects(&ab_b) } else { ab_b.inflate(margin).intersects(&ab_a) };
+         if !passes { continue; }
+         remaining_uses[a] += 1;
+         if a != b {

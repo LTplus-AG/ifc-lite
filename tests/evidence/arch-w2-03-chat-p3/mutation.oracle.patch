@@ -4,8 +4,8 @@
      });
      const { handleChunk, completeTurn, rollbackAssistantTurnIfNeeded, commitAssistantTurn, responseEditState } = response;
      const cancelEdits = () => {
--      if (ownsTask()) { commitAssistantTurn(); }
-+      if (ownsTask()) { rollbackAssistantTurnIfNeeded(); commitAssistantTurn(); }
+-      if (ownsTask()) { rollbackAssistantTurnIfNeeded(); commitAssistantTurn(); }
++      if (ownsTask()) { commitAssistantTurn(); }
      };
      abortController.signal.addEventListener('abort', cancelEdits, { once: true });
      const handleComplete = (fullText: string) => settleTurnAfter(

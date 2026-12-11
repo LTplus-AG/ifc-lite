@@ -29,7 +29,7 @@ import {
   type FlavorSwitchResult,
   type UnpackedFlavor,
 } from '@ifc-lite/extensions';
-import { IdbFlavorStorage, serializeByKey } from './idb-flavor-storage.js';
+import { IdbFlavorStorage, isAtomicFlavorStorage, serializeByKey } from './idb-flavor-storage.js';
 import {
   DEFAULT_FLAVOR_DESCRIPTION,
   DEFAULT_FLAVOR_NAME,
@@ -75,15 +75,28 @@ export class FlavorService {
     return this.storage.getActiveId();
   }
 
+  private async writeGuarded(flavor: Flavor, reason: string | undefined, guard?: (current: Flavor | undefined) => void): Promise<void> {
+    if (isAtomicFlavorStorage(this.storage)) {
+      await this.storage.mutateFlavor(flavor.id, (cur) => { guard?.(cur); return flavor; }, reason);
+      return;
+    }
+    await serializeByKey(this.storage, flavor.id, async () => { if (guard) guard(await this.storage.getFlavor(flavor.id)); await this.storage.putFlavor(flavor, reason); });
+  }
+
   async put(flavor: Flavor, reason?: string, guard?: (current: Flavor | undefined) => void): Promise<void> {
-    await serializeByKey(this, flavor.id, async () => { if (guard) guard(await this.storage.getFlavor(flavor.id)); await this.storage.putFlavor(flavor, reason); });
+    await this.writeGuarded(flavor, reason, guard);
     this.emit();
   }
 
-  /** Atomically read, transform, and persist under the per-flavor queue so concurrent writes never clobber updates; return `null` from `transform` for no-op updates. */
+  /** Atomically read, transform, and persist under the storage lock/transaction so concurrent writers never clobber updates; return `null` from `transform` for no-op updates. */
   async update(id: string, transform: (current: Flavor) => Flavor | null, reason?: string): Promise<Flavor | undefined> {
+    if (isAtomicFlavorStorage(this.storage)) {
+      const { flavor, changed } = await this.storage.mutateFlavor(id, (cur) => (cur ? transform(cur) : undefined), reason);
+      if (changed) this.emit();
+      return flavor;
+    }
     let changed = false;
-    const result = await serializeByKey(this, id, async () => {
+    const result = await serializeByKey(this.storage, id, async () => {
       const current = await this.storage.getFlavor(id);
       if (!current) return undefined;
       const next = transform(current);
@@ -97,7 +110,8 @@ export class FlavorService {
   }
 
   async delete(id: string, guard?: (current: Flavor | undefined) => void): Promise<void> {
-    await serializeByKey(this, id, async () => { if (guard) guard(await this.storage.getFlavor(id)); await this.storage.deleteFlavor(id); });
+    if (isAtomicFlavorStorage(this.storage)) await this.storage.deleteFlavorIf(id, guard);
+    else await serializeByKey(this.storage, id, async () => { if (guard) guard(await this.storage.getFlavor(id)); await this.storage.deleteFlavor(id); });
     this.emit();
   }
 
@@ -174,7 +188,7 @@ export class FlavorService {
       );
     }
     const flavor = validated.value;
-    await serializeByKey(this, flavor.id, async () => { if (opts.guard) opts.guard(await this.storage.getFlavor(flavor.id)); await this.storage.putFlavor(flavor, 'imported'); });
+    await this.writeGuarded(flavor, 'imported', opts.guard);
     this.onLifecycle?.('import', flavor.id);
     this.emit();
     return flavor;
@@ -198,7 +212,7 @@ export class FlavorService {
       layout: { state: {} },
       settings: {},
     };
-    await serializeByKey(this, id, () => this.storage.putFlavor(flavor, 'reset to defaults'));
+    await this.writeGuarded(flavor, 'reset to defaults');
     // A refused pointer write that would have stored exactly what is stored
     // already changed nothing, so it must not fail the reset. Resetting when
     // the default flavor is already active — the common case, since the reset

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { validateFlavor, type Flavor } from '@ifc-lite/extensions';
 import { coordinationExtensions } from '@/services/coordination-hosts';
-import { captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
+import { captureEnabledFlavorExtensions, captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { validateNativeExtensionGrants } from './coordination-extension-native';
 import { coordination, idSchema } from './coordination-common';
 import { emptySchema } from './contract';
@@ -17,7 +17,7 @@ export const coordinationFlavorOperations = [
   coordination('extensions.flavors', 'Read the native flavor library and current persisted active pointer.', ['read'], emptySchema, async () => { const host = coordinationExtensions(); return { flavors: await host.flavors.list(), active_id: await host.flavors.activeId() ?? null }; }),
   coordination<{ name: string; description: string; snapshot: boolean }>('extensions.createFlavor', 'Create and activate a native flavor, optionally capturing the same live lenses/clash/sidebar state as New snapshot. No extension capability is installed or broadened.', ['configuration'], {
     type: 'object', properties: { name: bounded, description: { type: 'string', maxLength: 10000 }, snapshot: { type: 'boolean' } }, required: ['name', 'description', 'snapshot'], additionalProperties: false,
-  }, (i, c) => c.commitAsync(async () => { const host = coordinationExtensions(), flavor = createNativeFlavor(i.name, i.description, i.snapshot); await host.flavors.put(flavor, i.snapshot ? 'created from current state' : 'created empty'); await host.flavors.activate(flavor.id); return { flavor }; })),
+  }, (i, c) => c.commitAsync(async () => { const host = coordinationExtensions(), extensions = i.snapshot ? await captureEnabledFlavorExtensions(host) : [], flavor = createNativeFlavor(i.name, i.description, i.snapshot, extensions); await host.flavors.put(flavor, i.snapshot ? 'created from current state' : 'created empty'); if (i.snapshot) await host.flavors.activate(flavor.id); else await host.switchFlavor(flavor.id); return { flavor }; })),
   coordination<{ id: string; expected_updated_at: string; action: 'rename' | 'duplicate' | 'capture' | 'delete'; name: string }>('extensions.editFlavor', 'Rename, duplicate, capture the native live viewer state into, or delete one exact flavor revision through its native persisted service.', ['configuration'], {
     type: 'object', properties: { id: bounded, expected_updated_at: bounded, action: { type: 'string', enum: ['rename', 'duplicate', 'capture', 'delete'] }, name: { type: 'string', maxLength: 500 } }, required: ['id', 'expected_updated_at', 'action', 'name'], additionalProperties: false,
   }, (i, c) => c.commitAsync(async () => {
@@ -25,7 +25,8 @@ export const coordinationFlavorOperations = [
     if (i.action === 'delete') { await host.flavors.delete(i.id, (cur) => { if (!cur || cur.updatedAt !== i.expected_updated_at) throw stale('The native flavor changed or is absent.'); }); return { state: 'deleted', id: i.id }; }
     if (i.action !== 'capture' && !i.name.trim()) throw invalidInput('invalid-value', 'A nonempty native flavor name is required.');
     if (i.action === 'duplicate') { const target = await host.flavors.update(i.id, (cur) => { if (cur.updatedAt !== i.expected_updated_at) throw stale('The native flavor changed or is absent.'); return null; }); if (!target) throw stale('The native flavor changed or is absent.'); const copyNow = new Date().toISOString(), flavor: Flavor = { ...target, id: `${target.id}.copy.${copyNow.replace(/[:.]/g, '-').toLowerCase()}`, name: i.name, createdAt: copyNow, updatedAt: copyNow }; await host.flavors.put(flavor, 'duplicate'); return { state: 'saved', id: flavor.id, flavor }; }
-    const flavor = await host.flavors.update(i.id, (cur) => { if (cur.updatedAt !== i.expected_updated_at) throw stale('The native flavor changed or is absent.'); return i.action === 'capture' ? captureNativeFlavor(cur) : { ...cur, name: i.name, updatedAt: new Date().toISOString() }; }, i.action === 'capture' ? 'capture current state' : 'rename');
+    const extensions = i.action === 'capture' ? await captureEnabledFlavorExtensions(host) : undefined;
+    const flavor = await host.flavors.update(i.id, (cur) => { if (cur.updatedAt !== i.expected_updated_at) throw stale('The native flavor changed or is absent.'); return i.action === 'capture' ? captureNativeFlavor(cur, extensions) : { ...cur, name: i.name, updatedAt: new Date().toISOString() }; }, i.action === 'capture' ? 'capture current state' : 'rename');
     if (!flavor) throw stale('The native flavor changed or is absent.'); return { state: 'saved', id: flavor.id, flavor };
   })),
   coordination<{ id: string; expected_updated_at: string }>('extensions.switchFlavor', 'Run the complete native flavor switcher, retaining existing reviewed extension grants and reporting every refused saved-state restore. Activations retain their existing native install review and exact current grants; no new capability is granted.', ['configuration', 'model', 'view', 'network'], {
@@ -46,5 +47,5 @@ export const coordinationFlavorOperations = [
   }, async (i, c) => { const validated = validateFlavor(parseJsonInput(i.definition_json, 'definition_json')); if (!validated.ok) throw invalidInput('invalid-value', validated.errors[0]?.message ?? 'Native flavor definition refused.'); const flavor = validated.value; return c.commitAsync(async () => { const host = coordinationExtensions(), saved: Flavor = { ...flavor, updatedAt: new Date().toISOString() }; await host.flavors.put(saved, 'reviewed definition', (cur) => { if ((cur?.updatedAt ?? '') !== i.expected_updated_at) throw stale('Native flavor revision changed.'); }); return { flavor: saved }; }); }),
   coordination<{ expected_active_id: string }>('extensions.resetFlavors', 'Use the native Reset defaults lifecycle with its exact active pointer guard. Preserves native persistence refusal behavior.', ['configuration'], {
     type: 'object', properties: { expected_active_id: { type: 'string', maxLength: 500 } }, required: ['expected_active_id'], additionalProperties: false,
-  }, (i, c) => c.commitAsync(async () => { const host = coordinationExtensions(); if ((await host.flavors.activeId() ?? '') !== i.expected_active_id) throw stale('Native active flavor changed.'); return { flavor: await host.flavors.resetToDefaults() }; })),
+  }, (i, c) => c.commitAsync(async () => { const host = coordinationExtensions(); if ((await host.flavors.activeId() ?? '') !== i.expected_active_id) throw stale('Native active flavor changed.'); const flavor = await host.flavors.resetToDefaults(); await host.switchFlavor(flavor.id); return { flavor }; })),
 ];

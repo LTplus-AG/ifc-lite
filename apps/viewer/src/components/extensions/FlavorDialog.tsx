@@ -16,7 +16,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §6.
  */
 
-import { captureFlavorLenses, captureNativeFlavor, countUncapturedLensDrift, createNativeFlavor } from '@/services/extensions/flavor-capture';
+import { captureEnabledFlavorExtensions, captureFlavorLenses, captureNativeFlavor, countUncapturedLensDrift, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
@@ -59,20 +59,6 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
     () => (activeFlavor ? countUncapturedLensDrift(savedLenses, activeFlavor.lenses) : 0),
     [activeFlavor, savedLenses],
   );
-
-  const enabledExtensions = async (): Promise<Flavor['extensions']> => {
-    const installed = await host.listInstalled();
-    return installed
-      .filter((rec) => rec.enabled)
-      .map((rec) => ({
-        id: rec.id,
-        version: rec.version,
-        source: rec.source,
-        bundleHash: rec.bundleHash,
-        grantedCapabilities: [...rec.grantedCapabilities],
-        enabled: true,
-      }));
-  };
 
   const reportSwitchOutcome = (id: string, outcome: Awaited<ReturnType<typeof host.switchFlavor>>): boolean => {
     if (outcome.unapplied.length > 0) {
@@ -152,7 +138,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleCaptureInto = async (flavorId: string) => {
     setBusy(true);
     try {
-      const extensions = await enabledExtensions();
+      const extensions = await captureEnabledFlavorExtensions(host);
       const next = await host.flavors.update(flavorId, (latest) => captureNativeFlavor(latest, extensions), 'capture current state');
       if (!next) {
         toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id: flavorId }));
@@ -174,7 +160,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleCreate = async (opts: { name: string; snapshot: boolean }) => {
     setBusy(true);
     try {
-      const extensions = opts.snapshot ? await enabledExtensions() : [];
+      const extensions = opts.snapshot ? await captureEnabledFlavorExtensions(host) : [];
       const flavor = createNativeFlavor(opts.name, t(opts.snapshot ? 'extensionsFlavors.flavorDialog.snapshotDescription' : 'extensionsFlavors.flavorDialog.emptyDescription'), opts.snapshot, extensions); const id = flavor.id, lenses = flavor.lenses;
       await host.flavors.put(flavor, opts.snapshot ? 'created from current state' : 'created empty');
       let switchedCleanly = true;

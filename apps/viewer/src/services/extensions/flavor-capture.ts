@@ -3,29 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { BUILTIN_LENSES, type Lens } from '@ifc-lite/lens';
 import type { Flavor } from '@ifc-lite/extensions';
+import type { ExtensionHostService } from './host';
 import { encodeSavedLens, migrateSavedLens } from '@/lib/lens/migrate-saved-lens';
 import { AUTO_COLOR_FROM_LIST_ID } from '@/lib/lens/persistence';
 import { serializeClashConfig } from '@/lib/clash/persistence.flavor';
 import { useViewerStore } from '@/store';
 
-function isModifiedFromBuiltin(
-  lens: Pick<Lens, 'name' | 'rules' | 'autoColor' | 'capturedScope'>,
-  original: Lens,
-): boolean {
-  return (
-    lens.name !== original.name
-    || JSON.stringify(lens.rules) !== JSON.stringify(original.rules)
-    || JSON.stringify(lens.autoColor) !== JSON.stringify(original.autoColor)
-    || JSON.stringify(lens.capturedScope) !== JSON.stringify(original.capturedScope)
-  );
+function isModifiedFromBuiltin(lens: Pick<Lens, 'name' | 'rules' | 'autoColor' | 'capturedScope'>, original: Lens): boolean {
+  return lens.name !== original.name || JSON.stringify(lens.rules) !== JSON.stringify(original.rules) || JSON.stringify(lens.autoColor) !== JSON.stringify(original.autoColor) || JSON.stringify(lens.capturedScope) !== JSON.stringify(original.capturedScope);
 }
-
 function encodeFlavorLens(lens: Lens): Flavor['lenses'][number] {
-  return {
-    id: lens.id,
-    name: lens.name ?? lens.id,
-    definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'],
-  };
+  return { id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] };
 }
 
 /** Custom lenses plus any built-in lens whose rules, name, auto-color, or scope were edited. */
@@ -44,26 +32,14 @@ export function captureFlavorLenses(lenses: readonly Lens[]): Flavor['lenses'] {
 }
 
 /** Symmetric drift between capturable live lenses and a saved profile, ignoring untouched legacy built-ins. */
-export function countUncapturedLensDrift(
-  liveSavedLenses: readonly Lens[],
-  profileLenses: readonly Flavor['lenses'][number][],
-): number {
-  const capturable = captureFlavorLenses(liveSavedLenses);
-  const capturableIds = new Set(capturable.map((lens) => lens.id));
+export function countUncapturedLensDrift(liveSavedLenses: readonly Lens[], profileLenses: readonly Flavor['lenses'][number][]): number {
+  const capturable = captureFlavorLenses(liveSavedLenses), capturableIds = new Set(capturable.map((lens) => lens.id));
   const capturedById = new Map(profileLenses.map((lens) => [lens.id, lens]));
-  const allCurrentById = new Map(
-    liveSavedLenses
-      .filter((lens) => lens.id !== AUTO_COLOR_FROM_LIST_ID)
-      .map((lens) => [lens.id, encodeFlavorLens(lens)]),
-  );
-  const missingOrEditedLive = capturable.filter((lens) => {
-    const saved = capturedById.get(lens.id);
-    return !saved || !sameCapturedLens(saved, lens);
-  }).length;
+  const allCurrentById = new Map(liveSavedLenses.filter((lens) => lens.id !== AUTO_COLOR_FROM_LIST_ID).map((lens) => [lens.id, encodeFlavorLens(lens)]));
+  const missingOrEditedLive = capturable.filter((lens) => { const saved = capturedById.get(lens.id); return !saved || !sameCapturedLens(saved, lens); }).length;
   const revertedOrDeletedCaptured = profileLenses.filter((saved) => {
     if (capturableIds.has(saved.id)) return false;
-    const builtin = BUILTIN_LENSES.find((b) => b.id === saved.id);
-    const decoded = builtin ? migrateSavedLens(saved.definition) : null;
+    const builtin = BUILTIN_LENSES.find((b) => b.id === saved.id), decoded = builtin ? migrateSavedLens(saved.definition) : null;
     if (builtin && decoded && saved.name === builtin.name && !isModifiedFromBuiltin(decoded, builtin)) return false;
     const current = allCurrentById.get(saved.id);
     return !current || !sameCapturedLens(saved, current);
@@ -82,6 +58,12 @@ export function sameCapturedLens(a: Flavor['lenses'][number], b: Flavor['lenses'
     return kx.length === ky.length && kx.every((k) => Object.hasOwn(ay, k) && same(ax[k], ay[k]));
   };
   return a.id === b.id && a.name === b.name && same(a.definition, b.definition);
+}
+
+export async function captureEnabledFlavorExtensions(host: Pick<ExtensionHostService, 'listInstalled'>): Promise<Flavor['extensions']> {
+  return (await host.listInstalled())
+    .filter((rec) => rec.enabled)
+    .map((rec) => ({ id: rec.id, version: rec.version, source: rec.source, bundleHash: rec.bundleHash, grantedCapabilities: [...rec.grantedCapabilities], enabled: true }));
 }
 
 /** The native Capture/New snapshot controls share the same live saved lens, clash and sidebar capture. */
@@ -120,13 +102,5 @@ export function createNativeFlavor(
  *  `settings.clash` blob, so each profile carries its own clash config. */
 export function captureClashConfig(): unknown {
   const s = useViewerStore.getState();
-  return serializeClashConfig(s.clashPresets, {
-    mode: s.clashMode,
-    tolerance: s.clashTolerance,
-    clearance: s.clashClearance,
-    duplicateTolerance: s.clashDuplicateTolerance,
-    clusterEpsilon: s.clashClusterEpsilon,
-    reportTouch: s.clashReportTouch,
-    groupBy: s.clashGroupBy,
-  });
+  return serializeClashConfig(s.clashPresets, { mode: s.clashMode, tolerance: s.clashTolerance, clearance: s.clashClearance, duplicateTolerance: s.clashDuplicateTolerance, clusterEpsilon: s.clashClusterEpsilon, reportTouch: s.clashReportTouch, groupBy: s.clashGroupBy });
 }

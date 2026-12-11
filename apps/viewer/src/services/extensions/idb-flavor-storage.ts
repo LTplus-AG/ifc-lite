@@ -81,19 +81,49 @@ export function serializeByKey<T>(scope: object, key: string, op: () => Promise<
   return next;
 }
 
-export class IdbFlavorStorage implements FlavorStorage {
-  putFlavor(flavor: Flavor, reason?: string): Promise<void> { return serializeByKey(this, flavor.id, () => this.writeFlavor(flavor, reason)); }
+export interface AtomicFlavorStorage extends FlavorStorage {
+  mutateFlavor(id: string, transform: (current: Flavor | undefined) => Flavor | null | undefined, reason?: string): Promise<{ flavor: Flavor | undefined; changed: boolean }>;
+  deleteFlavorIf(id: string, guard?: (current: Flavor | undefined) => void): Promise<void>;
+}
 
-  private async writeFlavor(flavor: Flavor, reason?: string): Promise<void> {
-    const previous = await this.getFlavor(flavor.id);
-    if (previous) {
-      await withQuotaGuard(`snapshotting flavor "${flavor.id}"`, () => this.recordSnapshot(previous, reason));
-    }
-    await withQuotaGuard(`saving flavor "${flavor.id}"`, async () => {
-      const tx = await beginTransaction(STORE_FLAVORS, 'readwrite');
-      tx.objectStore(STORE_FLAVORS).put(flavor);
-      await txDone(tx);
-    });
+export function isAtomicFlavorStorage(storage: FlavorStorage): storage is AtomicFlavorStorage {
+  return 'mutateFlavor' in storage && typeof storage.mutateFlavor === 'function' && 'deleteFlavorIf' in storage && typeof storage.deleteFlavorIf === 'function';
+}
+
+async function runAtomicFlavorTx(stores: string[], id: string, body: (tx: IDBTransaction, current: Flavor | undefined) => void): Promise<void> {
+  let failed = false, failure: unknown;
+  const tx = await beginTransaction(stores, 'readwrite');
+  const getReq = tx.objectStore(STORE_FLAVORS).get(id);
+  getReq.onsuccess = () => {
+    try { body(tx, (getReq.result as Flavor | undefined) ?? undefined); } catch (err) { failed = true; failure = err; tx.abort(); }
+  };
+  try { await txDone(tx); } catch (err) { if (failed) throw failure; throw err; }
+}
+
+export class IdbFlavorStorage implements AtomicFlavorStorage {
+  putFlavor(flavor: Flavor, reason?: string): Promise<void> { return this.mutateFlavor(flavor.id, () => flavor, reason).then(() => {}); }
+
+  async mutateFlavor(
+    id: string, transform: (current: Flavor | undefined) => Flavor | null | undefined, reason?: string,
+  ): Promise<{ flavor: Flavor | undefined; changed: boolean }> {
+    let out: { flavor: Flavor | undefined; changed: boolean } = { flavor: undefined, changed: false };
+    await withQuotaGuard(`saving flavor "${id}"`, () => runAtomicFlavorTx([STORE_FLAVORS, STORE_SNAPS], id, (tx, current) => {
+      const next = transform(current);
+      if (next === undefined) return;
+      if (next === null) { out = { flavor: current, changed: false }; return; }
+      out = { flavor: next, changed: true };
+      const flavors = tx.objectStore(STORE_FLAVORS);
+      if (!current) { flavors.put(next); return; }
+      const snaps = tx.objectStore(STORE_SNAPS), allReq = snaps.getAll();
+      allReq.onsuccess = () => {
+        const rows = ((allReq.result as SnapshotRow[] | undefined) ?? []).filter((s) => s.flavorId === id).sort((a, b) => b.seq - a.seq);
+        const seq = rows.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
+        snaps.put({ key: `${id}@${seq}`, flavorId: id, seq, capturedAt: new Date().toISOString(), flavor: current, reason } satisfies SnapshotRow);
+        for (const s of rows.slice(SNAPSHOT_CAP - 1)) snaps.delete(`${id}@${s.seq}`);
+        flavors.put(next);
+      };
+    }));
+    return out;
   }
 
   async getFlavor(id: string): Promise<Flavor | undefined> {
@@ -114,25 +144,21 @@ export class IdbFlavorStorage implements FlavorStorage {
     });
   }
 
-  deleteFlavor(id: string): Promise<void> { return serializeByKey(this, id, () => this.removeFlavor(id)); }
+  deleteFlavor(id: string): Promise<void> { return this.deleteFlavorIf(id); }
 
-  private async removeFlavor(id: string): Promise<void> {
-    // Drop the flavor itself + cascade its snapshots.
-    const tx = await beginTransaction([STORE_FLAVORS, STORE_SNAPS], 'readwrite');
-    tx.objectStore(STORE_FLAVORS).delete(id);
-    const snaps = tx.objectStore(STORE_SNAPS);
-    const cursorReq = snaps.openCursor();
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (!cursor) return;
-      const row = cursor.value as SnapshotRow;
-      if (row.flavorId === id) cursor.delete();
-      cursor.continue();
-    };
-    await txDone(tx);
-    // If we deleted the active flavor, clear the pointer.
-    const activeId = await this.getActiveId();
-    if (activeId === id) await this.setActiveId(undefined);
+  deleteFlavorIf(id: string, guard?: (current: Flavor | undefined) => void): Promise<void> {
+    return runAtomicFlavorTx([STORE_FLAVORS, STORE_SNAPS, STORE_ACTIVE], id, (tx, current) => {
+      guard?.(current);
+      tx.objectStore(STORE_FLAVORS).delete(id);
+      const snaps = tx.objectStore(STORE_SNAPS), cursorReq = snaps.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result; if (!cursor) return;
+        if ((cursor.value as SnapshotRow).flavorId === id) cursor.delete();
+        cursor.continue();
+      };
+      const activeStore = tx.objectStore(STORE_ACTIVE), activeReq = activeStore.get(ACTIVE_KEY);
+      activeReq.onsuccess = () => { if ((activeReq.result as { id?: string } | undefined)?.id === id) activeStore.delete(ACTIVE_KEY); };
+    });
   }
 
   async getActiveId(): Promise<string | undefined> {
@@ -191,37 +217,6 @@ export class IdbFlavorStorage implements FlavorStorage {
     return all
       .filter((s) => s.flavorId === flavorId)
       .sort((a, b) => b.seq - a.seq);
-  }
-
-  private async recordSnapshot(
-    flavor: Flavor,
-    reason: string | undefined,
-  ): Promise<void> {
-    // Derive the next seq from the snapshots already persisted for
-    // this flavor. A reload-resettable in-memory counter would restart
-    // at 1 and overwrite existing `<flavorId>@1`, `@2`, … rows.
-    const existing = await this.listSnapshotRows(flavor.id);
-    const seq = existing.reduce((max, s) => Math.max(max, s.seq), 0) + 1;
-    const row: SnapshotRow = {
-      key: `${flavor.id}@${seq}`,
-      flavorId: flavor.id,
-      seq,
-      capturedAt: new Date().toISOString(),
-      flavor,
-      reason,
-    };
-    const putTx = await beginTransaction(STORE_SNAPS, 'readwrite');
-    putTx.objectStore(STORE_SNAPS).put(row);
-    await txDone(putTx);
-    // Enforce cap: keep newest SNAPSHOT_CAP rows per flavor.
-    const all = [row, ...existing];
-    if (all.length > SNAPSHOT_CAP) {
-      const toDrop = all.slice(SNAPSHOT_CAP);
-      const dropTx = await beginTransaction(STORE_SNAPS, 'readwrite');
-      const store = dropTx.objectStore(STORE_SNAPS);
-      for (const s of toDrop) store.delete(`${flavor.id}@${s.seq}`);
-      await txDone(dropTx);
-    }
   }
 }
 

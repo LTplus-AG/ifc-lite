@@ -143,7 +143,7 @@ const REQUIRED_STEP_RUN = new Map([
 // A test.yml lane the aggregate exempts by design (UNJUDGED_BY_DESIGN) is
 // advisory: its job may be continue-on-error, but a required step in it must
 // still fail closed.
-const advisoryJob = (workflowName, jobId) => workflowName === 'test.yml' && jobId in UNJUDGED_BY_DESIGN;
+const advisoryJob = (workflowName, jobId) => workflowName === 'test.yml' && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
 const REPORTER_NEEDS = new Map([
   ['determinism.yml', ['arm64-determinism', 'wasm32-mesh-determinism']],
   ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],

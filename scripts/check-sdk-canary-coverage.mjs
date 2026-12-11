@@ -48,7 +48,13 @@ import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
 const flag = (name) => {
   const at = process.argv.indexOf(name);
-  return at !== -1 ? process.argv[at + 1] : undefined;
+  if (at === -1) return undefined;
+  const value = process.argv[at + 1];
+  if (value === undefined || value.startsWith('--')) {
+    console.error(`❌ check-sdk-canary-coverage: ${name} needs a value.`);
+    process.exit(1);
+  }
+  return value;
 };
 const ROOT = flag('--root') || join(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGETS = flag('--targets')?.split(',').filter(Boolean) ?? SDK_CANARY_PACKAGES;
@@ -112,6 +118,9 @@ function main() {
   const job = splitJobs(text).find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
   const gating = gatingFilters(job.text, JOB);
+  // The `if:` ANDs its terms, so two filters gate on their intersection, which
+  // a union of globs would overstate. One filter is all this gate can prove.
+  if (gating !== null && gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on ${gating.join(' AND ')}; this gate checks a single filter.`);
   if (gating === null) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;

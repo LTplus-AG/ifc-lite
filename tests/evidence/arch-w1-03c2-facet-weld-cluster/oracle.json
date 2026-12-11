@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Partition disconnected planar patches inside a shared normal bucket instead of fitting them to each other's f32 normal errors (#7633).",
+  "key": "rust/geometry/src/facet_weld/cluster.rs",
+  "mutation": "tests/evidence/arch-w1-03c2-facet-weld-cluster/partition-eligibility.oracle.patch",
+  "test": "rust/geometry/src/facet_weld/remote_tests.rs"
+}

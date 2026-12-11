@@ -7276,6 +7276,17 @@
     "meshVertexCount: function",
     "visitCompactPayload: function"
   ],
+  "@ifc-lite/geometry/compact-shell": [
+    "CompactDecodeArena: interface",
+    "absorbCompactExactBounds: function",
+    "adoptCompactMeshes: function",
+    "boundsView: function",
+    "decodeCompactMesh: function",
+    "decodeCompactPositionsIndices: function",
+    "decodeCompactPositionsIndicesInto: function",
+    "processBatchBounds: function",
+    "retainedDecode: function"
+  ],
   "@ifc-lite/geometry/geometry-class": [
     "GEOM_CLASS_INSTANCED_TYPE: const",
     "GEOM_CLASS_LAYER_SLICE: const",
@@ -10501,6 +10512,8 @@
     "QUANT_BYTES_PER_VERTEX: const",
     "QUANT_STEP: const",
     "QuantizedVertexData: interface",
+    "RasterResolveOptions: interface",
+    "RasterToneMapping: type",
     "Ray: interface",
     "RaycastEngine: class",
     "Raycaster: class",
@@ -10759,6 +10772,8 @@
     "QUANT_BYTES_PER_VERTEX: const",
     "QUANT_STEP: const",
     "QuantizedVertexData: interface",
+    "RasterResolveOptions: interface",
+    "RasterToneMapping: type",
     "Ray: interface",
     "RaycastEngine: class",
     "Raycaster: class",

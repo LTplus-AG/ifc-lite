@@ -8,6 +8,9 @@
  */
 
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
+import type {
+  CliEntityLike, CliEntityRef, CliPropertyItem, CliPropertyQuantityBim, CliQuantityBim, CliQuantityItem,
+} from './cli-bim-types.js';
 
 /**
  * Standard IFC quantity set definitions — maps entity type to its standard Qto_ sets
@@ -61,7 +64,7 @@ export const STANDARD_QTO_MAP: Record<string, Record<string, string[]>> = {
 /**
  * Helper: get a quantity value for an entity by name (searching all qsets).
  */
-export function getQuantityValue(bim: any, ref: any, quantityName: string): number | null {
+export function getQuantityValue(bim: CliQuantityBim, ref: CliEntityRef, quantityName: string): number | null {
   const qsets = bim.quantities(ref);
   for (const qset of qsets) {
     for (const q of qset.quantities) {
@@ -138,20 +141,29 @@ export function aggregateFinite(values: number[], mode: NumericAggMode): number 
  * F7: Sort entities by quantity, attribute, or property value.
  * Supports: quantity names, entity attributes (name/type/globalId), PsetName.PropName
  */
-export function sortEntities(entities: any[], sortBy: string, descending: boolean, bim: any): any[] {
+export function sortEntities<T extends CliEntityLike>(
+  entities: readonly T[],
+  sortBy: string,
+  descending: boolean,
+  bim: CliPropertyQuantityBim,
+): T[] {
   const ATTR_KEYS = ['name', 'type', 'globalId', 'globalid', 'description', 'objectType', 'objecttype'];
   const isAttr = ATTR_KEYS.includes(sortBy) || ATTR_KEYS.includes(sortBy.toLowerCase());
   const isDotted = sortBy.includes('.');
 
   return entities.slice().sort((a, b) => {
-    let valA: any;
-    let valB: any;
+    let valA: unknown;
+    let valB: unknown;
 
     if (isAttr) {
       // Sort by entity attribute (alphabetical)
-      const key = sortBy.toLowerCase() === 'globalid' ? 'globalId'
-        : sortBy.toLowerCase() === 'objecttype' ? 'objectType'
-        : sortBy.toLowerCase();
+      const lower = sortBy.toLowerCase();
+      const key: keyof Pick<CliEntityLike, 'name' | 'type' | 'globalId' | 'description' | 'objectType'> =
+        lower === 'globalid' ? 'globalId'
+          : lower === 'objecttype' ? 'objectType'
+          : lower === 'type' ? 'type'
+          : lower === 'description' ? 'description'
+          : 'name';
       valA = a[key] ?? '';
       valB = b[key] ?? '';
       const cmp = String(valA).localeCompare(String(valB));
@@ -159,13 +171,13 @@ export function sortEntities(entities: any[], sortBy: string, descending: boolea
     } else if (isDotted) {
       // Sort by PsetName.PropName
       const [psetName, propName] = sortBy.split('.', 2);
-      const getVal = (e: any) => {
+      const getVal = (e: T): unknown => {
         const props = bim.properties(e.ref);
-        const prop = findPropertyInSets<any>(props, psetName, propName);
+        const prop = findPropertyInSets<CliPropertyItem>(props, psetName, propName);
         if (prop?.value != null) return prop.value;
         // Also check quantity sets
         const qsets = bim.quantities(e.ref);
-        const qty = findQuantityInSets<any>(qsets, psetName, propName);
+        const qty = findQuantityInSets<CliQuantityItem>(qsets, psetName, propName);
         return qty?.value ?? null;
       };
       valA = getVal(a);
@@ -177,9 +189,9 @@ export function sortEntities(entities: any[], sortBy: string, descending: boolea
       return descending ? -cmp : cmp;
     } else {
       // Sort by quantity name (numeric)
-      valA = getQuantityValue(bim, a.ref, sortBy) ?? 0;
-      valB = getQuantityValue(bim, b.ref, sortBy) ?? 0;
-      return descending ? valB - valA : valA - valB;
+      const numA = getQuantityValue(bim, a.ref, sortBy) ?? 0;
+      const numB = getQuantityValue(bim, b.ref, sortBy) ?? 0;
+      return descending ? numB - numA : numA - numB;
     }
   });
 }

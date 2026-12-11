@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/mcp/playground-attachment-describe.ts
++++ b/apps/viewer/src/components/mcp/playground-attachment-describe.ts
+@@ -21,3 +21,3 @@
+     case 'tsv': {
+-      const preview = u.text.slice(0, 2048);
++      const preview = u.text.split('\n').slice(0, 16).join('\n').slice(0, 2048);
+       return `${head} — CSV data. First lines:\n\`\`\`\n${preview}\n\`\`\``;

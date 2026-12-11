@@ -617,7 +617,7 @@ export class RenderPipeline {
     }
 
     /**
-     * Write the global lighting environment uniform buffer. Cheap (80 bytes);
+     * Write the global lighting environment uniform buffer. Cheap (224 bytes);
      * called once per frame with the resolved `RenderOptions.environment`.
      */
     updateEnvironment(env?: LightingEnvironment): void {

@@ -267,14 +267,23 @@ export function packEnvironmentUniforms(
   buf[16] = env.rimIntensity;
   buf[17] = env.sunSoftness;
   const probe = env.diffuseIrradiance;
-  const validProbe = probe?.length === 27 && probe.every((value) => Number.isFinite(Math.fround(value)));
+  let validProbe = probe != null && probe.length === 27;
+  if (probe && validProbe) {
+    for (let i = 0; i < 27; i++) {
+      const value = probe[i];
+      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
+        validProbe = false;
+        break;
+      }
+    }
+  }
   buf[18] = validProbe ? 1 : 0;
   buf[19] = 0;
   for (let i = 0; i < 9; i++) {
     const offset = 20 + i * 4;
-    buf[offset] = validProbe ? probe[i * 3] : 0;
-    buf[offset + 1] = validProbe ? probe[i * 3 + 1] : 0;
-    buf[offset + 2] = validProbe ? probe[i * 3 + 2] : 0;
+    buf[offset] = validProbe && probe ? probe[i * 3] : 0;
+    buf[offset + 1] = validProbe && probe ? probe[i * 3 + 1] : 0;
+    buf[offset + 2] = validProbe && probe ? probe[i * 3 + 2] : 0;
     buf[offset + 3] = 0;
   }
   return buf;

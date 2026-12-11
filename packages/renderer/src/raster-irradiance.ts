@@ -25,23 +25,37 @@ export function projectRasterDiffuseIrradiance(
   const coefficients = Array<number>(27).fill(0);
   const step = 2 * Math.PI / width;
   const longitudes = Array.from({ length: width }, (_, x) => {
-    const longitude = (x + 0.5) * step - Math.PI;
-    return [Math.cos(longitude), Math.sin(longitude)];
+    const a = x * step - Math.PI;
+    const b = a + step;
+    return {
+      cos: Math.sin(b) - Math.sin(a),
+      sin: Math.cos(a) - Math.cos(b),
+      cosSin: (Math.sin(b) ** 2 - Math.sin(a) ** 2) / 2,
+      cosDouble: (Math.sin(2 * b) - Math.sin(2 * a)) / 2,
+    };
   });
   const basis = new Float64Array(9);
-  basis[0] = 1;
   for (let row = 0; row < height; row++) {
-    const theta = Math.PI * (row + 0.5) / height;
-    // Each row integrates exact solid angle and samples angular variation at its centre.
-    const weight = step * (Math.cos(Math.PI * row / height) - Math.cos(Math.PI * (row + 1) / height));
-    const y = Math.cos(theta);
-    const sinTheta = Math.sin(theta);
+    const a = Math.PI * row / height;
+    const b = Math.PI * (row + 1) / height;
+    const ca = Math.cos(a), cb = Math.cos(b);
+    const sa = Math.sin(a), sb = Math.sin(b);
+    // Integrals over latitude, with the solid-angle Jacobian sin(theta).
+    const area = ca - cb;
+    const sin = (b - a) / 2 - (Math.sin(2 * b) - Math.sin(2 * a)) / 4;
+    const cosSin = (sb ** 3 - sa ** 3) / 3;
+    const sinSquared = area - (ca ** 3 - cb ** 3) / 3;
+    basis[0] = step * area;
+    basis[2] = step * (ca ** 2 - cb ** 2) / 2;
+    basis[6] = step * (ca ** 3 - cb ** 3 - area);
     for (let col = 0; col < width; col++) {
-      const x = sinTheta * longitudes[col][0];
-      const z = sinTheta * longitudes[col][1];
-      basis[1] = x; basis[2] = y; basis[3] = z;
-      basis[4] = x * y; basis[5] = y * z; basis[6] = 3 * y * y - 1;
-      basis[7] = x * z; basis[8] = x * x - z * z;
+      const longitude = longitudes[col];
+      basis[1] = sin * longitude.cos;
+      basis[3] = sin * longitude.sin;
+      basis[4] = cosSin * longitude.cos;
+      basis[5] = cosSin * longitude.sin;
+      basis[7] = sinSquared * longitude.cosSin;
+      basis[8] = sinSquared * longitude.cosDouble;
       const pixel = (row * width + col) * 3;
       for (let channel = 0; channel < 3; channel++) {
         const radiance = rgb[pixel + channel];
@@ -49,7 +63,7 @@ export function projectRasterDiffuseIrradiance(
           throw new RangeError('Diffuse irradiance requires finite, non-negative scene-linear radiance.');
         }
         for (let term = 0; term < basis.length; term++) {
-          coefficients[term * 3 + channel] += radiance * weight * basis[term];
+          coefficients[term * 3 + channel] += radiance * basis[term];
         }
       }
     }

@@ -202,6 +202,10 @@ impl TenantQuota {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn bucket_count(&self) -> usize {
+        self.buckets.lock().map(|t| t.entries.len()).unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

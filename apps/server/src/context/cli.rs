@@ -29,6 +29,10 @@ pub struct PilotReport {
     pub result: PreparationResult,
 }
 
+#[cfg(test)]
+pub fn pilot(manifest_path: &Path, bounds: Bounds) -> Result<PilotReport, String> {
+    prepare(manifest_path, bounds, &manifest_path.parent().unwrap_or(Path::new(".")).join("context-artifacts"))
+}
 pub fn prepare(manifest_path: &Path, bounds: Bounds, cache: &Path) -> Result<PilotReport, String> {
     prepare_with_cancel(manifest_path, bounds, cache, &AtomicBool::new(false))
 }

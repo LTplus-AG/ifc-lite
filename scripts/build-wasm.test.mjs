@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const core = 'packages/wasm/pkg/ifc-lite';
@@ -41,11 +41,13 @@ function fixture(t) {
 set -eu
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --features) features="$2"; shift ;;
     --profile) profile="$2"; shift ;;
     --out-dir) out="\${2#../../}"; shift ;;
   esac
   shift
 done
+echo "FEATURES $profile $features"
 if [ "$profile" = "wasm-extras" ] && [ "\${FAIL_EXTRAS:-}" = "1" ]; then exit 1; fi
 mkdir -p "$out"
 `, { mode: 0o755 });
@@ -105,4 +107,26 @@ test('#12992 an absent TypeScript validator is diagnosed separately from missing
   assert.equal(build.status, 1, build.stderr);
   assert.match(build.stderr, /Cannot validate the on-disk WASM runtime.*pnpm install/);
   assert.doesNotMatch(build.stdout, /on-disk WASM runtime is incomplete/);
+});
+
+test('#12992 geometry-core rejects extras requests instead of claiming exporters are ready', async (t) => {
+  const { root, copy, write } = fixture(t);
+  copy('packages/wasm/core.js');
+  write('packages/wasm/package.json', '{"type":"module"}');
+  write('packages/wasm/pkg-core/ifc-lite.js', 'export default function init() {}');
+  const runtime = await import(pathToFileURL(join(root, 'packages/wasm/core.js')).href);
+  await assert.rejects(runtime.initExtras(), /extras.*unavailable.*@ifc-lite\/wasm\/core/i);
+});
+
+test('#12992 DEBUG_GEOMETRY instruments both halves of the split build', (t) => {
+  const { run } = fixture(t);
+  for (const debug of ['0', '1']) {
+    const result = run('bash', ['scripts/build-wasm.sh'], { DEBUG_GEOMETRY: debug, FAIL_EXTRAS: '1' });
+    assert.match(result.stdout, /Extras WASM build failed/);
+    for (const profile of ['wasm-core', 'wasm-extras']) {
+      const line = result.stdout.split('\n').find((entry) => entry.startsWith(`FEATURES ${profile} `));
+      assert.ok(line, `missing build invocation for ${profile}`);
+      assert.equal(line.split(' ')[2].split(',').includes('debug_geometry'), debug === '1', profile);
+    }
+  }
 });

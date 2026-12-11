@@ -8,5 +8,6 @@
 // binary, which `@ifc-lite/geometry` compiles in the page and its workers.
 export * from './pkg-core/ifc-lite.js';
 export { default } from './pkg-core/ifc-lite.js';
-/** No-op in the geometry-core bundle (extras are omitted at build time). */
-export function initExtras() { return Promise.resolve(); }
+export async function initExtras() {
+  throw new Error('WASM extras are unavailable in @ifc-lite/wasm/core. Use @ifc-lite/wasm to load extras.');
+}

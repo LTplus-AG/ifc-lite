@@ -174,9 +174,9 @@ if [ -n "$WASM_PACK_VER" ]; then
 fi
 
 # Check if debug_geometry feature should be enabled
-CORE_FEATURES="core,console_error_panic_hook"
+SHARED_FEATURES="console_error_panic_hook"
 if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then
-  CORE_FEATURES="$CORE_FEATURES,debug_geometry"
+  SHARED_FEATURES="$SHARED_FEATURES,debug_geometry"
   echo "🔍 Building with debug_geometry feature enabled"
 fi
 
@@ -212,7 +212,7 @@ if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   --profile wasm-core \
   --no-opt \
   --no-default-features \
-  --features "$CORE_FEATURES"
+  --features "core,$SHARED_FEATURES"
 then
   build_failed "Core WASM build"
 fi
@@ -227,7 +227,7 @@ if ! CARGO_PROFILE_WASM_EXTRAS_TRIM_PATHS="all" \
   --profile wasm-extras \
   --no-opt \
   --no-default-features \
-  --features "extras,console_error_panic_hook"
+  --features "extras,$SHARED_FEATURES"
 then
   build_failed "Extras WASM build"
 fi

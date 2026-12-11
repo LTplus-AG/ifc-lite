@@ -244,6 +244,8 @@ through the same code, so meshes are byte-identical
 `@ifc-lite/wasm` wholesale through an exact bundler alias, so that
 `@ifc-lite/geometry` loads it in the page and in its workers; see
 [Geometry Processing, geometry-core](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
+With this alias, `initExtras()` and `ensureWasmExtras()` reject because the omitted features are unavailable. Remove the alias to use the default engine and load extras on demand.
+
 Both glues export `ENGINE_BINARY_URL`: `null` for the full engine, the core
 binary's URL for the core one, so a shared compile fetches the binary the glue
 links against. Build it locally with `BUILD_CORE=1 scripts/build-wasm.sh`; the

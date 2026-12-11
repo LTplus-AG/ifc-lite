@@ -142,22 +142,14 @@ export function ActivityBar() {
   // presets keep their chosen order.
   const rendered = useRenderedPanelIds();
   const isPinnedMode = pinnedIds !== null;
-  const entryIds = useMemo(() => new Set(entries.map((e) => e.id)), [entries]);
   const fit = useMemo(
-    () => (customizing
-      ? {
-        visible: isPinnedMode ? pinnedIds.filter((id) => entryIds.has(id)) : entries.map((e) => e.id),
-        activeSlot: [],
-        overflow: [],
-        waiting: [],
-      }
-      : layoutRail(entries, listHeight, {
-        anchors: [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
-        rendered,
-        waits: viewerEmpty ? needsModel : null,
-        curated: pinnedIds,
-      })),
-    [customizing, entries, entryIds, isPinnedMode, listHeight, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
+    () => layoutRail(entries, customizing ? Number.POSITIVE_INFINITY : listHeight, {
+      anchors: customizing ? [tourRailAnchor] : [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
+      rendered: customizing ? undefined : rendered,
+      waits: customizing || !viewerEmpty ? null : needsModel,
+      curated: pinnedIds,
+    }),
+    [customizing, entries, listHeight, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
   );
 
   const openCustomize = () => {

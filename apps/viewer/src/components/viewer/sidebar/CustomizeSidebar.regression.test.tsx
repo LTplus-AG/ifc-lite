@@ -16,6 +16,8 @@ import { useViewerStore } from '@/store';
 import { applyLayoutPreset, restoreLayoutBeforePreset, useLayoutPreset } from '@/store/layoutPreset';
 import { resetLayout } from '@/store/layoutReset';
 import { usePanelControls } from '@/hooks/usePanelControls';
+import { getTour } from '@/lib/tours/registry';
+import { useTourStore } from '@/lib/tours/tour-store';
 import { cleanup, click, render, settle } from '@/test/render.js';
 import { readRailSurface } from '@/test/rail-surface.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -50,7 +52,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup(); resetLayout();
-  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: null });
+  useTourStore.setState({ status: 'idle', tourId: null, stepIndex: 0 });
+  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: null, isMobile: false, leftPanelCollapsed: false });
   localStorage.clear(); resetFeaturesForTest();
   restoreLayout?.(); restoreLayout = null;
 });
@@ -61,10 +64,17 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     await settle();
     assert.deepEqual(iconsOf(view), [...CURATED_RAIL_IDS]);
 
-    // Entering customize keeps only pinned icons on the rail (no 36-icon explosion).
+    // Entering customize keeps only pinned icons on the rail (no 36-icon explosion), while keeping tour anchor + overflow live.
     act(() => { useViewerStore.getState().setSidebarCustomizing(true); });
     await settle();
     assert.equal(railIcons().length, CURATED_RAIL_IDS.length);
+    const clashStep = getTour('clash')!.steps.findIndex((s) => s.anchor === 'activity-clash');
+    act(() => { useTourStore.setState({ status: 'running', tourId: 'clash', stepIndex: clashStep }); });
+    await settle();
+    assert.ok(view.querySelector('[data-activity-bar] button[data-tour="activity-clash"]'), 'tour anchor stays live while customizing');
+    assert.ok(view.querySelector('[data-rail-overflow]'), 'overflow stays reachable while customizing');
+    act(() => { useTourStore.setState({ status: 'idle', tourId: null, stepIndex: 0 }); });
+    await settle();
 
     cleanup();
     const customizer = render(<CustomizeSidebar onClose={() => {}} />);
@@ -142,7 +152,7 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     assert.equal(restrictedCustomizer.querySelector('[data-layout-preset-apply]'), null);
   });
 
-  it('closePanel closes flag-free side panels such as measurements back to properties', () => {
+  it('closePanel closes flag-free side panels and defers mobile Hierarchy reopen until returning to desktop', () => {
     let closePanel!: (id: 'measurements') => void;
     const Probe = () => { closePanel = usePanelControls().closePanel; return null; };
     render(<Probe />);
@@ -150,6 +160,17 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'measurements');
     act(() => { closePanel('measurements'); });
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'properties');
+
+    const s = () => useViewerStore.getState();
+    act(() => { s().setPanelShownInSidebar('hierarchy', false); });
+    assert.equal(s().leftPanelCollapsed, true);
+    act(() => { useViewerStore.setState({ isMobile: true }); s().setPanelShownInSidebar('hierarchy', true); });
+    assert.equal(s().leftPanelCollapsed, true, 'restoring hierarchy while mobile keeps mobile drawer closed');
+    act(() => { useViewerStore.setState({ isMobile: false }); });
+    assert.equal(s().leftPanelCollapsed, false, 'returning to desktop reopens restored hierarchy slot');
+    act(() => { s().setLeftPanelCollapsed(true); useViewerStore.setState({ isMobile: true }); });
+    act(() => { useViewerStore.setState({ isMobile: false }); });
+    assert.equal(s().leftPanelCollapsed, true, 'manual collapse on desktop is not overridden');
   });
 
   it('applyLayoutPreset and restoreLayoutBeforePreset throw atomically without partial state, and legacy null rail can unpin', async () => {

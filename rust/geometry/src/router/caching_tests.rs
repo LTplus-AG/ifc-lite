@@ -253,3 +253,78 @@ fn the_full_hash_still_matches_for_identical_meshes() {
         "two identical meshes no longer share a rep_identity",
     );
 }
+
+/// `geometry_item_key_from_bytes` against `geometry_item_key` for every
+/// product in `content`; returns how many products took the raw path.
+fn raw_item_keys_match_decoded(name: &str, content: &[u8]) -> (usize, usize) {
+    use ifc_lite_core::{EntityDecoder, EntityScanner, IfcType};
+    let (decoded_router, raw_router) = (GeometryRouter::new(), GeometryRouter::new());
+    let mut decoder = EntityDecoder::new(content);
+    let (mut products, mut raw_hits) = (0, 0);
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        let Ok(entity) = decoder.decode_by_id(id) else { continue };
+        if !entity.ifc_type.is_subtype_of(IfcType::IfcProduct) {
+            continue;
+        }
+        products += 1;
+        let decoded = decoded_router.geometry_item_key(&entity, &mut decoder);
+        let raw = &content[start..end];
+        raw_hits += usize::from(raw_router.geometry_item_key_raw(raw, &mut decoder).is_some());
+        assert_eq!(raw_router.geometry_item_key_from_bytes(id, raw, &mut decoder), decoded, "{name}: #{id}");
+    }
+    (products, raw_hits)
+}
+
+#[test]
+fn raw_item_keys_equal_decoded_item_keys_on_every_fixture() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("tests/fixtures"))
+        .expect("fixtures dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "ifc"))
+        .collect();
+    files.push(root.join("../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc"));
+    files.sort();
+    let (mut products, mut raw_hits) = (0, 0);
+    for file in &files {
+        let content = std::fs::read(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        let (p, r) = raw_item_keys_match_decoded(&file.display().to_string(), &content);
+        products += p;
+        raw_hits += r;
+    }
+    assert!(files.len() > 30 && products > 100, "{} files, {products} products", files.len());
+    assert!(raw_hits * 10 >= products * 9, "the raw path settles most products: {raw_hits} of {products}");
+}
+
+/// Records the strict raw readers refuse fall back to the decoded key; the
+/// plain record takes the raw path.
+#[test]
+fn raw_item_keys_fall_back_to_the_decoded_key() {
+    let header = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    let body = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCPOLYLINE((#1,#2));\n#4=IFCCARTESIANPOINT((2.,0.,0.));\n#5=IFCPOLYLINE((#1,#4));\n";
+    let cases: &[(&str, &str, bool)] = &[
+        ("plain", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',(#3,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", true),
+        ("two reps", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',(#5));\n#13=IFCSHAPEREPRESENTATION($,'Axis','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#13));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", true),
+        ("empty reps", "#11=IFCPRODUCTDEFINITIONSHAPE($,$,());\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", true),
+        ("no representation", "#12=IFCPROXY('g',$,$,$,$,$,$,.PRODUCT.,$);\n", true),
+        ("short record", "#12=IFCPROXY('g',$,$,$,$,$);\n", false),
+        ("dangling shape", "#12=IFCPROXY('g',$,$,$,$,$,#99,.PRODUCT.,$);\n", false),
+        ("dangling rep", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#98));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", false),
+        ("items not a list", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',$);\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", false),
+        ("non-ref item", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',(#3,1.0));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", false),
+        ("comment in list", "#10=IFCSHAPEREPRESENTATION($,'Body','Curve',(#3 /* c */ ,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(/*#7*/#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n", true),
+    ];
+    for &(name, records, raw_settles) in cases {
+        let content = format!("{header}{body}{records}ENDSEC;\nEND-ISO-10303-21;\n");
+        let bytes = content.as_bytes();
+        let mut decoder = ifc_lite_core::EntityDecoder::new(bytes);
+        let entity = decoder.decode_by_id(12).expect("product decodes");
+        let decoded = GeometryRouter::new().geometry_item_key(&entity, &mut decoder);
+        let start = content.find("#12=").expect("product record");
+        let raw = &bytes[start..start + content[start..].find(";\n").expect("record end") + 1];
+        let router = GeometryRouter::new();
+        assert_eq!(router.geometry_item_key_raw(raw, &mut decoder).is_some(), raw_settles, "{name}: raw path");
+        assert_eq!(router.geometry_item_key_from_bytes(12, raw, &mut decoder), decoded, "{name}: key");
+    }
+}

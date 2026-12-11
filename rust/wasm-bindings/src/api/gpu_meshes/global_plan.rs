@@ -162,7 +162,7 @@ impl IfcAPI {
     /// counts), each job's `planIndex` with its chunk, and a closing
     /// `global-key-plan-complete` event with the final counts. The jobs are hashed
     /// in doubling stages, so the first wave dispatches before the rest is
-    /// hashed. A model with more than 200,000 occurrence jobs is not planned:
+    /// hashed. A model with more than 2,000,000 occurrence jobs is not planned:
     /// its jobs are emitted as with key planning off, and its `prepass-columns`
     /// event carries `globalPlanSkipped: "job-cap"`. Off by default; off leaves
     /// the pre-pass events unchanged.

@@ -10,6 +10,15 @@ import { TIMINGS_S, SHARD_COUNT, packShards, selectedFiles } from './ci-e2e-shar
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CAP_S = 13 * 60;
+/**
+ * A busy queue runner ran the suite ~30% slower than TIMINGS_S (b-0747 shard 8:
+ * 729 s of tests where the table says 557 s), and the test step spent ~55 s
+ * outside the tests (783 s step). The plan must fit the cap under both; the
+ * eight-shard plan (556 s) fails this, so the next drift fails here and not
+ * in the merge queue.
+ */
+const SLOWDOWN = 1.3;
+const STEP_OVERHEAD_S = 60;
 
 /**
  * Rounded median seconds per file measured across the 4 all-green queue runs
@@ -110,7 +119,7 @@ const MEASURED_REFERENCE_S = Object.freeze({
   'tests/e2e/reporter-6729.e2e.spec.ts': 0,
 });
 
-test('8 shards cover every selected E2E spec once, none empty, and TIMINGS_S has no stale entries', () => {
+test('the shards cover every selected E2E spec once, none empty, and TIMINGS_S has no stale entries', () => {
   const files = selectedFiles(REPO_ROOT);
   assert.ok(files.length > 50, `expected >50 selected specs, got ${files.length}`);
   const { shards } = packShards(files, SHARD_COUNT, TIMINGS_S);
@@ -155,7 +164,7 @@ test('every shard stays balanced and well under the 13-minute timeout cap under 
   const { shards, loads } = packShards(selectedFiles(REPO_ROOT), SHARD_COUNT, TIMINGS_S);
   const maxPredicted = Math.max(...loads);
   const minPredicted = Math.min(...loads);
-  assert.ok(maxPredicted <= 600, `heaviest shard predicts ${maxPredicted}s (> 600s)`);
+  assert.ok(maxPredicted * SLOWDOWN + STEP_OVERHEAD_S <= CAP_S, `heaviest shard predicts ${maxPredicted}s; x${SLOWDOWN} + ${STEP_OVERHEAD_S}s overhead exceeds the ${CAP_S}s cap`);
   assert.ok(maxPredicted < CAP_S, `heaviest shard predicts ${maxPredicted}s (>= ${CAP_S}s cap)`);
   assert.ok(maxPredicted - minPredicted <= 60, `predicted shard spread is ${maxPredicted - minPredicted}s`);
 
@@ -164,7 +173,7 @@ test('every shard stays balanced and well under the 13-minute timeout cap under 
   );
   const maxMeasured = Math.max(...measuredLoads);
   const minMeasured = Math.min(...measuredLoads);
-  assert.ok(maxMeasured <= 600, `heaviest shard scores ${maxMeasured}s under measured durations (> 600s)`);
+  assert.ok(maxMeasured * SLOWDOWN + STEP_OVERHEAD_S <= CAP_S, `heaviest shard scores ${maxMeasured}s under measured durations; x${SLOWDOWN} + ${STEP_OVERHEAD_S}s overhead exceeds the ${CAP_S}s cap`);
   assert.ok(maxMeasured < CAP_S, `heaviest shard scores ${maxMeasured}s (>= ${CAP_S}s cap)`);
   assert.ok(maxMeasured - minMeasured <= 60, `measured shard spread is ${maxMeasured - minMeasured}s`);
 });

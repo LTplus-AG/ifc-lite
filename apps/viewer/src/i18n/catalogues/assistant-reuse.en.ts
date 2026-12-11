@@ -68,6 +68,7 @@ export const assistantReuseEn = {
   'assistantRecipes.need.assistantModel': 'Choose an AI model for the assistant.',
   'assistantRecipes.need.bcfServer': 'No BCF server is connected. Connect one in the BCF panel before publishing.',
   'assistantRecipes.need.savedFlow': 'The workflow graph this recipe uses is not in your Flow library.',
+  'assistantRecipes.need.panelAvailable': 'A panel needed by this step is disabled in this workspace.',
   'assistantRecipes.curated.delivery.title': 'Delivery check',
   'assistantRecipes.curated.delivery.description': 'Run the IDS check, have the failures explained, prepare corrections for review and draft a report.',
   'assistantRecipes.curated.clash.title': 'Clash coordination',

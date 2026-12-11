@@ -4,9 +4,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Which spec files each `Viewer E2E smoke (n/8)` job runs.
+ * Which spec files each `Viewer E2E smoke (n/SHARD_COUNT)` job runs.
  *
- *   node scripts/ci-e2e-shards.mjs --shard <n>/8
+ *   node scripts/ci-e2e-shards.mjs --shard <n>/<SHARD_COUNT>
  *
  * prints one Playwright file filter per line (an anchored, regex-escaped path:
  * Playwright treats positional arguments as regular expressions over the file
@@ -53,7 +53,13 @@ import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
-export const SHARD_COUNT = 8;
+/**
+ * Twelve since #13316's follow-up: at eight, queue batches b-0745..b-0747 ran
+ * shards at 9-14 min of job time against the 13-minute test cap, because the
+ * suite runs ~30% slower than this table on a busy runner (b-0747 shard 8:
+ * 729s of tests where the table says 557s). Twelve plans ~373s a shard.
+ */
+export const SHARD_COUNT = 12;
 export const PROJECT = 'viewer-e2e-ci';
 /** Where the project's specs live. Walked alone (not all of tests/): the viewer-e2e job's triggers cover this directory, and ci-path-coverage rejects a gate input outside them. */
 const E2E_DIR = 'tests/e2e';
@@ -152,6 +158,8 @@ export const TIMINGS_S = Object.freeze(Object.fromEntries([
   ["tests/e2e/mobile-panels.e2e.spec.ts", 4],
   ["tests/e2e/geometry-backing-idb.e2e.spec.ts", 3],
   ["tests/e2e/mobile-page-zoom.e2e.spec.ts", 2],
+  // raster-diffuse-ibl: one observation, b-0747 shard 8 (job 150249494021).
+  ["tests/e2e/raster-diffuse-ibl.e2e.spec.ts", 3],
   ["tests/e2e/raster-resolve-reference.e2e.spec.ts", 2],
   ["tests/e2e/raster-taa-stationary-hide.e2e.spec.ts", 2],
   ["tests/e2e/ribbon-classic-migration.e2e.spec.ts", 2],
@@ -257,7 +265,7 @@ export function fileFilter(file) {
 }
 
 /**
- * @param {string} spec `n/8`
+ * @param {string} spec `n/SHARD_COUNT`
  * @returns {number} the 1-based shard
  */
 export function parseShard(spec) {
@@ -270,7 +278,7 @@ export function parseShard(spec) {
 }
 
 /**
- * The Playwright filters for one shard of `n/8`.
+ * The Playwright filters for one shard of `n/SHARD_COUNT`.
  * @param {string} spec
  * @param {string} [root]
  * @param {Record<string, number>} [timings]
@@ -304,7 +312,7 @@ export function listedFiles(text, testDir = '') {
 /**
  * Refuse unless Playwright's listed files are exactly the plan's.
  * @param {string} listOutput
- * @param {string[]} planned the union of the 8 shards
+ * @param {string[]} planned the union of the SHARD_COUNT shards
  * @param {string} [testDir] repo-relative testDir the --list paths are relative to
  */
 export function assertListMatchesPlan(listOutput, planned, testDir = '') {
@@ -324,7 +332,7 @@ export function assertListMatchesPlan(listOutput, planned, testDir = '') {
 
 /**
  * `--check-list <file>` compares Playwright's --list output with the plan.
- * `--shard n/8` prints that shard's filters. `--plan` prints every shard's
+ * `--shard n/SHARD_COUNT` prints that shard's filters. `--plan` prints every shard's
  * files and predicted seconds as JSON. `--root <dir>` and `--timings <json
  * file>` point either at another tree or table: the tests drive the CLI with
  * fixtures, so they observe it the way the workflow does.
@@ -338,7 +346,7 @@ function main(argv) {
       const { shards } = packShards(selectedFiles(root), SHARD_COUNT, timings);
       const testDir = configTestDir(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
       assertListMatchesPlan(readFileSync(opt('--check-list'), 'utf8'), shards.flat(), testDir);
-      console.log('ci-e2e-shards: the 8 shards cover exactly the files Playwright lists');
+      console.log(`ci-e2e-shards: the ${SHARD_COUNT} shards cover exactly the files Playwright lists`);
       return;
     }
     if (argv.includes('--plan')) {

@@ -23,6 +23,7 @@ export const REQUIREMENT_KEY: Record<HostRequirement, TranslationKey> = {
   compareResult: 'assistantRecipes.need.compareResult', flowGraph: 'assistantRecipes.need.flowGraph',
   assistantModel: 'assistantRecipes.need.assistantModel', bcfServer: 'assistantRecipes.need.bcfServer',
   savedFlow: 'assistantRecipes.need.savedFlow', flowClean: 'assistantRecipes.refusedFlowDirty',
+  panelAvailable: 'assistantRecipes.need.panelAvailable',
 };
 const REVIEW_KEY: Record<ReviewedAction, TranslationKey> = {
   'model.changes': 'assistantRecipes.step.reviewChanges', 'model.authoring': 'assistantRecipes.step.reviewAuthoring',

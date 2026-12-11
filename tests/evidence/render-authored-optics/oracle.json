@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#12436: Drop authored optics from Render's material and retained scene decisions.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-optics.ts",
+  "mutation": "tests/evidence/render-authored-optics/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-adapters.test.ts"
+}

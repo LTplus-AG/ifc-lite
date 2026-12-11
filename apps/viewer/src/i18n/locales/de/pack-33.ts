@@ -129,7 +129,7 @@ export const pack33De = {
   "scanToBim.resetShown": "Angezeigte zurücksetzen",
   "scanToBim.listLabel": "Vorgeschlagene Bauteile",
   "scanToBim.empty": "Keine Vorschläge entsprechen dem Filter.",
-  "scanToBim.accept": "Akzeptiere",
+  "scanToBim.accept": "Akzeptieren",
   "scanToBim.reject": "Ablehnen",
   "scanToBim.acceptOne": "{id} akzeptieren",
   "scanToBim.rejectOne": "{id} ablehnen",

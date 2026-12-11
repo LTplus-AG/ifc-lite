@@ -76,7 +76,7 @@ export async function bcfCommand(args: string[]): Promise<void> {
       if (project.topics) {
         const topics = Array.isArray(project.topics) ? project.topics : [...project.topics.values()];
         const target = topicId
-          ? topics.find((t: any) => t.guid === topicId)
+          ? topics.find(t => t.guid === topicId)
           : topics[0];
         if (target) {
           await bcf.addComment(target, comment);

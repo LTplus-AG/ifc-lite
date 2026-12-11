@@ -3,10 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore, type ViewerState } from '@/store';
-import { selectHasModelsLoaded } from '@/hooks/model-presence';
+import { selectHasModel } from '@/hooks/model-presence';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel,
   RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { listIonExportModels } from './export-model-selection';
 import type { RegisteredExportCommand } from './toolbar/export-commands';
 import type { PaletteAvailability } from './palette-availability';
@@ -24,6 +25,9 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
     || activationContext.ifcDataStore !== s.ifcDataStore || activationContext.models !== s.models)) {
     return disabled('commandPalette.export.unavailable');
   }
+  if (hasUnboundedStreamingModel(s.models) && command.id !== 'screenshot') {
+    return disabled(UNBOUNDED_READ_ONLY_REASON);
+  }
   if (hasRetainedShapeOnlyModel(s.models) && ['glb', 'kmz', 'ion', 'usd', '3dm'].includes(command.id)) {
     return disabled(RETAINED_SHAPE_ONLY_REASON);
   }
@@ -39,7 +43,7 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
   if (command.requires === 'changes' && totalChangeCount(collectChangedModels(s)) === 0) {
     return disabled('commandPalette.export.unavailable');
   }
-  if (command.requires === 'model' && !selectHasModelsLoaded(s) && !s.ifcDataStore) {
+  if (command.requires === 'model' && !selectHasModel(s)) {
     return disabled('commandPalette.availability.model');
   }
   return { status: 'available' };

@@ -9,6 +9,7 @@ import { sectionExclusions, withSectionExclusions } from './section-exclusions.j
 
 import { WebGPUDevice } from './device.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import { ghostShaderSource } from './shaders/ghost.wgsl.js';
 import { INSTANCED_VERTEX_BUFFERS, MESH_VERTEX_BUFFERS, QUANTIZED_VERTEX_BUFFERS, TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
@@ -231,7 +232,7 @@ export class RenderPipeline {
         this.updateEnvironment();
 
         const shaderModule = this.device.createShaderModule({
-            code: mainShaderSource,
+            code: rasterSceneShader(mainShaderSource, this.colorFormat),
         });
 
         const pipelineLayout = this.device.createPipelineLayout({
@@ -437,7 +438,7 @@ export class RenderPipeline {
         // fragility reason as the instanced-transparent pipeline above —
         // a knob-off load never builds them.
         const quantizedVertex: GPUVertexState = { module: shaderModule, entryPoint: 'vs_main_quantized', buffers: QUANTIZED_VERTEX_BUFFERS };
-        this.opaqueVariants = new OpaqueDrawVariants(this.device, opaqueFastShaderSource, {
+        this.opaqueVariants = new OpaqueDrawVariants(this.device, rasterSceneShader(opaqueFastShaderSource, this.colorFormat), {
             flat: pipelineDescriptor,
             quantized: { ...pipelineDescriptor, vertex: quantizedVertex },
             instanced: { ...pipelineDescriptor, vertex: instancedVertex },
@@ -451,8 +452,8 @@ export class RenderPipeline {
         this.makeGhostPipelineAsync = (quantized) => this.visibility.createAsync({
             ...transparentPipelineDescriptor,
             ...(quantized && { vertex: quantizedVertex }),
-            fragment: { ...transparentPipelineDescriptor.fragment!, module: this.device.createShaderModule({ code: ghostShaderSource }) },
-        }, ghostShaderSource);
+            fragment: { ...transparentPipelineDescriptor.fragment!, module: this.device.createShaderModule({ code: rasterSceneShader(ghostShaderSource, this.colorFormat) }) },
+        }, rasterSceneShader(ghostShaderSource, this.colorFormat));
 
         // ── Textured pipeline (#961) ──
         // A separate pipeline for meshes carrying an IFC surface texture. It
@@ -475,7 +476,7 @@ export class RenderPipeline {
             ],
         });
         this.makeTexturedPipeline = () => {
-            const texturedModule = this.device.createShaderModule({ label: 'textured-shader', code: texturedShaderSource });
+            const texturedModule = this.device.createShaderModule({ label: 'textured-shader', code: rasterSceneShader(texturedShaderSource, this.colorFormat) });
             return this.visibility.create({
                 label: 'textured-pipeline',
                 layout: this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environmentBindGroupLayout]) }),
@@ -495,7 +496,7 @@ export class RenderPipeline {
                 primitive: { topology: 'triangle-list', cullMode: 'none' },
                 depthStencil: { format: this.depthFormat, depthWriteEnabled: true, depthCompare: 'greater' },
                 multisample: { count: this.sampleCount },
-            } as GPURenderPipelineDescriptor, texturedShaderSource);
+            } as GPURenderPipelineDescriptor, rasterSceneShader(texturedShaderSource, this.colorFormat));
         };
         // Create bind group using the explicit bind group layout
         this.bindGroup = this.device.createBindGroup({

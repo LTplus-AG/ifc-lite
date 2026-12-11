@@ -10,7 +10,7 @@ import type { ServerPropertiesOwner, ServerPropertiesRun } from '@/store/slices/
 import { watchLoadSupersession } from '../modelLoadCanceller.js';
 import { federationRegistry, ModelRangeExtensionRefusedError } from '@ifc-lite/renderer/core';
 import { withDeferredOverlayCapacity } from '@/store/overlay-capacity';
-import { discardOverlappingRetainedEdits } from '@/utils/retained-mutation-views';
+import { discardOverlappingRetainedEdits } from '@/utils/mutation-view-bookkeeping';
 import { getMaxExpressId } from './viewerModelIngest.js';
 
 /** The geometry finalizer may still overwrite its placeholder with null. */
@@ -173,11 +173,11 @@ function start(modelId: string | null, isStale: (() => boolean) | undefined,
   } });
 }
 
-const properties = {
+export const serverModelProperties = {
   start,
   cancel: (modelId: string | null) => {
     if (modelId) useViewerStore.getState().setServerPropertiesRun(modelId, IDLE_RUN);
   },
 };
 /** Store-owned runs survive unmount/remount of every component using this facade. */
-export function useServerModelProperties() { return properties; }
+export function useServerModelProperties() { return serverModelProperties; }

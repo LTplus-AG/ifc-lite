@@ -277,7 +277,7 @@ export const pack36De = {
   "sectionTool.parked.resumeAria": "Schnitt fortsetzen",
   "sectionTool.parked.resumeTitle": "Schnittwerkzeug mit diesem Schnitt erneut öffnen",
   "sectionTool.parked.clearAria": "Gespeicherten Schnitt löschen",
-  "sectionTool.parked.clearTitle": "Vergiss diesen Schnitt",
+  "sectionTool.parked.clearTitle": "Diesen Schnitt verwerfen",
   "sectionTool.parked.hideAria": "Schnitt ausblenden",
   "sectionTool.parked.hideTitle": "Schnitt verstecken, ohne ihn zu vergessen",
   "sectionTool.parked.showAria": "Schnitt anzeigen",

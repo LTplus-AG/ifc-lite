@@ -241,7 +241,7 @@ export const pack28De = {
   "modelWorkspace.noStorey.description": "Dieses Modell hat kein IfcBuildingStorey, daher haben die Wände keinen Standboden.",
   "modelWorkspace.plan.title": "Grundriss",
   "modelWorkspace.plan.show": "Plan anzeigen",
-  "modelWorkspace.plan.hide": "Verstecke den Plan",
+  "modelWorkspace.plan.hide": "Plan ausblenden",
   "modelWorkspace.plan.noRoom": "Für den Plan ist neben 3D kein Platz: Fenster verbreitern oder Seitenteil schließen",
   "modelWorkspace.plan.noPlane": "Dieses Geschoss hat keine Ebene, auf der man einen Plan zeichnen könnte.",
   "modelWorkspace.plan.cutting": "Schneiden…",

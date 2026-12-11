@@ -10,6 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import type { ExportSurface } from '@/lib/analytics-export-events';
@@ -48,6 +49,9 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
     try {
       engine = await cityJsonEngine.load();
       const result = await produceNativeCityJson(engine, model, getMutationView, georefMutations, sequence);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       const { blob } = result;
       downloadBlob(blob, result.filename);
       const message = t('cityJsonExport.exported');

@@ -9,6 +9,8 @@ export const pack32Ru = {
   'properties.panel.presentationLayersLoadError': 'Не удалось загрузить слои представления.',
   'properties.panel.presentationLayersRetry': 'Повторить',
   "properties.panel.title": "Свойства",
+  "properties.panel.setsTruncatedNotice": "Часть наборов свойств или количеств пропущена, так как элемент превышает лимит памяти потоковой загрузки.",
+  "properties.panel.predefinedSetsOmittedNotice": "Некоторые предопределённые наборы свойств пропущены в потоковом режиме.",
   "properties.panel.findLabel": "Поиск свойств",
   "properties.panel.findPlaceholder": "Найти свойство или значение",
   "properties.panel.clearFindLabel": "Очистить поиск свойств",

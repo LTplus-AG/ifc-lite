@@ -258,8 +258,3 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
     malformedRecordCount: malformedStopped ? 1 : undefined,
   };
 }
-
-export { blockStoreByteSource, isBlockedSourceTransfer } from './blocked-source.js';
-export { compressLz4Block, createLz4CompressScratch, decompressLz4Block, lz4MaxCompressedSize } from './lz4-block.js';
-export { alignFileShardRanges, FILE_SHARD_ALIGN_BYTES, FILE_SHARD_BLOCK_SIZE, scanFileShard } from './shard-file-scan.js';
-export { assembleBlockedSource, buildSortedSabIndex } from './shard-stitch-index.js';

@@ -435,9 +435,13 @@
     [class*="-solid"], [aria-pressed="true"], [role="switch"], [data-state="checked"], [data-state="on"], [type="checkbox"], [type="radio"]) {
     outline-offset: 2px;
   }
-  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground, [aria-pressed="true"])) {
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex]):is(.bg-primary, .bg-foreground)) {
     outline-color: var(--ifl-paper);
     outline-offset: calc(-2 * var(--ifl-focus-width));
+  }
+  :where(.shell-ribbon-band :is(a[href], button, [tabindex])[aria-pressed="true"]:not(.bg-primary):not(.bg-foreground)) {
+    outline-color: var(--ifl-focus);
+    outline-offset: calc(-1 * var(--ifl-focus-width));
   }
 }
 
@@ -471,9 +475,13 @@ body {
   [role="switch"], [data-state="checked"], [data-state="on"], input[type="checkbox"], input[type="radio"]) {
   outline-offset: 2px !important;
 }
-.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground, [aria-pressed="true"]) {
+.shell-ribbon-band :focus-visible:is(.bg-primary, .bg-foreground) {
   outline-color: var(--ifl-paper) !important;
   outline-offset: calc(-2 * var(--ifl-focus-width)) !important;
+}
+.shell-ribbon-band :focus-visible[aria-pressed="true"]:not(.bg-primary):not(.bg-foreground) {
+  outline-color: var(--ifl-focus) !important;
+  outline-offset: calc(-1 * var(--ifl-focus-width)) !important;
 }
 
 /* An ink-filled surface (the error toast) draws its children's inset ring in
@@ -505,8 +513,54 @@ body {
 
 /* A print preview is fixed white paper with fixed dark ink. Giving it a
    purpose-built class keeps the dark `.bg-white` panel overrides
-   from turning the paper dark underneath neutral report text (#4792). */
+   from turning the paper dark underneath neutral report text (#4792).
+   Also lock the light-paper `--ifl-*` and derived `--color-*` tokens here
+   (because `@theme` declares `--color-*` on `:root`, where `var(--ifl-*)`
+   resolves before inheriting), so semantic utilities (`bg-muted`, `bg-border`,
+   `bg-warn-solid`, `bg-warn-surface`, `text-warn`, etc.) keep full light-paper
+   contrast even under `[data-theme="dark"]`. */
 .document-preview-paper {
+  --ifl-paper: #fcfcfa;
+  --ifl-paper-2: #f2f1ec;
+  --ifl-card: #f8f7f2;
+  --ifl-ink: #111110;
+  --ifl-ink-2: #45443f;
+  --ifl-ink-3: #6b6b64;
+  --ifl-line: #dcdbd4;
+  --ifl-line-strong: #86857b;
+  --ifl-control: #86857b;
+  --color-background: var(--ifl-paper);
+  --color-foreground: var(--ifl-ink);
+  --color-card: var(--ifl-paper);
+  --color-card-foreground: var(--ifl-ink);
+  --color-primary: var(--ifl-ink);
+  --color-primary-foreground: var(--ifl-paper);
+  --color-secondary: var(--ifl-paper-2);
+  --color-secondary-foreground: var(--ifl-ink);
+  --color-muted: var(--ifl-paper-2);
+  --color-muted-foreground: var(--ifl-ink-2);
+  --color-accent: var(--ifl-paper-2);
+  --color-accent-foreground: var(--ifl-ink);
+  --color-border: var(--ifl-line);
+  --color-line-strong: var(--ifl-line-strong);
+  --color-input: var(--ifl-control);
+  --color-warn: var(--ifl-ink);
+  --color-warn-surface: color-mix(in srgb, var(--ifl-ink) 6%, transparent);
+  --color-warn-border: var(--ifl-line-strong);
+  --color-ok: var(--ifl-ink);
+  --color-ok-surface: color-mix(in srgb, var(--ifl-ink) 4%, transparent);
+  --color-ok-border: var(--ifl-line-strong);
+  --color-danger: var(--ifl-ink);
+  --color-danger-surface: color-mix(in srgb, var(--ifl-ink) 8%, transparent);
+  --color-danger-border: var(--ifl-ink);
+  --color-info: var(--ifl-ink);
+  --color-info-surface: color-mix(in srgb, var(--ifl-ink) 4%, transparent);
+  --color-info-border: var(--ifl-line-strong);
+  --color-danger-solid: var(--ifl-ink);
+  --color-warn-solid: var(--ifl-ink);
+  --color-ok-solid: var(--ifl-ink-2);
+  --color-info-solid: var(--ifl-ink-2);
+  --color-solid-foreground: var(--ifl-paper);
   background-color: #fff;
   color: #171717;
 }
@@ -907,7 +961,7 @@ body {
   transition: transform 120ms ease;
 }
 
-[data-state="closed"] > .inspector-chevron {
+[data-state="closed"] .inspector-chevron {
   transform: rotate(-90deg);
 }
 

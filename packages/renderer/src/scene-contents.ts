@@ -53,6 +53,8 @@ import type { ColdGeometryProvider } from './residency.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { CompactSceneStats } from './scene-compact.js';
+import type { InstancedClashSnapshot } from './scene-instance-materialization.js';
+export type { InstancedClashOccurrence, InstancedClashSnapshot, InstancedClashTemplate } from './scene-instance-materialization.js';
 
 /** The measured external scene surface. See the module doc before widening. */
 /**
@@ -79,6 +81,7 @@ export interface SceneInstancedPiece {
   readonly color: readonly [number, number, number, number];
   readonly occurrenceKey: string;
   readonly geometryItemId?: number;
+  readonly appearanceStyleId?: number;
 }
 
 export interface SceneContents {
@@ -135,6 +138,13 @@ export interface SceneContents {
   /** Optional so other SceneContents implementers keep compiling; absent reads as no GPU-tessellated batches. */
   addGpuTessellatedBatch?(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void;
   hasGpuTessellatedBatches?(): boolean;
+  getGpuTessellatedBatches?(): readonly BatchedMesh[];
+  getGpuTessellatedEntityIds?(): number[];
+  getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
+  translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
+  removeGpuTessellatedModel?(modelIndex: number): boolean;
+  /** Zero-materialization live view of GPU-instanced CPU templates & occurrences; re-acquire after `releaseGeometryData()`. */
+  getInstancedClashSnapshot?(): InstancedClashSnapshot;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**
    * The single-mesh accessor: one representative mesh per entity, or

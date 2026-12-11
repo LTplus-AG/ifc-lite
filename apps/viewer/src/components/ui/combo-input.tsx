@@ -14,7 +14,7 @@
  * follows the input on scroll / resize.
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { createPortal } from 'react-dom';
 import { Input } from '@/components/ui/input';
@@ -51,6 +51,7 @@ export function ComboInput({
   'aria-describedby': ariaDescribedBy,
   'aria-invalid': ariaInvalid,
 }: ComboInputProps) {
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
@@ -131,13 +132,19 @@ export function ComboInput({
         }}
         className={className}
         autoComplete="off"
+        // WAI-ARIA APG custom combobox with portaled styled listbox; native datalist cannot be portaled/styled.
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         role="combobox"
+        aria-controls={showList ? listId : undefined}
         aria-expanded={showList}
         aria-label={ariaLabel}
       />
       {showList && createPortal(
         <div
+          id={listId}
           ref={listRef}
+          // WAI-ARIA APG portaled listbox paired with combobox above.
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           role="listbox"
           // Portaled to <body>, which sits OUTSIDE the Radix Dialog. Radix's
           // scroll-lock disables pointer events on everything outside the
@@ -152,6 +159,8 @@ export function ComboInput({
             <button
               key={o}
               type="button"
+              // WAI-ARIA APG listbox option inside custom portaled listbox.
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="option"
               aria-selected={i === highlight}
               // mousedown (not click) so the input doesn't blur-close first.

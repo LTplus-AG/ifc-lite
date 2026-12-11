@@ -60,6 +60,7 @@ import { exportOutputInfo } from './export-output-format.js';
 import { activeChangesJsonMutations, exportChangesJson } from './export-changes-json.js';
 import { hasFilterableIfc5Properties } from '@/lib/export/ifc5-filterable-properties.js';
 import { hasRetainedSectionExport, RETAINED_EXACT_ONLY_REASON, hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
 import { stepExportResult } from './export-step-result';
 import { ExportDialogScopeOptions } from './export-dialog-scope-options';
@@ -266,6 +267,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const outputInfo = useMemo(() => exportOutputInfo(isIfc5, changesOnly, stepContainer), [isIfc5, changesOnly, stepContainer]);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+    }
     if (!isIfc5 && !changesOnly && visibleOnly && includeGeometry && hasRetainedSectionExport(useViewerStore.getState(), exportScope === 'merged' ? models.keys() : [selectedModelId])) {
       return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
     }
@@ -344,6 +348,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         });
 
         setExportProgress(null);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
 
         // Named for the first model: `keep-first` makes its IfcProject the merged file's.
         downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
@@ -427,6 +432,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
           },
         });
 
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
         downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
@@ -470,6 +476,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         setExportProgress(null);
 
         const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);
 
         const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });

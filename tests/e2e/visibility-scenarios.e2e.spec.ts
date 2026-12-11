@@ -161,7 +161,7 @@ for (const federated of [false, true]) {
     }, annotation);
     await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_annotation_line_vertices__())).toBeGreaterThan(0);
     const annotationLinesBefore = await page.evaluate(() => globalThis.__ifc_lite_annotation_line_vertices__());
-    const hierarchySearch = page.getByPlaceholder('Search...', { exact: true });
+    const hierarchySearch = page.getByLabel('Search hierarchy', { exact: true });
     await hierarchySearch.fill(annotationName);
     await page.getByRole('button', { name: `Hide ${annotationName}`, exact: true }).click();
     await expect.poll(() => page.evaluate((id) => globalThis.__ifc_lite_render_visibility__().hiddenIds.includes(id), annotation)).toBe(true);

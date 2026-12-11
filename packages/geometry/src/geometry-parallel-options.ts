@@ -4,6 +4,7 @@
 
 import type { TessellationQuality } from './types.js';
 import type { BatchSizingConfig } from './batch-sizing.js';
+import type { SharedSourceBacking } from './blocked-source-types.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 
@@ -22,7 +23,24 @@ export interface ProcessParallelOptions {
     starts: Uint32Array,
     lengths: Uint32Array, oversizedIdCount?: number, // #3395 refused records
     malformedRecordCount?: number, // #3790 scan stopped: 0 or 1
+    typeIndices?: Uint16Array,
+    typeStrings?: string[],
   ) => void;
+  /**
+   * Internal pool input for out-of-core ingest. Supply a browser `File` alongside
+   * an empty `buffer`. Out-of-core File sharding requires an eligible file of
+   * at least 10 MiB, shard scanning enabled, and two or more workers. Workers read
+   * 16 MiB chunks directly from `file` and assemble 64 KiB blocks in a shared SAB.
+   * Each block is raw LZ4 (`storedMask = 2`) or stored verbatim (`storedMask = 1`)
+   * if compression does not shrink it. `onBlockedSource` fires before the sparse pre-pass.
+   */
+  file?: File;
+  /**
+   * Fires with the file's shared source: the compressed blocks file-backed shard scans assembled, and/or the
+   * whole-file SAB a fallback (stitch miss, scan timeout, refused sparse pre-pass) read from `file`. A host's
+   * parser reads the first it gets, never the file again.
+   */
+  onBlockedSource?: (source: SharedSourceBacking, placementIdentity: string | undefined) => void;
   /**
    * Issue #540 — "Merge Multilayer Walls" load-time toggle. When
    * `true`, the geometry workers' IfcAPI receive
@@ -37,6 +55,8 @@ export interface ProcessParallelOptions {
    * all geometry on the flat path or its opaque repeated occurrences are dropped.
    */
   enableInstancing?: boolean;
+  /** Emit compact `IFGP` binary GPU parametric descriptors for standalone extrusions & sweeps (off by default). */
+  gpuParametric?: boolean;
   /**
    * Encode eligible flat meshes as compact GPU records in the workers, at this
    * cell size in metres (`COMPACT_CELL_METRES`; see compact-geometry.ts). Such a
@@ -55,8 +75,10 @@ export interface ProcessParallelOptions {
    *  apply, or the outcome once the prepass columns reach the workers. Silent for a load with instancing off. */
   onGlobalInstancingDecision?: (applies: boolean) => void;
   /**
-   * Out-of-core ingest for this load (`geometry-parallel-sparse.ts`), as the host decided it (a staged rollout);
-   * unset, the explicit global or URL param (`?perf.ooc`). The pool decides once per load.
+   * Host override for out-of-core ingest. The pool checks this option first, then
+   * `globalThis.__IFC_LITE_OOC`, then `?perf.ooc`. With all three unset, contiguous
+   * input defaults off and eligible `File` input defaults on. A global false
+   * value opts a `File` out even when the URL parameter is absent.
    */
   outOfCore?: boolean;
   /** Hears whether this load's pool meshed out of core (the host's telemetry arm): `false` at the start when it does

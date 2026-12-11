@@ -5,12 +5,20 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { photorealCollectVisibility } from './photoreal-clip.js';
+import { loadPhotorealOptics, lookupPhotorealOptics } from './photoreal-optics.js';
 import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
 } from './photoreal-watch.js';
 import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 import type { PhotorealWorkerClient } from './photoreal-worker-client.js';
+
+type SectionRange = ReturnType<PhotorealSessionOptions['renderer']['getSectionRangeBounds']>;
+
+function sectionRangeKey(bounds: SectionRange): string {
+  return bounds ? `|range=${bounds.min.x},${bounds.min.y},${bounds.min.z},${bounds.max.x},${bounds.max.y},${bounds.max.z}` : '';
+}
 
 /** Geometry / visibility edits within this window re-collect the scene once. */
 const REBUILD_DEBOUNCE_MS = 150;
@@ -61,7 +69,13 @@ export class PhotorealSceneSync {
    * re-collect the whole model on every click.
    */
   readKey(frame = this.host.options.renderOptions()): string {
-    return photorealContentKey(frame, this.readRevision());
+    const overrides = this.host.options.renderer.getScene().getColorOverrides?.();
+    return photorealContentKey(frame, this.readRevision(), overrides, sectionRangeKey(this.readSectionRange(frame)));
+  }
+
+  private readSectionRange(frame: RenderOptions): SectionRange {
+    if (!frame.sectionPlane?.enabled && !frame.extraSectionPlanes?.some((plane) => plane.enabled)) return null;
+    return this.host.options.renderer.getSectionRangeBounds?.(frame) ?? null;
   }
 
   private readRevision(): number {
@@ -75,8 +89,15 @@ export class PhotorealSceneSync {
       const blocker = this.host.blocker(frame);
       if (blocker) throw new PhotorealBlockedError(blocker);
       const revision = this.readRevision();
-      const key = photorealContentKey(frame, revision);
-      const scene = await collectPhotorealSceneAsync(options.renderer.getScene(), photorealVisibility(frame), {
+      const sceneSource = options.renderer.getScene();
+      const overrides = sceneSource.getColorOverrides?.();
+      const range = this.readSectionRange(frame);
+      const rangeKey = sectionRangeKey(range);
+      const key = photorealContentKey(frame, revision, overrides, rangeKey);
+      const opticsReady = loadPhotorealOptics(this.host.signal);
+      if (opticsReady) await opticsReady;
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
+      const scene = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.host.disposed()) return null;
@@ -84,7 +105,7 @@ export class PhotorealSceneSync {
       const currentBlocker = this.host.blocker(options.renderOptions());
       if (currentBlocker) throw new PhotorealBlockedError(currentBlocker);
       if (!scene?.pieces) throw new PhotorealBlockedError('empty');
-      this.content.update(frame, revision, () => true);
+      this.content.update(frame, revision, () => true, overrides, rangeKey);
       return scene;
     }
     return null;
@@ -103,9 +124,12 @@ export class PhotorealSceneSync {
 
   /** Notice a content change in `frame` and schedule its rebuild. */
   check(frame: RenderOptions): void {
-    if (this.readKey(frame) !== this.content.key) {
-      const scene = this.host.options.renderer.getScene();
-      if (!this.content.update(frame, this.readRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType))) {
+    const scene = this.host.options.renderer.getScene();
+    const revision = this.readRevision();
+    const overrides = scene.getColorOverrides?.();
+    const rangeKey = sectionRangeKey(this.readSectionRange(frame));
+    if (photorealContentKey(frame, revision, overrides, rangeKey) !== this.content.key) {
+      if (!this.content.update(frame, revision, (id) => hasPhotorealEntity(scene, id, viewerEntityType), overrides, rangeKey)) {
         this.host.hide();
       }
       this.scheduleRebuild();
@@ -124,7 +148,9 @@ export class PhotorealSceneSync {
   private async rebuild(): Promise<void> {
     const { host } = this;
     const frame = host.options.renderOptions();
-    const key = this.readKey(frame);
+    const sceneSource = host.options.renderer.getScene();
+    const range = this.readSectionRange(frame);
+    const key = photorealContentKey(frame, this.readRevision(), sceneSource.getColorOverrides?.(), sectionRangeKey(range));
     const startedAt = performance.now();
     const edits = photorealEditKey();
     const worker = host.worker();
@@ -133,7 +159,10 @@ export class PhotorealSceneSync {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const data = await collectPhotorealSceneAsync(host.options.renderer.getScene(), photorealVisibility(frame), {
+      const opticsReady = loadPhotorealOptics(host.signal);
+      if (opticsReady) await opticsReady;
+      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
+      const data = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),
         onChanged: () => host.hide(),

@@ -193,6 +193,11 @@ async function sendViewerCommand(port: number, cmd: Record<string, unknown>): Pr
     body: JSON.stringify(cmd),
   });
   if (!res.ok) throw new Error(`Viewer command delivery failed (HTTP ${res.status})`);
+  const text = await res.clone().text();
+  if (text.trim()) {
+    const body = JSON.parse(text) as { ok?: boolean; error?: string };
+    if (body.ok === false) throw new Error(`Viewer command rejected: ${body.error ?? 'unknown error'}`);
+  }
 }
 
 async function runRule(

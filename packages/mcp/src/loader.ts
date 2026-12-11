@@ -31,16 +31,33 @@ export interface LoadIfcOptions {
 /** Load IFC bytes and retain the opened file identity for source-write protection. */
 export async function loadIfcModel(filePath: string, opts: LoadIfcOptions = {}): Promise<LoadedModel> {
   const absolute = resolve(filePath);
-  const roots = (opts.allowedPaths ?? []).map(normalRoot);
-  const realRoots = await Promise.all(roots.map(realRoot));
+  const configuredRoots = (opts.allowedPaths ?? []).map(normalRoot);
+  const hasAllowedPaths = configuredRoots.length > 0;
+  const resolvedPairs = await Promise.all(
+    configuredRoots.map(async (root): Promise<{ configured: string; real: string } | null> => {
+      try {
+        return { configured: root, real: await realRoot(root) };
+      } catch (error) {
+        console.warn(`[mcp-loader] Ignoring inaccessible allowed root '${root}':`, error);
+        return null;
+      }
+    }),
+  );
+  const roots: string[] = [];
+  const realRoots: string[] = [];
+  for (const pair of resolvedPairs) {
+    if (!pair) continue;
+    roots.push(pair.configured);
+    realRoots.push(pair.real);
+  }
   // Either spelling up front (a root given as /tmp/x admits /private/tmp/x)...
-  if (roots.length > 0 && !inRoots(absolute, roots) && !inRoots(absolute, realRoots)) throw outsideRoots(absolute);
+  if (hasAllowedPaths && !inRoots(absolute, roots) && !inRoots(absolute, realRoots)) throw outsideRoots(absolute);
   // ...but the real path, resolved once and then opened, decides: a symlink in
   // the path, or a file swapped for one since the caller checked it, must not
   // lead outside the real roots. Out of scope: a process that rewrites parent
   // directories inside the roots while the load runs (that needs openat).
   const canonical = await realpath(absolute);
-  if (roots.length > 0 && !inRoots(canonical, realRoots)) throw outsideRoots(absolute);
+  if (hasAllowedPaths && !inRoots(canonical, realRoots)) throw outsideRoots(absolute);
   // Refuse special files before opening them: opening a device can have side
   // effects, and a FIFO with no writer blocks. Then open without blocking and
   // without following a symlink swapped in since realpath, and check the

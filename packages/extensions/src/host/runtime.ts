@@ -302,11 +302,21 @@ export class ExtensionRuntime {
       if (file) {
         const source = file.text ?? new TextDecoder().decode(file.bytes);
         const wrapped = wrapEntrySource(source, { entryFnName: 'deactivate', filename: entryPath });
-        if (wrapped.ok) {
+        if (!wrapped.ok) {
+          console.warn(
+            `[extension-runtime] Deactivate entry "${entryPath}" failed validation for ${extensionId}:`,
+            wrapped.errors,
+          );
+        } else {
           const ctx: ExtensionContextV1 = { bim: this.sdk };
           try {
             await record.sandbox.setGlobal('__ifclite_ctx__', ctx);
-            await record.sandbox.run(wrapped.value, { filename: entryPath });
+            const result = await record.sandbox.run(wrapped.value, { filename: entryPath });
+            if (isPromiseLike(result.value)) {
+              void Promise.resolve(result.value).catch((error: unknown) => {
+                console.warn(`[extension-runtime] Async deactivate entry failed for ${extensionId}:`, error);
+              });
+            }
           } catch (error) {
             console.warn(`[extension-runtime] Deactivate entry failed for ${extensionId}:`, error);
           }
@@ -369,4 +379,13 @@ export class ExtensionRuntime {
       await this.deactivate(id);
     }
   }
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function')
+    && value !== null
+    && 'then' in value
+    && typeof (value as { then?: unknown }).then === 'function'
+  );
 }

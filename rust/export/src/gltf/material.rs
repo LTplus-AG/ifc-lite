@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::color_space::{material_key as color_key, srgba_to_linear};
 use crate::material_key::MaterialKey;
 
-use super::Chunker;
+use super::chunker::Chunker;
 use super::schema::{Accessor, EmptyObj, Extensions, Material, Mesh, Node, Pbr};
 use super::texture::{TextureTable, ViewTexture};
 
@@ -125,7 +125,7 @@ pub(super) fn push_occurrence_node(
     mesh_node + 1
 }
 
-/// Give the mesh [`super::push_mesh`] just wrote its `TEXCOORD_0` and textured
+/// Give the mesh [`super::emit_mesh::push_mesh`] just wrote its `TEXCOORD_0` and textured
 /// material (#7955 J5). Runs immediately after it, before any flush.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn attach_texture(
@@ -144,11 +144,10 @@ pub(super) fn attach_texture(
         debug_assert!(false, "texture {} was not prepared", appearance.texture.texture_id);
         return;
     };
-    let uv_off = ch.uv.len() as u32;
-    ch.uv.extend_from_slice(bytemuck::cast_slice::<f32, u8>(appearance.uvs));
+    let (uv_bv, uv_off) = ch.write_uvs(appearance.uvs);
     let uv_acc = accessors.len() as u32;
     accessors.push(Accessor {
-        buffer_view: ch.bv_base() + 3,
+        buffer_view: uv_bv,
         byte_offset: uv_off,
         component_type: 5126, // FLOAT
         count: (appearance.uvs.len() / 2) as u32,

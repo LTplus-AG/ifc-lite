@@ -25,7 +25,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §5.
  */
 
-import type { Flavor, FlavorExtension, KeybindingOverride, SavedLens, SavedQuery } from './types.js';
+import type { Flavor, FlavorExtension } from './types.js';
 import type { JsonValue } from '../types.js';
 
 export interface MergeConflict {
@@ -59,13 +59,13 @@ export function mergeFlavors(base: Flavor, theirs: Flavor, ours: Flavor): MergeR
 
   const extensions = mergeExtensions(base, theirs, ours, conflicts);
   const lenses = mergeListById(theirs.lenses, ours.lenses, (l) => l.id, (key, t, o) => {
-    conflicts.push({ kind: 'lens', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'lens', key, ours: { ...o }, theirs: { ...t } });
   });
   const savedQueries = mergeListById(theirs.savedQueries, ours.savedQueries, (q) => q.id, (key, t, o) => {
-    conflicts.push({ kind: 'saved_query', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'saved_query', key, ours: { ...o }, theirs: { ...t } });
   });
   const keybindings = mergeListById(theirs.keybindings, ours.keybindings, (k) => `${k.command}@${k.key}`, (key, t, o) => {
-    conflicts.push({ kind: 'keybinding', key, ours: o as unknown as JsonValue, theirs: t as unknown as JsonValue });
+    conflicts.push({ kind: 'keybinding', key, ours: { ...o }, theirs: { ...t } });
   });
 
   const settings = mergeSettings(base, theirs, ours, conflicts);
@@ -130,9 +130,9 @@ function mergeExtensions(
           conflicts.push({
             kind: 'extension_capabilities',
             key: id,
-            ours: o.grantedCapabilities as unknown as JsonValue,
-            theirs: t.grantedCapabilities as unknown as JsonValue,
-            base: b ? (b.grantedCapabilities as unknown as JsonValue) : undefined,
+            ours: o.grantedCapabilities,
+            theirs: t.grantedCapabilities,
+            base: b?.grantedCapabilities,
           });
         }
         byId.set(id, { ...o, grantedCapabilities: intersected });

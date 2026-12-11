@@ -29,7 +29,9 @@ export interface HudChipProps {
   /** A state that is on (an isolation or filter narrowing the view): the
    *  chip wears the shared active state over its HUD surface (#8802 R4). */
   active?: boolean;
-  /** e.g. `status` for a warning chip a screen reader should announce. */
+  /** Render as `<output>` for polite live status chips instead of `role="status"`. */
+  as?: 'div' | 'output';
+  /** e.g. `alert` for an assertive warning chip. */
   role?: string;
   /** Paired with `role`; defaults follow from `role` when omitted. */
   'aria-live'?: 'polite' | 'assertive' | 'off';
@@ -42,17 +44,19 @@ export interface HudChipProps {
  * resume and/or dismiss action. None of the actions render text of their
  * own; the caller supplies the translated `aria-label`.
  */
-export function HudChip({ children, icon, toggle, resume, dismiss, active, role, 'aria-live': ariaLive, className }: HudChipProps) {
+export function HudChip({ children, icon, toggle, resume, dismiss, active, as, role, 'aria-live': ariaLive, className }: HudChipProps) {
+  const effectiveAs = as ?? (role === 'status' ? 'output' : 'div');
   return (
     <HudSurface
+      as={effectiveAs}
       data-active={active ? '' : undefined}
       className={cn(
         'flex max-w-[13rem] items-center gap-1.5 px-2 py-1 text-xs',
         active && 'border-active-border active-overlay text-active',
         className,
       )}
-      role={role}
-      aria-live={ariaLive ?? (role === 'status' ? 'polite' : role === 'alert' ? 'assertive' : undefined)}
+      role={effectiveAs === 'output' ? undefined : role}
+      aria-live={ariaLive ?? (effectiveAs === 'output' ? 'polite' : role === 'alert' ? 'assertive' : undefined)}
     >
       {icon}
       {/* Bounded so a chip can never outgrow the HUD's side lane (`ViewportHud`). */}

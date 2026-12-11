@@ -25,7 +25,7 @@ export {
 /** Mirrors `rust/processing/tests/common/source_walk.rs` skip directories. */
 const RUST_SKIP_DIRS = new Set(['target', 'node_modules', '.git', 'dist', 'build']);
 const RUST_ITEM_START_RE =
-  /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async|const)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?(?:fn|mod|impl|trait|struct|enum|union|type|static|const|use|macro_rules!)\b/;
+  /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async|const)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?(?:fn|mod|impl|trait|struct|enum|union|type|static|const(?!\s*\{)|use|macro_rules!)\b/;
 
 /** Mirrors `rust/processing/tests/common/source_walk.rs::is_exempt`. */
 export function isRustExempt(rel) {
@@ -177,7 +177,8 @@ export function stripRustCfgTest(rawCode) {
       } else if (ch === '}') {
         if (brace === 0) break;
         if (--brace === 0 && !isSemiItem && sawBrace && paren === 0 && bracket === 0) {
-          if (/^\s*else\b/.test(strippedCode.slice(i + 1))) sawBrace = false;
+          const after = strippedCode.slice(i + 1);
+          if (/^\s*else\b/.test(after) || (!isItem && /^\s*(?:[.([?]|as\b)/.test(after))) sawBrace = false;
           else { chars[i++] = ' '; break; }
         }
       } else if (ch === '(') paren += 1;

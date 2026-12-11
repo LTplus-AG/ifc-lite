@@ -369,6 +369,7 @@ export function outputEntities(entities: readonly CliEntityLike[], args: string[
     || showAttributes || showRelationships || showTypeProps || showDocuments || showAll;
 
   if (jsonOutput || needsDetail) {
+    const requireDetail = <T>(fn: T | undefined, name: string): T => { if (!fn) throw new Error(`BIM context does not provide ${name}`); return fn; };
     const result = entities.map(e => {
       const entry: Record<string, unknown> = {
         type: e.type,
@@ -377,14 +378,14 @@ export function outputEntities(entities: readonly CliEntityLike[], args: string[
         description: e.description || undefined,
         objectType: e.objectType || undefined,
       };
-      if (showAttributes || showAll) entry.attributes = bim.attributes?.(e.ref);
+      if (showAttributes || showAll) entry.attributes = requireDetail(bim.attributes, 'attributes')(e.ref);
       if (showProps || showAll) entry.properties = bim.properties(e.ref);
       if (showQuantities || showAll) entry.quantities = bim.quantities(e.ref);
       if (showMaterials || showAll) entry.materials = bim.materials(e.ref);
-      if (showClassifications || showAll) entry.classifications = bim.classifications?.(e.ref);
-      if (showTypeProps || showAll) entry.typeProperties = bim.typeProperties?.(e.ref);
-      if (showDocuments || showAll) entry.documents = bim.documents?.(e.ref);
-      if (showRelationships || showAll) entry.relationships = bim.relationships?.(e.ref);
+      if (showClassifications || showAll) entry.classifications = requireDetail(bim.classifications, 'classifications')(e.ref);
+      if (showTypeProps || showAll) entry.typeProperties = requireDetail(bim.typeProperties, 'typeProperties')(e.ref);
+      if (showDocuments || showAll) entry.documents = requireDetail(bim.documents, 'documents')(e.ref);
+      if (showRelationships || showAll) entry.relationships = requireDetail(bim.relationships, 'relationships')(e.ref);
       return entry;
     });
     printJson(result);

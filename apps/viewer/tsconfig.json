@@ -40,6 +40,7 @@
       "@ifc-lite/server-client": ["../../packages/server-client/src"],
       "@ifc-lite/server-client/processed-model": ["../../packages/server-client/src/processed-model.ts"],
       "@ifc-lite/ifcx": ["../../packages/ifcx/src"],
+      "@ifc-lite/param-runtime": ["../../packages/param-runtime/src"],
       "@ifc-lite/create": ["../../packages/create/src"],
       "@ifc-lite/ids": ["../../packages/ids/src"],
       "@ifc-lite/ids-authoring": ["../../packages/ids-authoring/src"],

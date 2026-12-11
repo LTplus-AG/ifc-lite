@@ -183,16 +183,30 @@ interface ViewerRuntimeExports {
   ): Promise<void>;
 }
 
+interface SubDataUpload {
+  offset: number;
+  values: number[];
+}
+
 interface ViewerVmResult {
   runtime: ViewerRuntimeExports;
   stats: {
-    linkedPrograms: number;
-    shaderSources: string[];
-    uniformNames: string[];
-    bufferUploads: number;
+    linkedPrograms: number[];
+    shaderTypes: Map<number, number>;
+    shaderSourcesByHandle: Map<number, string>;
+    attachedShadersByProgram: Map<number, number[]>;
+    linkedAttachedByProgram: Map<number, number[]>;
+    uniformsByProgram: Map<number, string[]>;
+    vaoAttribBuffers: Map<number, Map<number, number>>;
+    subDataByBuffer: Map<number, SubDataUpload[]>;
     sseUrls: string[];
   };
 }
+
+const GL_VERTEX_SHADER = 0x8b31;
+const GL_FRAGMENT_SHADER = 0x8b30;
+const GL_ARRAY_BUFFER = 0x8892;
+const GL_ELEMENT_ARRAY_BUFFER = 0x8893;
 
 /** Execute the emitted inline `<script type="module">` in a stubbed browser VM. */
 function runViewerScript(modelName: string): ViewerVmResult {
@@ -201,37 +215,89 @@ function runViewerScript(modelName: string): ViewerVmResult {
   assert.ok(match, 'viewer HTML must contain an inline module script');
 
   let nextHandle = 1;
-  const stats = {
-    linkedPrograms: 0,
-    shaderSources: [] as string[],
-    uniformNames: [] as string[],
-    bufferUploads: 0,
-    sseUrls: [] as string[],
+  let boundVao = 0;
+  const boundBufferByTarget = new Map<number, number>();
+  const stats: ViewerVmResult['stats'] = {
+    linkedPrograms: [],
+    shaderTypes: new Map(),
+    shaderSourcesByHandle: new Map(),
+    attachedShadersByProgram: new Map(),
+    linkedAttachedByProgram: new Map(),
+    uniformsByProgram: new Map(),
+    vaoAttribBuffers: new Map(),
+    subDataByBuffer: new Map(),
+    sseUrls: [],
   };
 
+  const glConstants: Record<string, number> = {
+    VERTEX_SHADER: GL_VERTEX_SHADER,
+    FRAGMENT_SHADER: GL_FRAGMENT_SHADER,
+    ARRAY_BUFFER: GL_ARRAY_BUFFER,
+    ELEMENT_ARRAY_BUFFER: GL_ELEMENT_ARRAY_BUFFER,
+  };
   const glMethods: Record<string, (...args: unknown[]) => unknown> = {
-    createShader: () => nextHandle++,
+    createShader: (type: unknown) => {
+      const handle = nextHandle++;
+      stats.shaderTypes.set(handle, Number(type));
+      return handle;
+    },
     createProgram: () => nextHandle++,
     createBuffer: () => nextHandle++,
     createVertexArray: () => nextHandle++,
     createTexture: () => nextHandle++,
     createFramebuffer: () => nextHandle++,
     createRenderbuffer: () => nextHandle++,
-    getUniformLocation: (_program: unknown, name: unknown) => {
-      stats.uniformNames.push(String(name));
+    getUniformLocation: (program: unknown, name: unknown) => {
+      const p = Number(program);
+      const list = stats.uniformsByProgram.get(p) ?? [];
+      list.push(String(name));
+      stats.uniformsByProgram.set(p, list);
       return nextHandle++;
     },
     getShaderParameter: () => true,
     getProgramParameter: () => true,
-    shaderSource: (_shader: unknown, source: unknown) => {
-      stats.shaderSources.push(String(source));
+    shaderSource: (shader: unknown, source: unknown) => {
+      stats.shaderSourcesByHandle.set(Number(shader), String(source));
     },
-    linkProgram: () => { stats.linkedPrograms += 1; },
-    bufferData: () => { stats.bufferUploads += 1; },
+    attachShader: (program: unknown, shader: unknown) => {
+      const p = Number(program);
+      const list = stats.attachedShadersByProgram.get(p) ?? [];
+      list.push(Number(shader));
+      stats.attachedShadersByProgram.set(p, list);
+    },
+    linkProgram: (program: unknown) => {
+      const p = Number(program);
+      stats.linkedPrograms.push(p);
+      stats.linkedAttachedByProgram.set(p, [...(stats.attachedShadersByProgram.get(p) ?? [])]);
+    },
+    bindVertexArray: (vao: unknown) => {
+      boundVao = vao == null ? 0 : Number(vao);
+    },
+    bindBuffer: (target: unknown, buffer: unknown) => {
+      boundBufferByTarget.set(Number(target), buffer == null ? 0 : Number(buffer));
+    },
+    vertexAttribPointer: (index: unknown) => {
+      if (boundVao === 0) return;
+      const buf = boundBufferByTarget.get(GL_ARRAY_BUFFER) ?? 0;
+      let attribs = stats.vaoAttribBuffers.get(boundVao);
+      if (!attribs) {
+        attribs = new Map();
+        stats.vaoAttribBuffers.set(boundVao, attribs);
+      }
+      attribs.set(Number(index), buf);
+    },
+    bufferSubData: (target: unknown, offset: unknown, data: unknown) => {
+      const buf = boundBufferByTarget.get(Number(target)) ?? 0;
+      const values = ArrayBuffer.isView(data) ? Array.from(data as Float32Array | Uint32Array) : [];
+      const list = stats.subDataByBuffer.get(buf) ?? [];
+      list.push({ offset: Number(offset), values });
+      stats.subDataByBuffer.set(buf, list);
+    },
   };
   const gl = new Proxy(glMethods, {
     get(target, prop) {
       if (typeof prop === 'string' && prop in target) return target[prop];
+      if (typeof prop === 'string' && prop in glConstants) return glConstants[prop];
       if (typeof prop === 'string' && /^[A-Z0-9_]+$/.test(prop)) return 1;
       return () => 0;
     },
@@ -322,11 +388,13 @@ function runViewerScript(modelName: string): ViewerVmResult {
 }
 
 describe('getViewerHtml — inline client script execution', () => {
-  it('submits GLSL ES 3.00 shader sources, looks up uniforms, and exposes mat4 utilities', () => {
+  it('links each program with vertex/fragment shaders, looks up per-program uniforms, and multiplies non-commuting matrices', () => {
     const { runtime, stats } = runViewerScript('house.ifc');
-    assert.equal(stats.linkedPrograms, 3, 'main, grid, and pick programs must be linked');
-    assert.equal(stats.shaderSources.length, 6, 'three vertex/fragment shader pairs must be submitted');
-    for (const src of stats.shaderSources) {
+    assert.equal(stats.linkedPrograms.length, 3, 'main, grid, and pick programs must be linked');
+    const [mainProg, gridProg, pickProg] = stats.linkedPrograms;
+
+    assert.equal(stats.shaderSourcesByHandle.size, 6, 'three vertex/fragment shader pairs must be submitted');
+    for (const src of stats.shaderSourcesByHandle.values()) {
       assert.match(src, /^#version 300 es\b/, 'every shader must target GLSL ES 3.00');
       assert.match(src, /\bvoid\s+main\s*\(\s*\)/, 'every shader must define main()');
       assert.equal(
@@ -335,9 +403,25 @@ describe('getViewerHtml — inline client script execution', () => {
         'every submitted shader source must have balanced braces',
       );
     }
-    for (const uniform of ['uMVP', 'uNormMat', 'uSectionPlane', 'uSectionEnabled', 'uEdgeStrength', 'uGridY', 'uGridScale', 'uGridExtent']) {
-      assert.ok(stats.uniformNames.includes(uniform), `missing uniform lookup: ${uniform}`);
+
+    const expectedProgramShaders: Array<[number, RegExp, RegExp]> = [
+      [mainProg, /\buNormMat\b/, /\buEdgeStrength\b/],
+      [gridProg, /\buGridY\b/, /\buGridExtent\b/],
+      [pickProg, /\baPickCol\b/, /\bvPickCol\b/],
+    ];
+    for (const [program, vsPattern, fsPattern] of expectedProgramShaders) {
+      const attached = stats.linkedAttachedByProgram.get(program) ?? [];
+      assert.equal(attached.length, 2, 'each linked program must attach both vertex and fragment shaders before linkProgram');
+      const vs = attached.find((h) => stats.shaderTypes.get(h) === GL_VERTEX_SHADER);
+      const fs = attached.find((h) => stats.shaderTypes.get(h) === GL_FRAGMENT_SHADER);
+      assert.ok(vs !== undefined && fs !== undefined, 'each program must attach one VERTEX_SHADER and one FRAGMENT_SHADER');
+      assert.match(stats.shaderSourcesByHandle.get(vs) ?? '', vsPattern);
+      assert.match(stats.shaderSourcesByHandle.get(fs) ?? '', fsPattern);
     }
+
+    assert.deepEqual(stats.uniformsByProgram.get(mainProg), ['uMVP', 'uNormMat', 'uSectionPlane', 'uSectionEnabled', 'uEdgeStrength']);
+    assert.deepEqual(stats.uniformsByProgram.get(gridProg), ['uMVP', 'uGridY', 'uGridScale', 'uGridExtent']);
+    assert.deepEqual(stats.uniformsByProgram.get(pickProg), ['uMVP']);
     assert.deepEqual(stats.sseUrls, ['/events']);
 
     const identity = runtime.mat4.create();
@@ -345,26 +429,35 @@ describe('getViewerHtml — inline client script execution', () => {
       Array.from(identity),
       [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     );
-    const product = runtime.mat4.multiply(identity, identity);
-    assert.deepEqual(Array.from(product), Array.from(identity));
+    const scaleX2 = new Float32Array([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const translateX3 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1]);
+    assert.deepEqual(
+      Array.from(runtime.mat4.multiply(scaleX2, translateX3)),
+      [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6, 0, 0, 1],
+    );
+    assert.deepEqual(
+      Array.from(runtime.mat4.multiply(translateX3, scaleX2)),
+      [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1],
+    );
   });
 
-  it('ingests mesh batches into entityMap, tracks bounds, and uploads GPU buffers', () => {
+  it('ingests mesh batches into entityMap, tracks bounds, and uploads positions and dense pick RGB bytes to GPU buffers', () => {
     const { runtime, stats } = runViewerScript('house.ifc');
-    const beforeUploads = stats.bufferUploads;
+    const namespacedId = 16_800_101;
+    const expectedPositions = [0, 0, 0, 4, 0, 0, 4, 3, 2];
 
     runtime.addMeshBatch([
       {
-        expressId: 101,
+        expressId: namespacedId,
         ifcType: 'IfcWall',
-        positions: new Float32Array([0, 0, 0, 4, 0, 0, 4, 3, 2]),
+        positions: new Float32Array(expectedPositions),
         normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
         indices: new Uint32Array([0, 1, 2]),
         color: [0.8, 0.8, 0.8, 1],
       },
     ]);
 
-    const wall = runtime.entityMap.get(101);
+    const wall = runtime.entityMap.get(namespacedId);
     assert.ok(wall, 'ingested entity must be recorded in entityMap');
     assert.equal(wall.ifcType, 'IfcWall');
     assert.equal(wall.vertexCount, 3);
@@ -372,7 +465,28 @@ describe('getViewerHtml — inline client script execution', () => {
     assert.equal(wall.pickIndex, 1);
     assert.deepEqual(Array.from(runtime.boundsMin), [0, 0, 0]);
     assert.deepEqual(Array.from(runtime.boundsMax), [4, 3, 2]);
-    assert.ok(stats.bufferUploads > beforeUploads, 'scene upload must issue bufferData calls');
+
+    // First VAO created during script startup is gridVao; ingestion creates main vao then pickVao.
+    const vaos = [...stats.vaoAttribBuffers.values()];
+    assert.ok(vaos.length >= 3, 'grid, main, and pick VAOs must be configured');
+    const mainPosBuffer = vaos[1].get(0);
+    const pickColBuffer = vaos[2].get(1);
+    assert.ok(mainPosBuffer && pickColBuffer, 'main position and pick color buffers must be bound to their VAOs');
+
+    const posUploads = stats.subDataByBuffer.get(mainPosBuffer) ?? [];
+    assert.equal(posUploads.length, 1, 'position buffer must receive geometry via bufferSubData');
+    assert.equal(posUploads[0].offset, 0);
+    assert.deepEqual(posUploads[0].values, expectedPositions);
+
+    const pickUploads = stats.subDataByBuffer.get(pickColBuffer) ?? [];
+    assert.equal(pickUploads.length, 1, 'pick color buffer must receive encoded pick RGB values via bufferSubData');
+    assert.equal(pickUploads[0].offset, 0);
+    const pickBytes = pickUploads[0].values.map((v) => Math.round(v * 255));
+    assert.deepEqual(
+      pickBytes,
+      [0, 0, 1, 255, 0, 0, 1, 255, 0, 0, 1, 255],
+      'each vertex must encode dense pickIndex 1 as [0, 0, 1], not namespaced expressId 16_800_101',
+    );
   });
 
   it('frames ingested bounds with fitCamera and handles color, section, and camera commands', () => {

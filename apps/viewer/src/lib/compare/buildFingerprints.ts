@@ -58,6 +58,8 @@ import {
 } from '@ifc-lite/diff';
 import { extractProjectUnits, spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
+import { AABBUtils } from '@ifc-lite/spatial';
+import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
 import { authoredKeyOwnerIds, comparableObjectIds, isProductClass } from './compareScope.js';
 import { resolveAuthoredKeys } from './authoredKeys.js';
 import type { ExtractedPropertySets } from './comparePropertySets.js';
@@ -104,6 +106,8 @@ export interface BuildFingerprintsModel {
   store: IfcDataStore;
   /** Tessellated meshes. Express ids are federation-global (`local + idOffset`). */
   meshes: readonly MeshData[];
+  /** OPFS records primary-load evidence in the source IFC's local express IDs. */
+  cachedFlatGeometry?: AnalysisEvidence['flat'];
   /**
    * Geometry-diff hashes for instanced-ONLY entities (#924) — repeated opaque
    * geometry that GPU-instancing took off the flat `meshes` array, so it carries
@@ -202,10 +206,9 @@ export async function buildEntityFingerprints(
   // The engine's `GeometryHash` admits both, and the prefix keeps the two
   // value spaces disjoint.
   const geometryByLocalId = new Map<number, bigint | string | undefined>();
-  // local express id → the entity's absolute world box (#1891). No
-  // first-wins arbitration like the hash needs: the box is per ENTITY, so every
-  // submesh of one entity carries the identical object off a single wasm pass
-  // and there is nothing for two submeshes to disagree about.
+  // local express id → the entity's absolute world box (#1891). WASM normally
+  // gives every piece the same whole-entity box. Union distinct piece boxes,
+  // as the OPFS snapshot writer does.
   const aabbByLocalId = new Map<number, EntityWorldAabb>();
   // local express id → proved enclosed volume (#1993). Per ENTITY like the box,
   // so no arbitration between submeshes — and emphatically NOT a sum over them:
@@ -219,10 +222,24 @@ export async function buildEntityFingerprints(
     } else if (geometryByLocalId.get(localId) === undefined && mesh.geometryHash !== undefined) {
       geometryByLocalId.set(localId, mesh.geometryHash);
     }
-    if (mesh.geometryAabb) aabbByLocalId.set(localId, mesh.geometryAabb);
+    if (mesh.geometryAabb) {
+      const previous = aabbByLocalId.get(localId);
+      if (previous !== mesh.geometryAabb) {
+        aabbByLocalId.set(localId, previous ? AABBUtils.union(previous, mesh.geometryAabb) : mesh.geometryAabb);
+      }
+    }
     if (volumesTrusted && mesh.geometryVolume !== undefined) {
       volumeByLocalId.set(localId, mesh.geometryVolume);
     }
+  }
+  // A GPU-only reopen stores the original evidence without reading triangle
+  // data. Map.has preserves resident evidence even when hashing is disabled.
+  if (model.cachedFlatGeometry) for (const mesh of model.cachedFlatGeometry) {
+    const localId = mesh.expressId;
+    if (geometryByLocalId.has(localId) || store.entities.getTypeName(localId) === 'Unknown') continue;
+    geometryByLocalId.set(localId, mesh.geometryHash);
+    if (mesh.geometryAabb) aabbByLocalId.set(localId, mesh.geometryAabb);
+    if (volumesTrusted && mesh.geometryVolume !== undefined) volumeByLocalId.set(localId, mesh.geometryVolume);
   }
   // Fold in instanced-only entities (#924): repeated opaque geometry GPU-instancing
   // took off the flat `meshes` array. They have no MeshData, so they'd be absent

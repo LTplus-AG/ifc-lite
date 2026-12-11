@@ -24,7 +24,7 @@ const TITLE = 'Unified validation panel';
 afterEach(() => {
   cleanup();
   setLocale('en');
-  useViewerStore.setState({ sidebarHiddenIds: [], sidebarCustomizing: false, floatingPanels: [], poppedOutIds: [], pointCloudAssetCount: 0, listPanelVisible: false });
+  useViewerStore.setState({ sidebarHiddenIds: [], sidebarCustomizing: false, floatingPanels: [], poppedOutIds: [], pointCloudAssetCount: 0, bcfPanelVisible: false, listPanelVisible: false });
 });
 
 describe('workspace panel name parity (#5858)', () => {
@@ -177,6 +177,29 @@ describe('workspace panel name parity (#5858)', () => {
 
     click(listsButton);
     assert.equal(useViewerStore.getState().listPanelVisible, false, 'clicking Lists again closes the Lists panel');
+    cleanup();
+  });
+
+  it('renders BCF Topics in the Analyze ribbon tab (Check) and toggles the BCF panel (#13298)', () => {
+    setLocale('en');
+    useViewerStore.setState({ bcfPanelVisible: false });
+
+    const ribbon = render(<AnalyzeTab />);
+    const checkGroup = ribbon.querySelector('[role="group"][aria-label="Check"]');
+    assert.equal(checkGroup !== null, true, 'Analyze tab renders the Check group');
+    const bcfButton = checkGroup?.querySelector('button[data-command-id="panel:bcf"]') as HTMLButtonElement | null;
+    assert.equal(bcfButton !== null, true, 'Check group renders the BCF Topics ribbon button');
+    assert.equal(bcfButton?.getAttribute('aria-label'), 'BCF Topics');
+    assert.equal(bcfButton?.getAttribute('aria-pressed'), 'false');
+    assert.equal(bcfButton?.querySelector('svg') !== null, true, 'BCF Topics ribbon button renders an SVG icon');
+
+    click(bcfButton!);
+    assert.equal(useViewerStore.getState().bcfPanelVisible, true, 'clicking BCF Topics opens the BCF panel');
+    assert.equal(bcfButton?.getAttribute('aria-pressed'), 'true', 'active BCF Topics ribbon button marks aria-pressed');
+
+    click(bcfButton!);
+    assert.equal(useViewerStore.getState().bcfPanelVisible, false, 'clicking BCF Topics again closes the BCF panel');
+    assert.equal(bcfButton?.getAttribute('aria-pressed'), 'false', 'closed BCF Topics ribbon button clears aria-pressed');
     cleanup();
   });
 });

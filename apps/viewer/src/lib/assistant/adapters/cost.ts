@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import type { CostBackendMethods, CostEvaluationData, CostGraphData } from '@ifc-lite/sdk';
 import { useViewerStore, type ViewerState } from '@/store';
 import { createCostAdapter } from '@/sdk/adapters/cost-adapter';
@@ -60,7 +61,7 @@ export const costAdapter: EvidenceAdapter = {
       : { status: { labelKey: 'assistantSources.cost.noSource' }, ready: false };
   },
   // Live: re-read on every edit (the context stamp covers mutationVersion).
-  identity: s => [s.models, s.ifcDataStore],
+  identity: s => [...selectModelEvidenceInputs(s), s.ifcDataStore],
   capture: (s, limit) => {
     if (!hasSource(s)) return unavailableCapture();
     const methods = costBackend();

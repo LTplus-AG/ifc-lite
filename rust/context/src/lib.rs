@@ -6,6 +6,7 @@
 pub mod coverage;
 pub mod corridor;
 pub mod earthworks;
+pub mod massing;
 pub mod terrain_clip;
 mod footprint;
 pub(crate) mod geom2d;
@@ -138,6 +139,21 @@ pub fn plan_context_corridor(input_json: &str) -> Result<String, wasm_bindgen::J
         .map_err(|e| wasm_bindgen::JsValue::from_str(&e))
 }
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn extrude_context_massing(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    if input_json.len() > MAX_BYTES {
+        return Err(wasm_bindgen::JsValue::from_str("massing input exceeds 32 MiB"));
+    }
+    let inputs: Vec<massing::MassingFeatureInput> =
+        serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+    let meshes: Vec<massing::MassingMesh> = inputs
+        .iter()
+        .map(massing::extrude_footprint_massing)
+        .collect::<Result<_, _>>()
+        .map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
+    serde_json::to_string(&meshes).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+}
 
 #[cfg(feature = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen]

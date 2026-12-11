@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Without the page's evaluator in the IFCX parse options, a stale occurrence keeps its stored bake: the edited lever length never reaches the viewer.",
+  "key": "apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts",
+  "mutation": "tests/evidence/ifcx-param-viewer/no-evaluator.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcFederation.paramSlice.test.tsx"
+}

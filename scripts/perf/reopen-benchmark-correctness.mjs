@@ -45,7 +45,7 @@ export async function collectCorrectnessDigest(page, sampleEntities = null) {
     const mapEntries = map => [...(map ?? [])].sort(([a], [b]) => a - b);
     const ids = values => [...values].sort((a, b) => a - b);
     const memberships = map => mapEntries(map).map(([id, elements]) => [id, ids(elements)]);
-    const storeys = mapEntries(sh?.storeyElevations).map(([id, z]) => [id, Math.round(z * 1000) / 1000]);
+    const storeys = mapEntries(sh?.storeyElevations);
     const nodes = [];
     const pending = sh?.project ? [[sh.project, null]] : [];
     while (pending.length) {
@@ -76,10 +76,15 @@ export function compareCorrectness({
   const propMismatches = coldDigest.propHashes.filter((hash, i) => hash !== reopenDigest.propHashes[i]);
   const projValid = Array.isArray(coldProjection) && Array.isArray(reopenProjection) && coldProjection.length === 16 && reopenProjection.length === 16 && coldProjection.every(Number.isFinite) && reopenProjection.every(Number.isFinite);
   const projectionMaxAbsDiff = projValid ? Math.max(...coldProjection.map((v, i) => Math.abs(v - reopenProjection[i]))) : Infinity;
+  const storeysMatch = coldDigest.storeys.length === reopenDigest.storeys.length
+    && coldDigest.storeys.every(([id, elevation], i) => {
+      const [reopenId, reopenElevation] = reopenDigest.storeys[i];
+      return id === reopenId && Number.isFinite(elevation) && elevation === reopenElevation;
+    });
   return {
     entityCountMatch: coldDigest.entityCount > 0 && coldDigest.entityCount === reopenDigest.entityCount, spatialNodeCountMatch: coldDigest.spatialNodeCount === reopenDigest.spatialNodeCount,
     spatialHierarchyMatch: Boolean(coldDigest.spatialHash && coldDigest.spatialHash === reopenDigest.spatialHash),
-    storeysMatch: JSON.stringify(coldDigest.storeys) === JSON.stringify(reopenDigest.storeys), sampledEntitiesChecked: coldDigest.sampledEntities.length,
+    storeysMatch, sampledEntitiesChecked: coldDigest.sampledEntities.length,
     propMismatches: propMismatches.length, pickMatch: coldPick === reopenPick,
     coldPickExpressId: coldPick, reopenPickExpressId: reopenPick, projectionMaxAbsDiff,
     pixelDiffCount: pixelCompare.diffPixels, pixelDiffPct: pixelCompare.diffPct, pixelMeanAbsDiff: pixelCompare.meanAbsDiff, reopenCrossOriginIsolated,

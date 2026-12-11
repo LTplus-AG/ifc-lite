@@ -132,6 +132,29 @@ describe('reopen-benchmark correctness parity', () => {
       'perf.sceneSnapshot=true', 'perf.sceneSnapshot=1.0', 'perf.sceneSnapshot=%5B']) assert.equal(passes(query), false, query);
   });
 
+  it('#12981 requires exact finite storey elevations for reopen parity', async () => {
+    const storeyElevations = new Map([[2, 0]]);
+    const spatialHierarchy = { storeyElevations, project: { expressId: 1, elements: [], children: [] } };
+    const ds = { entities: { count: 1, expressId: [2], globalId: [1] }, strings: new Map([[1, 'storey']]),
+      getProperties: () => [], spatialHierarchy };
+    const page = evaluateInPage({ __ifc_lite_viewer_store__: { getState: () => ({ ifcDataStore: ds }) } });
+    const compare = async (a, b) => {
+      storeyElevations.set(2, a);
+      const coldDigest = await collectCorrectnessDigest(page);
+      storeyElevations.set(2, b);
+      const reopenDigest = await collectCorrectnessDigest(page, coldDigest.sampledEntities);
+      const projection = Array(16).fill(0);
+      return compareCorrectness({ coldDigest, reopenDigest, coldProjection: projection, reopenProjection: projection,
+        coldPick: 2, reopenPick: 2, pixelCompare: { diffPixels: 0, diffPct: 0, meanAbsDiff: 0 } });
+    };
+    const passes = correctness => evaluateSamplePass({ ...passingSample(), correctness }, { query: '', maxPixelDiffPct: 0 });
+    assert.equal(passes(await compare(0.0004, 0.0004)), true);
+    const mismatch = await compare(0, 0.0004);
+    assert.equal(mismatch.storeysMatch, false);
+    assert.equal(passes(mismatch), false);
+    for (const invalid of [NaN, Infinity]) assert.equal((await compare(invalid, invalid)).storeysMatch, false);
+  });
+
   it('#12981 lets the A/B baseline omit OPFS while still checking parity', () => {
     const sample = passingSample();
     Object.assign(sample.reopen, { loadPath: 'cache', cacheTier: 'source', snapshotAdopted: false });

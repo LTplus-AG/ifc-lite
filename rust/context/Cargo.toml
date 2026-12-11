@@ -1,0 +1,34 @@
+[package]
+name = "ifc-lite-context"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bounded shared context metadata decoding without IFC geometry runtime"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+wasm = ["dep:wasm-bindgen"]
+corridor-adapters = ["dep:ifc-lite-landxml", "dep:ifc-lite-geometry"]
+
+[dependencies]
+ifc-lite-landxml = { path = "../landxml", optional = true }
+ifc-lite-geometry = { path = "../geometry", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex = "0.4"
+wasm-bindgen = { version = "=0.2.130", optional = true }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[dev-dependencies]
+ifc-lite-testkit = { path = "../testkit" }
+
+[lints]
+workspace = true
+

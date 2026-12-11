@@ -255,13 +255,8 @@ test('pinnedIds roundtrip through serializeSidebarLayout/applySidebarLayout and 
   const store = createStore(createSidebarSlice);
   const baseline = store.getState().serializeSidebarLayout();
   assert.deepEqual(baseline.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
-
-  store.getState().applySidebarLayout({
-    ...baseline,
-    pinnedIds: ['hierarchy', 'clash', 'properties'],
-  });
+  store.getState().applySidebarLayout({ ...baseline, pinnedIds: ['hierarchy', 'clash', 'properties'] });
   assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'clash', 'properties']);
-
   store.getState().resetSidebarLayout();
   assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
 });
@@ -271,32 +266,19 @@ test('explicit uncurated pinnedIds: null survives an older four-field save via r
   const fullRail = { ...store.getState().serializeSidebarLayout(), pinnedIds: null };
   store.getState().applySidebarLayout(fullRail);
   assert.equal(JSON.parse(localStorage.getItem(compatKey)!).pinnedIds, null);
-
-  // Older build writes a 4-field v1 snapshot without pinnedIds while keeping default order.
-  localStorage.setItem(layoutKey, JSON.stringify({
-    mode: fullRail.mode,
-    widthPct: 28,
-    order: fullRail.order,
-    hiddenIds: fullRail.hiddenIds,
-  }));
+  localStorage.setItem(layoutKey, JSON.stringify({ mode: fullRail.mode, widthPct: 28, order: fullRail.order, hiddenIds: fullRail.hiddenIds }));
   const rebooted = createStore(createSidebarSlice);
   assert.equal(rebooted.getState().sidebarPinnedIds, null);
   assert.equal(rebooted.getState().sidebarWidthPct, 28);
 
   // Pre-pin v2 build overwrites both SIDEBAR_LAYOUT_KEY and v2 compat key with version: 2 and no pinnedIds.
   const customPins = ['hierarchy', 'clash', 'properties'];
-  const pinStore = createStore(createSidebarSlice);
-  pinStore.getState().applySidebarLayout({
-    ...fullRail,
-    pinnedIds: customPins,
+  createStore(createSidebarSlice).getState().applySidebarLayout({
+    ...fullRail, pinnedIds: customPins,
     preserved: [{ id: 'futurePinned', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' }],
   });
   const prePinV2 = JSON.stringify({
-    version: 2,
-    mode: fullRail.mode,
-    widthPct: 31,
-    order: fullRail.order,
-    hiddenIds: fullRail.hiddenIds,
+    version: 2, mode: fullRail.mode, widthPct: 31, order: fullRail.order, hiddenIds: fullRail.hiddenIds,
     preserved: [{ id: 'futurePinned', after: 'properties', hidden: false }],
   });
   localStorage.setItem(layoutKey, prePinV2);

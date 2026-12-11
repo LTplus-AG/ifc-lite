@@ -55,7 +55,7 @@ afterEach(() => {
   restoreLayout?.(); restoreLayout = null;
 });
 
-describe('CustomizeSidebar & curated rail regressions', () => {
+describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
   it('entering customize, unpinning, pinning, and reordering keep curated pins without exploding to 36 icons', async () => {
     const view = render(<ActivityBar />);
     await settle();
@@ -73,11 +73,19 @@ describe('CustomizeSidebar & curated rail regressions', () => {
     // Collab ("Room") is not offered by default and must not appear in CustomizeSidebar.
     assert.equal(customizer.querySelector('[aria-label*="Room"]'), null);
 
-    // Unpin Measurements, pin Clash detection, and move Clash detection up one slot.
-    click(customizer.querySelector<HTMLButtonElement>('button[aria-label="Unpin Measurements from rail"]')!);
+    // Unpin Measurements (preserving keyboard focus), pin Clash detection (preserving focus), and move Clash up.
+    const unpinMeas = customizer.querySelector<HTMLButtonElement>('button[aria-label="Unpin Measurements from rail"]')!;
+    act(() => { unpinMeas.focus(); });
+    click(unpinMeas);
     await settle();
-    click(customizer.querySelector<HTMLButtonElement>('button[aria-label="Pin Clash detection to rail"]')!);
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Pin Measurements to rail');
+
+    const pinClash = customizer.querySelector<HTMLButtonElement>('button[aria-label="Pin Clash detection to rail"]')!;
+    act(() => { pinClash.focus(); });
+    click(pinClash);
     await settle();
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Unpin Clash detection from rail');
+
     click(customizer.querySelector<HTMLButtonElement>('button[aria-label="Move Clash detection up"]')!);
     await settle();
 
@@ -136,10 +144,7 @@ describe('CustomizeSidebar & curated rail regressions', () => {
 
   it('closePanel closes flag-free side panels such as measurements back to properties', () => {
     let closePanel!: (id: 'measurements') => void;
-    function Probe() {
-      closePanel = usePanelControls().closePanel;
-      return null;
-    }
+    const Probe = () => { closePanel = usePanelControls().closePanel; return null; };
     render(<Probe />);
     act(() => { useViewerStore.getState().openPanelInHome('measurements', 'rail'); });
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'measurements');
@@ -147,45 +152,42 @@ describe('CustomizeSidebar & curated rail regressions', () => {
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'properties');
   });
 
-  it('applyLayoutPreset and restoreLayoutBeforePreset throw atomically without partial state on storage write failure', () => {
-    const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-    const orig = window.localStorage;
-    const rejectWrites = () => {
-      Object.defineProperty(window, 'localStorage', {
-        configurable: true,
-        value: {
-          get length() { return orig.length; },
-          key: (index: number) => orig.key(index),
-          getItem: (key: string) => orig.getItem(key),
-          removeItem: (key: string) => orig.removeItem(key),
-          clear: () => orig.clear(),
-          setItem: () => { throw new DOMException('QuotaExceededError', 'QuotaExceededError'); },
-        },
-      });
+  it('applyLayoutPreset and restoreLayoutBeforePreset throw atomically without partial state, and legacy null rail can unpin', async () => {
+    const withRejectedWrites = (fn: () => void) => {
+      const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+      const orig = window.localStorage;
+      Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+        get length() { return orig.length; }, key: (i: number) => orig.key(i), getItem: (k: string) => orig.getItem(k),
+        removeItem: (k: string) => orig.removeItem(k), clear: () => orig.clear(),
+        setItem: () => { throw new DOMException('QuotaExceededError', 'QuotaExceededError'); },
+      } });
+      try { fn(); } finally { if (desc) Object.defineProperty(window, 'localStorage', desc); }
     };
-    const restoreStorage = () => { if (desc) Object.defineProperty(window, 'localStorage', desc); };
 
-    rejectWrites();
-    try {
+    withRejectedWrites(() => {
       assert.throws(() => applyLayoutPreset('idsStudio'), /Cannot persist/);
       assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, [...CURATED_RAIL_IDS]);
-    } finally { restoreStorage(); }
-
-    act(() => {
-      useViewerStore.getState().setSidebarSecondaryPanel('clash');
-      useViewerStore.getState().setSidebarSplitRatio(0.35);
-      applyLayoutPreset('idsStudio');
     });
-    const appliedPins = useViewerStore.getState().sidebarPinnedIds;
-    const appliedSecondary = useViewerStore.getState().sidebarSecondaryPanel;
-    const appliedSplit = useViewerStore.getState().sidebarSplitRatio;
-    rejectWrites();
-    try {
+    act(() => { useViewerStore.getState().setSidebarSecondaryPanel('clash'); useViewerStore.getState().setSidebarSplitRatio(0.35); applyLayoutPreset('idsStudio'); });
+    const [appliedPins, appliedSec, appliedSplit] = [useViewerStore.getState().sidebarPinnedIds, useViewerStore.getState().sidebarSecondaryPanel, useViewerStore.getState().sidebarSplitRatio];
+    withRejectedWrites(() => {
       assert.throws(() => restoreLayoutBeforePreset(), /Cannot persist/);
       assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, appliedPins);
-      assert.equal(useViewerStore.getState().sidebarSecondaryPanel, appliedSecondary);
+      assert.equal(useViewerStore.getState().sidebarSecondaryPanel, appliedSec);
       assert.equal(useViewerStore.getState().sidebarSplitRatio, appliedSplit);
       assert.ok(useLayoutPreset.getState().record !== null);
-    } finally { restoreStorage(); }
+    });
+
+    // Legacy uncurated rail (sidebarPinnedIds: null) transitions cleanly on Unpin instead of no-oping.
+    act(() => { useViewerStore.setState({ sidebarPinnedIds: null }); });
+    const legacyUi = render(<CustomizeSidebar onClose={() => {}} />);
+    await settle();
+    const legacyUnpin = legacyUi.querySelector<HTMLButtonElement>('button[aria-label="Unpin Clash detection from rail"]')!;
+    act(() => { legacyUnpin.focus(); });
+    click(legacyUnpin);
+    await settle();
+    const afterPins = useViewerStore.getState().sidebarPinnedIds;
+    assert.ok(Array.isArray(afterPins) && afterPins.includes('properties') && !afterPins.includes('clash'));
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Pin Clash detection to rail');
   });
 });

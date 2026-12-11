@@ -320,7 +320,10 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
   } else if (value.pinnedIds === null) {
     pinnedIds = null;
   } else {
-    pinnedIds = hiddenIds.size === 0 && isDefaultSidebarOrder(order) ? [...CURATED_RAIL_IDS] : null;
+    const hasPreservedPins = restoredPlacements.some((p) => p.pinned) || preserved.some((p) => p.pinned);
+    pinnedIds = (hiddenIds.size === 0 && isDefaultSidebarOrder(order)) || hasPreservedPins
+      ? CURATED_RAIL_IDS.filter((id) => !hiddenIds.has(id) || id === 'properties')
+      : null;
   }
   if (pinnedIds !== null) {
     const pinsToRestore = restoredPlacements

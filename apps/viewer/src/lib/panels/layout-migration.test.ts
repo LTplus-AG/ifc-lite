@@ -52,12 +52,10 @@ test('untouched prior 6-group default order regroups cleanly into the current 7-
   assert.equal(result.layout.pinnedIds.length, 6);
 });
 
-test('untouched historical pre-changes default layout regroups to exact DEFAULT_SIDEBAR_ORDER and keeps curated pins', () => {
-  const olderPreChangesOrder = [
-    'hierarchy',
-    ...WORKSPACE_PANELS.slice(0, 18).map((panel) => panel.id).filter((id) => id !== 'hierarchy'),
-  ];
-  const result = migrateSidebarLayout({ version: 1, mode: 'expanded', widthPct: 22, order: olderPreChangesOrder, hiddenIds: [] });
+const HISTORICAL_PRE_CHANGES_ORDER = ['hierarchy', 'properties', 'compare', 'bcf', 'validation', 'lens', 'clash', 'extensions', 'script', 'gantt', 'lists', 'collab', 'sources', 'layers', 'zones', 'loadReport', 'appearance', 'charts'] as const;
+
+test('#13299 untouched historical pre-changes default layout regroups to exact DEFAULT_SIDEBAR_ORDER and keeps curated pins', () => {
+  const result = migrateSidebarLayout({ version: 1, mode: 'expanded', widthPct: 22, order: [...HISTORICAL_PRE_CHANGES_ORDER], hiddenIds: [] });
   assert.ok(result.changes.some((change) => change.kind === 'regrouped'));
   assert.deepEqual(result.layout.order, [...DEFAULT_SIDEBAR_ORDER]);
   assert.deepEqual(result.layout.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
@@ -106,11 +104,11 @@ test('unknown future panel in pinnedIds survives save/reload via preserved and r
   assert.equal(upgraded.pinnedIds![upgraded.pinnedIds!.indexOf('properties') + 1], 'clash');
 });
 
-test('historical default order keeps top-pinned preserved panel at index 0 and restores reversed pin chains in anchor order', () => {
-  const olderWithoutAssistant = ['hierarchy', ...WORKSPACE_PANELS.slice(0, 18).map((p) => p.id).filter((id) => id !== 'hierarchy' && id !== 'assistant')];
-  const topPinned = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: olderWithoutAssistant, hiddenIds: [],
+test('#13299 historical default order keeps top-pinned preserved panel at index 0 and restores reversed pin chains in anchor order', () => {
+  const topPinned = migrateSidebarLayout({ version: 2, mode: 'expanded', widthPct: 24, order: [...HISTORICAL_PRE_CHANGES_ORDER], hiddenIds: [],
     preserved: [{ id: 'assistant', after: null, hidden: false, pinned: true, pinnedAfter: null }] });
   assert.equal(topPinned.layout.order[0], 'assistant');
+  assert.equal(topPinned.layout.pinnedIds?.[0], 'assistant');
 
   const chained = migrateSidebarLayout({
     version: 2, mode: 'expanded', widthPct: 24,

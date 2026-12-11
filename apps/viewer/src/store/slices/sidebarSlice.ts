@@ -207,14 +207,10 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
       const hiddenIds = new Set(s.sidebarHiddenIds);
       if (pinned) hiddenIds.delete(id);
       const nextHidden = [...hiddenIds];
-      let nextPinned = s.sidebarPinnedIds;
-      if (nextPinned !== null) {
-        if (pinned) {
-          nextPinned = nextPinned.includes(id) ? nextPinned : [...nextPinned, id];
-        } else {
-          nextPinned = nextPinned.filter((x) => x !== id);
-        }
-      }
+      const basePinned = s.sidebarPinnedIds ?? s.sidebarOrder.filter((x) => !hiddenIds.has(x) || x === 'properties');
+      const nextPinned = pinned
+        ? (basePinned.includes(id) ? basePinned : [...basePinned, id])
+        : basePinned.filter((x) => x !== id);
       set({ sidebarHiddenIds: nextHidden, sidebarPinnedIds: nextPinned });
       persistCurrent({ hiddenIds: nextHidden, pinnedIds: nextPinned });
     },

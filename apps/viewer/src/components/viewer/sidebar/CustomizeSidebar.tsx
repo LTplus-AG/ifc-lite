@@ -18,7 +18,7 @@
  * restoring is a distinct action, not an inline disabled state.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react';
 import { GripVertical, EyeOff, RotateCcw, Lock, ChevronUp, ChevronDown, Plus, Pin, PinOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
@@ -45,6 +45,14 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
   const hidden = new Set(hiddenIds);
   const ref = useRef<HTMLFieldSetElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const pendingFocusPinIdRef = useRef<WorkspacePanelId | null>(null);
+  const togglePin = (panelId: WorkspacePanelId, pinned: boolean, trigger: EventTarget | null) => {
+    if (trigger instanceof HTMLElement && document.activeElement === trigger) pendingFocusPinIdRef.current = panelId;
+    setPinned(panelId, pinned);
+  };
+  const focusMovedToggle = (panelId: WorkspacePanelId) => (el: HTMLButtonElement | null) => {
+    if (el && pendingFocusPinIdRef.current === panelId) { pendingFocusPinIdRef.current = null; el.focus(); }
+  };
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
 
@@ -153,7 +161,8 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
                   setOverId(null);
                 }}
                 onMove={(targetId) => reorderPinned(id, pinnedIds.indexOf(targetId))}
-                onRemove={() => setPinned(id, false)}
+                removeButtonRef={focusMovedToggle(id)}
+                onRemove={(e) => togglePin(id, false, e.currentTarget)}
               />
             ))}
 
@@ -174,7 +183,8 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
                       <span className="text-xs flex-1 truncate">{title}</span>
                       <button
                         type="button"
-                        onClick={() => setPinned(id, true)}
+                        ref={focusMovedToggle(id)}
+                        onClick={(e) => togglePin(id, true, e.currentTarget)}
                         aria-label={t('shellChrome.customizeSidebar.pinAriaLabel', { title })}
                         title={t('shellChrome.customizeSidebar.pinTitle')}
                         className="h-6 inline-flex items-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
@@ -228,6 +238,7 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
                 setOverId(null);
               }}
               onMove={(targetId) => reorder(id, fullOrder.indexOf(targetId))}
+              onUnpin={(e) => togglePin(id, false, e.currentTarget)}
               onRemove={() => setShown(id, false)}
             />
           ))
@@ -275,7 +286,7 @@ export function CustomizeSidebar({ onClose }: { onClose: () => void }) {
 
 function CustomizeReorderRow({
   id, index, total, prevId, nextId, mode, dragging, dropTarget,
-  onDragStart, onDragEnd, onDragOver, onDrop, onMove, onRemove,
+  onDragStart, onDragEnd, onDragOver, onDrop, onMove, removeButtonRef, onUnpin, onRemove,
 }: {
   id: WorkspacePanelId;
   index: number;
@@ -290,7 +301,9 @@ function CustomizeReorderRow({
   onDragOver: (e: React.DragEvent) => void;
   onDrop: () => void;
   onMove: (targetId: WorkspacePanelId) => void;
-  onRemove: () => void;
+  removeButtonRef?: Ref<HTMLButtonElement>;
+  onUnpin?: (e: ReactMouseEvent<HTMLButtonElement>) => void;
+  onRemove: (e: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
   const { t } = useTranslation();
   const def = getPanelDef(id);
@@ -333,8 +346,16 @@ function CustomizeReorderRow({
       >
         <ChevronDown className="h-3.5 w-3.5" />
       </button>
+      {!locked && !unpin && onUnpin && (
+        <button type="button" onClick={onUnpin} aria-label={t('shellChrome.customizeSidebar.unpinAriaLabel', { title })}
+          title={t('shellChrome.customizeSidebar.unpinTitle')}
+          className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors">
+          <PinOff className="h-3.5 w-3.5" />
+        </button>
+      )}
       <button
         type="button"
+        ref={removeButtonRef}
         disabled={locked}
         onClick={onRemove}
         aria-label={

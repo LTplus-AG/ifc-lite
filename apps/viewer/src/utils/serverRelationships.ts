@@ -17,18 +17,20 @@ export interface ServerQuantitySet {
   }>;
 }
 
+type ServerPropertySetEntry = DataModel['propertySets'] extends Map<number, infer P> ? P : never;
+
 /** Build the graph and property/quantity mappings from a server data model. */
 export function buildRelationships(dataModel: DataModel): {
   relationships: RelationshipGraph;
-  entityToPsets: Map<number, Array<any>>;
+  entityToPsets: Map<number, Array<ServerPropertySetEntry>>;
   entityToQsets: Map<number, Array<ServerQuantitySet>>;
 } {
   // The real CSR builder keeps server-loaded traversal/export semantics equal
   // to the local parser, including repeated relationship records (#3827).
   const graphBuilder = new RelationshipGraphBuilder();
-  const entityToPsets = new Map<number, Array<any>>();
+  const entityToPsets = new Map<number, Array<ServerPropertySetEntry>>();
   const entityToQsets = new Map<number, Array<ServerQuantitySet>>();
-  const typeOwnPsets = new Map<number, Array<any>>();
+  const typeOwnPsets = new Map<number, Array<ServerPropertySetEntry>>();
   const typeOwnQsets = new Map<number, Array<ServerQuantitySet>>();
   const unmappedRelTypes = new Set<string>();
   let sawRelId = false;

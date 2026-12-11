@@ -5,6 +5,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
+import { useMountFocus } from '@/hooks/useMountFocus';
 
 /** Opens the field for typing from outside: Tab-through, "type a digit to start". */
 export interface HudValueFieldHandle {
@@ -119,6 +120,7 @@ export function HudValueField({
   // value, so blurring it — say, by clicking in the viewport — writes nothing.
   const typed = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const focusInputRef = useMountFocus<HTMLInputElement>(inputRef);
   // An edit opened on the shown value selects it, so the first key replaces it
   // rather than appending (#9094). A digit typed elsewhere is the start of the
   // new value: its caret stays at the end, so a quick "4.5" keeps the "4".
@@ -273,11 +275,10 @@ export function HudValueField({
   if (editing) {
     return (
       <input
-        ref={inputRef}
+        ref={focusInputRef}
         disabled={disabled}
         type="text"
         inputMode="decimal"
-        autoFocus
         value={draft}
         onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
         onKeyDown={handleInputKeyDown}
@@ -294,6 +295,8 @@ export function HudValueField({
   return (
     <div
       ref={controlRef}
+      // Custom drag-scrubbable numeric field switches to <input> on edit; WAI-ARIA spinbutton role fits display mode.
+      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
       role="spinbutton"
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : 0}

@@ -1,0 +1,12 @@
+diff --git a/packages/geometry/src/mesh-simplify-kmz.ts b/packages/geometry/src/mesh-simplify-kmz.ts
+--- a/packages/geometry/src/mesh-simplify-kmz.ts
++++ b/packages/geometry/src/mesh-simplify-kmz.ts
+@@ -150,7 +150,7 @@ export function simplifyMeshesViaBridge(
+     }
+     return result;
+   } finally {
+-    // mutated: leak SimplifiedMeshes WASM handle
++    out.free();
+   }
+ }
+ 

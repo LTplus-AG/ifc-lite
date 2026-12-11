@@ -82,21 +82,21 @@ pub(crate) struct VertexPenetration {
 pub(crate) fn crossing_vertex_penetration(
     mesh: &TriMesh,
     other: &TriMesh,
-    cross_flags: &[bool],
+    cross_flags: &[u8],
 ) -> Option<VertexPenetration> {
-    let mut seen = vec![false; mesh.vertex_count()];
+    let mut seen = vec![0u8; mesh.vertex_count()];
     let mut deepest: Option<VertexPenetration> = None;
     // `cross_flags` has one entry per triangle (len == mesh.count).
     for (t, &flagged) in cross_flags.iter().enumerate() {
-        if !flagged {
+        if flagged == 0 {
             continue;
         }
         for vi in mesh.tri_indices(t) {
             let vi = vi as usize;
-            if seen[vi] {
+            if seen[vi] != 0 {
                 continue;
             }
-            seen[vi] = true;
+            seen[vi] = 1;
             let v = mesh.vertex(vi as u32);
             if !other.contains_point(v) {
                 continue;

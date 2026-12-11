@@ -19,19 +19,22 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
+export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   icon: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
   /** Centre in the region (a whole empty panel), or sit at its top under the controls above it. */
   align?: 'center' | 'start';
+  /** Render as `<output>` when announcing a status state instead of adding `role="status"`. */
+  as?: 'div' | 'output';
   className?: string;
 }
 
-export function EmptyState({ icon, title, description, action, align = 'center', className, ...rest }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, align = 'center', as = 'div', className, ...rest }: EmptyStateProps) {
+  const Tag = as;
   return (
-    <div
+    <Tag
       data-empty-state=""
       className={cn(
         'flex flex-col items-center px-6 text-center',
@@ -49,6 +52,6 @@ export function EmptyState({ icon, title, description, action, align = 'center',
       <p className="text-sm font-semibold text-foreground">{title}</p>
       {description && <p className="mt-1 max-w-64 text-xs text-muted-foreground">{description}</p>}
       {action && <div className="mt-4 flex flex-col items-center gap-2">{action}</div>}
-    </div>
+    </Tag>
   );
 }

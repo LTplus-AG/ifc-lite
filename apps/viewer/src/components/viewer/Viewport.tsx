@@ -48,7 +48,7 @@ import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
-import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
+import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
 import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
@@ -601,8 +601,7 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const rendererOptions = viewportRendererOptions();
-    const renderer = new Renderer(canvas, { ...rendererOptions, gpuTessellation: isGpuTessellationEnabled() });
+    const renderer = new Renderer(canvas, { gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)
@@ -612,7 +611,6 @@ export function Viewport({
 
     renderer.init().then(() => {
       if (aborted) return;
-      recordAppliedRendererOptions(rendererOptions); // the HDR arm counts only once init has succeeded
       configureDrawStream(renderer); // draw stream tuning (m6.* debug params, perf.huge); the stream itself is always on
       configureGpuInstancing(renderer); configureKeyedInstancing(renderer.getScene()); // GPU-driven instancing OFF by default; keyed joins ON
       // Spatial chunk bucketing (issue #1682 phase 2) — must be configured

@@ -215,6 +215,8 @@ export function createSparseInstallScratch(
  * Resolve `wanted` against `index`, sort valid records by file offset for
  * sequential cache locality, pack their raw bytes (without inter-record gaps)
  * into `scratch.chunk`, and flush in ~4 MiB `sparseInstall` FFI batches.
+ * With `maxBytes`, stops at the first id whose indexed length would exceed
+ * it; returns how many leading `wanted` ids it installed or marked absent.
  */
 export function installSparseIds(
   api: SparseSourceApi,
@@ -223,14 +225,16 @@ export function installSparseIds(
   wanted: Uint32Array,
   stats: SparseFetchStats,
   scratch?: SparseInstallScratch,
-): void {
-  if (wanted.length === 0) return;
+  maxBytes = Infinity,
+): number {
+  if (wanted.length === 0) return 0;
   const rows: number[] = [];
   const absent: number[] = [];
   let prevRow = -1;
   let prevId = -1;
-  for (let i = 0; i < wanted.length; i++) {
-    const id = wanted[i];
+  let taken = 0;
+  for (let allowance = maxBytes; taken < wanted.length; taken++) {
+    const id = wanted[taken];
     const row = prevRow >= 0 && id > prevId
       ? findIndexRowFrom(index.ids, id, prevRow)
       : findIndexRow(index.ids, id);
@@ -239,7 +243,8 @@ export function installSparseIds(
       prevId = id;
     }
     if (row < 0 || index.lengths[row] === 0) absent.push(id);
-    else rows.push(row);
+    else if (index.lengths[row] > allowance) break;
+    else { rows.push(row); allowance -= index.lengths[row]; }
   }
   if (rows.length > 0) {
     const { starts, lengths, ids } = index;
@@ -315,11 +320,14 @@ export function installSparseIds(
     stats.readMs += Math.max(0, performance.now() - loopT0 - flushMs);
   }
   if (absent.length > 0) api.sparseMarkAbsent(Uint32Array.from(absent));
+  return taken;
 }
 
 /**
  * Install the reference closure of `roots` into the wasm sparse arena. Returns
- * once nothing reachable is missing.
+ * once nothing reachable is missing, or, with `maxBytes` (default read plan),
+ * at the first missing record whose indexed length would exceed it: that
+ * record and the rest stay uninstalled, for the caller to retry or refuse.
  */
 export function ensureSparseClosure(
   api: SparseSourceApi,
@@ -329,11 +337,14 @@ export function ensureSparseClosure(
   stats: SparseFetchStats,
   plan: ReadPlanOptions = DEFAULT_READ_PLAN,
   scratch?: SparseInstallScratch,
+  maxBytes = Infinity,
 ): void {
   const useCustomPlan = plan !== DEFAULT_READ_PLAN;
+  const startBytes = stats.bytesRead;
   let walk = roots;
   // Bounded by the file: every round installs or retires each id it was given.
   for (;;) {
+    if (stats.bytesRead - startBytes >= maxBytes) return;
     const missing = api.sparseExpand(walk, SPARSE_FULL_CLOSURE);
     if (missing.length === 0) return;
     stats.rounds++;
@@ -353,8 +364,8 @@ export function ensureSparseClosure(
         stats.records += read.spans.length / 3;
       }
       if (absent.length > 0) api.sparseMarkAbsent(absent);
-    } else {
-      installSparseIds(api, source, index, missing, stats, scratch);
+    } else if (installSparseIds(api, source, index, missing, stats, scratch, maxBytes - (stats.bytesRead - startBytes)) < missing.length) {
+      return;
     }
     walk = missing;
   }

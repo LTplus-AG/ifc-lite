@@ -322,7 +322,7 @@ export const pack48It = {
   "agentBridge.dialog.unverified": "Il visualizzatore non può verificare di quale programma si tratti. Collegati solo se il tuo agente ti ha dato questo link o codice.",
   "agentBridge.dialog.target": "Si collega a 127.0.0.1:{port}",
   "agentBridge.dialog.replaces": "Un agente locale è già collegato sulla porta {port}. Collegarsi lo sostituisce.",
-  "agentBridge.failure.framed": "Questo visualizzatore è incorporato in un’altra pagina, quindi non si collega ad agenti locali. Apri ifc-lite in una scheda separata.",
+  "agentBridge.failure.framed": "Questo visualizzatore è incorporato in un’altra pagina, quindi non si collega ad agenti locali. Apri IFClite in una scheda separata.",
   "agentBridge.ended.flooded": "Il programma sulla porta del bridge ha inviato più chiamate di quante il visualizzatore ne accetti, quindi è stato scollegato. Abbina di nuovo solo se ti fidi.",
   "agentBridge.row.showActivity": "Mostra attività",
   "agentBridge.row.hideActivity": "Nascondi attività",

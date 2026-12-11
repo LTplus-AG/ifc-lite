@@ -91,36 +91,10 @@ function spanAttrs(p: Record<string, unknown>, name: string, start: Point3D, end
   return { ...baseAttrs(p, name), Start: point3Or(p, 'Start', start), End: point3Or(p, 'End', end) };
 }
 
-function optEnumOf<T extends string>(p: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = p[key];
-  if (value === undefined) return undefined;
-  const match = allowed.find(option => option === value);
-  if (!match) throw new Error(`${key} must be one of ${allowed.join(', ')}`);
-  return match;
+function optEnumStr<T extends string>(p: Record<string, unknown>, key: string): T | undefined {
+  const value = optStr(p, key);
+  return value === undefined ? undefined : (value as T);
 }
-
-const WALL_PREDEFINED: readonly NonNullable<WallParams['PredefinedType']>[] = [
-  'MOVABLE', 'PARAPET', 'PARTITIONING', 'PLUMBINGWALL', 'SHEAR', 'SOLIDWALL',
-  'ELEMENTEDWALL', 'RETAININGWALL', 'WAVEWALL', 'USERDEFINED', 'NOTDEFINED',
-];
-const DOOR_PREDEFINED: readonly NonNullable<DoorParams['PredefinedType']>[] = [
-  'DOOR', 'GATE', 'TRAPDOOR', 'USERDEFINED', 'NOTDEFINED',
-];
-const DOOR_OPERATION: readonly NonNullable<DoorParams['OperationType']>[] = [
-  'SINGLE_SWING_LEFT', 'SINGLE_SWING_RIGHT', 'DOUBLE_DOOR_SINGLE_SWING',
-  'DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_LEFT', 'DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_RIGHT',
-  'DOUBLE_SWING_LEFT', 'DOUBLE_SWING_RIGHT', 'DOUBLE_DOOR_DOUBLE_SWING',
-  'SLIDING_TO_LEFT', 'SLIDING_TO_RIGHT', 'DOUBLE_DOOR_SLIDING',
-  'FOLDING_TO_LEFT', 'FOLDING_TO_RIGHT', 'DOUBLE_DOOR_FOLDING',
-  'REVOLVING', 'ROLLINGUP', 'SWING_FIXED_LEFT', 'SWING_FIXED_RIGHT',
-  'USERDEFINED', 'NOTDEFINED',
-];
-const WINDOW_PARTITIONING: readonly NonNullable<WindowParams['PartitioningType']>[] = [
-  'SINGLE_PANEL', 'DOUBLE_PANEL_HORIZONTAL', 'DOUBLE_PANEL_VERTICAL', 'TRIPLE_PANEL_HORIZONTAL', 'NOTDEFINED',
-];
-const FOOTING_PREDEFINED: readonly NonNullable<FootingParams['PredefinedType']>[] = [
-  'STRIP_FOOTING', 'PAD_FOOTING', 'PILE_CAP', 'NOTDEFINED',
-];
 
 function doorParams(p: Record<string, unknown>, defaultPos: Point3D): DoorParams {
   return {
@@ -129,8 +103,8 @@ function doorParams(p: Record<string, unknown>, defaultPos: Point3D): DoorParams
     Width: numOr(p, 'Width', 0.9),
     Height: numOr(p, 'Height', 2.1),
     Thickness: optNum(p, 'Thickness'),
-    PredefinedType: optEnumOf(p, 'PredefinedType', DOOR_PREDEFINED),
-    OperationType: optEnumOf(p, 'OperationType', DOOR_OPERATION),
+    PredefinedType: optEnumStr<NonNullable<DoorParams['PredefinedType']>>(p, 'PredefinedType'),
+    OperationType: optEnumStr<NonNullable<DoorParams['OperationType']>>(p, 'OperationType'),
   };
 }
 
@@ -141,7 +115,7 @@ function windowParams(p: Record<string, unknown>, defaultPos: Point3D): WindowPa
     Width: numOr(p, 'Width', 1.2),
     Height: numOr(p, 'Height', 1.5),
     Thickness: optNum(p, 'Thickness'),
-    PartitioningType: optEnumOf(p, 'PartitioningType', WINDOW_PARTITIONING),
+    PartitioningType: optEnumStr<NonNullable<WindowParams['PartitioningType']>>(p, 'PartitioningType'),
   };
 }
 
@@ -159,7 +133,7 @@ export function addElement(
         Height: numOr(p, 'Height', 3),
         Thickness: numOr(p, 'Thickness', 0.2),
         Openings: optOpenings(p),
-        PredefinedType: optEnumOf(p, 'PredefinedType', WALL_PREDEFINED),
+        PredefinedType: optEnumStr<NonNullable<WallParams['PredefinedType']>>(p, 'PredefinedType'),
       });
     case 'slab':
       return creator.addIfcSlab(storey, {
@@ -260,7 +234,7 @@ export function addElement(
         Width: numOr(p, 'Width', 2),
         Depth: numOr(p, 'Depth', 2),
         Height: numOr(p, 'Height', 0.5),
-        PredefinedType: optEnumOf(p, 'PredefinedType', FOOTING_PREDEFINED),
+        PredefinedType: optEnumStr<NonNullable<FootingParams['PredefinedType']>>(p, 'PredefinedType'),
       });
     case 'pile':
       return creator.addIfcPile(storey, {

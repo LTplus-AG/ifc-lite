@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop IFC class-level visibility filtering so an excluded IfcWall becomes visible in the export filter.",
+  "key": "rust/export/src/gltf/options.rs",
+  "mutation": "tests/evidence/arch-w1-02-gltf-p1/hidden-types.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

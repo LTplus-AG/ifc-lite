@@ -857,3 +857,16 @@ test('the checker NAMES the workflow it could not parse, rather than throwing a 
   assert.doesNotMatch(r.out, /at parseWorkflowPrPaths/, 'not an uncaught stack trace');
   rmSync(root, { recursive: true, force: true });
 });
+
+test('a pull_request paths-ignore fails closed instead of reading as "every path"', () => {
+  const root = mirrorRepo();
+  writeFileSync(
+    join(root, '.github/workflows/zz-paths-ignore.yml'),
+    "name: Ignore\non:\n  pull_request:\n    paths-ignore:\n      - 'scripts/**'\njobs:\n  a:\n    name: A\n" +
+      '    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/check-module-size.mjs\n',
+  );
+  const r = run(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /zz-paths-ignore\.yml -- on\.pull_request\.paths-ignore is not supported by this audit/);
+  rmSync(root, { recursive: true, force: true });
+});

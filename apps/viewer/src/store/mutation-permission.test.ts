@@ -239,3 +239,22 @@ it('#12340 a store subscriber that throws on the release notification keeps the 
   } finally { unsubscribe(); }
   assert.ok(dataMutationPermission(useViewerStore.getState(), first.id).allowed, 'the lock is released');
 });
+
+it('#13165 denies mutations with unbounded-read-only before edit-mode without creating undo state', () => {
+  const streamed = { ...first, isUnboundedStreaming: true };
+  useViewerStore.setState({
+    ...fixtureModels(streamed),
+    editEnabled: false,
+    collabRole: null,
+    mutationViews: new Map([[streamed.id, new MutablePropertyView(null, streamed.id)]]),
+    undoStacks: new Map(),
+    dirtyModels: new Set(),
+  });
+  assert.deepEqual(mutationPermission(useViewerStore.getState(), streamed.id), { allowed: false, reason: 'unbounded-read-only' });
+  assert.deepEqual(mutationPermission(useViewerStore.getState()), { allowed: false, reason: 'unbounded-read-only' });
+  assert.deepEqual(dataMutationPermission(useViewerStore.getState(), streamed.id), { allowed: false, reason: 'unbounded-read-only' });
+  assert.equal(useViewerStore.getState().setAttribute(streamed.id, 11, 'Name', 'Blocked'), null);
+  assert.equal(useViewerStore.getState().setProperty(streamed.id, 11, 'Pset_Test', 'FireRating', 'EI60'), null);
+  assert.equal(useViewerStore.getState().undoStacks.size, 0);
+  assert.equal(useViewerStore.getState().dirtyModels.size, 0);
+});

@@ -104,6 +104,7 @@ pub(crate) struct Budget<'a> {
     pub vertices: usize,
     pub indices: usize,
     metadata_bytes: usize,
+    source_vertices: usize,
 }
 impl<'a> Budget<'a> {
     pub fn new(limits: &'a Limits) -> Self {
@@ -114,7 +115,16 @@ impl<'a> Budget<'a> {
             vertices: 0,
             indices: 0,
             metadata_bytes: 0,
+            source_vertices: 0,
         }
+    }
+    pub fn source_vertices(&mut self, n: usize) -> Result<(), CityError> {
+        self.source_vertices = self.source_vertices.saturating_add(n);
+        check(
+            self.source_vertices,
+            self.limits.max_vertices,
+            "source vertex expansion",
+        )
     }
     pub fn references(&mut self, n: usize) -> Result<(), CityError> {
         self.references = self.references.saturating_add(n);

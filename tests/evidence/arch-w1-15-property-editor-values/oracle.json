@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the PARSE_INVALID guard for Real input in parseValue so non-numeric text returns NaN instead of PARSE_INVALID.",
+  "key": "apps/viewer/src/components/viewer/property-editor-values.ts",
+  "mutation": "tests/evidence/arch-w1-15-property-editor-values/behaviour.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/property-editor-values.test.ts"
+}

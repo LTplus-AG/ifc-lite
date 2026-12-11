@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { LazStreamingSource } from './laz-source.js';
 import {
   setLazPerfLoaderForTesting,
@@ -239,6 +239,85 @@ describe('LazStreamingSource RGB rescale (8-bit-stuffed detection)', () => {
     // raw channel = 60000 (>255) -> no rescale: 60000/65535.
     for (let i = 0; i < chunk!.pointCount; i++) {
       expect(chunk!.colors![i * 3]).toBeCloseTo(60000 / 65535, 5);
+    }
+  });
+});
+
+describe('LazStreamingSource buffer ownership and cleanup (#13260)', () => {
+  it('drops the JS file copy while the source is still open', async () => {
+    const blob = buildLazFile(2);
+    const backing = await blob.arrayBuffer();
+    const read = vi.spyOn(blob, 'arrayBuffer').mockResolvedValue(backing);
+    const mod = stubLazPerfModule();
+    const restore = setLazPerfLoaderForTesting(async () => mod);
+    const source = new LazStreamingSource(blob);
+    try {
+      await source.open();
+      expect(mod.HEAPU8.slice(8, 8 + backing.byteLength)).toEqual(new Uint8Array(backing));
+      // Check ownership while open. Waiting until close would miss the redundant
+      // whole-file allocation during decoding. This does not depend on GC timing.
+      const retainsInput = Object.values(source).some((value: unknown) =>
+        value === backing || (ArrayBuffer.isView(value) && value.buffer === backing),
+      );
+      expect(retainsInput).toBe(false);
+      expect(await source.next(2)).toMatchObject({ pointCount: 2 });
+    } finally {
+      source.close();
+      restore();
+      read.mockRestore();
+    }
+  });
+
+  it('reports cleanup failures, attempts both frees and can reopen after close', async () => {
+    const blob = buildLazFile(2);
+    const filePtr = 8;
+    const pointPtr = filePtr + blob.size;
+    const deleteError = new Error('delete failed');
+    const freeError = new Error('point free failed');
+    const mod = stubLazPerfModule();
+    const destroy = vi.spyOn(mod.LASZip.prototype, 'delete').mockImplementationOnce(() => { throw deleteError; });
+    const free = vi.spyOn(mod, '_free').mockImplementationOnce(() => { throw freeError; });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const restore = setLazPerfLoaderForTesting(async () => mod);
+    const source = new LazStreamingSource(blob);
+    try {
+      await source.open();
+      source.close();
+      source.close();
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(free.mock.calls).toEqual([[pointPtr], [filePtr]]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('LASZip reader'), deleteError);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('point buffer'), freeError);
+      await expect(source.next(1)).rejects.toThrow('open() must be awaited');
+      expect(await source.open()).toMatchObject({ totalPointCount: 2 });
+      expect(await source.next(1)).toMatchObject({ pointCount: 1 });
+    } finally {
+      source.close();
+      restore();
+      warn.mockRestore();
+    }
+  });
+
+  it('releases partial allocations and preserves the open error when cleanup also fails', async () => {
+    const openError = new Error('bad compressed stream');
+    const freeError = new Error('free failed');
+    const mod = stubLazPerfModule();
+    vi.spyOn(mod.LASZip.prototype, 'open').mockImplementationOnce(() => { throw openError; });
+    const destroy = vi.spyOn(mod.LASZip.prototype, 'delete');
+    const free = vi.spyOn(mod, '_free').mockImplementationOnce(() => { throw freeError; });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const restore = setLazPerfLoaderForTesting(async () => mod);
+    const source = new LazStreamingSource(buildLazFile(2));
+    try {
+      await expect(source.open()).rejects.toBe(openError);
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(free.mock.calls).toEqual([[8]]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('compressed file buffer'), freeError);
+      expect(await source.open()).toMatchObject({ totalPointCount: 2 });
+    } finally {
+      source.close();
+      restore();
+      warn.mockRestore();
     }
   });
 });

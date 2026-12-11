@@ -27,6 +27,49 @@ function recipe(name: string) {
   return r;
 }
 
+interface StubQuery {
+  byType?: (...types: string[]) => StubQuery;
+  toArray?: () => ReadonlyArray<{ ref?: number | string; type?: string; name?: string; globalId?: string }>;
+  count?: () => number;
+}
+
+interface WrappedQuery {
+  byType: (...types: string[]) => WrappedQuery;
+  toArray: () => ReadonlyArray<{ ref?: number | string; type?: string; name?: string; globalId?: string }>;
+  count: () => number;
+}
+
+function stubBim(overrides: {
+  query?: () => StubQuery;
+  storeys?: () => ReadonlyArray<{ ref?: number | string; name?: string }>;
+  contains?: (ref: number) => readonly unknown[];
+  quantities?: (ref: number) => ReadonlyArray<{ name: string; quantities: ReadonlyArray<{ name: string; value: unknown }> }>;
+  properties?: (ref: number) => ReadonlyArray<{ name: string; properties: ReadonlyArray<{ name: string; value: unknown }> }>;
+  materials?: (ref: number) => { name?: string; materials?: readonly unknown[] } | null | undefined;
+}) {
+  const wrapQuery = (q: StubQuery): WrappedQuery => ({
+    byType: (...types: string[]) => wrapQuery(q.byType ? q.byType(...types) : q),
+    toArray: () => q.toArray?.() ?? [],
+    count: () => q.count?.() ?? q.toArray?.().length ?? 0,
+  });
+  return {
+    query: () => wrapQuery(overrides.query ? overrides.query() : {}),
+    storeys: overrides.storeys ?? (() => []),
+    contains: overrides.contains ?? (() => []),
+    quantities: overrides.quantities ?? (() => []),
+    properties: overrides.properties ?? (() => []),
+    materials: overrides.materials ?? (() => null),
+  };
+}
+
+it('list-materials groups object and string entries under the same material name (W1-10)', () => {
+  const bim = stubBim({
+    query: () => ({ toArray: () => [{ ref: 1 }, { ref: 2 }] }),
+    materials: (ref) => ({ materials: [ref === 1 ? { name: 'Steel' } : 'Steel'] }),
+  });
+  expect(recipe('list-materials').execute(bim, {}).materials).toEqual([{ name: 'Steel', count: 2 }]);
+});
+
 describe('ask recipes — blank/whitespace name falls through to "(unnamed)"', () => {
   /**
    * Regression: a present-but-blank/whitespace `IfcBuilding.Name` was
@@ -35,46 +78,46 @@ describe('ask recipes — blank/whitespace name falls through to "(unnamed)"', (
    * `Building: ` (or `Building:    `) instead of `Building: (unnamed)`.
    */
   it('building-name: blank Name falls through to "(unnamed)"', () => {
-    const bim = { query: () => ({ byType: () => ({ toArray: () => [{ name: '' }] }) }) };
+    const bim = stubBim({ query: () => ({ byType: () => ({ toArray: () => [{ name: '' }] }) }) });
     const result = recipe('building-name').execute(bim, {});
     expect(result.answer).toBe('Building: (unnamed)');
     expect(result.name).toBe('(unnamed)');
   });
 
   it('building-name: whitespace-only Name falls through to "(unnamed)"', () => {
-    const bim = { query: () => ({ byType: () => ({ toArray: () => [{ name: '   ' }] }) }) };
+    const bim = stubBim({ query: () => ({ byType: () => ({ toArray: () => [{ name: '   ' }] }) }) });
     const result = recipe('building-name').execute(bim, {});
     expect(result.answer).toBe('Building: (unnamed)');
   });
 
   it('building-name: a genuine name is returned unchanged (control)', () => {
-    const bim = { query: () => ({ byType: () => ({ toArray: () => [{ name: 'Main Building' }] }) }) };
+    const bim = stubBim({ query: () => ({ byType: () => ({ toArray: () => [{ name: 'Main Building' }] }) }) });
     const result = recipe('building-name').execute(bim, {});
     expect(result.answer).toBe('Building: Main Building');
   });
 
   it('tallest-storey: blank storey Name falls through to "(unnamed)"', () => {
-    const bim = { storeys: () => [{ ref: 1, name: '' }], contains: () => [{}, {}] };
+    const bim = stubBim({ storeys: () => [{ ref: 1, name: '' }], contains: () => [{}, {}] });
     const result = recipe('tallest-storey').execute(bim, {});
     expect(result.answer).toBe('Largest storey: (unnamed) with 2 elements');
     expect(result.storey).toBe('(unnamed)');
   });
 
   it('tallest-storey: a genuine storey Name is returned unchanged (control)', () => {
-    const bim = { storeys: () => [{ ref: 1, name: 'Level 1' }], contains: () => [{}] };
+    const bim = stubBim({ storeys: () => [{ ref: 1, name: 'Level 1' }], contains: () => [{}] });
     const result = recipe('tallest-storey').execute(bim, {});
     expect(result.storey).toBe('Level 1');
   });
 
   it('largest-element: blank element Name falls through to "(unnamed)" in the answer', () => {
-    const bim = { query: () => ({ byType: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall', name: '', globalId: 'G1' }] }) }), quantities: () => [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossSideArea', value: 5 }] }] };
+    const bim = stubBim({ query: () => ({ byType: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall', name: '', globalId: 'G1' }] }) }), quantities: () => [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossSideArea', value: 5 }] }] });
     const result = recipe('largest-element').execute(bim, {}, ['largest wall', 'wall'] as unknown as RegExpMatchArray);
     expect(result.answer).toContain('"(unnamed)"');
     expect(result.answer).not.toContain('""');
   });
 
   it('smallest-element: blank element Name falls through to "(unnamed)" in the answer', () => {
-    const bim = { query: () => ({ byType: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall', name: '', globalId: 'G1' }] }) }), quantities: () => [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossSideArea', value: 5 }] }] };
+    const bim = stubBim({ query: () => ({ byType: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall', name: '', globalId: 'G1' }] }) }), quantities: () => [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossSideArea', value: 5 }] }] });
     const result = recipe('smallest-element').execute(bim, {}, ['smallest wall', 'wall'] as unknown as RegExpMatchArray);
     expect(result.answer).toContain('"(unnamed)"');
     expect(result.answer).not.toContain('""');
@@ -90,7 +133,7 @@ describe('ask recipes — volume answers are scoped to building elements', () =>
    * "smallest X" answers.
    */
   it('total-volume: an IfcSpace volume is excluded from the sum', () => {
-    const bim = {
+    const bim = stubBim({
       query: () => ({
         toArray: () => [
           { ref: 1, type: 'IfcWall', name: 'Wall 1' },
@@ -101,13 +144,13 @@ describe('ask recipes — volume answers are scoped to building elements', () =>
         ref === 1
           ? [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossVolume', value: 10 }] }]
           : [{ name: 'Qto_SpaceBaseQuantities', quantities: [{ name: 'GrossVolume', value: 1000 }] }],
-    };
+    });
     const result = recipe('total-volume').execute(bim, {});
     expect(result.value).toBe(10);
   });
 
   it('total-volume: an IfcAnnotation volume is excluded from the sum', () => {
-    const bim = {
+    const bim = stubBim({
       query: () => ({
         toArray: () => [
           { ref: 1, type: 'IfcWall', name: 'Wall 1' },
@@ -118,13 +161,13 @@ describe('ask recipes — volume answers are scoped to building elements', () =>
         ref === 1
           ? [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'GrossVolume', value: 10 }] }]
           : [{ name: 'Qto_Whatever', quantities: [{ name: 'GrossVolume', value: 1000 }] }],
-    };
+    });
     const result = recipe('total-volume').execute(bim, {});
     expect(result.value).toBe(10);
   });
 
   it('total-volume: building-element volumes are still summed (control)', () => {
-    const bim = {
+    const bim = stubBim({
       query: () => ({
         toArray: () => [
           { ref: 1, type: 'IfcWall', name: 'Wall 1' },
@@ -132,7 +175,7 @@ describe('ask recipes — volume answers are scoped to building elements', () =>
         ],
       }),
       quantities: () => [{ name: 'Qto_BaseQuantities', quantities: [{ name: 'GrossVolume', value: 5 }] }],
-    };
+    });
     const result = recipe('total-volume').execute(bim, {});
     expect(result.value).toBe(10);
   });
@@ -191,5 +234,14 @@ describe('askCommand when the matched recipe throws', () => {
     // This is the assertion the current code fails: nothing sets
     // process.exitCode (and process.exit is never called) on the --json path.
     expect(process.exitCode).not.toBe(0);
+  });
+
+  it('list-materials falls back past blank sub-material names to mat.name', () => {
+    const bim = stubBim({
+      query: () => ({ toArray: () => [{ ref: 1, type: 'IfcWall' }] }),
+      materials: () => ({ name: 'Concrete', materials: [{ name: ' ' }] }),
+    });
+    const result = recipe('list-materials').execute(bim, { schemaVersion: 'IFC4' });
+    expect(result.materials).toEqual([{ name: 'Concrete', count: 1 }]);
   });
 });

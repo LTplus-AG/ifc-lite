@@ -61,7 +61,7 @@ export class ChunkBufferPool {
   }
 
   release(buf: ArrayBuffer | undefined): void {
-    if (!buf || buf.byteLength === 0 || buf.byteLength > MAX_POOLED_BUFFER_BYTES) return;
+    if (this.maxEntries <= 0 || !buf || buf.byteLength === 0 || buf.byteLength > MAX_POOLED_BUFFER_BYTES || this.buffers.includes(buf)) return;
     if (this.buffers.length >= this.maxEntries) {
       let smallestIdx = 0;
       for (let i = 1; i < this.buffers.length; i += 1) {
@@ -150,9 +150,10 @@ function exactPairPassesGate(
 
 /** Partition a broad-phase page into memory-bounded, spatially-sorted chunks. */
 export async function partitionPageIntoChunks(
-  catalog: ClashCatalog, pairs: Uint32Array, startOrdinal: number, excludeEnabled: boolean,
+  catalog: ClashCatalog, pairs: Uint32Array, excludeEnabled: boolean,
   exclusions: CompactStepExclusions, isSelfRule: boolean, margin: number, signal?: AbortSignal,
 ): Promise<PartitionedPage> {
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const pairCount = pairs.length >>> 1;
   const fA = new Uint32Array(pairCount), fB = new Uint32Array(pairCount), fOrd = new Uint32Array(pairCount);
   const fLo = new Uint32Array(pairCount), fHi = new Uint32Array(pairCount), fCell = new Uint32Array(pairCount);
@@ -200,7 +201,7 @@ export async function partitionPageIntoChunks(
     const cx = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa] + aabbs[oa + 3]) * 0.5 - baseX) * invCell) || 0));
     const cy = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 1] + aabbs[oa + 4]) * 0.5 - baseY) * invCell) || 0));
     const cz = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 2] + aabbs[oa + 5]) * 0.5 - baseZ) * invCell) || 0));
-    fA[fCount] = a; fB[fCount] = b; fOrd[fCount] = startOrdinal + k;
+    fA[fCount] = a; fB[fCount] = b; fOrd[fCount] = k;
     fLo[fCount] = lo; fHi[fCount] = hi; fCell[fCount] = (cz << 20) | (cy << 10) | cx;
     fCount += 1;
   }
@@ -263,6 +264,7 @@ export async function packChunkBuffers(
   catalog: ClashCatalog, chunk: ChunkSpec, arena: CompactDecodeArena,
   signal?: AbortSignal, bufferPools?: ChunkBufferPools,
 ) {
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const localMap = new Map<number, number>();
   const globalElems: number[] = [];
   const pairCount = chunk.pairsA.length;

@@ -107,5 +107,8 @@ describe('clash-interval-bounds — f32 cancellation & outward containment', () 
       const got = readOccurrenceOrigin(tpl, k * STRIDE, dv);
       assert.deepEqual(got, [anchors[k * 3], anchors[k * 3 + 1], anchors[k * 3 + 2]]);
     }
+    // Truncated canonicalAnchors must fall back to live f32 translation instead of reading undefined.
+    const shortTpl = { ...tpl, canonicalAnchors: anchors.subarray(0, 3) };
+    assert.deepEqual(readOccurrenceOrigin(shortTpl, 1 * STRIDE, dv), [baseline[3], baseline[4], baseline[5]]);
   });
 });

@@ -218,7 +218,7 @@ export const pack02De = {
   "appearance.scan.surfaceSource": "{model} · Oberfläche {number}",
   "appearance.scan.pointCloudSource": "{model} · Punktwolke ({retained} der {seen}-Punkte bleiben erhalten)",
   "appearance.facePicker.error.miss": "Keine sichtbare Fläche unter dem Zeiger.",
-  "appearance.facePicker.error.differentSurface": "Wählen Sie eine Fläche auf dem im Flächeneditor geöffneten Objekt aus.",
-  "appearance.facePicker.error.ambiguous": "Diese dargestellte Fläche hat keine eindeutige Quellenidentität. Laden Sie das Modell neu und versuchen Sie es erneut.",
-  "appearance.facePicker.error.busy": "Warten Sie, bis die Vorschau des aktuellen Erscheinungsbilds abgeschlossen ist.",
+  "appearance.facePicker.error.differentSurface": "Eine Fläche auf dem im Flächeneditor geöffneten Objekt auswählen.",
+  "appearance.facePicker.error.ambiguous": "Diese dargestellte Fläche hat keine eindeutige Quellenidentität. Das Modell neu laden und erneut versuchen.",
+  "appearance.facePicker.error.busy": "Bitte warten, bis die Vorschau des aktuellen Erscheinungsbilds abgeschlossen ist.",
 } satisfies Catalogue;

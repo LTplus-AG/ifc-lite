@@ -17,9 +17,13 @@ import type { ClashCatalog } from './clash-catalog-geom';
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
   it('reuses the smallest fitting pooled ArrayBuffer and caps pool entries', () => {
     const pool = new ChunkBufferPool(2);
+    const zeroPool = new ChunkBufferPool(0);
+    zeroPool.release(new ArrayBuffer(1024));
+    assert.equal(zeroPool.size, 0);
     const small = pool.acquire(1024);
     const large = pool.acquire(512 * 1024);
     pool.release(large);
+    pool.release(large); // duplicate release must not alias two slots
     pool.release(small);
     assert.equal(pool.size, 2);
 
@@ -94,5 +98,9 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
     assert.equal(second.flatIndices.buffer, firstIdxBuf);
     assert.equal(second.flatPositions.length, 18);
     assert.equal(second.flatIndices.length, 6);
+
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(() => packChunkBuffers(catalog, chunk, arena, ac.signal, pools), { name: 'AbortError' });
   });
 });

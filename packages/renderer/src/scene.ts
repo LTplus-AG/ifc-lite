@@ -13,7 +13,7 @@ import { SceneTriangleCounts } from './triangle-counts.js';
 import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas } from './instanced-rte.js';
-import { iterateInstancedPieces, materializeInstances, type InstancedClashSnapshot } from './scene-instance-materialization.js';
+import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, materializeInstances, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
 import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
@@ -3167,7 +3167,7 @@ export class Scene {
     const kept = excludeModels ? occ.filter((o) => !excludeModels.has(this.instancedTemplates[o.templateIndex]?.modelIndex ?? -1)) : occ;
     return kept.length > 0 ? materializeInstances(expressId, kept, this.instancedTemplateCpu) : undefined;
   }
-  getInstancedClashSnapshot(): InstancedClashSnapshot { return { templates: this.instancedTemplateCpu, entityMap: this.instancedEntityMap, isSuppressed: (id: number) => this.instanceSuppression.has(id) }; }
+  getInstancedClashSnapshot(): InstancedClashSnapshot { return this.geometryReleased ? EMPTY_INSTANCED_CLASH_SNAPSHOT : { templates: this.instancedTemplateCpu, entityMap: this.instancedEntityMap, isSuppressed: (id: number) => this.instanceSuppression.has(id) }; }
   getVisibleInstancedMeshDataPieces(expressId: number): MeshData[] | undefined { return this.getInstancedMeshDataPieces(expressId, this.snapshots.directHiddenModelIndices()); }
 
   /**
@@ -3582,7 +3582,7 @@ export class Scene {
     }
     this.instancedTemplates = [];
     this.liveInstancedTemplates = [];
-    this.instancedTemplateCpu = []; this.keyedInstancing.clear();
+    this.instancedTemplateCpu.length = 0; this.keyedInstancing.clear();
     this.instancePool.clear();
     this.instanceSuppression.forget();
     if (this.instancedEntityMap.size) this.instancedEntityRevision++;

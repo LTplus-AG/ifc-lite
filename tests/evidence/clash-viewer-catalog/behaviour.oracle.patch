@@ -1,7 +1,7 @@
 diff --git a/apps/viewer/src/lib/clash/clash-interval-bounds.ts b/apps/viewer/src/lib/clash/clash-interval-bounds.ts
 --- a/apps/viewer/src/lib/clash/clash-interval-bounds.ts
 +++ b/apps/viewer/src/lib/clash/clash-interval-bounds.ts
-@@ -122,8 +122,8 @@ export function writeInstancedOutwardBounds(
+@@ -123,8 +123,8 @@ export function writeInstancedOutwardBounds(
        Math.max(Math.abs(p1a), Math.abs(p1b)) +
        Math.max(Math.abs(p2a), Math.abs(p2b));
      const err1 = 4 * Number.EPSILON * absSum;

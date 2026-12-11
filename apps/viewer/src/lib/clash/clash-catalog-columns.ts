@@ -40,14 +40,9 @@ export class CatalogColumnBuilder {
     const growU32 = (a: Uint32Array) => { const b = new Uint32Array(next); b.set(a); return b; };
     const growU8 = (a: Uint8Array) => { const b = new Uint8Array(next); b.set(a); return b; };
     const nextAabbs = new Float64Array(next * 6); nextAabbs.set(this.aabbs);
-    this.modelIdx = growU16(this.modelIdx);
-    this.refs = growI32(this.refs);
-    this.localRefs = growI32(this.localRefs);
-    this.aabbs = nextAabbs;
-    this.aabbIsExact = growU8(this.aabbIsExact);
-    this.approxTris = growU32(this.approxTris);
-    this.kind = growU8(this.kind);
-    this.instSlotOfElem = growI32(this.instSlotOfElem);
+    this.modelIdx = growU16(this.modelIdx); this.refs = growI32(this.refs); this.localRefs = growI32(this.localRefs);
+    this.aabbs = nextAabbs; this.aabbIsExact = growU8(this.aabbIsExact); this.approxTris = growU32(this.approxTris);
+    this.kind = growU8(this.kind); this.instSlotOfElem = growI32(this.instSlotOfElem);
     this.cap = next;
   }
 
@@ -57,8 +52,7 @@ export class CatalogColumnBuilder {
     const nextP = new Uint32Array(next); nextP.set(this.instProtoIds);
     const nextM = new Float32Array(next * 9); nextM.set(this.instMat3);
     const nextO = new Float64Array(next * 3); nextO.set(this.instOrigins);
-    this.instProtoIds = nextP; this.instMat3 = nextM; this.instOrigins = nextO;
-    this.instCap = next;
+    this.instProtoIds = nextP; this.instMat3 = nextM; this.instOrigins = nextO; this.instCap = next;
   }
 
   pushFlat(
@@ -66,10 +60,9 @@ export class CatalogColumnBuilder {
     name: string | undefined, box: Float64Array, exact: boolean, tris: number, parts: FlatPartRef[],
   ): void {
     this.ensureElem();
-    const i = this.count++;
+    const i = this.count++, o = i * 6;
     this.modelIdx[i] = modelSlot; this.keys.push(key); this.refs[i] = ref; this.localRefs[i] = localRef;
     this.tags.push(tag); this.names.push(name);
-    const o = i * 6;
     for (let k = 0; k < 6; k += 1) this.aabbs[o + k] = box[k];
     this.aabbIsExact[i] = exact ? 1 : 0; this.approxTris[i] = tris; this.kind[i] = 0;
     this.flatParts.push(parts); this.instSlotOfElem[i] = -1;
@@ -80,20 +73,14 @@ export class CatalogColumnBuilder {
     name: string | undefined, box: Float64Array, exact: boolean, tris: number,
     protoId: number, mat3: ArrayLike<number>, origin: readonly [number, number, number],
   ): void {
-    this.ensureElem();
-    this.ensureInst();
-    const i = this.count++;
-    const s = this.instCount++;
+    this.ensureElem(); this.ensureInst();
+    const i = this.count++, s = this.instCount++, o = i * 6, mo = s * 9, oo = s * 3;
     this.modelIdx[i] = modelSlot; this.keys.push(key); this.refs[i] = ref; this.localRefs[i] = localRef;
     this.tags.push(tag); this.names.push(name);
-    const o = i * 6;
     for (let k = 0; k < 6; k += 1) this.aabbs[o + k] = box[k];
     this.aabbIsExact[i] = exact ? 1 : 0; this.approxTris[i] = tris; this.kind[i] = 1;
-    this.flatParts.push(undefined); this.instSlotOfElem[i] = s;
-    this.instProtoIds[s] = protoId;
-    const mo = s * 9;
+    this.flatParts.push(undefined); this.instSlotOfElem[i] = s; this.instProtoIds[s] = protoId;
     for (let k = 0; k < 9; k += 1) this.instMat3[mo + k] = mat3[k];
-    const oo = s * 3;
     this.instOrigins[oo] = origin[0]; this.instOrigins[oo + 1] = origin[1]; this.instOrigins[oo + 2] = origin[2];
   }
 }

@@ -25,6 +25,7 @@ import { shallow } from 'zustand/shallow';
 import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { isFeatureEnabled } from '@/lib/features';
+import { hasUnboundedStreamingModel } from '../unboundedStreaming.js';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import { getModelingCommand, resolveRoofHeight, resolveWorkplane } from '@/lib/commands/modeling/registry';
 import {
@@ -175,6 +176,14 @@ function sameCommandContext(before: AuthoringSession | null, after: AuthoringSes
 function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
     if (drawingRoof(s) !== drawingRoof(prev)) settleRoofPlane(api.setState, api.getState);
+    if (s.models !== prev.models && hasUnboundedStreamingModel(s.models)) {
+      if (s.anonymizedExportRequested) api.getState().setAnonymizedExportRequested(false);
+      if (s.activeTool === 'measure') api.getState().setActiveTool('select');
+      if (api.getState().workspaceMode === 'model' || api.getState().editEnabled) {
+        api.getState().setEditEnabled(false);
+        return;
+      }
+    }
     // The workspace closed, however (Leave, its model removed, a file swap):
     // the sidebar gets its panel back, and edit mode goes with it, so the two
     // never disagree.
@@ -218,7 +227,7 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
     enterModelWorkspace: (opts = {}) => {
       const s = get();
       // The one way into edit mode, so the one place a host's switch refuses it.
-      if (!isFeatureEnabled('edit.model') || !s.canCollabEdit()) return false;
+      if (!isFeatureEnabled('edit.model') || !s.canCollabEdit() || hasUnboundedStreamingModel(s.models)) return false;
       if (s.session && opts.modelId === undefined && opts.storeyId === undefined) {
         if (opts.command) get().startCommand(opts.command);
         return true;

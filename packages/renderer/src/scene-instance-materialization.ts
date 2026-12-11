@@ -23,12 +23,24 @@ export interface InstancedClashTemplate {
   readonly canonicalMatrixTranslations?: Float32Array;
 }
 
-/** Read-only snapshot of live GPU-instanced CPU templates & entity occurrences (zero allocation). */
+/**
+ * Read-only live view of GPU-instanced CPU templates & entity occurrences (zero
+ * allocation). `clear()` resets both backing containers in place so a retained
+ * view never mixes geometry across loads; re-acquire after `releaseGeometryData()`
+ * if CPU geometry is later rebuilt.
+ */
 export interface InstancedClashSnapshot {
   readonly templates: readonly (InstancedClashTemplate | undefined)[];
   readonly entityMap: ReadonlyMap<number, readonly InstancedClashOccurrence[]>;
   isSuppressed(expressId: number): boolean;
 }
+
+/** Shared empty snapshot returned when CPU geometry has been released. */
+export const EMPTY_INSTANCED_CLASH_SNAPSHOT: InstancedClashSnapshot = {
+  templates: [],
+  entityMap: new Map(),
+  isSuppressed: () => false,
+};
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {
   const anchorOffset = (b / INSTANCE_STRIDE_BYTES) * 3;
   const raw12 = dv.getFloat32(b + 48, true), raw13 = dv.getFloat32(b + 52, true), raw14 = dv.getFloat32(b + 56, true);

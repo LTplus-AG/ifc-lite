@@ -26,10 +26,11 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClashEngine } from './engine.js';
 import { disciplineMatrixRules } from './disciplines.js';
-import { WasmClashEngine, initClashWasm } from './engine-wasm/index.js';
+import { ClashChunkWorker, ClashSession } from '@ifc-lite/wasm';
+import { WasmClashEngine, WasmKernel, initClashWasm } from './engine-wasm/index.js';
 import type { ClashElement, ClashResult, ClashRule, Mat4, Vec3 } from './types.js';
 
 const EPS = 1e-6;
@@ -682,5 +683,86 @@ describe('differential: WASM kernel === TS kernel', () => {
     const b = await wasm.run(els, rules);
     assertParity(a, b);
     expect(a.clashes.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('agrees on negative and zero maxCandidatePairs and aborted AbortSignal, and guards WasmKernel after dispose', async () => {
+    const els = [box('A', 'IfcWall', [0, 0, 0]), box('B', 'IfcDuctSegment', [0.5, 0, 0])];
+    const rules: ClashRule[] = [{ id: 'r', name: 'r', a: 'IfcWall', b: 'IfcDuct*', mode: 'hard' }];
+
+    for (const cap of [-1, 0]) {
+      const a = await ts.run(els, rules, { maxCandidatePairs: cap });
+      const b = await wasm.run(els, rules, { maxCandidatePairs: cap });
+      assertParity(a, b);
+      expect(b.clashes).toHaveLength(0);
+      expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(0);
+      expect(b.truncated).toEqual({ reason: 'maxCandidatePairs', droppedPairs: 1 });
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(wasm.run(els, rules, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const kernel = new WasmKernel(new ClashChunkWorker(4 * 1024 * 1024));
+    kernel.prepare(els);
+    await expect(kernel.detectRule(els, [0], [1], rules[0], 0.002, Infinity, controller.signal))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    kernel.dispose();
+    expect(() => kernel.prepare(els)).toThrow(/disposed/i);
+    await expect(kernel.detectRule(els, [0], [1], rules[0], 0.002, Infinity)).rejects.toThrow(/disposed/i);
+  });
+
+  it('rejects finite maxCandidatePairs on legacy ClashSession while supporting uncapped runs, and defers multi-page onProgress completion', async () => {
+    const els = [box('A', 'IfcWall', [0, 0, 0]), box('B', 'IfcDuctSegment', [0.5, 0, 0])];
+    const rule: ClashRule = { id: 'r', name: 'r', a: 'IfcWall', b: 'IfcDuct*', mode: 'hard' };
+
+    const legacy = new WasmKernel(new ClashSession());
+    try {
+      legacy.prepare(els);
+      const uncapped = await legacy.detectRule(els, [0], [1], rule, 0.002, Infinity);
+      expect(uncapped.records).toHaveLength(1);
+      expect(uncapped.candidatesDropped).toBe(0);
+      for (const cap of [0, -1, 1]) {
+        await expect(legacy.detectRule(els, [0], [1], rule, 0.002, cap)).rejects.toThrow(RangeError);
+      }
+    } finally {
+      legacy.dispose();
+    }
+
+    // Real multi-page worker (257 mutually overlapping elements = 32,896 pairs > 32,768 page limit):
+    // onProgress must not report completion (done === total) while pages remain.
+    const multiEls: ClashElement[] = Array.from({ length: 257 }, (_, i) => ({
+      key: `MP_${i}`,
+      ref: refCounter++,
+      model: 'm',
+      tag: 'IfcWall',
+      positions: new Float32Array(0),
+      indices: new Uint32Array(0),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }));
+    const selfRule: ClashRule = { id: 'mp', name: 'mp', a: 'IfcWall', mode: 'hard' };
+    const progressEvents: Array<[number, number]> = [];
+    const multiPageKernel = new WasmKernel(new ClashChunkWorker(4 * 1024 * 1024));
+    try {
+      multiPageKernel.prepare(multiEls);
+      const allIdx = multiEls.map((_, i) => i);
+      const res = await multiPageKernel.detectRule(
+        multiEls, allIdx, null, selfRule, 0.002, Infinity, undefined,
+        (done, total) => progressEvents.push([done, total]),
+      );
+      expect(res.candidatesProcessed).toBe(32_896);
+      expect(progressEvents).toEqual([[32_896, 32_896]]);
+    } finally {
+      multiPageKernel.dispose();
+    }
+
+    // WasmClashEngine.run must free its ClashChunkWorker even if runClash throws
+    // during pre-loop validation (e.g. non-finite tolerance) before entering its own try/finally.
+    const freeSpy = vi.spyOn(ClashChunkWorker.prototype, 'free');
+    try {
+      await expect(wasm.run([], [], { tolerance: Number.NaN })).rejects.toThrow(/tolerance/i);
+      expect(freeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      freeSpy.mockRestore();
+    }
   });
 });

@@ -67,20 +67,23 @@ impl ClashSession {
     pub fn ingest(
         &mut self, positions: &[f32], pos_ranges: &[u32], indices: &[u32], idx_ranges: &[u32], aabbs: &[f32],
     ) {
-        self.state.borrow_mut().cache = BvhLruCache::new(DEFAULT_SESSION_BVH_CAP_BYTES);
-        self.pos_ranges.clear();
-        self.idx_ranges.clear();
-        self.aabbs_flat.clear();
+        {
+            let mut st = self.state.borrow_mut();
+            st.cache = BvhLruCache::new(DEFAULT_SESSION_BVH_CAP_BYTES);
+            st.scratch = TriMeshScratch::default();
+        }
+        let n = pos_ranges.len() / 2;
         self.positions = Rc::new(positions.to_vec());
         self.indices = Rc::new(indices.to_vec());
-        let n = pos_ranges.len() / 2;
-        self.pos_ranges.reserve(n * 2);
-        self.idx_ranges.reserve(n * 2);
-        self.aabbs_flat.reserve(n * 6);
+        self.pos_ranges = Vec::with_capacity(n * 2);
+        self.idx_ranges = Vec::with_capacity(n * 2);
+        self.aabbs_flat = Vec::with_capacity(n * 6);
         for (e, pr) in pos_ranges.chunks_exact(2).enumerate() {
             let (mut po, mut pl, mut io, mut il) = (0u32, 0u32, 0u32, 0u32);
             let mut ab = [0.0f64; 6];
-            if let (Some(&[i0, i1]), Some(ab_s)) = (idx_ranges.get(e * 2..e * 2 + 2), aabbs.get(e * 6..e * 6 + 6)) {
+            let idx_pair = e.checked_mul(2).and_then(|o| o.checked_add(2).and_then(|end| idx_ranges.get(o..end)));
+            let ab_slice = e.checked_mul(6).and_then(|o| o.checked_add(6).and_then(|end| aabbs.get(o..end)));
+            if let (Some(&[i0, i1]), Some(ab_s)) = (idx_pair, ab_slice) {
                 let (p0, p1, i0u, i1u) = (pr[0] as usize, pr[1] as usize, i0 as usize, i1 as usize);
                 if p0.checked_add(p1).is_some_and(|end| end <= positions.len())
                     && i0u.checked_add(i1u).is_some_and(|end| end <= indices.len())
@@ -120,7 +123,7 @@ impl ClashSession {
         tolerance: f64, clearance: f64, report_touch: bool,
     ) -> (RuleResult, Vec<Option<f64>>) {
         let margin = tolerance.max(if mode == 1 { clearance } else { 0.0 });
-        let mut cursor = BroadPhaseCursor::new(&self.aabbs_flat, None, group_a, group_b, margin, usize::MAX, true);
+        let mut cursor = BroadPhaseCursor::new(&self.aabbs_flat, None, group_a, group_b, margin, usize::MAX);
         let mut records = Vec::new();
         let mut depth_floors = Vec::new();
         let mut st = self.state.borrow_mut();
@@ -144,6 +147,21 @@ impl ClashSession {
                 }
             }
         }
+        if st.scratch.tri_boxes.capacity() > 65_536 {
+            st.scratch = TriMeshScratch::default();
+        }
         (RuleResult { records }, depth_floors)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_capacities(&self) -> (usize, usize, usize, usize, usize) {
+        let st = self.state.borrow();
+        (
+            self.pos_ranges.capacity(),
+            self.idx_ranges.capacity(),
+            self.aabbs_flat.capacity(),
+            st.scratch.tri_boxes.capacity(),
+            st.scratch.bvh_indices.capacity(),
+        )
     }
 }

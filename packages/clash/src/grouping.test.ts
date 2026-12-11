@@ -380,7 +380,6 @@ describe('isClusterGroupingIneffective', () => {
 
 describe('groupClashes — spatial hash boundary & large-cluster parity', () => {
   it('joins boundary pair (-1e-17 vs 1 at epsilon = 1) even inside spatial-hash path (n > 64)', () => {
-    // Regression for GPT-6.2 Sol Finding #10:
     // At epsilon = 1, -1e-17 lands in cell -1 and 1 lands in cell 1, yet
     // distSq([-1e-17, 0, 0], [1, 0, 0]) === 1 <= 1. Outward cell range must catch it.
     const clashes = [
@@ -460,5 +459,30 @@ describe('groupClashes — spatial hash boundary & large-cluster parity', () => 
     );
     const gZero = groupClashes(makeResult(zero), { by: 'cluster', epsilon: 0 });
     expect(gZero.find((g) => g.members.some((m) => m.id === 'z-0'))!.members.map((m) => m.id)).toEqual(['z-0', 'z-1']);
+  });
+
+  it('preserves NaN bounds propagation in unionOfBounds (exact Math.min/Math.max parity)', () => {
+    const c1 = clash({ id: 'nan-a', a: PIPE, b: BEAM, rule: 'R', point: [0, 0, 0] });
+    const c2 = clash({ id: 'nan-b', a: PIPE2, b: BEAM2, rule: 'R', point: [0.2, 0, 0] });
+    c2.bounds = { min: [NaN, 0, 0], max: [1, NaN, 1] };
+    const [group] = groupClashes(makeResult([c1, c2]), { by: 'cluster', epsilon: 1 });
+    expect(Number.isNaN(group.bounds.min[0])).toBe(true);
+    expect(Number.isNaN(group.bounds.max[1])).toBe(true);
+  });
+
+  it('uses exact direct fallback when epsilonSq is subnormal (1.6e-162)', () => {
+    const clashes = [
+      clash({ id: 'sub-a', a: PIPE, b: BEAM, rule: 'R', point: [1.44e-162, 0, 0] }),
+      clash({ id: 'sub-b', a: PIPE2, b: BEAM2, rule: 'R', point: [4e-162, 0, 0] }),
+    ];
+    for (let i = 0; i < 65; i += 1) {
+      // Keep filler points well inside `int32MaxCoord` (`2e9 * 1.6e-162`) so the
+      // only guard keeping this partition out of the spatial hash is `epsilonSq >= MIN_NORMAL_F64`.
+      clashes.push(clash({ id: `far-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [(10 + i) * 1e-162, 0, 0] }));
+    }
+    const groups = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: 1.6e-162 });
+    const joined = groups.find((g) => g.members.some((m) => m.id === 'sub-a'));
+    expect(joined).toBeDefined();
+    expect(joined!.members.map((m) => m.id)).toEqual(['sub-a', 'sub-b']);
   });
 });

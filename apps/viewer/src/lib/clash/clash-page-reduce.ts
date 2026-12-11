@@ -43,6 +43,7 @@ export function withoutMembership(rule: ClashRule): ClashRule {
 }
 
 export async function catalogPairKeysUnique(catalog: ClashCatalog, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   if (catalog.count * catalog.count > Number.MAX_SAFE_INTEGER / 128) return false;
   const seenKeys = new Set<string>();
   let sliceStart = performance.now();
@@ -74,6 +75,7 @@ export async function reducePageFindings(
   clashes: Clash[],
   signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   pageFindings.sort((x, y) => x.origIdx - y.origIdx);
   let sliceStart = performance.now();
   const count = catalog.count;
@@ -129,6 +131,7 @@ export async function resolveCatalogRuleGroups(
   rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<{ model: string; key: string; ref: number; tag: string }>) => ClashRule[]),
   signal?: AbortSignal,
 ): Promise<{ rules: ClashRule[]; ruleGroups: ResolvedRuleGroup[] }> {
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   let rules: ClashRule[];
   if (typeof rulesOrBuild === 'function') {
     const stubs = new Array<{ model: string; key: string; ref: number; tag: string }>(catalog.count);

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Scope inner #![cfg(test)] to its enclosing module instead of blanking the whole file when brace depth > 0, so production unwraps outside the test module remain counted.",
+  "key": "scripts/perf/codebase-health-analyzers.mjs",
+  "mutation": "tests/evidence/arch-health-scorecard/strip-cfg-test.oracle.patch",
+  "test": "scripts/perf/codebase-health-scorecard.test.mjs"
+}

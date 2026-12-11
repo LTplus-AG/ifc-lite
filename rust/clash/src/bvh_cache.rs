@@ -2,7 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Bounded LRU + Belady-evicted `TriMesh` BVH cache using a dense `id -> slot` table.
+//! Soft-budget LRU + Belady-evicted `TriMesh` BVH cache using a dense
+//! `id -> slot` table. Non-active entries are evicted once `total_bytes + bytes`
+//! exceeds `max_bytes`, while the currently tested pair `(id, protected)` stays
+//! pinned so narrow-phase evaluation can complete even if that pair alone exceeds
+//! `max_bytes` (including `max_bytes == 0`).
 
 use crate::tri_mesh::TriMesh;
 
@@ -83,4 +87,7 @@ impl BvhLruCache {
         let sb = (self.slots[id_b as usize] - 1) as usize;
         (&self.entries[sa].mesh, &self.entries[sb].mesh)
     }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize { self.entries.len() }
 }

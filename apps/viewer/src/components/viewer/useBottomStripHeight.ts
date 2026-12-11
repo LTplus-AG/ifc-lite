@@ -18,6 +18,8 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import type { BottomPanelId } from '@/lib/panels/bottom-panels';
 import {
   BOTTOM_STRIP_DEFAULT_HEIGHT,
+  BOTTOM_STRIP_MAX_RATIO,
+  BOTTOM_STRIP_MIN_HEIGHT,
   capDrawingStripHeight,
   drawingDefaultStripHeight,
   loadBottomStripDrawingHeight,
@@ -43,12 +45,26 @@ function useContainerHeight(containerRef: RefObject<HTMLDivElement | null>, enab
 export interface BottomStripHeight {
   /** The height the strip shows at now, for the docked panel. */
   height: number;
+  /** Lower bound for the splitter range (`aria-valuemin`), always `<= height`. */
+  minHeight: number;
+  /** Upper bound for the splitter range (`aria-valuemax`), always `>= height` and `>= minHeight`. */
+  maxHeight: number;
   /** Live height while dragging (not persisted). */
   setHeight: (height: number) => void;
   /** Persist the height a drag ended at, for the docked panel. */
   commitHeight: (height: number) => void;
   /** "Reset layout": both heights back to their defaults. */
   resetHeights: () => void;
+}
+
+export function clampBottomStripKeyHeight(
+  currentHeight: number,
+  minHeight: number,
+  maxHeight: number,
+  delta: number,
+): number {
+  const upper = Math.max(minHeight, maxHeight);
+  return Math.min(upper, Math.max(minHeight, currentHeight + delta));
 }
 
 export function useBottomStripHeight(
@@ -58,11 +74,21 @@ export function useBottomStripHeight(
   const isDrawing = dockedPanel === 'drawing';
   const [sharedHeight, setSharedHeight] = useState(() => loadBottomStripHeight());
   const [drawingHeight, setDrawingHeight] = useState<number | null>(() => loadBottomStripDrawingHeight());
-  const containerHeight = useContainerHeight(containerRef, isDrawing);
+  const containerHeight = useContainerHeight(containerRef, true);
 
   const height = !isDrawing ? sharedHeight
     : drawingHeight !== null ? capDrawingStripHeight(drawingHeight, containerHeight)
       : containerHeight > 0 ? drawingDefaultStripHeight(containerHeight) : sharedHeight;
+  const roundedHeight = Math.round(height);
+  const containerCap = isDrawing
+    ? Math.floor(containerHeight * BOTTOM_STRIP_MAX_RATIO)
+    : Math.round(containerHeight * BOTTOM_STRIP_MAX_RATIO);
+  const minHeight = containerHeight > 0
+    ? Math.min(BOTTOM_STRIP_MIN_HEIGHT, containerCap, roundedHeight)
+    : Math.min(BOTTOM_STRIP_MIN_HEIGHT, roundedHeight);
+  const maxHeight = containerHeight > 0
+    ? Math.max(minHeight, containerCap, roundedHeight)
+    : Math.max(minHeight, roundedHeight);
 
   const setHeight = useCallback((next: number) => {
     if (isDrawing) setDrawingHeight(next);
@@ -81,5 +107,5 @@ export function useBottomStripHeight(
     persistBottomStripDrawingHeight(null);
   }, []);
 
-  return { height, setHeight, commitHeight, resetHeights };
+  return { height, minHeight, maxHeight, setHeight, commitHeight, resetHeights };
 }

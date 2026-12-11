@@ -16,6 +16,7 @@ import { createSourceMutationView } from './mutation-base.js';
 import { StepExporter } from '@ifc-lite/export';
 import { PropertyValueType, findAttribute, type IfcSchemaVersion } from '@ifc-lite/data';
 import { ATTRIBUTE_INDEX, applyAttributeMutations, type SkippedAttributeMutation } from './mutate-step-record.js';
+import type { EntityData } from '@ifc-lite/sdk';
 
 // Re-exported so `mutate.test.ts` keeps importing these straight from
 // `./mutate.js`; the implementation lives in the sibling module above.
@@ -95,7 +96,7 @@ export function coerceValue(value: string): { coerced: string | number | boolean
 /**
  * Check if a value matches a filter operator and comparison value.
  */
-export function matchesFilter(actual: any, operator: string, expected?: string): boolean {
+export function matchesFilter(actual: unknown, operator: string, expected?: string): boolean {
   if (operator === 'exists') return actual != null;
   if (actual == null || expected == null) return false;
   const numActual = Number(actual);
@@ -162,7 +163,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
   const { bim, store } = await createHeadlessContext(filePath);
 
   // Find target entities
-  let targets: any[] = [];
+  let targets: EntityData[] = [];
 
   if (idStr) {
     const expressId = parseExpressId(idStr);
@@ -183,12 +184,12 @@ export async function mutateCommand(args: string[]): Promise<void> {
     if (propFilter) {
       const parsed = parseWhereFilter(propFilter);
       // Try standard property where first
-      const filtered = q.toArray().filter((e: any) => {
+      const filtered = q.toArray().filter(e => {
         // Check property sets
         const psets = bim.properties(e.ref);
         for (const pset of psets) {
           if (pset.name === parsed.psetName) {
-            const prop = pset.properties?.find((p: any) => p.name === parsed.propName);
+            const prop = pset.properties?.find(p => p.name === parsed.propName);
             if (prop && matchesFilter(prop.value, parsed.operator, parsed.value)) return true;
           }
         }
@@ -196,7 +197,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
         const qsets = bim.quantities(e.ref);
         for (const qset of qsets) {
           if (qset.name === parsed.psetName) {
-            const qty = qset.quantities?.find((q: any) => q.name === parsed.propName);
+            const qty = qset.quantities?.find(q => q.name === parsed.propName);
             if (qty && matchesFilter(qty.value, parsed.operator, parsed.value)) return true;
           }
         }
@@ -218,7 +219,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
 
   // Apply mutations via the real mutation system
   let mutatedCount = 0;
-  const attributeMutations: { entity: any; propName: string; value: string }[] = [];
+  const attributeMutations: { entity: EntityData; propName: string; value: string }[] = [];
 
   for (const entity of targets) {
     for (const mut of mutations) {

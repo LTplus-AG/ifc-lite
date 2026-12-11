@@ -90,7 +90,7 @@ export class ClashWorkerHandle {
         this.terminateOnly();
       }
     }
-    await spawnAndInit(undefined);
+    try { await spawnAndInit(undefined); } catch (err) { this.terminateOnly(); throw err; }
   }
 
   send(req: ClashWorkerRequest, transfer?: Transferable[]): Promise<ClashWorkerResponse> {
@@ -203,18 +203,14 @@ export class ClashWorkerPool {
     }
   }
 
-  getWorker(index: number): ClashWorkerHandle {
-    return this.workers[index];
-  }
+  getWorker(index: number): ClashWorkerHandle { return this.workers[index]; }
 
   /** Replace worker `index` if its WASM linear memory exceeded `WORKER_RECYCLE_BYTES` (or forced). */
   async maybeRecycle(index: number, force = false): Promise<void> {
     if (this.disposed) return;
     const current = this.workers[index];
     if (!current) return;
-    if (current.wasmMemoryBytes > this.maxWasmMemoryBytes) {
-      this.maxWasmMemoryBytes = current.wasmMemoryBytes;
-    }
+    if (current.wasmMemoryBytes > this.maxWasmMemoryBytes) this.maxWasmMemoryBytes = current.wasmMemoryBytes;
     if (!force && current.wasmMemoryBytes <= WORKER_RECYCLE_BYTES) return;
     this.recycleCount += 1;
     current.dispose();
@@ -223,27 +219,19 @@ export class ClashWorkerPool {
     await fresh.init(this.wasmModule, this.perWorkerBvhCapBytes);
   }
 
-  canAdmit(bytes: number): boolean {
-    return this.reservedBytes === 0 || this.reservedBytes + bytes <= POOL_BUDGET_BYTES;
-  }
-
-  reserve(bytes: number): void {
-    this.reservedBytes += bytes;
-  }
-
-  release(bytes: number): void {
-    this.reservedBytes = Math.max(0, this.reservedBytes - bytes);
-  }
-
-  isDisposed(): boolean {
-    return this.disposed;
-  }
+  canAdmit(bytes: number): boolean { return this.reservedBytes === 0 || this.reservedBytes + bytes <= POOL_BUDGET_BYTES; }
+  reserve(bytes: number): void { this.reservedBytes += bytes; }
+  release(bytes: number): void { this.reservedBytes = Math.max(0, this.reservedBytes - bytes); }
+  isDisposed(): boolean { return this.disposed; }
 
   /** Synchronously terminates EVERY worker and clears pending promises (< 20 ms cancel). */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const w of this.workers) w.dispose();
+    for (const w of this.workers) {
+      if (w.wasmMemoryBytes > this.maxWasmMemoryBytes) this.maxWasmMemoryBytes = w.wasmMemoryBytes;
+      w.dispose();
+    }
     this.workers.length = 0;
     this.reservedBytes = 0;
   }

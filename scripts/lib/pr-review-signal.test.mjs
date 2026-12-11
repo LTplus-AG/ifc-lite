@@ -122,7 +122,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Rust tests (retained cli)',
     'Rust tests (retained rust)',
     'Rust crate semver',
-    // #7655: eight unchanged-budget smoke shards, now twelve, each publish a distinct check run.
+    // #7655, re-split after b-0745..b-0747: twelve smoke shards each publish a distinct check run.
     ...Array.from({ length: 12 }, (_, index) => `Viewer E2E smoke (${index + 1}/12)`),
     // #7360: every expanded context remains required for the viewer matrix.
     ...Array.from({ length: 20 }, (_, index) => `Viewer tests (shard ${index})`),

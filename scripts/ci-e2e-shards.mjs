@@ -4,9 +4,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Which spec files each `Viewer E2E smoke (n/12)` job runs.
+ * Which spec files each `Viewer E2E smoke (n/SHARD_COUNT)` job runs.
  *
- *   node scripts/ci-e2e-shards.mjs --shard <n>/12
+ *   node scripts/ci-e2e-shards.mjs --shard <n>/<SHARD_COUNT>
  *
  * prints one Playwright file filter per line (an anchored, regex-escaped path:
  * Playwright treats positional arguments as regular expressions over the file
@@ -56,8 +56,8 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 /**
  * Twelve since #13316's follow-up: at eight, queue batches b-0745..b-0747 ran
  * shards at 9-14 min of job time against the 13-minute test cap, because the
- * suite runs ~25% slower than this table on a busy runner (b-0747 shard 8:
- * 729s of tests for a 584s plan). Twelve plans ~373s a shard.
+ * suite runs ~30% slower than this table on a busy runner (b-0747 shard 8:
+ * 729s of tests where the table says 557s). Twelve plans ~373s a shard.
  */
 export const SHARD_COUNT = 12;
 export const PROJECT = 'viewer-e2e-ci';
@@ -265,7 +265,7 @@ export function fileFilter(file) {
 }
 
 /**
- * @param {string} spec `n/12`
+ * @param {string} spec `n/SHARD_COUNT`
  * @returns {number} the 1-based shard
  */
 export function parseShard(spec) {
@@ -278,7 +278,7 @@ export function parseShard(spec) {
 }
 
 /**
- * The Playwright filters for one shard of `n/12`.
+ * The Playwright filters for one shard of `n/SHARD_COUNT`.
  * @param {string} spec
  * @param {string} [root]
  * @param {Record<string, number>} [timings]
@@ -312,7 +312,7 @@ export function listedFiles(text, testDir = '') {
 /**
  * Refuse unless Playwright's listed files are exactly the plan's.
  * @param {string} listOutput
- * @param {string[]} planned the union of the 8 shards
+ * @param {string[]} planned the union of the SHARD_COUNT shards
  * @param {string} [testDir] repo-relative testDir the --list paths are relative to
  */
 export function assertListMatchesPlan(listOutput, planned, testDir = '') {
@@ -332,7 +332,7 @@ export function assertListMatchesPlan(listOutput, planned, testDir = '') {
 
 /**
  * `--check-list <file>` compares Playwright's --list output with the plan.
- * `--shard n/8` prints that shard's filters. `--plan` prints every shard's
+ * `--shard n/SHARD_COUNT` prints that shard's filters. `--plan` prints every shard's
  * files and predicted seconds as JSON. `--root <dir>` and `--timings <json
  * file>` point either at another tree or table: the tests drive the CLI with
  * fixtures, so they observe it the way the workflow does.
@@ -346,7 +346,7 @@ function main(argv) {
       const { shards } = packShards(selectedFiles(root), SHARD_COUNT, timings);
       const testDir = configTestDir(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
       assertListMatchesPlan(readFileSync(opt('--check-list'), 'utf8'), shards.flat(), testDir);
-      console.log('ci-e2e-shards: the 8 shards cover exactly the files Playwright lists');
+      console.log(`ci-e2e-shards: the ${SHARD_COUNT} shards cover exactly the files Playwright lists`);
       return;
     }
     if (argv.includes('--plan')) {

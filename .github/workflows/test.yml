@@ -3244,7 +3244,7 @@ jobs:
   # Measure catch rate and runtime cost for changed specs and the general
   # smoke spec. Other paths stay unmapped. An 'on' mode requires a mapper
   # from specs through page helpers to viewer imports, fixtures, and routes.
-  # Full PRs and queue runs retain all eight shards and their verdict.
+  # Full PRs and queue runs retain all twelve shards and their verdict.
   viewer-e2e-selected:
     name: Viewer E2E shadow (selected for this PR)
     needs: [changes, build]

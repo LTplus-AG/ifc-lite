@@ -20,8 +20,7 @@ import { createHeadlessContext } from '../loader.js';
 import { printJson, fatal, hasFlag, firstNonBlank } from '../output.js';
 import { filterBuildingElements } from '@ifc-lite/sdk/headless';
 import {
-  extractFirstMaterialName,
-  formatErrorMessage,
+  extractFirstMaterialName, formatErrorMessage,
   type CliAskBim, type CliAskEntity, type CliAskStore, type CliEntityRef,
 } from './cli-bim-types.js';
 

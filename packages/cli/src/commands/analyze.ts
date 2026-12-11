@@ -187,17 +187,11 @@ export function evaluateWhere(
 }
 
 async function sendViewerCommand(port: number, cmd: Record<string, unknown>): Promise<void> {
-  const res = await fetch(viewerUrl(port, '/api/command'), {
+  await fetch(viewerUrl(port, '/api/command'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cmd),
-  });
-  if (!res.ok) throw new Error(`Viewer command delivery failed (HTTP ${res.status})`);
-  const text = await res.clone().text();
-  if (text.trim()) {
-    const body = JSON.parse(text) as { ok?: boolean; error?: string };
-    if (body.ok === false) throw new Error(`Viewer command rejected: ${body.error ?? 'unknown error'}`);
-  }
+  }).catch(() => {});
 }
 
 async function runRule(

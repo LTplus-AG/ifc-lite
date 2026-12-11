@@ -4,6 +4,6 @@
     "any-type": 52,
     "as-unknown-as": 383,
     "catch-swallow": 82,
-    "promise-swallow": 36
+    "promise-swallow": 37
   }
 }

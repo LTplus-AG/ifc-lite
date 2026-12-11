@@ -46,6 +46,10 @@ export interface GeometryEventRequest {
   activity: { interrupt?: () => void; fail(message: string): string };
   /** A small-file fast-path run started at the pick (fastPath.ts); its events replace the pool's. */
   fastRun?: FastGeometryRun | null;
+  /** Optional `File` backing for zero-whole-file-SAB out-of-core streaming (>= 200 MiB). */
+  file?: File;
+  /** Fires once file-backed shard scans finish assembling the shared compressed source. */
+  onBlockedSource?: AdaptiveOptions['onBlockedSource'];
 }
 
 /** The kernel one load runs on, decided before any work. */
@@ -144,6 +148,7 @@ function adaptiveEvents(request: GeometryEventRequest): AsyncIterable<StreamingG
       // is unaffected by the count (disjoint deterministic element slices).
       workerCountOverride: getGeomWorkerOverride(),
       trace: request.trace,
+      ...(request.file ? { file: request.file, onBlockedSource: request.onBlockedSource } : {}),
     }),
   });
 }

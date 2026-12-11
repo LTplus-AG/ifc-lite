@@ -47,6 +47,11 @@ export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstan
   return scene.keyedInstancing.enabled;
 }
 
+/** Resolve the viewer's global instance plan flag (global or URL param; otherwise off). */
+export function isGlobalInstancingEnabled(readFeatureFlag?: (key: string) => unknown): boolean {
+  return isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+}
+
 /**
  * The global instance plan for one exact load's processor: its flag resolved here (global or URL param; otherwise
  * off), so the opt-in reaches only the viewer's own loads, never exports or other processors. A primary load
@@ -60,7 +65,7 @@ export function configureGlobalInstancing(
   { recordArm, onDecision }: { recordArm: boolean; onDecision?: (ran: boolean) => void },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
-  processor.globalInstancing = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+  processor.globalInstancing = isGlobalInstancingEnabled(readFeatureFlag);
   processor.onGlobalInstancingDecision = recordArm || onDecision ? (ran) => {
     if (recordArm) recordAppliedPerfFlag('globalInstancing', ran);
     onDecision?.(ran);

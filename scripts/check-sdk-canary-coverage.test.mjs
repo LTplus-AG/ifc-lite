@@ -194,13 +194,13 @@ test('an empty package list fails closed', () => {
   });
 });
 
-test('a lane gated on two filters fails closed: AND is an intersection, not a union', () => {
+test('a lane gated on more than one filter fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');
     writeWorkflow(root, WORKFLOW(['packages/cli/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other == 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1);
-    assert.match(out, /sdk_canary AND other/);
+    assert.match(out, /more than one filter \(sdk_canary, other\)/);
   });
 });
 
@@ -213,5 +213,5 @@ test('a flag with no value fails instead of falling back', () => {
       return `${err.stdout ?? ''}${err.stderr ?? ''}`;
     }
   })();
-  assert.match(out ?? '', /--targets needs a value/);
+  assert.match(out ?? '', /--targets <value>' argument missing/);
 });

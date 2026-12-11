@@ -41,23 +41,16 @@
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
-const flag = (name) => {
-  const at = process.argv.indexOf(name);
-  if (at === -1) return undefined;
-  const value = process.argv[at + 1];
-  if (value === undefined || value.startsWith('--')) {
-    console.error(`❌ check-sdk-canary-coverage: ${name} needs a value.`);
-    process.exit(1);
-  }
-  return value;
-};
-const ROOT = flag('--root') || join(dirname(fileURLToPath(import.meta.url)), '..');
-const TARGETS = flag('--targets')?.split(',').filter(Boolean) ?? SDK_CANARY_PACKAGES;
+// Strict: a flag with no value or an unknown flag throws instead of falling back.
+const { values: args } = parseArgs({ options: { root: { type: 'string' }, targets: { type: 'string' } } });
+const ROOT = args.root || join(dirname(fileURLToPath(import.meta.url)), '..');
+const TARGETS = args.targets?.split(',').filter(Boolean) ?? SDK_CANARY_PACKAGES;
 
 const WORKFLOW = '.github/workflows/test.yml';
 const JOB = 'sdk-canary';
@@ -118,13 +111,13 @@ function main() {
   const job = splitJobs(text).find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
   const gating = gatingFilters(job.text, JOB);
-  // The `if:` ANDs its terms, so two filters gate on their intersection, which
-  // a union of globs would overstate. One filter is all this gate can prove.
-  if (gating !== null && gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on ${gating.join(' AND ')}; this gate checks a single filter.`);
   if (gating === null) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
+  // gatingFilters drops the operators: ANDed filters gate on their intersection,
+  // which a union of globs would overstate. One filter is all this gate proves.
+  if (gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on more than one filter (${gating.join(', ')}); this gate checks a single filter.`);
   let filters;
   try {
     filters = parseFilterBlock(text);

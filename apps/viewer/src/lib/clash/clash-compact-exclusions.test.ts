@@ -108,6 +108,17 @@ describe('CompactStepExclusions — 100% parity with buildStepExclusions', () =>
     compact.addModel('m-mass', mockStore({ forward: {}, inverse: {} }), mass);
     assert.equal(compact.isExcluded('m-mass', 'DUP_MASS', 1000, 'm-mass', 'DUP_MASS', 1001), false);
 
+    // 800 host x 800 filler occurrence keys index linearly (no 640k Cartesian key-pair expansion) and share-key voids work.
+    const vfKeysA = Array.from({ length: 800 }, (_, i) => `H_${i}`);
+    const vfKeysB = Array.from({ length: 800 }, (_, i) => `F_${i}`);
+    vfKeysA.push('SHARED_VF'); vfKeysB.push('SHARED_VF');
+    const vfStore = mockStore({ forward: { [`1:${V}`]: [2], [`2:${F}`]: [3] }, inverse: {} });
+    await compact.addModelSliced('m-vf', vfStore, new Map([[1, vfKeysA], [3, vfKeysB]]));
+    assert.equal(compact.isExcluded('m-vf', 'H_0', 1, 'm-vf', 'F_799', 3), true);
+    assert.equal(compact.isExcluded('m-vf', 'H_0', 1, 'm-vf', 'H_799', 1), false);
+    assert.equal(compact.isExcluded('m-vf', 'F_0', 3, 'm-vf', 'F_799', 3), false);
+    assert.equal(compact.isExcluded('m-vf', 'SHARED_VF', 1, 'm-vf', 'SHARED_VF', 3), true);
+
     // addModelSliced fails immediately on a pre-aborted AbortSignal even for small models.
     const ac = new AbortController();
     ac.abort();

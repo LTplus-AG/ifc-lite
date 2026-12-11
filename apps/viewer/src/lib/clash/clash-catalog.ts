@@ -206,9 +206,9 @@ async function buildClashCatalogInner(
       if (isNonClashableTag(tag)) continue;
 
       const placedOrigin = addOrigins(mesh.origin, dispTrans);
-      const occId = mesh.occurrenceKey ?? String(localRef);
+      const occId = mesh.occurrenceKey ? `${localRef}\0${mesh.occurrenceKey}` : String(localRef);
       let g = flatGroups.get(occId);
-      if (!g) { g = { localRef, tag, occKey: mesh.occurrenceKey, parts: [] }; flatGroups.set(occId, g); }
+      if (!g) { g = { localRef, tag, occKey: mesh.occurrenceKey || undefined, parts: [] }; flatGroups.set(occId, g); }
       g.parts.push({ mesh, placedOrigin });
     }
 

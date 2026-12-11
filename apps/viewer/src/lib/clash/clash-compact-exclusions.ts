@@ -22,22 +22,44 @@ interface ModelExclusionIndex {
   readonly modelId: string;
   readonly keysByRef: Map<number, string[]>;
   readonly voidFillEdges: Set<bigint>;
-  readonly voidFillKeyEdges: Set<string>;
+  /** Key -> (edgeId -> side mask: 1 = side A, 2 = side B, 3 = both). */
+  readonly voidFillByKey: Map<string, Map<number, number>>;
+  readonly voidSelfKeys: Set<string>;
   readonly firstAggParent: Map<number, number>;
   readonly aggChildren: Map<number, Set<number>>;
-  /** Key -> (parentId -> sole local ref or MULTI_REF if >= 2 distinct refs carry that key). */
+  /** Key -> (parentId -> sole local ref or MULTI_REF if >= 2 distinct refs share the key). */
   readonly aggFirstByKey: Map<string, Map<number, number>>;
   readonly aggMemberByKey: Map<string, Map<number, number>>;
 }
 
-function packEdge(a: number, b: number): bigint {
-  const lo = a < b ? a : b;
-  const hi = a < b ? b : a;
-  return (BigInt(lo >>> 0) << 32n) | BigInt(hi >>> 0);
+const packEdge = (a: number, b: number): bigint =>
+  (BigInt((a < b ? a : b) >>> 0) << 32n) | BigInt((a < b ? b : a) >>> 0);
+
+const bothSides = (x: number, y: number): boolean => (x | y) === 3;
+const distinctRefs = (x: number, y: number): boolean => x === MULTI_REF || y === MULTI_REF || x !== y;
+
+function mapsMatch(
+  a: Map<number, number> | undefined, b: Map<number, number> | undefined,
+  pred: (x: number, y: number) => boolean,
+): boolean {
+  if (!a || !b) return false;
+  const small = a.size <= b.size ? a : b, big = small === a ? b : a;
+  for (const [k, v] of small) {
+    const o = big.get(k);
+    if (o !== undefined && pred(v, o)) return true;
+  }
+  return false;
 }
 
-function packKeyEdge(a: string, b: string): string {
-  return a <= b ? `${a.length}:${a}:${b}` : `${b.length}:${b}:${a}`;
+function recordVoidEdgeKey(
+  byKey: Map<string, Map<number, number>>, selfKeys: Set<string>,
+  key: string, edgeId: number, sideBit: number,
+): void {
+  let byEdge = byKey.get(key);
+  if (!byEdge) { byEdge = new Map(); byKey.set(key, byEdge); }
+  const next = (byEdge.get(edgeId) ?? 0) | sideBit;
+  byEdge.set(edgeId, next);
+  if (next === 3) selfKeys.add(key);
 }
 
 function recordParentKey(map: Map<string, Map<number, number>>, key: string, parentId: number, ref: number): void {
@@ -48,105 +70,88 @@ function recordParentKey(map: Map<string, Map<number, number>>, key: string, par
   else if (prev !== ref) byParent.set(parentId, MULTI_REF);
 }
 
-function parentsHaveDistinctPair(
-  firstMap: Map<number, number> | undefined, memberMap: Map<number, number> | undefined,
-): boolean {
-  if (!firstMap || !memberMap) return false;
-  const iterFirst = firstMap.size <= memberMap.size;
-  for (const [parentId, val] of iterFirst ? firstMap : memberMap) {
-    const other = (iterFirst ? memberMap : firstMap).get(parentId);
-    if (other !== undefined && (val === MULTI_REF || other === MULTI_REF || val !== other)) return true;
-  }
-  return false;
-}
+function* buildModelIndexSteps(
+  modelId: string, store: IfcDataStore, survivingKeysByLocalRef: Map<number, string[]>,
+): Generator<void, ModelExclusionIndex, void> {
+  const voidFillEdges = new Set<bigint>(), referencedRefs = new Set<number>();
+  const firstAggParent = new Map<number, number>(), aggChildren = new Map<number, Set<number>>();
+  const rels = store.relationships;
+  let step = 0;
 
-interface BuildState {
-  readonly voidFillEdges: Set<bigint>;
-  readonly firstAggParent: Map<number, number>;
-  readonly aggChildren: Map<number, Set<number>>;
-  readonly referencedRefs: Set<number>;
-}
-
-const createBuildState = (): BuildState => ({
-  voidFillEdges: new Set(), firstAggParent: new Map(), aggChildren: new Map(), referencedRefs: new Set(),
-});
-
-function processSurvivingRef(
-  st: BuildState, expressId: number,
-  rels: IfcDataStore['relationships'] | undefined,
-  survivingKeysByLocalRef: Map<number, string[]>,
-): void {
-  if (!rels) return;
-  const openings = rels.getRelated(expressId, RelationshipType.VoidsElement, 'forward');
-  for (let oi = 0; oi < openings.length; oi += 1) {
-    const openingId = openings[oi];
-    if (survivingKeysByLocalRef.has(openingId)) {
-      st.voidFillEdges.add(packEdge(expressId, openingId));
-      st.referencedRefs.add(expressId); st.referencedRefs.add(openingId);
-    }
-    const fillers = rels.getRelated(openingId, RelationshipType.FillsElement, 'forward');
-    for (let fi = 0; fi < fillers.length; fi += 1) {
-      const fillerId = fillers[fi];
-      if (survivingKeysByLocalRef.has(fillerId)) {
-        st.voidFillEdges.add(packEdge(expressId, fillerId));
-        st.referencedRefs.add(expressId); st.referencedRefs.add(fillerId);
+  if (rels) {
+    for (const expressId of survivingKeysByLocalRef.keys()) {
+      if ((step++ & 511) === 0) yield;
+      const openings = rels.getRelated(expressId, RelationshipType.VoidsElement, 'forward');
+      for (let oi = 0; oi < openings.length; oi += 1) {
+        const openingId = openings[oi];
+        if (survivingKeysByLocalRef.has(openingId)) {
+          voidFillEdges.add(packEdge(expressId, openingId));
+          referencedRefs.add(expressId); referencedRefs.add(openingId);
+        }
+        const fillers = rels.getRelated(openingId, RelationshipType.FillsElement, 'forward');
+        for (let fi = 0; fi < fillers.length; fi += 1) {
+          const fillerId = fillers[fi];
+          if (survivingKeysByLocalRef.has(fillerId)) {
+            voidFillEdges.add(packEdge(expressId, fillerId));
+            referencedRefs.add(expressId); referencedRefs.add(fillerId);
+          }
+        }
+      }
+      // Matches `buildStepExclusions` (`EntityNode.decomposedBy()` reads the first inverse Aggregates parent).
+      const parents = rels.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
+      if (parents.length > 0) {
+        const parentId = parents[0];
+        firstAggParent.set(expressId, parentId);
+        let surviving = aggChildren.get(parentId);
+        if (!surviving) {
+          const children = rels.getRelated(parentId, RelationshipType.Aggregates, 'forward');
+          const set = new Set<number>();
+          for (let ci = 0; ci < children.length; ci += 1) if (survivingKeysByLocalRef.has(children[ci])) set.add(children[ci]);
+          if (set.size > 1) { aggChildren.set(parentId, set); surviving = set; for (const r of set) referencedRefs.add(r); }
+        }
+        if (surviving) referencedRefs.add(expressId);
       }
     }
   }
-  // Matches `buildStepExclusions` (`EntityNode.decomposedBy()` reads the first inverse Aggregates parent).
-  const parents = rels.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
-  if (parents.length > 0) {
-    const parentId = parents[0];
-    st.firstAggParent.set(expressId, parentId);
-    let surviving = st.aggChildren.get(parentId);
-    if (!surviving) {
-      const children = rels.getRelated(parentId, RelationshipType.Aggregates, 'forward');
-      const set = new Set<number>();
-      for (let ci = 0; ci < children.length; ci += 1) if (survivingKeysByLocalRef.has(children[ci])) set.add(children[ci]);
-      if (set.size > 1) { st.aggChildren.set(parentId, set); surviving = set; for (const r of set) st.referencedRefs.add(r); }
-    }
-    if (surviving) st.referencedRefs.add(expressId);
-  }
-}
 
-function finalizeModelIndex(
-  modelId: string, st: BuildState, survivingKeysByLocalRef: Map<number, string[]>,
-): ModelExclusionIndex {
   const keysByRef = new Map<number, string[]>();
-  for (const r of st.referencedRefs) {
+  for (const r of referencedRefs) {
+    if ((step++ & 511) === 0) yield;
     const ks = survivingKeysByLocalRef.get(r);
     if (ks) keysByRef.set(r, ks);
   }
-
-  const voidFillKeyEdges = new Set<string>();
-  for (const edge of st.voidFillEdges) {
-    const rA = Number(BigInt.asIntN(32, edge >> 32n));
-    const rB = Number(BigInt.asIntN(32, edge & 0xffff_ffffn));
-    const ksA = keysByRef.get(rA), ksB = keysByRef.get(rB);
+  const voidFillByKey = new Map<string, Map<number, number>>(), voidSelfKeys = new Set<string>();
+  let edgeId = 0;
+  for (const edge of voidFillEdges) {
+    const ksA = keysByRef.get(Number(BigInt.asIntN(32, edge >> 32n)));
+    const ksB = keysByRef.get(Number(BigInt.asIntN(32, edge & 0xffff_ffffn)));
     if (!ksA || !ksB) continue;
+    const id = edgeId++;
     for (let i = 0; i < ksA.length; i += 1) {
-      for (let j = 0; j < ksB.length; j += 1) voidFillKeyEdges.add(packKeyEdge(ksA[i], ksB[j]));
+      if ((step++ & 511) === 0) yield;
+      recordVoidEdgeKey(voidFillByKey, voidSelfKeys, ksA[i], id, 1);
+    }
+    for (let j = 0; j < ksB.length; j += 1) {
+      if ((step++ & 511) === 0) yield;
+      recordVoidEdgeKey(voidFillByKey, voidSelfKeys, ksB[j], id, 2);
     }
   }
-
-  const aggFirstByKey = new Map<string, Map<number, number>>();
-  const aggMemberByKey = new Map<string, Map<number, number>>();
-  for (const [parentId, children] of st.aggChildren) {
+  const aggFirstByKey = new Map<string, Map<number, number>>(), aggMemberByKey = new Map<string, Map<number, number>>();
+  for (const [parentId, children] of aggChildren) {
     for (const r of children) {
       const ks = keysByRef.get(r);
       if (!ks) continue;
-      const isFirst = st.firstAggParent.get(r) === parentId;
+      const isFirst = firstAggParent.get(r) === parentId;
       for (let i = 0; i < ks.length; i += 1) {
+        if ((step++ & 511) === 0) yield;
         recordParentKey(aggMemberByKey, ks[i], parentId, r);
         if (isFirst) recordParentKey(aggFirstByKey, ks[i], parentId, r);
       }
     }
   }
-
   return {
-    modelId, keysByRef, voidFillEdges: st.voidFillEdges, voidFillKeyEdges,
-    firstAggParent: st.firstAggParent, aggChildren: st.aggChildren,
-    aggFirstByKey, aggMemberByKey,
+    modelId, keysByRef, voidFillEdges, voidFillByKey, voidSelfKeys,
+    firstAggParent, aggChildren, aggFirstByKey, aggMemberByKey,
   };
 }
 
@@ -155,11 +160,10 @@ export class CompactStepExclusions {
   private legacyCache: ExclusionSet | null = null;
 
   addModel(modelId: string, store: IfcDataStore, survivingKeysByLocalRef: Map<number, string[]>): void {
-    const st = createBuildState();
-    for (const expressId of survivingKeysByLocalRef.keys()) {
-      processSurvivingRef(st, expressId, store.relationships, survivingKeysByLocalRef);
-    }
-    this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
+    const gen = buildModelIndexSteps(modelId, store, survivingKeysByLocalRef);
+    let next = gen.next();
+    while (!next.done) next = gen.next();
+    this.byModel.set(modelId, next.value);
     this.legacyCache = null;
   }
 
@@ -168,17 +172,18 @@ export class CompactStepExclusions {
     survivingKeysByLocalRef: Map<number, string[]>, signal?: AbortSignal,
   ): Promise<void> {
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-    const st = createBuildState();
-    let step = 0, sliceStart = performance.now();
-    for (const expressId of survivingKeysByLocalRef.keys()) {
-      if ((step++ & 511) === 0 && performance.now() - sliceStart >= EXCL_SLICE_MS) {
+    const gen = buildModelIndexSteps(modelId, store, survivingKeysByLocalRef);
+    let sliceStart = performance.now(), next = gen.next();
+    while (!next.done) {
+      if (performance.now() - sliceStart >= EXCL_SLICE_MS) {
         await yieldSlice();
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
         sliceStart = performance.now();
       }
-      processSurvivingRef(st, expressId, store.relationships, survivingKeysByLocalRef);
+      next = gen.next();
     }
-    this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
+    if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+    this.byModel.set(modelId, next.value);
     this.legacyCache = null;
   }
 
@@ -189,9 +194,13 @@ export class CompactStepExclusions {
     if (modelA !== modelB) return false;
     const idx = this.byModel.get(modelA);
     if (!idx) return false;
-    if (idx.voidFillKeyEdges.size > 0 && idx.voidFillKeyEdges.has(packKeyEdge(keyA, keyB))) return true;
-    if (parentsHaveDistinctPair(idx.aggFirstByKey.get(keyA), idx.aggMemberByKey.get(keyB))) return true;
-    return keyA !== keyB && parentsHaveDistinctPair(idx.aggFirstByKey.get(keyB), idx.aggMemberByKey.get(keyA));
+    if (keyA === keyB) {
+      return idx.voidSelfKeys.has(keyA)
+        || mapsMatch(idx.aggFirstByKey.get(keyA), idx.aggMemberByKey.get(keyA), distinctRefs);
+    }
+    return mapsMatch(idx.voidFillByKey.get(keyA), idx.voidFillByKey.get(keyB), bothSides)
+      || mapsMatch(idx.aggFirstByKey.get(keyA), idx.aggMemberByKey.get(keyB), distinctRefs)
+      || mapsMatch(idx.aggFirstByKey.get(keyB), idx.aggMemberByKey.get(keyA), distinctRefs);
   }
 
   /** Lazily expand to legacy `ExclusionSet` only when requested by host run-document listeners. */

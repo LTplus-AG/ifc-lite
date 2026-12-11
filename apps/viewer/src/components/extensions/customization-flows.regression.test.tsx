@@ -31,7 +31,10 @@ import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
 import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
 import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
 import { SLOT_PLACEMENTS } from '@/lib/extensions/slot-placements.js';
-import { SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry.js';
+import { RibbonCommandLargeButton } from '@/components/viewer/ribbon/command-button.js';
+import { AUTHOR_GROUPS } from '@/components/viewer/ribbon/ribbon-tabs.js';
+import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features.js';
+import { surfaceCommand, SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry.js';
 import { ExtensionsPanel } from './ExtensionsPanel.js';
 import { FlavorDialog } from './FlavorDialog.js';
 import { FlavorIndicator } from './FlavorIndicator.js';
@@ -446,5 +449,123 @@ describe('Flavors & Extensions customization regressions', () => {
     };
     assert.equal(stepAvailability(recipe.steps[0], hostSnap).available, false);
     assert.equal(recipeRefusals(recipe, hostSnap).length > 0, true);
+  });
+
+  it('clears PrivacyPanel dirty draft and FlavorIndicator chip across host switches even when flavor id matches', async () => {
+    const hostA = createTestHost();
+    const hostB = createTestHost();
+    const flvHostA = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', {
+      promptOverlay: { content: 'hostA persisted', updatedAt: '2026-01-01T00:00:00.000Z' },
+    });
+    const flvHostB = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', {
+      promptOverlay: { content: 'hostB persisted', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    hostA.flavors.getActive = async () => flvHostA;
+    hostB.flavors.getActive = async () => flvHostB;
+
+    const privacy = renderCommits(
+      <ExtensionHostContext.Provider value={hostA}>
+        <PrivacyPanel />
+      </ExtensionHostContext.Provider>,
+      (el) => el.querySelector<HTMLTextAreaElement>('textarea')?.value ?? '',
+    );
+    const getTextarea = () => privacy.container.querySelector<HTMLTextAreaElement>('textarea');
+    await waitFor(() => getTextarea()?.value === 'hostA persisted', 'loads hostA default flavor overlay');
+
+    const ta = getTextarea()!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'hostA dirty draft');
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.equal(getTextarea()?.value, 'hostA dirty draft');
+
+    privacy.rerender(
+      <ExtensionHostContext.Provider value={hostB}>
+        <PrivacyPanel />
+      </ExtensionHostContext.Provider>,
+    );
+    await waitFor(
+      () => getTextarea()?.value === 'hostB persisted',
+      'switching host resets dirty draft even when active flavor id matches',
+    );
+    cleanup();
+
+    const indHostA = createTestHost();
+    const indHostB = createTestHost();
+    indHostA.flavors.getActive = async () => makeFlavor('flv.custom', 'Custom Host A');
+    indHostB.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
+
+    const indicator = renderCommits(
+      <ExtensionHostContext.Provider value={indHostA}>
+        <FlavorIndicator />
+      </ExtensionHostContext.Provider>,
+      (el) => el.querySelector('button') !== null,
+    );
+    await waitFor(
+      () => indicator.container.querySelector('button') !== null,
+      'FlavorIndicator renders custom flavor chip for first host',
+    );
+    const commitsOnSwap = indicator.rerender(
+      <ExtensionHostContext.Provider value={indHostB}>
+        <FlavorIndicator />
+      </ExtensionHostContext.Provider>,
+    );
+    assert.equal(
+      commitsOnSwap.every((shown) => !shown),
+      true,
+      'switching hosts clears prior host flavor chip immediately while new host resolves',
+    );
+    assert.equal(indicator.container.querySelector('button'), null);
+  });
+
+  it('disables extensions:flavors across ribbon, command availability, and run handler when automate.extensions is off', () => {
+    resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
+    const cmd = surfaceCommand('extensions:flavors', 'ribbon');
+    assert.equal(isSurfaceCommandAvailable(cmd), false);
+    assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
+    const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" />);
+    assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
+    useViewerStore.setState({ flavorDialogRequested: false });
+    cmd.run({ surface: 'ribbon' });
+    assert.equal(
+      useViewerStore.getState().flavorDialogRequested,
+      false,
+      'run refuses to request FlavorDialog when automate.extensions is disabled',
+    );
+  });
+
+  it('recomputes PlanCard overall risk tier from checked draft capabilities', async () => {
+    const plan: AuthoringPlan = {
+      summary: 'Network check',
+      rationale: 'Verify risk computation on unchecked capabilities',
+      contributions: [],
+      capabilities: ['model.read', 'network.fetch:*'],
+      triggers: [],
+      widgets: [],
+      tests: [],
+    };
+    const approvals: AuthoringPlan[] = [];
+    const planUi = render(<PlanCard plan={plan} onApprove={(next) => approvals.push(next)} onCancel={() => {}} />);
+    const card = planUi.firstElementChild as HTMLElement | null;
+    assert.ok(card);
+    assert.equal(card.className.includes('border-destructive/50'), true, 'red capability sets high-risk border initially');
+    const netCheckbox = planUi.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label*="network.fetch:*"]');
+    assert.ok(netCheckbox);
+    assert.equal(netCheckbox.checked, true);
+    click(netCheckbox);
+    await settle();
+    assert.equal(
+      card.className.includes('border-destructive/50'),
+      false,
+      'unchecking red capability clears high-risk card border',
+    );
+    assert.ok(
+      planUi.querySelector('input[type="checkbox"][aria-label*="network.fetch:*"]'),
+      'unchecked red capability stays visible for re-enabling',
+    );
+    const authorBtn = [...planUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Author it'));
+    assert.ok(authorBtn);
+    click(authorBtn);
+    assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
   });
 });

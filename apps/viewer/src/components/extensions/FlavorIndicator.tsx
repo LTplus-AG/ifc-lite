@@ -29,7 +29,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   const { t } = useTranslation();
   const host = useOptionalExtensionHost();
   const runtimePresent = useViewerRuntimePresent();
-  const [flavor, setFlavor] = useState<Flavor | undefined>();
+  const [loaded, setLoaded] = useState<{ host: NonNullable<typeof host>; flavor: Flavor | undefined } | null>(null);
 
   useEffect(() => {
     if (!host) return;
@@ -37,7 +37,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
     const refresh = async () => {
       try {
         const next = await host.flavors.getActive();
-        if (!cancelled) setFlavor(next);
+        if (!cancelled) setLoaded({ host, flavor: next });
       } catch (err) {
         console.warn('[FlavorIndicator] getActive failed:', err);
       }
@@ -54,7 +54,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
 
   // Only surface in the status bar when a non-default custom flavor is active
   // so everyday sessions carry zero "Default" noise.
-  const displayedFlavor = host ? flavor : undefined;
+  const displayedFlavor = host && loaded?.host === host ? loaded.flavor : undefined;
   if ((!host && !runtimePresent) || !displayedFlavor || displayedFlavor.id === DEFAULT_FLAVOR_ID) return null;
 
   const name = localizedFlavorName(displayedFlavor, t);

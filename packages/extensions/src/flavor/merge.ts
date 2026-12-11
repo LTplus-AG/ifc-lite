@@ -82,13 +82,23 @@ export function mergeFlavors(base: Flavor, theirs: Flavor, ours: Flavor): MergeR
     lenses,
     savedQueries,
     keybindings,
-    layout: Object.keys(theirs.layout?.state ?? {}).length > 0 ? theirs.layout : ours.layout,
+    layout: mergeLayout(base, theirs, ours),
     settings,
     promptOverlay,
     author: ours.author,
   };
 
   return { merged, conflicts };
+}
+
+function mergeLayout(base: Flavor, theirs: Flavor, ours: Flavor): Flavor['layout'] {
+  const baseHas = Object.keys(base.layout?.state ?? {}).length > 0;
+  const theirsHas = Object.keys(theirs.layout?.state ?? {}).length > 0;
+  if (theirsHas) return theirs.layout;
+  // Theirs has no layout state. If base had one, theirs deliberately cleared it;
+  // otherwise theirs omitted layout (unchanged from base), so keep ours.
+  if (baseHas) return theirs.layout;
+  return ours.layout ?? theirs.layout;
 }
 
 function mergeExtensions(

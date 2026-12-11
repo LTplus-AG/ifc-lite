@@ -8,6 +8,7 @@ import {
   Film, PanelRight, Puzzle, RotateCcw, Settings, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
+import { isFeatureEnabled } from '@/lib/features';
 import { openSettings } from '@/lib/settings/open-settings';
 import { resetLayout } from '@/store/layoutReset';
 import { useViewerStore } from '@/store';
@@ -68,7 +69,10 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     searchLabel: 'Manage flavors…',
     keywords: 'flavor profile switch export import merge customization',
     category: 'Panels', icon: Palette, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
-    run: () => { useViewerStore.getState().setFlavorDialogRequested(true); },
+    run: () => {
+      if (!isFeatureEnabled('automate.extensions')) return;
+      useViewerStore.getState().setFlavorDialogRequested(true);
+    },
   },
   {
     id: 'sidebar:toggle', labelKey: 'commandPalette.sidebar.toggle.label',

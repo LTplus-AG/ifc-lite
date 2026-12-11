@@ -50,12 +50,18 @@ export function PrivacyPanel() {
   const { confirmDialog } = useDialogs();
   const host = useExtensionHost();
   const [logSize, setLogSize] = useState(() => ({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() }));
-  if (useChanged([host])) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
   const [activeFlavor, setActiveFlavor] = useState<Flavor | undefined>();
   const [overlayDraft, setOverlayDraft] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [proposals, setProposals] = useState<MemoryProposal[]>([]);
+  if (useChanged([host])) {
+    setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+    setActiveFlavor(undefined);
+    setOverlayDraft('');
+    setDirty(false);
+    setProposals([]);
+  }
   const chatMessages = useViewerStore((s) => s.chatMessages);
   // `refresh` is captured once by the long-lived `flavors.onChange`
   // listener, so it must read `dirty` through a ref — a closed-over
@@ -64,16 +70,19 @@ export function PrivacyPanel() {
   const extensionsEnabled = isFeatureEnabled('automate.extensions');
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
-  const editingFlavorIdRef = useRef<string | undefined>(undefined);
+  const editingTargetRef = useRef<{ host: typeof host; flavorId: string | undefined } | null>(null);
 
   useEffect(() => {
     let live = true;
+    editingTargetRef.current = null;
+    dirtyRef.current = false;
     const refresh = () => host.flavors.getActive().then(flavor => {
       if (!live) return;
       setActiveFlavor(flavor);
       const nextId = flavor?.id;
-      if (nextId !== editingFlavorIdRef.current) {
-        editingFlavorIdRef.current = nextId;
+      const sameTarget = editingTargetRef.current?.host === host && editingTargetRef.current.flavorId === nextId;
+      if (!sameTarget) {
+        editingTargetRef.current = { host, flavorId: nextId };
         setOverlayDraft(flavor?.promptOverlay?.content ?? '');
         setDirty(false);
         setProposals([]);

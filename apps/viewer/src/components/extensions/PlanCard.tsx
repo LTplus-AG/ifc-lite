@@ -54,7 +54,11 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
       .map((r) => r.value);
     return computeRisks(parsed);
   }, [plan.capabilities]);
-  const overall = overallTier(risks);
+  const selectedRisks = useMemo(
+    () => risks.filter((risk) => draft.capabilities.includes(risk.capability.raw)),
+    [risks, draft.capabilities],
+  );
+  const overall = overallTier(selectedRisks);
 
   const toggleCapability = (raw: string) => {
     setDraft((p) => ({

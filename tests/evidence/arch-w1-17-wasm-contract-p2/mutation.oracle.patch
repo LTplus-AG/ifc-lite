@@ -1,0 +1,17 @@
+diff --git a/scripts/wasm-contract/prepass-rtc-contracts.mjs b/scripts/wasm-contract/prepass-rtc-contracts.mjs
+--- a/scripts/wasm-contract/prepass-rtc-contracts.mjs
++++ b/scripts/wasm-contract/prepass-rtc-contracts.mjs
+@@ -97,8 +97,11 @@
+ 
+     const bytes = new TextEncoder().encode(lateProject);
+     const events = [];
+-    api.buildPrePassStreaming(bytes, (evt) => events.push(evt), 4096);
+-    api.clearPrePassCache();
++    try {
++      api.buildPrePassStreaming(bytes, (evt) => events.push(evt), 4096);
++    } finally {
++      api.clearPrePassCache();
++    }
+ 
+     const meta = events.find((e) => e.type === 'meta');
+     assert.ok(meta, 'streaming must emit meta');

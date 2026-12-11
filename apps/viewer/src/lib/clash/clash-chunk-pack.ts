@@ -10,10 +10,10 @@
 
 import { decodeCompactPositionsIndicesInto, type CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
 import { yieldSlice } from './clash-catalog';
+import { CHUNK_REBASE_THRESHOLD, pairMidCoord, pickChunkOrigin, ZERO_ORIGIN } from './clash-page-reduce';
 import {
   appendFlatElementToArena,
-  computeExactElementAabb,
-  type ClashCatalog, type FlatPartRef,
+  computeExactElementAabb, type ClashCatalog, type FlatPartRef,
 } from './clash-catalog-geom';
 import {
   MAX_SINGLE_PAIR_BYTES,
@@ -82,8 +82,7 @@ export class ChunkBufferPool {
 export interface ChunkBufferPools { readonly pos: ChunkBufferPool; readonly idx: ChunkBufferPool; }
 export interface ChunkSpec { readonly pairsA: number[]; readonly pairsB: number[]; readonly origIdxs: number[]; readonly estimatedBytes: number; readonly oversized: boolean; }
 export interface PartitionedPage { readonly chunks: ChunkSpec[]; readonly excludedExactExamined: number; }
-const LARGE_FLAT_TRIS = 65_536, SLICE_COPY_STRIDE = 196_608, CHUNK_REBASE_THRESHOLD = 1024;
-const ZERO_ORIGIN: readonly [number, number, number] = [0, 0, 0];
+const LARGE_FLAT_TRIS = 65_536, SLICE_COPY_STRIDE = 196_608;
 
 export function packPrototypes(catalog: ClashCatalog): PackedPrototypes | null {
   const n = catalog.prototypes.length;
@@ -135,13 +134,9 @@ export async function partitionPageIntoChunks(
   const pairCount = pairs.length >>> 1;
   const fA = new Uint32Array(pairCount), fB = new Uint32Array(pairCount), fOrd = new Uint32Array(pairCount);
   const fLo = new Uint32Array(pairCount), fHi = new Uint32Array(pairCount), fCell = new Uint32Array(pairCount);
-  let fCount = 0;
-  const exactBoxCache = new Map<number, Float64Array | null>();
-  let excludedExactExamined = 0;
-  let sliceStart = performance.now();
-
+  const exactBoxCache = new Map<number, Float64Array | null>(), aabbs = catalog.aabbs;
+  let fCount = 0, excludedExactExamined = 0, sliceStart = performance.now();
   let minX = Infinity, minY = Infinity, minZ = Infinity, extentSum = 0, extentCount = 0;
-  const aabbs = catalog.aabbs;
   const sampleStep = Math.max(1, Math.floor(pairCount / 256));
   for (let k = 0; k < pairCount; k += sampleStep) {
     const o = pairs[k * 2] * 6;
@@ -153,62 +148,54 @@ export async function partitionPageIntoChunks(
   }
   const invCell = 1 / (extentCount > 0 ? Math.min(64, Math.max(2, (extentSum / extentCount) * 1.5)) : 8);
   const baseX = Number.isFinite(minX) ? minX : 0, baseY = Number.isFinite(minY) ? minY : 0, baseZ = Number.isFinite(minZ) ? minZ : 0;
-
   for (let k = 0; k < pairCount; k += 1) {
     if ((k & 1023) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
       await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const a = pairs[k * 2], b = pairs[k * 2 + 1];
-    if (excludeEnabled && exclusions.isExcluded(
-      catalog.modelIds[catalog.modelIdx[a]], catalog.keys[a], catalog.localRefs[a],
-      catalog.modelIds[catalog.modelIdx[b]], catalog.keys[b], catalog.localRefs[b],
-    )) {
+    if (excludeEnabled && exclusions.isExcluded(catalog.modelIds[catalog.modelIdx[a]], catalog.keys[a], catalog.localRefs[a], catalog.modelIds[catalog.modelIdx[b]], catalog.keys[b], catalog.localRefs[b])) {
       if (exactPairPassesGate(catalog, a, b, isSelfRule, margin, exactBoxCache)) excludedExactExamined += 1;
       continue;
     }
-    const lo = a < b ? a : b, hi = a < b ? b : a, oa = lo * 6;
-    const cx = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa] + aabbs[oa + 3]) * 0.5 - baseX) * invCell) || 0));
-    const cy = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 1] + aabbs[oa + 4]) * 0.5 - baseY) * invCell) || 0));
-    const cz = Math.min(1023, Math.max(0, Math.floor(((aabbs[oa + 2] + aabbs[oa + 5]) * 0.5 - baseZ) * invCell) || 0));
+    const lo = a < b ? a : b, hi = a < b ? b : a;
+    const cx = Math.min(1023, Math.max(0, Math.floor((pairMidCoord(aabbs, a, b, 0) - baseX) * invCell) || 0));
+    const cy = Math.min(1023, Math.max(0, Math.floor((pairMidCoord(aabbs, a, b, 1) - baseY) * invCell) || 0));
+    const cz = Math.min(1023, Math.max(0, Math.floor((pairMidCoord(aabbs, a, b, 2) - baseZ) * invCell) || 0));
     fA[fCount] = a; fB[fCount] = b; fOrd[fCount] = k;
     fLo[fCount] = lo; fHi[fCount] = hi; fCell[fCount] = (cz << 20) | (cy << 10) | cx; fCount += 1;
   }
-
   if (performance.now() - sliceStart >= PACK_SLICE_MS) {
     await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
   }
   const order = new Uint32Array(fCount);
   for (let i = 0; i < fCount; i += 1) order[i] = i;
   order.sort((x, y) => (fCell[x] - fCell[y]) || (fLo[x] - fLo[y]) || (fHi[x] - fHi[y]));
-
   const chunks: ChunkSpec[] = [];
   let curA: number[] = [], curB: number[] = [], curOrd: number[] = [], seenFlat = new Set<number>();
-  let curFlatBytes = 0, curMaxPairBytes = 0, anchorX = 0, anchorY = 0, anchorZ = 0, hasAnchor = false;
+  let curFlatBytes = 0, curMaxPairBytes = 0, cMinX = Infinity, cMaxX = -Infinity, cMinY = Infinity, cMaxY = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity;
   const flush = () => {
     if (curA.length === 0) return;
     chunks.push({ pairsA: curA, pairsB: curB, origIdxs: curOrd, estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + curFlatBytes + curMaxPairBytes, oversized: false });
-    curA = []; curB = []; curOrd = []; seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0; hasAnchor = false;
+    curA = []; curB = []; curOrd = []; seenFlat = new Set(); curFlatBytes = 0; curMaxPairBytes = 0;
+    cMinX = cMinY = cMinZ = Infinity; cMaxX = cMaxY = cMaxZ = -Infinity;
   };
-
   for (let i = 0; i < fCount; i += 1) {
     if ((i & 2047) === 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
       await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const idx = order[i], ia = fA[idx], ib = fB[idx], iOrd = fOrd[idx], pairBytes = estimatePairBytes(catalog, ia, ib);
-    if (pairBytes > MAX_SINGLE_PAIR_BYTES) {
-      throw new Error(`Element pair exceeds the ${Math.round(MAX_SINGLE_PAIR_BYTES / (1024 * 1024))} MiB single-pair memory budget (${Math.round(pairBytes / (1024 * 1024))} MiB estimated).`);
-    }
+    if (pairBytes > MAX_SINGLE_PAIR_BYTES) throw new Error(`Element pair exceeds the ${Math.round(MAX_SINGLE_PAIR_BYTES / (1024 * 1024))} MiB single-pair memory budget (${Math.round(pairBytes / (1024 * 1024))} MiB estimated).`);
     if (pairBytes > OVERSIZED_PAIR_THRESHOLD_BYTES) {
       flush(); chunks.push({ pairsA: [ia], pairsB: [ib], origIdxs: [iOrd], estimatedBytes: WORKER_BASE_OVERHEAD_BYTES + pairBytes, oversized: true }); continue;
     }
     let addedFlat = 0;
     if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) addedFlat += catalog.approxTris[ia] * 48;
     if (catalog.kind[ib] === 0 && !seenFlat.has(ib) && ib !== ia) addedFlat += catalog.approxTris[ib] * 48;
-    const oa = ia * 6, px = aabbs[oa], py = aabbs[oa + 1], pz = aabbs[oa + 2];
-    const finiteAnchor = Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz);
-    const farFromAnchor = hasAnchor && finiteAnchor && (Math.abs(px - anchorX) > CHUNK_REBASE_THRESHOLD || Math.abs(py - anchorY) > CHUNK_REBASE_THRESHOLD || Math.abs(pz - anchorZ) > CHUNK_REBASE_THRESHOLD);
-    if (curA.length > 0 && (farFromAnchor || curA.length >= CHUNK_MAX_PAIRS || curFlatBytes + addedFlat > CHUNK_MAX_FLAT_BYTES)) flush();
-    if (!hasAnchor && finiteAnchor) { anchorX = px; anchorY = py; anchorZ = pz; hasAnchor = true; }
+    const px = pairMidCoord(aabbs, ia, ib, 0), py = pairMidCoord(aabbs, ia, ib, 1), pz = pairMidCoord(aabbs, ia, ib, 2);
+    const finiteMid = Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz);
+    const farFromSpan = finiteMid && cMinX <= cMaxX && (Math.max(cMaxX, px) - Math.min(cMinX, px) > CHUNK_REBASE_THRESHOLD || Math.max(cMaxY, py) - Math.min(cMinY, py) > CHUNK_REBASE_THRESHOLD || Math.max(cMaxZ, pz) - Math.min(cMinZ, pz) > CHUNK_REBASE_THRESHOLD);
+    if (curA.length > 0 && (farFromSpan || curA.length >= CHUNK_MAX_PAIRS || curFlatBytes + addedFlat > CHUNK_MAX_FLAT_BYTES)) flush();
+    if (finiteMid) { if (px < cMinX) cMinX = px; if (px > cMaxX) cMaxX = px; if (py < cMinY) cMinY = py; if (py > cMaxY) cMaxY = py; if (pz < cMinZ) cMinZ = pz; if (pz > cMaxZ) cMaxZ = pz; }
     if (catalog.kind[ia] === 0 && !seenFlat.has(ia)) { seenFlat.add(ia); curFlatBytes += catalog.approxTris[ia] * 48; }
     if (catalog.kind[ib] === 0 && !seenFlat.has(ib)) { seenFlat.add(ib); curFlatBytes += catalog.approxTris[ib] * 48; }
     if (pairBytes > curMaxPairBytes) curMaxPairBytes = pairBytes;
@@ -218,33 +205,11 @@ export async function partitionPageIntoChunks(
   return { chunks, excludedExactExamined };
 }
 
-/** Pick an f64 chunk-local rebase origin whenever any element origin exceeds 1 km (prevents f32 collapse). */
-function pickChunkOrigin(catalog: ClashCatalog, globalElems: readonly number[]): readonly [number, number, number] {
-  let cx = 0, cy = 0, cz = 0, bestMag = 0;
-  for (let i = 0; i < globalElems.length; i += 1) {
-    const g = globalElems[i];
-    if (catalog.kind[g] === 0) {
-      const parts = catalog.flatParts[g];
-      if (!parts) continue;
-      for (let p = 0; p < parts.length; p += 1) {
-        const o = parts[p].placedOrigin, mag = Math.max(Math.abs(o[0]), Math.abs(o[1]), Math.abs(o[2]));
-        if (Number.isFinite(mag) && mag > bestMag) { bestMag = mag; cx = o[0]; cy = o[1]; cz = o[2]; }
-      }
-    } else {
-      const slot = catalog.instSlotOfElem[g];
-      if (slot < 0) continue;
-      const o = slot * 3, ox = catalog.instOrigins[o], oy = catalog.instOrigins[o + 1], oz = catalog.instOrigins[o + 2];
-      const mag = Math.max(Math.abs(ox), Math.abs(oy), Math.abs(oz));
-      if (Number.isFinite(mag) && mag > bestMag) { bestMag = mag; cx = ox; cy = oy; cz = oz; }
-    }
-  }
-  return bestMag >= CHUNK_REBASE_THRESHOLD ? [cx, cy, cz] : ZERO_ORIGIN;
-}
-
 async function appendFlatElementToArenaSliced(
   parts: readonly FlatPartRef[], arena: CompactDecodeArena, chunkOrigin: readonly [number, number, number], signal?: AbortSignal,
 ): Promise<{ posStart: number; posLen: number; idxStart: number; idxLen: number }> {
   const posStart = arena.posLen, idxStart = arena.idxLen;
+  const rebased = chunkOrigin[0] !== 0 || chunkOrigin[1] !== 0 || chunkOrigin[2] !== 0;
   let vertBase = 0, sliceStart = performance.now();
   const maybeYield = async () => {
     if (performance.now() - sliceStart < PACK_SLICE_MS) return;
@@ -253,11 +218,14 @@ async function appendFlatElementToArenaSliced(
   for (let p = 0; p < parts.length; p += 1) {
     await maybeYield();
     const { mesh, placedOrigin } = parts[p];
-    const ox = placedOrigin[0] - chunkOrigin[0], oy = placedOrigin[1] - chunkOrigin[1], oz = placedOrigin[2] - chunkOrigin[2];
     if (mesh.compact) {
-      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, mesh.compact.origin ?? ZERO_ORIGIN, [ox, oy, oz], arena, vertBase);
+      const d = mesh.compact.origin ?? ZERO_ORIGIN;
+      const decOrigin: readonly [number, number, number] = rebased
+        ? [d[0] + chunkOrigin[0] - placedOrigin[0], d[1] + chunkOrigin[1] - placedOrigin[1], d[2] + chunkOrigin[2] - placedOrigin[2]] : d;
+      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, decOrigin, rebased ? ZERO_ORIGIN : placedOrigin, arena, vertBase);
       continue;
     }
+    const ox = placedOrigin[0] - chunkOrigin[0], oy = placedOrigin[1] - chunkOrigin[1], oz = placedOrigin[2] - chunkOrigin[2];
     const srcPos = mesh.positions, srcIdx = mesh.indices;
     const posCount = Math.floor(srcPos.length / 3) * 3, idxCount = Math.floor(srcIdx.length / 3) * 3;
     if (posCount === 0 || idxCount === 0) continue;
@@ -318,7 +286,7 @@ export async function packChunkBuffers(
   for (let k = 0; k < pairCount; k += 1) { pairA[k] = intern(chunk.pairsA[k]); pairB[k] = intern(chunk.pairsB[k]); origPairIdx[k] = chunk.origIdxs[k]; }
 
   const m = globalElems.length, elemSlots = new Uint32Array(m);
-  const chunkOrigin = pickChunkOrigin(catalog, globalElems);
+  const chunkOrigin = pickChunkOrigin(catalog, chunk.pairsA, chunk.pairsB, globalElems);
   const hasChunkOrigin = chunkOrigin[0] !== 0 || chunkOrigin[1] !== 0 || chunkOrigin[2] !== 0;
   let flatCount = 0;
   for (let i = 0; i < m; i += 1) if (catalog.kind[globalElems[i]] === 0) flatCount += 1;

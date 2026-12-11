@@ -85,21 +85,16 @@ export async function runClashWithWorkers(opts: {
       const broadWorker = pool.getWorker(0);
       const tBInit = performance.now();
       if (broadCatalogOwner !== broadWorker) {
-        const aabbsCopy = new Float64Array(catalog.aabbs);
-        const objIdsCopy = new Uint32Array(catalog.objectIds);
+        const aabbsCopy = new Float64Array(catalog.aabbs), objIdsCopy = new Uint32Array(catalog.objectIds);
         await broadWorker.send({ type: 'broadSetCatalog', id: 0, aabbsF64: aabbsCopy, objectIds: objIdsCopy }, [aabbsCopy.buffer, objIdsCopy.buffer]);
         broadCatalogOwner = broadWorker;
       }
-      const gACopy = new Uint32Array(groupA);
-      const gBCopy = groupB ? new Uint32Array(groupB) : undefined;
-      const broadTransfers: Transferable[] = gBCopy ? [gACopy.buffer, gBCopy.buffer] : [gACopy.buffer];
-      await broadWorker.send({ type: 'broadInit', id: 0, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 }, broadTransfers);
+      const gACopy = new Uint32Array(groupA), gBCopy = groupB ? new Uint32Array(groupB) : undefined;
+      await broadWorker.send({ type: 'broadInit', id: 0, groupA: gACopy, groupB: gBCopy, margin, maxPairs: maxPairsU32 }, gBCopy ? [gACopy.buffer, gBCopy.buffer] : [gACopy.buffer]);
       broadMs += performance.now() - tBInit;
 
-      let ruleExamined = 0, totalSeenBroad = 0, totalDoneNarrow = 0, lastProgressAt = 0;
-      let cursorDone = false, broadWorkerDeferredRecycle = false;
+      let ruleExamined = 0, totalSeenBroad = 0, totalDoneNarrow = 0, lastProgressAt = 0, cursorDone = false, broadWorkerDeferredRecycle = false;
       const ruleStride = ruleIdx * catalog.count * catalog.count;
-
       while (!cursorDone) {
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
         const tBPage = performance.now();
@@ -107,19 +102,13 @@ export async function runClashWithWorkers(opts: {
         broadMs += performance.now() - tBPage;
         if (pageRes.type !== 'broadPage') throw new Error('Unexpected broad phase response');
         cursorDone = pageRes.done;
-        const { pairs: pagePairs, accepted, dropped } = sliceBroadPageForCap(
-          pageRes.pairs, pageRes.accepted, pageRes.dropped, totalSeenBroad, ruleCap,
-        );
-        droppedPairs += dropped;
-        totalSeenBroad += accepted;
+        const { pairs: pagePairs, accepted, dropped } = sliceBroadPageForCap(pageRes.pairs, pageRes.accepted, pageRes.dropped, totalSeenBroad, ruleCap);
+        droppedPairs += dropped; totalSeenBroad += accepted;
         if (accepted === 0) continue;
 
         const tPart = performance.now();
-        const { chunks, excludedExactExamined } = await partitionPageIntoChunks(
-          catalog, pagePairs, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal,
-        );
-        partitionMs += performance.now() - tPart;
-        ruleExamined += excludedExactExamined;
+        const { chunks, excludedExactExamined } = await partitionPageIntoChunks(catalog, pagePairs, excludeVoidsAndHosts, catalog.exclusions, isSelfRule, margin, signal);
+        partitionMs += performance.now() - tPart; ruleExamined += excludedExactExamined;
         if (chunks.length === 0) continue;
         chunkTotal += chunks.length;
 

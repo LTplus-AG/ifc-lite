@@ -7,6 +7,7 @@
  * shared by the multi-worker clash and duplicate runners.
  */
 
+import { compactRow, compactStep } from '@ifc-lite/geometry/compact';
 import {
   clashMemberSet, inClashSet, inferClashSeverity, NonFiniteToleranceError,
   type Clash, type ClashDistanceKind, type ClashElementRef, type ClashRule, type ClashStatus,
@@ -17,8 +18,60 @@ import {
 } from './clash-catalog-geom';
 
 const REDUCE_SLICE_MS = 2, U32_MAX = 0xffff_ffff;
+export const CHUNK_REBASE_THRESHOLD = 1024;
+export const ZERO_ORIGIN: readonly [number, number, number] = [0, 0, 0];
 const STATUS_MAP: readonly ClashStatus[] = ['hard', 'clearance', 'touch'];
 const DIST_KIND_MAP: readonly ClashDistanceKind[] = ['mesh', 'estimate'];
+
+export function pairMidCoord(aabbs: Float64Array, a: number, b: number, axis: number): number {
+  const oa = a * 6 + axis, ob = b * 6 + axis;
+  return (Math.max(aabbs[oa], aabbs[ob]) + Math.min(aabbs[oa + 3], aabbs[ob + 3])) * 0.5;
+}
+function boxPopulated(aabbs: Float64Array, idx: number): boolean {
+  const o = idx * 6, x0 = aabbs[o], y0 = aabbs[o + 1], z0 = aabbs[o + 2], x1 = aabbs[o + 3], y1 = aabbs[o + 4], z1 = aabbs[o + 5];
+  return Number.isFinite(x0 + y0 + z0 + x1 + y1 + z1) && (x0 !== 0 || y0 !== 0 || z0 !== 0 || x1 !== 0 || y1 !== 0 || z1 !== 0);
+}
+/** Pick an f64 chunk-local rebase origin (>1 km) from pair overlap midpoints (fallback: flat/compact/instanced origins). */
+export function pickChunkOrigin(
+  catalog: ClashCatalog, pairsA: readonly number[], pairsB: readonly number[], globalElems: readonly number[],
+): readonly [number, number, number] {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const aabbs = catalog.aabbs;
+  for (let k = 0; k < pairsA.length; k += 1) {
+    const a = pairsA[k], b = pairsB[k];
+    if (!boxPopulated(aabbs, a) || !boxPopulated(aabbs, b)) continue;
+    const mx = pairMidCoord(aabbs, a, b, 0), my = pairMidCoord(aabbs, a, b, 1), mz = pairMidCoord(aabbs, a, b, 2);
+    if (mx < minX) minX = mx; if (mx > maxX) maxX = mx; if (my < minY) minY = my; if (my > maxY) maxY = my; if (mz < minZ) minZ = mz; if (mz > maxZ) maxZ = mz;
+  }
+  if (minX <= maxX) {
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+    return Math.max(Math.abs(cx), Math.abs(cy), Math.abs(cz)) >= CHUNK_REBASE_THRESHOLD ? [cx, cy, cz] : ZERO_ORIGIN;
+  }
+  let cx = 0, cy = 0, cz = 0, bestMag = 0;
+  const consider = (ox: number, oy: number, oz: number) => {
+    const mag = Math.max(Math.abs(ox), Math.abs(oy), Math.abs(oz));
+    if (Number.isFinite(mag) && mag > bestMag) { bestMag = mag; cx = ox; cy = oy; cz = oz; }
+  };
+  for (let i = 0; i < globalElems.length; i += 1) {
+    const g = globalElems[i];
+    if (catalog.kind[g] === 0) {
+      const parts = catalog.flatParts[g];
+      if (!parts) continue;
+      for (let p = 0; p < parts.length; p += 1) {
+        const { mesh, placedOrigin: o } = parts[p];
+        if (mesh.compact) {
+          const c = mesh.compact, d = c.origin ?? ZERO_ORIGIN, wOff = c.row * 3;
+          const step = c.row >= 0 && wOff + 2 < c.payload.windows.length && (c.row + 1) * 7 <= c.payload.table.length ? compactStep(compactRow(c).level) : 0;
+          consider((step > 0 ? c.payload.windows[wOff] * step : 0) - d[0] + o[0], (step > 0 ? c.payload.windows[wOff + 1] * step : 0) - d[1] + o[1], (step > 0 ? c.payload.windows[wOff + 2] * step : 0) - d[2] + o[2]);
+        } else consider(o[0], o[1], o[2]);
+      }
+    } else {
+      const slot = catalog.instSlotOfElem[g];
+      if (slot >= 0) consider(catalog.instOrigins[slot * 3], catalog.instOrigins[slot * 3 + 1], catalog.instOrigins[slot * 3 + 2]);
+    }
+  }
+  return bestMag >= CHUNK_REBASE_THRESHOLD ? [cx, cy, cz] : ZERO_ORIGIN;
+}
 
 /** Resolve exact JS rule cap and Rust u32 broad-phase cap (`U32_MAX` = uncapped in Rust, enforced in JS above `U32_MAX - 1`). */
 export function resolveRuleCap(remaining: number): { ruleCap: number; maxPairsU32: number } {

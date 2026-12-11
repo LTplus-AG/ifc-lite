@@ -23,53 +23,46 @@ import { parseArgs } from 'node:util';
 import { scanTree as scanEscapeHatches } from '../lib/ts-escape-hatches.mjs';
 import { scanTree as scanUiDrift } from '../lib/ui-drift.mjs';
 import { countLines, isExempt, LIMIT, parseAllowlist } from '../lib/module-size-ratchet.mjs';
-import {
-  parseAllowlist as parseFloatSortAllowlist,
-  runCheck as runFloatSortCheck,
-} from '../check-float-sort-comparators.mjs';
+import { parseAllowlist as parseFloatSortAllowlist, runCheck as runFloatSortCheck } from '../check-float-sort-comparators.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
-import {
-  analyzeWorkspaceGraph,
-  runKnipSummary,
-  runOxlintAndEffects,
-  scanRustProduction,
-} from './codebase-health-analyzers.mjs';
+import { analyzeWorkspaceGraph, runKnipSummary, runOxlintAndEffects, scanRustProduction } from './codebase-health-analyzers.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const TS_SEARCH_DIRS = ['packages', 'apps', 'scripts'];
-const TS_SKIP_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'pkg',
-  'build',
-  'coverage',
-  '.turbo',
-  '.next',
-  'target',
-  '.git',
-]);
+const TS_SKIP_DIRS = new Set(['node_modules', 'dist', 'pkg', 'build', 'coverage', '.turbo', '.next', 'target', '.git']);
 const TS_SOURCE_RE = /\.(ts|tsx|mts|cts|mjs|cjs)$/;
+
+function parsePorcelainZPaths(output) {
+  const dirtyPaths = new Set();
+  const entries = output.split('\0');
+  for (let i = 0; i < entries.length; i += 1) {
+    const rec = entries[i];
+    if (rec.length < 4) continue;
+    const path = rec.slice(3).replace(/\\/g, '/');
+    if (path) dirtyPaths.add(path);
+    if (rec[0] === 'R' || rec[0] === 'C' || rec[1] === 'R' || rec[1] === 'C') i += 1;
+  }
+  return dirtyPaths;
+}
+
+/** Label an allowlist/baseline source as `committed-*` only when verified clean against git HEAD. */
+export function allowlistSourceLabel(relPath, dirtyPaths, suffix) {
+  return dirtyPaths === null || dirtyPaths === undefined || dirtyPaths.has(relPath) ? `worktree-${suffix}` : `committed-${suffix}`;
+}
 
 function gitMeta(root) {
   try {
-    const commit = execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-    }).trim();
-    const status = execFileSync('git', ['status', '--porcelain'], {
-      cwd: root,
-      encoding: 'utf8',
-    }).trim();
-    return { commit, dirty: status.length > 0 };
+    const commit = execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const status = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { cwd: root, encoding: 'utf8' });
+    const dirtyPaths = parsePorcelainZPaths(status);
+    return { commit, dirty: dirtyPaths.size > 0, dirtyPaths };
   } catch {
     // swallow-ok: scorecard works outside a git checkout too
-    return { commit: 'unknown', dirty: null };
+    return { commit: 'unknown', dirty: null, dirtyPaths: null };
   }
 }
 
-function readJson(path) {
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
-}
+const readJson = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
 
 /** Strict `<budget> <path> <key>` parser mirroring `function_length_ratchet.rs` (preserves `#2` keys). */
 export function parseFunctionLengthAllowlist(text, label = 'function_length_allowlist.txt') {
@@ -169,15 +162,13 @@ function measureTsModuleSize(root) {
   };
 }
 
-function measureRustAllowlists(root) {
+function measureRustAllowlists(root, dirtyPaths) {
   const modPath = join(root, 'rust/processing/tests/module_size_allowlist.txt');
   const modMap = parseAllowlist(readFileSync(modPath, 'utf8'), modPath);
-  const fnRows = parseFunctionLengthAllowlist(
-    readFileSync(join(root, 'rust/processing/tests/function_length_allowlist.txt'), 'utf8'),
-  );
-  const posRows = parsePositionalAllowlist(
-    readFileSync(join(root, 'rust/processing/tests/positional_read_allowlist.txt'), 'utf8'),
-  );
+  const fnRel = 'rust/processing/tests/function_length_allowlist.txt';
+  const posRel = 'rust/processing/tests/positional_read_allowlist.txt';
+  const fnRows = parseFunctionLengthAllowlist(readFileSync(join(root, fnRel), 'utf8'));
+  const posRows = parsePositionalAllowlist(readFileSync(join(root, posRel), 'utf8'));
   fnRows.sort((a, b) => b.lines - a.lines || cmpAscii(a.path, b.path) || cmpAscii(a.fn, b.fn));
   posRows.sort((a, b) => b.reads - a.reads || cmpAscii(a.path, b.path));
   return {
@@ -186,13 +177,13 @@ function measureRustAllowlists(root) {
       lines: [...modMap.values()].reduce((a, b) => a + b, 0),
     },
     functionLengthBudget: {
-      source: 'committed-allowlist-budget',
+      source: allowlistSourceLabel(fnRel, dirtyPaths, 'allowlist-budget'),
       functions: fnRows.length,
       lines: fnRows.reduce((s, r) => s + r.lines, 0),
       topBudgetRows: fnRows.slice(0, 15),
     },
     positionalReadBudget: {
-      source: 'committed-allowlist-exact-gate',
+      source: allowlistSourceLabel(posRel, dirtyPaths, 'allowlist-exact-gate'),
       files: posRows.length,
       reads: posRows.reduce((s, r) => s + r.reads, 0),
       topFiles: posRows.slice(0, 15),
@@ -206,12 +197,12 @@ function sumCountedAllowlist(path) {
 }
 
 export function collectScorecard(root, { skipKnip = false } = {}) {
-  const { commit, dirty } = gitMeta(root);
+  const { commit, dirty, dirtyPaths } = gitMeta(root);
   const skipped = ['unusedLocals.live (run `node scripts/check-unused-locals.mjs` for live tsc count)', 'rustFunctionLength.live (run cargo function_length_ratchet print_current_offenders)'];
   if (skipKnip) skipped.push('knip (--skip-knip)');
 
   const tsMod = measureTsModuleSize(root);
-  const rustAllow = measureRustAllowlists(root);
+  const rustAllow = measureRustAllowlists(root, dirtyPaths);
   const rustProd = scanRustProduction(root);
 
   const escapeLive = scanEscapeHatches(root);
@@ -281,7 +272,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
     uiDrift: { live: uiDriftLive.totals, grandTotal: uiDriftGrand, baseline: uiDriftBaseline, topFiles: uiDriftTopFiles },
     unusedLocals: {
       budget: {
-        source: 'committed-baseline-json',
+        source: allowlistSourceLabel('scripts/unused-locals-baseline.json', dirtyPaths, 'baseline-json'),
         packagesMeasured: unusedEntries.length,
         packagesNonZero: unusedEntries.filter(([, n]) => n > 0).length,
         total: unusedEntries.reduce((s, [, n]) => s + n, 0),
@@ -364,7 +355,7 @@ function printHumanSummary(s) {
   );
   const wg = s.workspaceGraph;
   console.log(
-    `TS Manifest Graph:            ${wg.packageCount} pkgs, ${wg.appCount} apps, ${wg.runtimeEdges} edges, ${wg.runtimeCycles.length} cycles`,
+    `TS Manifest Graph (pkgs+apps): ${wg.packageCount} pkgs, ${wg.appCount} apps, ${wg.runtimeEdges} edges, ${wg.runtimeCycles.length} cycles (excludes examples)`,
   );
   if (s.knip.skipped) console.log('Knip Dead Code:               skipped (--skip-knip)');
   else {

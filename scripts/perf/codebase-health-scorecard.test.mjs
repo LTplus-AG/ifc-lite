@@ -4,8 +4,24 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRustExempt, parseKnipReport, parseOxlintReport, stripRustCfgTest } from './codebase-health-analyzers.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { scanTree as scanUiDrift } from '../lib/ui-drift.mjs';
 import {
+  analyzeWorkspaceGraph,
+  assertOxlintTargets,
+  countAmbiguousCfgAnyTest,
+  isRustExempt,
+  parseKnipReport,
+  parseKnipRun,
+  parseOxlintReport,
+  scanRustProduction,
+  stripRustCfgTest,
+} from './codebase-health-analyzers.mjs';
+import {
+  allowlistSourceLabel,
   formatDirtyFlag,
   parseFunctionLengthAllowlist,
   parsePositionalAllowlist,
@@ -133,4 +149,58 @@ test('parseOxlintReport fails closed on missing or incomplete JSON output', () =
     diagnostics: [],
     number_of_files: 12,
   });
+});
+
+test('Rust analyzers handle nested all(test), generic commas, cfg(any(..., test)), and dot-dirs', () => {
+  const nestedAll = '#[cfg(all(unix, all(test)))]\nfn t() { Some(1).unwrap(); }\n#[cfg(all(unix, any(test, feature = "x")))]\nfn p() { Some(2).unwrap(); }\n';
+  assert.equal((stripRustCfgTest(nestedAll).match(/\.unwrap\(/g) ?? []).length, 1);
+
+  const genericFn = '#[cfg(test)]\nfn helper<A, B>() -> Result<A, B> { Some(1).unwrap(); unreachable!() }\nfn prod() { Some(2).unwrap(); }\n';
+  const strippedFn = stripRustCfgTest(genericFn);
+  assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 1);
+  assert.doesNotMatch(strippedFn, /fn helper/);
+
+  const genericField = 'struct S { #[cfg(test)] pub f: Result<u32, u32>, pub real: u32 }\nfn p() { Some(1).unwrap(); }\n';
+  const strippedField = stripRustCfgTest(genericField);
+  assert.doesNotMatch(strippedField, /pub f:/);
+  assert.match(strippedField, /pub real: u32/);
+
+  assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(not(target_arch = "wasm32"), test))]\nfn f() {}\n'), 1);
+
+  const tmp = mkdtempSync(join(tmpdir(), 'ifc-health-'));
+  try {
+    mkdirSync(join(tmp, 'rust/core/.support'), { recursive: true });
+    mkdirSync(join(tmp, 'rust/core/.git'), { recursive: true });
+    writeFileSync(join(tmp, 'rust/core/.support/a.rs'), 'fn a() { Some(1).unwrap(); }\n');
+    writeFileSync(join(tmp, 'rust/core/.git/ignored.rs'), 'fn b() { Some(1).unwrap(); }\n');
+    const res = scanRustProduction(tmp);
+    assert.equal(res.measuredFiles, 1);
+    assert.equal(res.panicHotspots.unwrap, 1);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('workspace graph scope, oxlint target check, knip exit status, allowlist labels, and ui-drift ENOENT', () => {
+  assert.throws(() => parseKnipRun({ status: 2, stdout: '{"issues":[]}', stderr: 'plugin error' }), /fatal status 2.*plugin error/);
+  assert.equal(parseKnipRun({ status: 1, stdout: '{"issues":[]}', stderr: '' }).totalIssues, 0);
+  assert.equal(allowlistSourceLabel('a.txt', new Set(['a.txt']), 'allowlist-budget'), 'worktree-allowlist-budget');
+  assert.equal(allowlistSourceLabel('a.txt', new Set(['other.txt']), 'allowlist-budget'), 'committed-allowlist-budget');
+  assert.equal(allowlistSourceLabel('a.txt', null, 'allowlist-budget'), 'worktree-allowlist-budget');
+
+  const tmp = mkdtempSync(join(tmpdir(), 'ifc-health-ts-'));
+  try {
+    writeFileSync(join(tmp, '.oxlintrc.json'), '{}');
+    assert.throws(() => assertOxlintTargets(tmp), /oxlint target\(s\) missing/);
+    mkdirSync(join(tmp, 'packages/a'), { recursive: true });
+    writeFileSync(join(tmp, 'packages/a/package.json'), JSON.stringify({ name: '@x/a' }));
+    const g = analyzeWorkspaceGraph(tmp);
+    assert.deepEqual(g.includedRoots, ['packages', 'apps']);
+    assert.deepEqual(g.excludedRoots, ['examples']);
+
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    mkdirSync(join(tmp, 'apps/viewer/src'), { recursive: true });
+    writeFileSync(join(tmp, 'apps/viewer/src/a.tsx'), 'export const A = () => <div />;\n');
+    execFileSync('git', ['add', 'apps/viewer/src/a.tsx'], { cwd: tmp });
+    unlinkSync(join(tmp, 'apps/viewer/src/a.tsx'));
+    assert.deepEqual(scanUiDrift(tmp).files, {});
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

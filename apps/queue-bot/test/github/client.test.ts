@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { pemToPkcs8Der, signAppJwt, importAppPrivateKey } from '../../src/github/app-jwt.js';
 import { GitHubClient } from '../../src/github/client.js';
 import { BudgetExceededError, GitHubApiError, GitHubGraphQLError, GitHubTransportError, RateLimitError } from '../../src/github/errors.js';
-import { FakeGitHub, TOKEN, harness } from './fake-github.js';
+import { FakeGitHub, TOKEN, harness, type FakeResponse } from './fake-github.js';
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PKCS8_PEM = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -141,6 +141,52 @@ describe('conditional GETs', () => {
     expect(gh.requests[0].headers['if-none-match']).toBeUndefined();
     expect(gh.requests[1].headers['if-none-match']).toBe('W/"abc"');
     expect(client.stats).toMatchObject({ sent: 2, notModified: 1 });
+  });
+
+  it('restores the cached Link header on a 304 that omits it (#13196)', async () => {
+    const { gh, client } = harness();
+    const link = '<https://api.github.com/repos/acme/widgets/pulls?page=2>; rel="next", <https://api.github.com/repos/acme/widgets/pulls?page=2>; rel="last"';
+    gh.on('GET', '/repos/acme/widgets/pulls', (req): FakeResponse => {
+      if (new URL(req.url).searchParams.get('page') === '2') return { status: 200, body: [{ number: 2 }] };
+      return req.headers['if-none-match'] === 'W/"p1"'
+        ? { status: 304, headers: { etag: 'W/"p1"' } }
+        : { status: 200, body: [{ number: 1 }], headers: { etag: 'W/"p1"', link } };
+    });
+    // Same URL as paginate()'s page one (`per_page=100`), so paginate() hits this cache entry.
+    await client.get('/repos/acme/widgets/pulls', { query: { per_page: 100 } });
+    const cached = await client.get('/repos/acme/widgets/pulls', { query: { per_page: 100 } });
+    expect(cached.notModified).toBe(true);
+    expect(cached.headers.get('link')).toBe(link);
+    // paginate() gets a 304 for page one and still follows the restored `next`.
+    const before = client.stats.notModified;
+    expect(await client.paginate<{ number: number }>('/repos/acme/widgets/pulls')).toEqual([{ number: 1 }, { number: 2 }]);
+    expect(client.stats.notModified).toBe(before + 1);
+    expect(gh.requests.at(-2)?.headers['if-none-match']).toBe('W/"p1"');
+  });
+
+  it('stores a Link header a 304 carries, so a later bare 304 restores the newest one (#13196)', async () => {
+    const { gh, client } = harness();
+    const link = (n: number) => `<https://api.github.com/x?page=${n}>; rel="next"`;
+    gh.on('GET', '/x',
+      { status: 200, body: [], headers: { etag: '"e"', link: link(2) } },
+      { status: 304, headers: { etag: '"e"', link: link(3) } },
+      { status: 304, headers: { etag: '"e"' } });
+    expect((await client.get('/x')).headers.get('link')).toBe(link(2));
+    expect((await client.get('/x')).headers.get('link')).toBe(link(3));
+    const bare = await client.get('/x');
+    expect(bare.notModified).toBe(true);
+    expect(bare.headers.get('link')).toBe(link(3));
+    expect(gh.requests.map((r) => r.headers['if-none-match'])).toEqual([undefined, '"e"', '"e"']);
+  });
+
+  it('keeps a Link header the 304 itself carries', async () => {
+    const { gh, client } = harness();
+    const fresh = '<https://api.github.com/x?page=3>; rel="next"';
+    gh.on('GET', '/x',
+      { status: 200, body: [], headers: { etag: '"e"', link: '<https://api.github.com/x?page=2>; rel="next"' } },
+      { status: 304, headers: { etag: '"e"', link: fresh } });
+    await client.get('/x');
+    expect((await client.get('/x')).headers.get('link')).toBe(fresh);
   });
 
   it('bypasses the store with cache: false', async () => {

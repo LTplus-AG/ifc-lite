@@ -27,6 +27,20 @@ function groupAlphas(groups: { alpha: number; ids: Set<number> }[] | null): [num
     return groups.map((g) => [g.alpha, [...g.ids].sort((a, b) => a - b)]);
 }
 
+describe('XRayAlpha.fades (#13179)', () => {
+  it('is true only for an unselected id the overrides fade', () => {
+    const xray = new XRayAlpha({ transparencyOverrides: new Map([[1, 0.3], [2, 0.3], [3, 1]]) }, new Set([2]));
+    assert.deepEqual([1, 2, 3, 4].map(xray.fades!), [true, false, false, false]);
+    assert.equal(new XRayAlpha({ ghostExceptIds: new Set([1]) }, NONE).fades, undefined, 'an X-Ray ghost is not a user fade');
+  });
+  it('holdsFade is true for a batch holding a user-faded id', () => {
+    const xray = new XRayAlpha({ transparencyOverrides: new Map([[3, 0.3]]) }, NONE);
+    assert.equal(xray.holdsFade(batchOf(1, 2)), false);
+    assert.equal(xray.holdsFade(batchOf(2, 3)), true);
+    assert.equal(new XRayAlpha({}, NONE).holdsFade(batchOf(3)), false, 'no overrides, no fade');
+  });
+});
+
 describe('XRayAlpha resolves alpha per entity', () => {
     it('fades the named entity and leaves its colour batchmates alone (#4129)', () => {
         const xray = new XRayAlpha({ transparencyOverrides: new Map([[1, 0.18]]) }, NONE);
@@ -209,6 +223,16 @@ describe('XRayEpochTracker invalidates the sub-batch cache by CONTENT', () => {
         const overrides = () => new Map([[1, 0.18], [2, 0.18]]);
         const v = t.update({ transparencyOverrides: overrides() }, new Set([1]));
         assert.notStrictEqual(t.update({ transparencyOverrides: overrides() }, new Set()), v);
+    });
+
+    it('with overrides only, bumps for a selection change that touches an overridden id and no other (#13179)', () => {
+        // A per-element opacity can stay on all session; a click on an untouched
+        // element must not rebuild every partial sub-batch.
+        const t = tracker();
+        const overrides = () => new Map([[1, 0.3]]);
+        const v = t.update({ transparencyOverrides: overrides() }, new Set([5]), 1);
+        assert.strictEqual(t.update({ transparencyOverrides: overrides() }, new Set([6]), 2), v);
+        assert.notStrictEqual(t.update({ transparencyOverrides: overrides() }, new Set([1]), 3), v);
     });
 
     it('does NOT bump when selection changes while X-Ray is off', () => {

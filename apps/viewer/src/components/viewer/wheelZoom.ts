@@ -23,7 +23,7 @@
  * still responsive enough that a flick of the wheel visibly moves.
  */
 
-import { cameraPoseKey, SURFACE_PICK_IDLE_MS, type SurfacePoint, type SurfaceZoomCamera, type ZoomSurfacePicker } from './zoomSurface.js';
+import { cameraPoseKey, isPointInFrontOfCamera, SURFACE_PICK_IDLE_MS, type SurfacePoint, type SurfaceZoomCamera, type ZoomSurfacePicker } from './zoomSurface.js';
 import { WHEEL_NOTCH_MIN_PX, wheelDeltaPx, wheelZoomScale } from '@/lib/navigation/wheel-input.js';
 import { createWheelZoomSmoother, MAX_STEP_PX, type WheelZoomAnchor } from '@/lib/navigation/wheel-zoom-smoother.js';
 
@@ -186,6 +186,7 @@ function gestureSurface(opts: WheelZoomStepOptions, mouseX: number, mouseY: numb
   const now = Date.now();
   const g = surfaceGestures.get(opts.canvas);
   if (g && now - g.at < SURFACE_PICK_IDLE_MS && g.pose === cameraPoseKey(opts.camera)
+    && (!g.point || isPointInFrontOfCamera(opts.camera, g.point))
     && Math.abs(g.x - mouseX) <= SURFACE_GESTURE_SLOP_PX && Math.abs(g.y - mouseY) <= SURFACE_GESTURE_SLOP_PX) {
     g.at = now;
     // A depth-probe pick (#8769) is cheap and sharpens as the camera nears, so

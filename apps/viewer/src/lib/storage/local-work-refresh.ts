@@ -7,7 +7,7 @@ import { snapshotSettings } from '@/store/slices/clashSlice';
 import { deriveGroups } from '@/store/slices/clash-result-projection';
 import { buildInitialPresets, loadExclusions, loadReviews, loadSettings } from '../clash/persistence.js';
 import { EXCLUSIONS_KEY, PRESETS_KEY, REVIEWS_KEY, SCHEMA_VERSION, SETTINGS_KEY, encodeStoredReviews } from '../clash/persistence-codecs.js';
-import { DEFINITION_LIBRARY_KEY, encodeDefinitionLibrary } from '../validation/definition-library.js';
+import { DEFINITION_LIBRARY_KEY, encodeDefinitionLibrary } from '../validation/definition-library-core.js';
 import { encodeManualLibrary, loadManualLibrary, MANUAL_LIBRARY_KEY } from '../validation/manual/persistence.js';
 import { manualLibraryProjection } from '../validation/manual/library.js';
 import { optionalLocalStorage } from './unreadable-entry.js';

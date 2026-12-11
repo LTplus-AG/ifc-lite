@@ -1,0 +1,12 @@
+diff --git a/packages/ifcx/src/param/evaluate-occurrences.ts b/packages/ifcx/src/param/evaluate-occurrences.ts
+--- a/packages/ifcx/src/param/evaluate-occurrences.ts
++++ b/packages/ifcx/src/param/evaluate-occurrences.ts
+@@ -158,7 +158,7 @@
+     for (const [name, child] of node.children) {
+       if (typeof digestByChild?.[name] === 'string' && child.attributes.has(BAKED)) replaced.add(name);
+     }
+-    if (replaced.size === 0) maskedEdges.set(node, replaced);
++    if (replaced.size > 0) maskedEdges.set(node, replaced);
+     for (const mesh of result.meshes) meshes.push(mesh);
+   }
+   return { meshes, maskedEdges };

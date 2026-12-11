@@ -30,6 +30,7 @@ import type { TranslationKey } from '@/i18n';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { createLazyExportDialog } from './lazy-export-dialog';
+import { RenderVideoExportCommand } from '../RenderVideoExportCommand';
 
 const CesiumIonExportDialog = createLazyExportDialog(() => import('../CesiumIonExportDialog').then((m) => ({ default: m.CesiumIonExportDialog })));
 const ExportDialog = createLazyExportDialog(() => import('../ExportDialog').then((m) => ({ default: m.ExportDialog })));
@@ -315,6 +316,19 @@ export const EXPORT_COMMANDS = [
     labelKey: 'exportCommands.renderStill.label',
     menuLabelKey: 'exportCommands.renderStill.menuLabel',
     tooltipKey: 'exportCommands.renderStill.tooltip',
+    requires: 'model',
+    feature: 'view.render',
+    group: 4,
+    emphasis: 'small',
+  },
+  {
+    // A path-traced video of the saved presentation views (#12438).
+    id: 'render-video',
+    kind: 'dialog',
+    Dialog: RenderVideoExportCommand,
+    labelKey: 'exportCommands.renderVideo.label',
+    menuLabelKey: 'exportCommands.renderVideo.menuLabel',
+    tooltipKey: 'exportCommands.renderVideo.tooltip',
     requires: 'model',
     feature: 'view.render',
     group: 4,

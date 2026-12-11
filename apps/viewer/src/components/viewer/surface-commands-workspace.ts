@@ -166,9 +166,9 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     run: () => { openSettings(); },
   },
   {
-    id: 'learn:hub', labelKey: 'commandPalette.learn.hub.label',
+    id: 'learn:hub', labelKey: 'commandPalette.learn.hub.label', ribbonLabelKey: 'ribbon.file.guidedTours',
     keywords: 'tour walkthrough learn tutorials help getting started onboarding sample demo project layer stack', detailKey: 'commandPalette.paths.learn', keywordsKey: 'commandPalette.paths.learn',
-    category: 'Learn', icon: GraduationCap, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Learn', icon: GraduationCap, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'learn' } })); },
   },
 ] as const satisfies readonly SurfaceCommandDefinition[];

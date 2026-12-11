@@ -49,9 +49,20 @@ export function hideSelectionFromStore(): boolean {
  * selection alone.
  */
 export function hideFromContextMenuFromStore(globalId: number): void {
-  if (selectedGlobalIdsFromStore().includes(globalId)) {
+  if (contextTargetsFromStore(globalId).isSelection) {
     hideSelectionFromStore();
     return;
   }
   useViewerStore.getState().hideEntity(globalId);
+}
+
+/**
+ * What a context-menu action on `globalId` applies to, by the rule above: the
+ * whole selection when it was right-clicked inside it, else just that entity.
+ * No `globalId` (a ribbon or palette action) means the selection.
+ */
+export function contextTargetsFromStore(globalId?: number | null): { ids: number[]; isSelection: boolean } {
+  const selected = selectedGlobalIdsFromStore();
+  if (globalId == null || selected.includes(globalId)) return { ids: selected, isSelection: true };
+  return { ids: [globalId], isSelection: false };
 }

@@ -3,27 +3,70 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon · Elements tab — selection actions and class visibility.
+ * Ribbon · Elements tab — selection-first workflow (Isolate, Hide, Frame,
+ * Show all, Transparent, Opacity, Reset transparency, Copy GlobalId, Entity
+ * actions) plus Visibility & Tree view (Class filter, Tree view ▾ 6-mode menu,
+ * Search & filter, Reset colors).
  */
 
 import { useCallback, useContext } from 'react';
-import { ClassVisibility, CopyGuid, ElementTooltips, EntityActions, FocusSelected, HideSelected, IsolateSelected, Search, Select, DisplayAll, Spatial, Class, Type, Material, Group, Layer } from '@/icons';
-import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  ClassVisibility,
+  CopyGuid,
+  EntityActions,
+  FocusSelected,
+  HideSelected,
+  IsolateSelected,
+  Search,
+  DisplayAll,
+  Spatial,
+  Class,
+  Type,
+  Material,
+  Group,
+  Layer,
+} from '@/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { ELEMENT_OPACITY_PERCENTS } from '@/store/elementOpacity';
 import { openSelectedEntityActions, selectedEntityActionTarget } from '../../selected-entity-actions';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type HierarchyMode } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useCopyGlobalId } from '../../properties/useCopyValue';
 import { BimReactContext } from '@/sdk/bim-context';
 import { ViewerRuntimeActivationContext } from '@/sdk/extension-host-context';
 import { toast } from '@/components/ui/toast';
-import { surfaceCommand } from '../../surface-command-registry';
+import { surfaceCommand, type SurfaceCommandId } from '../../surface-command-registry';
+import { runSurfaceCommand } from '../../surface-command-run';
+import { isSurfaceCommandAvailable } from '../../surface-command-features';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
 import {
   RibbonGroup,
   RibbonGroupDivider,
   RibbonSmallStack,
+  RibbonContentLargeButton,
 } from '../primitives';
 import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
+
+const TREE_VIEW_COMMANDS: ReadonlyArray<{
+  mode: HierarchyMode;
+  commandId: Extract<SurfaceCommandId,
+    'elements:spatial' | 'elements:class' | 'elements:type' | 'elements:materials' | 'elements:groups' | 'elements:presentation-layers'>;
+  Icon: React.ElementType;
+}> = [
+  { mode: 'spatial', commandId: 'elements:spatial', Icon: Spatial },
+  { mode: 'type', commandId: 'elements:class', Icon: Class },
+  { mode: 'ifc-type', commandId: 'elements:type', Icon: Type },
+  { mode: 'material', commandId: 'elements:materials', Icon: Material },
+  { mode: 'groups', commandId: 'elements:groups', Icon: Group },
+  { mode: 'presentation-layers', commandId: 'elements:presentation-layers', Icon: Layer },
+];
 
 export function ElementsTab() {
   const { t } = useTranslation();
@@ -36,56 +79,31 @@ export function ElementsTab() {
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
   const selectedEntityId = useViewerStore((state) => state.selectedEntityId);
   const selectedEntityIds = useViewerStore((state) => state.selectedEntityIds);
-  const hoverTooltipsEnabled = useViewerStore((state) => state.hoverTooltipsEnabled);
-  const hoverHighlightEnabled = useViewerStore((state) => state.hoverHighlightEnabled);
   const mergeLayers = useViewerStore((state) => state.mergeLayers);
   const hierarchyMode = useViewerStore((state) => state.hierarchyMode);
   const { visible: visibleClassCount } = useVisibleClassCount();
 
-  // Selection size uses the multi-select set when present; falls back to
-  // the single legacy `selectedEntityId` so the count still reads "1"
-  // for the click-to-pick flow that hasn't migrated.
   const selectionCount = selectedEntityIds.size > 0
     ? selectedEntityIds.size
     : (selectedEntityId !== null ? 1 : 0);
   const hasSelection = selectionCount > 0;
   const hasEntityActionTarget = useViewerStore((state) => selectedEntityActionTarget(state) !== null);
+  const hasTransparency = useViewerStore((state) => state.elementOpacity.size > 0);
+  const visibleTreeCommands = TREE_VIEW_COMMANDS
+    .map((item) => ({ ...item, command: surfaceCommand(item.commandId, 'ribbon') }))
+    .filter(({ command }) => isSurfaceCommandAvailable(command));
+  const activeTreeItem = visibleTreeCommands.find((item) => item.mode === hierarchyMode) ?? visibleTreeCommands[0];
+  const visibleOpacityCommands = ELEMENT_OPACITY_PERCENTS
+    .map((percent) => ({ percent, command: surfaceCommand(`vis:opacity-${percent}`, 'ribbon') }))
+    .filter(({ command }) => isSurfaceCommandAvailable(command));
 
   const handleCopyGuid = useCallback(() => {
     if (selectedEntityId === null) return;
-
     copyGlobalId(selectedEntityId);
   }, [selectedEntityId, copyGlobalId]);
 
   return (
     <>
-      {/* Selection actions stay put (no appearing/disappearing chrome —
-          the ribbon's fixed geography is the point) and read their
-          availability from the disabled state. The group label carries
-          the live count so scene state is visible at a glance. */}
-      <RibbonGroup label={t('ribbon.elements.elementsGroup')}>
-        <RibbonCommandLargeButton
-          commandId="elements:search"
-          icon={Search}
-        />
-        <RibbonCommandLargeButton
-          commandId="vis:show"
-          icon={DisplayAll}
-        />
-        <RibbonCommandLargeButton
-          commandId="pref:tooltips"
-          icon={ElementTooltips}
-          active={hoverTooltipsEnabled}
-        />
-        <RibbonCommandLargeButton
-          commandId="pref:hover-outline"
-          icon={Select}
-          active={hoverHighlightEnabled}
-        />
-      </RibbonGroup>
-
-      <RibbonGroupDivider />
-
       <RibbonGroup label={hasSelection ? t('ribbon.elements.selectionGroupCount', { count: selectionCount }) : t('ribbon.elements.selectionGroup')}>
         <RibbonCommandLargeButton
           commandId="vis:isolate"
@@ -97,12 +115,41 @@ export function ElementsTab() {
           icon={HideSelected}
           disabled={!hasSelection}
         />
+        <RibbonCommandLargeButton
+          commandId="view:frame"
+          icon={FocusSelected}
+          disabled={!hasSelection}
+        />
+        <RibbonCommandLargeButton
+          commandId="vis:show"
+          icon={DisplayAll}
+        />
+        <RibbonCommandLargeButton
+          commandId="vis:transparent"
+          disabled={!hasSelection}
+        />
         <RibbonSmallStack>
-          <RibbonCommandSmallButton
-            commandId="view:frame"
-            icon={FocusSelected}
-            disabled={!hasSelection}
-          />
+          {visibleOpacityCommands.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {visibleOpacityCommands.map(({ percent, command }) => (
+                  <DropdownMenuItem
+                    key={percent}
+                    data-command-id={command.id}
+                    onSelect={() => runSurfaceCommand(command, { surface: 'ribbon' })}
+                  >
+                    {t('entityContextMenu.opacityLevel', { percent })}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
+        </RibbonSmallStack>
+        <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="context:copy-global-id"
             icon={CopyGuid}
@@ -125,40 +172,6 @@ export function ElementsTab() {
 
       <RibbonGroupDivider />
 
-      <RibbonGroup label={t('ribbon.elements.hierarchyGroup')}>
-        <RibbonCommandLargeButton
-          commandId="elements:spatial"
-          icon={Spatial}
-          active={hierarchyMode === 'spatial'}
-        />
-        <RibbonCommandLargeButton
-          commandId="elements:class"
-          icon={Class}
-          active={hierarchyMode === 'type'}
-        />
-        <RibbonCommandLargeButton
-          commandId="elements:type"
-          icon={Type}
-          active={hierarchyMode === 'ifc-type'}
-        />
-        <RibbonCommandLargeButton
-          commandId="elements:materials"
-          icon={Material}
-          active={hierarchyMode === 'material'}
-        />
-        <RibbonCommandLargeButton
-          commandId="elements:groups"
-          icon={Group}
-          active={hierarchyMode === 'groups'}
-        />
-        <RibbonCommandLargeButton
-          commandId="elements:presentation-layers"
-          icon={Layer}
-          active={hierarchyMode === 'presentation-layers'}
-        />
-      </RibbonGroup>
-      <RibbonGroupDivider />
-
       <RibbonGroup label={t('ribbon.elements.visibilityGroup')}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -171,16 +184,50 @@ export function ElementsTab() {
                 ? t('ribbon.elements.filterMergedTooltip', { count: visibleClassCount })
                 : t('ribbon.elements.filterTooltip', { count: visibleClassCount })}
               badge={mergeLayers ? (
-                // Tiny accent dot announcing that a non-default load
-                // setting is active. Decorative — semantics live on the
-                // button's tooltip.
                 <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary ring-1 ring-background" />
               ) : undefined}
             />
           </DropdownMenuTrigger>
           <ClassVisibilityMenuContent align="start" />
         </DropdownMenu>
+
+        {visibleTreeCommands.length > 0 && activeTreeItem && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RibbonContentLargeButton
+                icon={activeTreeItem.Icon}
+                contentLabel={t('ribbon.elements.treeView')}
+                contentSource="registered"
+                contentId="elements:tree-view"
+                aria-label={t('ribbon.elements.treeView')}
+                tooltip={t('ribbon.elements.treeViewTooltip')}
+                hasMenu
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuRadioGroup value={hierarchyMode}>
+                {visibleTreeCommands.map(({ mode, commandId, Icon, command }) => (
+                  <DropdownMenuRadioItem
+                    key={commandId}
+                    value={mode}
+                    data-command-id={commandId}
+                    onSelect={() => runSurfaceCommand(command, { surface: 'ribbon' })}
+                    className="gap-2 text-xs"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>{t(command.ribbonLabelKey ?? command.labelKey)}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+
         <RibbonSmallStack>
+          <RibbonCommandSmallButton
+            commandId="elements:search"
+            icon={Search}
+          />
           {[toggleCollection, resetColors].map((command) => (
             <RibbonCommandSmallButton
               key={command.id}

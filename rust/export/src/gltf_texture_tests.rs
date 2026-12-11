@@ -215,7 +215,7 @@ fn issue_7955_j5_incomplete_appearance_is_refused_not_exported_as_solid_colour()
         let mut result = meshes(&bytes);
         let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
         corrupt(mesh);
-        let err = try_export_glb_from_result(result, &textured_opts()).map(drop).unwrap_err();
+        let err = try_export_glb_from_result(result, &textured_opts(), &[]).map(drop).unwrap_err();
         assert_eq!(err.code(), "INCOMPLETE_APPEARANCE", "{what}: {err}");
     }
 }
@@ -227,14 +227,14 @@ fn issue_7955_j5_absolute_image_reference_is_refused_not_exported_as_a_scheme() 
         let mut result = meshes(&bytes);
         let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
         mesh.texture.as_mut().unwrap().url = Some(url.into());
-        let err = try_export_glb_from_result(result, &textured_opts()).map(drop).unwrap_err();
+        let err = try_export_glb_from_result(result, &textured_opts(), &[]).map(drop).unwrap_err();
         assert_eq!(err.code(), "INCOMPLETE_APPEARANCE", "{url}: {err}");
     }
     // A Windows-relative reference is still exported, as a relative URI.
     let mut result = meshes(&bytes);
     let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
     mesh.texture.as_mut().unwrap().url = Some("textures\\x 1.png".into());
-    let (json, _) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+    let (json, _) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
     assert_eq!(json["images"][0]["uri"], "textures/x%201.png");
 }
 
@@ -248,7 +248,7 @@ fn issue_7955_j5_translucent_tint_scales_the_mask_cutoff_to_the_viewer_discard()
     for mesh in result.meshes.iter_mut().filter(|m| m.texture.is_some()) {
         mesh.color[3] = 0.5;
     }
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
     let primitives = textured_primitives(&json, &bin);
     assert!(!primitives.is_empty());
     for (_, _, _, material, _) in primitives {
@@ -268,7 +268,7 @@ fn issue_7955_j5_a_tint_the_viewer_hides_is_hidden_in_gltf_too() {
         for mesh in result.meshes.iter_mut().filter(|m| m.texture.is_some()) {
             mesh.color[3] = alpha;
         }
-        let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+        let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
         let primitives = textured_primitives(&json, &bin);
         assert!(!primitives.is_empty());
         for (_, _, _, material, _) in primitives {
@@ -292,7 +292,7 @@ fn issue_7955_j5_tints_either_side_of_the_hide_threshold_never_share_a_material(
     let textured = result.meshes.iter().position(|m| m.texture.is_some()).unwrap();
     result.meshes[textured].color[3] = 0.014;
     result.meshes.push(second);
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
     let mut cutoffs: Vec<f64> = textured_primitives(&json, &bin)
         .into_iter()
         .map(|(_, _, _, material, _)| material["alphaCutoff"].as_f64().unwrap())
@@ -353,7 +353,7 @@ fn issue_7955_j5_review3_two_texture_glb_keeps_png_views_separate() {
     second.texture.as_mut().unwrap().width = 1;
     second.texture.as_mut().unwrap().height = 1;
     result.meshes = vec![first, second];
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
     let images = json["images"].as_array().unwrap();
     assert_eq!(images.len(), 2);
     for (image, rgba) in images.iter().zip([first_rgba, vec![5, 7, 11, 255]]) {
@@ -372,7 +372,7 @@ fn issue_7955_j5_review3_decoded_pixels_take_precedence_over_relative_url() {
     let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
     let expected = mesh.texture.as_ref().unwrap().clone();
     mesh.texture.as_mut().unwrap().url = Some("textures/unused.png".into());
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts()).unwrap().0);
+    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
     let image = &json["images"][0];
     assert!(image.get("uri").is_none());
     let (rgba, width, height) = decode_embedded_png(&json, &bin, image);

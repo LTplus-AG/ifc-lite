@@ -29,548 +29,51 @@ const _: () = assert!(
     "ifc-lite-export assumes a little-endian target (GLB is LE; cast_slice byte reinterpretation)",
 );
 
-use crate::color_space::{material_key as color_key, srgba_to_linear};
 use crate::error::ExportError;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_geometry::{
     collate_refs_in_basis, InstanceMeshRef, InstanceMeta, InstanceTemplate, Matrix4,
 };
 use ifc_lite_processing::{
-    build_entity_index_parallel, process, MeshCoordinateSpace, MeshData, MeshFrame, OnBatch,
-    ProcessingRequest, ProcessingResult, TessellationQuality,
+    build_entity_index_parallel, process, MeshCoordinateSpace, MeshFrame, OnBatch, ProcessingRequest, ProcessingResult,
 };
-use serde::Serialize;
-use serde_json::{json, Value};
+#[cfg(test)]
+use ifc_lite_processing::MeshData;
+#[cfg(all(test, feature = "gltf-textures"))]
+use ifc_lite_processing::TessellationQuality;
+#[cfg(test)]
+use serde_json::Value;
 
 // Split-out submodules (kept child modules so they can reach this module's private
 // assembler internals via `super`; the code moved verbatim, so output is unchanged).
 mod element_nodes;
 mod from_meshes;
 mod matrix;
+mod finish;
+use finish::{with_finishes, CollectFinishes, OnFinishedBatch, SparseFinishes};
+use crate::material_key::MaterialKey;
+use ifc_lite_processing::style::SpecularMaterial;
+
+mod material;
+mod options;
+mod schema;
 mod texture;
+use material::{attach_texture, geom_color_key, make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
+#[cfg(test)]
+use options::mesh_visible;
+pub use options::{GltfOptions, GltfStats};
+use options::VisibilityFilter;
+use schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Gltf, Material, Mesh, Node, Primitive};
 use element_nodes::SceneNodes;
-use texture::{GltfTextures, TextureInfo, TextureTable, ViewTexture};
+use texture::{GltfTextures, TextureTable, ViewTexture};
 
 // The infallible assembler is crate-private (#7675); only its tests name it.
 #[cfg(test)]
 use from_meshes::export_glb_from_meshes;
-pub use from_meshes::try_export_glb_from_meshes;
+pub use from_meshes::{try_export_glb_from_meshes, try_export_glb_from_meshes_with_finishes};
 use matrix::{
     affine_inverse, compose_world_meta, occurrence_node_matrix, occurrence_node_matrix_composed,
 };
-
-/// Options for glTF/GLB export.
-///
-/// ```
-/// # use ifc_lite_export::{GltfOptions, TessellationQuality};
-/// let opts = GltfOptions::default().with_tessellation_quality(TessellationQuality::Low);
-/// ```
-///
-/// `#[non_exhaustive]` plus builders, for the reason [`ModelOptions`] gives:
-/// this will grow, and `non_exhaustive` forbids EVERY struct expression from
-/// outside this crate, `..Default::default()` included. Builders are the shape
-/// that keeps an external caller compiling when a field is added. The fields
-/// stay public, so reading one or assigning to one still works.
-///
-/// [`ModelOptions`]: crate::ModelOptions
-#[non_exhaustive]
-pub struct GltfOptions {
-    /// Attach `asset.extras` (counts) and per-node `extras.expressId`.
-    pub include_metadata: bool,
-    /// Restrict to these express ids (isolation allowlist). `None` ⇒ no filter,
-    /// every mesh is a candidate; `Some(empty)` ⇒ the filter is ACTIVE and
-    /// matched nothing, so every mesh is excluded. Do not collapse the two —
-    /// an active isolation that matches zero elements must export nothing, not
-    /// silently fall back to the whole model (matches the null-vs-empty
-    /// convention already used by `packages/export/src/reference-collector.ts`
-    /// and `packages/renderer/src/entity-visibility.ts` on the TS side).
-    pub isolated: Option<Vec<u32>>,
-    /// Exclude these express ids (hidden in the viewer).
-    pub hidden: Vec<u32>,
-    /// Exclude meshes whose IFC type is in this set (class-level visibility toggle).
-    pub hidden_types: Vec<String>,
-    /// Emit standard (lit) PBR materials so external viewers shade the model from
-    /// its normals. When `false`, materials are tagged `KHR_materials_unlit` and
-    /// render flat with just the apparent base colour (the historical behaviour,
-    /// kept for colour-accurate exports). Default `true`. (#1321)
-    pub lit: bool,
-    /// Make every material self-illuminating by setting `emissiveFactor` to its
-    /// base colour. Targets renderers with no ambient/IBL and a single hard sun —
-    /// notably **Google Earth**, which ignores `KHR_materials_unlit` and lit the
-    /// model so dark that shadow-side faces went black (#1427). `emissiveFactor`
-    /// is core glTF 2.0 (not an extension), so every compliant renderer honours
-    /// it; the base colour is kept too, so a viewer that ignores emissive is no
-    /// worse than today (never blacker than the lit result). Default `false`.
-    pub emissive: bool,
-    /// Per-model id stamped into every node's `extras.modelId` (federation: lets a
-    /// host distinguish elements from different models that share express-id space).
-    /// `None` ⇒ single model, no `modelId` emitted. Requires `include_metadata`.
-    pub model_id: Option<String>,
-    /// Quantize geometry with `KHR_mesh_quantization`: 16-bit SHORT positions +
-    /// normals per-mesh over each mesh's own bbox, with the dequant on a node transform.
-    /// ~2x smaller, precision-safe (sub-2 mm per-mesh on the measured corpus). Default
-    /// `false` — the unquantized f32 output is byte-identical to before. three.js
-    /// `GLTFLoader` decodes it natively, but a loader without the extension cannot open
-    /// the file (it is `extensionsRequired`), so only enable when the consumer supports it.
-    pub quantize: bool,
-    /// Tessellation density. `Medium` is the golden-output identity; coarser
-    /// levels trade curve fidelity for vertex count on tube-heavy models.
-    pub tessellation_quality: TessellationQuality,
-    /// Opt into material-layer wall slicing; default false.
-    pub layer_slicing: bool,
-    /// Bytes the bounded single-GLB assembler may spend keeping the distinct
-    /// shapes of its first pass, so the second pass writes them from memory
-    /// instead of meshing the model again. Past the budget it keeps nothing and
-    /// meshes twice. The output is identical either way, and peak memory adds
-    /// up to about the budget to the output. Default `0`: never keep, so the bounded
-    /// assembler's peak stays the output plus one batch.
-    pub single_pass_budget_bytes: u64,
-    /// Export IFC surface textures (#7955 J5): `TEXCOORD_0` from the canonical
-    /// UVs plus `images`/`samplers`/`textures`, with the style colour kept as
-    /// `baseColorFactor` and `MASK` at the viewer's 0.004 texel-alpha discard
-    /// (hidden, as in the viewer, when the tint alpha is at most 0.01). A
-    /// decoded texture is embedded as a PNG bufferView in the binary chunk; an
-    /// `IfcImageTexture` keeps its `URLReference` as a relative `uri` (an
-    /// absolute, scheme or `..`-escaping reference is refused). Textured
-    /// meshes are never deduped or instanced. Default `false`: output is
-    /// byte-identical to an export without the option. Supported by the
-    /// in-memory GLB assembler only: combined with `quantize`, or on an input
-    /// that routes to the bounded or multi-buffer assemblers, or in a build
-    /// without the `gltf-textures` Cargo feature, the export is refused with
-    /// [`ExportError::UnsupportedOption`] rather than silently dropping it.
-    pub textures: bool,
-    /// Group each element's part nodes under one node per IFC element, named
-    /// by its `GlobalId` (#9011), so a tool that identifies objects by node
-    /// name can map a picked or loaded object back to its element. Each element
-    /// node sits directly under the scene and carries a copy of the scene
-    /// root's translation and site rotation (f64 translation, unit quaternion),
-    /// so every part keeps its exact world pose; geometry, accessors, materials
-    /// and the binary chunk are unchanged. An element without a usable
-    /// `GlobalId` keeps its own node, unnamed. Applies to every from-bytes
-    /// assembler (in-memory GLB, bounded GLB, multi-buffer glTF). Default
-    /// `false`: one unnamed root over every part, byte-identical to before.
-    pub name_by_global_id: bool,
-}
-
-impl Default for GltfOptions {
-    fn default() -> Self {
-        Self {
-            include_metadata: false,
-            isolated: None,
-            hidden: Vec::new(),
-            hidden_types: Vec::new(),
-            lit: true,
-            emissive: false,
-            model_id: None,
-            quantize: false,
-            tessellation_quality: TessellationQuality::Medium,
-            layer_slicing: false,
-            single_pass_budget_bytes: 0,
-            textures: false,
-            name_by_global_id: false,
-        }
-    }
-}
-
-impl GltfOptions {
-    /// Opt into the native material-layer wall slicing path.
-    #[must_use]
-    pub fn with_layer_slicing(mut self, on: bool) -> Self {
-        self.layer_slicing = on;
-        self
-    }
-
-    /// See [`GltfOptions::single_pass_budget_bytes`].
-    #[must_use]
-    pub fn with_single_pass_budget_bytes(mut self, bytes: u64) -> Self {
-        self.single_pass_budget_bytes = bytes;
-        self
-    }
-
-    /// See [`GltfOptions::include_metadata`].
-    #[must_use]
-    pub fn with_include_metadata(mut self, yes: bool) -> Self {
-        self.include_metadata = yes;
-        self
-    }
-
-    /// See [`GltfOptions::isolated`]. `None` ⇒ no filter; `Some(ids)` (empty or
-    /// not) ⇒ an active allowlist — pass `Some(vec![])` deliberately to export
-    /// nothing, never as a stand-in for "no filter".
-    #[must_use]
-    pub fn with_isolated(mut self, ids: Option<Vec<u32>>) -> Self {
-        self.isolated = ids;
-        self
-    }
-
-    /// See [`GltfOptions::hidden`].
-    #[must_use]
-    pub fn with_hidden(mut self, ids: Vec<u32>) -> Self {
-        self.hidden = ids;
-        self
-    }
-
-    /// See [`GltfOptions::hidden_types`].
-    #[must_use]
-    pub fn with_hidden_types(mut self, types: Vec<String>) -> Self {
-        self.hidden_types = types;
-        self
-    }
-
-    /// See [`GltfOptions::lit`].
-    #[must_use]
-    pub fn with_lit(mut self, yes: bool) -> Self {
-        self.lit = yes;
-        self
-    }
-
-    /// See [`GltfOptions::emissive`].
-    #[must_use]
-    pub fn with_emissive(mut self, yes: bool) -> Self {
-        self.emissive = yes;
-        self
-    }
-
-    /// See [`GltfOptions::model_id`].
-    #[must_use]
-    pub fn with_model_id(mut self, id: Option<String>) -> Self {
-        self.model_id = id;
-        self
-    }
-
-    /// See [`GltfOptions::quantize`].
-    #[must_use]
-    pub fn with_quantize(mut self, yes: bool) -> Self {
-        self.quantize = yes;
-        self
-    }
-
-    /// See [`GltfOptions::tessellation_quality`].
-    #[must_use]
-    pub fn with_tessellation_quality(mut self, quality: TessellationQuality) -> Self {
-        self.tessellation_quality = quality;
-        self
-    }
-
-    /// See [`GltfOptions::textures`].
-    #[must_use]
-    pub fn with_textures(mut self, yes: bool) -> Self {
-        self.textures = yes;
-        self
-    }
-
-    /// See [`GltfOptions::name_by_global_id`].
-    #[must_use]
-    pub fn with_name_by_global_id(mut self, yes: bool) -> Self {
-        self.name_by_global_id = yes;
-        self
-    }
-
-    /// The assemblers other than the in-memory GLB one cannot carry textures.
-    fn refuse_textures(&self, assembler: &'static str) -> Result<(), ExportError> {
-        match self.textures {
-            true => Err(ExportError::UnsupportedOption { option: "textures", detail: assembler }),
-            false => Ok(()),
-        }
-    }
-}
-
-/// Coverage stats for a GLB export.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GltfStats {
-    pub meshes: usize,
-    pub vertices: usize,
-    pub triangles: usize,
-    pub materials: usize,
-    /// Rep-identity groups that were instanced WITHOUT the #3666 reconstruction
-    /// check: the shared template's geometry is substituted at each occurrence's
-    /// pose on the strength of the identity hash alone, which a merged
-    /// multi-model file has been measured to collide (the occurrence still
-    /// renders, up to 2m from where it belongs).
-    ///
-    /// Always 0 from the in-memory assembler, which verifies every exact-tier
-    /// pairing. Non-zero only from [`try_export_glb_streaming_bounded`], which holds
-    /// a PLAN and not geometry (`retain_emitted_meshes: false` is the whole
-    /// reason it bounds memory), so it has no occurrence vertices to compare and
-    /// cannot run the check as written. That gap was a comment inside the
-    /// bounded assembler and invisible to its callers; this is it at the seam,
-    /// where a caller choosing between the two paths can read it.
-    pub unverified_instance_groups: usize,
-}
-
-// ── glTF 2.0 JSON schema (subset) ──────────────────────────────────────────
-
-#[derive(Serialize)]
-struct Gltf {
-    asset: Asset,
-    scene: u32,
-    scenes: Vec<Scene>,
-    nodes: Vec<Node>,
-    meshes: Vec<Mesh>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    materials: Option<Vec<Material>>,
-    accessors: Vec<Accessor>,
-    #[serde(rename = "bufferViews")]
-    buffer_views: Vec<BufferView>,
-    buffers: Vec<Buffer>,
-    #[serde(rename = "extensionsUsed", skip_serializing_if = "Option::is_none")]
-    extensions_used: Option<Vec<&'static str>>,
-    #[serde(rename = "extensionsRequired", skip_serializing_if = "Option::is_none")]
-    extensions_required: Option<Vec<&'static str>>,
-    /// Opt-in texture arrays (#7955 J5); empty, and so absent, by default.
-    #[serde(flatten)]
-    textures: GltfTextures,
-}
-
-#[derive(Serialize)]
-struct Asset {
-    version: &'static str,
-    generator: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extras: Option<Value>,
-}
-
-#[derive(Serialize)]
-struct Scene {
-    nodes: Vec<u32>,
-}
-
-#[derive(Serialize)]
-struct Node {
-    // The element's `GlobalId` on an element node (#9011); absent otherwise.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mesh: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    children: Option<Vec<u32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    translation: Option<[f64; 3]>,
-    // Unit quaternion (x, y, z, w), glTF order. Carries a rotated `IfcSite`
-    // placement on the scene root. TRS rather than `matrix` because `matrix` is
-    // f32 here, and a megametre site translation in f32 lands on a 0.125 m
-    // grid, coarser than the defect it would be fixing. A unit quaternion's
-    // components are all within one, so f32 costs nothing there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rotation: Option<[f32; 4]>,
-    // Per-mesh dequantization scale for the `KHR_mesh_quantization` path: maps the
-    // normalized SHORT positions back to the mesh's local bbox half-extent. Combined with
-    // `translation` it forms the dequant TRS; absent (and thus identity) on the f32 path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scale: Option<[f64; 3]>,
-    // Column-major 4x4 (glTF convention) placing an instanced occurrence's shared
-    // template geometry at its world pose. Mutually exclusive with `translation`
-    // (glTF forbids both on one node); instanced occurrence nodes use `matrix`,
-    // flat/root nodes use `translation`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    matrix: Option<[f32; 16]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extras: Option<Value>,
-}
-
-#[derive(Serialize)]
-struct Mesh {
-    primitives: Vec<Primitive>,
-}
-
-#[derive(Serialize)]
-struct Primitive {
-    attributes: Attributes,
-    indices: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    material: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Attributes {
-    #[serde(rename = "POSITION")]
-    position: u32,
-    #[serde(rename = "NORMAL")]
-    normal: u32,
-    #[serde(rename = "TEXCOORD_0", skip_serializing_if = "Option::is_none")]
-    texcoord_0: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Material {
-    #[serde(rename = "pbrMetallicRoughness")]
-    pbr: Pbr,
-    // `Some` only for emissive exports (#1427): RGB self-illumination equal to the
-    // base colour, so renderers without ambient/IBL (Google Earth) still show the
-    // true colour instead of a sun-shaded near-black. Core glTF 2.0, so universal.
-    #[serde(rename = "emissiveFactor", skip_serializing_if = "Option::is_none")]
-    emissive_factor: Option<[f32; 3]>,
-    // `Some` only for unlit exports (#1321); a lit material omits it entirely so
-    // the viewer applies standard PBR lighting from the mesh normals.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extensions: Option<Extensions>,
-    #[serde(rename = "alphaMode", skip_serializing_if = "Option::is_none")]
-    alpha_mode: Option<&'static str>,
-    /// `Some` only for a textured `MASK` material (#7955 J5).
-    #[serde(rename = "alphaCutoff", skip_serializing_if = "Option::is_none")]
-    alpha_cutoff: Option<f32>,
-    // IFC face winding isn't reliably outward (the viewer renders cull-none /
-    // double-sided), so single-sided glTF consumers would cull inward-wound or
-    // coplanar faces → "missing geometry". Match the viewer: always double-sided.
-    #[serde(rename = "doubleSided")]
-    double_sided: bool,
-}
-
-#[derive(Serialize)]
-struct Pbr {
-    #[serde(rename = "baseColorFactor")]
-    base_color_factor: [f32; 4],
-    #[serde(rename = "metallicFactor")]
-    metallic_factor: f32,
-    #[serde(rename = "roughnessFactor")]
-    roughness_factor: f32,
-    #[serde(rename = "baseColorTexture", skip_serializing_if = "Option::is_none")]
-    base_color_texture: Option<TextureInfo>,
-}
-
-#[derive(Serialize)]
-struct Extensions {
-    #[serde(rename = "KHR_materials_unlit")]
-    khr_materials_unlit: EmptyObj,
-}
-
-#[derive(Serialize)]
-struct EmptyObj {}
-
-#[derive(Serialize)]
-struct Accessor {
-    #[serde(rename = "bufferView")]
-    buffer_view: u32,
-    #[serde(rename = "byteOffset")]
-    byte_offset: u32,
-    #[serde(rename = "componentType")]
-    component_type: u32,
-    count: u32,
-    #[serde(rename = "type")]
-    ty: &'static str,
-    // `KHR_mesh_quantization`: marks SHORT/BYTE position+normal accessors as normalized
-    // (the renderer maps the integer range to [-1,1]). Omitted (None) on the f32 path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    normalized: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min: Option<[f32; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max: Option<[f32; 3]>,
-}
-
-#[derive(Serialize)]
-struct BufferView {
-    buffer: u32,
-    #[serde(rename = "byteOffset")]
-    byte_offset: u32,
-    #[serde(rename = "byteLength")]
-    byte_length: u32,
-    #[serde(rename = "byteStride", skip_serializing_if = "Option::is_none")]
-    byte_stride: Option<u32>,
-    /// `None` only for an embedded image's view (#7955 J5), which has no target.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct Buffer {
-    #[serde(rename = "byteLength")]
-    byte_length: u32,
-    // Relative path to an external `.bin` (multi-buffer glTF). `None` for the embedded
-    // GLB binary chunk (buffer 0, uri-less by spec) — omitted, so GLB output is unchanged.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uri: Option<String>,
-}
-
-// ── Build ───────────────────────────────────────────────────────────────────
-
-/// Precomputed visibility filter: the shared id/type filters
-/// ([`crate::visibility::ElementFilter`], hashed once per export) plus glTF's
-/// geometry sanity gate.
-struct VisibilityFilter {
-    ids: crate::visibility::ElementFilter,
-}
-
-impl VisibilityFilter {
-    fn new(opts: &GltfOptions) -> Self {
-        Self { ids: crate::visibility::ElementFilter::new(&opts.hidden, opts.isolated.as_deref(), &opts.hidden_types) }
-    }
-
-    fn visible(&self, mesh: &MeshData) -> bool {
-        if mesh.geometry_class == crate::mesh_input::GEOM_CLASS_INSTANCED_TYPE {
-            return false; // instanced type library duplicates occurrence geometry
-        }
-        if !self.ids.keeps(mesh.express_id, &mesh.ifc_type) {
-            return false;
-        }
-        // Geometry sanity: matching, non-empty, triangulated.
-        !mesh.indices.is_empty()
-            && mesh.positions.len() >= 9
-            && mesh.positions.len().is_multiple_of(3)
-            && mesh.normals.len() == mesh.positions.len()
-    }
-}
-
-/// Convenience wrapper that builds a one-shot [`VisibilityFilter`] — used by tests that
-/// check a single mesh. Production hot loops build the filter once and call
-/// [`VisibilityFilter::visible`] directly, so this is test-only.
-#[cfg(test)]
-fn mesh_visible(mesh: &MeshData, opts: &GltfOptions) -> bool {
-    VisibilityFilter::new(opts).visible(mesh)
-}
-
-
-/// One material for a mesh colour: the single source of the lit / unlit / emissive
-/// rules, shared by every assembler so the paths cannot drift. `emissive` takes
-/// precedence over `unlit` because the KHR_materials_unlit spec mandates
-/// `emissiveFactor = 0`, making the two mutually exclusive; never emit a
-/// spec-violating material that declares unlit AND a non-zero emissiveFactor (#1427).
-fn make_material(color: [f32; 4], lit: bool, emissive: bool) -> Material {
-    let linear_rgb = srgba_to_linear(color);
-    Material {
-        pbr: Pbr {
-            base_color_factor: linear_rgb,
-            metallic_factor: 0.0,
-            roughness_factor: 1.0,
-            base_color_texture: None,
-        },
-        emissive_factor: emissive.then_some([linear_rgb[0], linear_rgb[1], linear_rgb[2]]),
-        extensions: if lit || emissive {
-            None
-        } else {
-            Some(Extensions { khr_materials_unlit: EmptyObj {} })
-        },
-        alpha_mode: if color[3] < 1.0 { Some("BLEND") } else { None },
-        alpha_cutoff: None,
-        double_sided: true,
-    }
-}
-
-/// 128-bit content key for the flat-remainder dedup: the mesh's LOCAL geometry
-/// (positions / normals / indices, hashed as raw bit patterns) folded with its
-/// colour. Two meshes the rep-identity collator did NOT flag instanceable but whose
-/// BAKED local buffers are nonetheless bit-identical (same shape, same orientation,
-/// same colour) share one emitted glTF mesh placed by a node translation. Colour is
-/// in the key because the glTF material rides the primitive, not the node.
-///
-/// One single-pass `xxh3_128` over the three attribute runs (reinterpreted as bytes,
-/// which is a no-op on the LE-only targets this crate builds for — the exact same bit
-/// patterns the old per-`f32::to_bits` fold hashed) plus a `u64` length frame before
-/// each run so concatenated buffers can't alias. The digest only ever gates key
-/// EQUALITY (dedup grouping) and never appears in the output, so bit-identical meshes
-/// still collapse together and the emitted GLB is byte-for-byte unchanged; the win is
-/// ~20-50x less hashing on large models (xxh3 bulk vs element-wise SipHash-1-3).
-///
-/// Because the digest never leaves this function, the IMPLEMENTATION is free: any
-/// sound 128-bit hash groups the same meshes. The algorithm lives in
-/// `ifc_lite_core::hash::ContentHash` (MIT `twox-hash`).
-fn geom_color_key(positions: &[f32], normals: &[f32], indices: &[u32], color: [f32; 4]) -> u128 {
-    let (r, g, b, a) = color_key(color);
-    let mut h = ifc_lite_core::hash::ContentHash::new();
-    h.write_f32s(positions).write_f32s(normals).write_u32s(indices);
-    h.write(&r.to_le_bytes()).write(&g.to_le_bytes()).write(&b.to_le_bytes()).write(&a.to_le_bytes());
-    h.finish()
-}
 
 /// Streams geometry into one or more glTF buffers. Each buffer holds three bufferViews
 /// (positions | normals | indices); a buffer is flushed when adding the next mesh would
@@ -741,7 +244,7 @@ fn push_mesh(
     accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>,
     materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<(i32, i32, i32, i32), u32>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
     mesh: &MeshView,
     vertex_offset: [f64; 3],
     lit: bool,
@@ -823,9 +326,9 @@ fn push_mesh(
     // A textured view gets its textured material from `attach_texture`, next;
     // interning its colour material too would leave an unused material.
     let material = mesh.appearance.is_none().then(|| {
-        *material_map.entry(color_key(mesh.color)).or_insert_with(|| {
+        *material_map.entry(mesh.material_key()).or_insert_with(|| {
             let idx = materials.len() as u32;
-            materials.push(make_material(mesh.color, lit, emissive));
+            materials.push(make_material(mesh.color, mesh.material_key(), lit, emissive));
             idx
         })
     });
@@ -858,7 +361,7 @@ fn push_mesh_quantized(
     accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>,
     materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<(i32, i32, i32, i32), u32>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
     mesh: &MeshView,
     lit: bool,
     emissive: bool,
@@ -991,10 +494,10 @@ fn push_mesh_quantized(
         max: None,
     });
 
-    let key = color_key(mesh.color);
+    let key = mesh.material_key();
     let material = *material_map.entry(key).or_insert_with(|| {
         let idx = materials.len() as u32;
-        materials.push(make_material(mesh.color, lit, emissive));
+        materials.push(make_material(mesh.color, mesh.material_key(), lit, emissive));
         idx
     });
 
@@ -1011,113 +514,6 @@ fn push_mesh_quantized(
     stats.vertices += nverts as usize;
     stats.triangles += mesh.indices.len() / 3;
     (mesh_idx, center, half)
-}
-
-/// Per-node `extras` (`expressId` / `ifcType`, plus `GlobalId` / `modelId` when
-/// available) when metadata is requested. `GlobalId` is the IFC EXPRESS attribute
-/// (PascalCase); the others are synthetic, hence camelCase.
-fn node_extras(
-    include_metadata: bool,
-    express_id: u32,
-    ifc_type: &str,
-    global_id: Option<&str>,
-    model_id: Option<&str>,
-) -> Option<Value> {
-    if !include_metadata {
-        return None;
-    }
-    let mut extras = json!({ "expressId": express_id, "ifcType": ifc_type });
-    let obj = extras.as_object_mut().expect("json! built an object");
-    if let Some(g) = global_id {
-        // EXPRESS PascalCase for the IFC attribute, per the export naming convention
-        // (AGENTS.md). `expressId`/`ifcType`/`modelId` are synthetic, hence camelCase.
-        obj.insert("GlobalId".to_string(), json!(g));
-    }
-    if let Some(m) = model_id {
-        obj.insert("modelId".to_string(), json!(m));
-    }
-    Some(extras)
-}
-
-/// A quantized mesh's dequantization frame: local-bbox (center, half extent).
-type Dequant = ([f64; 3], [f64; 3]);
-
-/// Push the node(s) for one instanced occurrence placed by `matrix`; returns the
-/// index its parent lists. With a quantized `dequant` (center, half), the dequant
-/// is a non-uniform scale, and folding it into the matrix would make three.js
-/// `Matrix4.decompose` mangle the rotation·scale. So the MESH node carries the
-/// dequant TRS and `extras` (a raycast pick hits the mesh) under a parent that
-/// carries the matrix. Both assemblers place occurrences through here.
-fn push_occurrence_node(
-    nodes: &mut Vec<Node>,
-    mesh: u32,
-    matrix: [f32; 16],
-    dequant: Option<Dequant>,
-    extras: Option<Value>,
-) -> u32 {
-    let mesh_node = nodes.len() as u32;
-    let (translation, scale) = dequant.map_or((None, None), |(c, h)| (Some(c), Some(h)));
-    nodes.push(Node {
-        name: None,
-        rotation: None,
-        mesh: Some(mesh),
-        children: None,
-        translation,
-        scale,
-        matrix: dequant.is_none().then_some(matrix),
-        extras,
-    });
-    if dequant.is_none() {
-        return mesh_node;
-    }
-    nodes.push(Node {
-        name: None,
-        rotation: None,
-        mesh: None,
-        children: Some(vec![mesh_node]),
-        translation: None,
-        scale: None,
-        matrix: Some(matrix),
-        extras: None,
-    });
-    mesh_node + 1
-}
-
-/// Give the mesh [`push_mesh`] just wrote its `TEXCOORD_0` and textured
-/// material (#7955 J5). Runs immediately after it, before any flush, so the
-/// UV run lands in the same chunk as the geometry (`bv_base() + 3`).
-/// `push_mesh` interned no colour material for it.
-#[allow(clippy::too_many_arguments)]
-fn attach_texture(
-    ch: &mut Chunker,
-    accessors: &mut Vec<Accessor>,
-    mesh: &mut Mesh,
-    materials: &mut Vec<Material>,
-    textures: &mut TextureTable,
-    appearance: ViewTexture<'_>,
-    color: [f32; 4],
-    (lit, emissive): (bool, bool),
-) {
-    let Some(material) = textures.material(materials, appearance.texture, color, lit, emissive) else {
-        debug_assert!(false, "texture {} was not prepared", appearance.texture.texture_id);
-        return;
-    };
-    let uv_off = ch.uv.len() as u32;
-    ch.uv.extend_from_slice(bytemuck::cast_slice::<f32, u8>(appearance.uvs));
-    let uv_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: ch.bv_base() + 3,
-        byte_offset: uv_off,
-        component_type: 5126, // FLOAT
-        count: (appearance.uvs.len() / 2) as u32,
-        ty: "VEC2",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-    let primitive = &mut mesh.primitives[0];
-    primitive.attributes.texcoord_0 = Some(uv_acc);
-    primitive.material = Some(material);
 }
 
 /// A minimal borrowed view of one renderable mesh for glTF assembly — lets the
@@ -1144,7 +540,15 @@ pub struct MeshView<'a> {
     /// Opt-in texture appearance (#7955 J5); `Some` only when
     /// [`GltfOptions::textures`] is set and the mesh carries a texture.
     pub appearance: Option<ViewTexture<'a>>,
+    pub finish: Option<SpecularMaterial>,
 }
+
+impl MeshView<'_> {
+    fn material_key(&self) -> MaterialKey {
+        MaterialKey::new(self.color, self.finish)
+    }
+}
+
 
 fn view_ok(v: &MeshView) -> bool {
     !v.indices.is_empty()
@@ -1363,7 +767,7 @@ fn emit_flat_gltf(
     quantize: bool, (lit, emissive): (bool, bool), include_metadata: bool,
     model_id: Option<&str>, ch: &mut Chunker<'_>, accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>, materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<(i32, i32, i32, i32), u32>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
     textures: &mut TextureTable, stats: &mut GltfStats, nodes: &mut Vec<Node>,
     scene_parts: &mut SceneNodes,
 ) {
@@ -1373,11 +777,14 @@ fn emit_flat_gltf(
     // repeated parts). Dedup those by local-geometry+colour content hash so they
     // still share one mesh placed by a node translation — this guarantees the
     // instanced output never regresses below the plain content-hash baseline.
-    let flat_keys: Vec<u128> = flat
+    let flat_keys: Vec<FlatKey> = flat
         .iter()
-        .map(|&i| geom_color_key(visible[i].positions, visible[i].normals, visible[i].indices, visible[i].color))
+        .map(|&i| {
+            let mesh = visible[i];
+            (geom_color_key(mesh.positions, mesh.normals, mesh.indices, mesh.color), mesh.material_key().finish_bits())
+        })
         .collect();
-    let mut flat_counts: FxHashMap<u128, u32> = FxHashMap::default();
+    let mut flat_counts: FxHashMap<FlatKey, u32> = FxHashMap::default();
     for (&k, &i) in flat_keys.iter().zip(flat) {
         if visible[i].appearance.is_none() {
             *flat_counts.entry(k).or_insert(0) += 1;
@@ -1386,7 +793,7 @@ fn emit_flat_gltf(
     // Cache key -> (mesh_idx, dequant center, dequant half-extent). The dequant fields
     // are dummy on the f32 path (node scale stays `None`); on the quantized path they
     // are the per-mesh dequant the node folds in.
-    let mut flat_cache: FxHashMap<u128, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
+    let mut flat_cache: FxHashMap<FlatKey, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
     for (j, &idx) in flat.iter().enumerate() {
         let mesh = visible[idx];
         let placement = [
@@ -1444,7 +851,7 @@ fn emit_flat_gltf(
             if let Some(appearance) = mesh.appearance {
                 attach_texture(
                     &mut *ch, &mut *accessors, &mut meshes[mesh_idx as usize], &mut *materials, &mut *textures,
-                    appearance, mesh.color, (lit, emissive),
+                    appearance, mesh.color, mesh.material_key(), (lit, emissive),
                 );
             }
             translation = None;
@@ -1465,7 +872,7 @@ fn emit_flat_gltf(
     }
 }
 
-/// Emit one mesh per exact geometry and colour bucket, then place its occurrences.
+/// Emit one mesh per exact geometry and material bucket, then place its occurrences.
 #[allow(clippy::too_many_arguments)]
 fn emit_instanced_gltf(
     instanced: Vec<InstancedGltfGroup<'_>>,
@@ -1474,36 +881,35 @@ fn emit_instanced_gltf(
     quantize: bool, (lit, emissive): (bool, bool), include_metadata: bool,
     model_id: Option<&str>, ch: &mut Chunker<'_>, accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>, materials: &mut Vec<Material>,
-    material_map: &mut FxHashMap<(i32, i32, i32, i32), u32>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
     stats: &mut GltfStats, nodes: &mut Vec<Node>, scene_parts: &mut SceneNodes,
 ) {
     // ── Pass 2: instanced templates ─────────────────────────────────────────────
     for (template, keep, m_ref_inv) in instanced {
         // glTF materials ride the mesh primitive, not the node, but the collator
         // groups by geometry only (`rep_identity` excludes colour). Split the
-        // occurrences by colour so same-shape/different-colour occurrences get
-        // distinct materials — one shared template mesh per colour bucket.
+        // occurrences by material so each group shares the correct colour and finish.
         let t_view = visible[template.template_index];
         let t_origin_yup = t_view.origin;
-        // First-seen colour-bucket order keeps the emitted mesh/material/node
+        // First-seen material order keeps the emitted mesh/material/node
         // ordering deterministic (HashMap iteration order is not).
-        let mut bucket_order: Vec<(i32, i32, i32, i32)> = Vec::new();
-        let mut by_color: FxHashMap<(i32, i32, i32, i32), Vec<usize>> = FxHashMap::default();
+        let mut bucket_order: Vec<MaterialKey> = Vec::new();
+        let mut by_material: FxHashMap<MaterialKey, Vec<usize>> = FxHashMap::default();
         for &oi in &keep {
-            let ck = color_key(visible[template.occurrences[oi].mesh_index].color);
-            by_color
-                .entry(ck)
+            let key = visible[template.occurrences[oi].mesh_index].material_key();
+            by_material
+                .entry(key)
                 .or_insert_with(|| {
-                    bucket_order.push(ck);
+                    bucket_order.push(key);
                     Vec::new()
                 })
                 .push(oi);
         }
-        for ck in &bucket_order {
-            let bucket = &by_color[ck];
-            let bucket_color = visible[template.occurrences[bucket[0]].mesh_index].color;
+        for key in &bucket_order {
+            let bucket = &by_material[key];
+            let bucket_view = visible[template.occurrences[bucket[0]].mesh_index];
             // The shared mesh: the template's LOCAL geometry (vertex_offset = 0,
-            // relative to the template origin) tinted with the bucket colour.
+            // relative to the template origin) with the bucket material.
             let tmpl_mesh = MeshView {
                 express_id: t_view.express_id,
                 ifc_type: t_view.ifc_type,
@@ -1511,7 +917,8 @@ fn emit_instanced_gltf(
                 positions: t_view.positions,
                 normals: t_view.normals,
                 indices: t_view.indices,
-                color: bucket_color,
+                color: bucket_view.color,
+                finish: bucket_view.finish,
                 origin: t_view.origin,
                 instance: None,
                 appearance: None,
@@ -1637,7 +1044,7 @@ fn build_gltf_with(
     // Binary blobs, concatenated as [positions | normals | indices].
 
     let mut materials: Vec<Material> = Vec::new();
-    let mut material_map: FxHashMap<(i32, i32, i32, i32), u32> = FxHashMap::default();
+    let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
 
     let mut accessors: Vec<Accessor> = Vec::new();
     let mut meshes: Vec<Mesh> = Vec::new();
@@ -1676,42 +1083,11 @@ fn build_gltf_with(
     ch.flush();
     textures.embed_images(ch);
 
-    let asset_extras = if include_metadata {
-        Some(json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        }))
-    } else {
-        None
-    };
-
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views: std::mem::take(&mut ch.buffer_views),
-        buffers: std::mem::take(&mut ch.buffers),
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !lit && !emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        // `KHR_mesh_quantization` is hard-required: a loader without it cannot read the
-        // SHORT-normalized attributes at all.
-        extensions_required: quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: textures.into_json(),
-    };
+    let gltf = assemble_gltf_document(
+        include_metadata, (lit, emissive), quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), textures.into_json(),
+    );
 
     (gltf, stats)
 }
@@ -1755,14 +1131,7 @@ pub fn try_export_glb_with_stats(
     if content.len() >= glb_stream_threshold_bytes() {
         return try_export_glb_streaming_bounded(content, opts);
     }
-    try_export_glb_from_result(
-        process(
-            content,
-            &ProcessingRequest::full_pass().quality(opts.tessellation_quality).layer_slicing(opts.layer_slicing),
-            &mut (),
-        ),
-        opts,
-    )
+    export_glb_in_memory(content, opts, None)
 }
 
 /// Like [`try_export_glb_with_stats`] but reuses a pre-built entity index — for a
@@ -1778,15 +1147,27 @@ pub fn try_export_glb_with_stats_with_index(
     opts: &GltfOptions,
     index: Arc<EntityIndex>,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    try_export_glb_from_result(
-        process(
-            content,
-            &ProcessingRequest::full_pass().quality(opts.tessellation_quality).layer_slicing(opts.layer_slicing).index(index),
-            &mut (),
-        ),
-        opts,
-    )
+    export_glb_in_memory(content, opts, Some(index))
 }
+
+fn export_glb_in_memory(
+    content: &[u8],
+    opts: &GltfOptions,
+    index: Option<Arc<EntityIndex>>,
+) -> Result<(Vec<u8>, GltfStats), ExportError> {
+    let req = ProcessingRequest::full_pass()
+        .quality(opts.tessellation_quality)
+        .layer_slicing(opts.layer_slicing);
+    let req = match index {
+        Some(index) => req.index(index),
+        None => req,
+    };
+    let mut finishes = CollectFinishes::default();
+    let features = req.features.finishes(true);
+    let result = process(content, &req.features(features), &mut finishes);
+    try_export_glb_from_result(result, opts, &finishes.0)
+}
+
 
 /// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over
 /// them. Shared by the GLB (`try_export_glb_from_result`) and multi-buffer
@@ -1794,6 +1175,7 @@ pub fn try_export_glb_with_stats_with_index(
 /// for `f`'s duration.
 fn with_result_views<R>(
     mut result: ProcessingResult,
+    finishes: &[Option<SpecularMaterial>],
     opts: &GltfOptions,
     f: impl FnOnce(&[MeshView], MeshCoordinateSpace, [f64; 3], Option<&[f64]>) -> R,
 ) -> R {
@@ -1831,6 +1213,7 @@ fn with_result_views<R>(
                 normals: &m.normals,
                 indices: &m.indices,
                 color: m.color,
+                finish: finishes.get(i).copied().flatten(),
                 origin: m.origin,
                 // Z-up instancing side-channel; rep-identity grouping is frame- and
                 // bake-invariant (the assembler conjugates the transform into Y-up). Left
@@ -1864,13 +1247,14 @@ fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
 fn try_export_glb_from_result(
     result: ProcessingResult,
     opts: &GltfOptions,
+    finishes: &[Option<SpecularMaterial>],
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
     #[cfg(not(feature = "gltf-textures"))]
     opts.refuse_textures("glTF texture support is disabled in this build")?;
     if opts.quantize {
         opts.refuse_textures("quantize")?;
     }
-    with_result_views(result, opts, |views, space, rtc_zup, site_zup| {
+    with_result_views(result, finishes, opts, |views, space, rtc_zup, site_zup| {
         let textured = views.iter().filter_map(|v| v.appearance.map(|a| (v.express_id, v.positions.len(), a)));
         let textures = TextureTable::prepare(textured)?;
         let mut ch = Chunker::new(if opts.quantize { 8 } else { 12 }, usize::MAX, None);
@@ -1930,6 +1314,10 @@ pub fn export_gltf_streaming_with_index(
     export_gltf_streaming_impl(content, opts, Some(index), chunk_cap, sink)
 }
 
+fn bounds_midpoint(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| (min[axis] + max[axis]) * 0.5)
+}
+
 fn export_gltf_streaming_impl(
     content: &[u8],
     opts: &GltfOptions,
@@ -1985,11 +1373,7 @@ fn export_gltf_streaming_impl(
         }),
     );
     let scene_center = if wmin[0].is_finite() {
-        [
-            (wmin[0] + wmax[0]) * 0.5,
-            (wmin[1] + wmax[1]) * 0.5,
-            (wmin[2] + wmax[2]) * 0.5,
-        ]
+        bounds_midpoint(wmin, wmax)
     } else {
         [0.0; 3]
     };
@@ -1998,7 +1382,7 @@ fn export_gltf_streaming_impl(
     let mut meshes: Vec<Mesh> = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut materials: Vec<Material> = Vec::new();
-    let mut material_map: FxHashMap<(i32, i32, i32, i32), u32> = FxHashMap::default();
+    let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
     let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
     let mut stats = GltfStats { meshes: 0, vertices: 0, triangles: 0, materials: 0, unverified_instance_groups: 0 };
     let mut adapt = |name: String, bytes: Vec<u8>| sink(GltfBuffer { name, bytes });
@@ -2006,9 +1390,9 @@ fn export_gltf_streaming_impl(
 
     process(
         content,
-        &stream_request(),
-        &mut OnBatch::new(|batch, _, _| {
-            for m in batch {
+        &with_finishes(stream_request()),
+        &mut OnFinishedBatch::new(|batch, finishes| {
+            for (i, m) in batch.iter().enumerate() {
                 if !filter.visible(m) {
                     continue;
                 }
@@ -2022,6 +1406,7 @@ fn export_gltf_streaming_impl(
                     normals: &y.normals,
                     indices: &y.indices,
                     color: m.color,
+                    finish: finishes[i],
                     origin: y.origin,
                     instance: None,
                     appearance: None,
@@ -2087,37 +1472,11 @@ fn export_gltf_streaming_impl(
     let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
     ch.flush();
 
-    let asset_extras = opts.include_metadata.then(|| {
-        json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        })
-    });
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views: std::mem::take(&mut ch.buffer_views),
-        buffers: std::mem::take(&mut ch.buffers),
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !opts.lit && !opts.emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if opts.quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        extensions_required: opts.quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: GltfTextures::default(),
-    };
+    let gltf = assemble_gltf_document(
+        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        std::mem::take(&mut ch.buffer_views), std::mem::take(&mut ch.buffers), GltfTextures::default(),
+    );
     Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
 }
 
@@ -2446,7 +1805,6 @@ fn plan_bounded_glb(
 ) -> BoundedGlbPlan {
     // A shared `index` (when present) is injected into BOTH passes' request
     // so neither re-scans `content` for its entity index (#1516).
-    let stream_request = || streamed_request(opts, &index);
 
     // ── Pass 1: metadata + world AABB ────────────────────────────────────────
     let filter = VisibilityFilter::new(opts);
@@ -2454,6 +1812,7 @@ fn plan_bounded_glb(
     // Intern IFC type names so each distinct type is heap-allocated once, not per mesh.
     let mut type_intern: FxHashMap<String, Arc<str>> = FxHashMap::default();
     let mut metas: Vec<StreamedMeshMeta> = Vec::new();
+    let mut material_finishes = SparseFinishes::default();
     let mut reps: Vec<(u128, [f64; 16])> = Vec::new();
     let mut rep_of: FxHashMap<u32, u32> = FxHashMap::default();
     let mut retention = Retention::new(retain_budget);
@@ -2465,9 +1824,9 @@ fn plan_bounded_glb(
     // threshold.
     let meta_result = process(
         content,
-        &stream_request(),
-        &mut OnBatch::new(|batch, _, _| {
-            for m in batch {
+        &with_finishes(streamed_request(opts, &index)),
+        &mut OnFinishedBatch::new(|batch, finishes| {
+            for (i, m) in batch.iter().enumerate() {
                 if !filter.visible(m) {
                     continue;
                 }
@@ -2538,6 +1897,7 @@ fn plan_bounded_glb(
                     reps.push((inst.rep_identity, compose_world_meta(inst)));
                 }
                 let key = geom_color_key(&y.positions, &y.normals, &y.indices, m.color);
+                material_finishes.record(metas.len(), m.color, finishes[i]);
                 metas.push(StreamedMeshMeta {
                     express_id: m.express_id,
                     ifc_type,
@@ -2558,11 +1918,7 @@ fn plan_bounded_glb(
     let scene_center = if metas.is_empty() {
         [0.0, 0.0, 0.0]
     } else {
-        [
-            (wmin[0] + wmax[0]) * 0.5,
-            (wmin[1] + wmax[1]) * 0.5,
-            (wmin[2] + wmax[2]) * 0.5,
-        ]
+        bounds_midpoint(wmin, wmax)
     };
 
     // ── Build the glTF JSON (mirrors build_gltf's flat branch exactly) ──────
@@ -2628,15 +1984,14 @@ fn plan_bounded_glb(
         }
         bad
     };
-    /// Identity and colour. Colour because a glTF material rides the mesh
-    /// primitive and not the node, so two colours of one shape are two meshes.
-    type RepBucket = (u128, (i32, i32, i32, i32));
+    /// Geometry identity and material. A glTF material belongs to the mesh primitive.
+    type RepBucket = (u128, MaterialKey);
     let bucket_of = |mi: usize, m: &StreamedMeshMeta| -> Option<RepBucket> {
         let rid = reps[*rep_of.get(&(mi as u32))? as usize].0;
         if refused.contains(&rid) {
             return None;
         }
-        Some((rid, color_key(m.color)))
+        Some((rid, MaterialKey::from_bits(m.color, material_finishes.bits_at(mi))))
     };
     /// What one shape does about being shared, decided before the emission loop
     /// so it can read the template's placement while holding the occurrence's
@@ -2682,12 +2037,12 @@ fn plan_bounded_glb(
     // node translation instead of the baked singleton, and write a cache entry
     // nothing reads. The in-memory twin counts the remainder, so this matches
     // rather than diverges from it.
-    let mut key_counts: FxHashMap<u128, u32> = FxHashMap::default();
+    let mut key_counts: FxHashMap<FlatKey, u32> = FxHashMap::default();
     for (i, meta) in metas.iter().enumerate() {
         if bucket_of(i, meta).is_some_and(|b| rep_groups.contains_key(&b)) {
             continue;
         }
-        *key_counts.entry(meta.key).or_insert(0) += 1;
+        *key_counts.entry((meta.key, material_finishes.bits_at(i))).or_insert(0) += 1;
     }
     // bucket -> (mesh_idx, dequant center, dequant half) of the TEMPLATE: every
     // occurrence dequantizes the template's bytes, not its own bbox.
@@ -2696,7 +2051,7 @@ fn plan_bounded_glb(
     let mut meshes: Vec<Mesh> = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut materials: Vec<Material> = Vec::new();
-    let mut material_map: FxHashMap<(i32, i32, i32, i32), u32> = FxHashMap::default();
+    let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
     let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
     let mut stats = GltfStats { meshes: 0, vertices: 0, triangles: 0, materials: 0, unverified_instance_groups: 0 };
     // key -> (mesh_idx, dequant center, dequant half). center/half are dummy
@@ -2704,14 +2059,14 @@ fn plan_bounded_glb(
     // the node folds in on the quantized path (mirrors build_gltf's flat_cache).
     // Every group this path instances is instanced unverified; see the field's
     // docs and the KNOWN GAP note above `refused`. Counted per REP IDENTITY, not
-    // per bucket: a bucket is (identity, colour) because a glTF material rides
+    // per bucket: a bucket is (identity, material) because a glTF material rides
     // the primitive, so one shape in two colours is two buckets — but it is one
     // identity, and the identity is the thing the unverified substitution is
     // made on the strength of. Counting buckets reported the same unchecked
     // hash more than once and inflated the figure against its own doc comment.
     stats.unverified_instance_groups =
         rep_groups.keys().map(|&(rid, _)| rid).collect::<FxHashSet<u128>>().len();
-    let mut shared_cache: FxHashMap<u128, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
+    let mut shared_cache: FxHashMap<FlatKey, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
     let (mut pos_len, mut norm_len, mut idx_len) = (0u64, 0u64, 0u64);
     let quantize = opts.quantize;
 
@@ -2736,7 +2091,8 @@ fn plan_bounded_glb(
             meta.origin[1] - scene_center[1],
             meta.origin[2] - scene_center[2],
         ];
-        let shared = key_counts.get(&meta.key).copied().unwrap_or(1) >= 2;
+        let flat_key = (meta.key, material_finishes.bits_at(mi));
+        let shared = key_counts.get(&flat_key).copied().unwrap_or(1) >= 2;
         // Per-mesh dequant frame (quantized layout): centre + half-extent of the
         // LOCAL bbox, degenerate axes guarded to 1, exactly as push_mesh_quantized.
         let (q_center, q_half) = {
@@ -2757,7 +2113,7 @@ fn plan_bounded_glb(
         // other occurrence of it emits a node and no bytes.
         let emit = match rep {
             Some((_, group)) => mi == group.first,
-            None => !(shared && shared_cache.contains_key(&meta.key)),
+            None => !(shared && shared_cache.contains_key(&flat_key)),
         };
         // f32 path only: singletons bake world-minus-centre into the vertices.
         // A shared shape stays in its own frame, because what places it is the
@@ -2854,9 +2210,10 @@ fn plan_bounded_glb(
                 });
                 (pos_acc, norm_acc, idx_acc)
             };
-            let material = *material_map.entry(color_key(meta.color)).or_insert_with(|| {
+            let key = MaterialKey::from_bits(meta.color, material_finishes.bits_at(mi));
+            let material = *material_map.entry(key).or_insert_with(|| {
                 let idx = materials.len() as u32;
-                materials.push(make_material(meta.color, opts.lit, opts.emissive));
+                materials.push(make_material(meta.color, key, opts.lit, opts.emissive));
                 idx
             });
             let mesh_idx = meshes.len() as u32;
@@ -2893,13 +2250,13 @@ fn plan_bounded_glb(
             if let Some((bucket, _)) = rep {
                 rep_cache.insert(bucket, (mesh_idx, q_center, q_half));
             } else if shared {
-                shared_cache.insert(meta.key, (mesh_idx, q_center, q_half));
+                shared_cache.insert(flat_key, (mesh_idx, q_center, q_half));
             }
             (mesh_idx, q_center, q_half)
         } else if let Some((bucket, _)) = rep {
             rep_cache[&bucket]
         } else {
-            shared_cache[&meta.key]
+            shared_cache[&flat_key]
         };
         // An occurrence differs from its template by a rotation as often as by
         // a translation, so it needs the whole placement and not an offset.
@@ -3016,37 +2373,11 @@ fn plan_bounded_glb(
         scene_root(scene_center, space, rtc_zup, site_zup.as_deref());
     let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
 
-    let asset_extras = opts.include_metadata.then(|| {
-        json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        })
-    });
-    let gltf = Gltf {
-        asset: Asset { version: "2.0", generator: "IFC-Lite", extras: asset_extras },
-        scene: 0,
-        scenes: vec![Scene { nodes: scene_nodes }],
-        nodes,
-        meshes,
-        materials: if materials.is_empty() { None } else { Some(materials) },
-        accessors,
-        buffer_views,
-        buffers,
-        extensions_used: {
-            let mut ext: Vec<&'static str> = Vec::new();
-            // Emissive suppresses unlit (mutually exclusive; see make_material).
-            if !opts.lit && !opts.emissive && stats.materials > 0 {
-                ext.push("KHR_materials_unlit");
-            }
-            if quantize {
-                ext.push("KHR_mesh_quantization");
-            }
-            (!ext.is_empty()).then_some(ext)
-        },
-        extensions_required: quantize.then(|| vec!["KHR_mesh_quantization"]),
-        textures: GltfTextures::default(),
-    };
+    let gltf = assemble_gltf_document(
+        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
+        scene_nodes, nodes, meshes, materials, accessors,
+        buffer_views, buffers, GltfTextures::default(),
+    );
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
 
     // Projected container size in u64 (see `glb_container_size`): this crate also

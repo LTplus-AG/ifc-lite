@@ -202,10 +202,12 @@ export function useChatAttachments(activeModel: string) {
     }
   }, [processFiles]);
 
+  const cancelUploads = useCallback(() => documentUploads.cancel(), [documentUploads]);
+
   return {
     fileInputRef,
     isDragging,
-    cancelUploads: useCallback(() => documentUploads.cancel(), [documentUploads]),
+    cancelUploads,
     handleFileUpload,
     handleDragEnter,
     handleDragLeave,

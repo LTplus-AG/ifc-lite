@@ -110,7 +110,7 @@ export function ChatPanelHeader({
           type="button"
           variant="ghost"
           onClick={() => onOpenByokModal(needsAnthropicKey ? 'anthropic' : 'openai')}
-          className="h-auto w-full justify-start rounded-none border-b bg-muted px-3 py-2 text-left text-xs font-normal hover:bg-accent flex items-center gap-2"
+          className="h-auto w-full justify-start whitespace-normal rounded-none border-b bg-muted px-3 py-2 text-left text-xs font-normal hover:bg-accent flex items-center gap-2 [&_svg]:size-3.5"
         >
           <KeyRound className="h-3.5 w-3.5 text-warn" />
           <span>

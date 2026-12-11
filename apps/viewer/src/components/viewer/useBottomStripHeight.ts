@@ -80,10 +80,12 @@ export function useBottomStripHeight(
     : drawingHeight !== null ? capDrawingStripHeight(drawingHeight, containerHeight)
       : containerHeight > 0 ? drawingDefaultStripHeight(containerHeight) : sharedHeight;
   const roundedHeight = Math.round(height);
-  const minHeight = Math.min(BOTTOM_STRIP_MIN_HEIGHT, roundedHeight);
   const containerCap = isDrawing
     ? Math.floor(containerHeight * BOTTOM_STRIP_MAX_RATIO)
     : Math.round(containerHeight * BOTTOM_STRIP_MAX_RATIO);
+  const minHeight = containerHeight > 0
+    ? Math.min(BOTTOM_STRIP_MIN_HEIGHT, containerCap, roundedHeight)
+    : Math.min(BOTTOM_STRIP_MIN_HEIGHT, roundedHeight);
   const maxHeight = containerHeight > 0
     ? Math.max(minHeight, containerCap, roundedHeight)
     : Math.max(minHeight, roundedHeight);

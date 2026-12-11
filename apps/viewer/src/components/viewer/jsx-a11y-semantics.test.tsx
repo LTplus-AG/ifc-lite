@@ -17,7 +17,7 @@ import { render, cleanup, press } from '@/test/render';
 import { ComboInput } from '../ui/combo-input';
 import { AlertTitle } from '../ui/alert';
 import { EmptyState } from '../ui/empty-state';
-import { useBottomStripHeight } from './useBottomStripHeight';
+import { clampBottomStripKeyHeight, useBottomStripHeight } from './useBottomStripHeight';
 import { FloatingPanel } from './dock/FloatingPanel';
 import { LocationMapSearchBar } from './properties/location-map-search';
 import { HudHint } from '../viewport-ui/hud/HudHint';
@@ -169,6 +169,15 @@ it('useBottomStripHeight computes consistent [minHeight, maxHeight] bounds for B
   assert.equal(shortDrawing.height, 105);
   assert.equal(shortDrawing.minHeight, 105);
   assert.equal(shortDrawing.maxHeight, 105);
+
+  // Non-Drawing strip in a short 150px host also lowers minHeight to the 105px (70%) cap, matching mouse resize.
+  cleanup();
+  captured.length = 0;
+  render(<Probe panel="gantt" containerRef={{ current: shortHost }} />);
+  const shortGantt = captured[captured.length - 1];
+  assert.ok(shortGantt, 'short gantt hook rendered');
+  assert.equal(shortGantt.minHeight, 105);
+  assert.equal(clampBottomStripKeyHeight(140, shortGantt.minHeight, shortGantt.maxHeight, -48), 105);
 
   cleanup();
   captured.length = 0;

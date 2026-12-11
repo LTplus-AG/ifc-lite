@@ -54,7 +54,7 @@ interface E2EWindow {
       spans: Array<{ name: string; end: number | null; attrs?: Record<string, unknown> }>;
     } | undefined;
   };
-  __ifc_lite_render_frame__?: () => { timestamp: number; drawCalls?: number; batchesDrawn?: number } | undefined;
+  __ifc_lite_render_frame__?: () => { timestamp: number; batchesDrawn: number; instancedDrawn: number } | undefined;
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
 }
 
@@ -75,8 +75,15 @@ async function openAndWaitComplete(page: Page, filePath: string, { hideSymbolic 
     const pending = [...(s?.models?.values() ?? [])].some((m) => m.geometryRestorePending);
     const frame = g.__ifc_lite_render_frame__?.();
     return Boolean(load && load.loadId !== previous && load.end !== null && s && !s.loading && !s.geometryStreamingActive && !pending && s.ifcDataStore && frame && frame.timestamp >= load.start
-      && ((frame.drawCalls ?? 0) > 0 || (frame.batchesDrawn ?? 0) > 0));
+      && (frame.batchesDrawn + frame.instancedDrawn > 0));
   }, prev, { timeout: LOAD_TIMEOUT_MS, polling: 100 });
+}
+
+function modelDraws(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const frame = (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__?.();
+    return frame ? frame.batchesDrawn + frame.instancedDrawn : -1;
+  });
 }
 
 async function observeFileIdentity(page: Page) {
@@ -197,18 +204,12 @@ test.describe('OPFS instant reopen and offline app shell', () => {
         const s = (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState();
         if (s.activeModelId) s.setModelVisibility(s.activeModelId, false);
       });
-      await expect.poll(
-        () => warmPage.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__?.()?.batchesDrawn ?? -1),
-        { timeout: 10_000 },
-      ).toBe(0);
+      await expect.poll(() => modelDraws(warmPage), { timeout: 10_000, message: '#12981 hide removes flat and instanced draws' }).toBe(0);
       await warmPage.evaluate(() => {
         const s = (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState();
         if (s.activeModelId) s.setModelVisibility(s.activeModelId, true);
       });
-      await expect.poll(
-        () => warmPage.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__?.()?.batchesDrawn ?? 0),
-        { timeout: 10_000 },
-      ).toBeGreaterThan(0);
+      await expect.poll(() => modelDraws(warmPage), { timeout: 10_000 }).toBeGreaterThan(0);
 
       // 3. Offline reload via Service Worker + OPFS reopen with crossOriginIsolated preserved
       await context.setOffline(true);
@@ -225,10 +226,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       expect(offlineDigest.props).toEqual(coldDigest.props);
       expect(offlinePick.expressId).toBe(coldPick.expressId);
       await warmPage.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState().clearAllModels());
-      await expect.poll(
-        () => warmPage.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__?.()?.batchesDrawn ?? -1),
-        { timeout: 10_000 },
-      ).toBe(0);
+      await expect.poll(() => modelDraws(warmPage), { timeout: 10_000, message: '#12981 clearAllModels removes flat and instanced draws' }).toBe(0);
       await context.setOffline(false);
       await warmPage.close();
 

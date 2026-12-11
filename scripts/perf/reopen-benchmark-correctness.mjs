@@ -86,7 +86,7 @@ export function compareCorrectness({
   };
 }
 
-export function sceneSnapshotsExpected(params) {
+function sceneSnapshotsExpected(params) {
   const value = params.get('perf.sceneSnapshot')?.trim();
   // Match the viewer's global-backed flag reader and snapshotsEnabled.
   if (value === undefined || value === 'true' || Number(value) === 1) return true;
@@ -99,12 +99,16 @@ export function sceneSnapshotsExpected(params) {
   }
 }
 
-export function evaluateSamplePass(sample, opts, side = 'single') {
-  const c = sample.cold, w = sample.reopen, eq = sample.correctness;
-  const params = new URLSearchParams(opts.query);
+export function opfsReopenExpected(query, side) {
+  const params = new URLSearchParams(query);
   const opfs = params.get('perf.opfsCache')?.trim().toLowerCase();
   // A can predate OPFS. Keep the same timing and output checks for both sides.
-  const expectOpfsReopen = side !== 'A' && !['0', 'false', 'off'].includes(opfs) && sceneSnapshotsExpected(params);
+  return side !== 'A' && !['0', 'false', 'off'].includes(opfs) && sceneSnapshotsExpected(params);
+}
+
+export function evaluateSamplePass(sample, opts, side = 'single') {
+  const c = sample.cold, w = sample.reopen, eq = sample.correctness;
+  const expectOpfsReopen = opfsReopenExpected(opts.query, side);
   const pixelOk = opts.maxPixelDiffPct === 0
     ? (eq.pixelDiffCount === 0 && eq.pixelDiffPct === 0)
     : (eq.pixelDiffPct <= opts.maxPixelDiffPct && eq.pixelMeanAbsDiff <= 0.05);

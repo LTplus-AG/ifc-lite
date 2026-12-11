@@ -28,7 +28,7 @@ import {
   waitForPickReady,
   waitShell,
 } from './reopen-benchmark-probes.mjs';
-import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass, sceneSnapshotsExpected } from './reopen-benchmark-correctness.mjs';
+import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass, opfsReopenExpected } from './reopen-benchmark-correctness.mjs';
 
 const require = createRequire(import.meta.url);
 const loadChromium = () => require('@playwright/test').chromium;
@@ -123,7 +123,7 @@ async function startServer(getRoot, port) {
   return { server, baseUrl: `http://127.0.0.1:${server.address().port}`, setOnline: (v) => { online = v; } };
 }
 
-async function waitForBackgroundCacheWrites(page, timeoutMs) {
+export async function waitForBackgroundCacheWrites(page, timeoutMs, expectSnapshot) {
   const start = Date.now();
   const info = await page.waitForFunction((expectSnap) => {
     const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
@@ -131,16 +131,13 @@ async function waitForBackgroundCacheWrites(page, timeoutMs) {
     const cw = load.spans.find((s) => s.name === 'cache.write');
     const sw = load.spans.find((s) => s.name === 'cache.writeSceneSnapshot');
     const tier = load.attrs?.cacheTier ?? 'none';
-    const sinceEnd = performance.now() - load.end;
-    if (tier === 'none' && !cw && !sw) {
-      // Off-path OPFS snapshot writes arm via afterModelSettled after load.end; wait up to 10s for a span before concluding uncached.
-      if (sinceEnd < 10_000) return null;
+    // The post-settle writer can start long after load.end.
+    if (expectSnap && !sw) return null;
+    if (!cw && !sw) {
+      if (tier !== 'none' || performance.now() - load.end < 10_000) return null;
       return { settled: true, tier, writeMs: null, snapshotOutcome: 'uncached' };
     }
-    if (!cw && !sw) return null;
-    const cwDone = !cw || cw.end !== null;
-    const swDone = sw ? sw.end !== null : (!expectSnap || sinceEnd >= 10_000);
-    if (cwDone && swDone) {
+    if ((!cw || cw.end !== null) && (!sw || sw.end !== null)) {
       return {
         settled: true,
         tier,
@@ -151,23 +148,12 @@ async function waitForBackgroundCacheWrites(page, timeoutMs) {
       };
     }
     return null;
-  }, sceneSnapshotsExpected(new URL(page.url()).searchParams), { timeout: Math.min(timeoutMs, 120_000), polling: 200 }).then((h) => h.jsonValue(), () => ({ settled: false, timedOut: true }));
-  if (info.settled && info.tier !== 'none' && info.writeMs === null) {
-    await page.waitForTimeout(1500);
-    return page.evaluate(() => {
-      const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
-      const cw = load?.spans?.find((s) => s.name === 'cache.write');
-      const sw = load?.spans?.find((s) => s.name === 'cache.writeSceneSnapshot');
-      return {
-        settled: (!cw || cw.end !== null) && (!sw || sw.end !== null),
-        tier: load?.attrs?.cacheTier ?? 'none',
-        writeMs: cw && cw.end !== null ? Math.round(cw.end - cw.start) : null,
-        snapshotMs: sw && sw.end !== null ? Math.round(sw.end - sw.start) : null,
-        snapshotOutcome: sw?.attrs?.outcome ?? null,
-        snapshotReason: sw?.attrs?.reason ?? null,
-      };
+  }, expectSnapshot, { timeout: expectSnapshot ? timeoutMs : Math.min(timeoutMs, 120_000), polling: 200 })
+    .then(handle => handle.jsonValue(), error => {
+      if (error.name !== 'TimeoutError') throw error;
+      if (expectSnapshot) throw new Error('Timed out waiting for the cold scene snapshot write before reload', { cause: error });
+      return { settled: false, timedOut: true };
     });
-  }
   return { ...info, waitedMs: Date.now() - start };
 }
 
@@ -192,7 +178,7 @@ async function probeWebGpuAdapter(page) {
   });
 }
 
-async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs }, fraction) {
+async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs, expectSnapshot }, fraction) {
   const cdpUrl = process.env.IFC_GPU_CDP_URL ?? null;
   const profileDir = cdpUrl ? null : mkdtempSync('/tmp/ifc-reopen-bench-');
   const url = `${baseUrl}/?perfTrace=1&${new URLSearchParams(query)}`;
@@ -234,13 +220,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     const cold = await readTimingsAndTrace(page);
     const coldDigest = await collectCorrectnessDigest(page);
     const coldProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
-    const cacheTail = await waitForBackgroundCacheWrites(page, timeoutMs);
-    if (!cacheTail.settled) {
-      await page.waitForFunction(() => {
-        const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
-        return load?.spans?.every((s) => !s.name.startsWith('cache.write') || s.end !== null);
-      }, null, { timeout: 120_000, polling: 250 }).catch(() => { /* swallow-ok: timeout falls through to reopen */ });
-    }
+    const cacheTail = await waitForBackgroundCacheWrites(page, timeoutMs, expectSnapshot);
     // Capture cold color frame after settle so lazy symbolic overlays (IfcGrid / IfcAnnotation)
     // have painted on cold just as they paint immediately from cached symbolicFlat on reopen.
     const coldPng = await captureCanvasPng(page);
@@ -341,6 +321,7 @@ async function main() {
           try {
             sample = await measureWithColdPickCoordinate(fraction => runSinglePair({
               baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, setOnline, timeoutMs: opts.timeoutMs,
+              expectSnapshot: opfsReopenExpected(opts.query, side.id),
             }, fraction));
           } catch (error) {
             failed = true;

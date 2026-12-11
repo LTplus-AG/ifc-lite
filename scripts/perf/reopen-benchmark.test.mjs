@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
 import { armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
-import { parseArgs } from './reopen-benchmark.mjs';
+import { parseArgs, waitForBackgroundCacheWrites } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
   it('parses dist, fixture list, runs, offline mode, and query flags', () => {
@@ -74,6 +74,27 @@ function evaluateInPage(globals) {
   const context = createContext({ crypto, TextEncoder, ...globals });
   return { evaluate: (fn, arg) => runInContext(`(${fn})`, context)(arg) };
 }
+
+it('#12981 waits beyond ten seconds for a required snapshot write to start and finish', async () => {
+  const snapshot = { name: 'cache.writeSceneSnapshot', start: 11_000, end: null, attrs: { outcome: 'written' } };
+  const sourceWrite = { name: 'cache.write', start: 20, end: 100 };
+  const load = { end: 0, attrs: { cacheTier: 'none' }, spans: [] };
+  const page = evaluateInPage({ __IFC_LITE_LOAD_TRACE__: { latest: () => load }, performance: { now: () => 11_000 } });
+  page.waitForFunction = async (poll, arg, options) => {
+    assert.equal(page.evaluate(poll, arg), null);
+    assert.equal(options.timeout, 180_000);
+    load.spans.push(sourceWrite);
+    assert.equal(page.evaluate(poll, arg), null);
+    load.spans.push(snapshot);
+    assert.equal(page.evaluate(poll, arg), null);
+    snapshot.end = 12_000;
+    return { jsonValue: () => page.evaluate(poll, arg) };
+  };
+  assert.equal((await waitForBackgroundCacheWrites(page, 180_000, true)).snapshotOutcome, 'written');
+  page.waitForFunction = async () => { throw Object.assign(new Error('poll deadline'), { name: 'TimeoutError' }); };
+  await assert.rejects(waitForBackgroundCacheWrites(page, 180_000, true), /snapshot write before reload/);
+  assert.equal((await waitForBackgroundCacheWrites(page, 180_000, false)).settled, false);
+});
 
 function compareDecodedFrames(width, height, cold, reopen) {
   const page = evaluateInPage({

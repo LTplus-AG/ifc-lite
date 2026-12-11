@@ -192,6 +192,16 @@ test('a named fail-closed step cannot be disabled or allowed to fail', (context)
   // The canary is an advisory lane (UNJUDGED_BY_DESIGN): its job may be continue-on-error, its step may not.
   writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('').replace('  sdk-canary:\n    runs-on: ubuntu-latest', '  sdk-canary:\n    runs-on: ubuntu-latest\n    continue-on-error: true'));
   assert.deepEqual(auditRoot(root), []);
+  // The exemption is the step/job pair: the census step moved into the
+  // continue-on-error canary lane is not exempted with it.
+  const census = `      - name: Assert the census target contains runnable tests
+        run: node scripts/ci-assert-runnable-cargo-tests.mjs --package ifc-lite-geometry --features triangulation-alt --test triangulation_invariance
+`;
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('')
+    .replace(census, '      - run: true\n')
+    .replace('  sdk-canary:\n    runs-on: ubuntu-latest', '  sdk-canary:\n    runs-on: ubuntu-latest\n    continue-on-error: true')
+    .replace('      - name: Run canary bundles', `${census}      - name: Run canary bundles`));
+  assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step: Assert the census target contains runnable tests')));
   writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('').replace('runs-on: ubuntu-latest', 'runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash -n {0}'));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
   writeFileSync(join(root, '.github', 'workflows', 'test.yml'), `defaults:\n  run:\n    shell: bash -n {0}\n${workflow('')}`);

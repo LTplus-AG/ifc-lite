@@ -140,10 +140,12 @@ const REQUIRED_STEP_RUN = new Map([
   ['Assert native determinism targets contain runnable tests', 'node scripts/ci-assert-native-determinism-tests.mjs'],
   ['Assert the complete wheel matrix arrived', 'node scripts/ci-prepare-wheel-matrix.mjs'],
 ]);
-// A test.yml lane the aggregate exempts by design (UNJUDGED_BY_DESIGN) is
-// advisory: its job may be continue-on-error, but a required step in it must
-// still fail closed.
-const advisoryJob = (workflowName, jobId) => workflowName === 'test.yml' && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
+// Required steps that live in an advisory test.yml lane (UNJUDGED_BY_DESIGN):
+// that job alone may be continue-on-error, and only for this step. Keyed by
+// step so another required step moved into the lane is not exempted with it.
+const ADVISORY_STEP_OWNER = new Map([['Run canary bundles', 'sdk-canary']]);
+const advisoryOwner = (workflowName, stepName, jobId) => workflowName === 'test.yml'
+  && ADVISORY_STEP_OWNER.get(stepName) === jobId && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
 const REPORTER_NEEDS = new Map([
   ['determinism.yml', ['arm64-determinism', 'wasm32-mesh-determinism']],
   ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
@@ -194,7 +196,7 @@ export function auditRoot(root) {
       const [ownerId, owner] = Object.entries(jobs).find(([, job]) => namedStep(job, stepName)) ?? [];
       const step = namedStep(owner, stepName);
       const run = expression(step?.run);
-      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryJob(name, ownerId))
+      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryOwner(name, stepName, ownerId))
         || !step || typeof step.run !== 'string' || run.trim() !== REQUIRED_STEP_RUN.get(stepName)
         || step.if !== undefined || permitsFailure(step['continue-on-error']) || step.shell !== undefined
         || configuredShell(workflow) !== undefined || configuredShell(owner) !== undefined) {

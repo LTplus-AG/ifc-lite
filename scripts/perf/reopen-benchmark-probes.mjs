@@ -282,15 +282,12 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
     let guids = targetGuids;
     if (!guids) {
       guids = [];
-      const allGuids = [...guidToId.keys()];
-      const step = Math.max(1, Math.floor(allGuids.length / 60));
-      for (let i = 0; i < allGuids.length && guids.length < 20; i += step) {
-        const g = allGuids[i];
-        const eid = guidToId.get(g);
+      for (const [guid, eid] of guidToId) {
         const psets = ds.getProperties?.(eid) ?? [];
-        if (psets.length > 0) guids.push(g);
+        if (psets.length > 0) guids.push(guid);
+        if (guids.length === 20) break;
       }
-      if (guids.length === 0) guids = allGuids.slice(0, 20);
+      if (guids.length === 0) guids = [...guidToId.keys()].slice(0, 20);
     }
     const propHashes = {};
     for (const g of guids) {
@@ -373,7 +370,7 @@ export async function comparePngsInPage(page, pngA, pngB) {
     return {
       sizeMismatch: false,
       diffPixels,
-      diffPct: Math.round((diffPixels / pixels) * 10000) / 100,
+      diffPct: (diffPixels * 100) / pixels,
       meanAbsDiff: Math.round((sumAbs / pixels) * 100) / 100,
     };
   }, [pngA.toString('base64'), pngB.toString('base64')]);

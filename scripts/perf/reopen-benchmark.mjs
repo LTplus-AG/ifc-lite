@@ -50,6 +50,9 @@ const CHROME_ARGS = [
   '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--enable-gpu',
 ];
 
+const VALUE_OPTIONS = new Set(['--fixtures', '--iters', '--dist', '--dist-a', '--dist-b',
+  '--port', '--out', '--timeout-ms', '--query', '--max-pixel-diff-pct']);
+
 export function parseArgs(argv) {
   const opts = {
     fixtures: DEFAULT_FIXTURES, iters: 3, dist: 'apps/viewer/dist', distA: null, distB: null,
@@ -57,8 +60,14 @@ export function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--fixtures') opts.fixtures = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
-    else if (a === '--iters') opts.iters = Number(argv[++i]);
+    const value = argv[i + 1];
+    if (VALUE_OPTIONS.has(a) && (!value?.trim() || value.startsWith('--') || value === '-h')) {
+      throw new Error(`Invalid ${a}: expected a value`);
+    }
+    if (a === '--fixtures') {
+      opts.fixtures = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
+      if (opts.fixtures.length === 0) throw new Error('Invalid --fixtures: provide at least one IFC fixture');
+    } else if (a === '--iters') opts.iters = Number(argv[++i]);
     else if (a === '--dist') opts.dist = argv[++i];
     else if (a === '--dist-a') opts.distA = argv[++i];
     else if (a === '--dist-b') opts.distB = argv[++i];

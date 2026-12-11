@@ -58,7 +58,7 @@ fn every_export_path_agrees_where_the_model_is() {
 fn bounded_quantized_and_streaming_paths_are_byte_deterministic() {
     let bytes = ROTATED_SITE.as_bytes();
 
-    let single_pass = GltfOptions::default();
+    let single_pass = GltfOptions::default().with_single_pass_budget_bytes(u64::MAX);
     let two_pass = GltfOptions {
         single_pass_budget_bytes: 0,
         ..GltfOptions::default()
@@ -81,11 +81,12 @@ fn bounded_quantized_and_streaming_paths_are_byte_deterministic() {
 
     let mut bufs_a: Vec<(String, Vec<u8>)> = Vec::new();
     let mut bufs_b: Vec<(String, Vec<u8>)> = Vec::new();
-    let json_a = export_gltf_streaming(bytes, &single_pass, usize::MAX, |b| {
+    let stream_opts = GltfOptions::default();
+    let json_a = export_gltf_streaming(bytes, &stream_opts, usize::MAX, |b| {
         bufs_a.push((b.name, b.bytes));
     })
     .expect("streaming A");
-    let json_b = export_gltf_streaming(bytes, &single_pass, usize::MAX, |b| {
+    let json_b = export_gltf_streaming(bytes, &stream_opts, usize::MAX, |b| {
         bufs_b.push((b.name, b.bytes));
     })
     .expect("streaming B");

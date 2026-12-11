@@ -57,7 +57,7 @@
    664 apps/viewer/src/components/mcp/data.ts
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
    525 apps/viewer/src/components/mcp/McpPlayground.tsx
-  1543 apps/viewer/src/components/mcp/playground-dispatcher.ts
+   894 apps/viewer/src/components/mcp/playground-dispatcher.ts
    715 apps/viewer/src/components/mcp/PlaygroundChat.tsx
    453 apps/viewer/src/components/viewer/BCFPanel.tsx
    604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
@@ -65,13 +65,12 @@
   1428 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-  1578 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
+  1070 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
    535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
    529 apps/viewer/src/components/viewer/layers/LayerMergeSection.tsx
-   563 apps/viewer/src/components/viewer/LensPanel.tsx
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
    467 apps/viewer/src/components/viewer/lists/ListResultsTable.tsx
    522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
@@ -79,7 +78,6 @@
    777 apps/viewer/src/components/viewer/properties/LocationMap.tsx
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
-   577 apps/viewer/src/components/viewer/PropertyEditor.tsx
    533 apps/viewer/src/components/viewer/schedule/AnimationSettingsPopover.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
    427 apps/viewer/src/components/viewer/schedule/import/csv.ts
@@ -128,7 +126,7 @@
    793 apps/viewer/src/store/slices/measurementSlice.ts
    630 apps/viewer/src/store/slices/modelSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-  1317 apps/viewer/src/store/slices/scheduleSlice.ts
+   599 apps/viewer/src/store/slices/scheduleSlice.ts
    531 apps/viewer/src/store/slices/scriptSlice.ts
    498 apps/viewer/src/store/slices/sectionSlice.ts
    571 apps/viewer/src/store/slices/sheetSlice.ts
@@ -181,7 +179,7 @@
    805 packages/drawing-2d/src/types.ts
    592 packages/export/src/effective-index.ts
    680 packages/export/src/ifc5-exporter.ts
-  1527 packages/export/src/merged-exporter.ts
+   890 packages/export/src/merged-exporter.ts
    616 packages/export/src/parquet-exporter.ts
    999 packages/export/src/reference-collector.ts
    468 packages/export/src/schema-converter.ts
@@ -208,7 +206,7 @@
    465 packages/merge/src/component-state.ts
    530 packages/merge/src/three-way.ts
    558 packages/mutations/src/csv-connector.ts
-  1879 packages/mutations/src/mutable-property-view.ts
+  1191 packages/mutations/src/mutable-property-view.ts
    422 packages/oauth-pkce/src/token-manager.ts
    856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
@@ -240,7 +238,7 @@
    768 packages/renderer/src/snap-detector.ts
    587 packages/renderer/src/symbolic-overlay-pipelines.ts
    572 packages/rules/src/filter/filter-evaluate.ts
-   587 packages/sandbox/src/bridge-create.ts
+   586 packages/sandbox/src/bridge-create.ts
    421 packages/sandbox/src/bridge-query.ts
    649 packages/sandbox/src/sandbox.ts
    458 packages/sdk/src/namespaces/bsdd.ts

@@ -105,11 +105,12 @@ describe('columnsToParquet: unsigned columns', () => {
     expect(isParquet(raw)).toBe(true);
   });
 
-  it('accepts readonly column arrays without copying at the call site', async () => {
-    const ids: readonly number[] = Object.freeze([10, 20]);
-    const names: readonly (string | null)[] = Object.freeze(['Wall', null]);
+  it('preserves mutable Parameters<typeof columnsToParquet>[0] column arrays', async () => {
+    const columns: Parameters<typeof columnsToParquet>[0] = { ExpressId: [], Name: [] };
+    columns.ExpressId.push(10, 20);
+    columns.Name.push('Wall', null);
     const bytes = await columnsToParquet(
-      { ExpressId: ids, Name: names },
+      columns,
       undefined,
       new Set(['ExpressId']),
     );

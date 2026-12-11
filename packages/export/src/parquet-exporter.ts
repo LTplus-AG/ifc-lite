@@ -543,7 +543,7 @@ export class ParquetExporter {
     // UTILITIES
     // ═══════════════════════════════════════════════════════════════
 
-    private async toParquet(columns: Record<string, readonly unknown[]>, floatColumns?: Set<string>): Promise<Uint8Array> {
+    private async toParquet(columns: Record<string, unknown[]>, floatColumns?: Set<string>): Promise<Uint8Array> {
         return columnsToParquet(columns, floatColumns, PARQUET_UINT32_COLUMNS);
     }
 

@@ -28,18 +28,21 @@
  *   index and its transports, `u32` in the Rust crates - so without this the
  *   export was the one place narrowing that domain.
  */
+// Public signature preserves `any[]` so `Parameters<typeof columnsToParquet>[0]`
+// remains mutable and backward-compatible under a patch release.
 export async function columnsToParquet(
-    columns: Record<string, readonly unknown[]>,
+    columns: Record<string, any[]>,
     floatColumns?: Set<string>,
     uintColumns?: ReadonlySet<string>,
 ): Promise<Uint8Array> {
     try {
         const arrow = await import('apache-arrow');
+        const typedColumns: Record<string, readonly unknown[]> = columns;
 
         // Build Arrow vectors from column data
         const vectors: Record<string, InstanceType<typeof arrow.Vector>> = {};
 
-        for (const [name, data] of Object.entries(columns)) {
+        for (const [name, data] of Object.entries(typedColumns)) {
             if (data.length === 0) {
                 // No rows at all: same reasoning as the all-null case
                 // below - an untyped empty column is Arrow's Null type,

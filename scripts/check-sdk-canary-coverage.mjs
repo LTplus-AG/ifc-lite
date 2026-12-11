@@ -73,8 +73,13 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-/** Globs match FILE paths: `packages/*` names the directory but no file in it, so probe a manifest and a source file. */
-const reachesFiles = (rel, globs) => matchesAny(`${rel}/package.json`, globs) && matchesAny(`${rel}/src/index.ts`, globs);
+/**
+ * Globs match FILE paths, and any file in a package can break the canary. Probe
+ * a deep path no filter would list by name: only a glob covering the whole
+ * subtree (`packages/**`, `packages/<pkg>/**`) matches it. `packages/*`, or a
+ * list of named files, does not.
+ */
+const reachesFiles = (rel, globs) => matchesAny(`${rel}/__coverage_probe__/a/b/probe.__any__`, globs);
 
 class CheckFailure extends Error {}
 function fail(message) {

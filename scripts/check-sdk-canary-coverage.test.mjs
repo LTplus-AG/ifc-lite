@@ -331,3 +331,13 @@ test('a pull_request paths trigger that names package directories but no files f
     assert.match(out, /keep Test from starting for @t\/cli/);
   });
 });
+
+test('a filter naming only some files in a package fails (any file can break the canary)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/package.json', 'packages/*/src/index.ts']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});

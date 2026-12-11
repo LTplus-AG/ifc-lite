@@ -46,7 +46,7 @@ export interface GeometryEventRequest {
   activity: { interrupt?: () => void; fail(message: string): string };
   /** A small-file fast-path run started at the pick (fastPath.ts); its events replace the pool's. */
   fastRun?: FastGeometryRun | null;
-  /** Optional `File` backing for zero-whole-file-SAB out-of-core streaming (>= 200 MiB). */
+  /** Optional `File` backing for zero-whole-file-SAB out-of-core streaming (>= 200 MiB, when opted in). */
   file?: File;
   /** Fires once file-backed shard scans finish assembling the shared compressed source. */
   onBlockedSource?: AdaptiveOptions['onBlockedSource'];

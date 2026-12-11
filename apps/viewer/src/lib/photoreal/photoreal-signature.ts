@@ -12,6 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import type { PhotorealClipPlane } from './photoreal-clip.js';
 import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { PHOTOREAL_PRESETS, type PhotorealPresetId } from './photoreal-material-presets.js';
 
@@ -138,6 +139,27 @@ export class PhotorealSignature {
     yield* this.mixLarge(md.normals);
     yield* this.mixLarge(md.indices);
     return this.end(md, scene, optics);
+  }
+
+  *addClipOwners(owners: Uint32Array): Generator<void> {
+    this.mix(owners.length);
+    yield* this.mixLarge(owners);
+  }
+
+  addClipPlanes(planes: readonly PhotorealClipPlane[] | undefined): void {
+    if (!planes?.length) return;
+    this.mix(planes.length);
+    for (const p of planes) {
+      this.mix(p.box ? 1 : 0);
+      this.mix(p.normal[0]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.normal[1]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.normal[2]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.distance);
+      this.hash ^= this.hash >>> 16;
+    }
   }
 
   private *mixCachedBuffer(buffer: Float32Array | Uint32Array): Generator<void> {

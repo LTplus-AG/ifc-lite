@@ -21,6 +21,7 @@
 #[cfg(any(feature = "tools", not(feature = "core")))] mod bool2d;
 #[cfg(feature = "clash")] mod clash;
 #[cfg(feature = "clash")] mod clash_solid;
+#[cfg(feature = "clash")] mod clash_worker;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod csg_console;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod csg_diagnostics;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod diagnose;

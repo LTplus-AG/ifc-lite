@@ -13,6 +13,8 @@ import { getModelForRef } from './model-compat.js';
 import { applyAttributeMutationsToEntityData } from './mutation-view.js';
 import { downloadFile, sanitizeFilename, buildExportFilename } from '../../lib/export/download.js';
 import { isFeatureEnabled } from '../../lib/features/index.js';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '../../store/unboundedStreaming.js';
+import { resolve as t } from '../../i18n/registry.js';
 
 /** Options for CSV export */
 interface CsvOptions {
@@ -146,8 +148,15 @@ export function createExportAdapterWithWriter(store: StoreApi, getWriter: () => 
     return '';
   }
 
+  const assertExportAllowed = (operation: string): void => {
+    if (hasUnboundedStreamingModel(store.getState().models)) {
+      throw new Error(`export.${operation}: ${t(UNBOUNDED_READ_ONLY_REASON)}`);
+    }
+  };
+
   return {
     csv(rawRefs: unknown, rawOptions: unknown) {
+      assertExportAllowed('csv');
       if (!isEntityRefArray(rawRefs)) {
         throw new Error('export.csv: first argument must be an array of entity references');
       }
@@ -195,6 +204,7 @@ export function createExportAdapterWithWriter(store: StoreApi, getWriter: () => 
     },
 
     json(rawRefs: unknown, columns: unknown) {
+      assertExportAllowed('json');
       if (!isEntityRefArray(rawRefs)) {
         throw new Error('export.json: first argument must be an array of entity references');
       }
@@ -236,6 +246,7 @@ export function createExportAdapterWithWriter(store: StoreApi, getWriter: () => 
     ifc: createStepExportMethod(store, getWriter),
 
     download(content: string | Uint8Array, filename: string, mimeType?: string) {
+      assertExportAllowed('download');
       triggerDownload(content, filename, mimeType ?? 'text/plain');
       return undefined;
     },

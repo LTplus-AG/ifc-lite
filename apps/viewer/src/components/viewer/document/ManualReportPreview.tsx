@@ -44,7 +44,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
             ? t('manualValidation.report.recordedAtModel', { model: stamp.modelName, timestamp: stamp.generatedAt })
             : t('manualValidation.report.recordedAt', { timestamp: stamp.generatedAt })}
         </div>
-        {stamp.models && <div className="text-2xs text-neutral-600" data-report-model-scope>{t('validationPanel.history.models', { models: stamp.models })}</div>}
+        {stamp.models && <div className={`text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} data-report-model-scope>{t('validationPanel.history.models', { models: stamp.models })}</div>}
       </>}
       {benchmarks && <div className="mt-1 flex items-center gap-3 rounded border border-neutral-200 bg-neutral-50 px-2 py-1.5" data-manual-report-benchmarks>
         <ManualValidationRing counts={block.summary} name={t('manualValidation.overall')} size={56} textClassName={ink} />

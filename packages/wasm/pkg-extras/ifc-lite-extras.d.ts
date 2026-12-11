@@ -238,6 +238,33 @@ export interface ExtrusionDefinitionsJs {
 
 
 /**
+ * Unified worker-side clash executor: paged broad phase and bounded chunk
+ * narrow phase with prototype sharing.
+ */
+export class ClashChunkWorker {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
+     */
+    broadInit(aabbs_f64: Float64Array | number[], packed: Uint32Array | number[], margin: number): void;
+    /**
+     * Fetch the next broad-phase page: `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]`.
+     */
+    broadNextPage(page_limit: number): Uint32Array;
+    constructor(max_bvh_bytes: number);
+    /**
+     * Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
+     */
+    registerPrototypes(positions: Float32Array | number[], indices: Uint32Array | number[], ranges: Uint32Array | number[]): void;
+    /**
+     * Execute one narrow-phase chunk.
+     */
+    runChunk(flat_positions: Float32Array | number[], flat_indices: Uint32Array | number[], packed: Uint32Array | number[], inst_mat3: Float32Array | number[], inst_origins: Float64Array | number[], tolerance: number, clearance: number): Uint32Array;
+    takeChunkFloats(): Float64Array;
+}
+
+/**
  * The overlap solid of one clashing pair, or the reason there is none.
  */
 export class ClashIntersectionSolidJs {
@@ -1427,6 +1454,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_clashchunkworker_free: (a: number, b: number) => void;
     readonly __wbg_clashintersectionsolidjs_free: (a: number, b: number) => void;
     readonly __wbg_clashrunresult_free: (a: number, b: number) => void;
     readonly __wbg_clashsession_free: (a: number, b: number) => void;
@@ -1440,6 +1468,12 @@ export interface InitOutput {
     readonly __wbg_zonepiecejs_free: (a: number, b: number) => void;
     readonly __wbg_zonesplitjs_free: (a: number, b: number) => void;
     readonly clashIntersectionSolid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly clashchunkworker_broadNextPage: (a: number, b: number, c: number) => void;
+    readonly clashchunkworker_new: (a: number) => number;
+    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly clashchunkworker_runChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
+    readonly clashchunkworker_takeChunkFloats: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_degenerateReason: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_indices: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_isSolid: (a: number) => number;

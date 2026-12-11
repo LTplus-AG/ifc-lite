@@ -2,95 +2,41 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { drawAnnotationTexts, drawDxfUnderlaysScreenSpace } from './drawing-underlays';
-import { drawReferenceImages } from './drawing-reference-images';
+import React, { useRef, useState, useEffect } from 'react';
+import type { Drawing2D, DrawingSheet, GraphicOverrideEngine } from '@ifc-lite/drawing-2d';
+import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
 import { printedTitleBlock, usePrintedSheetState } from '@/lib/drawing/sheet-title-block';
-import React, { useRef, useState, useEffect } from 'react';
-import {
-  GraphicOverrideEngine,
-  type Drawing2D,
-  type ElementData,
-  type PlanSymbol,
-  isPolygonCutLine,
-  cutOutlineRuns,
-  resolveDrawingPen,
-} from '@ifc-lite/drawing-2d';
-import type { DrawingLine2D } from '@ifc-lite/renderer';
-import { formatDistance } from './tools/formatDistance';
-import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';
-import { cloudArcRadius, drawCloudOnCanvas } from './tools/cloudPathGenerator';
-import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D, Annotation2DTool, Point2D, SelectedAnnotation2D } from '@/store/slices/drawing2DSlice';
+import type {
+  PolygonArea2DResult,
+  TextAnnotation2D,
+  CloudAnnotation2D,
+  Annotation2DTool,
+  Point2D,
+  SelectedAnnotation2D,
+} from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
-import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
-import { drawGridSymbols } from './drawing/gridSymbolsCanvas';
+import { formatDistance } from './tools/formatDistance';
+import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';
+import { cloudArcRadius, drawCloudOnCanvas } from './tools/cloudPathGenerator';
+import { drawingViewMapping, type SheetPlacement } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
-import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
-import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
-import { getFillColorForType } from './drawing/ifc-fill-colors';
-import { paintAnnotationFills } from './drawing/annotation-fill-canvas';
-import { overrideLineWeight } from '@/lib/drawing/override-line-weight';
-import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
-
-// ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
-
-/**
- * Render IFC annotation fills, lines, and text into the canvas, in screen
- * pixels. The caller supplies:
- *   - `modelToScreen` – drawing-coord → screen-pixel conversion (accounts
- *     for axis flips and sheet-mode paper scale)
- *   - `mmLineToScreen` – mm line weight → screen px stroke width
- *   - `worldHeightToScreenPx` – world-units text height → screen px font size
- *
- * Called from both the sheet-mode and direct-mode render paths in
- * `Drawing2DCanvas`. Splitting it out keeps the two paths in sync without
- * duplicating ~80 lines of canvas calls.
- *
- * Text rendering uses identity transform (no canvas rotate-with-scale) so
- * `direct mode`'s y-flip doesn't mirror glyphs. The baseline direction is
- * recovered in screen space from `dirX/dirY` mapped through `modelToScreen`.
- */
-function drawIfcAnnotationsScreenSpace(
-  ctx: CanvasRenderingContext2D,
-  lines: readonly DrawingLine2D[] | undefined,
-  texts: readonly AnnotationText2D[] | undefined,
-  fills: readonly AnnotationFill2D[] | undefined,
-  modelToScreen: (x: number, y: number) => { x: number; y: number },
-  mmLineToScreen: (mmWeight: number) => number,
-  worldHeightToScreenPx: (worldHeight: number) => number,
-): void {
-  // Fills first so lines/text composite cleanly on top.
-  if (fills && fills.length > 0) paintAnnotationFills(ctx, fills, modelToScreen, mmLineToScreen(0.2));
-
-  if (lines && lines.length > 0) {
-    // Slightly heavier than the drawing-2d 'annotation' category (0.13 mm)
-    // so coplanar overlays read clearly against the cut polygons beneath.
-    // This is the 2D equivalent of the 3D thicker-lines suggestion in #812.
-    const lineWidthMm = 0.2;
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = mmLineToScreen(lineWidthMm);
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    for (const ln of lines) {
-      const a = modelToScreen(ln.line.start.x, ln.line.start.y);
-      const b = modelToScreen(ln.line.end.x, ln.line.end.y);
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-    }
-    ctx.stroke();
-  }
-
-  drawAnnotationTexts(ctx, texts, modelToScreen, worldHeightToScreenPx);
-}
+import { drawDirectModelContent2D, drawSheetModelContent2D, type DrawingModelContentParams } from './drawing/drawModelContent2D';
+import {
+  drawSheetNorthArrow,
+  drawSheetPaperAndFrame,
+  drawSheetScaleBar,
+  drawSheetTitleBlock,
+} from './drawing/drawSheetChrome2D';
 
 const CANVAS_STYLE = { imageRendering: 'crisp-edges' as const };
 const EMPTY_MEASURE_RESULTS: Measure2DResultData[] = [];
@@ -120,7 +66,7 @@ interface Drawing2DCanvasProps {
   measureSnapPoint?: { x: number; y: number } | null;
   // Sheet mode props
   sheetEnabled?: boolean;
-  activeSheet?: import('@ifc-lite/drawing-2d').DrawingSheet | null;
+  activeSheet?: DrawingSheet | null;
   // Section plane info for axis-specific rendering
   sectionAxis: 'down' | 'front' | 'side';
   // Pinned mode - keep model fixed in place on sheet
@@ -251,45 +197,29 @@ export function Drawing2DCanvas({
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
 
-    const planSymbolWeight = 0.25;
-    const planSymbolStyle = (
-      fallback: string,
-      widthForWeight: (weight: number) => number,
-    ): string | ((symbol: PlanSymbol) => { color: string; lineWidth: number }) =>
-      overridesEnabled
-        ? (symbol) => {
-            const { style } = overrideEngine.applyOverrides(
-              { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
-              { strokeColor: fallback, lineWeight: planSymbolWeight },
-            );
-            return { color: style.strokeColor, lineWidth: widthForWeight(overrideLineWeight(style.lineWeight, planSymbolWeight)) };
-          }
-        : fallback;
+    const modelParams: DrawingModelContentParams = {
+      drawing,
+      showHiddenLines,
+      overrideEngine,
+      overridesEnabled,
+      getElementProperties,
+      entityColorMap,
+      useIfcMaterials,
+      referenceImages,
+      dxfUnderlays,
+      ifcAnnotationLines,
+      ifcAnnotationTexts,
+      ifcAnnotationFills,
+      scanPoints,
+      scanOpacity,
+      scanOutline,
+    };
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // SHEET MODE: Render paper, frame, title block, then drawing in viewport
-    // ═══════════════════════════════════════════════════════════════════════
-    let sheetViewportClip: ScreenClipRect | null = null; // dimensions are clipped with the drawing (sheet mode)
+    let sheetViewportClip: ScreenClipRect | null = null;
+    let sheetPlacement: SheetPlacement | null = null;
     if (sheetEnabled && activeSheet) {
-      const paper = activeSheet.paper;
-      const frame = activeSheet.frame;
-      const viewport = activeSheet.viewportBounds;
-      const scaleBar = activeSheet.scaleBar;
-      const northArrow = sheetNorthArrow(snapshotSourceDrawing, activeSheet.northArrow, { axis: sectionAxis }, printedSheet); // same resolver as the SVG export
       const drawingBounds = sheetBoundsForDrawing(drawing);
-
-      // Flips, cache read and the axis-corrected transform all come from the
-      // ONE resolver the print/export path also calls (`resolveSheetTransform`)
-      // — so preview and print cannot derive any of the three separately.
-      // The cached entry is validated against the CURRENT sheet's own
-      // geometry key AND the current section axis inside the resolver (the
-      // transform carries the axis's flips), not trusted because it's present:
-      // `useViewControls`'s effect that nulls this ref on a geometry change
-      // runs in the SAME commit as this drawing effect, but as the PARENT
-      // hook its effect commits AFTER this (child) effect — so on the very
-      // render the sheet's geometry changes, a stale (still non-null) cached
-      // entry would otherwise be reused for one frame, and nothing forces a
-      // second draw to correct it (PR #2853 review).
+      // Resolve against the current sheet geometry and axis before the parent effect clears stale entries.
       const resolved = resolveSheetTransform({
         sheet: activeSheet,
         drawingBounds,
@@ -298,812 +228,63 @@ export function Drawing2DCanvas({
         cached: cachedSheetTransformRef?.current,
         levelMarkers: drawing.levelMarkers,
       });
-      const { flipX, flipY } = resolved;
-      const drawingTransform = resolved.transform;
-
-      // The PREVIEW owns the cache: it is the only path that writes. Export reads through
-      // the same resolver but never writes, so printing can never perturb the placement on screen.
+      sheetPlacement = resolved.transform;
+      // The preview owns cache writes. Export reads the placement without updating it.
       if (!resolved.fromCache && cachedSheetTransformRef) {
-        cachedSheetTransformRef.current = { ...drawingTransform, key: resolved.key };
+        cachedSheetTransformRef.current = { ...resolved.transform, key: resolved.key };
       }
-      // The title block states the placed scale, as the export prints it (#11581).
-      const titleBlock = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor, { axis: sectionAxis }, printedSheet); // the export's resolver (#12572)
 
-      const mmToScreen = (mm: number) => mm * transform.scale;
-      const mmToScreenX = (x: number) => x * transform.scale + transform.x;
-      const mmToScreenY = (y: number) => y * transform.scale + transform.y;
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 1. Draw paper background (white with shadow)
-      // ─────────────────────────────────────────────────────────────────────
-      // Always white regardless of theme (#5496): a sheet models a physical
-      // printed page, and only the desk around it (the clear above) follows
-      // the theme.
-      ctx.save();
-      // Paper shadow
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
-      ctx.shadowBlur = 10 * (transform.scale > 0.5 ? 1 : transform.scale * 2);
-      ctx.shadowOffsetX = 3;
-      ctx.shadowOffsetY = 3;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(
-        mmToScreenX(0),
-        mmToScreenY(0),
-        mmToScreen(paper.widthMm),
-        mmToScreen(paper.heightMm)
+      const titleBlock = printedTitleBlock(
+        activeSheet.titleBlock,
+        activeSheet.scale.factor,
+        resolved.transform.scaleFactor,
+        { axis: sectionAxis },
+        printedSheet,
       );
-      ctx.restore();
-
-      // Paper border
-      ctx.strokeStyle = '#cccccc';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(
-        mmToScreenX(0),
-        mmToScreenY(0),
-        mmToScreen(paper.widthMm),
-        mmToScreen(paper.heightMm)
-      );
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 2. Draw frame borders
-      // ─────────────────────────────────────────────────────────────────────
-      const frameLeft = frame.margins.left + frame.margins.bindingMargin;
-      const frameTop = frame.margins.top;
-      const frameRight = paper.widthMm - frame.margins.right;
-      const frameBottom = paper.heightMm - frame.margins.bottom;
-      const frameWidth = frameRight - frameLeft;
-      const frameHeight = frameBottom - frameTop;
-
-      // Outer border
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = Math.max(1, mmToScreen(frame.border.outerLineWeight));
-      ctx.strokeRect(
-        mmToScreenX(frameLeft),
-        mmToScreenY(frameTop),
-        mmToScreen(frameWidth),
-        mmToScreen(frameHeight)
-      );
-
-      // Inner border (if gap > 0)
-      if (frame.border.borderGap > 0) {
-        const innerLeft = frameLeft + frame.border.borderGap;
-        const innerTop = frameTop + frame.border.borderGap;
-        const innerWidth = frameWidth - 2 * frame.border.borderGap;
-        const innerHeight = frameHeight - 2 * frame.border.borderGap;
-
-        ctx.lineWidth = Math.max(0.5, mmToScreen(frame.border.innerLineWeight));
-        ctx.strokeRect(
-          mmToScreenX(innerLeft),
-          mmToScreenY(innerTop),
-          mmToScreen(innerWidth),
-          mmToScreen(innerHeight)
-        );
-      }
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 3. Draw title block
-      // ─────────────────────────────────────────────────────────────────────
-      const innerLeft = frameLeft + frame.border.borderGap;
-      const innerTop = frameTop + frame.border.borderGap;
-      const innerWidth = frameWidth - 2 * frame.border.borderGap;
-      const innerHeight = frameHeight - 2 * frame.border.borderGap;
-
-      let tbX: number, tbY: number, tbW: number, tbH: number;
-      switch (titleBlock.position) {
-        case 'bottom-right':
-          tbW = titleBlock.widthMm;
-          tbH = titleBlock.heightMm;
-          tbX = innerLeft + innerWidth - tbW;
-          tbY = innerTop + innerHeight - tbH;
-          break;
-        case 'bottom-full':
-          tbW = innerWidth;
-          tbH = titleBlock.heightMm;
-          tbX = innerLeft;
-          tbY = innerTop + innerHeight - tbH;
-          break;
-        case 'right-strip':
-          tbW = titleBlock.widthMm;
-          tbH = innerHeight;
-          tbX = innerLeft + innerWidth - tbW;
-          tbY = innerTop;
-          break;
-        default:
-          tbW = titleBlock.widthMm;
-          tbH = titleBlock.heightMm;
-          tbX = innerLeft + innerWidth - tbW;
-          tbY = innerTop + innerHeight - tbH;
-      }
-
-      // Title block border
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = Math.max(1, mmToScreen(titleBlock.borderWeight));
-      ctx.strokeRect(
-        mmToScreenX(tbX),
-        mmToScreenY(tbY),
-        mmToScreen(tbW),
-        mmToScreen(tbH)
-      );
-
-      // Title block fields - calculate row heights based on font sizes
-      const logoSpace = titleBlock.logo ? 50 : 0;
-      const revisionSpace = titleBlock.showRevisionHistory ? 20 : 0;
-      const availableWidth = tbW - logoSpace - 5;
-      const availableHeight = tbH - revisionSpace - 4;
-      const numCols = 2;
-
-      // Group fields by row
-      const fieldsByRow = new Map<number, typeof titleBlock.fields>();
-      for (const field of titleBlock.fields) {
-        const row = field.row ?? 0;
-        if (!fieldsByRow.has(row)) fieldsByRow.set(row, []);
-        fieldsByRow.get(row)!.push(field);
-      }
-
-      // Calculate minimum height needed for each row based on its largest font
-      const rowCount = Math.max(...Array.from(fieldsByRow.keys()), 0) + 1;
-      const rowHeights: number[] = [];
-      let totalMinHeight = 0;
-
-      for (let r = 0; r < rowCount; r++) {
-        const fields = fieldsByRow.get(r) || [];
-        const maxFontSize = fields.length > 0 ? Math.max(...fields.map(f => f.fontSize)) : 3;
-        const labelSize = Math.min(maxFontSize * 0.5, 2.2);
-        const minRowHeight = labelSize + 1 + maxFontSize + 2;
-        rowHeights.push(minRowHeight);
-        totalMinHeight += minRowHeight;
-      }
-
-      // Scale row heights if they exceed available space
-      const rowScaleFactor = totalMinHeight > availableHeight ? availableHeight / totalMinHeight : 1;
-      const scaledRowHeights = rowHeights.map(h => h * rowScaleFactor);
-
-      const colWidth = availableWidth / numCols;
-      const gridStartX = tbX + logoSpace + 2;
-      const gridStartY = tbY + 2;
-
-      // Calculate row Y positions
-      const rowYPositions: number[] = [gridStartY];
-      for (let i = 0; i < scaledRowHeights.length - 1; i++) {
-        rowYPositions.push(rowYPositions[i] + scaledRowHeights[i]);
-      }
-
-      // Draw grid lines
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = Math.max(0.5, mmToScreen(titleBlock.gridWeight));
-
-      // Horizontal lines
-      for (let i = 1; i < rowCount; i++) {
-        const lineY = rowYPositions[i];
-        ctx.beginPath();
-        ctx.moveTo(mmToScreenX(gridStartX), mmToScreenY(lineY));
-        ctx.lineTo(mmToScreenX(gridStartX + availableWidth - 4), mmToScreenY(lineY));
-        ctx.stroke();
-      }
-
-      // Vertical dividers (for rows with multiple columns)
-      for (const [row, fields] of fieldsByRow) {
-        const hasMultipleCols = fields.some(f => (f.colSpan ?? 1) < 2);
-        if (hasMultipleCols) {
-          const centerX = gridStartX + colWidth;
-          const lineY1 = rowYPositions[row];
-          const lineY2 = rowYPositions[row] + scaledRowHeights[row];
-          ctx.beginPath();
-          ctx.moveTo(mmToScreenX(centerX), mmToScreenY(lineY1));
-          ctx.lineTo(mmToScreenX(centerX), mmToScreenY(lineY2));
-          ctx.stroke();
-        }
-      }
-
-      // Render field text - scale proportionally with zoom
-      for (const [row, fields] of fieldsByRow) {
-        const rowY = rowYPositions[row];
-        if (rowY === undefined) continue;
-
-        const rowH = scaledRowHeights[row] ?? 5;
-        const screenRowH = mmToScreen(rowH);
-
-        // Skip if row is too small to be readable
-        if (screenRowH < 4) continue;
-
-        for (const field of fields) {
-          const col = field.col ?? 0;
-          const fieldX = gridStartX + col * colWidth + 1.5;
-
-          // Calculate font sizes in mm (accounting for compressed rows)
-          const effectiveScale = rowScaleFactor < 1 ? rowScaleFactor : 1;
-          const labelFontMm = Math.min(field.fontSize * 0.45, 2.2) * Math.max(effectiveScale, 0.7);
-          const valueFontMm = field.fontSize * Math.max(effectiveScale, 0.7);
-
-          // Convert to screen pixels - scales naturally with zoom
-          const screenLabelFont = mmToScreen(labelFontMm);
-          const screenValueFont = mmToScreen(valueFontMm);
-
-          // Skip if too small to read
-          if (screenLabelFont < 3) continue;
-
-          const screenRowY = mmToScreenY(rowY);
-          const screenFieldX = mmToScreenX(fieldX);
-
-          // Label
-          ctx.font = `${screenLabelFont}px Arial, sans-serif`;
-          ctx.fillStyle = '#666666';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
-          ctx.fillText(field.label, screenFieldX, screenRowY + mmToScreen(0.3));
-
-          // Value below label (spacing in mm, converted to screen)
-          const valueY = screenRowY + mmToScreen(labelFontMm + 0.5);
-          ctx.font = `${field.fontWeight === 'bold' ? 'bold ' : ''}${screenValueFont}px Arial, sans-serif`;
-          ctx.fillStyle = '#000000';
-          ctx.fillText(field.value, screenFieldX, valueY);
-        }
-      }
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 4. Clip to viewport and draw model content
-      // ─────────────────────────────────────────────────────────────────────
-      ctx.save();
-
-      // Create clip region for viewport
-      ctx.beginPath();
-      sheetViewportClip = sheetViewportScreenRect(viewport, transform);
-      ctx.rect(...sheetViewportClip);
-      ctx.clip();
-
-      // Apply combined transform: sheet mm -> screen, then drawing coords -> sheet mm
-      // Drawing coord (meters) * scaleFactor = sheet mm, + translateX/Y
-      // Then sheet mm -> screen via mmToScreenX/Y
-      const drawModelContent = () => {
-        // Determine flip behavior based on section axis
-        // - 'down' (plan view): DON'T flip Y so north (Z+) is up
-        // - 'front' and 'side': flip Y so height (Y+) is up
-        // - 'side': also flip X to look from conventional direction
-
-        // For each polygon/line, transform from model coords to screen coords
-        const modelToScreen = (x: number, y: number) => {
-          // Apply axis-specific flipping
-          const adjustedX = flipX ? -x : x;
-          const adjustedY = flipY ? -y : y;
-          // Model to sheet mm
-          const sheetX = adjustedX * drawingTransform.scaleFactor + drawingTransform.translateX;
-          const sheetY = adjustedY * drawingTransform.scaleFactor + drawingTransform.translateY;
-          // Sheet mm to screen
-          return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
-        };
-
-        drawReferenceImages(ctx, referenceImages, modelToScreen);
-
-        // DXF reference underlays render first, beneath the cut geometry
-        // (issue #1782). Data is pre-mapped drawing space and exists only
-        // for plan ('down') sections, where the sheet mapping has no
-        // axis flips — so the plain drawing→paper transform applies.
-        drawDxfUnderlaysScreenSpace(
-          ctx,
-          dxfUnderlays,
-          (x, y) => {
-            const sheetX = x * drawingTransform.scaleFactor + drawingTransform.translateX;
-            const sheetY = y * drawingTransform.scaleFactor + drawingTransform.translateY;
-            return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
-          },
-          (mm) => Math.max(0.5, mmToScreen(mm)),
-          (worldHeight) => worldHeight * drawingTransform.scaleFactor * transform.scale,
-        );
-
-        // Fill cut polygons
-        for (const polygon of drawing.cutPolygons) {
-          let fillColor = getFillColorForType(polygon.ifcType), opacity = 1;
-
-          if (useIfcMaterials) {
-            // Per-layer fill (material-layer wall/slab) wins over the per-entity
-          // colour, so each sliced layer paints with its own IfcMaterial colour
-          // instead of one colour for the whole element. Falls back to the
-          // per-entity map for ordinary single-material elements.
-          const materialColor = polygon.color ?? entityColorMap.get(polygon.entityId);
-            if (materialColor) {
-              const r = Math.round(materialColor[0] * 255);
-              const g = Math.round(materialColor[1] * 255);
-              const b = Math.round(materialColor[2] * 255);
-              fillColor = `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
-              opacity = materialColor[3];
-            }
-          } else if (overridesEnabled) {
-            const elementData: ElementData = {
-              expressId: polygon.entityId,
-              ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
-            };
-            const result = overrideEngine.applyOverrides(elementData);
-            fillColor = result.style.fillColor;
-            opacity = result.style.opacity;
-          }
-
-          ctx.globalAlpha = opacity;
-          ctx.fillStyle = fillColor;
-          ctx.beginPath();
-
-          if (polygon.polygon.outer.length > 0) {
-            const first = modelToScreen(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-            ctx.moveTo(first.x, first.y);
-            for (let i = 1; i < polygon.polygon.outer.length; i++) {
-              const pt = modelToScreen(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-              ctx.lineTo(pt.x, pt.y);
-            }
-            ctx.closePath();
-
-            for (const hole of polygon.polygon.holes) {
-              if (hole.length > 0) {
-                const holeFirst = modelToScreen(hole[0].x, hole[0].y);
-                ctx.moveTo(holeFirst.x, holeFirst.y);
-                for (let i = 1; i < hole.length; i++) {
-                  const pt = modelToScreen(hole[i].x, hole[i].y);
-                  ctx.lineTo(pt.x, pt.y);
-                }
-                ctx.closePath();
-              }
-            }
-          }
-          ctx.fill('evenodd');
-          ctx.globalAlpha = 1;
-        }
-
-        // Stroke polygon outlines using the shared cut pen (#12697). Round caps close the
-        // corners where a joined outline's open runs meet (`cutOutlineRuns`).
-        const screenLineCap = ctx.lineCap;
-        ctx.lineCap = 'round';
-        for (const polygon of drawing.cutPolygons) {
-          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
-          let strokeColor = pen.color;
-          let lineWeight = pen.widthMm;
-
-          if (overridesEnabled) {
-            const elementData: ElementData = {
-              expressId: polygon.entityId,
-              ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
-            };
-            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
-            strokeColor = result.style.strokeColor;
-            lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
-          ctx.beginPath();
-          // Joined with a like cut, a polygon strokes only the joined region's outline (`cutOutlineRuns`).
-          for (const { points, closed } of cutOutlineRuns(polygon)) {
-            points.forEach((p, i) => {
-              const pt = modelToScreen(p.x, p.y);
-              if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
-            });
-            if (closed) ctx.closePath();
-          }
-          ctx.stroke();
-        }
-        ctx.lineCap = screenLineCap;
-
-        // Draw lines (projection, silhouette, etc.)
-        const lineBox = lineCullBox(drawing.bounds);
-
-        for (const line of drawing.lines) {
-          if (isPolygonCutLine(line)) continue;
-          if (!showHiddenLines && line.visibility === 'hidden') continue;
-
-          const { start, end } = line.line;
-          if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) continue;
-          if (!lineInCullBox(lineBox, start, end)) continue;
-
-          // Pen from the shared drawing-2d table (#12697); the dash is print mm,
-          // converted to screen px so it scales with the sheet like the export.
-          const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-          ctx.strokeStyle = pen.color;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
-          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
-
-          const screenStart = modelToScreen(start.x, start.y);
-          const screenEnd = modelToScreen(end.x, end.y);
-
-          ctx.beginPath();
-          ctx.moveTo(screenStart.x, screenStart.y);
-          ctx.lineTo(screenEnd.x, screenEnd.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        drawPlanSymbols2D(
-          ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
-          planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
-        );
-
-        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
-
-        // IFC annotation overlay (issue #812)
-        drawIfcAnnotationsScreenSpace(
-          ctx,
-          ifcAnnotationLines,
-          ifcAnnotationTexts,
-          ifcAnnotationFills,
-          modelToScreen,
-          (mm) => Math.max(0.5, mmToScreen(mm)),
-          (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
-        );
-        // Point-cloud scan overlay (issue #1805) — on top of the
-        // cut geometry. `scanPoints` are already in the same drawing space
-        // as `cutPolygons`/`lines`, so the same `modelToScreen` applies.
-        drawScanSectionScreenSpace(ctx, scanPoints, modelToScreen, scanOpacity, scanOutline);
-        // Level markers over the scan, as the sheet SVG layers them.
-        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm)), undefined, mmToScreen); // default black ink: sheets stay on white paper
+      const northArrow = sheetNorthArrow(snapshotSourceDrawing, activeSheet.northArrow, { axis: sectionAxis }, printedSheet);
+      const mapper = {
+        mmToScreen: (mm: number) => mm * transform.scale,
+        mmToScreenX: (x: number) => x * transform.scale + transform.x,
+        mmToScreenY: (y: number) => y * transform.scale + transform.y,
+        viewScale: transform.scale,
       };
 
-      drawModelContent();
-      ctx.restore();
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 6. Draw scale bar at BOTTOM LEFT of title block
-      // Uses actual drawingTransform.scaleFactor which accounts for dynamic scaling
-      // ─────────────────────────────────────────────────────────────────────
-      // The scale bar is sized by two loops, and BOTH can fail to terminate:
-      //
-      //   while (sbLengthMm > maxBarWidth && targetLengthM > 0.5)   // halving
-      //     targetLengthM = targetLengthM / 2;
-      //   while (sbLengthMm < maxBarWidth * 0.3 && targetLengthM < 100)  // doubling
-      //     targetLengthM = targetLengthM * 2;
-      //
-      // They wedge on different inputs, which is why the guard needs three
-      // clauses and not one. Measured against the real component, each one a
-      // render that had to be killed by the test runner's timeout:
-      //
-      //     totalLengthM=0         doubling loop   0 * 2 is 0, forever
-      //     totalLengthM=-1        doubling loop   halves toward -Infinity,
-      //                                            which stays < 100
-      //     totalLengthM=Infinity  HALVING loop    Infinity / 2 is Infinity
-      //     scaleFactor=NaN        terminates
-      //     scaleFactor=0          terminates
-      //
-      // The Infinity case is the one I missed first time round, because I
-      // reasoned about the doubling loop the bug report named and never looked
-      // at the one above it. `Infinity > 0` passes a positivity check, so a
-      // guard without `Number.isFinite` reads as complete and is not.
-      //
-      // title-block-renderer.ts:410 already had this exactly right, and says so:
-      // "Checked BEFORE the clamp, and the ordering is load-bearing: testing
-      // the clamped result loses the infinite case". This is the canvas
-      // catching up with the exporter, which is also why `calculateOptimal-
-      // ScaleBarLength` is left alone: it returns 0 for "no usable bar" and the
-      // exporter already declines to draw that. The canvas was the half not
-      // holding up its end.
-      //
-      // The two scaleFactor clauses do a different job. Neither prevents a
-      // hang; they stop a bar being drawn with a `NaNm` label when
-      // `actualTotalLength` comes out 0/0.
-      //
-      // Guards only the scale bar: the north arrow is drawn after this block in
-      // the same function, so an early return would silently drop it. That was
-      // my first attempt.
-      if (
-        scaleBar.visible &&
-        tbH > 10 &&
-        scaleBar.totalLengthM > 0 &&
-        Number.isFinite(scaleBar.totalLengthM) &&
-        Number.isFinite(drawingTransform.scaleFactor) &&
-        drawingTransform.scaleFactor > 0
-      ) {
-        // Position: bottom left with small margin
-        const sbX = tbX + 3;
-        const sbY = tbY + tbH - 8; // 8mm from bottom (leaves room for label)
-
-        // Calculate effective scale from the actual drawing transform
-        // scaleFactor = mm per meter, so effective scale ratio = 1000 / scaleFactor
-        const effectiveScaleFactor = drawingTransform.scaleFactor;
-
-        // Scale bar length: we want to show a nice round number of meters
-        // Calculate how many mm on paper for the desired real-world length
-        const maxBarWidth = Math.min(tbW * 0.3, 50); // Max 30% of width or 50mm
-
-        // Find a nice round length that fits
-        // Start with the configured length and adjust if needed
-        let targetLengthM = scaleBar.totalLengthM;
-        let sbLengthMm = targetLengthM * effectiveScaleFactor;
-
-        // If bar would be too long, reduce the target length
-        while (sbLengthMm > maxBarWidth && targetLengthM > 0.5) {
-          targetLengthM = targetLengthM / 2;
-          sbLengthMm = targetLengthM * effectiveScaleFactor;
-        }
-
-        // If bar would be too short, increase the target length
-        while (sbLengthMm < maxBarWidth * 0.3 && targetLengthM < 100) {
-          targetLengthM = targetLengthM * 2;
-          sbLengthMm = targetLengthM * effectiveScaleFactor;
-        }
-
-        // Clamp to max width
-        sbLengthMm = Math.min(sbLengthMm, maxBarWidth);
-
-        // Actual length represented by the bar
-        const actualTotalLength = sbLengthMm / effectiveScaleFactor;
-
-        const sbHeight = Math.min(scaleBar.heightMm, 3);
-
-        // Scale bar divisions
-        const divisions = scaleBar.primaryDivisions;
-        const divWidth = sbLengthMm / divisions;
-        for (let i = 0; i < divisions; i++) {
-          ctx.fillStyle = i % 2 === 0 ? scaleBar.fillColor : '#ffffff';
-          ctx.fillRect(
-            mmToScreenX(sbX + i * divWidth),
-            mmToScreenY(sbY),
-            mmToScreen(divWidth),
-            mmToScreen(sbHeight)
-          );
-        }
-
-        // Scale bar border
-        ctx.strokeStyle = scaleBar.strokeColor;
-        ctx.lineWidth = Math.max(1, mmToScreen(scaleBar.lineWeight));
-        ctx.strokeRect(
-          mmToScreenX(sbX),
-          mmToScreenY(sbY),
-          mmToScreen(sbLengthMm),
-          mmToScreen(sbHeight)
-        );
-
-        // Distance labels - only at 0 and end
-        const labelFontSize = Math.max(7, mmToScreen(1.8));
-        ctx.font = `${labelFontSize}px Arial, sans-serif`;
-        ctx.fillStyle = '#000000';
-        ctx.textBaseline = 'top';
-        const labelScreenY = mmToScreenY(sbY + sbHeight) + 1;
-
-        ctx.textAlign = 'left';
-        ctx.fillText('0', mmToScreenX(sbX), labelScreenY);
-
-        ctx.textAlign = 'right';
-        const endLabel = actualTotalLength < 1
-          ? `${(actualTotalLength * 100).toFixed(0)}cm`
-          : `${actualTotalLength.toFixed(0)}m`;
-        ctx.fillText(endLabel, mmToScreenX(sbX + sbLengthMm), labelScreenY);
-      }
-
-      // ─────────────────────────────────────────────────────────────────────
-      // 7. Draw north arrow at BOTTOM RIGHT of title block
-      // ─────────────────────────────────────────────────────────────────────
-      if (northArrow.style !== 'none' && tbH > 10) {
-        // Position: bottom right with margin
-        const naSize = Math.min(northArrow.sizeMm, 8, tbH * 0.6);
-        const naX = tbX + tbW - naSize - 5; // Right side with margin
-        const naY = tbY + tbH - naSize / 2 - 3; // Bottom with margin
-
-        ctx.save();
-        ctx.translate(mmToScreenX(naX), mmToScreenY(naY));
-        ctx.rotate((northArrow.rotation * Math.PI) / 180);
-
-        // Draw arrow
-        const arrowLen = mmToScreen(naSize);
-        ctx.fillStyle = '#000000';
-        ctx.beginPath();
-        ctx.moveTo(0, -arrowLen / 2);
-        ctx.lineTo(-arrowLen / 6, arrowLen / 2);
-        ctx.lineTo(0, arrowLen / 3);
-        ctx.lineTo(arrowLen / 6, arrowLen / 2);
-        ctx.closePath();
-        ctx.fill();
-
-        // Draw "N" label
-        const nFontSize = Math.max(8, mmToScreen(2.5));
-        ctx.font = `bold ${nFontSize}px Arial, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText('N', 0, -arrowLen / 2 - 1);
-
-        ctx.restore();
-      }
-
-    } else {
-      // ═══════════════════════════════════════════════════════════════════════
-      // NON-SHEET MODE: Original rendering (drawing coords -> screen)
-      // ═══════════════════════════════════════════════════════════════════════
-
-      // Apply transform with axis-specific flipping
-      // - 'down' (plan view): DON'T flip Y so north (Z+) is up
-      // - 'front' and 'side': flip Y so height (Y+) is up
-      // - 'side': also flip X to look from conventional direction
-      const scaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-      const scaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-      drawReferenceImages(ctx, referenceImages, (x, y) => ({ x: x * scaleX + transform.x, y: y * scaleY + transform.y }));
-
-      // DXF reference underlays render first, beneath the cut geometry
-      // (issue #1782). Data is pre-mapped drawing space and exists only
-      // for plan ('down') sections, where the direct mapping has no axis
-      // flips — so the plain drawing→screen transform applies. Drawn in
-      // screen space (like the IFC annotation overlay) so stroke widths
-      // and text stay in pixels.
-      drawDxfUnderlaysScreenSpace(
-        ctx,
-        dxfUnderlays,
-        (x, y) => ({ x: x * transform.scale + transform.x, y: y * transform.scale + transform.y }),
-        (mm) => Math.max(0.5, mm * transform.scale * 0.3),
-        (worldHeight) => worldHeight * transform.scale,
-      );
+      const innerFrame = drawSheetPaperAndFrame(ctx, activeSheet, mapper);
+      const tbRect = drawSheetTitleBlock(ctx, titleBlock, innerFrame, mapper);
 
       ctx.save();
-      ctx.translate(transform.x, transform.y);
-      ctx.scale(scaleX, scaleY);
-
-      // ═══════════════════════════════════════════════════════════════════════
-      // 1. FILL CUT POLYGONS (with color from IFC materials, override engine, or type fallback)
-      // ═══════════════════════════════════════════════════════════════════════
-      for (const polygon of drawing.cutPolygons) {
-        // Get fill color - priority: IFC materials > override engine > IFC type fallback.
-        // Direct mode only (#5496): the dark-paper analogue applies here, never
-        // in sheet mode above, which stays on white paper.
-        let fillColor = getFillColorForType(polygon.ifcType, paperTheme.isDark), opacity = 1;
-
-        // Use actual IFC material colors from the mesh data
-        if (useIfcMaterials) {
-          // Per-layer fill (material-layer wall/slab) wins over the per-entity
-          // colour, so each sliced layer paints with its own IfcMaterial colour
-          // instead of one colour for the whole element. Falls back to the
-          // per-entity map for ordinary single-material elements.
-          const materialColor = polygon.color ?? entityColorMap.get(polygon.entityId);
-          if (materialColor) {
-            // Convert RGBA [0-1] to hex color
-            const r = Math.round(materialColor[0] * 255);
-            const g = Math.round(materialColor[1] * 255);
-            const b = Math.round(materialColor[2] * 255);
-            fillColor = `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
-            opacity = materialColor[3];
-          }
-        } else if (overridesEnabled) {
-          const elementData: ElementData = {
-            expressId: polygon.entityId,
-            ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
-          };
-          const result = overrideEngine.applyOverrides(elementData);
-          fillColor = result.style.fillColor;
-          opacity = result.style.opacity;
-        }
-
-        ctx.globalAlpha = opacity;
-        ctx.fillStyle = fillColor;
-        ctx.beginPath();
-        if (polygon.polygon.outer.length > 0) {
-          ctx.moveTo(polygon.polygon.outer[0].x, polygon.polygon.outer[0].y);
-          for (let i = 1; i < polygon.polygon.outer.length; i++) {
-            ctx.lineTo(polygon.polygon.outer[i].x, polygon.polygon.outer[i].y);
-          }
-          ctx.closePath();
-
-          // Draw holes (inner boundaries)
-          for (const hole of polygon.polygon.holes) {
-            if (hole.length > 0) {
-              ctx.moveTo(hole[0].x, hole[0].y);
-              for (let i = 1; i < hole.length; i++) {
-                ctx.lineTo(hole[i].x, hole[i].y);
-              }
-              ctx.closePath();
-            }
-          }
-        }
-        ctx.fill('evenodd');
-        ctx.globalAlpha = 1;
-      }
-
-      // ═══════════════════════════════════════════════════════════════════════
-      // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
-      // ═══════════════════════════════════════════════════════════════════════
-      // Round caps close the corners where a joined outline's open runs meet (`cutOutlineRuns`).
-      const sheetLineCap = ctx.lineCap;
-      ctx.lineCap = 'round';
-      for (const polygon of drawing.cutPolygons) {
-        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
-        let strokeColor = paperTheme.ink;
-        let lineWeight = pen.widthMm;
-
-        if (overridesEnabled) {
-          const elementData: ElementData = {
-            expressId: polygon.entityId,
-            ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
-          };
-          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
-          strokeColor = result.style.strokeColor;
-          lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWeight / transform.scale;
-        ctx.beginPath();
-        // Rings and holes, or only the joined region's outline for a polygon joined with a like cut.
-        for (const { points, closed } of cutOutlineRuns(polygon)) {
-          points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-          if (closed) ctx.closePath();
-        }
-        ctx.stroke();
-      }
-      ctx.lineCap = sheetLineCap;
-
-      // ═══════════════════════════════════════════════════════════════════════
-      // 3. DRAW PROJECTION/SILHOUETTE LINES (skip 'cut' - already in polygons)
-      // ═══════════════════════════════════════════════════════════════════════
-      // Pre-compute bounds for line validation
-      const lineBox = lineCullBox(drawing.bounds);
-
-      for (const line of drawing.lines) {
-        // Skip 'cut' lines - they're triangulation edges, already handled by polygons
-        if (isPolygonCutLine(line)) continue;
-
-        // Skip hidden lines if not showing
-        if (!showHiddenLines && line.visibility === 'hidden') continue;
-
-        // Skip lines with invalid coordinates (NaN, Infinity, or far outside bounds)
-        const { start, end } = line.line;
-        if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) {
-          continue;
-        }
-        if (!lineInCullBox(lineBox, start, end)) continue;
-
-        // Set line style based on category. Ink follows the paper (#5496):
-        // direct mode only, sheet mode above stays black-on-white.
-        const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
-        ctx.lineWidth = pen.widthMm / transform.scale;
-        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
-
-        ctx.beginPath();
-        ctx.moveTo(line.line.start.x, line.line.start.y);
-        ctx.lineTo(line.line.end.x, line.line.end.y);
-        ctx.stroke();
-
-        ctx.setLineDash([]);
-      }
-      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolStyle(paperTheme.ink, (w) => w / transform.scale));
-
+      ctx.beginPath();
+      sheetViewportClip = sheetViewportScreenRect(activeSheet.viewportBounds, transform);
+      ctx.rect(...sheetViewportClip);
+      ctx.clip();
+      drawSheetModelContent2D(ctx, modelParams, {
+        flipX: resolved.flipX,
+        flipY: resolved.flipY,
+        scaleFactor: resolved.transform.scaleFactor,
+        translateX: resolved.transform.translateX,
+        translateY: resolved.transform.translateY,
+        ...mapper,
+      });
       ctx.restore();
 
-      // IFC annotation overlay (issue #812). Rendered after ctx.restore so we
-      // can size lines and text in screen pixels rather than fighting the
-      // ctx.scale applied above (which would inverse-scale everything).
-      const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-      const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, () => 1); // design grid (#12776): constant on screen like the lines above, at a 1 px floor so the chain dots stay legible
-      drawIfcAnnotationsScreenSpace(
-        ctx,
-        ifcAnnotationLines,
-        ifcAnnotationTexts,
-        ifcAnnotationFills,
-        (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }),
-        // No paper scale here: take a baseline 0.3 px per "default mm" so
-        // weights match the heavier projection lines visually. Annotation
-        // strokes in IFC are intentionally lighter than projection lines,
-        // but a hair too thin on a 1× screen disappears entirely.
-        (mmWeight) => Math.max(0.5, mmWeight * transform.scale * 0.3),
-        // World height directly to screen pixels through the active zoom.
-        // 8 px floor so labels stay legible when zoomed way out.
-        (worldHeight) => Math.max(8, worldHeight * transform.scale),
-      );
-      // Point-cloud scan overlay (issue #1805) — same drawing-space content
-      // as `cutPolygons`/`lines`, so it uses the identical direct scale/
-      // translate the main content used before `ctx.restore()`.
-      drawScanSectionScreenSpace(
-        ctx,
-        scanPoints,
-        (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }),
-        scanOpacity,
-        scanOutline,
-      );
-      // Level markers over the scan, as the SVG export layers them.
-      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
+      drawSheetScaleBar(ctx, activeSheet.scaleBar, resolved.transform.scaleFactor, tbRect, mapper);
+      drawSheetNorthArrow(ctx, northArrow, tbRect, mapper);
+    } else {
+      drawDirectModelContent2D(ctx, modelParams, { transform, sectionAxis, paperTheme });
     }
 
     // ═══════════════════════════════════════════════════════════════════════
     // 4. RENDER MEASUREMENTS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    drawMeasurements2D(ctx, { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sectionAxis, transform, unitDisplayOverrides });
+    // Markup is stored in drawing metres; in sheet mode it is placed on paper exactly as the cut is.
+    const markup = drawingViewMapping(transform, sectionAxis, sheetPlacement);
+    drawMeasurements2D(ctx, { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, toScreen: markup.toScreen, unitDisplayOverrides });
 
     // ═══════════════════════════════════════════════════════════════════════
     // 5. RENDER POLYGON AREA MEASUREMENTS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    const annotScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-    const annotScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-    const drawingToScreenX = (x: number) => x * annotScaleX + transform.x;
-    const drawingToScreenY = (y: number) => y * annotScaleY + transform.y;
+    const drawingToScreenX = (x: number) => markup.toScreen({ x, y: 0 }).x;
+    const drawingToScreenY = (y: number) => markup.toScreen({ x: 0, y }).y;
 
     // Draw completed polygon areas
     for (const result of polygonAreaResults) {
@@ -1271,7 +452,7 @@ export function Drawing2DCanvas({
     // ═══════════════════════════════════════════════════════════════════════
     // 7. RENDER CLOUD ANNOTATIONS (in screen space)
     // ═══════════════════════════════════════════════════════════════════════
-    const screenScale = Math.abs(transform.scale);
+    const screenScale = markup.pxPerMetre;
 
     // Draw completed clouds
     for (const cloud of cloudAnnotations) {
@@ -1434,7 +615,7 @@ export function Drawing2DCanvas({
       }
     }
     markActiveDrawingCanvasRendered(canvas, snapshotSourceDrawing, textAnnotationEditing === null);
-  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, printedSheet, sectionAxis, isPinned, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
+  }, [referenceImages, drawing, snapshotSourceDrawing, transform, showHiddenLines, canvasSize, overrideEngine, overridesEnabled, getElementProperties, entityColorMap, useIfcMaterials, measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sheetEnabled, activeSheet, printedSheet, sectionAxis, isPinned, cachedSheetTransformRef, annotation2DActiveTool, annotation2DCursorPos, polygonAreaPoints, polygonAreaResults, textAnnotations, textAnnotationEditing, cloudAnnotationPoints, cloudAnnotations, selectedAnnotation, dimensionScene, ifcAnnotationLines, ifcAnnotationTexts, ifcAnnotationFills, dxfUnderlays, scanPoints, scanOpacity, scanOutline, unitDisplayOverrides, paperTheme]);
 
   return (
     <canvas

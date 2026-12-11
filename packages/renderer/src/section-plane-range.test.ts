@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { Renderer } from './renderer.js';
 import { resolveSectionPlaneFrame, projectedBoundsRange } from './render-section-plane.js';
 import type { BatchedMesh, RenderOptions, SectionPlaneAxis } from './types.js';
 
@@ -269,4 +270,53 @@ describe('projectedBoundsRange (#2447)', () => {
         );
         assert.ok(Math.abs(r.max - r.min - 42.42640687119285) < 1e-9, `expected 42.4264 span, got ${r.max - r.min}`);
     });
+});
+
+
+it('includes mesh, point-cloud, Gaussian and external tile bounds in the Render section range (#13025)', () => {
+    const bounds = (minY: number, maxY: number) => ({ min: [0, minY, 0], max: [10, maxY, 10] });
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [{ bounds: bounds(0, 10) }], getMeshes: () => [] },
+        pointCloudRenderer: { getBounds: () => bounds(-20, 5) },
+        gaussianLayer: { getBounds: () => ({ min: [-5, 4, 0], max: [10, 30, 10] }) },
+        externalTileLayer: { getBounds: () => bounds(5, 40) },
+    });
+    const range = renderer.getSectionRangeBounds({ sectionPlane: { axis: 'down', position: 50, enabled: true } });
+    assert.deepEqual(range, { min: { x: -5, y: -20, z: 0 }, max: { x: 10, y: 40, z: 10 } });
+});
+
+
+it('uses only visible individual meshes for the fallback section range (#13025)', () => {
+    const mesh = (expressId: number, x: number) => ({ expressId, bounds: { min: [x, 0, 0], max: [x + 10, 10, 10] } });
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [], getMeshes: () => [mesh(1, 0), mesh(2, 100)] },
+        pointCloudRenderer: null,
+        gaussianLayer: { getBounds: () => null },
+    });
+    const range = renderer.getSectionRangeBounds({
+        sectionPlane: { axis: 'side', position: 50, enabled: true },
+        isolatedIds: new Set([1]),
+    });
+    assert.deepEqual(range, { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } });
+});
+
+
+it('keeps the raster and Render section ranges independent of draw culling (#13025)', () => {
+    const mesh = (expressId: number, x: number) => ({ expressId, bounds: { min: [x, 0, 0], max: [x + 10, 10, 10] } });
+    const meshes = [mesh(1, 0), mesh(2, 100)];
+    const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), {
+        scene: { getBatchedMeshes: () => [], getMeshes: () => meshes },
+        pointCloudRenderer: null,
+        gaussianLayer: { getBounds: () => null },
+    });
+    const frame = {
+        sectionPlane: { axis: 'side' as const, position: 50, enabled: true },
+        enableFrustumCulling: true,
+    };
+    // Only mesh 1 would be submitted by the frustum-filtered draw pass.
+    const raster = renderer['resolveSectionFrame'](frame);
+    const range = renderer.getSectionRangeBounds(frame);
+    assert.deepEqual(range, raster.bounds);
+    assert.equal(raster.sectionPlaneData?.distance, 55);
+    assert.deepEqual(renderer.getSectionRangeBounds({ ...frame, enableFrustumCulling: false }), range);
 });

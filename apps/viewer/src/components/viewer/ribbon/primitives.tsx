@@ -18,14 +18,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { shortcutLabel, type KeyCommandId } from '@/lib/commands/shortcut-label';
 
-/** Pressed state of ribbon toggles (IFClite): one convention for every
- *  pressed tool, an ink fill with a paper label and icon. Tabs mark their
- *  selection with a 2 px ink underline instead; selected rows and options
- *  keep the light active tint. */
-export const RIBBON_ACTIVE_CLASS = 'bg-foreground text-background hover:bg-foreground hover:text-background';
+/** Pressed state of ribbon toggles (IFClite): an architecturally calm active
+ *  tint with a hairline ring, matching the rest of the workspace chrome. */
+export const RIBBON_ACTIVE_CLASS = 'bg-primary/15 text-primary ring-1 ring-inset ring-primary/30 hover:bg-primary/20';
 
-/** Icon of a latched command: it follows the label's paper. */
-const RIBBON_ACTIVE_ICON_CLASS = 'text-background';
+/** Icon of a latched command: follows the active tint's primary ink. */
+const RIBBON_ACTIVE_ICON_CLASS = 'text-primary';
 
 /** A control that is unavailable but must explain why (#8802 R1): it keeps
  *  `aria-disabled` instead of `disabled`, so it stays in the tab order and
@@ -70,7 +68,7 @@ function RibbonTooltip({ label, shortcut, tooltip, children }: RibbonTooltipProp
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent side="bottom" className="pointer-events-none">
         {tooltip ?? label}
         {shortcut && <span className="ml-2 text-xs opacity-60">({shortcutLabel(shortcut)})</span>}
       </TooltipContent>
@@ -96,7 +94,7 @@ export interface RibbonContentButtonProps extends Omit<React.ButtonHTMLAttribute
   hasMenu?: boolean;
   /** Corner count badge (e.g. peers in room, basket size). */
   badge?: React.ReactNode;
-  /** Hide the visible text label (icon-only compact button; aria-label & tooltip remain). */
+  /** Hide the visible text label on compact top-strip icon buttons (aria-label stays). */
   iconOnly?: boolean;
 }
 

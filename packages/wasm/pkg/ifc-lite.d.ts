@@ -2474,6 +2474,33 @@ export interface ExtrusionDefinitionsJs {
 }
 
 /**
+ * Unified worker-side clash executor: paged broad phase and bounded chunk
+ * narrow phase with prototype sharing.
+ */
+export class ClashChunkWorker {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
+     */
+    broadInit(aabbs_f64: Float64Array | number[], packed: Uint32Array | number[], margin: number): void;
+    /**
+     * Fetch the next broad-phase page: `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]`.
+     */
+    broadNextPage(page_limit: number): Uint32Array;
+    constructor(max_bvh_bytes: number);
+    /**
+     * Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
+     */
+    registerPrototypes(positions: Float32Array | number[], indices: Uint32Array | number[], ranges: Uint32Array | number[]): void;
+    /**
+     * Execute one narrow-phase chunk.
+     */
+    runChunk(flat_positions: Float32Array | number[], flat_indices: Uint32Array | number[], packed: Uint32Array | number[], inst_mat3: Float32Array | number[], inst_origins: Float64Array | number[], tolerance: number, clearance: number): Uint32Array;
+    takeChunkFloats(): Float64Array;
+}
+
+/**
  * The overlap solid of one clashing pair, or the reason there is none.
  */
 export class ClashIntersectionSolidJs {

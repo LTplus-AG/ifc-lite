@@ -8,6 +8,35 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Startup JS in one boot chunk (#13220)
+
+Non-recursive `codeSplitting` groups left Rolldown to give each module shared
+between startup and a lazy chunk its own chunk, so index.html preloaded
+hundreds of sub-2 KB files. A top-priority group on Rolldown's `$initial` tag
+gathers them into one chunk. Startup loads them all anyway, and a lazy chunk
+that needs one imports an already-loaded file. Eager bytes fell too: fewer
+chunk boundaries meant less import/export glue.
+
+- `$initial` counts the unused re-exports of side-effect-free barrels, so a
+  barrel import pulls a whole lazy package in (drawing-2d, ids). The group
+  therefore leaves modules to the groups that keep code lazy and skips
+  barrel-only modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
+- A static `importedIds` closure is far worse than `$initial`: barrels pulled
+  echarts, acorn and the structural writes onto startup.
+- `entriesAware` on the group does not replace the hosted-entry exclusion: it
+  counts dynamic entries, so it splits startup back into hundreds of chunks,
+  and merging them reintroduces startup cycles.
+- The group must outrank the groups that gather only startup code, or their
+  chunks import the boot chunk back and form startup cycles. React and its DOM
+  runtime stay in their own vendor chunk, which imports nothing from boot.
+- Entry modules and Vite's modulepreload polyfill stay out of the group: taking
+  them turned index.html into a dozen module scripts, and made the hosted entry
+  import the whole viewer statically. Vite's preload helper keeps its own leaf
+  chunk too: in boot, every page that uses `import()` (the E2E laz probe) imported
+  all startup code for it.
+- The hosted error screen's translator gets its own chunk (`hosted-translator`),
+  and the build fails if the hosted entry reaches boot other than through the viewer.
+
 ## IFCX parameter slice WASM payload (#13035)
 
 Linking the slice evaluator into the default engine exceeded the raw WASM size

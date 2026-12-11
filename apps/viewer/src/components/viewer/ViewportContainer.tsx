@@ -23,6 +23,7 @@ import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { useTranslation } from '@/i18n';
 import { MergeLayersBanner } from './MergeLayersBanner';
 import { GeometryModeBanner } from './GeometryModeBanner';
+import { UnboundedStreamingBanner } from './UnboundedStreamingBanner';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
 import { HudChip } from '@/components/viewport-ui/hud/HudChip';
@@ -808,6 +809,7 @@ function ViewportContainerLive() {
           model in place (full page reload would drop it — no boot auto-restore). */}
       <MergeLayersBanner onReload={handleGeometrySettingsReload} />
       <GeometryModeBanner onReload={handleGeometrySettingsReload} />
+      <UnboundedStreamingBanner />
       {/* #7955 M2: the retained chip + panel; `null` (nothing) in a default build. */}
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       {/* #5175: offers a retry with a user-chosen linear unit when a LandXML

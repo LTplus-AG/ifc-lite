@@ -96,9 +96,17 @@ pub(crate) fn tube_tangents(curve_points: &[Point3<f64>]) -> Vec<Vector3<f64>> {
                 } else if k == m - 1 {
                     kept[k] - kept[k - 1]
                 } else {
-                    (kept[k + 1] - kept[k - 1]) / 2.0
+                    let chord = kept[k + 1] - kept[k - 1];
+                    // #13211: a retracing path (A, B, A) brings both neighbours
+                    // onto one point, so their chord has no direction. Take the
+                    // incoming leg.
+                    if chord.norm() < TUBE_DEDUPE_EPS {
+                        kept[k] - kept[k - 1]
+                    } else {
+                        chord / 2.0
+                    }
                 };
-                // `kept` has no consecutive duplicates: the difference is non-zero.
+                // `kept` has no consecutive duplicates: every branch is non-zero.
                 t.normalize()
             })
             .collect()

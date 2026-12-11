@@ -637,7 +637,8 @@ test('--update --all --allow-raise is what actually clears inherited growth', ()
     extra: ['--update', '--all', '--allow-raise'],
   });
   assert.equal(code, 0, out);
-  assert.match(readFileSync(allowlistPath, 'utf8'), /520 packages\/a\/big\.ts/);
+  const parsed = parseAllowlist(readFileSync(allowlistPath, 'utf8'));
+  assert.equal(parsed.get('packages/a/big.ts'), 520);
 });
 
 // A scoped regenerate used to print "Commit both." and exit 0 even when the

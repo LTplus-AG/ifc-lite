@@ -248,6 +248,14 @@ export function parseWorkflowPrPaths(text) {
             'and turn a covered gate input into a reported violation.',
         );
       }
+      // GitHub applies `paths:` in order and a `!` entry re-excludes; callers
+      // test any-match, which would read the negation as coverage.
+      if (list === paths && entry[1].startsWith('!')) {
+        throw new Error(
+          `parseWorkflowPrPaths: on.pull_request.paths has a negated entry (${entry[1]}). ` +
+            'Order-dependent negation is not evaluated, so refusing rather than reading it as coverage.',
+        );
+      }
       list.push(entry[1]);
     }
   }

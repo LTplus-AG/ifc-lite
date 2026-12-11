@@ -130,10 +130,6 @@ function main() {
   } catch (err) {
     fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
-  // GitHub applies `paths:` in order and a `!` entry re-excludes; matchesAny
-  // takes any match, so a negation would read as coverage. Refuse instead.
-  const negated = trigger.paths?.filter((glob) => glob.startsWith('!')) ?? [];
-  if (negated.length > 0) fail(`${WORKFLOW}'s on.pull_request.paths has negated entries (${negated.join(', ')}); this gate does not evaluate them.`);
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
     ({ rel }) => (trigger.paths && !matchesAny(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),

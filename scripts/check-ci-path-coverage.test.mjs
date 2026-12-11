@@ -810,6 +810,15 @@ test('parseWorkflowPrPaths still reads the block form it was written for', () =>
   });
 });
 
+test('a negated paths entry is refused, not read as coverage', () => {
+  assert.throws(
+    () => parseWorkflowPrPaths("on:\n  pull_request:\n    paths:\n      - 'a/**'\n      - '!a/b/**'\n"),
+    /negated entry \(!a\/b\/\*\*\)/,
+  );
+  // In paths-ignore a `!` only narrows the ignore, so it is kept.
+  assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'a/**'\n      - '!a/b/**'\n").pathsIgnore, ['a/**', '!a/b/**']);
+});
+
 test('an INLINE paths list is refused, not read as "triggers on everything"', () => {
   // The dangerous direction: the block matcher required an empty tail after
   // the colon, so `paths: ['rust/**']` fell through and left paths at null --

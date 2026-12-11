@@ -287,6 +287,6 @@ test('a negated pull_request paths entry fails closed instead of reading as cove
     writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/**'\n      - '!packages/mid/**'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /negated entries \(!packages\/mid\/\*\*\)/);
+    assert.match(out, /negated entry \(!packages\/mid\/\*\*\)/);
   });
 });

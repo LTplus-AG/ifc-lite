@@ -165,8 +165,8 @@ export function stripRustCfgTest(rawCode) {
     }
     const tail = strippedCode.slice(i);
     const isItem = RUST_ITEM_START_RE.test(tail);
-    // Semicolon-terminated items/statements (`let`, `const` value, `static`, `type`, `use`) may hold `{ ... }` blocks before `;`.
-    const isSemiItem = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async)\s+)?(?:let|static|const(?!\s+(?:unsafe\s+)?(?:extern\b|fn\b))|type|use)\b/.test(tail);
+    // Semicolon-terminated items/statements (`let`, `const` value, `static`, `type`, `use`, excluding inline `const { ... }` blocks) may hold `{ ... }` blocks before `;`.
+    const isSemiItem = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async)\s+)?(?:let|static|const(?!\s*(?:\{|(?:unsafe\s+)?(?:extern\b|fn\b)))|type|use)\b/.test(tail);
     const isExprStmt = /^(?:if|while|for|match|loop)\b/.test(tail);
     let brace = 0, paren = 0, bracket = 0, sawBrace = false;
     while (i < chars.length) {

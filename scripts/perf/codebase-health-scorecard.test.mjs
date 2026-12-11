@@ -168,7 +168,7 @@ test('Rust analyzers handle nested all(test), any(test), return braces, shifts, 
   assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 1);
   assert.doesNotMatch(strippedFn, /fn helper|fn const_ret|None::<u8>/);
 
-  const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\nenum Mode { #[cfg(test)] Test = 1 << 0, Prod = Some(2isize).unwrap() }\n#[cfg(test)] const X: u32 = { let k = 1; k } + Some(1).unwrap();\n#[cfg(test)] const fn cfn() -> u32 { Some(1).unwrap() }\nfn p() { S { #[cfg(test)] debug: None::<Option<u8>>, #[cfg(test)] cmp: (1 < 2), #[cfg(test)] cmp2: 1 < 2 && 3 > 4, real: Some(2).unwrap() }; }\n';
+  const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\nenum Mode { #[cfg(test)] Test = 1 << 0, Prod = Some(2isize).unwrap() }\n#[cfg(test)] const X: u32 = { let k = 1; k } + Some(1).unwrap();\n#[cfg(test)] const fn cfn() -> u32 { Some(1).unwrap() }\nfn p() { #[cfg(test)] const { assert!(true); } S { #[cfg(test)] debug: None::<Option<u8>>, #[cfg(test)] cmp: (1 < 2), #[cfg(test)] cmp2: 1 < 2 && 3 > 4, real: Some(2).unwrap() }; }\n';
   const strippedField = stripRustCfgTest(genericField);
   assert.doesNotMatch(strippedField, /pub f:|const X|const fn cfn|Test =|None::<Option|cmp:|cmp2:/);
   assert.match(strippedField, /pub real: u32/);

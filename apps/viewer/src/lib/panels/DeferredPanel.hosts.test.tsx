@@ -45,13 +45,15 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
       assert.equal(Number(splitter.getAttribute('aria-valuenow')), now, 'ArrowDown shrinks back within advertised range');
     } else {
       const sheet = document.querySelector<HTMLElement>('[data-mobile-sheet]');
-      const handle = sheet?.querySelector<HTMLButtonElement>('button[aria-label]');
+      const handle = sheet?.querySelector<HTMLButtonElement>('button[aria-label]:not([data-panel-close])');
       assert.ok(sheet && handle, 'mobile sheet renders a focusable resize handle button');
-      const initialHeight = sheet.style.height;
+      const area = sheet.parentElement;
+      assert.ok(area, 'mobile sheet mounts inside a layout area');
+      Object.defineProperty(area, 'clientHeight', { value: 600, configurable: true });
       click(handle);
-      assert.notEqual(sheet.style.height, initialHeight, 'activating mobile resize handle toggles expanded height');
+      assert.equal(sheet.style.height, '552px', 'activating mobile resize handle expands sheet to 92% of host area');
       click(handle);
-      assert.equal(sheet.style.height, initialHeight, 'activating mobile resize handle again restores default height');
+      assert.equal(sheet.style.height, '360px', 'activating mobile resize handle again restores default snap height');
     }
     const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');

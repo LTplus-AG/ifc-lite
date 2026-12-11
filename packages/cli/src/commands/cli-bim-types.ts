@@ -123,7 +123,7 @@ export function extractFirstMaterialName(mat: CliMaterialLike | null | undefined
   return undefined;
 }
 
-/** Resolve an element's canonical material label with consistent precedence across CLI commands. */
+/** Resolve a schedule/MCP material label (`mat.name` first, then component fallbacks). */
 export function resolveMaterialName(mat: CliMaterialLike | null | undefined): string | undefined {
   if (!mat) return undefined;
   return firstNonBlank(

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { IfcCreator } from '@ifc-lite/create';
 import { extractFirstMaterialName, formatErrorMessage, resolveMaterialName } from './cli-bim-types.js';
 import { addElement } from './create-element-dispatch.js';
+import { computeUniqueValues } from './query-output.js';
 
 describe('extractFirstMaterialName (W1-10)', () => {
   it('returns the first entry when it is a string', () => {
@@ -40,6 +41,19 @@ describe('extractFirstMaterialName (W1-10)', () => {
 
   it('resolveMaterialName and formatErrorMessage handle precedence and null-prototype throws', () => {
     expect(resolveMaterialName({ name: 'Assembly', materials: [{ name: 'Steel' }] })).toBe('Assembly');
+    const unique = computeUniqueValues(
+      [{ ref: 1 }, { ref: 2 }],
+      'material',
+      {
+        storey: () => undefined,
+        properties: () => [],
+        quantities: () => [],
+        materials: (ref) => ref === 1
+          ? { name: 'Assembly', materials: [{ name: 'Steel' }] }
+          : { name: 'Assembly', materials: [{ name: 'Concrete' }] },
+      },
+    );
+    expect([...unique.entries()]).toEqual([['Steel', 1], ['Concrete', 1]]);
     expect(formatErrorMessage({ message: 'boom' })).toBe('boom');
     expect(formatErrorMessage(Object.assign(Object.create(null), { message: 'null-proto' }))).toBe('null-proto');
     expect(formatErrorMessage(Object.create(null))).toBe('[object Object]');

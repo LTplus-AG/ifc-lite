@@ -20,7 +20,7 @@ import { createHeadlessContext } from '../loader.js';
 import { printJson, fatal, hasFlag, firstNonBlank } from '../output.js';
 import { filterBuildingElements } from '@ifc-lite/sdk/headless';
 import {
-  resolveMaterialName,
+  extractFirstMaterialName,
   type CliAskBim, type CliAskEntity, type CliAskStore, type CliEntityRef,
 } from './cli-bim-types.js';
 
@@ -183,7 +183,7 @@ export const RECIPES: Recipe[] = [
       for (const e of bim.query().toArray()) {
         if (e.ref === undefined) continue;
         const mat = bim.materials(e.ref);
-        const name = resolveMaterialName(mat);
+        const name = firstNonBlank(extractFirstMaterialName(mat), mat?.name);
         if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       const materials = [...counts.entries()]

@@ -60,4 +60,16 @@ describe('an unlisted type is still refused', () => {
     const { creator, storey } = newProject();
     expect(() => addElement(creator, storey, 'not-a-real-type', {})).toThrow();
   });
+
+  it('forwards valid IFC4 window PartitioningType and footing PredefinedType values including USERDEFINED', () => {
+    const { creator, storey } = newProject();
+    const winId = addElement(creator, storey, 'window', { PartitioningType: 'USERDEFINED' });
+    const footId = addElement(creator, storey, 'footing', { PredefinedType: 'USERDEFINED' });
+    const { content } = creator.toIfc();
+    const winLine = content.split('\n').find((line) => line.startsWith(`#${winId}=IFCWINDOW(`));
+    const footLine = content.split('\n').find((line) => line.startsWith(`#${footId}=IFCFOOTING(`));
+    expect(winLine).toContain('.USERDEFINED.');
+    expect(footLine).toContain('.USERDEFINED.');
+    expect(() => addElement(creator, storey, 'window', { PartitioningType: 123 })).toThrow(/PartitioningType must be a string/);
+  });
 });

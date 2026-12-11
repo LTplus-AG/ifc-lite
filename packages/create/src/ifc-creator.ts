@@ -848,6 +848,8 @@ export class IfcCreator {
     return {
       schema: this.schema,
       ownerRef: `#${this.ownerHistoryId}`,
+      allocId: () => this.id(),
+      line: (id: number, type: string, attrs: string) => this.line(id, type, attrs),
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
       ifc4Only: (v: string) => this.ifc4Only(v),

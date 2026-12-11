@@ -57,6 +57,8 @@ import {
 } from '@/components/ui/dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useExportDialogOpenGuard } from '@/hooks/useExportDialogOpenGuard';
+import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import { ExportWarningDetails } from './ExportWarningDetails';
@@ -158,6 +160,7 @@ export function ExportDialogShell({
   closeOnSuccess = false,
 }: ExportDialogShellProps) {
   const { t } = useTranslation();
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
   const [localOpen, setOpenState] = useState(false);
   const open = controlledOpen ?? localOpen;
   const [isExporting, setIsExporting] = useState(false);
@@ -188,6 +191,10 @@ export function ExportDialogShell({
   });
 
   const handleExport = useCallback(async () => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      setResult({ success: false, message: t(UNBOUNDED_READ_ONLY_REASON) });
+      return;
+    }
     setResult(null);
     setIsExporting(true);
     // The activity tray records every export this shell runs (#6925).
@@ -216,7 +223,7 @@ export function ExportDialogShell({
     } finally {
       setIsExporting(false);
     }
-  }, [onExport, closeOnSuccess, setOpen, title]);
+  }, [onExport, closeOnSuccess, setOpen, title, t]);
 
   const content = typeof children === 'function' ? children({ isOpen: open, isExporting }) : children;
   const leading = typeof footerLeading === 'function'
@@ -263,7 +270,7 @@ export function ExportDialogShell({
         <Button variant="outline" disabled={isExporting} onClick={() => handleOpenChange(false)}>
           {cancelLabel}
         </Button>
-        <Button onClick={handleExport} disabled={isExporting || exportDisabled}>
+        <Button onClick={handleExport} disabled={isExporting || exportDisabled || unboundedStreaming}>
           {isExporting ? (
             <>
               <Spinner size="md" className="mr-2" />

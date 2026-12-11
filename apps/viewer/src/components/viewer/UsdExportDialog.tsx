@@ -31,6 +31,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import { isNoRenderGeometryError } from '@ifc-lite/geometry';
 import { downloadBlob, buildExportFilename, stripExtension } from '@/lib/export/download';
@@ -84,6 +85,9 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
 
     try {
       const blob = await produceNativeUsd(selectedModel, getMutationView);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       downloadBlob(blob, buildExportFilename(stripExtension(selectedModel.name), 'usda'));
       trackExportCompleted({ format: 'usda', surface, size_kb: Math.round(blob.size / 1024) });
 

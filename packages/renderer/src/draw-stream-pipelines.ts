@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Bind group layout, pipeline layout and the lazily built render pipelines of the draw stream. */
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
 import { BASE_OPAQUE_MODE, type OpaqueDrawMode } from './opaque-draw-variants.js';
 import { MESH_VERTEX_BUFFERS, QUANTIZED_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
@@ -116,7 +117,9 @@ export class StreamPipelines {
 
   private describe(slot: number, quantized: boolean, mode: OpaqueDrawMode): { descriptor: GPURenderPipelineDescriptor; source: string } {
     if (!this.modules) {
-      const fullSource = streamShaderSource(mainShaderSource); const fastSource = streamShaderSource(opaqueFastShaderSource);
+      const { colorFormat } = this.pipeline.getStreamBase();
+      const fullSource = streamShaderSource(rasterSceneShader(mainShaderSource, colorFormat));
+      const fastSource = streamShaderSource(rasterSceneShader(opaqueFastShaderSource, colorFormat));
       this.modules = { fullSource, fastSource,
         full: this.device.createShaderModule({ label: 'draw-stream', code: fullSource }),
         fast: this.device.createShaderModule({ label: 'draw-stream-fast', code: fastSource }) };

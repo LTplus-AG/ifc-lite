@@ -248,7 +248,7 @@
    595 packages/server-client/src/types.ts
    406 packages/source-dalux/src/provider.ts
    405 packages/viewer/src/server.ts
-  1485 packages/viewer/src/viewer-html.ts
+   952 packages/viewer/src/viewer-html.ts
    500 scripts/check-agents-md-size.mjs
    680 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs

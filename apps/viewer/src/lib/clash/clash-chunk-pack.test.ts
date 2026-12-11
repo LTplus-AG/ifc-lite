@@ -13,6 +13,7 @@ import {
 } from './clash-chunk-pack';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import type { ClashCatalog } from './clash-catalog-geom';
+import { ClashWorkerPool, POOL_BUDGET_BYTES, schedulePageChunks } from './clash-worker-pool';
 
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
   it('reuses the smallest fitting pooled ArrayBuffer and caps pool entries', () => {
@@ -102,5 +103,31 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
     const ac = new AbortController();
     ac.abort();
     await assert.rejects(() => packChunkBuffers(catalog, chunk, arena, ac.signal, pools), { name: 'AbortError' });
+  });
+
+  it('serializes oversized chunks and handles byte-budget backpressure with idle workers without recursing', async () => {
+    const pool = new ClashWorkerPool(3);
+    const chunks = [
+      { estimatedBytes: Math.floor(POOL_BUDGET_BYTES * 0.7), oversized: false },
+      { estimatedBytes: Math.floor(POOL_BUDGET_BYTES * 0.6), oversized: false }, // triggers !canAdmit with 2 idle workers
+      { estimatedBytes: 90 * 1024 * 1024, oversized: true }, // triggers spec.oversized && inFlight > 0, then oversizedInFlight
+      { estimatedBytes: 10 * 1024 * 1024, oversized: false },
+    ];
+    let active = 0, oversizedSawActive = 0;
+    const done: number[] = [];
+    await schedulePageChunks(
+      chunks, pool, true,
+      async (i) => i,
+      () => {},
+      async (i, wIdx) => {
+        active += 1;
+        if (chunks[i].oversized) { oversizedSawActive = Math.max(oversizedSawActive, active); assert.notEqual(wIdx, 0); }
+        await new Promise((r) => setTimeout(r, 5));
+        active -= 1;
+        done.push(i);
+      },
+    );
+    assert.equal(oversizedSawActive, 1);
+    assert.deepEqual(done.sort((a, b) => a - b), [0, 1, 2, 3]);
   });
 });

@@ -159,13 +159,11 @@ export class ClashWorkerPool {
   }
 
   async init(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted || this.disposed) {
-      throw new DOMException('Clash run aborted', 'AbortError');
-    }
+    if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
     try {
       const compileP = compileSharedWasmModule();
-      if (signal) {
-        this.wasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+      this.wasmModule = signal
+        ? await new Promise<WebAssembly.Module | null>((resolve, reject) => {
           if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
           const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
           signal.addEventListener('abort', onAb, { once: true });
@@ -173,34 +171,19 @@ export class ClashWorkerPool {
             (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
             () => { signal.removeEventListener('abort', onAb); resolve(null); },
           );
-        });
-      } else {
-        this.wasmModule = await compileP;
-      }
+        })
+        : await compileP;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       // swallow-ok: workers fall back to async init() when shared compilation is unavailable
       this.wasmModule = null;
     }
-    if (signal?.aborted || this.disposed) {
-      throw new DOMException('Clash run aborted', 'AbortError');
-    }
-
-    const spawned: ClashWorkerHandle[] = [];
-    for (let i = 0; i < this.workerCount; i += 1) {
-      spawned.push(new ClashWorkerHandle());
-    }
+    if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
+    const spawned = Array.from({ length: this.workerCount }, () => new ClashWorkerHandle());
     this.workers.push(...spawned);
-    try {
-      await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes)));
-    } catch (err) {
-      this.dispose();
-      throw err;
-    }
-    if (signal?.aborted || this.disposed) {
-      this.dispose();
-      throw new DOMException('Clash run aborted', 'AbortError');
-    }
+    try { await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes))); }
+    catch (err) { this.dispose(); throw err; }
+    if (signal?.aborted || this.disposed) { this.dispose(); throw new DOMException('Clash run aborted', 'AbortError'); }
   }
 
   getWorker(index: number): ClashWorkerHandle { return this.workers[index]; }
@@ -235,4 +218,87 @@ export class ClashWorkerPool {
     this.workers.length = 0;
     this.reservedBytes = 0;
   }
+}
+
+export interface ChunkPoolBudget {
+  readonly workerCount: number;
+  canAdmit(bytes: number): boolean;
+  reserve(bytes: number): void;
+  release(bytes: number): void;
+  isDisposed(): boolean;
+}
+
+/** Schedule chunks across workers with oversized serialization and byte admission. */
+export function schedulePageChunks<T>(
+  chunks: readonly { readonly estimatedBytes: number; readonly oversized: boolean }[],
+  budget: ChunkPoolBudget,
+  preferNonZeroForOversized: boolean,
+  pack: (chunkIdx: number) => Promise<T>,
+  releasePacked: (packed: T) => void,
+  run: (chunkIdx: number, workerIdx: number, packed: T) => Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (chunks.length === 0) return Promise.resolve();
+  let nextChunkIdx = 0, inFlight = 0, oversizedInFlight = false, packBusy = false, repumpRequested = false;
+  const idleWorkers = Array.from({ length: budget.workerCount }, (_, i) => i);
+
+  return new Promise<void>((resolvePage, rejectPage) => {
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      rejectPage(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    const pump = async () => {
+      if (packBusy) { repumpRequested = true; return; }
+      packBusy = true;
+      repumpRequested = false;
+      try {
+        while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
+          if (signal?.aborted || budget.isDisposed()) { fail(new DOMException('Clash run aborted', 'AbortError')); return; }
+          const chunkIdx = nextChunkIdx;
+          const spec = chunks[chunkIdx];
+          if (oversizedInFlight || (spec.oversized && inFlight > 0) || !budget.canAdmit(spec.estimatedBytes)) break;
+
+          let pickPos = 0;
+          if (spec.oversized && preferNonZeroForOversized && idleWorkers.length > 1) {
+            const nonZero = idleWorkers.findIndex((idx) => idx !== 0);
+            if (nonZero >= 0) pickPos = nonZero;
+          }
+          const wIdx = idleWorkers.splice(pickPos, 1)[0];
+          nextChunkIdx += 1; inFlight += 1;
+          if (spec.oversized) oversizedInFlight = true;
+          budget.reserve(spec.estimatedBytes);
+          const releaseSlot = () => {
+            budget.release(spec.estimatedBytes); inFlight -= 1;
+            if (spec.oversized) oversizedInFlight = false;
+            idleWorkers.push(wIdx);
+          };
+
+          let packed: T;
+          try { packed = await pack(chunkIdx); } catch (err) { releaseSlot(); fail(err); return; }
+          if (signal?.aborted || budget.isDisposed() || settled) {
+            releasePacked(packed); releaseSlot();
+            fail(new DOMException('Clash run aborted', 'AbortError')); return;
+          }
+
+          (async () => {
+            try { await run(chunkIdx, wIdx, packed); }
+            catch (err) { releasePacked(packed); fail(err); return; }
+            finally { releaseSlot(); }
+            if (!settled) {
+              if (nextChunkIdx >= chunks.length && inFlight === 0) { settled = true; resolvePage(); }
+              else void pump();
+            }
+          })();
+        }
+      } catch (err) { fail(err); } finally {
+        packBusy = false;
+        if (repumpRequested && !settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) void pump();
+      }
+    };
+
+    void pump();
+  });
 }

@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const pack26De = {
   "mcp.mcpLanding.documentTitle": "@ifc-lite/mcp — IFC mit jedem LLM steuern",
-  "mcp.mcpLanding.brand": "ifc-lite",
+  "mcp.mcpLanding.brand": "IFClite",
   "mcp.mcpLanding.navBadge": "/ mcp · {version}",
   "mcp.mcpLanding.navViewer": "Viewer",
   "mcp.mcpLanding.navInstall": "Installieren",
@@ -16,7 +16,7 @@ export const pack26De = {
   "mcp.mcpLanding.heroBadge": "neu · @ifc-lite/mcp v{version}",
   "mcp.mcpLanding.heroTitleLine1": "Ein Gebäude steuern.",
   "mcp.mcpLanding.heroTitleLine2": "Aus einem Chat.",
-  "mcp.mcpLanding.heroSubtitle": "{count} typisierte Werkzeuge, mit denen jeder LLM-Agent echte IFC-Gebäudemodelle abfragen, prüfen, ändern und visualisieren kann. Dieselben Werkzeuge, die Ihre Entwickler ausliefern — im Chat.",
+  "mcp.mcpLanding.heroSubtitle": "{count} typisierte Werkzeuge, mit denen jeder LLM-Agent echte IFC-Gebäudemodelle abfragen, prüfen, ändern und visualisieren kann. Dieselben Werkzeuge, die Entwicklungsteams ausliefern — im Chat.",
   "mcp.mcpLanding.tryInPlayground": "In der Testumgebung ausprobieren",
   "mcp.mcpLanding.installCta": "Installieren",
   "mcp.mcpLanding.statTypedTools": {
@@ -42,7 +42,7 @@ export const pack26De = {
   "mcp.mcpLanding.bsddWallBadge": "bSDD · IfcWall",
   "mcp.mcpLanding.psetsCount": "{count} Eigenschaftensätze",
   "mcp.mcpLanding.schemaOnly": "— nur Schema —",
-  "mcp.mcpLanding.installSectionTitle": "Wählen Sie Ihren Client. Die Konfiguration liegt bereit.",
+  "mcp.mcpLanding.installSectionTitle": "Client wählen. Die Konfiguration liegt bereit.",
   "mcp.mcpLanding.alsoLabel": "auch",
   "mcp.mcpLanding.installInstructionsSr": "Installationsanleitung",
   "mcp.mcpLanding.oneClickBadge": "{index} / ein Klick",
@@ -72,7 +72,7 @@ export const pack26De = {
   "mcp.mcpLanding.yes": "ja",
   "mcp.mcpLanding.exampleCall": "Beispielaufruf",
   "mcp.mcpLanding.toolShareLink": "# {name} · Link teilen",
-  "mcp.mcpLanding.bringYourModel": "Bringen Sie Ihr Modell mit.",
+  "mcp.mcpLanding.bringYourModel": "Eigenes Modell mitbringen.",
   "mcp.mcpLanding.weBroughtTools": "Die Werkzeuge haben wir.",
   "mcp.mcpLanding.openPlayground": "Testumgebung öffnen",
   "mcp.mcpLanding.footerBrand": "ifc-lite/mcp · v{version} · MPL-2.0",
@@ -82,9 +82,9 @@ export const pack26De = {
   "mcp.mcpLanding.footerColSpec": "Spezifikation",
   "mcp.heroScene.webglUnavailable": "3D-Vorschau auf diesem Gerät nicht verfügbar",
   "mcp.playgroundViewer.webglUnavailableTitle": "3D-Vorschau auf diesem Gerät nicht verfügbar",
-  "mcp.playgroundViewer.webglUnavailableBody": "Ihr Browser konnte keine Grafik für den Viewer bereitstellen. Laden, Abfragen und alle anderen Werkzeuge funktionieren weiterhin.",
+  "mcp.playgroundViewer.webglUnavailableBody": "Der Browser konnte keine Grafik für den Viewer bereitstellen. Laden, Abfragen und alle anderen Werkzeuge funktionieren weiterhin.",
   "mcp.playgroundDispatcher.webglUnavailable": "Dieses Gerät kann keinen WebGL-Kontext bereitstellen, daher wird der eingebettete 3D-Viewer nicht gestartet. Alle viewer_*-Werkzeuge sind für den Rest dieser Sitzung nicht verfügbar. Einlesen, Abfragen, Prüfungen, BCF und Export sind nicht betroffen.",
-  "mcp.playgroundDispatcher.webglUnavailableHint": "Antworten Sie mit Werkzeugen ohne Viewer; kein 3D-Werkzeug kann auf diesem Gerät erfolgreich sein.",
+  "mcp.playgroundDispatcher.webglUnavailableHint": "Mit Werkzeugen ohne Viewer antworten; kein 3D-Werkzeug kann auf diesem Gerät erfolgreich sein.",
   "mcp.playgroundViewer.meshCount": {
     "one": "{count} Netz",
     "other": "{count} Netze"

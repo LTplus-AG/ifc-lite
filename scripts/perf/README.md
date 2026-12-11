@@ -98,6 +98,33 @@ Dead ends and lessons:
   chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
   imports kept `viewer-eager-js-bytes` below the bundle ceiling.
 
+## Out-of-core streaming for 1 GB+ browser loads
+
+Streaming large uncached STEP files straight from `File` slices across the
+parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
+eliminates the main-thread contiguous file allocation while keeping every
+worker inside a budget-managed sparse arena (reset once it crosses its budget, so
+one batch's closure can overshoot it; not a hard cap). Real-WASM contract checks and live RTX
+GPU probes confirmed identical entity, row, product, and streamed mesh counts
+against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
+`O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
+
+Lessons from profiling the 1 GB+ geometry pool end-to-end:
+
+- **Static modulo-N worker chunking causes multi-second straggler skew** when
+  tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
+  contiguous-slice locality queue (small interleaved first wave/tail, contiguous
+  512-job slices with at most two in flight per worker) preserves 64 KiB block
+  locality and shortens straggler tails (the small first wave is still assigned
+  modulo-N, so a straggler there can remain).
+- **Releasing per-shard scan arrays and compressed block pieces right after
+  stitching/assembly** avoids holding a duplicate copy of the compressed source
+  and shard columns across the entire meshing phase.
+- **Companion parser/viewer wins in the same stack** keep `byType`/CSR maps lazy
+  (avoiding `.entries()` / `for..of` materialization), preserve raw-byte
+  pre-filtering on compressed reads, and defer whole-model georef diagnostics
+  until `afterSceneSettled()`.
+
 ## Global instance plan: staged key plan and a job cap (#13121, #13138)
 
 The plan's load-time cost was serial content-key hashing on the pre-pass

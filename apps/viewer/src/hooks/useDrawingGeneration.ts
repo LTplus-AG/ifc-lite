@@ -939,5 +939,3 @@ export function useDrawingGeneration({
     isRegenerating,
   };
 }
-
-export default useDrawingGeneration;

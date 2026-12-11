@@ -95,7 +95,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
           normalizeMapUnitsToMetres: normalizeCoordinates, normalizeMapGeometry: normalizeCoordinates,
           normalizeVerticalDatumToEgm2008: normalizeCoordinates,
           georefMutations: state.georefMutations.get(selectedId) ?? undefined,
-          application: 'ifc-lite', description: 'Exported from ifc-lite for Cesium ion',
+          application: 'IFClite', description: 'Exported from IFClite for Cesium ion',
           onProgress: () => abort.signal.throwIfAborted(),
         },
         scheduleState: {

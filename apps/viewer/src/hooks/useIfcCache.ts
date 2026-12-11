@@ -305,8 +305,8 @@ export function useIfcCache() {
         try {
           await deleteCached(cacheKey);
           console.log('[useIfcCache] Cleared corrupted cache entry:', cacheKey);
-        } catch {
-          // Ignore cleanup errors
+        } catch (cleanupErr) {
+          console.warn('[useIfcCache] Failed to delete corrupted cache entry:', cacheKey, cleanupErr);
         }
       }
       return {

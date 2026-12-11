@@ -75,7 +75,7 @@ export function ModelTagGroupRow({
         <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" style={tag?.color ? { color: tag.color } : undefined} />
         <span className={cn('flex-1 truncate text-xs font-semibold', isUntagged && 'italic')}>{node.name}</span>
         <span
-          className="text-2xs font-mono bg-raised px-1.5 py-0.5 text-muted-foreground"
+          className="text-2xs font-mono bg-background border border-border px-1.5 py-0.5 text-muted-foreground"
           title={t('hierarchy.modelTagGroup.memberCount', { count: members.length, formatted: formatLocaleNumber(locale, members.length) })}
         >
           {formatLocaleNumber(locale, members.length)}

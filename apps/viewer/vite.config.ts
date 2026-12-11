@@ -7,13 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import {
-  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup,
-  drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
-  drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
-  processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
-  stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
-} from './vite-chunks';
+import { viewerCodeSplitting } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import { pureViewerIcons } from './vite-plugins/pure-icons';
@@ -118,7 +112,7 @@ function parseChangelogs(): PackageChangelog[] {
         fs.readFileSync(path.join(packagesDir, dir, 'package.json'), 'utf-8')
       );
       pkgName = pkgJson.name || dir;
-    } catch { /* use dir name as fallback */ }
+    } catch { /* swallow-ok: missing package.json falls back to directory name */ }
 
     const seenVersions = new Set<string>();
     const releases: PackageRelease[] = [];
@@ -214,8 +208,10 @@ export default defineConfig(({ mode }) => {
     directory: env.IFCLITE_RETAINED_ENGINE,
     vercel: env.VERCEL,
   } as const;
+  const codeSplitting = viewerCodeSplitting();
   return {
   plugins: [
+    codeSplitting.plugin,
     ...(process.env.VITE_BUNDLE_ANALYSIS === '1' ? [bundleAnalysis()] : []),
     a2uiNodeBuiltins(),
     retainedEngine(retained),
@@ -310,7 +306,7 @@ export default defineConfig(({ mode }) => {
     target: 'esnext',
     assetsDir, // #4886
     manifest: true, // Browser tests use the emitted paths for lazy entries.
-    chunkSizeWarningLimit: 6000,
+    chunkSizeWarningLimit: 7000, // The boot chunk holds all startup code, ~6.4 MB (#13220).
     // PostHog uses these maps to symbolicate production errors. Generating
     // them costs build time and memory, which is tight during Vercel's WASM link.
     // scripts/vercel-build.sh enables them only with a PostHog CLI key, uploads
@@ -335,32 +331,7 @@ export default defineConfig(({ mode }) => {
         // Chunk paths recur throughout the entry's dynamic-import preload table.
         chunkFileNames: `${assetsDir}/[hash].js`,
         // Package-wide groups pull optional payloads into the boot graph.
-        codeSplitting: {
-          groups: [
-            {
-              name: 'ifcx-parser',
-              priority: 100,
-              includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
-            },
-            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
-            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
-            mergedExportChunkGroup,
-            stepExportChunkGroup,
-            preloadHelperChunkGroup,
-            processedModelRefChunkGroup,
-            wasmPrewarmChunkGroup,
-            ...bootPackageLeavesChunkGroups,
-            drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
-            drawingLeavesChunkGroup,
-            appearanceWorkflowsChunkGroup,
-            {
-              name: vendorChunk,
-              priority: 0,
-              includeDependenciesRecursively: false,
-            },
-          ],
-        },
+        codeSplitting: { groups: codeSplitting.groups },
       },
     },
   },

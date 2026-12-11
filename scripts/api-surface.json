@@ -7275,6 +7275,17 @@
     "meshVertexCount: function",
     "visitCompactPayload: function"
   ],
+  "@ifc-lite/geometry/compact-shell": [
+    "CompactDecodeArena: interface",
+    "absorbCompactExactBounds: function",
+    "adoptCompactMeshes: function",
+    "boundsView: function",
+    "decodeCompactMesh: function",
+    "decodeCompactPositionsIndices: function",
+    "decodeCompactPositionsIndicesInto: function",
+    "processBatchBounds: function",
+    "retainedDecode: function"
+  ],
   "@ifc-lite/geometry/geometry-class": [
     "GEOM_CLASS_INSTANCED_TYPE: const",
     "GEOM_CLASS_LAYER_SLICE: const",
@@ -8076,6 +8087,10 @@
     "DataType: type",
     "DivergentAttribute: interface",
     "EnumRestrictions: interface",
+    "EvaluationMesh: interface",
+    "EvaluationRequest: interface",
+    "EvaluationResult: type",
+    "Evaluator: interface",
     "FederatedCompositionResult: interface",
     "FederatedFileInput: interface",
     "FederatedIfcxParseResult: interface",
@@ -8112,6 +8127,7 @@
     "PROPERTY_TYPE_NAMES: const",
     "PROVENANCE_KEY: const",
     "PROVENANCE_VERSION: const",
+    "ParamDiagnostic: interface",
     "ParsedPath: interface",
     "PathEntry: interface",
     "PathIndex: class",
@@ -8791,6 +8807,9 @@
     "requestPasswordToken: function",
     "resolveApiBaseUrl: function",
     "resolveFetch: function"
+  ],
+  "@ifc-lite/param-runtime": [
+    "createIfcxEvaluator: function"
   ],
   "@ifc-lite/parser": [
     "AttributeOpinion: interface",
@@ -10492,6 +10511,8 @@
     "QUANT_BYTES_PER_VERTEX: const",
     "QUANT_STEP: const",
     "QuantizedVertexData: interface",
+    "RasterResolveOptions: interface",
+    "RasterToneMapping: type",
     "Ray: interface",
     "RaycastEngine: class",
     "Raycaster: class",
@@ -10750,6 +10771,8 @@
     "QUANT_BYTES_PER_VERTEX: const",
     "QUANT_STEP: const",
     "QuantizedVertexData: interface",
+    "RasterResolveOptions: interface",
+    "RasterToneMapping: type",
     "Ray: interface",
     "RaycastEngine: class",
     "Raycaster: class",
@@ -15729,6 +15752,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",
@@ -15882,6 +15906,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",

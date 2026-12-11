@@ -35,6 +35,7 @@ import { rerunClashRequest, rerunTooltip, runRequestOf } from '@/lib/clash/run-r
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ModelBadge } from './ModelBadge';
 import { ClashExportActions } from '@/components/viewer/clash/ClashExportActions';
 import { ClashSettingsDialog } from '@/components/viewer/ClashSettingsDialog';
@@ -279,8 +280,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   } = useClash();
   const rawResult = useViewerStore((s) => s.clashRawResult);
   // Clash runs on meshes; a retained model's are shape-only (#7955 M2), so no run control starts one.
-  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
-  const shapeOnlyReason = shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
+  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models)) || unboundedStreaming;
+  const shapeOnlyReason = unboundedStreaming ? t(UNBOUNDED_READ_ONLY_REASON) : shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
 
   // In-app BCF: create a topic from a clash without leaving the tool (#1279).
   const setBcfPanelVisible = useViewerStore((s) => s.setBcfPanelVisible);

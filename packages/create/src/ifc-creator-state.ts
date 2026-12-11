@@ -249,6 +249,8 @@ export class IfcCreatorState {
     return {
       schema: this.schema,
       ownerRef: this.ownerRef,
+      allocId: () => this.nextId++,
+      line: (id: number, type: string, attrs: string) => { this.lines.push(stepLine(id, type, attrs)); },
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
       ifc4Only: (v: string) => this.ifc4Only(v),

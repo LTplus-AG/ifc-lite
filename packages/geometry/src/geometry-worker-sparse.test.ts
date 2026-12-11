@@ -139,4 +139,20 @@ describe('WorkerSparseSession', () => {
     new WorkerSparseSession(setup(10 * MIB)).mesh(under.api, argsFor(1), false);
     expect(under.calls).toEqual([]);
   });
+
+  it('resets before a batch whose expected growth would cross the budget, so the arena peaks at the budget, not one batch past it (#13010)', () => {
+    const { api } = fakeApi();
+    let arena = 1 * MIB; // the preamble
+    const resets: number[] = [];
+    api.sparseStats = () => Float64Array.from([arena]);
+    api.sparseReset = () => { resets.push(arena); arena = 1 * MIB; };
+    const grow = api.processGeometryBatchSparse;
+    api.processGeometryBatchSparse = ((...args: Parameters<typeof grow>) => { arena += 4 * MIB; return grow(...args); }) as typeof grow;
+    const session = new WorkerSparseSession(setup(10 * MIB));
+    for (let i = 0; i < 6; i++) session.mesh(api, argsFor(1), false).free();
+    // 1 -> 5 -> 9 MiB; the third batch would reach 13 MiB, so the arena resets to 1 MiB first.
+    expect(session.stats.peakArenaBytes).toBe(9 * MIB);
+    expect(resets).toEqual([9 * MIB, 9 * MIB]);
+    expect(session.stats.resets).toBe(2);
+  });
 });

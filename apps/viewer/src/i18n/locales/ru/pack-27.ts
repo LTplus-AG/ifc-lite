@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const pack27Ru = {
   "mcp.mcpLanding.documentTitle": "@ifc-lite/mcp — управляйте IFC из любой LLM",
-  "mcp.mcpLanding.brand": "ifc-lite",
+  "mcp.mcpLanding.brand": "IFClite",
   "mcp.mcpLanding.navBadge": "/ mcp · {version}",
   "mcp.mcpLanding.navViewer": "Viewer",
   "mcp.mcpLanding.navInstall": "Установить",

@@ -298,7 +298,7 @@ export async function openGaussianDecodeStream(
     } else {
       const [own, ...others] = gaussianSummaryRanges(count, decoder.chunkSize, 1 + Math.max(0, helpers?.count ?? 0));
       const remote: Promise<Array<GaussianSummaryPart | null>> = others.length > 0 && helpers ? helpers.summarize(others) : Promise.resolve(others.map(() => null));
-      remote.catch(() => {}); // awaited below, after the local range
+      remote.catch(() => { /* swallow-ok: awaited below after the local range; prevents unhandled rejection */ });
       const parts = [await summarizeWith(decoder, own[0], own[1])];
       const shared = await remote;
       for (const [index, range] of others.entries()) parts.push(shared[index] ?? await summarizeWith(decoder, range[0], range[1]));
@@ -322,7 +322,7 @@ export async function openGaussianDecodeStream(
     let tail: Promise<unknown> = Promise.resolve();
     const serial = <T>(run: () => Promise<T>): Promise<T> => {
       const next = tail.then(run, run);
-      tail = next.catch(() => {});
+      tail = next.catch(() => { /* swallow-ok: rejection surfaces to caller via next; keeps serial queue alive */ });
       return next;
     };
     let ahead: { start: number; rows: number; result: Promise<Record<string, Float32Array>> } | null = null;
@@ -338,7 +338,7 @@ export async function openGaussianDecodeStream(
         if (next < count) {
           const size = Math.min(rows, count - next);
           const prefetch = serial(() => decodeRows(next, size));
-          prefetch.catch(() => {}); // surfaces only if that window is requested
+          prefetch.catch(() => { /* swallow-ok: prefetch rejection surfaces only if that window is requested */ });
           ahead = { start: next, rows: size, result: prefetch };
         }
         return result;

@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
 import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
@@ -227,6 +228,11 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       // `handleConfirm` does, rather than hand out a file that may no longer
       // match it.
       const postState = useViewerStore.getState();
+      if (hasUnboundedStreamingModel(postState.models)) {
+        flashStatus('error', 3000);
+        toast.error(t(UNBOUNDED_READ_ONLY_REASON));
+        return;
+      }
       const postGroups = buildReviewGroups(postState.mutationViews, collectChangedModels(postState));
       if (!reviewGroupsEqual(reviewedGroups, postGroups)) {
         flashStatus('error', 3000);
@@ -252,6 +258,11 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         downloadFile(f.content, buildExportFilename(`${f.base}_${date}`, f.ext), f.mime);
       } else {
         const zipped = await zipArtifacts(files);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+          flashStatus('error', 3000);
+          toast.error(t(UNBOUNDED_READ_ONLY_REASON));
+          return;
+        }
         downloadFile(zipped, `ifc-lite-changes_${date}.zip`, 'application/zip');
       }
 
@@ -285,7 +296,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     } finally {
       setIsExporting(false);
     }
-  }, [surface, statusReset, flashStatus]);
+  }, [surface, statusReset, flashStatus, t]);
 
   const handleConfirm = useCallback(() => {
     // Re-derive fresh, synchronously, at click time — comparing against

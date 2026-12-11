@@ -127,14 +127,17 @@ export function assertOxlintTargets(root) {
   return relDirs;
 }
 
-export function parseOxlintRun(run) {
-  if (run.error || run.signal) throw new Error(`oxlint failed: ${run.error?.message ?? run.signal}`);
+function assertToolExit(tool, run) {
+  if (!run || run.error || run.signal) throw new Error(`${tool} failed: ${run?.error?.message ?? run?.signal ?? 'missing result'}`);
   if (run.status !== 0 && run.status !== 1) {
     const detail = (run.stderr || '').trim().slice(0, 400);
-    throw new Error(`oxlint exited with fatal status ${run.status}${detail ? `: ${detail}` : ''}`);
+    throw new Error(`${tool} exited with fatal status ${run.status}${detail ? `: ${detail}` : ''}`);
   }
-  return parseOxlintReport(run.stdout);
+  if (typeof run.stdout !== 'string') throw new Error(`${tool} produced no stdout`);
+  return run.stdout;
 }
+
+export function parseOxlintRun(run) { return parseOxlintReport(assertToolExit('oxlint', run)); }
 
 export function runOxlintAndEffects(root) {
   const relDirs = assertOxlintTargets(root);
@@ -243,14 +246,7 @@ export function parseKnipReport(rawStdout) {
 }
 
 /** Validate a `spawnSync` Knip execution: allow exit 0/1, reject fatal statuses (e.g. 2) with stderr. */
-export function parseKnipRun(run) {
-  if (run.error || run.signal) throw new Error(`knip failed: ${run.error?.message ?? run.signal}`);
-  if (run.status !== 0 && run.status !== 1) {
-    const detail = (run.stderr || '').trim().slice(0, 400);
-    throw new Error(`knip exited with fatal status ${run.status}${detail ? `: ${detail}` : ''}`);
-  }
-  return parseKnipReport(run.stdout);
-}
+export function parseKnipRun(run) { return parseKnipReport(assertToolExit('knip', run)); }
 
 export function runKnipSummary(root) {
   const run = spawnSync('pnpm', ['exec', 'knip', '--reporter', 'json'], {

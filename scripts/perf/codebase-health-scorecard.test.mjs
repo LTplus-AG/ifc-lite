@@ -155,9 +155,9 @@ test('Rust analyzers handle nested all(test), any(test), return braces, shifts, 
   const nestedAll = '#[cfg(all(unix, all(test)))]\nfn t() { Some(1).unwrap(); }\n#[cfg(any(test))]\nfn t2() { Some(1).unwrap(); }\n#[cfg(all(unix, any(test, feature = "x")))]\nfn p() { Some(2).unwrap(); }\n';
   assert.equal((stripRustCfgTest(nestedAll).match(/\.unwrap\(/g) ?? []).length, 1);
 
-  const genericFn = '#[cfg(test)]\nfn helper<A, B>() -> [u8; {1}] { Some([0; 1]).unwrap() }\n#[cfg(test)]\nfn const_ret() -> Foo<{ 1 }> { None::<u8>.unwrap(); Foo }\nfn host(a: u32, b: u32) {\n#[cfg(test)] if a < b {} else if b < a {} else { None::<u8>.unwrap(); }\n#[cfg(test)] let Some(v) = None::<u8> else { None::<u8>.unwrap(); return; };\nSome(2).unwrap();\n}\n';
+  const genericFn = '#[cfg(test)]\nfn helper<A, B>() -> [u8; {1}] { Some([0; 1]).unwrap() }\n#[cfg(test)]\nfn const_ret() -> Foo<{ 1 }> { None::<u8>.unwrap(); Foo }\nfn host(a: u32, b: u32) {\n#[cfg(test)] if a < b {} else if b < a {} else { None::<u8>.unwrap(); }\n#[cfg(test)] if true {} [Some(2).unwrap()];\n#[cfg(test)] if true {} (Some(3).unwrap());\n#[cfg(test)] let Some(v) = None::<u8> else { None::<u8>.unwrap(); return; };\n}\n';
   const strippedFn = stripRustCfgTest(genericFn);
-  assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 1);
+  assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 2);
   assert.doesNotMatch(strippedFn, /fn helper|fn const_ret|None::<u8>/);
 
   const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\nenum Mode { #[cfg(test)] Test = 1 << 0, Prod = Some(2isize).unwrap() }\n#[cfg(test)] const X: u32 = { let k = 1; k } + Some(1).unwrap();\n#[cfg(test)] const fn cfn() -> u32 { Some(1).unwrap() }\nfn p() { #[cfg(test)] const { assert!(true); } #[cfg(test)] const { Some(1u8) }.unwrap(); S { #[cfg(test)] debug: None::<Option<u8>>, #[cfg(test)] cmp: (1 < 2), #[cfg(test)] cmp2: 1 < 2 && 3 > 4, real: Some(2).unwrap() }; }\n';

@@ -178,7 +178,7 @@ export function stripRustCfgTest(rawCode) {
         if (brace === 0) break;
         if (--brace === 0 && !isSemiItem && sawBrace && paren === 0 && bracket === 0) {
           const after = strippedCode.slice(i + 1);
-          if (/^\s*else\b/.test(after) || (!isItem && /^\s*(?:[.([?]|as\b)/.test(after))) sawBrace = false;
+          if (/^\s*else\b/.test(after) || (!isItem && /^\s*[.?]/.test(after))) sawBrace = false;
           else { chars[i++] = ' '; break; }
         }
       } else if (ch === '(') paren += 1;

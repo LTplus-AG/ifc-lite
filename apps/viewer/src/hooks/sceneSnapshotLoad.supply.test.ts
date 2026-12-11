@@ -11,6 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { decodeInstancedShard } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { discardInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { adoptedSceneOutlivesEmptyGeometry } from '@/components/viewer/sceneSnapshotOwnership';
@@ -135,8 +136,8 @@ for (const discard of [false, true]) {
 }
 
 
-for (const invalidShard of [false, true]) {
-  it(`#12980 rolls back an OPFS scene when ${invalidShard ? 'a later shard fails to upload' : 'the renderer refuses the direct commit'}`, t => {
+for (const failUpload of [false, true]) {
+  it(`#12980 rolls back an OPFS scene when ${failUpload ? 'a later shard fails to upload' : 'the renderer refuses the direct commit'}`, t => {
     const { scene, device, pipeline } = appearanceInstanceScene([]);
     const commit = scene.commitDirectSnapshot.bind(scene);
     let stagedAtCommit: { batches: number; instances: number } | undefined;
@@ -153,15 +154,22 @@ for (const invalidShard of [false, true]) {
         indices: Uint32Array.of(0, 1, 2),
       }],
     };
-    const instancedShards = [shardBytes(42)];
-    if (invalidShard) instancedShards.push(new ArrayBuffer(4));
+    const decodedShards = [decodeInstancedShard(shardBytes(42))];
+    if (failUpload) {
+      decodedShards.push(decodeInstancedShard(shardBytes(43)));
+      const addShard = scene.addInstancedShard.bind(scene);
+      t.mock.method(scene, 'addInstancedShard', (...args: Parameters<typeof addShard>) => {
+        if (args[1].instances[0]?.entityId === 43) throw new Error('Fixture lost the GPU during the second shard upload');
+        return addShard(...args);
+      });
+    }
     const renderer = { getScene: () => scene, clearCaches() {}, requestRender() {} };
 
-    const result = commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, sceneSnapshotKey: policy, instancedShards },
-      'opfs-refused-' + Number(invalidShard), NOOP_LOAD_TRACE);
+    const result = commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards },
+      'opfs-refused-' + Number(failUpload), NOOP_LOAD_TRACE);
 
     assert.equal(result, null, 'a normal load can take over');
-    assert.deepEqual(stagedAtCommit, invalidShard ? undefined : { batches: 1, instances: 1 },
+    assert.deepEqual(stagedAtCommit, failUpload ? undefined : { batches: 1, instances: 1 },
       'the pick plan sees every staged draw, or commit is skipped if a shard failed');
     assert.equal(scene.hasDirectSnapshot(), false);
     assert.equal(scene.isSceneSnapshotHydrating(), false);

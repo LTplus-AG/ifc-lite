@@ -7,7 +7,7 @@
  * when the document and foreground geometry load have settled.
  *
  * Kill switches:
- * - `?sw=0`: skips registration and unregisters any existing worker.
+ * - `?sw=0`: skips registration and unregisters viewer-owned workers.
  * - Dev builds skip by default unless `?sw=1` is passed.
  */
 
@@ -30,22 +30,28 @@ function isServiceWorkerEligible(): { eligible: boolean; forceUnregister: boolea
   return { eligible: true, forceUnregister: false };
 }
 
+function isViewerRegistration(reg: ServiceWorkerRegistration, scriptUrl: string): boolean {
+  const workers = [reg.active, reg.waiting, reg.installing];
+  return workers.some(worker => worker?.scriptURL === scriptUrl)
+    && workers.every(worker => !worker || worker.scriptURL === scriptUrl);
+}
+
 /** Prepare the offline shell during idle time, after the foreground load. */
 export function registerOfflineServiceWorker(): void {
   const { eligible, forceUnregister } = isServiceWorkerEligible();
+  if (!eligible && !forceUnregister) return;
+  const serviceWorker = navigator.serviceWorker;
+  const viewerScriptUrl = new URL(SW_URL, window.location.origin).href;
   if (forceUnregister) {
-    const expectedUrl = new URL(SW_URL, window.location.origin).href;
-    void navigator.serviceWorker.getRegistrations().then((regs) => {
+    void serviceWorker.getRegistrations().then((regs) => {
       for (const reg of regs) {
-        const scriptUrl = reg.active?.scriptURL ?? reg.waiting?.scriptURL ?? reg.installing?.scriptURL;
-        if (scriptUrl === expectedUrl) void reg.unregister();
+        if (isViewerRegistration(reg, viewerScriptUrl)) void reg.unregister();
       }
     }).catch((err: unknown) => {
       console.warn('[offline-sw] unregister failed:', err);
     });
     return;
   }
-  if (!eligible) return;
 
   const start = () => {
     if (!isSceneSettled()) {
@@ -53,7 +59,11 @@ export function registerOfflineServiceWorker(): void {
       afterSceneSettled(schedule);
       return;
     }
-    void navigator.serviceWorker.register(SW_URL, { scope: '/' }).catch((err: unknown) => {
+    void serviceWorker.getRegistration('/').then((registration) => {
+      if (registration && !isViewerRegistration(registration, viewerScriptUrl)) return;
+      if (!isSceneSettled()) { afterSceneSettled(schedule); return; }
+      return serviceWorker.register(SW_URL, { scope: '/' });
+    }).catch((err: unknown) => {
       console.warn('[offline-sw] registration unavailable:', err);
     });
   };

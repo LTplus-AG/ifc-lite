@@ -6,7 +6,9 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { encodeInstancedShard } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { IfcParser } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, type Renderer } from '@ifc-lite/renderer';
 import {
@@ -152,10 +154,10 @@ END-ISO-10303-21;`;
     const refusal = new Error('primary replacement denied');
     const beginLoad = t.mock.fn(() => { throw refusal; });
     const unexpected = () => assert.fail('the warm snapshot must never publish');
-    const reopen = (source = file) => tryOpfsFastReopen({
+    const reopen = (source = file, start: OpfsFastReopenHookParams['beginLoad'] = beginLoad) => tryOpfsFastReopen({
       file: source, fileSizeMB, target: { kind: 'primary' }, modelId: 'primary',
       totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false,
-      trace: NOOP_LOAD_TRACE, beginLoad, setProgress: unexpected, setGeometryResult: unexpected,
+      trace: NOOP_LOAD_TRACE, beginLoad: start, setProgress: unexpected, setGeometryResult: unexpected,
       updateModel: unexpected, finalizeModel: unexpected, settleLoadUi: unexpected,
       revalidateServedCacheHit: unexpected, watchLoadSupersession: unexpected,
     } satisfies OpfsFastReopenHookParams);
@@ -193,6 +195,26 @@ END-ISO-10303-21;`;
         assert.deepEqual(purges.at(-1), { key, expectedDirName: oldDirName });
         assert.equal(entries[key]?.dirName, `${oldDirName}_replacement`);
         assert.ok(cacheFiles.has(entries[key].dirName));
+      });
+
+      await t.test('#12980 a corrupt later OPFS shard leaves the open model intact before normal admission', async t => {
+        const { models, activeModelId } = useViewerStore.getState();
+        t.after(() => useViewerStore.setState({ models, activeModelId }));
+        const openModel = fixtureModel('already-open');
+        useViewerStore.setState(fixtureModels(openModel));
+
+        const candidateDir = entries[key].dirName;
+        const files = cacheFiles.get(candidateDir);
+        assert.ok(files);
+        const validShard = encodeInstancedShard([], []);
+        files.set('gpu.bin', encodeOpfsGpuSnapshot(policy, new Uint8Array(snapshot), [validShard, validShard.slice(0, 12)]));
+
+        const reset = t.mock.fn(() => useViewerStore.setState(fixtureModels()));
+        assert.equal(await reopen(file, reset), 'miss');
+        assert.equal(reset.mock.callCount(), 0, 'normal admission still owns the decision to reset');
+        assert.equal(useViewerStore.getState().models.get(openModel.id), openModel);
+        assert.equal(useViewerStore.getState().activeModelId, openModel.id);
+        assert.deepEqual(purges.at(-1), { key, expectedDirName: candidateDir });
       });
     }
     assert.equal(snapshotTypeIndex(), originalIndex, 'the open model keeps its acknowledged visibility index');

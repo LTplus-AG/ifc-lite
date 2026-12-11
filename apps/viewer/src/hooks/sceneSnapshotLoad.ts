@@ -11,7 +11,7 @@
 
 import { BufferReader, readInstancedShards, SectionType, type openGeometryChunksV13 } from '@ifc-lite/cache';
 import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
-import { decodeInstancedShard, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
+import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
@@ -114,12 +114,12 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, ti
 const rendererReady = waitRendererReady;
 
 /** Direct, unlike a stream's queued shards (`instancedShardQueue`): the first frame is complete, and an abandoned adoption can remove them. */
-export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: ArrayBuffer[]): boolean {
+export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly (ArrayBuffer | DecodedInstancedShard)[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  for (const bytes of shards) {
+  for (const data of shards) {
     try {
-      const shard = decodeInstancedShard(new Uint8Array(bytes));
+      const shard = 'templates' in data ? data : decodeInstancedShard(new Uint8Array(data));
       if (shard) scene.addInstancedShard(device, shard, 0);
       else all = false;
     } catch (err) {
@@ -138,7 +138,7 @@ export function commitOpfsSceneSnapshot(
   renderer: Pick<Renderer, 'getScene' | 'clearCaches' | 'requestRender'>,
   device: GPUDevice,
   pipeline: NonNullable<ReturnType<Renderer['getPipeline']>>,
-  { snapshot, instancedShards }: DecodedOpfsGpuSnapshot,
+  { snapshot, decodedShards }: Pick<DecodedOpfsGpuSnapshot, 'snapshot' | 'decodedShards'>,
   modelId: string,
   trace: LoadTrace,
 ): object | null {
@@ -149,12 +149,12 @@ export function commitOpfsSceneSnapshot(
   let shardsUploaded = false;
   let committed = false;
   try {
-    shardsUploaded = uploadSnapshotShards(scene, device, modelId, instancedShards);
+    shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
     if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
     return committed ? adoption : null;
   } finally {
     if (!committed) {
-      if (instancedShards.length) {
+      if (decodedShards.length) {
         scene.removeInstancedTemplatesForModel(0);
         if (shardsUploaded) unattestInstancedShards(modelId);
       }

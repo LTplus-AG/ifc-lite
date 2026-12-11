@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { encodeInstancedShard } from '@ifc-lite/geometry';
 import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
 import type { OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
@@ -145,7 +146,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
       hostData: { fitBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } } },
     };
     const snapBytes = new Uint8Array(await encodeSceneSnapshot(snap).arrayBuffer());
-    const shard = new Uint8Array([0x49, 0x46, 0x4e, 0x53, 1, 2, 3, 4]).buffer;
+    const shard = encodeInstancedShard([], []);
     const gpuBuf = encodeOpfsGpuSnapshot('5|28|q|lod500|32~all-meshes', snapBytes, [shard]);
 
     const decoded = decodeOpfsGpuSnapshot(gpuBuf, true);
@@ -156,6 +157,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
     assert.equal(decoded.snapshot.compactPages![0].vertexData.buffer, gpuBuf);
     assert.deepEqual(decoded.snapshot.compactPages![0].lod1Indices, new Uint16Array([0, 1, 2, 0]));
     assert.equal(decoded.instancedShards.length, 1);
+    assert.equal(decoded.decodedShards.length, 1);
     assert.deepEqual(new Uint8Array(decoded.instancedShards[0]), new Uint8Array(shard));
 
     const corrupt = gpuBuf.slice(0);

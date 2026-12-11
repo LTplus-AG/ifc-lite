@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { buildServiceWorkerSource, collectPrecacheUrls, computePrecacheDigest, offlineServiceWorker } from '../../vite-plugins/offline-sw.js';
@@ -324,6 +324,8 @@ describe('offlineServiceWorker Vite plugin', () => {
             return [
               { active: { scriptURL: 'https://app.test/sw.js' }, async unregister() { unregistered.push('viewer'); return true; } },
               { active: { scriptURL: 'https://app.test/other-app/sw.js' }, async unregister() { unregistered.push('other'); return true; } },
+              { active: { scriptURL: 'https://app.test/sw.js' }, waiting: { scriptURL: 'https://app.test/host-sw.js' },
+                async unregister() { unregistered.push('host update'); return true; } },
             ];
           },
         },
@@ -339,17 +341,19 @@ describe('offlineServiceWorker Vite plugin', () => {
     }
   });
 
-  it('#12980 registers after a foreground load outlasts the scene-settle deadline', (t) => {
-    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  type RegistrationWorkers = Partial<Record<'active' | 'waiting' | 'installing', { scriptURL: string }>>;
+
+  function registrationBrowser(t: TestContext, registration?: () => RegistrationWorkers | undefined) {
     const originalLoading = useViewerStore.getState().loading;
     const idle: Array<() => void> = [];
     const registrations: Array<{ url: string; scope: string }> = [];
     const browser = {
-      window: { location: { protocol: 'https:', search: '?sw=1' } },
+      window: { location: { protocol: 'https:', origin: 'https://app.test', search: '?sw=1' } },
       document: { readyState: 'complete' },
-      navigator: { serviceWorker: { async register(url: string, { scope }: { scope: string }) {
-        registrations.push({ url, scope });
-      } } },
+      navigator: { serviceWorker: {
+        async getRegistration(url: string) { assert.equal(url, '/'); return registration?.(); },
+        async register(url: string, { scope }: { scope: string }) { registrations.push({ url, scope }); },
+      } },
       requestIdleCallback: (callback: () => void) => idle.push(callback),
     };
     for (const [key, value] of Object.entries(browser)) {
@@ -361,6 +365,32 @@ describe('offlineServiceWorker Vite plugin', () => {
       });
     }
     t.after(() => useViewerStore.setState({ loading: originalLoading }));
+    return { idle, registrations };
+  }
+
+  it('#12980 preserves an embedding host’s active or pending root service worker', async t => {
+    const host = { scriptURL: 'https://app.test/host-sw.js' };
+    const viewer = { scriptURL: 'https://app.test/sw.js' };
+    let registration: RegistrationWorkers;
+    const { idle, registrations } = registrationBrowser(t, () => registration);
+    useViewerStore.setState({ loading: false });
+    for (const existing of [{ active: host }, { installing: host }, { active: viewer, waiting: host }]) {
+      registration = existing;
+      registerOfflineServiceWorker();
+      idle.shift()!();
+      await Promise.resolve();
+      assert.deepEqual(registrations, []);
+    }
+    registration = { active: viewer, installing: viewer };
+    registerOfflineServiceWorker();
+    idle.shift()!();
+    await Promise.resolve();
+    assert.deepEqual(registrations, [{ url: '/sw.js', scope: '/' }]);
+  });
+
+  it('#12980 registers after a foreground load outlasts the scene-settle deadline', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+    const { idle, registrations } = registrationBrowser(t);
 
     useViewerStore.setState({ loading: true });
     registerOfflineServiceWorker();
@@ -375,6 +405,7 @@ describe('offlineServiceWorker Vite plugin', () => {
     t.mock.timers.tick(1_000);
     assert.equal(idle.length, 1);
     idle.shift()!();
+    await Promise.resolve();
     assert.deepEqual(registrations, [{ url: '/sw.js', scope: '/' }]);
   });
 

@@ -41,6 +41,7 @@ export function resolveProviderFallbacks(env, {
     });
     providers.push({
       label: 'openrouter-fallback',
+      supportsSystemPrompt: true,
       run: (prompt, opts = {}) => runOpenRouterFallback({
         prompt,
         systemPrompt: opts.systemPrompt ?? null,
@@ -57,6 +58,7 @@ export function resolveProviderFallbacks(env, {
     const model = String(env[openAiModelEnvVar] ?? '').trim() || openAiDefaultModel;
     providers.push({
       label: 'openai-fallback',
+      supportsSystemPrompt: true,
       run: (prompt, opts = {}) => runOpenAiFallback({
         prompt,
         systemPrompt: opts.systemPrompt ?? null,

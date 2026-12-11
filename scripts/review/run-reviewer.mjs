@@ -391,9 +391,13 @@ function remedyFor(reason) {
  * every existing caller and test that passes a single function:
  *   - a plain `(prompt) => text` function, treated as one provider labelled
  *     `'openai-fallback'` (the label existing tests and logs already assert);
- *   - an array of `{ label, run }`, tried IN ORDER. The first to succeed wins;
- *     if every one throws, the final error names all of their messages so a
- *     misconfigured second provider is never hidden behind a first failure.
+ *   - an array of `{ label, run, supportsSystemPrompt? }`, tried IN ORDER. A
+ *     provider receives `(prompt, { systemPrompt })` only when it opts in via
+ *     `supportsSystemPrompt: true` or declares a 2-argument `run(prompt, opts)`;
+ *     single-argument fallbacks receive the combined `systemPrompt + prompt` so
+ *     legacy callers never lose the rubric. The first to succeed wins; if every
+ *     one throws, the final error names all of their messages so a misconfigured
+ *     second provider is never hidden behind a first failure.
  */
 export function runReviewerWithFailover({ prompt, systemPrompt = null, model, effort = null, tokens, spawn, providerFallback = null }) {
   const hasTokens = Array.isArray(tokens) && tokens.length > 0;
@@ -420,12 +424,15 @@ export function runReviewerWithFailover({ prompt, systemPrompt = null, model, ef
   if (providerFallback) {
     const providers = Array.isArray(providerFallback)
       ? providerFallback
-      : [{ label: 'openai-fallback', run: (p, o) => providerFallback(o?.systemPrompt ? `${o.systemPrompt}\n\n${p}` : p) }];
+      : [{ label: 'openai-fallback', run: (p) => providerFallback(p) }];
     const failures = [];
     for (const provider of providers) {
       console.log(`auth: Claude failed with ${last.reason}; trying ${provider.label}.`);
       try {
-        const outcome = systemPrompt ? provider.run(prompt, { systemPrompt }) : provider.run(prompt);
+        const supportsSplit = provider.supportsSystemPrompt === true || provider.run.length >= 2;
+        const outcome = systemPrompt && supportsSplit
+          ? provider.run(prompt, { systemPrompt })
+          : provider.run(systemPrompt ? `${systemPrompt}\n\n${prompt}` : prompt);
         const text = typeof outcome === 'string' ? outcome : outcome.text;
         const usedModel = typeof outcome === 'string' ? undefined : outcome.model;
         console.log(`auth: ${provider.label} succeeded${usedModel ? ` (model=${usedModel})` : ''}.`);

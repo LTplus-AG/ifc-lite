@@ -69,6 +69,7 @@ test('default model chains use upgraded Terra / Sonnet 5.5 / Haiku 5.5 within 3-
     },
   });
   assert.equal(providers.length, 1);
+  assert.equal(providers[0].supportsSystemPrompt, true);
   providers[0].run('findings payload', { systemPrompt: 'judge rubric' });
   assert.equal(seenEnv.OPENAI_MODEL, 'gpt-6-luna');
   assert.equal(seenEnv.OPENAI_TIMEOUT_MS, '120000');

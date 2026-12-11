@@ -749,3 +749,43 @@ test('the workflow grep matches RETRYABLE_VALIDATION_REASONS exactly', () => {
       'a reason in one but not the other is either a retry that never fires or prose that lies',
   );
 });
+
+test('runReviewerWithFailover combines systemPrompt for legacy array-style fallbacks and splits for opt-in providers', () => {
+  const noopSpawn = () => { throw new Error('must not be called'); };
+  let legacyPrompt = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: [{ label: 'legacy-array', run: (p) => { legacyPrompt = p; return '{"verdicts":[]}'; } }],
+  });
+  assert.equal(legacyPrompt, 'judge rubric\n\nfindings body');
+
+  let splitCall = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: [{
+      label: 'split-provider',
+      supportsSystemPrompt: true,
+      run: (p, opts = {}) => { splitCall = { p, opts }; return '{"verdicts":[]}'; },
+    }],
+  });
+  assert.deepEqual(splitCall, { p: 'findings body', opts: { systemPrompt: 'judge rubric' } });
+
+  let barePrompt = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: (p) => { barePrompt = p; return '{"verdicts":[]}'; },
+  });
+  assert.equal(barePrompt, 'judge rubric\n\nfindings body');
+});

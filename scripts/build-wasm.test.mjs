@@ -79,15 +79,17 @@ test('#12992 MCP release fails a stitch error even with a working local runtime'
   assert.deepEqual(readFileSync(join(root, extras + '_bg.wasm')), wasm);
 });
 
-test('#12992 BUILD_CORE=1 rejects the default-pair fallback after a staged extras failure', (t) => {
+test('#12992 requested WASM variants reject the default-pair fallback after a staged extras failure', (t) => {
   const { run } = fixture(t);
   const ordinary = run('bash', ['scripts/build-wasm.sh'], { FAIL_EXTRAS: '1' });
   assert.equal(ordinary.status, 0, ordinary.stderr);
   assert.match(ordinary.stdout, /using the previous WASM runtime/);
-  const coreBuild = run('bash', ['scripts/build-wasm.sh'], { FAIL_EXTRAS: '1', BUILD_CORE: '1' });
-  assert.equal(coreBuild.status, 1, coreBuild.stderr);
-  assert.match(coreBuild.stdout, /Extras WASM build failed\./);
-  assert.doesNotMatch(coreBuild.stdout, /using the previous WASM runtime/);
+  for (const flag of ['BUILD_CORE', 'BUILD_THREADED', 'BUILD_RETAINED', 'DEBUG_GEOMETRY']) {
+    const build = run('bash', ['scripts/build-wasm.sh'], { FAIL_EXTRAS: '1', [flag]: '1' });
+    assert.equal(build.status, 1, `${flag}: ${build.stdout}\n${build.stderr}`);
+    assert.match(build.stdout, /Extras WASM build failed\./);
+    assert.doesNotMatch(build.stdout, /using the previous WASM runtime/);
+  }
 });
 
 test('#12992 an absent TypeScript validator is diagnosed separately from missing WASM assets', (t) => {

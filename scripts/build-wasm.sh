@@ -89,7 +89,11 @@ JS
 }
 
 requires_fresh_build() {
-  [ "${IFC_LITE_REQUIRE_FRESH_WASM:-}" = "1" ] || [ "${BUILD_CORE:-}" = "1" ]
+  [ "${IFC_LITE_REQUIRE_FRESH_WASM:-}" = "1" ] ||
+    [ "${BUILD_CORE:-}" = "1" ] ||
+    [ "${BUILD_THREADED:-}" = "1" ] ||
+    [ "${BUILD_RETAINED:-}" = "1" ] ||
+    [ "${DEBUG_GEOMETRY:-}" = "1" ]
 }
 
 # Local builds can reuse a complete pair through toolchain or build failures.

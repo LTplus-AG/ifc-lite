@@ -5,7 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExtrusionDefinitions } from '@ifc-lite/geometry';
+import { GeometryProcessor, type ExtrusionDefinitions } from '@ifc-lite/geometry';
+import { deferred } from '../../test/race.js';
 import { ExtrusionCache } from './extrusion-cache.js';
 import { diagnosticsByProductId } from './analytic-product-cache.js';
 import type { AnalyticSourceModel } from './swept-disk-cache.js';
@@ -78,6 +79,37 @@ it('discards cached products after the model source changes (#6432)', async () =
     await cache.get(model, [7]);
     assert.equal(cache.calls, 2);
   } finally { release(); }
+});
+
+it('skips decoding when the last user releases the cache during the WASM wait (#12992)', async (t) => {
+  const started = deferred();
+  const waiting = deferred();
+  const waitForWasm = () => {
+    started.resolve();
+    return waiting.promise;
+  };
+  const proto = GeometryProcessor.prototype;
+  // Keep the same race reachable on the monolithic branch in the revert oracle.
+  if (typeof proto.ensureExtras === 'function') {
+    t.mock.method(proto, 'init', async () => undefined);
+    t.mock.method(proto, 'ensureExtras', waitForWasm);
+  } else {
+    t.mock.method(proto, 'init', waitForWasm);
+  }
+  const dispose = t.mock.method(proto, 'dispose', () => undefined);
+  const extract = t.mock.method(proto, 'extractExtrusionDefinitions', () => null);
+  const cache = new ExtrusionCache();
+  const release = cache.retain();
+  const model: AnalyticSourceModel = { id: 'pending', ifcDataStore: null,
+    sourceFile: new File(['IFC'], 'pending.ifc') };
+  const pending = cache.get(model, [7]);
+  await started.promise;
+  release();
+  waiting.resolve();
+
+  assert.equal((await pending).size, 0);
+  assert.equal(extract.mock.callCount(), 0);
+  assert.equal(dispose.mock.callCount(), 1);
 });
 
 const authoredFixture = new URL('../../../../../tests/models/buildingsmart/annex_e/basic-geometric-shape/extruded-solid.ifc', import.meta.url);

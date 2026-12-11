@@ -82,3 +82,20 @@ test('#8564 review round 4: moving a Gaussian far away moves the depth extent wi
   assert.deepEqual(camera.state.depthOnlyBounds, { min: { x: 510, y: 10, z: 10 }, max: { x: 510, y: 10, z: 10 } }, 'the moved, disjoint centre is the depth extent');
   assert.deepEqual(renderer.getModelBounds(), annotation, 'model bounds stay the annotation bounds');
 });
+
+test('HDR rejects display-referred Gaussian captures before upload (#13207)', async () => {
+  const canvas = { width: 64, height: 64, getBoundingClientRect: () => ({ width: 64, height: 64 }), style: {} } as unknown as HTMLCanvasElement;
+  const renderer = new Renderer(canvas, { rasterHdr: true });
+  const fields = renderer as unknown as Record<string, unknown>;
+  fields.ready = true;
+  fields.device = { isInitialized: () => true };
+  fields.pipeline = {};
+  const attributes = {
+    count: 1, positions: new Float32Array(3), scales: new Float32Array([1, 1, 1]),
+    rotations: new Float32Array([1, 0, 0, 0]), colors: new Float32Array([1, 0, 0, 1]),
+    opacities: new Float32Array([1]), sphericalHarmonics: new Float32Array(), sphericalHarmonicsDegree: 0 as const,
+  };
+  await assert.rejects(renderer.gaussianSplats.add({
+    attributes, modelIndex: 0, placement: { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+  }, { qualification: 'internal-unqualified' }), { code: 'upstream-capability-missing' });
+});

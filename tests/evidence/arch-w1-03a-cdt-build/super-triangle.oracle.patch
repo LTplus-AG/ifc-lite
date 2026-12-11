@@ -1,0 +1,11 @@
+--- a/rust/geometry/src/cdt/build.rs
++++ b/rust/geometry/src/cdt/build.rs
+@@ -76,7 +76,7 @@ impl Cdt {
+         }
+         let cx = (minx + maxx) * 0.5;
+         let cy = (miny + maxy) * 0.5;
+-        let big = span * 0.01;
++        let big = span * 32.0;
+         // Reserve the Steiner budget below the super vertices so super ids stay constant.
+         points.resize(n_input + steiner_cap, [0.0, 0.0]);
+         let super_base = points.len();

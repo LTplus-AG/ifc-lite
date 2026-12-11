@@ -25,8 +25,11 @@ function disposeSession(): void {
   session = undefined;
 }
 
-// Teardown: a page restored from the back-forward cache starts a new evaluator.
-globalThis.addEventListener?.('pagehide', disposeSession);
+// Teardown when the page is discarded. A page kept in the back-forward cache keeps its
+// evaluator, so a parse frozen mid-evaluation can finish after the page is restored.
+globalThis.addEventListener?.('pagehide', (event) => {
+  if (!(event as PageTransitionEvent).persisted) disposeSession();
+});
 
 /** Options for the page's evaluator, such as a host's own worker transport. Replaces the current evaluator. */
 export function configureIfcxParamEvaluator(options: EvaluatorOptions): void {
@@ -53,9 +56,22 @@ export interface IfcxParamEvaluationOptions {
   isCurrent?: () => boolean;
 }
 
-/** Shown to the user: an evaluation was tried, or the file's definition is broken. A definition
- * the file does not embed (`unresolved`) is normal for baked-only files, so it is only logged. */
-const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'invalid']);
+/** Shown to the user: an evaluation was tried. `unresolved` and `invalid` are reported for every
+ * stamped occurrence before staleness is known, so they are only logged. */
+const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending']);
+const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
+
+/** One console line per status, so a file with thousands of occurrences logs a handful. */
+function logDiagnostics(diagnostics: readonly ParamDiagnostic[]): void {
+  const byStatus = new Map<ParamDiagnostic['status'], ParamDiagnostic[]>();
+  for (const diagnostic of diagnostics) {
+    byStatus.set(diagnostic.status, [...(byStatus.get(diagnostic.status) ?? []), diagnostic]);
+  }
+  for (const [status, [{ path, message, code }, ...rest]] of byStatus) {
+    const count = rest.length > 0 ? ` ${rest.length + 1} occurrences, first` : '';
+    console.warn(`[ifcx-param] ${status}${count} ${path}: ${message}${code ? ` (${code})` : ''}`);
+  }
+}
 
 /** Run an IFCX parse with the page's evaluator, then report what it could not evaluate. */
 export async function withIfcxParamEvaluation<T>(
@@ -64,17 +80,17 @@ export async function withIfcxParamEvaluation<T>(
 ): Promise<T> {
   const diagnostics: ParamDiagnostic[] = [];
   const evaluator: ParamOptions['evaluator'] = {
-    // The chunk, worker and payload load on the first stale occurrence; a replaced load
-    // keeps its stored geometry instead of holding the page's one worker.
-    evaluate: async (request) => isCurrent()
-      ? (await sessionEvaluator()).evaluate(request)
-      : { status: 'pending', message: 'Evaluation was cancelled' },
+    // The chunk, worker and payload load on the first stale occurrence. A replaced load
+    // sends no further requests to the page's one worker and keeps its stored geometry.
+    evaluate: async (request) => {
+      if (!isCurrent()) return CANCELLED;
+      const evaluator = await sessionEvaluator();
+      return isCurrent() ? evaluator.evaluate(request) : CANCELLED;
+    },
   };
   const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
   if (!isCurrent()) return result;
-  for (const { path, status, message, code } of diagnostics) {
-    console.warn(`[ifcx-param] ${status} ${path}: ${message}${code ? ` (${code})` : ''}`);
-  }
+  logDiagnostics(diagnostics);
   const notified = diagnostics.filter(({ status }) => NOTIFIED.has(status));
   if (notified.length > 0) {
     const [first] = notified;

@@ -1,0 +1,98 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const scripts = dirname(fileURLToPath(import.meta.url));
+
+test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => {
+  const root = mkdtempSync(join(scripts, '.fetch-prebuilt-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, data) => {
+    const destination = join(root, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, data);
+  };
+
+  const packageName = '@ifc-lite/wasm';
+  const version = '0.0.0-test';
+  const manifest = {
+    name: packageName,
+    version,
+    exports: { '.': './pkg/ifc-lite.js', './extras': './pkg-extras/ifc-lite-extras.js' },
+  };
+  const core = 'pkg/ifc-lite';
+  const extras = 'pkg-extras/ifc-lite-extras';
+  const coreJs = "export function initExtras() { return import('../pkg-extras/ifc-lite-extras.js'); }\n";
+  const extrasJs = 'export function example() { return true; }\n';
+  const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  write('packages/wasm/package.json', JSON.stringify(manifest));
+  write('packages/wasm/' + core + '.d.ts', 'export function initExtras(): Promise<void>;\n');
+  write('packages/wasm/' + extras + '.d.ts', 'export function example(): boolean;\n');
+  write('packages/wasm/' + core + '.js', coreJs);
+  write('packages/wasm/' + core + '_bg.wasm', wasm);
+  write('packages/wasm/' + extras + '_bg.wasm', wasm);
+
+  write('package/package.json', JSON.stringify(manifest));
+  write('package/' + core + '.js', coreJs);
+  write('package/' + core + '_bg.wasm', wasm);
+  write('package/' + extras + '.js', extrasJs);
+  write('package/' + extras + '_bg.wasm', wasm);
+  execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root });
+  const archive = readFileSync(join(root, 'fixture.tgz'));
+
+  mkdirSync(join(root, 'scripts/lib'), { recursive: true });
+  cpSync(join(scripts, 'fetch-prebuilt-wasm.mjs'), join(root, 'scripts/fetch-prebuilt-wasm.mjs'));
+  for (const file of ['npm-pack-output.mjs', 'wasm-export-parity.mjs', 'wasm-runtime-assets.mjs']) {
+    cpSync(join(scripts, 'lib', file), join(root, 'scripts/lib', file));
+  }
+
+  let downloads = 0;
+  const registry = createServer((request, response) => {
+    if (request.url === '/fixture.tgz') {
+      downloads++;
+      response.end(archive);
+      return;
+    }
+    const origin = 'http://127.0.0.1:' + registry.address().port;
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({
+      name: packageName,
+      'dist-tags': { latest: version },
+      versions: { [version]: { ...manifest, dist: { tarball: origin + '/fixture.tgz' } } },
+    }));
+  });
+  const listening = once(registry, 'listening');
+  registry.listen(0, '127.0.0.1');
+  await listening;
+  t.after(() => new Promise((resolve) => registry.close(resolve)));
+
+  const options = {
+    cwd: root,
+    env: {
+      ...process.env,
+      npm_config_registry: 'http://127.0.0.1:' + registry.address().port,
+      npm_config_cache: join(root, 'npm-cache'),
+      npm_config_fetch_retries: '0',
+    },
+    timeout: 20_000,
+  };
+  const args = ['scripts/fetch-prebuilt-wasm.mjs'];
+  await run(process.execPath, args, options);
+  assert.equal(downloads, 1);
+  assert.equal(readFileSync(join(root, 'packages/wasm', extras + '.js'), 'utf8'), extrasJs);
+
+  const { stdout } = await run(process.execPath, args, options);
+  assert.match(stdout, /Prebuilt WASM already present/);
+  assert.equal(downloads, 1, 'complete runtime must avoid downloading again');
+});

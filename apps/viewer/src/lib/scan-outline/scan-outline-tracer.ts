@@ -17,7 +17,7 @@
  * the wasm module is initialised, with the same latest-wins rule.
  */
 
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 import type { ScanOutlineWorkerRequest, ScanOutlineWorkerResponse, ScanOutlineSourceRef } from '@/workers/scanOutline.worker';
 import { runScanOutlineJob, type ScanOutlineJob, type ScanOutlineSource } from './scan-outline-job';
 import type { ScanOutlineLayer } from './scan-outline';
@@ -49,7 +49,7 @@ function inProcessTracer(): ScanOutlineTracer {
     async trace(job) {
       const id = ++latest;
       try {
-        await ensureWasm();
+        await ensureViewerWasmExtras();
         if (disposed || id !== latest) return { status: 'superseded' };
         return { status: 'done', layer: runScanOutlineJob(job) };
       } catch (error) {

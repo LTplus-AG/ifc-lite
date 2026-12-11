@@ -33,6 +33,7 @@ const tarball = `@ifc-lite/wasm@${version}`;
 
 const wasmOut = join(rootDir, 'packages/wasm/pkg');
 const wasmFile = join(wasmOut, 'ifc-lite_bg.wasm');
+const installedJs = join(wasmOut, 'ifc-lite.js');
 
 const force = process.argv.includes('--force');
 const committedDts = join(wasmOut, 'ifc-lite.d.ts');
@@ -59,32 +60,25 @@ const isStitchedCoreJs = (js) =>
 // Only while the payload is still absent and not required by stitched core.
 const UNPUBLISHED = '.unpublished';
 const resolveInstalledPayloads = () => {
-  const installedCoreJsPath = join(wasmOut, 'ifc-lite.js');
-  const installedCoreStitched = existsSync(installedCoreJsPath)
-    && statSync(installedCoreJsPath).isFile()
-    && isStitchedCoreJs(readFileSync(installedCoreJsPath, 'utf8'));
+  const installedCoreStitched = statSync(installedJs).isFile()
+    && isStitchedCoreJs(readFileSync(installedJs, 'utf8'));
   const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
     && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
+    && !existsSync(join(p.out, `${p.stem}.js`))
     && existsSync(join(p.out, UNPUBLISHED))
     && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
   return payloads.filter((p) => !skippedAtThisVersion(p));
 };
-const installedPayloads = !force && existsSync(wasmFile) ? resolveInstalledPayloads() : [];
+const installedPayloads = !force && existsSync(wasmFile) && existsSync(installedJs)
+  ? resolveInstalledPayloads()
+  : null;
 
-if (!force && existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`)))) {
-  console.log(`Prebuilt WASM already present at ${wasmFile}`);
+if (installedPayloads?.every((p) =>
+  existsSync(join(p.out, `${p.stem}_bg.wasm`)) && existsSync(join(p.out, `${p.stem}.js`)))) {
   // An installed runtime may have been fetched before this check existed, or
   // by an older checkout, or built before the Rust sources moved on. Check it
   // like a fresh fetch, but never delete it: its origin is unknown and it may
   // be a source build.
-  const installedJs = join(wasmOut, 'ifc-lite.js');
-  if (!existsSync(installedJs)) {
-    console.error(
-      `\n${wasmFile} is present but ${installedJs} is missing, so the runtime is incomplete.\n` +
-        `Rebuild from source (pnpm build:wasm) or re-fetch with: node scripts/fetch-prebuilt-wasm.mjs --force`,
-    );
-    process.exit(1);
-  }
   const parity = parityAgainstCommittedDts(readFileSync(installedJs, 'utf8'));
   if (parity.missing.length > 0) {
     console.error(
@@ -113,6 +107,7 @@ if (!force && existsSync(wasmFile) && installedPayloads.every((p) => existsSync(
     process.exit(1);
   }
   warnExtra(parity.extra);
+  console.log(`Prebuilt WASM already present at ${wasmFile}`);
   process.exit(0);
 }
 

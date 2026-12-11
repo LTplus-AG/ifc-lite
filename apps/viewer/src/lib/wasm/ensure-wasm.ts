@@ -2,37 +2,44 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Initialise the `@ifc-lite/wasm` module once per realm, for the free
- * functions and handles the viewer calls outside the geometry workers (room
- * layout, clash intersection solids, scan outlines). One promise per realm:
- * every caller awaits the same compile, and a worker realm gets its own.
- */
-
 import init from '@ifc-lite/wasm';
 import { ensureWasmExtras } from '@ifc-lite/geometry';
 
 let ready: Promise<void> | null = null;
-let loaded = false;
+let extrasReady: Promise<void> | null = null;
+let extrasLoaded = false;
 
-/** Initialise the wasm module once (idempotent; retries cleanly after transient failures). */
+/** Initialise the core module once per realm, with a retry after a failed load. */
 export function ensureWasm(): Promise<void> {
   if (!ready) {
-    const pending = Promise.all([init(), ensureWasmExtras()]).then(
-      () => {
-        loaded = true;
-      },
-      (err) => {
-        if (ready === pending) ready = null;
-        throw err;
+    ready = init().then(
+      () => undefined,
+      (error) => {
+        ready = null;
+        throw error;
       },
     );
-    ready = pending;
   }
   return ready;
 }
 
-/** Whether `ensureWasm` has resolved, for a synchronous caller (a pointer move). */
-export function wasmLoaded(): boolean {
-  return loaded;
+/** Initialise both modules for viewer features that call extras exports. */
+export function ensureViewerWasmExtras(): Promise<void> {
+  if (!extrasReady) {
+    extrasReady = Promise.all([ensureWasm(), ensureWasmExtras()]).then(
+      () => {
+        extrasLoaded = true;
+      },
+      (error) => {
+        extrasReady = null;
+        throw error;
+      },
+    );
+  }
+  return extrasReady;
+}
+
+/** Whether both modules are ready for a synchronous extras caller. */
+export function viewerWasmExtrasLoaded(): boolean {
+  return extrasLoaded;
 }

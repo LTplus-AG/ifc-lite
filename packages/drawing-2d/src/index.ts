@@ -332,6 +332,7 @@ export type {
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow, withoutSymbolizedBodies } from './symbols/index.js';
+export { buildElevationOpeningLines, frameOf as openingFrameOf, type Frame as OpeningFrame } from './symbols/elevation-opening-lines.js';
 export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 export { createAnnotationFillLayer } from './svg-annotation-fill.js';
 export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';

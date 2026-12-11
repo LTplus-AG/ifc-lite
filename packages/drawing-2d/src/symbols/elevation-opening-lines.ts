@@ -113,7 +113,7 @@ function windowLeaves(info: PlanOpeningInfo | undefined): Leaf[] {
   return leaves;
 }
 
-interface Frame {
+export interface Frame {
   /** Unit local X, IFC local Z (up) and the face normal (IFC local +Y), in world space. */
   x: readonly [number, number, number];
   y: readonly [number, number, number];
@@ -121,7 +121,7 @@ interface Frame {
 }
 
 /** The placement's axes, or null without a placement or when it is skewed. */
-function frameOf(m: readonly number[] | undefined): Frame | null {
+export function frameOf(m: readonly number[] | undefined): Frame | null {
   if (!m || m.length !== 16) return null;
   const norm = (a: number, b: number, c: number): [number, number, number] | null => {
     const l = Math.hypot(a, b, c);

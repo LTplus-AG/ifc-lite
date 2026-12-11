@@ -238,3 +238,33 @@ fn bvh_cache_evicts_non_active_under_zero_budget_while_pinning_active_pair_13222
     );
     assert_eq!((res.meta[0], res.meta[2], res.meta[3]), (1, 1, 7));
 }
+
+#[test]
+fn reingest_and_reregister_release_scratch_and_arena_capacities_13222() {
+    let (pos, idx) = unit_box_mesh();
+    let mut session = crate::session::ClashSession::new();
+    session.ingest(
+        &[pos.as_slice(), pos.as_slice()].concat(),
+        &[0, pos.len() as u32, pos.len() as u32, pos.len() as u32],
+        &[idx.as_slice(), idx.as_slice()].concat(),
+        &[0, idx.len() as u32, idx.len() as u32, idx.len() as u32],
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+    );
+    let r = session.run_rule(&[0, 1], None, 0, 0.002, 0.0, false);
+    assert_eq!(r.records.len(), 1);
+    let before = session.retained_capacities();
+    assert!(before.3 > 0 && before.4 > 0, "expected populated scratch: {before:?}");
+    session.ingest(&[], &[], &[], &[], &[]);
+    assert_eq!(session.retained_capacities(), (0, 0, 0, 0, 0));
+
+    let mut worker = ChunkWorker::new(4 * 1024 * 1024);
+    let _ = worker.run_chunk(
+        [pos.as_slice(), pos.as_slice()].concat(), &[0, pos.len() as u32, pos.len() as u32, pos.len() as u32],
+        [idx.as_slice(), idx.as_slice()].concat(), &[0, idx.len() as u32, idx.len() as u32, idx.len() as u32],
+        &[], &[], &[], &[0, 1], &[0], &[1], &[0], true, 0, 0.002, 0.0, false,
+    );
+    let w_before = worker.scratch_capacities();
+    assert!(w_before.0 > 0 && w_before.1 > 0, "expected worker scratch: {w_before:?}");
+    worker.register_prototypes(Vec::new(), &[], Vec::new(), &[]);
+    assert_eq!(worker.scratch_capacities(), (0, 0));
+}

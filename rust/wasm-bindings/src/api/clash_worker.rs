@@ -31,7 +31,9 @@ impl ClashChunkWorker {
     pub fn register_prototypes(&mut self, positions: &[f32], indices: &[u32], ranges: &[u32]) -> Result<(), JsValue> {
         self.inner
             .register_prototypes_packed(positions.to_vec(), indices.to_vec(), ranges)
-            .map_err(js_err)
+            .map_err(js_err)?;
+        self.last_floats = Vec::new();
+        Ok(())
     }
 
     /// Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
@@ -63,7 +65,7 @@ impl ClashChunkWorker {
         tolerance: f64,
         clearance: f64,
     ) -> Result<Vec<u32>, JsValue> {
-        self.last_floats.clear();
+        self.last_floats = Vec::new();
         let res = self.inner
             .run_chunk_packed(
                 flat_positions.to_vec(), flat_indices.to_vec(), packed,

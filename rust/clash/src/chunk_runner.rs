@@ -114,10 +114,16 @@ impl ChunkWorker {
     pub fn register_prototypes(
         &mut self, positions: Vec<f32>, pos_ranges: &[u32], indices: Vec<u32>, idx_ranges: &[u32],
     ) {
+        self.scratch = TriMeshScratch::default();
         self.proto_pos = positions;
         self.proto_pos_ranges = pos_ranges.to_vec();
         self.proto_idx = Rc::new(indices);
         self.proto_idx_ranges = idx_ranges.to_vec();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scratch_capacities(&self) -> (usize, usize) {
+        (self.scratch.tri_boxes.capacity(), self.scratch.bvh_indices.capacity())
     }
 
     /// Run narrow-phase clash detection over one bounded chunk of elements & pairs.

@@ -140,7 +140,8 @@ The hashing was mostly decoding, not hashing: each key decoded the product,
 its shape and its representations (`decode_by_id`, allocating every
 attribute) before hashing the items. Reading those references from the raw
 records instead (`geometry_item_key_from_bytes`, falling back to the decoded
-path for any record the strict readers refuse) gives the same keys for a
+path for any record the strict readers refuse) gives the same keys, except
+where the decoder refuses a record for a slot the key does not read, for a
 fraction of the cost, below the routing key that off computes per job
 anyway, so the job cap rose to 2M. Lesson: profile what a "hash" spends
 before parallelising it; the decode around it can dominate.

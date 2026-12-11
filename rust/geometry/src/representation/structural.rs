@@ -52,6 +52,7 @@ pub fn product_shape_id_raw(raw: &[u8]) -> Option<Option<u32>> {
 /// nothing but references (`()` gives `Some` with `out` empty).
 #[inline]
 pub fn pds_representation_ids_raw(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    out.clear(); // also when the record itself does not parse
     StepRecord::parse(raw)?.ref_list_at(slot::IfcProductDefinitionShape::REPRESENTATIONS.index(), out)
 }
 

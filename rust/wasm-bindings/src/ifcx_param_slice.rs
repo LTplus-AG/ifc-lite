@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.2.1 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.3.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -112,11 +112,17 @@ impl Diagnostic {
         self
     }
 
-    fn load(error: LoadError) -> Self {
-        let diagnostic = Self::new("load-error", error.to_string());
-        match error {
-            LoadError::Invalid { code, path, .. } => diagnostic.located(Some(code), path),
-            LoadError::Unsupported { path, .. } => diagnostic.located(None, path),
+    /// The first error by field path locates the diagnostic; the message lists them all.
+    fn load(errors: Vec<LoadError>) -> Self {
+        let message = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        let diagnostic = Self::new("load-error", message);
+        match errors.into_iter().next() {
+            Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
+            Some(LoadError::Unsupported { path, .. }) => diagnostic.located(None, path),
             _ => diagnostic,
         }
     }
@@ -124,7 +130,7 @@ impl Diagnostic {
     fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
-            Failure::Evaluation { code, path, at } => {
+            Failure::Evaluation { code, path, at, .. } => {
                 diagnostic.at = at;
                 diagnostic.located(Some(code), path)
             }

@@ -35,3 +35,14 @@ export {
   type SwissBuildingFeature,
   type SwisstopoBuildingsResult,
 } from './swisstopo.js';
+
+export {
+  resolveContextCoverage,
+  clipContextTerrain,
+  planContextCorridor,
+  extrudeContextMassing,
+  computeContextEarthworks,
+  analyzeContextShadows,
+  evaluateGeoidGridPoints,
+  certifyGeodeticControls,
+} from './content/metadata-runtime.js';

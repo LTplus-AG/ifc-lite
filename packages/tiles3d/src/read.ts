@@ -6,6 +6,7 @@
 
 import { type ContentKind, decodeTileContent, detectContentKind } from './content/decode.js';
 import { type DracoLoader, defaultDracoLoader } from './content/draco.js';
+import type { MetadataOptions } from './content/structural-metadata.js';
 import type { FeatureMesh } from './content/features.js';
 import { BudgetExhaustedError, BudgetedFetcher, type FetcherOptions, type FetchStats } from './fetcher.js';
 import { ecefToGeodetic } from './geodesy.js';
@@ -14,7 +15,7 @@ import { type ReaderIssue, type SelectedContent, type TileProvenance, type Trave
 import { UrlPolicy, UrlPolicyError, type UrlPolicyOptions } from './url-policy.js';
 import { expandRegion, type GeoRegion, prepareRegion } from './volume.js';
 
-export interface ReadTilesetRegionOptions extends FetcherOptions, TraversalOptions, DecodeLimits, UrlPolicyOptions {
+export interface ReadTilesetRegionOptions extends FetcherOptions, TraversalOptions, DecodeLimits, UrlPolicyOptions, MetadataOptions {
   /** Root tileset JSON URL. */
   url: string;
   /** Query region, WGS84 degrees. */
@@ -174,7 +175,7 @@ export async function readTilesetRegion(options: ReadTilesetRegionOptions): Prom
     };
     const share = budget.forContent();
     try {
-      const content = await decodeTileContent(bytes, tile, sel.transform, loadDraco, share);
+      const content = await decodeTileContent(bytes, tile, sel.transform, loadDraco, share, options);
       for (const w of content.warnings) issues.push({ url: sel.url, severity: 'warning', message: w });
       if (content.unsupported) issues.push({ url: sel.url, severity: 'unsupported', message: content.unsupported });
       decoded[index] = content.features;

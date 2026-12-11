@@ -46,12 +46,15 @@ import { PlanCard } from './PlanCard.js';
 import { ExtensionDockBody } from './ExtensionDockBody.js';
 import { PromoteToolDialog } from './PromoteToolDialog.js';
 import { SettingsDialog } from '@/components/viewer/settings/SettingsDialog.js';
+import { ConversationLibrary } from '@/components/viewer/assistant/ConversationLibrary.js';
 import {
   replaceEvidence,
   setConversationGenerationLanguage,
   useAssistant,
 } from '@/lib/assistant/conversation.js';
-import { openConversation } from '@/lib/assistant/library.js';
+import { setGenerationLanguagePreference } from '@/lib/assistant/language.js';
+import { assistantLibrary, openConversation, useAssistantLibrary } from '@/lib/assistant/library.js';
+import { decodeConversation } from '@/lib/assistant/persistence.js';
 import { recipeRefusals, stepAvailability, type HostSnapshot } from '@/lib/assistant/reuse/recipe-availability.js';
 import type { AssistantRecipe } from '@/lib/assistant/reuse/recipe.js';
 
@@ -436,35 +439,76 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     void flavor;
     cleanup();
 
-    // Assistant language explicit selection & disabled-panel recipe refusals.
-    setConversationGenerationLanguage('fr');
-    assert.equal(useAssistant.getState().language.generation, 'fr');
-    assert.equal(useAssistant.getState().languageExplicit, true);
-    const savedConv = {
-      version: 1 as const, id: 'conv-1', name: 'Saved', savedAt: '2026-01-01T00:00:00.000Z', model: 'model.ifc',
-      evidence: { source: 'clash' as const, capturedAt: '2026-01-01T00:00:00.000Z', payload: '{}', totalRows: 0, includedRows: 0, projectionTruncated: false },
-      messages: [],
-      language: { ui: 'en', generation: 'de' },
-    };
-    openConversation(savedConv);
-    assert.equal(useAssistant.getState().languageExplicit, true, 'saved conversation preserves recorded generation language');
-    assert.equal(useAssistant.getState().language.generation, 'de');
-    openConversation({ ...savedConv, language: undefined });
-    assert.equal(useAssistant.getState().languageExplicit, false, 'legacy conversation without language resets languageExplicit');
-    replaceEvidence({
-      id: 'ev-1',
-      source: 'clash',
-      capturedAt: '2026-01-01T00:00:00.000Z',
+    // Assistant language explicit selection: save + reopen preserves false vs true, plus disabled-panel recipe refusals.
+    const prevChatModel = useViewerStore.getState().chatActiveModel;
+    useViewerStore.setState({ chatActiveModel: 'openai/gpt-test' });
+    await assistantLibrary.initialize();
+    const capturedAt = '2026-01-01T00:00:00.000Z';
+    const makeEv = (id: string) => ({
+      id,
+      source: 'clash' as const,
+      capturedAt,
       models: [],
       contextStamp: { mutationVersion: 0, geometryContentVersion: 0 },
       reportStamp: null,
       sourceIdentity: null,
-      payload: '{}',
+      payload: JSON.stringify({ source: 'clash', capturedAt, totalRows: 0, includedRows: 0, projectionTruncated: false }),
       totalRows: 0,
       includedRows: 0,
       projectionTruncated: false,
     });
-    assert.equal(useAssistant.getState().messages.length, 0);
+    try {
+      act(() => {
+        setGenerationLanguagePreference(null);
+        replaceEvidence(makeEv('conv-default'));
+      });
+      assert.equal(useAssistant.getState().languageExplicit, false);
+      const libUi = render(<ConversationLibrary />);
+      const saveBtn = () => [...libUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Save conversation')!;
+      click(saveBtn());
+      await waitFor(
+        () => useAssistantLibrary.getState().status.items['conv-default'] === 'saved' && !saveBtn().disabled,
+        'default conversation saved',
+      );
+      const savedDefault = useAssistantLibrary.getState().entries.find((e) => e.id === 'conv-default')!;
+      assert.ok(savedDefault.language);
+      assert.equal(savedDefault.languageExplicit, false);
+      act(() => { setConversationGenerationLanguage('fr'); });
+      assert.equal(useAssistant.getState().languageExplicit, true);
+      act(() => { openConversation(savedDefault); });
+      assert.equal(useAssistant.getState().languageExplicit, false, 'reopening default-language conversation keeps languageExplicit false');
+
+      act(() => {
+        replaceEvidence(makeEv('conv-explicit'));
+        setConversationGenerationLanguage('de');
+      });
+      await settle();
+      assert.equal(useAssistant.getState().language.generation, 'de');
+      assert.equal(useAssistant.getState().languageExplicit, true);
+      click(saveBtn());
+      await waitFor(
+        () => useAssistantLibrary.getState().status.items['conv-explicit'] === 'saved' && !saveBtn().disabled,
+        'explicit conversation saved',
+      );
+      const savedExplicit = useAssistantLibrary.getState().entries.find((e) => e.id === 'conv-explicit')!;
+      assert.equal(savedExplicit.languageExplicit, true);
+      assert.equal(savedExplicit.language?.generation, 'de');
+      act(() => { replaceEvidence(makeEv('conv-reset')); });
+      assert.equal(useAssistant.getState().languageExplicit, false);
+      act(() => { openConversation(savedExplicit); });
+      assert.equal(useAssistant.getState().languageExplicit, true, 'reopening explicitly selected conversation keeps languageExplicit true');
+      assert.equal(useAssistant.getState().language.generation, 'de');
+      act(() => { openConversation({ ...savedExplicit, languageExplicit: undefined }); });
+      assert.equal(useAssistant.getState().languageExplicit, false, 'legacy conversation without languageExplicit resets flag');
+      assert.equal(decodeConversation({ ...savedExplicit, language: undefined, languageExplicit: true }), null);
+      assert.equal(useAssistant.getState().messages.length, 0);
+    } finally {
+      await assistantLibrary.put('conv-default', null);
+      await assistantLibrary.put('conv-explicit', null);
+      setGenerationLanguagePreference(null);
+      useViewerStore.setState({ chatActiveModel: prevChatModel });
+      cleanup();
+    }
 
     resetFeaturesForTest({ default: 'all', disable: ['check.bcf'] });
     const hostSnap: HostSnapshot = {

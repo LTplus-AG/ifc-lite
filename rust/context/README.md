@@ -1,0 +1,95 @@
+# Shared context metadata
+
+`ifc-lite-context` owns numerical/string `EXT_structural_metadata` property-table
+interpretation for native and browser hosts. It depends on serde/serde_json and an
+optional wasm-bindgen facade, without IFC geometry/processing dependencies.
+
+The native entry point accepts bounded extension JSON and resolved bufferView
+slices. `decode_context_metadata` (feature `wasm`) accepts the same JSON, packed
+bytes and JSON `[offset,length]` spans. It returns tables in original index order,
+row properties, explicit issues and completeness. Hosts join attribute-based
+`EXT_mesh_features` IDs and retain source identity/surface membership. Unsupported
+schema encodings preserve geometry in the host and reduce completeness.
+
+Run `cargo test -p ifc-lite-context --features wasm` and
+`cargo clippy -p ifc-lite-context --all-targets --features wasm -- -D warnings`.
+`packages/tiles3d/scripts/build-metadata-wasm.mjs` generates the separate lazy
+browser runtime. Generated JS/types are committed for wasm-free builds; generated
+WASM is ignored and included in the package build output on Rust-capable hosts.
+The separate module keeps standalone tile consumers independent of the IFC WASM.
+
+The conformance contract follows
+[EXT_structural_metadata](https://github.com/CesiumGS/glTF/tree/3d-tiles-next/extensions/2.0/Vendor/EXT_structural_metadata)
+and [EXT_mesh_features](https://github.com/CesiumGS/glTF/tree/3d-tiles-next/extensions/2.0/Vendor/EXT_mesh_features).
+The German explicit-tree integration was also exercised against the public
+[basemap.de LoD2 sample](https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5_data/content/11_244_965.glb):
+its repeated `gml_id` rows group surface geometry under building identity while
+retaining `surface` attributes. This is a metadata integration check, not a
+qualification of its geographic coverage, height datum or use permissions.
+Implicit tiling remains outside this slice.
+
+`decode_wkb_footprint(bytes, max_vertices)` admits bounded 2D OGC WKB Polygon
+and MultiPolygon coordinates, closed exterior/interior rings and mixed member
+endianness. Coordinates stay exact f64 longitude/latitude; EWKB/SRID/Z/M, trailing
+bytes, nonfinite coordinates and budget overflows are refused. No projection,
+height or terrain placement is inferred. The local server preparation command
+uses these rings with the existing `ifc-lite-city-model` tessellator, preserving
+original WKB and nullable source heights in a footprint intermediate.
+
+## Finite corridor planning (P5, qualification still open)
+
+`corridor::plan_corridor` samples a retained numeric axis in physical horizontal
+metres, splitting at primitive, equation and explicit source-distance boundaries.
+The optional `corridor-adapters` feature consumes the existing LandXML numeric
+probe and verified `AlignmentAxis` IFC evaluator. It refuses assumed/missing
+LandXML units, irregular/unsupported primitives, approximate IFC axes,
+discontinuities and excessive axis complexity. Station-equation back/ahead labels
+are preserved separately from geometric distance; IFC station labels remain
+unqualified (`null`). Quarter controls adapt to the requested chord tolerance;
+`max_step_m` additionally caps each interval. This is a sampled error contract,
+not a mathematical continuous-error certificate for arbitrary evaluators.
+
+One request owns all source windows, evaluation count/work and window limits.
+Limit/cancellation results report their stop reason and omitted physical distance
+range. One `CorridorFilter` spans all windows, checks closed exterior footprints
+against buffered route segments (including edge crossings and route containment),
+deduplicates source identities and charges repeated candidates to aggregate
+candidate/vertex limits. Its inclusion is conservative by the chord tolerance.
+`CorridorReceipt` separately records received, partial, unavailable and omitted
+chainage by source, including planned-but-unqueried windows and an unplanned tail.
+A received empty provider response is valid coverage, not a missing building.
+
+The host must supply source/frame qualification evidence, northern nonpolar
+geographic applicability and metric applicability including the buffer. These
+bounds and the qualification reference are retained in the plan. This module
+does not infer a CRS or verify the referenced external evidence. Source intervals
+must cover the finite requested range without gaps in that same verified frame;
+frame transformations, antimeridian, southern and polar cases fail explicitly.
+
+A bounded offline CLI consumer is available without changing the metadata WASM:
+
+```sh
+cargo run -p ifc-lite-context --features corridor-adapters --example corridor-plan -- \
+  landxml path/to/qualified-source.xml 0 path/to/request.json
+# IFC uses `ifc`, the source file, and the IfcAlignment express ID instead.
+```
+
+The request JSON is the serialized `CorridorRequest`: `frame` contains `id`,
+`qualification`, `geographic_bounds` [W,S,E,N] and `metric_bounds`
+[minX,minY,maxX,maxY]; `distance_range_m`, `half_width_m`, `chord_error_m`,
+`max_step_m`, `max_evaluations`, `max_work_units`, `max_windows` and `partitions`
+complete it. Each partition names `source`, `frame_id`, and `distance_range_m`.
+The CLI caps source/request reads at 32 MiB/1 MiB, writes an inspectable JSON plan,
+and exits unsuccessfully on an incomplete result. It plans finite queries;
+it does not claim provider data was received or fetch it automatically.
+
+`cargo test -p ifc-lite-context --features corridor-adapters` exercises independent
+circle sagitta, crossing buildings, source seams, aggregate limits, cancellation,
+foot station equations, discontinuities, IFC primitive boundaries and chainage
+receipt gaps. Manifest-pinned OpenRoads US-survey-foot real controls run when
+`pnpm fixtures` has supplied that file. Its CRS is undeclared, so it cannot qualify
+a geographic corridor. The real 3D-Win EPSG:3875/N2000 file is explicitly refused
+by the existing parser's ISO-8859-1 encoding boundary. These controls expose
+release gaps: no permissioned real supported source crosses a verified geographic
+provider/frame seam yet, and continuous chord-error bounds/automatic source
+partitioning remain unqualified. P5 is not declared passed by these tests.

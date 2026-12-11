@@ -1680,6 +1680,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-context"
+version = "35.1.0"
+dependencies = [
+ "hex",
+ "ifc-lite-geometry",
+ "ifc-lite-landxml",
+ "ifc-lite-testkit",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "ifc-lite-core"
 version = "35.1.0"
 dependencies = [

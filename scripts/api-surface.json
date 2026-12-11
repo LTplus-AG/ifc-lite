@@ -7172,7 +7172,8 @@
     "ZurichZoneLimits: interface",
     "ZurichZoningAtPoint: interface",
     "attributionFor: function",
-    "createSwissGeodata: function"
+    "createSwissGeodata: function",
+    "openCog: function"
   ],
   "@ifc-lite/geometry": [
     "AABB: interface",
@@ -12082,6 +12083,7 @@
     "BuildSiteContextOptions: interface",
     "BuildingsOptions: interface",
     "BuildingsReader: type",
+    "ContextSnapshot: interface",
     "JsonValue: type",
     "MapPoint: interface",
     "SUBJECT_MIN_OVERLAP: const",
@@ -12105,7 +12107,10 @@
     "SiteContextProgress: interface",
     "SiteContextSummary: interface",
     "buildSiteContext: function",
+    "contextSnapshotFromSiteContext: function",
+    "decodeContextSnapshotGlb: function",
     "decodeSiteContextGlb: function",
+    "encodeContextSnapshotGlb: function",
     "encodeSiteContextGlb: function",
     "isAllowedSwisstopoUrl: function",
     "summarizeSiteContext: function",

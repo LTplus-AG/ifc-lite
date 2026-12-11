@@ -14,6 +14,8 @@ export { BUILDING_SET } from './buildings-layer.js';
 export { SUBJECT_MIN_OVERLAP } from './buildings-footprint.js';
 export { SiteContextCoverageError } from './frame.js';
 export { encodeSiteContextGlb } from './glb-encode.js';
+export { contextSnapshotFromSiteContext, decodeContextSnapshotGlb, encodeContextSnapshotGlb } from './snapshot-glb.js';
+export type { ContextSnapshot } from './snapshot-types.js';
 export { isAllowedSwisstopoUrl, SiteContextHostRefused, swisstopoOnlyFetch, SWISSTOPO_HOSTS } from './host-allowlist.js';
 export { decodeSiteContextGlb, SiteContextFormatError } from './glb-decode.js';
 export {
@@ -41,3 +43,5 @@ export type {
   SiteContextOriginHeight,
   SiteContextProgress,
 } from './types.js';
+
+

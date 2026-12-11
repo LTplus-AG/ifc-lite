@@ -73,7 +73,6 @@ impl ElevationCatalog {
         if bytes.len() > MAX_BYTES { return Err("elevation catalog byte cap exceeded".into()); }
         serde_json::from_slice::<Self>(&bytes).map_err(|e| e.to_string())?.admit()
     }
-    #[cfg(test)]
     pub fn committed() -> Self {
         serde_json::from_str::<Self>(include_str!("../../../../packages/site-context/src/providers/elevation-catalog.json"))
             .expect("committed catalog JSON").admit().expect("committed catalog pins")
